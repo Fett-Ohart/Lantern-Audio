@@ -20,6 +20,7 @@ pub(crate) use lantern_link::link_api;
 mod link_demo;
 mod link_hub;
 mod link_net;
+mod link_live;
 mod meters;
 mod link_audio;
 pub(crate) use lantern_link::link_udp;

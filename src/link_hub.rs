@@ -30,6 +30,9 @@ pub mod qobject {
         #[qproperty(QString, net_error)]
         /// A privacy-safe bug report when Link couldn't start (empty if it did).
         #[qproperty(QString, net_report)]
+        #[qproperty(bool, live_running)]
+        #[qproperty(QString, live_json)]
+        #[qproperty(QString, live_error)]
         type LinkHub = super::LinkHubRust;
 
         /// Start the pretend copies (demo mode).
@@ -110,10 +113,57 @@ pub mod qobject {
         /// "refuse" or "permanent") the next time listening starts.
         #[qinvokable]
         fn net_test_router(self: Pin<&mut LinkHub>, kind: &QString) -> bool;
+
+        /// Link with other Lantern Audio PCs at home: start or stop.
+        #[qinvokable]
+        fn live_start(self: Pin<&mut LinkHub>) -> bool;
+
+        #[qinvokable]
+        fn live_stop(self: Pin<&mut LinkHub>);
+
+        #[qinvokable]
+        fn live_refresh(self: Pin<&mut LinkHub>);
+
+        /// Look for PCs again now.
+        #[qinvokable]
+        fn live_find_now(self: Pin<&mut LinkHub>);
+
+        /// Ask a found PC to pair; returns the code this PC shows.
+        #[qinvokable]
+        fn live_pair(self: Pin<&mut LinkHub>, id: &QString) -> QString;
+
+        #[qinvokable]
+        fn live_enter_code(self: Pin<&mut LinkHub>, id: &QString, code: &QString) -> bool;
+
+        #[qinvokable]
+        fn live_forget(self: Pin<&mut LinkHub>, id: &QString) -> bool;
+
+        /// "send", "receive", "both" or "off".
+        #[qinvokable]
+        fn live_set_way(self: Pin<&mut LinkHub>, id: &QString, way: &QString) -> bool;
+
+        /// "stream", "you" or "voicechat".
+        #[qinvokable]
+        fn live_set_mix(self: Pin<&mut LinkHub>, id: &QString, mix: &QString) -> bool;
+
+        /// Self-test only: a pretend second PC on this PC, with pretend
+        /// sound, for the home Link panel to find and pair with.
+        #[qinvokable]
+        fn live_test_partner(self: Pin<&mut LinkHub>, on: bool) -> bool;
+
+        /// Self-test only: the pretend second PC asks to pair (it shows a
+        /// code, returned here, for this PC to type).
+        #[qinvokable]
+        fn live_test_partner_asks(self: Pin<&mut LinkHub>) -> QString;
+
+        /// Self-test only: set the pretend second PC's way for this PC.
+        #[qinvokable]
+        fn live_test_partner_way(self: Pin<&mut LinkHub>, way: &QString) -> bool;
     }
 }
 
 use crate::link_demo::LinkDemo;
+use crate::link_live::{LinkLive, SoundSystem, Way};
 use crate::link_net::{LinkNet, RouterLook};
 use lantern_link::upnp::fake;
 use core::pin::Pin;
@@ -139,6 +189,13 @@ pub struct LinkHubRust {
     net_last_note: String,
     /// Self-test only: a pretend home router.
     test_router: Option<fake::FakeRouter>,
+    live_running: bool,
+    live_json: QString,
+    live_error: QString,
+    live: Option<LinkLive>,
+    live_last_note: String,
+    /// Self-test only: a pretend second PC.
+    test_partner: Option<LinkLive>,
 }
 
 impl LinkHubRust {
@@ -352,7 +409,11 @@ impl qobject::LinkHub {
         if let Some(n) = &self.rust().net {
             n.set_lock_sound(on);
         }
+        if let Some(l) = &self.rust().live {
+            l.set_lock_sound(on);
+        }
         self.as_mut().net_refresh();
+        self.as_mut().live_refresh();
     }
 
     fn net_refresh(mut self: Pin<&mut Self>) {
@@ -365,5 +426,156 @@ impl qobject::LinkHub {
             }
             self.set_net_json(QString::from(&s.to_string()));
         }
+    }
+
+    fn live_start(mut self: Pin<&mut Self>) -> bool {
+        if self.rust().live.is_some() {
+            return true;
+        }
+        let lock = match crate::link_net::app_lock() {
+            Ok(l) => l,
+            Err(f) => {
+                self.as_mut().set_net_report(QString::from(&f.report));
+                self.set_live_error(QString::from(&f.plain));
+                return false;
+            }
+        };
+        let selftest = std::env::var("LANTERN_SELFTEST").is_ok();
+        // The self-test stays on this PC, finds only its pretend partner,
+        // saves nothing and plays nothing.
+        let (bind, find_at, save_to, sound) = if selftest {
+            ("127.0.0.1:0".to_string(), Vec::new(), None, crate::link_live::test_sound_system())
+        } else {
+            (
+                format!("0.0.0.0:{}", crate::link_live::LIVE_PORT),
+                crate::link_live::home_broadcast(crate::link_live::LIVE_PORT),
+                crate::link_live::saved_path(),
+                SoundSystem::pipewire(),
+            )
+        };
+        match LinkLive::start(&crate::link_demo::this_pc_name(), &bind, lock, find_at, save_to, sound) {
+            Ok(l) => {
+                l.set_lock_sound(self.rust().lock_sound.unwrap_or(true));
+                self.as_mut().rust_mut().live = Some(l);
+                self.as_mut().set_live_error(QString::default());
+                self.as_mut().set_live_running(true);
+                self.live_refresh();
+                true
+            }
+            Err(e) => {
+                self.set_live_error(QString::from(&e.plain()));
+                false
+            }
+        }
+    }
+
+    fn live_stop(mut self: Pin<&mut Self>) {
+        self.as_mut().rust_mut().live = None;
+        self.as_mut().rust_mut().test_partner = None;
+        self.as_mut().set_live_running(false);
+        self.as_mut().set_live_error(QString::default());
+        self.set_live_json(QString::from("{\"on\":false}"));
+    }
+
+    fn live_refresh(mut self: Pin<&mut Self>) {
+        let snap = self.rust().live.as_ref().map(|l| l.snapshot());
+        if let Some(s) = snap {
+            let note = s["note"].as_str().unwrap_or("").to_string();
+            if note != self.rust().live_last_note {
+                self.as_mut().rust_mut().live_last_note = note;
+                self.as_mut().set_live_error(QString::default());
+            }
+            self.set_live_json(QString::from(&s.to_string()));
+        }
+    }
+
+    fn live_find_now(self: Pin<&mut Self>) {
+        if let Some(l) = &self.rust().live {
+            l.find_now();
+        }
+    }
+
+    fn live_result(mut self: Pin<&mut Self>, r: Option<Result<(), crate::link_api::LinkError>>) -> bool {
+        self.as_mut().live_refresh();
+        match r {
+            Some(Ok(())) => {
+                self.as_mut().set_live_error(QString::default());
+                true
+            }
+            Some(Err(e)) => {
+                self.as_mut().set_live_error(QString::from(&e.plain()));
+                false
+            }
+            None => false,
+        }
+    }
+
+    fn live_pair(mut self: Pin<&mut Self>, id: &QString) -> QString {
+        let r = self.rust().live.as_ref().map(|l| l.pair(&id.to_string()));
+        self.as_mut().live_refresh();
+        match r {
+            Some(Ok(code)) => QString::from(&code),
+            Some(Err(e)) => {
+                self.as_mut().set_live_error(QString::from(&e.plain()));
+                QString::default()
+            }
+            None => QString::default(),
+        }
+    }
+
+    fn live_enter_code(self: Pin<&mut Self>, id: &QString, code: &QString) -> bool {
+        let r = self.rust().live.as_ref().map(|l| l.enter_code(&id.to_string(), &code.to_string()));
+        self.live_result(r)
+    }
+
+    fn live_forget(self: Pin<&mut Self>, id: &QString) -> bool {
+        let r = self.rust().live.as_ref().map(|l| l.forget(&id.to_string()));
+        self.live_result(r)
+    }
+
+    fn live_set_way(self: Pin<&mut Self>, id: &QString, way: &QString) -> bool {
+        let Some(w) = Way::from_key(&way.to_string()) else { return false };
+        let r = self.rust().live.as_ref().map(|l| l.set_way(&id.to_string(), w));
+        self.live_result(r)
+    }
+
+    fn live_set_mix(self: Pin<&mut Self>, id: &QString, mix: &QString) -> bool {
+        let r = self.rust().live.as_ref().map(|l| l.set_mix(&id.to_string(), &mix.to_string()));
+        self.live_result(r)
+    }
+
+    fn live_test_partner(mut self: Pin<&mut Self>, on: bool) -> bool {
+        if std::env::var("LANTERN_SELFTEST").is_err() {
+            return false;
+        }
+        if !on {
+            self.as_mut().rust_mut().test_partner = None;
+            return true;
+        }
+        let Some(me) = self.rust().live.as_ref().map(|l| l.local_addr()) else { return false };
+        let Ok(lock) = lantern_lock::NoiseLock::generate() else { return false };
+        match LinkLive::start("Streaming PC (pretend)", "127.0.0.1:0", lock, vec![me], None, crate::link_live::test_sound_system()) {
+            Ok(p) => {
+                let at = p.local_addr();
+                if let Some(l) = &self.rust().live {
+                    l.also_find_at(at);
+                }
+                self.as_mut().rust_mut().test_partner = Some(p);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    fn live_test_partner_asks(self: Pin<&mut Self>) -> QString {
+        let (Some(p), Some(l)) = (self.rust().test_partner.as_ref(), self.rust().live.as_ref()) else { return QString::default() };
+        let me = l.my_id();
+        QString::from(&p.pair(&me).unwrap_or_default())
+    }
+
+    fn live_test_partner_way(self: Pin<&mut Self>, way: &QString) -> bool {
+        let (Some(p), Some(l)) = (self.rust().test_partner.as_ref(), self.rust().live.as_ref()) else { return false };
+        let Some(w) = Way::from_key(&way.to_string()) else { return false };
+        p.set_way(&l.my_id(), w).is_ok()
     }
 }

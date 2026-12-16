@@ -37,6 +37,7 @@ fn main() {
                 "qml/ChannelStrip.qml",
                 "qml/PillButton.qml",
                 "qml/ReportBox.qml",
+                "qml/LinkHomePanel.qml",
                 "qml/ChannelPage.qml",
                 "qml/MicPage.qml",
                 "qml/HeadphonesPage.qml",

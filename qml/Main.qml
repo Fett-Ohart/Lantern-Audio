@@ -261,7 +261,7 @@ ApplicationWindow {
                 Repeater {
                     // [icon, name, page number]. Link sits after Routing; its page
                     // number comes after Settings so older page numbers stay put.
-                    model: [["mixer", "Mixer", 0], ["device", "Devices", 1], ["strip", "Channel", 2], ["mic", "Mic", 3], ["headphones", "Headphones", 4], ["route", "Routing", 5], ["link", "Link", 7], ["gear", "Settings", 6]]
+                    model: [["mixer", "Mixer", 0], ["device", "Devices", 1], ["strip", "Channel", 2], ["mic", "Mic", 3], ["headphones", "Headphones", 4], ["route", "Routing", 5], ["link", "Lantern Link", 7], ["gear", "Settings", 6]]
                     Rectangle {
                         id: navItem
                         required property var modelData

@@ -1,0 +1,1009 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lantern Audio contributors
+//! Lantern Link between two copies of Lantern Audio on the home network
+//! (stage 7): find the other PCs, pair with a code, remember paired PCs for
+//! next time, and for each paired PC Send, Receive or Both, with the mix to
+//! send.
+//!
+//! - Only the home network: PCs are found by a hello to the network's
+//!   broadcast address, and packets from the internet are never read here.
+//!   (The test panel's "PC somewhere else" listener is separate.)
+//! - Everything goes through the real lock (`link_net::app_lock`), with the
+//!   install's own key. Sound is locked unless both PCs turned the sound
+//!   lock off and the other PC is on the home network.
+//! - A mix is only read while at least one paired PC is set to receive it
+//!   from this PC; sound from a PC is only played while this PC is set to
+//!   receive from it. Received sound lands on its own Lantern device,
+//!   "Lantern Link: from <PC>", which shows up like a mic.
+//! - The saved list holds each paired PC's public key, name, last address
+//!   and the choices made for it; no secrets. The file is readable by this
+//!   user only.
+//!
+//! The sound system is behind two small traits so the tests can run without
+//! PipeWire; `SoundSystem::pipewire` is the real one.
+
+use crate::link_api::*;
+use crate::link_udp::UdpLink;
+use lantern_link::lock::KEY_LEN;
+use lantern_lock::NoiseLock;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// Link between Lantern Audio copies at home. The test listener for the
+/// Lantern Link test app keeps `LINK_PORT` (47800), so both can be on.
+pub const LIVE_PORT: u16 = 47801;
+
+/// How often to say hello to the home network while Link is on.
+const FIND_EVERY_US: u64 = 3_000_000;
+
+/// A paired PC that hasn't been heard from for this long has gone (turned
+/// off, or left the network). It comes back by itself when it's around.
+const GONE_US: u64 = 15_000_000;
+
+/// Most PCs kept in the saved list.
+const MAX_SAVED: usize = 32;
+
+/// Which way sound goes between this PC and a paired PC.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Way {
+    /// This PC sends its chosen mix to the other PC.
+    #[default]
+    Send,
+    /// This PC plays what the other PC sends.
+    Receive,
+    /// Both.
+    Both,
+    /// Paired but nothing goes either way for now.
+    Off,
+}
+
+impl Way {
+    pub const ALL: [Way; 4] = [Way::Send, Way::Receive, Way::Both, Way::Off];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Way::Send => "send",
+            Way::Receive => "receive",
+            Way::Both => "both",
+            Way::Off => "off",
+        }
+    }
+
+    pub fn from_key(k: &str) -> Option<Way> {
+        Way::ALL.into_iter().find(|w| w.key() == k)
+    }
+
+    pub fn sends(self) -> bool {
+        matches!(self, Way::Send | Way::Both)
+    }
+
+    pub fn receives(self) -> bool {
+        matches!(self, Way::Receive | Way::Both)
+    }
+}
+
+/// The mixes Link can send: key, name shown, PipeWire node.
+pub const MIXES: [(&str, &str, &str); 3] = [
+    ("stream", "Stream mix", "lantern_audio.mix.stream"),
+    ("you", "Your mix", "lantern_audio.mix.you"),
+    ("voicechat", "Voice chat mix", "lantern_audio.mix.voicechat"),
+];
+
+fn mix_node(key: &str) -> Option<&'static str> {
+    MIXES.iter().find(|m| m.0 == key).map(|m| m.2)
+}
+
+fn mix_label(key: &str) -> &'static str {
+    MIXES.iter().find(|m| m.0 == key).map(|m| m.1).unwrap_or("Stream mix")
+}
+
+/// Reads one of this PC's mixes in Link's 5 ms blocks.
+pub trait MixIn: Send {
+    fn take_block(&mut self) -> Option<Vec<i16>>;
+}
+
+/// Plays sound from a paired PC on this PC.
+pub trait SoundOut: Send {
+    fn push(&mut self, samples: &[i16]);
+}
+
+type OpenMix = Box<dyn FnMut(&str) -> Option<Box<dyn MixIn>> + Send>;
+type OpenOut = Box<dyn FnMut(&str, &str) -> Option<Box<dyn SoundOut>> + Send>;
+
+/// Opens mixes to read and devices to play into.
+pub struct SoundSystem {
+    pub open_mix: OpenMix,
+    /// Node name and the name shown in sound settings.
+    pub open_out: OpenOut,
+}
+
+impl MixIn for crate::link_audio::Capture {
+    fn take_block(&mut self) -> Option<Vec<i16>> {
+        crate::link_audio::Capture::take_block(self)
+    }
+}
+
+impl SoundOut for crate::link_audio::LinkSource {
+    fn push(&mut self, samples: &[i16]) {
+        crate::link_audio::LinkSource::push(self, samples)
+    }
+}
+
+impl SoundSystem {
+    /// The real one: PipeWire.
+    pub fn pipewire() -> SoundSystem {
+        SoundSystem {
+            open_mix: Box::new(|node| crate::link_audio::Capture::new(node, true).map(|c| Box::new(c) as Box<dyn MixIn>)),
+            open_out: Box::new(|node, label| crate::link_audio::LinkSource::new(node, label).map(|s| Box::new(s) as Box<dyn SoundOut>)),
+        }
+    }
+}
+
+/// One paired PC, as saved.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SavedPc {
+    pub key: [u8; KEY_LEN],
+    pub name: String,
+    pub address: String,
+    pub way: Way,
+    pub mix: String,
+}
+
+impl SavedPc {
+    pub fn id(&self) -> LinkId {
+        LinkId::from_key(&self.key)
+    }
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn unhex<const N: usize>(s: &str) -> Option<[u8; N]> {
+    if s.len() != N * 2 || !s.is_ascii() {
+        return None;
+    }
+    let mut out = [0u8; N];
+    for (i, o) in out.iter_mut().enumerate() {
+        *o = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).ok()?;
+    }
+    Some(out)
+}
+
+fn clean_name(n: &str) -> String {
+    n.chars().filter(|c| !c.is_control()).take(60).collect()
+}
+
+/// Read the saved list. A damaged or missing file is an empty list; a
+/// damaged entry is skipped.
+pub fn load_saved(path: &Path) -> Vec<SavedPc> {
+    let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
+    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(&text) else { return Vec::new() };
+    let mut out: Vec<SavedPc> = Vec::new();
+    for it in items.iter().take(MAX_SAVED) {
+        let Some(key) = it["key"].as_str().and_then(unhex::<KEY_LEN>) else { continue };
+        let address = it["address"].as_str().unwrap_or("").to_string();
+        // Only home and private networks are ever saved or used here.
+        let Ok(addr) = address.parse::<SocketAddr>() else { continue };
+        if !lantern_link::net::allowed(addr.ip()) {
+            continue;
+        }
+        let mix = it["mix"].as_str().filter(|m| mix_node(m).is_some()).unwrap_or("stream").to_string();
+        let pc = SavedPc {
+            key,
+            name: clean_name(it["name"].as_str().unwrap_or("")),
+            address: addr.to_string(),
+            way: it["way"].as_str().and_then(Way::from_key).unwrap_or_default(),
+            mix,
+        };
+        if !out.iter().any(|o| o.key == pc.key) {
+            out.push(pc);
+        }
+    }
+    out
+}
+
+/// Save the list, readable by this user only. Written to a side file first
+/// so a crash never leaves half a file.
+pub fn store_saved(path: &Path, pcs: &[SavedPc]) -> std::io::Result<()> {
+    let items: Vec<Value> = pcs
+        .iter()
+        .take(MAX_SAVED)
+        .map(|p| json!({ "key": hex(&p.key), "name": p.name, "address": p.address, "way": p.way.key(), "mix": p.mix }))
+        .collect();
+    let text = serde_json::to_string_pretty(&Value::Array(items)).unwrap_or_else(|_| "[]".into());
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("tmp");
+    {
+        use std::io::Write;
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            o.mode(0o600);
+        }
+        let mut f = o.open(&tmp)?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+    }
+    std::fs::rename(&tmp, path)
+}
+
+/// Where the saved list lives: next to the settings file.
+pub fn saved_path() -> Option<PathBuf> {
+    crate::app_settings::settings_path().map(|p| p.with_file_name("link-pcs.json"))
+}
+
+/// Sound going one way for one paired PC.
+struct Outgoing {
+    seq: u32,
+}
+
+struct LiveState {
+    link: UdpLink,
+    sound: SoundSystem,
+    saved: Vec<SavedPc>,
+    save_to: Option<PathBuf>,
+    /// Where to say hello to find PCs (the broadcast address and port).
+    find_at: Vec<SocketAddr>,
+    last_find: u64,
+    /// Mixes being read, by key.
+    mixes: HashMap<String, Box<dyn MixIn>>,
+    /// Paired PCs this PC is sending to.
+    out: HashMap<LinkId, Outgoing>,
+    /// Devices playing sound from paired PCs.
+    playing: HashMap<LinkId, Box<dyn SoundOut>>,
+    /// Pairing: the PC that asked us (its code is typed here).
+    asked: Option<LinkId>,
+    note: String,
+    report: String,
+    lock_sound: bool,
+    /// Blocks of each mix sent, for the page.
+    sent: HashMap<LinkId, u64>,
+    /// A mix that couldn't be opened, so the page can say so.
+    mix_trouble: Option<String>,
+}
+
+impl LiveState {
+    fn saved_mut(&mut self, id: LinkId) -> Option<&mut SavedPc> {
+        self.saved.iter_mut().find(|p| p.id() == id)
+    }
+
+    fn save(&mut self) {
+        if let Some(path) = &self.save_to
+            && store_saved(path, &self.saved).is_err()
+        {
+            self.note = "Link couldn't save the list of paired PCs, so you may need to pair again next time.".into();
+        }
+    }
+
+    fn paired_here(&self, id: LinkId) -> bool {
+        self.link.peer(id).is_some_and(|p| p.state == PeerState::Paired)
+    }
+
+    fn around(&self, id: LinkId) -> bool {
+        self.paired_here(id) && self.link.quiet_us(id).is_some_and(|q| q < GONE_US)
+    }
+
+    fn tick(&mut self) {
+        let now = self.link.clock();
+        if now.saturating_sub(self.last_find) >= FIND_EVERY_US || self.last_find == 0 {
+            self.last_find = now.max(1);
+            for to in self.find_at.clone() {
+                let _ = self.link.find_on_network(to);
+            }
+        }
+        for ev in self.link.poll() {
+            match ev {
+                LinkEvent::Found(_) => {}
+                LinkEvent::PairingAsked(id) => {
+                    self.asked = Some(id);
+                    self.note = "A PC wants to pair: type the code it shows. Only do this if you asked it to pair.".into();
+                }
+                LinkEvent::Paired(id) => {
+                    self.report.clear();
+                    if self.asked == Some(id) {
+                        self.asked = None;
+                    }
+                    self.note = String::new();
+                    // Remember it, keeping earlier choices if it was paired before.
+                    let saved_key = self.link.pairings().into_iter().find(|(pid, _, _)| *pid == id);
+                    if let Some((_, key, name)) = saved_key {
+                        let address = self.link.peer_addr(id).map(|a| a.to_string()).unwrap_or_default();
+                        if let Some(s) = self.saved_mut(id) {
+                            s.key = key;
+                            s.name = clean_name(&name);
+                            s.address = address;
+                        } else {
+                            if self.saved.len() >= MAX_SAVED {
+                                self.saved.remove(0);
+                            }
+                            self.saved.push(SavedPc { key, name: clean_name(&name), address, way: Way::Send, mix: "stream".into() });
+                        }
+                        self.save();
+                    }
+                }
+                LinkEvent::WrongCode(_) => self.note = "That code didn't match. Check the code on the other PC and type it again.".into(),
+                LinkEvent::PairingFailed(id) => {
+                    if self.asked == Some(id) {
+                        self.asked = None;
+                    }
+                    self.note = "Pairing stopped (too many wrong codes, the code ran out, or the lock refused it). Press Pair to start again.".into();
+                    self.report = crate::link_net::failure_report("pairing", "pairing stopped before the keys were swapped", Some(&self.link.totals()));
+                }
+                LinkEvent::Forgotten(id) => {
+                    // The other PC removed this one: forget it here too.
+                    if self.saved.iter().any(|p| p.id() == id) {
+                        self.saved.retain(|p| p.id() != id);
+                        self.save();
+                        self.note = "A paired PC removed this PC, so it was removed here too.".into();
+                    }
+                    self.out.remove(&id);
+                    self.playing.remove(&id);
+                }
+            }
+        }
+        // Keep saved PCs' addresses up to date when they move.
+        let mut moved = false;
+        for i in 0..self.saved.len() {
+            let id = self.saved[i].id();
+            if let Some(a) = self.link.peer_addr(id).map(|a| a.to_string())
+                && self.paired_here(id)
+                && self.saved[i].address != a
+            {
+                self.saved[i].address = a;
+                moved = true;
+            }
+        }
+        if moved {
+            self.save();
+        }
+        self.move_sound();
+    }
+
+    /// Read the mixes that paired PCs are set to get, send them, and play
+    /// what paired PCs send.
+    fn move_sound(&mut self) {
+        let plans: Vec<(LinkId, Way, String, String)> = self.saved.iter().map(|p| (p.id(), p.way, p.mix.clone(), p.name.clone())).collect();
+        // Which mixes are wanted right now.
+        let mut wanted: Vec<String> = Vec::new();
+        for (id, way, mix, _) in &plans {
+            if way.sends() && self.around(*id) && !wanted.contains(mix) {
+                wanted.push(mix.clone());
+            }
+        }
+        self.mixes.retain(|k, _| wanted.contains(k));
+        for key in &wanted {
+            if !self.mixes.contains_key(key) {
+                let Some(node) = mix_node(key) else { continue };
+                match (self.sound.open_mix)(node) {
+                    Some(m) => {
+                        self.mixes.insert(key.clone(), m);
+                        if self.mix_trouble.as_deref() == Some(key) {
+                            self.mix_trouble = None;
+                        }
+                    }
+                    None => self.mix_trouble = Some(key.clone()),
+                }
+            }
+        }
+        // Each mix: every block that's ready goes to every PC that wants it.
+        let now = self.link.clock();
+        let keys: Vec<String> = self.mixes.keys().cloned().collect();
+        for key in keys {
+            while let Some(samples) = self.mixes.get_mut(&key).and_then(|m| m.take_block()) {
+                if samples.len() != BLOCK_SAMPLES {
+                    continue;
+                }
+                for (id, way, mix, _) in &plans {
+                    if *mix != key || !way.sends() || !self.around(*id) {
+                        continue;
+                    }
+                    let o = self.out.entry(*id).or_insert(Outgoing { seq: 0 });
+                    let b = Block { seq: o.seq, sent_us: now, samples: samples.clone() };
+                    o.seq = o.seq.wrapping_add(1);
+                    if self.link.send(*id, &b).is_ok() {
+                        *self.sent.entry(*id).or_default() += 1;
+                    }
+                }
+            }
+        }
+        // Stop sending to PCs that are no longer set to get sound.
+        self.out.retain(|id, _| plans.iter().any(|(p, w, _, _)| p == id && w.sends()));
+        // Play what paired PCs send, if this PC is set to receive from them.
+        for (id, way, _, name) in &plans {
+            if !way.receives() || !self.paired_here(*id) {
+                self.playing.remove(id);
+                while self.link.play(*id, now).is_some() {}
+                continue;
+            }
+            while let Some(b) = self.link.play(*id, now) {
+                if !self.playing.contains_key(id) {
+                    let node = format!("lantern_audio.link.from.{}", hex(&id.0[..4]));
+                    let label = format!("Lantern Link: from {name}");
+                    match (self.sound.open_out)(&node, &label) {
+                        Some(o) => {
+                            self.playing.insert(*id, o);
+                        }
+                        None => break,
+                    }
+                }
+                if let Some(o) = self.playing.get_mut(id) {
+                    o.push(&b.samples);
+                }
+            }
+        }
+    }
+
+    fn snapshot(&self) -> Value {
+        let pcs: Vec<Value> = self
+            .link
+            .peers()
+            .into_iter()
+            // A PC that was only remembered, or was removed, shows once it's
+            // heard from again.
+            .filter(|p| {
+                self.saved.iter().any(|s| s.id() == p.id) || p.state != PeerState::Found || self.link.quiet_us(p.id).is_some_and(|q| q < GONE_US)
+            })
+            .map(|p| {
+                let saved = self.saved.iter().find(|s| s.id() == p.id);
+                let state = match &p.state {
+                    PeerState::Found => "found",
+                    PeerState::ShowingCode { .. } => "showing",
+                    PeerState::WaitingForCode => "waiting",
+                    PeerState::Paired => "paired",
+                };
+                let code = if let PeerState::ShowingCode { code } = &p.state { code.clone() } else { String::new() };
+                let s = self.link.stats(p.id);
+                json!({
+                    "id": hex(&p.id.0),
+                    "short": p.id.short(),
+                    "name": p.name,
+                    // Shown only when the person presses Show.
+                    "address": p.address,
+                    "state": state,
+                    "code": code,
+                    "here": self.around(p.id) || (p.state != PeerState::Paired && self.link.quiet_us(p.id).is_some_and(|q| q < GONE_US)),
+                    "saved": saved.is_some(),
+                    "way": saved.map(|s| s.way.key()).unwrap_or("send"),
+                    "mix": saved.map(|s| s.mix.as_str()).unwrap_or("stream"),
+                    "mixName": mix_label(saved.map(|s| s.mix.as_str()).unwrap_or("stream")),
+                    "sent": self.sent.get(&p.id).copied().unwrap_or(0),
+                    "received": s.received,
+                    "played": s.played,
+                    "lost": s.lost,
+                    "delayMs": s.delay_ms_avg,
+                    "locked": self.link.sound_locked(p.id).unwrap_or(true),
+                    "playing": self.playing.contains_key(&p.id),
+                })
+            })
+            .collect();
+        // Saved PCs that aren't around still show, so they can be removed.
+        let away: Vec<Value> = self
+            .saved
+            .iter()
+            .filter(|s| self.link.peer(s.id()).is_none())
+            .map(|s| json!({ "id": hex(&s.id().0), "short": s.id().short(), "name": s.name, "address": s.address, "state": "away", "code": "",
+                             "here": false, "saved": true, "way": s.way.key(), "mix": s.mix, "mixName": mix_label(&s.mix),
+                             "sent": 0, "received": 0, "played": 0, "lost": 0, "delayMs": 0.0, "locked": true, "playing": false }))
+            .collect();
+        let mut all = pcs;
+        all.extend(away);
+        json!({
+            "on": true,
+            "me": { "short": self.link.id().short(), "name": self.link.pc_name() },
+            "pcs": all,
+            "asked": self.asked.map(|a| hex(&a.0)).unwrap_or_default(),
+            "note": self.note,
+            "report": self.report,
+            "lockReal": self.link.lock_is_real(),
+            "lockSound": self.lock_sound,
+            "mixTrouble": self.mix_trouble.as_deref().map(mix_label).unwrap_or(""),
+        })
+    }
+}
+
+/// Lantern Link with other Lantern Audio copies at home, running in the
+/// background while it's on.
+pub struct LinkLive {
+    state: Arc<Mutex<LiveState>>,
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+/// The broadcast addresses to find PCs at: the whole home network.
+pub fn home_broadcast(port: u16) -> Vec<SocketAddr> {
+    vec![SocketAddr::from(([255, 255, 255, 255], port))]
+}
+
+impl LinkLive {
+    /// Start Link with this install's lock, its name on the network, and the
+    /// saved list at `save_to` (None in tests that don't save).
+    pub fn start(
+        name: &str,
+        bind: &str,
+        lock: NoiseLock,
+        find_at: Vec<SocketAddr>,
+        save_to: Option<PathBuf>,
+        sound: SoundSystem,
+    ) -> Result<LinkLive, LinkError> {
+        let mut link = UdpLink::with_lock(&clean_name(name), bind, Box::new(lock)).map_err(|e| match e {
+            LinkError::Io(m) if m.contains("in use") => LinkError::Io(format!(
+                "Link's port ({}) is already in use. Is another copy of Lantern Audio already open on this PC?",
+                bind.rsplit(':').next().unwrap_or("")
+            )),
+            other => other,
+        })?;
+        let saved = save_to.as_deref().map(load_saved).unwrap_or_default();
+        for p in &saved {
+            let _ = link.remember(p.id(), p.key, &p.name, &p.address);
+        }
+        let state = Arc::new(Mutex::new(LiveState {
+            link,
+            sound,
+            saved,
+            save_to,
+            find_at,
+            last_find: 0,
+            mixes: HashMap::new(),
+            out: HashMap::new(),
+            playing: HashMap::new(),
+            asked: None,
+            note: String::new(),
+            report: String::new(),
+            lock_sound: true,
+            sent: HashMap::new(),
+            mix_trouble: None,
+        }));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (st, sp) = (state.clone(), stop.clone());
+        let thread = std::thread::Builder::new()
+            .name("lantern-link-live".into())
+            .spawn(move || {
+                while !sp.load(Ordering::Relaxed) {
+                    if let Ok(mut s) = st.lock() {
+                        s.tick();
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            })
+            .map_err(|e| LinkError::Io(e.to_string()))?;
+        Ok(LinkLive { state, stop, thread: Some(thread) })
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&mut LiveState) -> T) -> T {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        f(&mut s)
+    }
+
+    fn id_of(s: &LiveState, id: &str) -> Option<LinkId> {
+        let want = unhex::<16>(id)?;
+        let id = LinkId(want);
+        (s.link.peer(id).is_some() || s.saved.iter().any(|p| p.id() == id)).then_some(id)
+    }
+
+    /// Ask a found PC to pair: this PC shows a code to type on that PC.
+    pub fn pair(&self, id: &str) -> Result<String, LinkError> {
+        self.with(|s| {
+            let id = Self::id_of(s, id).ok_or(LinkError::UnknownPeer)?;
+            s.link.start_pairing(id)
+        })
+    }
+
+    /// Type the code the other PC shows.
+    pub fn enter_code(&self, id: &str, code: &str) -> Result<(), LinkError> {
+        self.with(|s| {
+            let id = Self::id_of(s, id).ok_or(LinkError::UnknownPeer)?;
+            s.link.enter_code(id, code)
+        })
+    }
+
+    /// Remove a paired PC: it's told, and it's taken off the saved list.
+    pub fn forget(&self, id: &str) -> Result<(), LinkError> {
+        self.with(|s| {
+            let id = Self::id_of(s, id).ok_or(LinkError::UnknownPeer)?;
+            let _ = s.link.forget(id);
+            s.saved.retain(|p| p.id() != id);
+            s.out.remove(&id);
+            s.playing.remove(&id);
+            s.save();
+            Ok(())
+        })
+    }
+
+    /// Send, Receive, Both or Off for a paired PC.
+    pub fn set_way(&self, id: &str, way: Way) -> Result<(), LinkError> {
+        self.with(|s| {
+            let id = Self::id_of(s, id).ok_or(LinkError::UnknownPeer)?;
+            let p = s.saved_mut(id).ok_or(LinkError::NotPaired)?;
+            p.way = way;
+            s.save();
+            Ok(())
+        })
+    }
+
+    /// Which mix to send to a paired PC.
+    pub fn set_mix(&self, id: &str, mix: &str) -> Result<(), LinkError> {
+        self.with(|s| {
+            mix_node(mix).ok_or(LinkError::Io("That mix doesn't exist.".into()))?;
+            let id = Self::id_of(s, id).ok_or(LinkError::UnknownPeer)?;
+            let p = s.saved_mut(id).ok_or(LinkError::NotPaired)?;
+            p.mix = mix.into();
+            s.save();
+            Ok(())
+        })
+    }
+
+    /// Lock the sound at home too (the default), or not.
+    pub fn set_lock_sound(&self, on: bool) {
+        self.with(|s| {
+            s.lock_sound = on;
+            s.link.set_lock_sound(on);
+        })
+    }
+
+    /// Look for PCs again now.
+    pub fn find_now(&self) {
+        self.with(|s| s.last_find = 0)
+    }
+
+    pub fn snapshot(&self) -> Value {
+        self.with(|s| s.snapshot())
+    }
+
+    /// Where this copy listens (for the self-test's pretend partner).
+    pub fn local_addr(&self) -> SocketAddr {
+        self.with(|s| s.link.address().parse().unwrap_or_else(|_| SocketAddr::from(([127, 0, 0, 1], 0))))
+    }
+
+    /// Also say hello here when looking for PCs (self-test).
+    pub fn also_find_at(&self, at: SocketAddr) {
+        self.with(|s| {
+            if !s.find_at.contains(&at) {
+                s.find_at.push(at);
+            }
+            s.last_find = 0;
+        })
+    }
+
+    /// This copy's id, as the page and the calls above use it.
+    pub fn my_id(&self) -> String {
+        self.with(|s| hex(&s.link.id().0))
+    }
+}
+
+/// Pretend sound for the self-test: a steady tone in, and sound out that
+/// goes nowhere.
+pub fn test_sound_system() -> SoundSystem {
+    struct Tone {
+        n: u32,
+        start: std::time::Instant,
+    }
+    impl MixIn for Tone {
+        fn take_block(&mut self) -> Option<Vec<i16>> {
+            let due = (self.start.elapsed().as_micros() as u64 / BLOCK_US) as u32;
+            if self.n >= due {
+                return None;
+            }
+            self.n += 1;
+            Some(demo_block(self.n, 0).samples)
+        }
+    }
+    struct Nowhere;
+    impl SoundOut for Nowhere {
+        fn push(&mut self, _: &[i16]) {}
+    }
+    SoundSystem {
+        open_mix: Box::new(|_| Some(Box::new(Tone { n: 0, start: std::time::Instant::now() }) as Box<dyn MixIn>)),
+        open_out: Box::new(|_, _| Some(Box::new(Nowhere) as Box<dyn SoundOut>)),
+    }
+}
+
+impl Drop for LinkLive {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+        // Say goodbye so paired PCs stop at once instead of waiting.
+        self.with(|s| {
+            s.mixes.clear();
+            s.playing.clear();
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+    use std::time::Instant;
+
+    /// A pretend mix: a steady tone, one block every 5 ms.
+    struct ToneMix {
+        n: u32,
+        start: Instant,
+    }
+    impl MixIn for ToneMix {
+        fn take_block(&mut self) -> Option<Vec<i16>> {
+            let due = (self.start.elapsed().as_micros() as u64 / BLOCK_US) as u32;
+            if self.n >= due {
+                return None;
+            }
+            self.n += 1;
+            Some(demo_block(self.n, 0).samples)
+        }
+    }
+
+    #[derive(Default, Clone)]
+    struct Heard {
+        blocks: Arc<AtomicUsize>,
+        opened: Arc<Mutex<Vec<(String, String)>>>,
+        mixes: Arc<Mutex<Vec<String>>>,
+    }
+    struct Out(Arc<AtomicUsize>);
+    impl SoundOut for Out {
+        fn push(&mut self, s: &[i16]) {
+            assert_eq!(s.len(), BLOCK_SAMPLES);
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    fn fake(h: &Heard) -> SoundSystem {
+        let (m, o, b) = (h.mixes.clone(), h.opened.clone(), h.blocks.clone());
+        SoundSystem {
+            open_mix: Box::new(move |node| {
+                m.lock().unwrap().push(node.to_string());
+                Some(Box::new(ToneMix { n: 0, start: Instant::now() }) as Box<dyn MixIn>)
+            }),
+            open_out: Box::new(move |node, label| {
+                o.lock().unwrap().push((node.to_string(), label.to_string()));
+                Some(Box::new(Out(b.clone())) as Box<dyn SoundOut>)
+            }),
+        }
+    }
+
+    fn free_port() -> u16 {
+        std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+    }
+
+    struct Pc {
+        live: LinkLive,
+        heard: Heard,
+        port: u16,
+    }
+
+    /// Two copies on this PC; each "finds" the other at its port.
+    fn two(dir: Option<&Path>) -> (Pc, Pc) {
+        let (pa, pb) = (free_port(), free_port());
+        let mk = |name: &str, me: u16, other: u16, file: &str| {
+            let heard = Heard::default();
+            let live = LinkLive::start(
+                name,
+                &format!("127.0.0.1:{me}"),
+                NoiseLock::generate().unwrap(),
+                vec![SocketAddr::from(([127, 0, 0, 1], other))],
+                dir.map(|d| d.join(file)),
+                fake(&heard),
+            )
+            .unwrap();
+            Pc { live, heard, port: me }
+        };
+        (mk("Gaming PC", pa, pb, "a.json"), mk("Stream PC", pb, pa, "b.json"))
+    }
+
+    fn wait(mut cond: impl FnMut() -> bool) -> bool {
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(10) {
+            if cond() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    }
+
+    fn pc<'a>(v: &'a Value, name: &str) -> Option<&'a Value> {
+        v["pcs"].as_array()?.iter().find(|p| p["name"] == name)
+    }
+
+    /// Pair a with b: a asks, b types the code.
+    fn pair(a: &Pc, b: &Pc) -> (String, String) {
+        assert!(wait(|| pc(&a.live.snapshot(), "Stream PC").is_some() && pc(&b.live.snapshot(), "Gaming PC").is_some()), "they find each other");
+        let b_id = pc(&a.live.snapshot(), "Stream PC").unwrap()["id"].as_str().unwrap().to_string();
+        let a_id = pc(&b.live.snapshot(), "Gaming PC").unwrap()["id"].as_str().unwrap().to_string();
+        let code = a.live.pair(&b_id).unwrap();
+        assert!(wait(|| b.live.snapshot()["asked"] == a_id.as_str()), "b is asked to type the code");
+        b.live.enter_code(&a_id, &code).unwrap();
+        assert!(wait(|| pc(&a.live.snapshot(), "Stream PC").is_some_and(|p| p["state"] == "paired" && p["saved"] == true)
+            && pc(&b.live.snapshot(), "Gaming PC").is_some_and(|p| p["state"] == "paired" && p["saved"] == true)));
+        (a_id, b_id)
+    }
+
+    #[test]
+    fn two_copies_find_pair_and_send_the_stream_mix_one_way() {
+        let (a, b) = two(None);
+        let (a_id, b_id) = pair(&a, &b);
+        // New pairs start as Send both sides; b only plays what it's set to receive.
+        assert_eq!(pc(&a.live.snapshot(), "Stream PC").unwrap()["way"], "send");
+        b.live.set_way(&a_id, Way::Receive).unwrap();
+        assert!(wait(|| b.heard.blocks.load(Ordering::Relaxed) > 200), "b plays the stream mix from a");
+        assert_eq!(a.heard.mixes.lock().unwrap().as_slice(), ["lantern_audio.mix.stream"], "a reads only the Stream mix");
+        let opened = b.heard.opened.lock().unwrap().clone();
+        assert_eq!(opened.len(), 1);
+        assert!(opened[0].0.starts_with("lantern_audio.link.from."));
+        assert_eq!(opened[0].1, "Lantern Link: from Gaming PC");
+        assert_eq!(a.heard.blocks.load(Ordering::Relaxed), 0, "a isn't receiving, so it plays nothing");
+        let s = pc(&b.live.snapshot(), "Gaming PC").unwrap().clone();
+        assert_eq!(s["locked"], true, "the sound is locked");
+        assert!(s["lost"].as_u64().unwrap() < 5, "{s}");
+        let _ = b_id;
+    }
+
+    #[test]
+    fn both_ways_and_off() {
+        let (a, b) = two(None);
+        let (a_id, b_id) = pair(&a, &b);
+        b.live.set_mix(&a_id, "voicechat").unwrap();
+        a.live.set_way(&b_id, Way::Both).unwrap();
+        b.live.set_way(&a_id, Way::Both).unwrap();
+        assert!(wait(|| a.heard.blocks.load(Ordering::Relaxed) > 100 && b.heard.blocks.load(Ordering::Relaxed) > 100), "sound goes both ways");
+        assert!(wait(|| b.heard.mixes.lock().unwrap().last().map(String::as_str) == Some("lantern_audio.mix.voicechat")), "b sends the mix chosen for a");
+        // Off: nothing more is sent or played.
+        a.live.set_way(&b_id, Way::Off).unwrap();
+        b.live.set_way(&a_id, Way::Off).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let (na, nb) = (a.heard.blocks.load(Ordering::Relaxed), b.heard.blocks.load(Ordering::Relaxed));
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(a.heard.blocks.load(Ordering::Relaxed), na);
+        assert_eq!(b.heard.blocks.load(Ordering::Relaxed), nb);
+        assert!(a.live.set_mix(&b_id, "nope").is_err());
+        // Changing the mix while sending switches to the new one.
+        a.live.set_way(&b_id, Way::Both).unwrap();
+        assert!(wait(|| a.heard.mixes.lock().unwrap().len() == 2));
+        a.live.set_mix(&b_id, "you").unwrap();
+        assert!(wait(|| a.heard.mixes.lock().unwrap().last().map(String::as_str) == Some("lantern_audio.mix.you")));
+    }
+
+    #[test]
+    fn sending_but_not_receiving_plays_nothing() {
+        let (a, b) = two(None);
+        let (_a_id, _b_id) = pair(&a, &b);
+        // Both left on Send: each sends, neither plays.
+        std::thread::sleep(Duration::from_millis(600));
+        assert_eq!(a.heard.blocks.load(Ordering::Relaxed), 0);
+        assert_eq!(b.heard.blocks.load(Ordering::Relaxed), 0);
+        assert!(b.heard.opened.lock().unwrap().is_empty(), "no device is made for sound that isn't wanted");
+    }
+
+    #[test]
+    fn a_wrong_code_pairs_nothing() {
+        let (a, b) = two(None);
+        assert!(wait(|| pc(&a.live.snapshot(), "Stream PC").is_some() && pc(&b.live.snapshot(), "Gaming PC").is_some()));
+        let b_id = pc(&a.live.snapshot(), "Stream PC").unwrap()["id"].as_str().unwrap().to_string();
+        let a_id = pc(&b.live.snapshot(), "Gaming PC").unwrap()["id"].as_str().unwrap().to_string();
+        let code = a.live.pair(&b_id).unwrap();
+        assert!(wait(|| b.live.snapshot()["asked"] == a_id.as_str()));
+        let wrong = if code == "000000" { "111111" } else { "000000" };
+        let _ = b.live.enter_code(&a_id, wrong);
+        assert!(wait(|| b.live.snapshot()["note"].as_str().unwrap().contains("didn't match")));
+        std::thread::sleep(Duration::from_millis(300));
+        assert_ne!(pc(&b.live.snapshot(), "Gaming PC").unwrap()["state"], "paired");
+        assert_eq!(pc(&b.live.snapshot(), "Gaming PC").unwrap()["saved"], false);
+    }
+
+    #[test]
+    fn a_saved_pc_with_a_different_key_is_not_paired_and_can_be_removed() {
+        let dir = std::env::temp_dir().join(format!("lantern-live-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (pa, pb);
+        {
+            let (a, b) = two(Some(&dir));
+            let (a_id, _) = pair(&a, &b);
+            b.live.set_way(&a_id, Way::Receive).unwrap();
+            pa = a.port;
+            pb = b.port;
+        }
+        // The saved file is this user's only, holds no secret key, and
+        // keeps the choice made.
+        let file = dir.join("b.json");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        let saved = load_saved(&file);
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].name, "Gaming PC");
+        assert_eq!(saved[0].way, Way::Receive);
+        // Both start again with new locks: the old pairing can't be used
+        // by a different key, so the saved PC shows as away, not paired.
+        let heard = Heard::default();
+        let b2 = LinkLive::start("Stream PC", &format!("127.0.0.1:{pb}"), NoiseLock::generate().unwrap(), vec![SocketAddr::from(([127, 0, 0, 1], pa))], Some(file.clone()), fake(&heard)).unwrap();
+        let snap = b2.snapshot();
+        let p = pc(&snap, "Gaming PC").unwrap();
+        assert_eq!(p["saved"], true);
+        assert_ne!(p["state"], "paired", "nothing is paired until the saved PC proves its key");
+        // Removing it takes it off the list.
+        b2.forget(p["id"].as_str().unwrap()).unwrap();
+        assert!(pc(&b2.snapshot(), "Gaming PC").is_none());
+        assert!(load_saved(&file).is_empty());
+        drop(b2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_same_two_pcs_pair_again_by_themselves_after_a_restart() {
+        let dir = std::env::temp_dir().join(format!("lantern-live-again-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (pa, pb) = (free_port(), free_port());
+        let start = |name: &str, me: u16, other: u16, tag: &str, heard: &Heard| {
+            let lock = lantern_lock::key_file::load_or_make(&dir.join(format!("{tag}.key"))).unwrap();
+            LinkLive::start(name, &format!("127.0.0.1:{me}"), lock, vec![SocketAddr::from(([127, 0, 0, 1], other))], Some(dir.join(format!("{tag}.json"))), fake(heard)).unwrap()
+        };
+        {
+            let (ha, hb) = (Heard::default(), Heard::default());
+            let a = Pc { live: start("Gaming PC", pa, pb, "a", &ha), heard: ha, port: pa };
+            let b = Pc { live: start("Stream PC", pb, pa, "b", &hb), heard: hb, port: pb };
+            let (a_id, _) = pair(&a, &b);
+            b.live.set_way(&a_id, Way::Receive).unwrap();
+        }
+        let (ha, hb) = (Heard::default(), Heard::default());
+        let a = start("Gaming PC", pa, pb, "a", &ha);
+        let b = start("Stream PC", pb, pa, "b", &hb);
+        assert!(
+            wait(|| pc(&a.snapshot(), "Stream PC").is_some_and(|p| p["state"] == "paired") && pc(&b.snapshot(), "Gaming PC").is_some_and(|p| p["state"] == "paired")),
+            "no code needed the second time: {} / {}",
+            a.snapshot(),
+            b.snapshot()
+        );
+        assert!(wait(|| hb.blocks.load(Ordering::Relaxed) > 100), "and the sound starts again as it was set");
+        drop((a, b));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_saved_list_skips_damaged_and_internet_entries() {
+        let dir = std::env::temp_dir().join(format!("lantern-live-load-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let f = dir.join("pcs.json");
+        let key = hex(&[7u8; KEY_LEN]);
+        std::fs::write(
+            &f,
+            format!(
+                r#"[{{"key":"{key}","name":"Home\u0007 PC","address":"192.168.1.20:47801","way":"both","mix":"you"}},
+                    {{"key":"{key}","name":"dup","address":"192.168.1.21:47801"}},
+                    {{"key":"zz","name":"bad key","address":"192.168.1.22:47801"}},
+                    {{"key":"{k2}","name":"internet","address":"81.2.69.160:47801"}},
+                    {{"key":"{k3}","name":"odd mix","address":"10.0.0.5:47801","way":"sideways","mix":"../etc"}}]"#,
+                k2 = hex(&[8u8; KEY_LEN]),
+                k3 = hex(&[9u8; KEY_LEN])
+            ),
+        )
+        .unwrap();
+        let v = load_saved(&f);
+        assert_eq!(v.len(), 2, "{v:?}");
+        assert_eq!(v[0].name, "Home PC");
+        assert_eq!((v[0].way, v[0].mix.as_str()), (Way::Both, "you"));
+        assert_eq!((v[1].way, v[1].mix.as_str()), (Way::Send, "stream"), "unknown choices fall back to the defaults");
+        std::fs::write(&f, "not json").unwrap();
+        assert!(load_saved(&f).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn finding_only_reaches_the_home_network() {
+        let mut l = UdpLink::with_lock("x", "127.0.0.1:0", Box::new(NoiseLock::generate().unwrap())).unwrap();
+        assert!(l.find_on_network(SocketAddr::from(([81, 2, 69, 160], LIVE_PORT))).is_err());
+        assert!(l.find_on_network(SocketAddr::from(([127, 0, 0, 1], free_port()))).is_ok());
+    }
+}

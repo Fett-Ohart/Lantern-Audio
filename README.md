@@ -6,8 +6,12 @@
 
 A free, native Linux app for Beacn audio gear: the **Beacn Mic**, **Beacn
 Studio**, **Beacn Mix** and **Beacn Mix Create**. It is built with Qt 6 and
-Rust, made for KDE Plasma and other Linux desktops on Wayland or X11, and its
-layout follows the official app so it feels familiar.
+Rust, made for KDE Plasma and other Linux desktops on Wayland or X11 (SteamOS
+desktop mode included), and its layout follows the official app so it feels
+familiar.
+
+It comes with **Lantern Link**, its own way to send sound between your PCs,
+built right into the app with nothing extra to install on Linux.
 
 > **Unofficial.** Lantern Audio is an independent project. It is not made by,
 > approved by or affiliated with Beacn. "Beacn" is only used to say which
@@ -15,11 +19,50 @@ layout follows the official app so it feels familiar.
 > Beacn's own apps are in this project, and the screenshots below are of
 > Lantern Audio itself.
 
-> **Early version, demo only.** Every screen is built and tested in demo mode,
-> with pretend devices. Support for real devices is being built and tested
-> against simulated Mic, Studio, Mix and Mix Create devices first; checks on
-> real hardware come after that. Settings changes have only been
-> tried on simulated devices so far, and Lantern Audio never updates firmware.
+> **Early version.** Every screen works in demo mode, with pretend devices.
+> Support for real devices (finding them, reading and changing settings,
+> profiles, sound devices and meters) is built and tested against simulated
+> Mic, Studio, Mix and Mix Create devices; checks on real Beacn hardware come
+> at the end. Lantern Link has already worked between two real Linux PCs
+> (see below). Lantern Audio never updates firmware.
+
+## Lantern Link
+
+Lantern Link sends sound from the PC with your Beacn gear to another of your
+PCs, for example a streaming PC, and can bring sound back the other way too.
+
+- **Built in:** it's part of Lantern Audio, on its own page. There is no
+  separate program to install on Linux.
+- **Pair once with a code:** PCs on your home network find each other by
+  themselves. Pair them once with a six-digit code, and after that they find
+  each other again on their own.
+- **Your pick for each PC:** send to it, receive from it, both, or off, and
+  which mix to send (Stream mix, Your mix or Voice chat mix; sending a mix
+  needs Lantern's sound devices turned on in Settings). Sound you receive
+  shows up as its own sound device, so OBS or your voice chat app can use it
+  like a mic.
+- **Locked:** pairing uses SPAKE2, so the code itself never goes over the
+  network, and Noise to swap and pin the two PCs' keys. The sound is
+  encrypted too, unless you turn that off for your home network. Over the
+  internet (the test with a PC somewhere else) it's always encrypted. Only PCs you paired with can send or
+  receive, and addresses stay hidden on screen until you press Show.
+- **Never falls back to unlocked:** if the lock can't start, Link stops and
+  offers a bug report that leaves out addresses, keys, codes and PC names.
+
+**Tested for real:** on Dec 16 2026, Lantern Audio on a SteamOS desktop sent
+locked test sound over Wi-Fi to a Linux Mint laptop for 4.6 minutes. All
+21,312 sound blocks arrived exactly as sent, none were lost, the delay was
+43 ms on average, and it sounded smooth. Finding each other and two-way
+sound between two copies of Lantern Audio are tested on one PC so far; the
+next step is trying them between two real PCs.
+
+**Windows:** a small Lantern Link test app for Windows receives test sound.
+It has been tested under Wine only so far, and should work on real Windows;
+that will be checked at the end.
+
+Lantern Link is Lantern Audio's own design. It does the same kind of job as
+Beacn's Link, but it shares no code with it and doesn't work with Beacn's
+Link app. Details are in [docs/LINK.md](docs/LINK.md).
 
 ## Screenshots
 
@@ -31,7 +74,7 @@ layout follows the official app so it feels familiar.
 | --- | --- |
 | <img src="docs/images/screenshots/mic.png" alt="Mic page with equaliser, noise gate, compressor and de-esser"> | <img src="docs/images/screenshots/routing.png" alt="Routing page: which channels go to which mix"> |
 | **Lantern Link** | **Devices** |
-| <img src="docs/images/screenshots/link-paired.png" alt="Lantern Link page with two paired PCs sending test sound"> | <img src="docs/images/screenshots/devices.png" alt="Devices page with pretend Mic, Studio and Mix Create"> |
+| <img src="docs/images/screenshots/link-home.png" alt="Lantern Link page with a paired streaming PC, set to send the Voice chat mix and play its sound back"> | <img src="docs/images/screenshots/devices.png" alt="Devices page with pretend Mic, Studio and Mix Create"> |
 
 Four looks to pick from in Settings: Midnight (the default), Ember, Daylight
 and Console.
@@ -50,9 +93,9 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   more) and lighting.
 - **Headphones:** volume, hearing your own mic, balance and a headphone EQ.
 - **Routing:** tick a box to send a channel to a mix.
-- **Lantern Link:** our own way to send sound from one of your PCs to another,
-  for example to a streaming PC. It pairs with a six-digit code. It is not
-  compatible with Beacn's own Link app.
+- **Lantern Link:** send sound to your other PCs and back, as described
+  above. It also has a demo with pretend PCs, and a test with the Lantern
+  Link test app on a PC somewhere else.
 - **Devices:** connected gear shows up by itself when you plug it in, with
   its serial number and firmware version. Each Mic and Studio's settings are
   read from it and shown on the Mic and Headphones pages, and changes you make
@@ -106,12 +149,16 @@ devices for all four models:
    devices in your desktop's sound settings, even when the app is closed
    (done).
 6. **Meters** from the real sound (done).
-7. **Lantern Link with real sound** and proper encrypted pairing.
+7. **Lantern Link with real sound** and proper encrypted pairing (mostly
+   done: the lock, finding PCs at home, two-way sound and a real home test;
+   still to come: a clearer test screen, then trying two-way sound between
+   two real PCs).
 8. **Packages** (.deb, .rpm, Arch and AppImage, then Flathub) that set up
    device access for you, so nobody needs a terminal.
 
-Also planned: an optional mic mute hotkey (off by default), SteamOS Gaming Mode support, two of the same
-device at once, and translations.
+Also planned: an optional mic mute hotkey (off by default), a privacy-safe
+bug report button for the whole app, SteamOS Gaming Mode support, two of the
+same device at once, Flathub updates and translations.
 
 The app doesn't update firmware, and Beacn's firmware files are never shipped
 here.
@@ -149,6 +196,8 @@ Command-line tools for testing:
 - `lantern-audio watch` shows plug and unplug events and Mix dial input
 - `lantern-audio demo` opens the window in demo mode
 - `lantern-audio selftest` opens the window off screen and clicks through every page
+- `lantern-link-tester` (in `crates/lantern-link-tester`) is the Lantern Link
+  test app; see [docs/LINK-TEST.md](docs/LINK-TEST.md)
 - `lantern-audio version` shows which version you have
 
 ## Reporting a bug
@@ -171,13 +220,15 @@ the official app or its files.
 
 - unit tests for the device interface, the setting list, the pretend
   devices, saved settings, profiles and their backups, the login entry, the
-  single-copy check and Lantern Link (pairing,
+  single-copy check and Lantern Link (the lock, pairing, wrong codes,
   strangers kept out, lost, swapped and doubled sound blocks, delay, clock
-  matching and the adaptive buffer);
+  matching, the adaptive buffer with a pretend stalling Wi-Fi, finding PCs at
+  home, the four ways and three mixes, and pairing again by itself after a
+  restart);
 - two separate copies of the app pairing and sending sound to each other;
 - `lantern-audio selftest`, which opens the real window off screen and clicks
-  through every page in every look (about 400 checks, with a pretend
-  PipeWire for the sound devices);
+  through every page in every look (about 450 checks, with a pretend
+  PipeWire for the sound devices and a pretend second PC for Lantern Link);
 - `tests/pipewire_check.sh`, which starts a private PipeWire with pretend
   sound cards, loads Lantern's sound devices and checks what the desktop
   sees, that routing, faders, apps and the default output change live, and
@@ -204,6 +255,9 @@ fit with the GPL. They are listed in `THIRD_PARTY_NOTICES.md`:
 - [CXX-Qt](https://github.com/KDAB/cxx-qt) by KDAB and
   [CXX](https://github.com/dtolnay/cxx) by David Tolnay (MIT OR Apache-2.0),
   in `crates/cxx-qt` and `crates/cxx`
+- [snow](https://github.com/mcginty/snow) (Noise) and
+  [spake2](https://github.com/RustCrypto/PAKEs) (MIT OR Apache-2.0), Lantern
+  Link's lock, in `crates/snow` and `crates/spake2`
 - Solar icons by 480 Design (CC BY 4.0); the credit line is at the bottom of
   the Settings page
 - Manrope font (SIL Open Font License 1.1)

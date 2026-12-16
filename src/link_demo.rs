@@ -214,6 +214,11 @@ impl DemoState {
 
 /// This PC's name, as other PCs will see it.
 pub fn this_pc_name() -> String {
+    // The self-test's screenshots go on the project page, so they show a
+    // pretend name, never the name of the PC they were taken on.
+    if std::env::var_os("LANTERN_SELFTEST").is_some() {
+        return "Gaming PC (pretend)".into();
+    }
     std::fs::read_to_string("/etc/hostname")
         .ok()
         .map(|s| s.trim().to_string())

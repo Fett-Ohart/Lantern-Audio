@@ -1,0 +1,237 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lantern Audio contributors
+// Lantern Link between this PC and your other Lantern Audio PCs at home
+// (link_live.rs): find them, pair with a code, then for each paired PC pick
+// Send, Receive or Both and which mix to send. Paired PCs are remembered
+// and connect again by themselves. Addresses stay hidden until Show.
+import QtQuick
+import QtQuick.Controls.Basic
+import LanternAudio
+
+Panel {
+    id: home
+    objectName: "linkhome"
+    property bool lockSound: true
+    signal lockSoundPicked(bool on)
+    signal tryDemo()
+    readonly property var t: Theme.c
+    readonly property var l: LinkHub.live_json ? JSON.parse(LinkHub.live_json) : ({ on: false })
+    readonly property bool on: LinkHub.live_running && l.on === true
+    readonly property var pcs: on && l.pcs ? l.pcs : []
+    // Which PC's address is showing (by id); hidden until Show.
+    property string shownAddress: ""
+    height: Math.max(260, body.y + body.height + 24)
+
+    Timer { interval: 250; repeat: true; running: home.visible && LinkHub.live_running; onTriggered: LinkHub.live_refresh() }
+
+    function wayText(w) { return w === "send" ? "Send" : w === "receive" ? "Receive" : w === "both" ? "Both" : "Off" }
+    function stateText(p) {
+        if (p.state === "paired") return p.here ? "Paired and connected" : "Paired, not connected right now"
+        if (p.state === "away") return "Paired, not around right now"
+        if (p.state === "showing") return "Type this code on that PC:"
+        if (p.state === "waiting") return "Wants to pair: type the code it shows"
+        return "Found, not paired"
+    }
+    function soundText(p) {
+        if (p.state !== "paired" || !p.here) return ""
+        var parts = []
+        if (p.way === "send" || p.way === "both") parts.push("Sending " + p.mixName)
+        if (p.way === "receive" || p.way === "both") parts.push(p.playing ? "Playing its sound on \"Lantern Link: from " + p.name + "\"" : "Ready to play its sound")
+        if (parts.length === 0) return "Nothing goes either way (Off)"
+        return parts.join(". ") + (p.locked ? ". Locked." : ". Not locked (both PCs at home with the switch off).")
+    }
+
+    Txt { x: 20; y: 16; text: "Your PCs at home"; font.pixelSize: 16; font.weight: Font.DemiBold }
+    Txt { objectName: "linkhomedesc"; x: 20; y: 42; width: parent.width - 40; wrapMode: Text.WordWrap; color: home.t.dim; font.pixelSize: 12
+        text: "Link this PC with your other PCs that run Lantern Audio, on your home network. Pair once with a code and they find each other by themselves after that. "
+            + "For each PC you pick whether this PC sends its sound, plays the sound that PC sends, or both. Sound you receive shows up as its own Lantern device, like a mic." }
+
+    Column {
+        id: body
+        x: 20; y: 42 + 52; width: parent.width - 40; spacing: 12
+
+        Row {
+            spacing: 24
+            Toggle {
+                id: liveToggle
+                objectName: "livetoggle"
+                label: "Link with my PCs at home"
+                checked: home.on
+                onToggled: (v) => { if (v) LinkHub.live_start(); else LinkHub.live_stop() }
+            }
+            Txt { anchors.verticalCenter: liveToggle.verticalCenter; visible: home.on; color: home.t.dim; font.pixelSize: 12
+                objectName: "livethispc"
+                text: "This PC: " + (home.on ? home.l.me.name + "  ·  " + home.l.me.short : "") }
+            PillButton { objectName: "livefind"; visible: home.on; text: "Look again"; onClicked: LinkHub.live_find_now() }
+        }
+
+        Txt {
+            objectName: "liveerror"
+            visible: LinkHub.live_error !== ""
+            width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: home.t.danger
+            text: LinkHub.live_error
+        }
+        ReportBox { visible: !home.on && LinkHub.live_error !== "" && LinkHub.net_report !== ""; report: LinkHub.net_report }
+
+        Txt {
+            objectName: "liveoff"
+            visible: !home.on
+            width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: home.t.faint
+            text: "While this is off, this PC doesn't look for other PCs and nothing is sent or received. While it's on, this PC tells other PCs at home its name, so they can find it."
+        }
+
+        Txt {
+            objectName: "livenone"
+            visible: home.on && home.pcs.length === 0
+            width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 13
+            text: "Looking for your other PCs... Turn on \"Link with my PCs at home\" in Lantern Audio on the other PC too. Both PCs need to be on the same home network."
+        }
+
+        // A count, not the list itself: the cards stay put while the list
+        // refreshes, so a half-typed code isn't lost.
+        Repeater {
+            model: home.pcs.length
+            Panel {
+                id: card
+                required property int index
+                readonly property var p: home.pcs[index] || ({ id: "", name: "", short: "", state: "found", code: "", here: false, saved: false, way: "send", mix: "stream", mixName: "", address: "", locked: true, playing: false })
+                objectName: "livepc:" + p.name
+                inset: true
+                width: body.width
+                height: cardCol.y + cardCol.height + 14
+                Icon { x: 16; y: 16; name: "stream"; width: 24; height: 24; color: card.p.state === "paired" && card.p.here ? home.t.accent : home.t.dim }
+                Column {
+                    id: cardCol
+                    x: 52; y: 14; width: card.width - 68; spacing: 8
+                    Row {
+                        spacing: 10
+                        Txt { text: card.p.name; font.weight: Font.DemiBold; elide: Text.ElideRight; width: Math.min(implicitWidth, 360) }
+                        Txt { text: card.p.short; color: home.t.faint; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+                        Txt { objectName: "livestate:" + card.p.name; text: home.stateText(card.p); color: home.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+                        Txt { objectName: "livecode:" + card.p.name; visible: card.p.state === "showing"; text: card.p.code; font.pixelSize: 20; font.letterSpacing: 3; font.weight: Font.Bold; color: home.t.accent; anchors.verticalCenter: parent.verticalCenter }
+                    }
+                    // Not paired yet
+                    PillButton {
+                        objectName: "livepair:" + card.p.name
+                        visible: card.p.state === "found"
+                        text: "Pair"; primary: true
+                        onClicked: LinkHub.live_pair(card.p.id)
+                    }
+                    Row {
+                        visible: card.p.state === "waiting"
+                        spacing: 8
+                        TextField {
+                            id: code
+                            objectName: "livecodefield:" + card.p.name
+                            width: 150; height: 36
+                            maximumLength: 7
+                            placeholderText: "123 456"
+                            placeholderTextColor: home.t.faint
+                            inputMethodHints: Qt.ImhDigitsOnly
+                            font.pixelSize: 16; font.family: Theme.font; font.letterSpacing: 2
+                            color: home.t.text
+                            selectByMouse: true
+                            background: Rectangle { radius: Math.min(home.t.radius, 8); color: home.t.panel; border.color: code.activeFocus ? home.t.accent : home.t.border }
+                            onAccepted: typed.clicked()
+                        }
+                        PillButton { id: typed; objectName: "livetyped:" + card.p.name; text: "Pair"; primary: true
+                            onClicked: { LinkHub.live_enter_code(card.p.id, code.text); code.text = "" } }
+                    }
+                    // Paired: which way, and which mix
+                    Row {
+                        visible: card.p.saved
+                        spacing: 8
+                        Txt { text: "This PC:"; color: home.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; width: 80 }
+                        Repeater {
+                            model: [["send", "Sends to it"], ["receive", "Receives from it"], ["both", "Both"], ["off", "Off"]]
+                            PillButton {
+                                required property var modelData
+                                objectName: "liveway:" + card.p.name + ":" + modelData[0]
+                                text: modelData[1]
+                                primary: card.p.way === modelData[0]
+                                onClicked: LinkHub.live_set_way(card.p.id, modelData[0])
+                            }
+                        }
+                    }
+                    Row {
+                        visible: card.p.saved && (card.p.way === "send" || card.p.way === "both")
+                        spacing: 8
+                        Txt { text: "Send:"; color: home.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; width: 80 }
+                        Repeater {
+                            model: [["stream", "Stream mix"], ["you", "Your mix"], ["voicechat", "Voice chat mix"]]
+                            PillButton {
+                                required property var modelData
+                                objectName: "livemix:" + card.p.name + ":" + modelData[0]
+                                text: modelData[1]
+                                primary: card.p.mix === modelData[0]
+                                onClicked: LinkHub.live_set_mix(card.p.id, modelData[0])
+                            }
+                        }
+                    }
+                    Txt {
+                        objectName: "livesound:" + card.p.name
+                        visible: text !== ""
+                        width: cardCol.width; wrapMode: Text.WordWrap; font.pixelSize: 12
+                        text: home.soundText(card.p)
+                    }
+                    Row {
+                        spacing: 8
+                        PillButton {
+                            objectName: "liveshow:" + card.p.name
+                            text: home.shownAddress === card.p.id ? "Hide address" : "Show address"
+                            onClicked: home.shownAddress = home.shownAddress === card.p.id ? "" : card.p.id
+                        }
+                        Txt {
+                            objectName: "liveaddress:" + card.p.name
+                            visible: home.shownAddress === card.p.id
+                            anchors.verticalCenter: parent.verticalCenter
+                            font.pixelSize: 12; color: home.t.dim
+                            text: card.p.address
+                        }
+                        PillButton {
+                            objectName: "liveforget:" + card.p.name
+                            visible: card.p.saved
+                            text: "Remove"
+                            onClicked: LinkHub.live_forget(card.p.id)
+                        }
+                    }
+                }
+            }
+        }
+
+        Txt {
+            objectName: "livenote"
+            visible: home.on && home.l.note !== ""
+            width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12
+            text: home.on ? home.l.note : ""
+        }
+        ReportBox { visible: home.on && home.l.report !== ""; report: home.on ? home.l.report : "" }
+        Txt {
+            objectName: "livemixtrouble"
+            visible: home.on && home.l.mixTrouble !== ""
+            width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: home.t.danger
+            text: home.on ? "Link couldn't read the " + home.l.mixTrouble + ". In Settings, turn on \"Add Lantern Audio's channels to my sound settings\", then try again." : ""
+        }
+
+        Toggle {
+            objectName: "livelocksound"
+            label: "Lock the sound (recommended)"
+            checked: home.lockSound
+            onToggled: (v) => home.lockSoundPicked(v)
+        }
+        Txt {
+            objectName: "livelocknote"
+            width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11
+            color: home.lockSound ? home.t.faint : home.t.dim
+            text: home.lockSound
+                ? "Only the PCs you paired with can hear the sound. Pairing and the keys are always locked."
+                : "At home, locking the sound is an extra safety step we recommend, so we suggest leaving it on. With it off, the sound goes across unlocked only while both PCs are on your home network and both have this switch off. Pairing and the keys always stay locked."
+        }
+        Row {
+            spacing: 12
+            Txt { anchors.verticalCenter: parent.verticalCenter; color: home.t.faint; font.pixelSize: 12
+                text: "Want to see how it works with pretend PCs first?" }
+            PillButton { objectName: "linktrydemo"; text: "Try demo mode"; onClicked: home.tryDemo() }
+        }
+    }
+}

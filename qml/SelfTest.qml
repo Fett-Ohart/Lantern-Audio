@@ -51,6 +51,7 @@ Item {
         return item !== null
     }
     function v(key) { return DeviceHub.value(key) }
+    property string pairCode: ""
     function step(name, fn) { steps.push({ name: name, fn: fn }) }
     // Wait (up to about 5 seconds) until cond() is true, then check it.
     function waitFor(name, cond, detail) {
@@ -564,6 +565,70 @@ Item {
             find("linknettoggle").flip()
             check("switching it off stops listening", !LinkHub.net_running)
         })
+
+        // Link with real PCs at home (outside demo mode), with a pretend
+        // second PC on this PC and pretend sound.
+        step("", function () { win.setDemo(false) })
+        wait()
+        step("link home", function () {
+            check("outside demo mode the Link page shows your PCs at home", shown(find("linkhome")))
+            check("and not the pretend copies or the test panel", !shown(find("linknet")) && !shown(find("linksends")))
+            check("Link at home starts switched off", !LinkHub.live_running && shown(find("liveoff")))
+            check("its off note says the name is only shared while it's on", find("liveoff").text.indexOf("tells other PCs at home its name") > 0)
+            find("livetoggle").flip()
+            check("switching it on starts Link at home", LinkHub.live_running, LinkHub.live_error)
+            check("it uses the real lock", JSON.parse(LinkHub.live_json).lockReal === true)
+            check("a pretend second PC starts", LinkHub.live_test_partner(true))
+        })
+        waitFor("the other PC is found", function () { LinkHub.live_refresh(); return shown(find("livepc:Streaming PC (pretend)")) }, function () { return LinkHub.live_json })
+        step("link home pair", function () {
+            check("a found PC offers Pair", shown(find("livepair:Streaming PC (pretend)")))
+            check("its address is hidden until Show", !shown(find("liveaddress:Streaming PC (pretend)")))
+            var code = LinkHub.live_test_partner_asks()
+            check("the other PC asks to pair and shows a code", code.length === 6, code)
+            LinkHub.live_refresh()
+            st.pairCode = code
+        })
+        waitFor("this PC is asked to type the code", function () { LinkHub.live_refresh(); return shown(find("livecodefield:Streaming PC (pretend)")) }, function () { return LinkHub.live_json })
+        step("", function () {
+            find("livecodefield:Streaming PC (pretend)").text = st.pairCode
+            find("livetyped:Streaming PC (pretend)").clicked()
+        })
+        waitFor("the two PCs pair", function () { LinkHub.live_refresh(); return find("livestate:Streaming PC (pretend)").text === "Paired and connected" }, function () { return find("livestate:Streaming PC (pretend)").text })
+        step("link home ways", function () {
+            check("a new pairing starts as Send, with the Stream mix", find("liveway:Streaming PC (pretend):send").primary && find("livemix:Streaming PC (pretend):stream").primary)
+            check("and says what it sends", find("livesound:Streaming PC (pretend)").text.indexOf("Sending Stream mix") === 0 && find("livesound:Streaming PC (pretend)").text.indexOf("Locked.") > 0, find("livesound:Streaming PC (pretend)").text)
+            find("liveway:Streaming PC (pretend):both").clicked()
+            check("Both can be picked", find("liveway:Streaming PC (pretend):both").primary)
+            check("the other PC sends to this one too", LinkHub.live_test_partner_way("both"))
+        })
+        waitFor("sound from the other PC plays here", function () { LinkHub.live_refresh(); return find("livesound:Streaming PC (pretend)").text.indexOf("Playing its sound") > 0 }, function () { return find("livesound:Streaming PC (pretend)").text })
+        step("link home mix", function () {
+            find("livemix:Streaming PC (pretend):voicechat").clicked()
+            check("the mix to send can be changed", find("livemix:Streaming PC (pretend):voicechat").primary && find("livesound:Streaming PC (pretend)").text.indexOf("Sending Voice chat mix") === 0, find("livesound:Streaming PC (pretend)").text)
+            find("liveway:Streaming PC (pretend):receive").clicked()
+            check("Receive only hides the mix choice", !shown(find("livemix:Streaming PC (pretend):stream")))
+            find("liveway:Streaming PC (pretend):both").clicked()
+            find("liveshow:Streaming PC (pretend)").clicked()
+            check("Show shows the address", shown(find("liveaddress:Streaming PC (pretend)")) && find("liveaddress:Streaming PC (pretend)").text.indexOf("127.0.0.1:") === 0, find("liveaddress:Streaming PC (pretend)").text)
+        })
+        step("link home hide", function () {
+            find("liveshow:Streaming PC (pretend)").clicked()
+            check("and Hide hides it again", !shown(find("liveaddress:Streaming PC (pretend)")))
+        })
+        shot("midnight-link-home")
+        step("link home remove", function () {
+            find("liveforget:Streaming PC (pretend)").clicked()
+            LinkHub.live_refresh()
+            check("Remove unpairs it", !shown(find("liveforget:Streaming PC (pretend)")))
+        })
+        step("link home off", function () {
+            find("livetoggle").flip()
+            check("switching it off stops Link at home", !LinkHub.live_running && shown(find("liveoff")))
+            LinkHub.live_test_partner(false)
+            win.setDemo(true)
+        })
+        wait()
 
         // Mic page controls
         step("", function () { win.page = 3 })

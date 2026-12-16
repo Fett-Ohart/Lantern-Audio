@@ -26,7 +26,7 @@ Flickable {
     readonly property bool paired: other === "paired" && otherSide === "paired"
     readonly property var n: LinkHub.net_json ? JSON.parse(LinkHub.net_json) : ({ on: false })
     readonly property bool netOn: LinkHub.net_running && n.on === true
-    contentWidth: Math.max(width, 1180); contentHeight: Math.max(height, page.demo ? netPanel.y + netPanel.height + 150 : 1000)
+    contentWidth: Math.max(width, 1180); contentHeight: Math.max(height, page.demo ? netPanel.y + netPanel.height + 150 : homePanel.y + homePanel.height + 120)
     clip: true; boundsBehavior: Flickable.StopAtBounds
     ScrollBar.vertical: ScrollBar { policy: page.contentHeight > page.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
 
@@ -36,6 +36,8 @@ Flickable {
         else if (!demo && LinkHub.running) LinkHub.stop_demo()
         // The test listener only runs in demo mode, and stops when demo mode does.
         if (!demo && LinkHub.net_running) LinkHub.net_stop()
+        // Real Link with PCs at home doesn't run in demo mode.
+        if (demo && LinkHub.live_running) LinkHub.live_stop()
     }
     onDemoChanged: sync()
     Component.onCompleted: { LinkHub.net_set_lock_sound(lockSound); sync() }
@@ -48,13 +50,14 @@ Flickable {
              : st === "showing" ? "Showing a code" : st === "found" ? "Found, not paired" : "Not found yet"
     }
 
-    Txt { x: 24; y: 18; text: "Link"; font.pixelSize: 24; font.weight: Font.Bold }
+    Txt { x: 24; y: 18; text: "Lantern Link"; font.pixelSize: 24; font.weight: Font.Bold }
     Txt { x: 24; y: 52; width: 1100; wrapMode: Text.WordWrap; color: page.t.dim
         text: "Send your sound to another of your PCs on your home network, such as a streaming PC. Only PCs you pair with a code can send or receive." }
 
     // ---- This PC and the other PC -----------------------------------------
     Panel {
         id: pcs
+        visible: page.demo
         x: 24; y: 92; width: 740; height: 420
 
         Txt { x: 20; y: 16; text: "Your PCs"; font.pixelSize: 16; font.weight: Font.DemiBold }
@@ -169,6 +172,7 @@ Flickable {
     // ---- What to send ------------------------------------------------------
     Panel {
         objectName: "linksends"
+        visible: page.demo
         x: 780; y: 92; width: 376; height: 270
         Txt { x: 20; y: 16; text: "What to send"; font.pixelSize: 16; font.weight: Font.DemiBold }
         Txt { x: 20; y: 42; width: 336; wrapMode: Text.WordWrap; color: page.t.dim; font.pixelSize: 12
@@ -190,6 +194,7 @@ Flickable {
 
     // ---- A stranger tries ----------------------------------------------------
     Panel {
+        visible: page.demo
         x: 780; y: 378; width: 376; height: 134
         opacity: page.on ? 1 : 0.5
         Txt { x: 20; y: 16; text: "Strangers stay out"; font.pixelSize: 16; font.weight: Font.DemiBold }
@@ -401,19 +406,24 @@ Flickable {
     }
 
     // ---- When it's not demo mode, and what's still to come ------------------
+    // ---- Your real PCs at home (outside demo mode) ---------------------------
+    LinkHomePanel {
+        id: homePanel
+        visible: !page.demo
+        x: 24; y: 92; width: 1132
+        lockSound: page.lockSound
+        onLockSoundPicked: (on) => page.lockSoundPicked(on)
+        onTryDemo: page.tryDemo()
+    }
+
     Column {
-        x: 24; y: page.demo ? netPanel.y + netPanel.height + 14 : 530; width: 1132; spacing: 10
-        Row {
-            visible: !page.demo; spacing: 12
-            Txt { anchors.verticalCenter: parent.verticalCenter; color: page.t.dim
-                text: "Lantern Link between real PCs comes in a later step. You can try how it works with pretend PCs now." }
-            PillButton { objectName: "linktrydemo"; text: "Try demo mode"; primary: true; onClicked: page.tryDemo() }
-        }
+        x: 24; y: page.demo ? netPanel.y + netPanel.height + 14 : homePanel.y + homePanel.height + 14; width: 1132; spacing: 10
         Txt {
             width: parent.width; wrapMode: Text.WordWrap; color: page.t.faint; font.pixelSize: 12
             text: "Lantern Link is Lantern Audio's own way to send sound between PCs. It does the same job as Beacn's Link but doesn't work with Beacn's Link app. "
-                + "In this early version it runs between pretend copies on this PC, or sends test sounds to the Lantern Link test app on another PC. "
-                + "Sound isn't played out loud here yet. A small receiver for Windows PCs comes later."
+                + (page.demo ? "In demo mode it runs between pretend copies on this PC, or sends test sounds to the Lantern Link test app on another PC. "
+                             : "It links PCs that run Lantern Audio. ")
+                + "A small Lantern Link app for Windows PCs comes later."
         }
     }
 }
