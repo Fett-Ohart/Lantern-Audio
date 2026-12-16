@@ -73,6 +73,17 @@ pub mod qobject {
         #[qinvokable]
         fn set_default_outputs_by_user(self: Pin<&mut SoundHub>, on: bool);
 
+        /// Turn the meters' listeners on while a window that shows meters
+        /// is open, and off again (they're passive, but there's no need to
+        /// listen with nothing to show).
+        #[qinvokable]
+        fn set_metering(self: Pin<&mut SoundHub>, on: bool);
+
+        /// Meter positions (0 to 1) since the last call, as a JSON list:
+        /// Main Out (Your mix), Mic, Chat to Extra 2, then the Stream mix.
+        #[qinvokable]
+        fn levels(self: Pin<&mut SoundHub>) -> QString;
+
         /// The device file as it is on disk (for the self-test).
         #[qinvokable]
         fn saved_config(self: &SoundHub) -> QString;
@@ -86,6 +97,7 @@ pub mod qobject {
     impl cxx_qt::Threading for SoundHub {}
 }
 
+use crate::meters::{self, Meters, Target};
 use crate::pw_config;
 use crate::sound_graph::{self as sg, Change, Graph, Mixer, SoundSaved, Tools};
 use cxx_qt::{CxxQtType, Threading};
@@ -108,6 +120,23 @@ enum Job {
 struct Report {
     graph: Option<Graph>,
     problem: Option<String>,
+}
+
+/// How many meters: Main Out, Mic, the seven other channels, Stream mix.
+const METERS: usize = 10;
+
+/// What each meter listens to, in the order `levels` gives them. Only
+/// nodes that are there now; the rest get no listener.
+fn meter_targets(g: &Graph) -> Vec<Target> {
+    let sink = |name: String| Target { sink: true, node: if g.by_name(&name).is_some() { name } else { String::new() } };
+    let mut out = Vec::with_capacity(METERS);
+    out.push(sink(pw_config::mix_node(0)));
+    out.push(Target { node: g.beacn_mic().map(|n| n.name.clone()).unwrap_or_default(), sink: false });
+    for i in 1..pw_config::CHANNELS.len() {
+        out.push(sink(pw_config::channel_node(i)));
+    }
+    out.push(sink(pw_config::mix_node(1)));
+    out
 }
 
 /// The System channel, in the device file's numbering.
@@ -133,6 +162,8 @@ pub struct SoundHubRust {
     config: Option<PathBuf>,
     graph: Graph,
     jobs: Option<mpsc::Sender<Job>>,
+    meters: Option<Meters>,
+    metering: bool,
 }
 
 impl Default for SoundHubRust {
@@ -156,6 +187,8 @@ impl Default for SoundHubRust {
             config,
             graph: Graph::default(),
             jobs: None,
+            meters: None,
+            metering: false,
         }
     }
 }
@@ -328,6 +361,7 @@ impl qobject::SoundHub {
         if state != "missing" && self.problem().to_string() == NOT_FOUND {
             self.as_mut().set_problem(QString::default());
         }
+        self.as_mut().aim_meters();
         if mic_before != mic_after {
             // The Beacn mic came or went: the file follows it for next time.
             self.as_mut().rewrite();
@@ -430,6 +464,30 @@ impl qobject::SoundHub {
         self.send(Job::Change(change));
     }
 
+    /// Point the meters at the nodes there are now.
+    fn aim_meters(mut self: Pin<&mut Self>) {
+        let targets = meter_targets(&self.rust().graph);
+        if let Some(m) = self.as_mut().rs().meters.as_mut() {
+            m.set(&targets);
+        }
+    }
+
+    pub fn set_metering(mut self: Pin<&mut Self>, on: bool) {
+        if on == self.rust().metering {
+            return;
+        }
+        self.as_mut().rs().metering = on;
+        // The self-test's pretend PipeWire has no sound to measure.
+        self.as_mut().rs().meters = if on && !selftest() { Meters::new() } else { None };
+        self.as_mut().aim_meters();
+    }
+
+    pub fn levels(mut self: Pin<&mut Self>) -> QString {
+        let peaks = self.as_mut().rs().meters.as_mut().map(Meters::read).unwrap_or_default();
+        let v: Vec<f32> = (0..METERS).map(|i| meters::position(peaks.get(i).copied().unwrap_or(0.0))).collect();
+        QString::from(&serde_json::to_string(&v).unwrap_or_default())
+    }
+
     pub fn default_output(&self) -> QString {
         QString::from(self.rust().graph.configured_default.as_deref().unwrap_or(""))
     }
@@ -442,6 +500,20 @@ impl qobject::SoundHub {
 
 #[cfg(test)]
 mod tests {
+    use crate::sound_graph::{Pretend, Tools, parse};
+
+    #[test]
+    fn meters_listen_only_to_nodes_that_are_there() {
+        let mut p = Pretend::new(None);
+        let g = parse(&p.dump().unwrap());
+        let t = super::meter_targets(&g);
+        assert_eq!(t.len(), super::METERS);
+        // Without Lantern's devices loaded only the Beacn mic has a meter.
+        assert_eq!(t[1].node, "alsa_input.usb-Beacn_Studio_LA0001-00.mono-fallback");
+        assert!(!t[1].sink);
+        assert!(t.iter().enumerate().all(|(i, x)| i == 1 || x.node.is_empty()));
+    }
+
     #[test]
     fn the_system_channel_is_system() {
         assert_eq!(crate::pw_config::CHANNELS[super::SYSTEM], "system");

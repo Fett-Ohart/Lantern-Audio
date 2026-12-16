@@ -42,6 +42,35 @@ ApplicationWindow {
     readonly property var devices: { DeviceHub.revision; return DeviceHub.devices_json ? JSON.parse(DeviceHub.devices_json) : [] }
 
     AppSettings { id: settings }
+
+    // ---- Live sound levels ----------------------------------------------
+    // Real meters listen to Lantern's channels only while a page that shows
+    // them is on screen, outside demo mode. Hidden to the tray or minimized,
+    // nothing listens. Order: Main Out, Mic, Chat..Extra 2, Stream.
+    property var levels: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    readonly property bool metering: !settings.demo && window.visible && window.visibility !== Window.Minimized
+                                     && (window.page === 0 || window.page === 3)
+    onMeteringChanged: {
+        SoundHub.set_metering(metering)
+        if (!metering) levels = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    }
+    Timer {
+        id: meterTick
+        interval: 33; repeat: true; running: window.metering
+        onTriggered: {
+            var got
+            try { got = JSON.parse(SoundHub.levels()) } catch (e) { got = [] }
+            var out = []
+            for (var i = 0; i < 10; i++) {
+                var target = Number(got[i]) || 0
+                target = Math.max(0, Math.min(1, target))
+                var prev = window.levels[i] || 0
+                // Jump up at once, fall back gently, like a real meter.
+                out.push(target >= prev ? target : Math.max(target, prev - 0.025))
+            }
+            window.levels = out
+        }
+    }
     Diagnostics { id: diagnostics }
     AppInstance { id: instance; onShow_requested: window.showFromTray() }
 
@@ -293,7 +322,7 @@ ApplicationWindow {
             objectName: "area"
             anchors.left: rail.right; anchors.right: parent.right; anchors.top: titleBar.bottom; anchors.bottom: parent.bottom
             MixerPage {
-                anchors.fill: parent; visible: window.page === 0; demo: settings.demo
+                anchors.fill: parent; visible: window.page === 0; demo: settings.demo; live: window.levels
                 onOpenChannel: (i) => { MixState.selected = i; window.page = 2 }
             }
             DevicesPage {
@@ -303,7 +332,7 @@ ApplicationWindow {
                 onTryDemo: window.setDemo(true)
             }
             ChannelPage { anchors.fill: parent; visible: window.page === 2; demo: settings.demo }
-            MicPage { anchors.fill: parent; visible: window.page === 3; devices: window.devices; onTryDemo: window.setDemo(true) }
+            MicPage { anchors.fill: parent; visible: window.page === 3; devices: window.devices; micLevel: window.metering ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
             HeadphonesPage { anchors.fill: parent; visible: window.page === 4; devices: window.devices; onTryDemo: window.setDemo(true) }
             RoutingPage { anchors.fill: parent; visible: window.page === 5; demo: settings.demo }
             SettingsPage {

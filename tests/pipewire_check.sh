@@ -15,7 +15,7 @@ for t in pipewire wireplumber pw-dump dbus-run-session python3; do
 done
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
-trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/dump.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
+trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/meters.txt "$work"/dump.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
 mkdir -p "$work/run" "$work/cfg/pipewire/pipewire.conf.d" "$work/cfg/wireplumber"
 chmod 700 "$work/run"
 # WirePlumber's Bluetooth part stops it where there's no login manager.
@@ -42,6 +42,8 @@ for l in sys.stdin:
     if m.get('reason') == 'compiler-artifact' and m.get('executable') and m['target']['name'] == 'lantern_audio' and m['profile']['test']: print(m['executable'])" | head -1)
 # Ten seconds of silence for a pretend game to play.
 python3 -c "import wave; w = wave.open('$work/silence.wav', 'wb'); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000); w.writeframes(bytes(48000 * 4 * 10)); w.close()"
+# Ten seconds of a tone at half volume (-6 dB) for the meters to hear.
+python3 -c "import wave, math, struct; w = wave.open('$work/tone.wav', 'wb'); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000); w.writeframes(b''.join(struct.pack('<hh', v, v) for v in (int(16384 * math.sin(2 * math.pi * 440 * i / 48000)) for i in range(48000 * 10)))); w.close()"
 export XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/cfg"
 unset PIPEWIRE_REMOTE PULSE_SERVER || true
 cd "$work"
@@ -66,6 +68,9 @@ timeout 60 dbus-run-session -- sh -c '
     fi
     if [ -n "$LIVE" ]; then
         "$LIVE" --ignored --exact --nocapture sound_graph::tests::live_control_on_a_real_pipewire > live.txt 2>&1 || true
+        pw-play --target lantern_audio.channel.chat tone.wav > /dev/null 2>&1 & T=$!
+        "$LIVE" --ignored --exact --nocapture meters::tests::live_meters_on_a_real_pipewire > meters.txt 2>&1 || true
+        kill $T 2>/dev/null || true
     fi
     kill $G $W $P; wait' 2>/dev/null || true
 python3 - "$here" <<'PY'
@@ -134,6 +139,11 @@ if os.path.exists("live.txt"):
           live.splitlines()[-8:])
 else:
     check("live control test ran", False, "no live.txt")
+if os.path.exists("meters.txt"):
+    m = open("meters.txt").read()
+    check("the meters hear a tone in Chat and nothing in Music", "METERS PASSED" in m, m.splitlines()[-6:])
+else:
+    check("meters test ran", False, "no meters.txt")
 print("PIPEWIRE PASSED" if fails == 0 else "PIPEWIRE FAILED %d" % fails)
 sys.exit(1 if fails else 0)
 PY

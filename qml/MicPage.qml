@@ -11,6 +11,8 @@ import LanternAudio
 Item {
     id: page
     property var devices: []
+    // The real mic level from 0 to 1, or -1 when none is being read.
+    property real micLevel: -1
     signal tryDemo()
     readonly property var t: Theme.c
     property int tab: 0
@@ -155,7 +157,7 @@ Item {
             width: Math.min(page.width - 48, 900); height: implicitHeight
             Row {
                 spacing: 30
-                LightRing { level: 0.6 }
+                LightRing { level: page.micLevel >= 0 ? page.micLevel : 0.6; live: page.micLevel >= 0 }
                 Column {
                     spacing: 12
                     Row {

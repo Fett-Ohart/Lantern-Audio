@@ -76,6 +76,12 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   PipeWire, which most Linux desktops use; turning it off removes the file.
   So far this is tested with a pretend PipeWire and a real PipeWire with
   pretend devices.
+- **Meters** show the real sound in each channel, the mic, Your mix and the
+  Stream mix, and the Mic page's light ring preview follows your voice. They
+  only listen while the Mixer or Mic page is on screen (never while the app
+  is hidden in the tray), only measure how loud the sound is, and keep or
+  send nothing. Your desktop may show its "microphone in use" sign while
+  they're on screen.
 - **Tray icon** like on Windows: closing or minimizing hides the window to the
   tray, and Quit is in the tray menu. Both can be changed in Settings, and
   Lantern Audio can start in the tray when you log in (off unless you turn it
@@ -99,7 +105,7 @@ devices for all four models:
 5. **Sound through PipeWire:** Lantern's channels show up as ordinary sound
    devices in your desktop's sound settings, even when the app is closed
    (done).
-6. **Meters** from the real sound.
+6. **Meters** from the real sound (done).
 7. **Lantern Link with real sound** and proper encrypted pairing.
 8. **Packages** (.deb, .rpm, Arch and AppImage, then Flathub) that set up
    device access for you, so nobody needs a terminal.
@@ -127,6 +133,12 @@ You need Rust 1.85 or newer, a C++ compiler, and Qt 6 with QML:
   `qml6-module-qtquick*` packages and `qml6-module-qt-labs-platform`
 - Fedora: `qt6-qtbase-devel qt6-qtdeclarative-devel`
 - Arch: `qt6-base qt6-declarative`
+
+The meters also need PipeWire's development files when building
+(`libpipewire-0.3-dev` on Debian and Ubuntu, `pipewire-devel` on Fedora,
+`pipewire` on Arch). Without them it still builds and runs, with still
+meters. The app opens PipeWire when it runs, so it also starts on a computer
+without it.
 
 If a device is found but can't be opened, see `packaging/udev/README.md`.
 
@@ -168,7 +180,8 @@ the official app or its files.
   PipeWire for the sound devices);
 - `tests/pipewire_check.sh`, which starts a private PipeWire with pretend
   sound cards, loads Lantern's sound devices and checks what the desktop
-  sees and that routing, faders, apps and the default output change live
+  sees, that routing, faders, apps and the default output change live, and
+  that the meters hear a test tone in the right channel
   (needs `pipewire`, `wireplumber`, `pipewire-pulse` and `pactl`; it never
   touches your own sound);
 - `tests/tray_check.py`, which talks to the tray icon the same way KDE does

@@ -27,8 +27,11 @@ Flickable {
     }
     readonly property bool soundOn: SoundHub.state === "on"
 
+    // Real levels from the window (Main Out, Mic, Chat..Extra 2, Stream).
+    property var live: []
     // Pretend audio levels for demo mode, updated every frame.
-    property var levels: [0, 0, 0, 0, 0, 0, 0, 0, 0]
+    property var demoLevels: [0, 0, 0, 0, 0, 0, 0, 0, 0]
+    readonly property var levels: demo ? demoLevels : live
     property real clock: 0
     FrameAnimation {
         running: page.demo && page.visible
@@ -39,13 +42,13 @@ Flickable {
                 var a = chans.get(i).activity
                 var wobble = 0.5 + 0.25 * Math.sin(page.clock * (2.1 + i * 0.7)) + 0.25 * Math.sin(page.clock * (5.3 + i * 1.3) + i)
                 var target = a * (0.55 + 0.45 * wobble)
-                var prev = page.levels[i] || 0
+                var prev = page.demoLevels[i] || 0
                 out.push(target > prev ? target : prev + (target - prev) * Math.min(1, frameTime * 6))
             }
-            page.levels = out
+            page.demoLevels = out
         }
     }
-    onDemoChanged: if (!demo) levels = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+    onDemoChanged: if (!demo) demoLevels = [0, 0, 0, 0, 0, 0, 0, 0, 0]
 
     Row {
         x: 8; y: 8; spacing: 6
@@ -85,7 +88,7 @@ Flickable {
         Meter { x: 352; y: -42; width: 4; height: 196; rotation: 90; level: page.levels[0] || 0 }
         Txt { text: "Stream output"; x: 520; y: 8; font.weight: Font.DemiBold }
         Drop { x: 520; y: 34; width: 230; implicitHeight: 32; textColor: page.t.accent; size: 14; model: page.demo ? ["Stream mix", "Recording 2", "Recording 3"] : ["No device yet"] }
-        Meter { x: 858; y: -40; width: 4; height: 180; rotation: 90; level: (page.levels[0] || 0) * 0.9 }
+        Meter { x: 858; y: -40; width: 4; height: 180; rotation: 90; level: page.demo ? (page.levels[0] || 0) * 0.9 : (page.levels[9] || 0) }
         Icon { name: "stream"; color: page.t.dim; width: 26; height: 26; x: 966; y: 34 }
         Txt { text: "Profile"; x: 1100; y: 8; font.weight: Font.DemiBold }
         ProfileMenu { x: 1100; y: 34; width: 250; height: 32 }

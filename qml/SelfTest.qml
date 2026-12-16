@@ -378,8 +378,33 @@ Item {
         step("", function () { SoundHub.restart_sound() })
         waitFor("after the restart the channels are gone", function () { return SoundHub.state === "off" && MixState.liveAppNames[3].length === 0 },
                 function () { return SoundHub.state + " " + SoundHub.apps_json })
+        // Meters (stage 6): real levels are read only while the Mixer or Mic
+        // page is on screen outside demo mode. The self-test never opens a
+        // real PipeWire stream, so every level reads as silent.
+        step("", function () { win.page = 0 })
+        wait()
+        step("meters", function () {
+            check("real meters run on the Mixer outside demo mode", win.metering)
+            var got = JSON.parse(SoundHub.levels())
+            check("the level list has a place for every meter", Array.isArray(got) && got.length === 10, JSON.stringify(got))
+            check("with nothing playing every meter reads silent", got.every((x) => x === 0), JSON.stringify(got))
+            check("the mixer shows the real levels, not pretend ones", st.pageItem(0).levels === win.levels && win.levels.every((x) => x === 0))
+        })
+        step("", function () { win.page = 3 })
+        wait()
+        step("", function () {
+            check("real meters run on the Mic page too", win.metering)
+            check("the light ring follows the real mic level", find("lightring").live && find("lightring").level === 0)
+        })
+        step("", function () { win.page = 6 })
+        wait()
+        step("", function () { check("meters stop on pages without them", !win.metering) })
         step("", function () { win.setDemo(true); win.page = 0 })
         wait()
+        step("", function () {
+            check("demo mode uses pretend meters and reads no real sound", !win.metering && st.pageItem(0).levels !== win.levels)
+            check("the light ring wobbles on its own in demo mode", !find("lightring").live)
+        })
 
         // Lantern Link (project owner, Dec 15 2026: "we need to test as best we can as
         // we go"). Two pretend copies on this PC, real network packets.

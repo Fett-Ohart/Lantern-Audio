@@ -10,6 +10,7 @@ Item {
     id: ring
     readonly property var t: Theme.c
     property real level: 0.5           // pretend voice level for the level styles
+    property bool live: false          // level is the real mic level, so don't wobble it
     property real clock: 0
     readonly property var modes: { DeviceHub.current_id; return JSON.parse(DeviceHub.spec("light.mode")).options || [] }
     readonly property var s: {
@@ -35,13 +36,14 @@ Item {
     // A steady made-up flicker for each light, for the sparkle styles.
     function twinkle(i) { var x = Math.sin(i * 12.9898 + Math.floor(ring.clock * 4) * 78.233) * 43758.5453; return x - Math.floor(x) }
     // The pretend voice level, moving a little.
-    function voice() { return ring.level * (0.55 + 0.45 * (0.5 + 0.5 * Math.sin(ring.clock * 3.1))) }
+    function voice() { return ring.live ? ring.level : ring.level * (0.55 + 0.45 * (0.5 + 0.5 * Math.sin(ring.clock * 3.1))) }
 
     FrameAnimation {
         running: ring.visible && ring.moving
         onTriggered: { ring.clock += frameTime * (0.6 + ring.s.speed * 0.5); canvas.requestPaint() }
     }
     onSChanged: canvas.requestPaint()
+    onLevelChanged: if (ring.live && ring.visible) canvas.requestPaint()
 
     Canvas {
         id: canvas

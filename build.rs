@@ -2,8 +2,23 @@
 // Copyright (C) 2026 Lantern Audio contributors
 use cxx_qt_build::{CxxQtBuilder, QmlModule};
 
+/// PipeWire's header folders, if its development files are installed. The
+/// meters (cpp/pw_meters.cpp) need only the headers; the library itself is
+/// opened while the app runs, so the app still starts without PipeWire.
+fn pipewire_includes() -> Option<Vec<String>> {
+    println!("cargo::rerun-if-env-changed=PKG_CONFIG_PATH");
+    let out = std::process::Command::new("pkg-config").args(["--cflags-only-I", "libpipewire-0.3"]).output().ok()?;
+    if !out.status.success() {
+        println!("cargo::warning=PipeWire's development files weren't found, so the meters stay still. Install libpipewire-0.3-dev (Debian, Ubuntu), pipewire-devel (Fedora) or pipewire (Arch) to build them.");
+        return None;
+    }
+    let text = String::from_utf8(out.stdout).ok()?;
+    Some(text.split_whitespace().filter_map(|f| f.strip_prefix("-I")).map(String::from).collect())
+}
+
 fn main() {
-    CxxQtBuilder::new_qml_module(QmlModule::new("LanternAudio")
+    let pipewire = pipewire_includes();
+    let builder = CxxQtBuilder::new_qml_module(QmlModule::new("LanternAudio")
             .qml_file("qml/Main.qml")
             .qml_file(cxx_qt_build::QmlFile::from("qml/style/Theme.qml").singleton(true))
             .qml_file(cxx_qt_build::QmlFile::from("qml/style/MixState.qml").singleton(true))
@@ -59,5 +74,22 @@ fn main() {
         // Our own tray icon over D-Bus (see cpp/tray.cpp).
         .qt_module("DBus")
         .cpp_file("cpp/tray.cpp")
-        .build();
+        // Sound levels for the meters (see cpp/pw_meters.cpp).
+        .cpp_file("cpp/pw_meters.cpp");
+    // SAFETY: only adds include folders and one define for our own file.
+    let builder = unsafe {
+        builder.cc_builder(|cc| {
+            if let Some(dirs) = &pipewire {
+                for d in dirs {
+                    cc.include(d);
+                }
+                cc.define("LANTERN_HAVE_PIPEWIRE", None);
+            }
+        })
+    };
+    builder.build();
+    if pipewire.is_some() {
+        // dlopen lives in libdl on older C libraries.
+        println!("cargo::rustc-link-lib=dl");
+    }
 }
