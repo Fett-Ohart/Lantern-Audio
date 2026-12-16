@@ -3,3 +3,7 @@
 /CLAUDE.md
 # Editor file the build writes (has local paths).
 .qmlls.ini
+# Never commit Link keys or test reports.
+link-key
+*.key
+lantern-link-report*.txt
