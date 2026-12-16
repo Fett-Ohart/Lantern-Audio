@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lantern Audio contributors
+//
+// The few PipeWire functions Lantern Audio uses, opened at run time with
+// dlopen (not linked), so the app still starts on a computer without
+// PipeWire. Include only when LANTERN_HAVE_PIPEWIRE is defined.
+#pragma once
+
+#include <dlfcn.h>
+#include <pipewire/pipewire.h>
+#include <spa/param/audio/format-utils.h>
+
+namespace lantern_pw {
+
+// The few PipeWire functions we use, looked up once.
+struct Api {
+    bool ok = false;
+    void *lib = nullptr;
+    decltype(&pw_init) init = nullptr;
+    decltype(&pw_thread_loop_new) loop_new = nullptr;
+    decltype(&pw_thread_loop_start) loop_start = nullptr;
+    decltype(&pw_thread_loop_stop) loop_stop = nullptr;
+    decltype(&pw_thread_loop_destroy) loop_destroy = nullptr;
+    decltype(&pw_thread_loop_lock) lock = nullptr;
+    decltype(&pw_thread_loop_unlock) unlock = nullptr;
+    decltype(&pw_thread_loop_get_loop) get_loop = nullptr;
+    decltype(&pw_properties_new) props_new = nullptr;
+    decltype(&pw_stream_new_simple) stream_new = nullptr;
+    decltype(&pw_stream_connect) stream_connect = nullptr;
+    decltype(&pw_stream_destroy) stream_destroy = nullptr;
+    decltype(&pw_stream_dequeue_buffer) dequeue = nullptr;
+    decltype(&pw_stream_queue_buffer) queue = nullptr;
+};
+
+inline Api &api() {
+    static Api a = [] {
+        Api x;
+        x.lib = dlopen("libpipewire-0.3.so.0", RTLD_NOW | RTLD_LOCAL);
+        if (!x.lib) return x;
+#define LANTERN_SYM(field, name) x.field = reinterpret_cast<decltype(x.field)>(dlsym(x.lib, #name)); if (!x.field) return x;
+        LANTERN_SYM(init, pw_init)
+        LANTERN_SYM(loop_new, pw_thread_loop_new)
+        LANTERN_SYM(loop_start, pw_thread_loop_start)
+        LANTERN_SYM(loop_stop, pw_thread_loop_stop)
+        LANTERN_SYM(loop_destroy, pw_thread_loop_destroy)
+        LANTERN_SYM(lock, pw_thread_loop_lock)
+        LANTERN_SYM(unlock, pw_thread_loop_unlock)
+        LANTERN_SYM(get_loop, pw_thread_loop_get_loop)
+        LANTERN_SYM(props_new, pw_properties_new)
+        LANTERN_SYM(stream_new, pw_stream_new_simple)
+        LANTERN_SYM(stream_connect, pw_stream_connect)
+        LANTERN_SYM(stream_destroy, pw_stream_destroy)
+        LANTERN_SYM(dequeue, pw_stream_dequeue_buffer)
+        LANTERN_SYM(queue, pw_stream_queue_buffer)
+#undef LANTERN_SYM
+        x.init(nullptr, nullptr);
+        x.ok = true;
+        return x;
+    }();
+    return a;
+}
+
+} // namespace lantern_pw

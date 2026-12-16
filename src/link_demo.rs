@@ -94,11 +94,18 @@ struct DemoState {
     events: Vec<String>,
 }
 
+/// A pretend copy on this PC with the real lock and a fresh key, so the demo
+/// takes exactly the steps two real PCs do.
+fn locked(name: &str) -> Result<UdpLink, LinkError> {
+    let lock = lantern_lock::NoiseLock::generate().map_err(|_| LinkError::Io("Link couldn't set up its lock, so it won't connect.".into()))?;
+    UdpLink::with_lock(name, "127.0.0.1:0", Box::new(lock))
+}
+
 impl DemoState {
     fn new() -> Result<DemoState, LinkError> {
-        let here = UdpLink::new(&this_pc_name(), "127.0.0.1:0")?;
-        let other = UdpLink::new("Streaming PC (pretend)", "127.0.0.1:0")?;
-        let stranger = UdpLink::new("Unknown PC (pretend)", "127.0.0.1:0")?;
+        let here = locked(&this_pc_name())?;
+        let other = locked("Streaming PC (pretend)")?;
+        let stranger = locked("Unknown PC (pretend)")?;
         let raw = UdpSocket::bind("127.0.0.1:0").map_err(|e| LinkError::Io(e.to_string()))?;
         let mut s = DemoState {
             here,
@@ -341,7 +348,7 @@ pub fn pretend_copy(role: &str, dir: &str) -> anyhow::Result<()> {
         std::thread::sleep(Duration::from_millis(5));
         Ok(())
     };
-    let mut me = UdpLink::new(if role == "show" { "Streaming PC (pretend)" } else { "This PC (pretend)" }, "127.0.0.1:0")?;
+    let mut me = locked(if role == "show" { "Streaming PC (pretend)" } else { "This PC (pretend)" })?;
     let other_id;
     match role {
         "show" => {

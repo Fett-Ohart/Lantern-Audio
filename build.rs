@@ -7,6 +7,7 @@ use cxx_qt_build::{CxxQtBuilder, QmlModule};
 /// opened while the app runs, so the app still starts without PipeWire.
 fn pipewire_includes() -> Option<Vec<String>> {
     println!("cargo::rerun-if-env-changed=PKG_CONFIG_PATH");
+    println!("cargo::rerun-if-changed=cpp/pw_api.h");
     let out = std::process::Command::new("pkg-config").args(["--cflags-only-I", "libpipewire-0.3"]).output().ok()?;
     if !out.status.success() {
         println!("cargo::warning=PipeWire's development files weren't found, so the meters stay still. Install libpipewire-0.3-dev (Debian, Ubuntu), pipewire-devel (Fedora) or pipewire (Arch) to build them.");
@@ -35,6 +36,7 @@ fn main() {
                 "qml/Fader.qml",
                 "qml/ChannelStrip.qml",
                 "qml/PillButton.qml",
+                "qml/ReportBox.qml",
                 "qml/ChannelPage.qml",
                 "qml/MicPage.qml",
                 "qml/HeadphonesPage.qml",
@@ -74,8 +76,10 @@ fn main() {
         // Our own tray icon over D-Bus (see cpp/tray.cpp).
         .qt_module("DBus")
         .cpp_file("cpp/tray.cpp")
-        // Sound levels for the meters (see cpp/pw_meters.cpp).
-        .cpp_file("cpp/pw_meters.cpp");
+        // Sound levels for the meters, and Link sound in and out, through
+        // PipeWire (see cpp/pw_meters.cpp and cpp/pw_link_audio.cpp).
+        .cpp_file("cpp/pw_meters.cpp")
+        .cpp_file("cpp/pw_link_audio.cpp");
     // SAFETY: only adds include folders and one define for our own file.
     let builder = unsafe {
         builder.cc_builder(|cc| {

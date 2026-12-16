@@ -14,9 +14,12 @@
 //! sends a test sound (tones, music, or left-then-right). The test app
 //! reports back what it hears, and the page shows that.
 //!
-//! Only test sounds go out; nothing from the PC's real sound. The pairing
-//! here is still the stand-in from the foundation, NOT locked with keys,
-//! which is fine for test tones but not for real sound.
+//! Only test sounds go out; nothing from the PC's real sound. The link is
+//! locked with keys (crates/lantern-lock: SPAKE2 for the code, Noise for the
+//! keys and every packet). This install's secret key is kept in the user's
+//! config folder, readable by them only, and never logged or reported. If
+//! the lock can't be set up, Link doesn't start at all: it never falls back
+//! to an unlocked connection.
 
 use crate::link_api::*;
 use crate::link_udp::UdpLink;
@@ -24,7 +27,9 @@ use lantern_link::net::{self, LINK_PORT};
 use lantern_link::test_sound::{Pacer, Sound};
 use serde_json::json;
 use lantern_link::upnp;
+use lantern_lock::NoiseLock;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
@@ -36,6 +41,11 @@ pub const NET_NAME: &str = "Lantern Audio";
 
 struct NetState {
     link: UdpLink,
+    /// The home-network switch: lock the sound too (on by default). The
+    /// pairing, the keys and every message stay locked either way.
+    lock_sound: bool,
+    /// A privacy-safe bug report for the last thing that went wrong, if any.
+    report: String,
     sound: Sound,
     sending: bool,
     pacer: Option<Pacer>,
@@ -178,6 +188,69 @@ fn router_thread(look: RouterLook, port: u16, info: Arc<Mutex<RouterInfo>>, stop
 /// closing the test app's window tells this PC straight away anyway.
 const GONE_US: u64 = 30_000_000;
 
+/// Where this install's Link key is kept: next to the settings file.
+pub fn key_path() -> Option<PathBuf> {
+    crate::app_settings::settings_path().map(|p| p.with_file_name("link-key"))
+}
+
+/// Link couldn't set up its lock.
+pub struct LockFailure {
+    /// What happened, in plain words.
+    pub plain: String,
+    /// A privacy-safe bug report (see `failure_report`).
+    pub report: String,
+}
+
+/// This install's lock: the saved key, or a new one saved for next time.
+/// Tests get a fresh key each time and never touch the user's files.
+pub fn app_lock() -> Result<NoiseLock, LockFailure> {
+    let fail = |step: &str, kind: &str| LockFailure {
+        plain: "Link couldn't set up its lock (the part that keeps the sound private), so it won't connect. Nothing was sent. \
+                You can copy the details below for a bug report."
+            .into(),
+        report: failure_report(step, kind, None),
+    };
+    if cfg!(test) {
+        return NoiseLock::generate().map_err(|_| fail("making the key", "no random numbers"));
+    }
+    let path = key_path().ok_or_else(|| fail("finding the key file", "no home folder"))?;
+    lantern_lock::key_file::load_or_make(&path).map_err(|e| {
+        let kind = match e.kind() {
+            std::io::ErrorKind::InvalidData => "key file damaged",
+            std::io::ErrorKind::PermissionDenied => "key file not readable",
+            std::io::ErrorKind::NotFound => "config folder missing",
+            _ => "key file couldn't be read or saved",
+        };
+        fail("loading the key", kind)
+    })
+}
+
+/// The system's name and version, like "Linux Mint 22.1" or "SteamOS".
+fn system_name() -> String {
+    std::fs::read_to_string("/etc/os-release")
+        .ok()
+        .and_then(|t| t.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=").map(|v| v.trim_matches('"').to_string())))
+        .filter(|v| !v.is_empty() && v.len() < 80 && v.chars().all(|c| c.is_ascii_graphic() || c == ' '))
+        .unwrap_or_else(|| "Linux (unknown)".into())
+}
+
+/// A bug report for a Link problem that's safe to post anywhere: the app
+/// and system versions, the step that failed, the kind of error, the lock's
+/// library versions and packet counts. Never addresses, keys, codes, PC
+/// names or ids.
+pub fn failure_report(step: &str, kind: &str, totals: Option<&LinkTotals>) -> String {
+    let mut t = format!(
+        "Lantern Audio {} on {}\nLink step: {step}\nWhat went wrong: {kind}\nLock: {}\n",
+        env!("CARGO_PKG_VERSION"),
+        system_name(),
+        lantern_lock::ABOUT
+    );
+    if let Some(c) = totals {
+        t.push_str(&format!("Packets: {} refused, {} from outside allowed networks, {} unreadable\n", c.refused, c.outside, c.malformed));
+    }
+    t
+}
+
 impl NetState {
     /// Stop the test with the paired PC: stop sending and tell it.
     fn end_pairing(&mut self) {
@@ -215,6 +288,7 @@ impl NetState {
                     };
                 }
                 LinkEvent::Paired(id) => {
+                    self.report.clear();
                     // One test at a time: a new pairing ends the old one.
                     if self.paired.is_some_and(|old| old != id) {
                         self.end_pairing();
@@ -228,7 +302,8 @@ impl NetState {
                 LinkEvent::PairingFailed(id) => {
                     if self.asked == Some(id) {
                         self.asked = None;
-                        self.note = "Pairing stopped (too many wrong codes, or the code ran out). The other PC shows a new code soon; type that one.".into();
+                        self.note = "Pairing stopped (too many wrong codes, the code ran out, or the lock refused it). The other PC shows a new code soon; type that one.".into();
+                        self.report = failure_report("pairing", "pairing stopped before the keys were swapped", Some(&self.link.totals()));
                     }
                 }
                 LinkEvent::Forgotten(id) => {
@@ -247,6 +322,7 @@ impl NetState {
         {
             self.end_pairing();
             self.note = "The test app stopped answering for 30 seconds (its window was closed, or the network dropped), so the test has ended.".into();
+            self.report = failure_report("sending sound", "the other PC stopped answering", Some(&self.link.totals()));
         }
         match (self.sending, self.paired) {
             (true, Some(id)) => {
@@ -299,6 +375,12 @@ impl NetState {
             "roundTrip": self.paired.map(|id| (self.link.stats(id).round_trip_ms * 10.0).round() / 10.0).unwrap_or(0.0),
             "outside": self.link.totals().outside,
             "note": self.note,
+            "report": self.report,
+            "lockReal": self.link.lock_is_real(),
+            "lockSound": self.lock_sound,
+            // Whether the sound to the paired PC is locked right now: false
+            // only when both PCs have the home switch off and they're at home.
+            "soundLocked": self.paired.and_then(|id| self.link.sound_locked(id)).unwrap_or(true),
         })
     }
 }
@@ -318,13 +400,13 @@ impl LinkNet {
     /// home router to let the test app in from the internet. `port` is
     /// `LINK_PORT` except in tests.
     pub fn start(port: u16, router: RouterLook) -> Result<LinkNet, LinkError> {
-        Self::start_with(port, router, |_| {})
+        let lock = app_lock().map_err(|f| LinkError::Io(f.plain))?;
+        Self::start_locked(port, router, lock, |_| {})
     }
 
-    /// `start`, with a change to the copy before it runs (tests use this to
-    /// move its clock).
-    pub fn start_with(port: u16, router: RouterLook, setup: impl FnOnce(&mut UdpLink)) -> Result<LinkNet, LinkError> {
-        let link = UdpLink::new(NET_NAME, &format!("0.0.0.0:{port}")).map_err(|e| match e {
+    /// Start with this lock (from `app_lock`).
+    pub fn start_locked(port: u16, router: RouterLook, lock: NoiseLock, setup: impl FnOnce(&mut UdpLink)) -> Result<LinkNet, LinkError> {
+        let link = UdpLink::with_lock(NET_NAME, &format!("0.0.0.0:{port}"), Box::new(lock)).map_err(|e| match e {
             LinkError::Io(m) if m.contains("in use") => {
                 LinkError::Io(format!("Port {port} is already in use. Is another copy of Lantern Audio already open on this PC?"))
             }
@@ -336,6 +418,8 @@ impl LinkNet {
         setup(&mut link);
         let state = Arc::new(Mutex::new(NetState {
             link,
+            lock_sound: true,
+            report: String::new(),
             sound: Sound::Music,
             sending: false,
             pacer: None,
@@ -446,6 +530,15 @@ impl LinkNet {
         self.with(|s| s.sending = on)
     }
 
+    /// The home-network switch. Off lets the sound go unlocked to a paired
+    /// PC on the home network, and only if that PC's switch is off too.
+    pub fn set_lock_sound(&self, on: bool) {
+        self.with(|s| {
+            s.lock_sound = on;
+            s.link.set_lock_sound(on);
+        })
+    }
+
     pub fn snapshot(&self) -> serde_json::Value {
         let mut snap = self.with(|s| s.snapshot());
         let r = self.router.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -527,6 +620,11 @@ mod tests {
     use lantern_link::test_sound::identify;
     use std::net::IpAddr;
 
+    /// A copy with the real lock, as the test app and other copies have.
+    fn real(name: &str, bind: &str) -> UdpLink {
+        UdpLink::with_lock(name, bind, Box::new(NoiseLock::generate().unwrap())).unwrap()
+    }
+
     fn wait(net: &LinkNet, other: &mut UdpLink, mut cond: impl FnMut(&serde_json::Value, &mut UdpLink) -> bool) -> serde_json::Value {
         for _ in 0..800 {
             other.poll();
@@ -543,7 +641,7 @@ mod tests {
     fn a_test_app_pairs_and_hears_the_chosen_sound() {
         let net = LinkNet::start(47861, RouterLook::Off).unwrap();
         // The test app, as it does: says hello by address, then shows a code.
-        let mut app = UdpLink::new("Link test app", "127.0.0.1:0").unwrap();
+        let mut app = real("Link test app", "127.0.0.1:0");
         app.introduce("127.0.0.1:47861").unwrap();
         let mut lantern = None;
         for _ in 0..400 {
@@ -598,6 +696,45 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_pairing_gives_a_bug_report_with_nothing_private() {
+        let net = LinkNet::start(47872, RouterLook::Off).unwrap();
+        let mut app = real("Fett's Laptop", "127.0.0.1:0");
+        app.introduce("127.0.0.1:47872").unwrap();
+        let lantern = loop {
+            if let Some(LinkEvent::Found(p)) = app.poll().into_iter().find(|e| matches!(e, LinkEvent::Found(_))) {
+                break p.id;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let code = app.start_pairing(lantern).unwrap();
+        wait(&net, &mut app, |s, _| s["asked"] == true);
+        // Wrong codes until the pairing stops.
+        let wrong = if code == "111111" { "222222" } else { "111111" };
+        let s = wait(&net, &mut app, |s, _| {
+            if s["asked"] == true {
+                let _ = net.enter_code(wrong);
+            }
+            !s["report"].as_str().unwrap_or("").is_empty()
+        });
+        let report = s["report"].as_str().unwrap();
+        assert!(report.contains("Link step: pairing") && report.contains("Lock: Noise") && report.contains("Lantern Audio "), "{report}");
+        for private in ["127.0.0.1", "Fett", "Laptop", &code, wrong, &lantern.short()] {
+            assert!(!report.contains(private), "{private:?} in {report}");
+        }
+    }
+
+    #[test]
+    fn a_report_holds_versions_and_counts_only() {
+        let t = LinkTotals { refused: 3, outside: 1, malformed: 2, ..Default::default() };
+        let r = failure_report("loading the key", "key file damaged", Some(&t));
+        assert!(r.starts_with(&format!("Lantern Audio {} on ", env!("CARGO_PKG_VERSION"))), "{r}");
+        assert!(r.contains("Link step: loading the key\nWhat went wrong: key file damaged\n"), "{r}");
+        assert!(r.contains(lantern_lock::ABOUT) && r.contains("3 refused, 1 from outside allowed networks, 2 unreadable"), "{r}");
+        // No paths (the home folder holds the user's name).
+        assert!(!r.contains("/home") && !r.contains("link-key"), "{r}");
+    }
+
+    #[test]
     fn the_port_in_use_is_explained() {
         let _a = LinkNet::start(47862, RouterLook::Off).unwrap();
         let err = LinkNet::start(47862, RouterLook::Off).err().expect("second copy refused").to_string();
@@ -607,7 +744,7 @@ mod tests {
     #[test]
     fn this_copy_can_show_the_code_instead() {
         let net = LinkNet::start(47863, RouterLook::Off).unwrap();
-        let mut other = UdpLink::new("Other Lantern", "127.0.0.1:0").unwrap();
+        let mut other = real("Other Lantern", "127.0.0.1:0");
         net.connect(&other.address()).unwrap();
         wait(&net, &mut other, |s, _| !s["peers"].as_array().unwrap().is_empty());
         let code = net.start_pairing().unwrap();

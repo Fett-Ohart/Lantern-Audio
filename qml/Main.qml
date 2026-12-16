@@ -354,7 +354,9 @@ ApplicationWindow {
             LinkPage {
                 anchors.fill: parent; visible: window.page === 7
                 demo: settings.demo
+                lockSound: settings.link_lock_sound
                 onTryDemo: window.setDemo(true)
+                onLockSoundPicked: (on) => { settings.link_lock_sound = on; settings.save() }
             }
 
             // A profile that uses phantom power asks before turning it on,

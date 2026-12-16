@@ -13,7 +13,8 @@ GPL-3.0-or-later program (checked 2026-12-15):
 | Solar icons (`assets/vendor/solar`, `qml/style/IconPaths.qml`) | CC BY 4.0 | Yes, with the credit line kept |
 | Manrope font (`assets/fonts/manrope`) | SIL OFL 1.1 | Yes (the font keeps its own license) |
 | Qt 6 (system library, not in this repo) | LGPL-3.0 | Yes |
-| Every Rust library below | MIT, Apache-2.0, Unlicense, Zlib, Unicode-3.0 | Yes (Apache-2.0 fits GPL version 3, not version 2) |
+| snow and spake2 (`crates/snow`, `crates/spake2`), Lantern Link's lock | MIT OR Apache-2.0 | Yes (either one) |
+| Every Rust library below | MIT, Apache-2.0, Unlicense, Zlib, Unicode-3.0, BSD-3-Clause | Yes (Apache-2.0 fits GPL version 3, not version 2; BSD-3-Clause keeps its notice) |
 
 Our own changes to a copied library stay under that library's license, so
 `crates/beacn-lib` stays MIT and `crates/cxx-qt` and `crates/cxx` stay
@@ -47,20 +48,40 @@ next to them and must ship with every build.
   2018 The Manrope Project Authors. Cut from a variable font to static
   weights, which the OFL allows.
 
+## Lantern Link's lock (snow and spake2)
+
+Lantern Link locks the pairing and the sound with two well-known libraries,
+copied into the repo with their licenses (see each folder's `UPSTREAM.md`).
+We don't write our own cryptography.
+
+- snow (`crates/snow`), the Noise Protocol Framework, MIT OR Apache-2.0,
+  Copyright (c) 2021 Jake McGinty and the snow contributors. License texts:
+  crates/snow/LICENSE-MIT and crates/snow/LICENSE-APACHE.
+- spake2 (`crates/spake2`), from the RustCrypto PAKEs project, MIT OR
+  Apache-2.0, Copyright (c) 2017-2023 Brian Warner. License texts:
+  crates/spake2/LICENSE-MIT and crates/spake2/LICENSE-APACHE.
+
+The libraries they use are in the table below. curve25519-dalek and subtle
+are BSD-3-Clause: their copyright notice and license must ship with every
+build, like the others.
+
 ## The Lantern Link test app
 
-The test app (`crates/lantern-link`, program `lantern-link-tester`) uses no
-outside libraries, only Rust's standard library (MIT OR Apache-2.0). The
-Windows build is made with the MinGW-w64 toolchain, which adds its small
-start-up and runtime pieces to the program: the MinGW-w64 runtime (permissive
-licenses, mostly ZPL and MIT-style) and GCC's runtime library (GPL with the
-GCC Runtime Library Exception, which allows this). All of these fit
-GPL-3.0-or-later. On Windows it uses only Windows' own system files.
+The test app (`crates/lantern-link-tester`, program `lantern-link-tester`)
+uses Lantern Link (our own code) and the lock above, with the libraries
+they use. The Windows build is made with the MinGW-w64 toolchain, which adds
+its small start-up and runtime pieces to the program: the MinGW-w64 runtime
+(permissive licenses, mostly ZPL and MIT-style) and GCC's runtime library
+(GPL with the GCC Runtime Library Exception, which allows this). The Linux
+build is one self-contained file made with musl (MIT license), so it runs on
+older and newer Linux alike. All of these fit GPL-3.0-or-later. On Windows
+it uses only Windows' own system files.
 
 ## Every library in a Linux build
 
-Checked on 2026-12-15 with `cargo metadata` for x86_64 Linux. All of them
-are permissive (MIT, Apache-2.0, Unlicense, Zlib or Unicode-3.0). None is GPL or
+Checked on 2026-12-15 with `cargo metadata` for x86_64 Linux, and again on
+2026-12-16 when Lantern Link's lock was added. All of them are permissive
+(MIT, Apache-2.0, Unlicense, Zlib, Unicode-3.0 or BSD-3-Clause). None is GPL or
 any other copyleft license. When we hand out built copies, the license text
 of each library must ship with them; release packaging will gather those
 texts automatically.
@@ -69,6 +90,7 @@ texts automatically.
 |---|---|---|---|
 | aho-corasick | 1.1.5 | Unlicense OR MIT | https://github.com/BurntSushi/aho-corasick |
 | anstream | 1.0.1 | MIT OR Apache-2.0 | https://github.com/rust-cli/anstyle.git |
+| aead | 0.6.1 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits |
 | anstyle | 1.0.15 | MIT OR Apache-2.0 | https://github.com/rust-cli/anstyle.git |
 | anstyle-parse | 1.0.1 | MIT OR Apache-2.0 | https://github.com/rust-cli/anstyle.git |
 | anstyle-query | 1.1.6 | MIT OR Apache-2.0 | https://github.com/rust-cli/anstyle.git |
@@ -79,20 +101,35 @@ texts automatically.
 | autocfg | 1.5.2 | Apache-2.0 OR MIT | https://github.com/cuviper/autocfg |
 | beacn-lib | 0.4.6 | MIT | https://github.com/beacn-on-linux/beacn-lib (our copy: crates/beacn-lib) |
 | bitflags | 2.13.2 | MIT OR Apache-2.0 | https://github.com/bitflags/bitflags |
+| blake2 | 0.11.0 | MIT OR Apache-2.0 | https://github.com/RustCrypto/hashes |
+| block-buffer | 0.10.4 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils |
+| block-buffer | 0.12.2 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils |
 | byteorder | 1.5.1 | Unlicense OR MIT | https://github.com/BurntSushi/byteorder |
 | cc | 1.14.0 | MIT OR Apache-2.0 | https://github.com/rust-lang/cc-rs |
 | cfg-if | 1.0.5 | MIT OR Apache-2.0 | https://github.com/rust-lang/cfg-if |
 | cfg_aliases | 0.2.2 | MIT | https://github.com/katharostech/cfg_aliases |
+| chacha20 | 0.10.2 | MIT OR Apache-2.0 | https://github.com/RustCrypto/stream-ciphers |
+| chacha20poly1305 | 0.11.0 | Apache-2.0 OR MIT | https://github.com/RustCrypto/AEADs |
+| cipher | 0.5.2 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits |
 | clang-format | 0.3.0 | MIT OR Apache-2.0 | https://github.com/KDAB/clang-format-rs/ |
+| cmov | 0.5.4 | Apache-2.0 OR MIT | https://github.com/RustCrypto/utils |
 | codespan-reporting | 0.11.1 | Apache-2.0 | https://github.com/brendanzab/codespan |
 | codespan-reporting | 0.13.1 | Apache-2.0 | https://github.com/brendanzab/codespan |
 | colorchoice | 1.0.6 | MIT OR Apache-2.0 | https://github.com/rust-cli/anstyle.git |
 | concurrent-queue | 2.5.0 | Apache-2.0 OR MIT | https://github.com/smol-rs/concurrent-queue |
 | convert_case | 0.6.0 | MIT | https://github.com/rutrum/convert-case |
+| cpufeatures | 0.2.17 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils |
+| cpufeatures | 0.3.2 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils |
 | crossbeam-deque | 0.8.8 | MIT OR Apache-2.0 | https://github.com/crossbeam-rs/crossbeam |
 | crossbeam-epoch | 0.9.21 | MIT OR Apache-2.0 | https://github.com/crossbeam-rs/crossbeam |
 | crossbeam-utils | 0.8.23 | MIT OR Apache-2.0 | https://github.com/crossbeam-rs/crossbeam |
+| crypto-common | 0.1.7 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits |
+| crypto-common | 0.2.2 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits |
 | ctrlc | 3.5.4 | MIT OR Apache-2.0 | https://github.com/Detegr/rust-ctrlc.git |
+| ctutils | 0.4.9 | Apache-2.0 OR MIT | https://github.com/RustCrypto/utils |
+| curve25519-dalek | 4.1.3 | BSD-3-Clause | https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek |
+| curve25519-dalek | 5.1.0 | BSD-3-Clause | https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek |
+| curve25519-dalek-derive | 0.1.1 | MIT/Apache-2.0 | https://github.com/dalek-cryptography/curve25519-dalek |
 | cxx | 1.0.206 | MIT OR Apache-2.0 | https://github.com/dtolnay/cxx |
 | cxx-gen | 0.7.206 | MIT OR Apache-2.0 | https://github.com/dtolnay/cxx |
 | cxx-qt | 0.10.0 | MIT OR Apache-2.0 | https://github.com/KDAB/cxx-qt/ |
@@ -102,6 +139,8 @@ texts automatically.
 | cxx-qt-macro | 0.10.0 | MIT OR Apache-2.0 | https://github.com/KDAB/cxx-qt/ |
 | cxxbridge-flags | 1.0.206 | MIT OR Apache-2.0 | https://github.com/dtolnay/cxx |
 | cxxbridge-macro | 1.0.206 | MIT OR Apache-2.0 | https://github.com/dtolnay/cxx |
+| digest | 0.10.7 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits |
+| digest | 0.11.3 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits |
 | either | 1.19.0 | MIT OR Apache-2.0 | https://github.com/rayon-rs/either |
 | enum-map | 3.1.0 | MIT OR Apache-2.0 | https://codeberg.org/sugar700/enum-map |
 | enum-map-derive | 1.0.1 | MIT OR Apache-2.0 | https://codeberg.org/sugar700/enum-map |
@@ -119,10 +158,17 @@ texts automatically.
 | futures-io | 0.3.34 | MIT OR Apache-2.0 | https://github.com/rust-lang/futures-rs |
 | futures-lite | 2.7.0 | Apache-2.0 OR MIT | https://github.com/smol-rs/futures-lite |
 | futures-sink | 0.3.34 | MIT OR Apache-2.0 | https://github.com/rust-lang/futures-rs |
+| generic-array | 0.14.7 | MIT | https://github.com/fizyk20/generic-array.git |
+| getrandom | 0.2.17 | MIT OR Apache-2.0 | https://github.com/rust-random/getrandom |
+| getrandom | 0.4.4 | MIT OR Apache-2.0 | https://github.com/rust-random/getrandom |
 | hashbrown | 0.17.2 | MIT OR Apache-2.0 | https://github.com/rust-lang/hashbrown |
 | heck | 0.5.0 | MIT OR Apache-2.0 | https://github.com/withoutboats/heck |
+| hkdf | 0.12.4 | MIT OR Apache-2.0 | https://github.com/RustCrypto/KDFs/ |
+| hmac | 0.12.1 | MIT OR Apache-2.0 | https://github.com/RustCrypto/MACs |
+| hybrid-array | 0.4.16 | MIT OR Apache-2.0 | https://github.com/RustCrypto/hybrid-array |
 | indexmap | 2.15.0 | Apache-2.0 OR MIT | https://github.com/indexmap-rs/indexmap |
 | indoc | 2.0.8 | MIT OR Apache-2.0 | https://github.com/dtolnay/indoc |
+| inout | 0.2.6 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils |
 | is_terminal_polyfill | 1.70.2 | MIT OR Apache-2.0 | https://github.com/polyfill-rs/is_terminal_polyfill |
 | itoa | 1.0.19 | MIT OR Apache-2.0 | https://github.com/dtolnay/itoa |
 | jiff | 1.1.1 | Unlicense OR MIT | https://github.com/BurntSushi/jiff |
@@ -143,14 +189,17 @@ texts automatically.
 | paste | 1.0.15 | MIT OR Apache-2.0 | https://github.com/dtolnay/paste |
 | pin-project-lite | 0.2.19 | Apache-2.0 OR MIT | https://github.com/taiki-e/pin-project-lite |
 | polling | 3.12.0 | Apache-2.0 OR MIT | https://github.com/smol-rs/polling |
+| poly1305 | 0.9.1 | Apache-2.0 OR MIT | https://github.com/RustCrypto/universal-hashes |
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 | https://github.com/dtolnay/proc-macro2 |
 | qt-build-utils | 0.10.0 | MIT OR Apache-2.0 | https://github.com/KDAB/cxx-qt/ |
 | quote | 1.0.47 | MIT OR Apache-2.0 | https://github.com/dtolnay/quote |
+| rand_core | 0.6.4 | MIT OR Apache-2.0 | https://github.com/rust-random/rand |
 | rayon | 1.12.0 | MIT OR Apache-2.0 | https://github.com/rayon-rs/rayon |
 | rayon-core | 1.13.0 | MIT OR Apache-2.0 | https://github.com/rayon-rs/rayon |
 | regex | 1.13.2 | MIT OR Apache-2.0 | https://github.com/rust-lang/regex |
 | regex-automata | 0.4.19 | MIT OR Apache-2.0 | https://github.com/rust-lang/regex |
 | regex-syntax | 0.8.12 | MIT OR Apache-2.0 | https://github.com/rust-lang/regex |
+| rustc_version | 0.4.1 | MIT OR Apache-2.0 | https://github.com/djc/rustc-version-rs |
 | rustix | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | https://github.com/bytecodealliance/rustix |
 | rustversion | 1.0.23 | MIT OR Apache-2.0 | https://github.com/dtolnay/rustversion |
 | scopeguard | 1.2.0 | MIT OR Apache-2.0 | https://github.com/bluss/scopeguard |
@@ -159,12 +208,14 @@ texts automatically.
 | serde_core | 1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
 | serde_derive | 1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
 | serde_json | 1.0.157 | MIT OR Apache-2.0 | https://github.com/serde-rs/json |
+| sha2 | 0.10.9 | MIT OR Apache-2.0 | https://github.com/RustCrypto/hashes |
 | shlex | 2.0.1 | MIT OR Apache-2.0 | https://github.com/comex/rust-shlex |
 | slab | 0.4.12 | MIT | https://github.com/tokio-rs/slab |
 | spin | 0.9.9 | MIT | https://github.com/mvdnes/spin-rs.git |
 | static_assertions | 1.1.0 | MIT OR Apache-2.0 | https://github.com/nvzqz/static-assertions-rs |
 | strum | 0.28.0 | MIT | https://github.com/Peternator7/strum |
 | strum_macros | 0.28.0 | MIT | https://github.com/Peternator7/strum |
+| subtle | 2.6.1 | BSD-3-Clause | https://github.com/dalek-cryptography/subtle |
 | syn | 2.0.119 | MIT OR Apache-2.0 | https://github.com/dtolnay/syn |
 | syn | 3.0.10 | MIT OR Apache-2.0 | https://github.com/dtolnay/syn |
 | termcolor | 1.4.1 | Unlicense OR MIT | https://github.com/BurntSushi/termcolor |
@@ -172,11 +223,14 @@ texts automatically.
 | thiserror | 2.0.21 | MIT OR Apache-2.0 | https://github.com/dtolnay/thiserror |
 | thiserror-impl | 1.0.69 | MIT OR Apache-2.0 | https://github.com/dtolnay/thiserror |
 | thiserror-impl | 2.0.21 | MIT OR Apache-2.0 | https://github.com/dtolnay/thiserror |
+| typenum | 1.20.1 | MIT OR Apache-2.0 | https://github.com/paholg/typenum |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | https://github.com/dtolnay/unicode-ident |
 | unicode-segmentation | 1.14.0 | MIT OR Apache-2.0 | https://github.com/unicode-rs/unicode-segmentation |
 | unicode-width | 0.1.14 | MIT OR Apache-2.0 | https://github.com/unicode-rs/unicode-width |
 | unicode-width | 0.2.3 | MIT OR Apache-2.0 | https://github.com/unicode-rs/unicode-width |
+| universal-hash | 0.6.1 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits |
 | utf8parse | 0.2.2 | Apache-2.0 OR MIT | https://github.com/alacritty/vte |
+| version_check | 0.9.5 | MIT/Apache-2.0 | https://github.com/SergioBenitez/version_check |
 | web-time | 1.1.0 | MIT OR Apache-2.0 | https://github.com/daxpedda/web-time |
 | which | 8.0.7 | MIT | https://github.com/harryfei/which-rs.git |
 | zmij | 1.0.23 | MIT | https://github.com/dtolnay/zmij |

@@ -21,6 +21,7 @@ mod link_demo;
 mod link_hub;
 mod link_net;
 mod meters;
+mod link_audio;
 pub(crate) use lantern_link::link_udp;
 mod profiles;
 mod pw_config;

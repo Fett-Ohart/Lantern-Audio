@@ -26,6 +26,7 @@ pub mod qobject {
         #[qproperty(QString, minimize_action)]
         #[qproperty(bool, start_in_tray)]
         #[qproperty(bool, own_title_bar)]
+        #[qproperty(bool, link_lock_sound)]
         #[qproperty(bool, start_at_login)]
         #[qproperty(bool, started_at_login)]
         type AppSettings = super::AppSettingsRust;
@@ -62,11 +63,22 @@ pub struct Saved {
     /// Draw our own title bar instead of the desktop's. On Wayland this is
     /// the only way our minimize button can hide the window to the tray.
     pub own_title_bar: bool,
+    /// Lantern Link's home-network switch: lock the sound too. On unless
+    /// the person turned it off.
+    pub link_lock_sound: bool,
 }
 
 impl Default for Saved {
     fn default() -> Self {
-        Self { theme: "midnight".into(), demo: false, close_action: "tray".into(), minimize_action: "tray".into(), start_in_tray: false, own_title_bar: true }
+        Self {
+            theme: "midnight".into(),
+            demo: false,
+            close_action: "tray".into(),
+            minimize_action: "tray".into(),
+            start_in_tray: false,
+            own_title_bar: true,
+            link_lock_sound: true,
+        }
     }
 }
 
@@ -92,6 +104,7 @@ pub fn load(path: &Path) -> Saved {
     };
     let start_in_tray = saved.get("start_in_tray").and_then(|v| v.as_bool()).unwrap_or(false);
     let own_title_bar = saved.get("own_title_bar").and_then(|v| v.as_bool()).unwrap_or(true);
+    let link_lock_sound = saved.get("link_lock_sound").and_then(|v| v.as_bool()).unwrap_or(true);
     Saved {
         theme: theme.into(),
         demo,
@@ -99,6 +112,7 @@ pub fn load(path: &Path) -> Saved {
         minimize_action: pick("minimize_action", &MINIMIZE_ACTIONS),
         start_in_tray,
         own_title_bar,
+        link_lock_sound,
     }
 }
 
@@ -115,6 +129,7 @@ pub fn store(path: &Path, s: &Saved) -> std::io::Result<()> {
         "minimize_action": s.minimize_action,
         "start_in_tray": s.start_in_tray,
         "own_title_bar": s.own_title_bar,
+        "link_lock_sound": s.link_lock_sound,
     });
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_string_pretty(&json)?)?;
@@ -128,6 +143,7 @@ pub struct AppSettingsRust {
     minimize_action: QString,
     start_in_tray: bool,
     own_title_bar: bool,
+    link_lock_sound: bool,
     /// Whether the login entry is there (src/autostart.rs). Not kept in
     /// the settings file: the entry itself is the setting.
     start_at_login: bool,
@@ -147,6 +163,7 @@ impl Default for AppSettingsRust {
             minimize_action: QString::from(&saved.minimize_action),
             start_in_tray: saved.start_in_tray,
             own_title_bar: saved.own_title_bar,
+            link_lock_sound: saved.link_lock_sound,
             start_at_login: crate::autostart::is_on(),
             started_at_login: std::env::var("LANTERN_LOGIN").is_ok_and(|v| v == "1"),
         }
@@ -163,6 +180,7 @@ impl qobject::AppSettings {
             minimize_action: self.minimize_action().to_string(),
             start_in_tray: *self.start_in_tray(),
             own_title_bar: *self.own_title_bar(),
+            link_lock_sound: *self.link_lock_sound(),
         };
         if let Err(e) = store(&path, &s) {
             log::warn!("couldn't save settings to {}: {e}", path.display());
@@ -262,6 +280,22 @@ mod tests {
         // Older files without the option, or an odd value, mean on.
         std::fs::write(&p, r#"{"own_title_bar": "no"}"#).unwrap();
         assert!(load(&p).own_title_bar);
+    }
+
+    #[test]
+    fn link_sound_lock_is_on_by_default_and_saves() {
+        assert!(Saved::default().link_lock_sound);
+        let p = tmp("link-lock");
+        for on in [false, true] {
+            let s = Saved { link_lock_sound: on, ..Saved::default() };
+            store(&p, &s).unwrap();
+            assert_eq!(load(&p), s);
+        }
+        // Older files, or an odd value, mean locked.
+        std::fs::write(&p, r#"{"link_lock_sound": 0}"#).unwrap();
+        assert!(load(&p).link_lock_sound);
+        std::fs::write(&p, "{}").unwrap();
+        assert!(load(&p).link_lock_sound);
     }
 
     #[test]

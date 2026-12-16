@@ -485,6 +485,9 @@ Item {
         step("link net", function () {
             check("the test-with-another-PC panel shows in demo mode", shown(find("linknet")))
             check("it starts switched off", !LinkHub.net_running)
+            var d = find("linknetdesc"), tg = find("linknettoggle")
+            check("its description ends above the switch, not on top of it",
+                  d.mapToItem(null, 0, d.height).y <= tg.mapToItem(null, 0, 0).y - 4)
             check("a pretend home router is used for this test", LinkHub.net_test_router("open"))
             find("linknettoggle").flip()
             check("switching it on starts listening", LinkHub.net_running && net().on === true, LinkHub.net_error)
@@ -509,6 +512,22 @@ Item {
             find("linknetconnectaddr").text = "224.0.0.1"
             find("linknetconnect").clicked()
             check("an address no PC can have is refused in plain words", find("linknetnote").text.indexOf("isn't an address another PC can have") >= 0, find("linknetnote").text)
+            // The real lock and the home-network switch (owner, Dec 16 2026).
+            check("Link uses the real lock", net().lockReal === true)
+            check("the sound lock switch is on by default", shown(find("linknetlocksound")) && find("linknetlocksound").checked && net().lockSound === true)
+            check("it says only the paired PC can hear the sound", find("linknetlocknote").text.indexOf("Only the PC you paired with") === 0, find("linknetlocknote").text)
+            find("linknetlocksound").flip()
+            check("turning it off reaches Link and the settings", !find("linknetlocksound").checked && net().lockSound === false && !settings.link_lock_sound)
+            var note = find("linknetlocknote").text
+            check("turning it off gets a calm note: an extra step we recommend at home", note.indexOf("extra safety step we recommend") >= 0 && note.indexOf("both have this switch off") >= 0, note)
+            check("and says pairing, keys and internet sound stay locked", note.indexOf("Pairing and the keys always stay locked") >= 0 && note.indexOf("over the internet the sound is always locked") >= 0, note)
+            check("the switch is saved", diagnostics.saved_settings().indexOf("\"link_lock_sound\": false") >= 0, diagnostics.saved_settings())
+        })
+        shot("midnight-link-sound-unlocked-note")
+        step("link net lock on again", function () {
+            find("linknetlocksound").flip()
+            check("turning it back on locks the sound again", find("linknetlocksound").checked && net().lockSound === true && settings.link_lock_sound)
+            check("and that's saved too", diagnostics.saved_settings().indexOf("\"link_lock_sound\": true") >= 0)
         })
         shot("midnight-link-test-another-pc")
         step("link net off", function () {

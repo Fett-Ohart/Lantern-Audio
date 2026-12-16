@@ -13,7 +13,11 @@ import LanternAudio
 Flickable {
     id: page
     property bool demo: false
+    // Lantern Link's home-network switch (saved in the settings).
+    property bool lockSound: true
     signal tryDemo()
+    signal lockSoundPicked(bool on)
+    onLockSoundChanged: LinkHub.net_set_lock_sound(lockSound)
     readonly property var t: Theme.c
     readonly property var s: LinkHub.state_json ? JSON.parse(LinkHub.state_json) : ({ running: false })
     readonly property bool on: LinkHub.running && s.running === true
@@ -34,7 +38,7 @@ Flickable {
         if (!demo && LinkHub.net_running) LinkHub.net_stop()
     }
     onDemoChanged: sync()
-    Component.onCompleted: sync()
+    Component.onCompleted: { LinkHub.net_set_lock_sound(lockSound); sync() }
     Timer { interval: 200; repeat: true; running: page.visible && LinkHub.running; onTriggered: LinkHub.refresh() }
     Timer { interval: 250; repeat: true; running: page.visible && LinkHub.net_running; onTriggered: LinkHub.net_refresh() }
 
@@ -204,7 +208,7 @@ Flickable {
         id: netPanel
         objectName: "linknet"
         visible: page.demo
-        x: 24; y: 528; width: 1132; height: Math.max(330, netLeft.y + netLeft.height + 20)
+        x: 24; y: 528; width: 1132; height: Math.max(330, netLeft.y + netLeft.height + 20, netRight.visible ? netRight.y + netRight.height + 20 : 0)
         readonly property var r: page.netOn && page.n.remote ? page.n.remote : null
         // What the home router said about letting the test app in.
         readonly property var router: page.netOn && page.n.router ? page.n.router : ({ state: "looking", outside: "", why: "", noLimit: false })
@@ -231,20 +235,25 @@ Flickable {
         }
 
         Txt { x: 20; y: 16; text: "Test with a PC somewhere else"; font.pixelSize: 16; font.weight: Font.DemiBold }
-        Txt { x: 20; y: 42; width: 700; wrapMode: Text.WordWrap; color: page.t.dim; font.pixelSize: 12
-            text: "Send a test sound to the Lantern Link test app on another PC, at home or in another home over the internet. No Beacn gear needed. Only test sounds go out, never your real sound." }
+        Txt { id: netDesc; objectName: "linknetdesc"; x: 20; y: 42; width: 1090; wrapMode: Text.WordWrap; color: page.t.dim; font.pixelSize: 12
+            text: "Send a test sound to the Lantern Link test app on another PC, at home or in another home over the internet. No Beacn gear needed. Only test sounds go out, never your real sound. The pairing and the sound are locked with keys, so only the PC you pair with can hear it." }
         Toggle {
             objectName: "linknettoggle"
-            x: 20; y: 86
+            id: netToggle
+            x: 20; y: netDesc.y + netDesc.height + 12
             label: "Let the test app connect"
             checked: page.netOn
             onToggled: (v) => { if (v) LinkHub.net_start(); else LinkHub.net_stop() }
         }
-        Txt {
-            objectName: "linkneterror"
-            x: 20; y: 122; width: 520; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.danger
+        Column {
+            x: 20; y: netToggle.y + 36; width: 520; spacing: 8
             visible: !page.netOn && LinkHub.net_error !== ""
-            text: LinkHub.net_error
+            Txt {
+                objectName: "linkneterror"
+                width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.danger
+                text: LinkHub.net_error
+            }
+            ReportBox { visible: LinkHub.net_report !== ""; report: LinkHub.net_report }
         }
 
         // Holds the text for "Copy the address" (QML copies from a text box).
@@ -253,7 +262,7 @@ Flickable {
         // Where to connect, then pairing
         Column {
             id: netLeft
-            x: 20; y: 122; width: 520; spacing: 8
+            x: 20; y: netToggle.y + 36; width: 520; spacing: 8
             visible: page.netOn
             Txt {
                 objectName: "linknetaddress"
@@ -301,6 +310,7 @@ Flickable {
             }
             Txt { objectName: "linknetnote"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim
                 visible: text !== ""; text: page.netOn ? (LinkHub.net_error !== "" ? LinkHub.net_error : page.n.note) : "" }
+            ReportBox { visible: page.netOn && !page.n.paired && (page.n.report || "") !== ""; report: page.netOn ? (page.n.report || "") : "" }
             // For another copy of Lantern Audio, or when the test app can't reach this PC.
             Row {
                 spacing: 8; visible: page.netOn && !page.n.paired
@@ -319,7 +329,8 @@ Flickable {
 
         // What to send, and what the other PC hears
         Column {
-            x: 580; y: 86; width: 530; spacing: 10
+            id: netRight
+            x: 580; y: netToggle.y; width: 530; spacing: 10
             visible: page.netOn
             Row {
                 spacing: 8
@@ -340,6 +351,28 @@ Flickable {
                 checked: page.netOn && page.n.sending
                 opacity: page.netOn && page.n.paired ? 1 : 0.4
                 onToggled: (v) => { if (page.netOn && page.n.paired) LinkHub.net_set_sending(v) }
+            }
+            // The home-network switch (owner, Dec 16 2026): on by default,
+            // with a clear but calm word about turning it off.
+            Toggle {
+                objectName: "linknetlocksound"
+                label: "Lock the sound (recommended)"
+                checked: page.lockSound
+                onToggled: (v) => page.lockSoundPicked(v)
+            }
+            Txt {
+                objectName: "linknetlocknote"
+                width: 530; wrapMode: Text.WordWrap; font.pixelSize: 11
+                color: page.lockSound ? page.t.faint : page.t.dim
+                text: page.lockSound
+                    ? "Only the PC you paired with can hear the sound."
+                    : "At home, locking the sound is an extra safety step we recommend, so we suggest leaving it on. With it off, the sound goes across unlocked only while both PCs are on your home network and both have this switch off. Pairing and the keys always stay locked, and over the internet the sound is always locked."
+            }
+            Txt {
+                objectName: "linknetsoundlocked"
+                visible: page.netOn && page.n.paired
+                font.pixelSize: 12; color: page.n.soundLocked === false ? page.t.text : page.t.dim
+                text: page.n.soundLocked === false ? "Sound right now: not locked (both PCs are at home with the switch off)" : "Sound right now: locked"
             }
             Panel {
                 inset: true; width: 530; height: 128
@@ -380,7 +413,7 @@ Flickable {
             width: parent.width; wrapMode: Text.WordWrap; color: page.t.faint; font.pixelSize: 12
             text: "Lantern Link is Lantern Audio's own way to send sound between PCs. It does the same job as Beacn's Link but doesn't work with Beacn's Link app. "
                 + "In this early version it runs between pretend copies on this PC, or sends test sounds to the Lantern Link test app on another PC. "
-                + "Sound isn't played out loud here yet, and pairing isn't locked with keys yet. A small receiver for Windows PCs comes later."
+                + "Sound isn't played out loud here yet. A small receiver for Windows PCs comes later."
         }
     }
 }

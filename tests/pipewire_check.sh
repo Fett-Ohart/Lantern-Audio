@@ -15,7 +15,7 @@ for t in pipewire wireplumber pw-dump dbus-run-session python3; do
 done
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
-trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/meters.txt "$work"/dump.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
+trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/meters.txt "$work"/linksound.txt "$work"/dump.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
 mkdir -p "$work/run" "$work/cfg/pipewire/pipewire.conf.d" "$work/cfg/wireplumber"
 chmod 700 "$work/run"
 # WirePlumber's Bluetooth part stops it where there's no login manager.
@@ -70,6 +70,7 @@ timeout 60 dbus-run-session -- sh -c '
         "$LIVE" --ignored --exact --nocapture sound_graph::tests::live_control_on_a_real_pipewire > live.txt 2>&1 || true
         pw-play --target lantern_audio.channel.chat tone.wav > /dev/null 2>&1 & T=$!
         "$LIVE" --ignored --exact --nocapture meters::tests::live_meters_on_a_real_pipewire > meters.txt 2>&1 || true
+        "$LIVE" --ignored --exact --nocapture link_audio::tests::live_link_sound_on_a_real_pipewire > linksound.txt 2>&1 || true
         kill $T 2>/dev/null || true
     fi
     kill $G $W $P; wait' 2>/dev/null || true
@@ -144,6 +145,11 @@ if os.path.exists("meters.txt"):
     check("the meters hear a tone in Chat and nothing in Music", "METERS PASSED" in m, m.splitlines()[-6:])
 else:
     check("meters test ran", False, "no meters.txt")
+if os.path.exists("linksound.txt"):
+    m = open("linksound.txt").read()
+    check("Link reads Chat in 5 ms blocks and plays it out of a Link mic", "LINKSOUND PASSED" in m, m.splitlines()[-6:])
+else:
+    check("Link sound test ran", False, "no linksound.txt")
 print("PIPEWIRE PASSED" if fails == 0 else "PIPEWIRE FAILED %d" % fails)
 sys.exit(1 if fails else 0)
 PY

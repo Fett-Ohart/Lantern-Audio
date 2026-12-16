@@ -28,6 +28,8 @@ pub mod qobject {
         #[qproperty(bool, net_running)]
         #[qproperty(QString, net_json)]
         #[qproperty(QString, net_error)]
+        /// A privacy-safe bug report when Link couldn't start (empty if it did).
+        #[qproperty(QString, net_report)]
         type LinkHub = super::LinkHubRust;
 
         /// Start the pretend copies (demo mode).
@@ -95,6 +97,11 @@ pub mod qobject {
         #[qinvokable]
         fn net_set_sending(self: Pin<&mut LinkHub>, on: bool);
 
+        /// The home-network switch: lock the sound too (on by default).
+        /// Kept for the next start as well.
+        #[qinvokable]
+        fn net_set_lock_sound(self: Pin<&mut LinkHub>, on: bool);
+
         /// Read the latest counts into `net_json`.
         #[qinvokable]
         fn net_refresh(self: Pin<&mut LinkHub>);
@@ -122,7 +129,11 @@ pub struct LinkHubRust {
     net_running: bool,
     net_json: QString,
     net_error: QString,
+    net_report: QString,
     net: Option<LinkNet>,
+    /// The home-network switch as last set by the page (None: never set,
+    /// which means on).
+    lock_sound: Option<bool>,
     /// The last note shown, so an old typing mistake is cleared once
     /// something new happens.
     net_last_note: String,
@@ -231,8 +242,19 @@ impl qobject::LinkHub {
         if self.rust().net.is_some() {
             return true;
         }
-        match LinkNet::start(lantern_link::net::LINK_PORT, self.rust().router_look()) {
+        // The lock first: without it, Link doesn't start at all.
+        let lock = match crate::link_net::app_lock() {
+            Ok(l) => l,
+            Err(f) => {
+                self.as_mut().set_net_report(QString::from(&f.report));
+                self.set_net_error(QString::from(&f.plain));
+                return false;
+            }
+        };
+        self.as_mut().set_net_report(QString::default());
+        match LinkNet::start_locked(lantern_link::net::LINK_PORT, self.rust().router_look(), lock, |_| {}) {
             Ok(n) => {
+                n.set_lock_sound(self.rust().lock_sound.unwrap_or(true));
                 self.as_mut().rust_mut().net = Some(n);
                 self.as_mut().set_net_error(QString::default());
                 self.as_mut().set_net_running(true);
@@ -321,6 +343,14 @@ impl qobject::LinkHub {
     fn net_set_sending(mut self: Pin<&mut Self>, on: bool) {
         if let Some(n) = &self.rust().net {
             n.set_sending(on);
+        }
+        self.as_mut().net_refresh();
+    }
+
+    fn net_set_lock_sound(mut self: Pin<&mut Self>, on: bool) {
+        self.as_mut().rust_mut().lock_sound = Some(on);
+        if let Some(n) = &self.rust().net {
+            n.set_lock_sound(on);
         }
         self.as_mut().net_refresh();
     }
