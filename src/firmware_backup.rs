@@ -10,17 +10,16 @@
 //! device at all, and nothing here sends a packet to one.
 //!
 //! Real gear (EXPERIMENTAL, the project owner, Dec 16 2026: keep features in
-//! so testers can try them): [`read_from_real_device`] uses the standard USB
-//! firmware mode (DFU), and only its two reading requests, GETSTATUS and
-//! UPLOAD, through [`DfuPort`], which can't send anything else. It reads only
-//! from a device that already shows DFU mode and says it can give its
-//! firmware back. It never switches a device into firmware mode (DETACH):
-//! that could leave the device stuck until it's unplugged. Nobody upstream
-//! has documented how Beacn gear gives firmware back (checked Dec 16 2026:
-//! beacn-lib and beacn-utility have no firmware read), so this is untested
-//! on real gear and the window says so. Simulated devices (`LANTERN_SIM`)
-//! give made-up images from `beacn_lib::sim`; demo (pretend) devices have no
-//! firmware to read.
+//! so testers can try them, and "Add the switch"): the standard USB
+//! firmware mode (DFU). Its two reading requests, GETSTATUS and UPLOAD, go
+//! through [`DfuPort`], which can't send anything else. Switching a device
+//! into firmware mode and back (DETACH, a USB reset) is in
+//! `firmware_switch.rs`. Nothing here or there can write firmware. Nobody
+//! upstream has documented how Beacn gear gives firmware back (checked Dec
+//! 16 2026: beacn-lib and beacn-utility have no firmware read), so this is
+//! untested on real gear and the window says so. Simulated devices
+//! (`LANTERN_SIM`) pretend to switch and give made-up images from
+//! `beacn_lib::sim`; demo (pretend) devices have no firmware to read.
 //!
 //! What can be looked at safely on real gear already: the USB descriptors
 //! Linux keeps for every device in `/sys`. Reading that file doesn't talk to
@@ -126,6 +125,8 @@ pub enum BackupError {
     BadBackup(String),
     /// A backup made for another model.
     WrongModel { backup: String, device: String },
+    /// The person pressed Stop.
+    Cancelled,
 }
 
 impl fmt::Display for BackupError {
@@ -143,6 +144,7 @@ impl fmt::Display for BackupError {
             BackupError::Save(why) => write!(f, "The backup couldn't be saved: {why}. Nothing was left behind; pick another folder or free some space and try again."),
             BackupError::BadBackup(why) => write!(f, "This isn't a good firmware backup: {why}."),
             BackupError::WrongModel { backup, device } => write!(f, "This backup is from a {backup}, not a {device}."),
+            BackupError::Cancelled => write!(f, "Stopped, so no backup was made."),
         }
     }
 }
@@ -154,8 +156,10 @@ impl std::error::Error for BackupError {}
 pub enum NoRead {
     /// The device shows no firmware mode at all.
     NotShown,
-    /// It would have to be switched into firmware mode first.
-    NeedsSwitch,
+    /// It said no to switching into firmware mode.
+    SwitchRefused,
+    /// It was asked to switch into firmware mode but stayed as it was.
+    DidntSwitch,
     /// It's in firmware mode but says it can't give its firmware back.
     NoUpload,
     /// It answered, but isn't ready to give its firmware back.
@@ -168,59 +172,21 @@ impl fmt::Display for NoRead {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             NoRead::NotShown => "This device doesn't offer a way to read its firmware back while it's running, so it can't be backed up yet. Nothing was sent to it and nothing changed.",
-            NoRead::NeedsSwitch => "This device can only give its firmware back after switching into a special firmware mode. Lantern Audio doesn't switch it, because that could leave the device stuck until it's unplugged. Nothing was changed.",
-            NoRead::NoUpload => "This device is in firmware mode but says it can't give its firmware back. Nothing was changed.",
+            NoRead::SwitchRefused => "The device said no to switching into its firmware mode, so it stayed as it was. Nothing was changed.",
+            NoRead::DidntSwitch => "The device didn't switch into its firmware mode, so nothing was read. Nothing was changed.",
+            NoRead::NoUpload => "This device says it can't give its firmware back. Nothing was changed.",
             NoRead::NotReady => "The device isn't ready to give its firmware back right now. Unplug it, plug it back in, then try again. Nothing was changed.",
             NoRead::CantLook => "Lantern Audio couldn't look at this device's USB details, so it didn't try to read anything. Nothing was changed.",
         })
     }
 }
 
-/// Something that can give a device's firmware image. Read-only by design:
-/// there is no write counterpart.
-pub trait FirmwareReader {
-    fn read(&self, target: &Target) -> Result<Vec<u8>, BackupError>;
-    /// How big the device says its firmware is, when it says. Two reads
-    /// cut short at the same place would match each other, so this is what
-    /// catches them.
-    fn expected_size(&self, _target: &Target) -> Option<usize> {
-        None
-    }
-}
-
-/// The reader the app uses: simulated devices through `beacn_lib::sim`,
-/// real ones through [`read_from_real_device`].
-pub struct LiveReader;
-
-impl FirmwareReader for LiveReader {
-    fn read(&self, target: &Target) -> Result<Vec<u8>, BackupError> {
-        match route(&target.id) {
-            Route::Pretend => Err(BackupError::Pretend),
-            Route::Unknown => Err(BackupError::Unplugged),
-            Route::Simulated(address) => read_simulated(address),
-            Route::Real { bus, address } => read_from_real_device(bus, address, target.kind),
-        }
-    }
-    fn expected_size(&self, target: &Target) -> Option<usize> {
-        match route(&target.id) {
-            Route::Simulated(address) => beacn_lib::sim::current()?
-                .devices()
-                .into_iter()
-                .find(|d| d.address() == address && d.is_plugged())
-                .map(|d| d.firmware_size()),
-            // Real gear: worked out at the real-gear check, from what the
-            // device reports, before reads are turned on.
-            _ => None,
-        }
-    }
-}
-
 /// Where Linux keeps every USB device's details.
 pub const SYS_USB: &str = "/sys/bus/usb/devices";
 
-/// The only requests Lantern Audio ever sends for a firmware backup. Both
-/// are standard USB firmware-mode (DFU) requests that read: there is no way
-/// to name a download, erase, detach, abort or vendor request here.
+/// The two reading requests of the standard USB firmware mode (DFU). There
+/// is no way to name a download, erase, abort, clear-status or vendor
+/// request here; switching modes is `firmware_switch::Nudge`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DfuRead {
     /// GETSTATUS (request 3): six bytes saying how the device is doing.
@@ -274,9 +240,8 @@ pub trait DfuPort {
 /// Read the whole firmware through UPLOAD, piece by piece, until the device
 /// sends a short piece (the standard end of an upload). A device that isn't
 /// idle and error-free first is left alone. If the image would pass the size
-/// limit, reading stops; nothing is sent to wind the device back (that
-/// request writes), and unplugging it clears it.
-pub fn dfu_upload(port: &mut dyn DfuPort, transfer_size: u16) -> Result<Vec<u8>, BackupError> {
+/// limit, or `stop` says to stop, reading stops between pieces.
+pub fn dfu_upload(port: &mut dyn DfuPort, transfer_size: u16, stop: &dyn Fn() -> bool) -> Result<Vec<u8>, BackupError> {
     let status = port.read(DfuRead::Status)?;
     // bStatus 0 is OK; bState 2 is dfuIDLE, 9 is dfuUPLOAD-IDLE.
     if status.len() < 6 || status[0] != 0 || !matches!(status[4], 2 | 9) {
@@ -286,6 +251,9 @@ pub fn dfu_upload(port: &mut dyn DfuPort, transfer_size: u16) -> Result<Vec<u8>,
     let mut out = Vec::new();
     let mut block: u16 = 0;
     loop {
+        if stop() {
+            return Err(BackupError::Cancelled);
+        }
         let piece = port.read(DfuRead::Upload { block, length })?;
         if piece.len() > usize::from(length) {
             return Err(BackupError::ReadFailed);
@@ -302,9 +270,9 @@ pub fn dfu_upload(port: &mut dyn DfuPort, transfer_size: u16) -> Result<Vec<u8>,
 }
 
 /// The real USB port: one claimed interface, and only `control_in`.
-struct UsbPort {
-    iface: beacn_lib::nusb::Interface,
-    number: u8,
+pub(crate) struct UsbPort {
+    pub(crate) iface: beacn_lib::nusb::Interface,
+    pub(crate) number: u8,
 }
 
 impl DfuPort for UsbPort {
@@ -321,85 +289,38 @@ impl DfuPort for UsbPort {
     }
 }
 
-/// EXPERIMENTAL: read firmware from real Beacn gear, read-only.
-///
-/// Looks at the device's USB details in /sys first (that doesn't talk to
-/// the device). Only a device that already shows firmware mode (DFU) and
-/// says it can give its firmware back is opened; then only GETSTATUS and
-/// UPLOAD are sent, through [`DfuPort`]. Anything else ends cleanly with
-/// plain words and nothing sent. Never runs while simulated USB is on.
-pub fn read_from_real_device(bus: u32, address: u8, _kind: DeviceKind) -> Result<Vec<u8>, BackupError> {
-    if beacn_lib::sim::current().is_some() {
-        return Err(BackupError::Unplugged);
+/// Where a device is, for the switch, or why it can't be backed up.
+pub fn spot_for(target: &Target) -> Result<crate::firmware_switch::Spot, BackupError> {
+    use crate::firmware_switch::{SimUsb, SysUsb};
+    match route(&target.id) {
+        Route::Pretend => Err(BackupError::Pretend),
+        Route::Unknown => Err(BackupError::Unplugged),
+        Route::Simulated(address) => SimUsb::spot_of(address).ok_or(BackupError::Unplugged),
+        // Real gear is never touched while simulated USB is on.
+        Route::Real { .. } if beacn_lib::sim::current().is_some() => Err(BackupError::Unplugged),
+        Route::Real { bus, address } => SysUsb::spot_of(Path::new(SYS_USB), bus, address).ok_or(BackupError::NoRead(NoRead::CantLook)),
     }
-    let caps = real_caps(Path::new(SYS_USB), bus, address)?;
-    let mut port = open_port(bus, address, caps.interface)?;
-    dfu_upload(&mut port, caps.transfer_size)
 }
 
-/// What the device's descriptors allow, or why it can't be read.
-fn real_caps(sys_root: &Path, bus: u32, address: u8) -> Result<DfuCaps, BackupError> {
-    let desc = read_descriptors(sys_root, bus, address).ok_or(BackupError::NoRead(NoRead::CantLook))?;
-    let caps = dfu_caps(&desc).ok_or(BackupError::NoRead(NoRead::NotShown))?;
-    if !caps.dfu_mode {
-        return Err(BackupError::NoRead(NoRead::NeedsSwitch));
+/// How big a simulated device says its firmware is (real gear doesn't say).
+pub fn expected_size(target: &Target) -> Option<usize> {
+    match route(&target.id) {
+        Route::Simulated(address) => beacn_lib::sim::current()?
+            .devices()
+            .into_iter()
+            .find(|d| d.address() == address && d.is_plugged())
+            .map(|d| d.firmware_size()),
+        _ => None,
     }
-    if !caps.can_upload {
-        return Err(BackupError::NoRead(NoRead::NoUpload));
-    }
-    Ok(caps)
 }
 
-fn open_port(bus: u32, address: u8, interface: u8) -> Result<UsbPort, BackupError> {
-    use beacn_lib::nusb::{self as nusb, ErrorKind, MaybeFuture};
-    let kind = |e: nusb::Error| match e.kind() {
-        ErrorKind::Disconnected | ErrorKind::NotFound => BackupError::Unplugged,
-        ErrorKind::Busy => BackupError::Busy,
-        ErrorKind::PermissionDenied => BackupError::NoPermission,
-        _ => BackupError::ReadFailed,
-    };
-    let info = nusb::list_devices()
-        .wait()
-        .map_err(kind)?
-        .find(|d| u32::from(d.busnum()) == bus && d.device_address() == address)
-        .ok_or(BackupError::Unplugged)?;
-    let device = info.open().wait().map_err(kind)?;
-    let iface = device.claim_interface(interface).wait().map_err(kind)?;
-    Ok(UsbPort { iface, number: interface })
-}
-
-/// Read a simulated device's made-up image. Another part of the app may
-/// hold the device for a moment after a setting change, so a busy device is
-/// asked again for up to about three seconds.
-fn read_simulated(address: u8) -> Result<Vec<u8>, BackupError> {
-    use beacn_lib::UsbError as ErrorKind;
-    for attempt in 0..12 {
-        let bus = beacn_lib::sim::current().ok_or(BackupError::Unplugged)?;
-        let dev = bus.devices().into_iter().find(|d| d.address() == address && d.is_plugged()).ok_or(BackupError::Unplugged)?;
-        match dev.read_firmware_image() {
-            Ok(image) => return Ok(image),
-            Err(e) => match e.kind() {
-                ErrorKind::Busy if attempt < 11 => std::thread::sleep(std::time::Duration::from_millis(250)),
-                ErrorKind::Busy => return Err(BackupError::Busy),
-                ErrorKind::PermissionDenied => return Err(BackupError::NoPermission),
-                ErrorKind::Disconnected | ErrorKind::NotFound => return Err(BackupError::Unplugged),
-                _ => return Err(BackupError::ReadFailed),
-            },
-        }
-    }
-    Err(BackupError::Busy)
-}
-
-/// Read the image twice and keep it only if both reads match and the size
-/// makes sense, so a cut-short or garbled read is never saved as a backup.
-pub fn read_checked(reader: &dyn FirmwareReader, target: &Target) -> Result<Vec<u8>, BackupError> {
-    let expected = reader.expected_size(target);
-    let first = reader.read(target)?;
+/// Keep an image only if both reads match and the size makes sense, so a
+/// cut-short or garbled read is never saved as a backup.
+pub fn check_pair(first: Vec<u8>, second: Vec<u8>, expected: Option<usize>) -> Result<Vec<u8>, BackupError> {
     check_size(first.len())?;
     if expected.is_some_and(|n| n != first.len()) {
         return Err(BackupError::BadSize(first.len()));
     }
-    let second = reader.read(target)?;
     if first != second {
         return Err(BackupError::ReadsDiffer);
     }
@@ -694,6 +615,11 @@ pub struct DfuCaps {
     /// True when the device is already in firmware mode (protocol 2), not
     /// just able to switch into it (protocol 1).
     pub dfu_mode: bool,
+    /// The device restarts into firmware mode by itself after DETACH; if
+    /// not, it waits for a USB reset.
+    pub will_detach: bool,
+    /// How long the device waits for that reset, in milliseconds.
+    pub detach_timeout_ms: u16,
 }
 
 /// Look through raw USB descriptors (the `descriptors` file Linux keeps in
@@ -720,11 +646,14 @@ pub fn dfu_caps(desc: &[u8]) -> Option<DfuCaps> {
                     found = Some(DfuCaps { interface: d[2], dfu_mode: d[7] == 2, ..DfuCaps::default() });
                 }
             }
-            // DFU functional descriptor: attributes at 2, transfer size at 5..7.
+            // DFU functional descriptor: attributes at 2, detach timeout at
+            // 3..5, transfer size at 5..7.
             0x21 if in_dfu && len >= 7 => {
                 if let Some(c) = found.as_mut() {
                     c.can_download = d[2] & 0x01 != 0;
                     c.can_upload = d[2] & 0x02 != 0;
+                    c.will_detach = d[2] & 0x08 != 0;
+                    c.detach_timeout_ms = u16::from_le_bytes([d[3], d[4]]);
                     c.transfer_size = u16::from_le_bytes([d[5], d[6]]);
                 }
             }
@@ -771,7 +700,10 @@ pub fn readiness(target: &Target, sys_root: &Path) -> Readiness {
     match route(&target.id) {
         Route::Pretend => plain("pretend", BackupError::Pretend.to_string()),
         Route::Unknown => plain("gone", BackupError::Unplugged.to_string()),
-        Route::Simulated(_) => plain("ready", "This is a simulated device, so a backup saves a made-up test image, clearly marked as not real.".into()),
+        Route::Simulated(_) => plain(
+            "ready",
+            "This is a simulated device. It pretends to switch into firmware mode and back, and a backup saves a made-up test image, clearly marked as not real.".into(),
+        ),
         Route::Real { bus, address } => {
             let desc = read_descriptors(sys_root, bus, address);
             let caps = desc.as_deref().and_then(dfu_caps);
@@ -779,10 +711,11 @@ pub fn readiness(target: &Target, sys_root: &Path) -> Readiness {
                 (None, _) => "couldn't be looked at".to_string(),
                 (Some(_), None) => "no firmware mode".to_string(),
                 (Some(_), Some(c)) => format!(
-                    "firmware mode {}, can give firmware back: {}, can take firmware: {}, piece size {}",
+                    "firmware mode {}, can give firmware back: {}, can take firmware: {}, restarts by itself: {}, piece size {}",
                     if c.dfu_mode { "on now" } else { "available (needs a switch)" },
                     if c.can_upload { "yes" } else { "no" },
                     if c.can_download { "yes" } else { "no" },
+                    if c.will_detach { "yes" } else { "no" },
                     c.transfer_size
                 ),
             };
@@ -792,14 +725,17 @@ pub fn readiness(target: &Target, sys_root: &Path) -> Readiness {
                 target.kind.label(),
                 clean_version(&target.firmware)
             );
-            match real_caps(sys_root, bus, address) {
-                Ok(_) => Readiness {
-                    state: "experimental",
-                    text: "Your device says it can give its firmware back. Backing up real gear is new and untested, but it only reads.".into(),
-                    report,
-                },
-                Err(e) => Readiness { state: "noread", text: e.to_string(), report },
-            }
+            let (state, text) = match (&desc, caps) {
+                (None, _) => ("noread", NoRead::CantLook.to_string()),
+                (Some(_), None) => ("noread", NoRead::NotShown.to_string()),
+                (Some(_), Some(c)) if !c.can_upload => ("noread", NoRead::NoUpload.to_string()),
+                (Some(_), Some(c)) if c.dfu_mode => ("experimental", "Your device is in its firmware mode and says it can give its firmware back. Backing up real gear is new and untested, but it only reads.".to_string()),
+                (Some(_), Some(_)) => (
+                    "experimental",
+                    "Your device says it can give its firmware back. To copy it, Lantern Audio switches it into its firmware mode for a moment and then back, so its sound stops until it's back. Backing up real gear is new and untested, but it only reads.".to_string(),
+                ),
+            };
+            Readiness { state, text, report }
         }
     }
 }
@@ -807,7 +743,6 @@ pub fn readiness(target: &Target, sys_root: &Path) -> Readiness {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
 
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("lantern-fw-{name}-{}", std::process::id()));
@@ -818,16 +753,6 @@ mod tests {
 
     fn mic(id: &str) -> Target {
         Target { id: id.into(), kind: DeviceKind::Mic, firmware: "1.3.2.40".into() }
-    }
-
-    /// A reader that hands out given images in turn.
-    struct Fixed(Vec<Result<Vec<u8>, BackupError>>, Cell<usize>);
-    impl FirmwareReader for Fixed {
-        fn read(&self, _: &Target) -> Result<Vec<u8>, BackupError> {
-            let n = self.1.get();
-            self.1.set(n + 1);
-            self.0[n.min(self.0.len() - 1)].clone()
-        }
     }
 
     fn image(n: usize) -> Vec<u8> {
@@ -849,10 +774,10 @@ mod tests {
     fn real_gear_is_never_touched_while_simulated_usb_is_on() {
         let _turn = crate::usb_backend::tests::sim_turn();
         beacn_lib::sim::install();
-        assert_eq!(read_from_real_device(1, 4, DeviceKind::Mic), Err(BackupError::Unplugged));
-        assert_eq!(LiveReader.read(&mic("usb:1.4")), Err(BackupError::Unplugged));
+        assert_eq!(spot_for(&mic("usb:1.4")), Err(BackupError::Unplugged));
         beacn_lib::sim::uninstall();
-        assert_eq!(LiveReader.read(&mic("demo:mic-1")), Err(BackupError::Pretend));
+        assert_eq!(spot_for(&mic("demo:mic-1")), Err(BackupError::Pretend));
+        assert_eq!(spot_for(&mic("nonsense")), Err(BackupError::Unplugged));
     }
 
     /// A made-up device in firmware mode: records every request it gets.
@@ -889,50 +814,58 @@ mod tests {
 
         let img = image(10_000);
         let mut dev = fake(img.clone());
-        assert_eq!(dfu_upload(&mut dev, 4096), Ok(img.clone()));
+        assert_eq!(dfu_upload(&mut dev, 4096, &|| false), Ok(img.clone()));
         assert_eq!(dev.asked[0], DfuRead::Status);
         assert!(dev.asked[1..].iter().enumerate().all(|(n, r)| *r == DfuRead::Upload { block: n as u16, length: 4096 }));
         assert_eq!(dev.asked.len(), 4);
 
         // An exact multiple of the piece size ends with an empty piece.
         let mut dev = fake(image(8192));
-        assert_eq!(dfu_upload(&mut dev, 4096).map(|v| v.len()), Ok(8192));
+        assert_eq!(dfu_upload(&mut dev, 4096, &|| false).map(|v| v.len()), Ok(8192));
         // A silly piece size is kept within sense.
         let mut dev = fake(image(5000));
-        assert_eq!(dfu_upload(&mut dev, 0).map(|v| v.len()), Ok(5000));
+        assert_eq!(dfu_upload(&mut dev, 0, &|| false).map(|v| v.len()), Ok(5000));
         assert!(dev.asked.iter().all(|r| !matches!(r, DfuRead::Upload { length, .. } if *length != 64)));
 
         // Not idle, or in error: nothing but the status is asked.
         for status in [[0, 0, 0, 0, 5, 0], [3, 0, 0, 0, 2, 0], [0, 0, 0, 0, 10, 0]] {
             let mut dev = fake(image(5000));
             dev.status = status;
-            assert_eq!(dfu_upload(&mut dev, 4096), Err(BackupError::NoRead(NoRead::NotReady)));
+            assert_eq!(dfu_upload(&mut dev, 4096, &|| false), Err(BackupError::NoRead(NoRead::NotReady)));
             assert_eq!(dev.asked, vec![DfuRead::Status]);
         }
         // Unplugged part way.
         let mut dev = fake(image(20_000));
         dev.fail_at = Some(2);
-        assert_eq!(dfu_upload(&mut dev, 4096), Err(BackupError::Unplugged));
+        assert_eq!(dfu_upload(&mut dev, 4096, &|| false), Err(BackupError::Unplugged));
+        // Stopped part way: no more pieces are asked for.
+        let mut dev = fake(image(20_000));
+        let asked = std::cell::Cell::new(0);
+        let stop = || {
+            asked.set(asked.get() + 1);
+            asked.get() > 2
+        };
+        assert_eq!(dfu_upload(&mut dev, 4096, &stop), Err(BackupError::Cancelled));
+        assert_eq!(dev.asked.len(), 3);
         // Never ends: stops at the size limit.
         let mut dev = fake(vec![7; MAX_IMAGE + 8192]);
-        assert!(matches!(dfu_upload(&mut dev, 4096), Err(BackupError::BadSize(_))));
+        assert!(matches!(dfu_upload(&mut dev, 4096, &|| false), Err(BackupError::BadSize(_))));
     }
 
     #[test]
     fn two_matching_reads_are_kept_and_anything_odd_is_refused() {
         let good = image(70_000);
-        let r = Fixed(vec![Ok(good.clone()), Ok(good.clone())], Cell::new(0));
-        assert_eq!(read_checked(&r, &mic("x")).unwrap(), good);
+        assert_eq!(check_pair(good.clone(), good.clone(), None).unwrap(), good);
+        assert_eq!(check_pair(good.clone(), good.clone(), Some(70_000)).unwrap(), good);
         let mut other = good.clone();
         other[500] ^= 1;
-        let r = Fixed(vec![Ok(good.clone()), Ok(other)], Cell::new(0));
-        assert_eq!(read_checked(&r, &mic("x")), Err(BackupError::ReadsDiffer));
-        let r = Fixed(vec![Ok(image(100))], Cell::new(0));
-        assert_eq!(read_checked(&r, &mic("x")), Err(BackupError::BadSize(100)));
-        let r = Fixed(vec![Ok(vec![0; MAX_IMAGE + 1])], Cell::new(0));
-        assert_eq!(read_checked(&r, &mic("x")), Err(BackupError::BadSize(MAX_IMAGE + 1)));
-        let r = Fixed(vec![Ok(good), Err(BackupError::Unplugged)], Cell::new(0));
-        assert_eq!(read_checked(&r, &mic("x")), Err(BackupError::Unplugged));
+        assert_eq!(check_pair(good.clone(), other, None), Err(BackupError::ReadsDiffer));
+        assert_eq!(check_pair(image(100), image(100), None), Err(BackupError::BadSize(100)));
+        assert_eq!(check_pair(vec![0; MAX_IMAGE + 1], vec![0; MAX_IMAGE + 1], None), Err(BackupError::BadSize(MAX_IMAGE + 1)));
+        // Two reads cut short at the same place match, so the size the
+        // device said is what catches them.
+        let short = image(20_000);
+        assert_eq!(check_pair(short.clone(), short, Some(70_000)), Err(BackupError::BadSize(20_000)));
     }
 
     #[test]
@@ -1069,7 +1002,11 @@ mod tests {
     #[test]
     fn dfu_is_spotted_in_descriptors() {
         assert_eq!(dfu_caps(&descriptors(None)), None);
-        assert_eq!(dfu_caps(&descriptors(Some(0b0011))), Some(DfuCaps { can_download: true, can_upload: true, transfer_size: 4096, interface: 1, dfu_mode: false }));
+        assert_eq!(
+            dfu_caps(&descriptors(Some(0b0011))),
+            Some(DfuCaps { can_download: true, can_upload: true, transfer_size: 4096, interface: 1, dfu_mode: false, will_detach: false, detach_timeout_ms: 1000 })
+        );
+        assert_eq!(dfu_caps(&descriptors(Some(0b1010))).map(|c| (c.will_detach, c.can_upload)), Some((true, true)));
         assert_eq!(dfu_caps(&descriptors(Some(0x82))).map(|c| (c.dfu_mode, c.can_upload, c.can_download)), Some((true, true, false)));
         assert_eq!(dfu_caps(&descriptors(Some(0b0001))).map(|c| c.can_upload), Some(false));
         // The 0x21 after a non-DFU interface (a HID descriptor, say) doesn't count.
@@ -1108,11 +1045,15 @@ mod tests {
         std::fs::write(dev.join("busnum"), "1\n").unwrap();
         std::fs::write(dev.join("devnum"), "14\n").unwrap();
         std::fs::write(dev.join("descriptors"), descriptors(Some(3))).unwrap();
-        // Can switch into firmware mode: not done, it could leave it stuck.
+        // Can switch into firmware mode and give it back: can be tried, and
+        // the window says it switches.
         let r = readiness(&mic("usb:1.14"), &root);
-        assert_eq!(r.state, "noread");
-        assert!(r.text.contains("could leave the device stuck"), "{}", r.text);
+        assert_eq!(r.state, "experimental");
+        assert!(r.text.contains("switches it into its firmware mode for a moment"), "{}", r.text);
         assert!(r.report.contains("Beacn Mic, firmware 1.3.2.40") && r.report.contains("needs a switch"), "{}", r.report);
+        // Says it can switch but can't give it back.
+        std::fs::write(dev.join("descriptors"), descriptors(Some(1))).unwrap();
+        assert!(readiness(&mic("usb:1.14"), &root).text.contains("says it can't give its firmware back"));
         // Already in firmware mode and can give it back: can be tried.
         std::fs::write(dev.join("descriptors"), descriptors(Some(0x82))).unwrap();
         let r = readiness(&mic("usb:1.14"), &root);
@@ -1130,17 +1071,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// The whole path on the simulated bus: plug, read twice, save, check,
-    /// and the device got no packets from the backup.
+    /// The whole path on the simulated bus: switch, read twice, come back,
+    /// save, check, and the device got no setting packets from the backup.
     #[test]
     fn simulated_devices_back_up_and_nothing_is_sent_to_them() {
         let _turn = crate::usb_backend::tests::sim_turn();
+        use crate::firmware_switch::{self as sw, Back, SimUsb};
         use beacn_lib::manager::DeviceType;
         use beacn_lib::sim::{self, Faults, SimSpec};
+        sw::SimUsb::forget_all();
         let bus = sim::install();
         let dev = bus.plug(SimSpec::new(DeviceType::BeacnMix));
         let t = Target { id: format!("usb:sim.{}", dev.address()), kind: DeviceKind::Mix, firmware: "1.1.4.7".into() };
-        let img = read_checked(&LiveReader, &t).unwrap();
+        let expected = expected_size(&t);
+        let out = sw::read_twice(&mut SimUsb, &spot_for(&t).unwrap(), &|| false, &mut |_| {});
+        assert_eq!(out.back, Back::Normal);
+        let (a, b) = out.reads.unwrap();
+        let img = check_pair(a, b, expected).unwrap();
         assert!(img.starts_with(b"LANTERN SIMULATED FIRMWARE, NOT REAL."));
         assert_eq!(img, sim::simulated_firmware_image(DeviceType::BeacnMix, dev.firmware()));
         assert_eq!(dev.firmware_reads(), 2);
@@ -1150,19 +1097,23 @@ mod tests {
         let saved = save(&dir, &img, &info).unwrap();
         assert_eq!(verify_for(&saved, DeviceKind::Mix).unwrap().size, img.len());
 
-        for (faults, want) in [
-            (Faults { firmware_read_fails: true, ..Faults::default() }, BackupError::ReadFailed),
-            (Faults { firmware_read_short: true, ..Faults::default() }, BackupError::BadSize(img.len() / 3)),
-            (Faults { firmware_read_flaky: true, ..Faults::default() }, BackupError::ReadsDiffer),
-            (Faults { no_permission: true, ..Faults::default() }, BackupError::NoPermission),
-        ] {
-            dev.set_faults(faults);
-            assert_eq!(read_checked(&LiveReader, &t), Err(want));
-        }
-        dev.set_faults(Faults::default());
-        dev.unplug();
-        assert_eq!(read_checked(&LiveReader, &t), Err(BackupError::Unplugged));
+        // Cut short: both reads match, the size the device said catches it.
+        let back = bus.devices().into_iter().find(|d| d.is_plugged()).unwrap();
+        back.set_faults(Faults { firmware_read_short: true, ..Faults::default() });
+        let t = Target { id: format!("usb:sim.{}", back.address()), ..t };
+        let expected = expected_size(&t);
+        let out = sw::read_twice(&mut SimUsb, &spot_for(&t).unwrap(), &|| false, &mut |_| {});
+        let (a, b) = out.reads.unwrap();
+        assert_eq!(check_pair(a, b, expected), Err(BackupError::BadSize(img.len() / 3)));
+        assert_eq!(out.back, Back::Normal);
+
+        // Gone before it starts.
+        let back = bus.devices().into_iter().find(|d| d.is_plugged()).unwrap();
+        let t = Target { id: format!("usb:sim.{}", back.address()), ..t };
+        back.unplug();
+        assert_eq!(spot_for(&t), Err(BackupError::Unplugged));
         sim::uninstall();
+        sw::SimUsb::forget_all();
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1171,7 +1122,9 @@ mod tests {
         for e in [
             BackupError::Pretend,
             BackupError::NoRead(NoRead::NotShown),
-            BackupError::NoRead(NoRead::NeedsSwitch),
+            BackupError::NoRead(NoRead::SwitchRefused),
+            BackupError::NoRead(NoRead::DidntSwitch),
+            BackupError::Cancelled,
             BackupError::NoRead(NoRead::NoUpload),
             BackupError::NoRead(NoRead::NotReady),
             BackupError::NoRead(NoRead::CantLook),

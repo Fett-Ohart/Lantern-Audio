@@ -219,6 +219,19 @@ pub struct Faults {
     /// Every other firmware read-back comes back with one byte changed, as a
     /// flaky cable might give.
     pub firmware_read_flaky: bool,
+    /// Lantern Audio change: the device says no to switching into firmware
+    /// mode (DFU DETACH is refused).
+    pub firmware_switch_refused: bool,
+    /// Lantern Audio change: the device takes the switch request but stays
+    /// in normal mode.
+    pub firmware_switch_ignored: bool,
+    /// Lantern Audio change: once in firmware mode it never comes back by
+    /// itself; only unplugging it does.
+    pub firmware_mode_stuck: bool,
+    /// Lantern Audio change: the device drops off USB part way through a
+    /// firmware read in firmware mode, as if the cable were pulled and put
+    /// back.
+    pub firmware_vanish_mid_read: bool,
 }
 
 /// One simulated device, as a test sees it.
@@ -294,12 +307,42 @@ impl SimDevice {
         simulated_firmware_image(self.0.kind, firmware).len()
     }
     pub fn read_firmware_image(&self) -> Result<Vec<u8>, UsbError> {
+        self.firmware_image(false)
+    }
+
+    /// Lantern Audio change: the same pretend read-back, for a device that
+    /// was switched into its (simulated) firmware mode. It is off the bus as
+    /// the app's normal side sees it then, so being unplugged or claimed
+    /// doesn't apply; the faults and the read count do.
+    pub fn read_firmware_in_firmware_mode(&self) -> Result<Vec<u8>, UsbError> {
+        self.firmware_image(true)
+    }
+
+    /// Lantern Audio change: everything needed to plug the same device in
+    /// again (after a simulated firmware-mode switch): model, serial,
+    /// firmware, faults, ids and the settings it holds now.
+    pub fn spec(&self) -> SimSpec {
+        let s = lock(&self.0.state);
+        let mut registers: Vec<([u8; 3], [u8; 4])> = s.registers.iter().map(|(k, v)| (*k, *v)).collect();
+        registers.sort();
+        SimSpec {
+            kind: self.0.kind,
+            serial: s.serial.clone(),
+            firmware: s.firmware,
+            faults: s.faults.clone(),
+            vendor_id: Some(self.0.info.vendor_id),
+            product_id: Some(self.0.info.product_id),
+            registers,
+        }
+    }
+
+    fn firmware_image(&self, firmware_mode: bool) -> Result<Vec<u8>, UsbError> {
         let (kind, firmware, faults, n) = {
             let mut s = lock(&self.0.state);
-            if !s.plugged {
+            if !firmware_mode && !s.plugged {
                 return Err(UsbError::Sim(ErrorKind::Disconnected, "the simulated device was unplugged"));
             }
-            if s.claimed {
+            if !firmware_mode && s.claimed {
                 return Err(UsbError::Sim(ErrorKind::Busy, "the device is in use by another program (simulated)"));
             }
             s.firmware_reads += 1;

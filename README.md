@@ -132,12 +132,15 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   file (model, version, date, never your serial number). Lantern Audio reads
   it twice and keeps it only if both reads match, and "Check a backup" tells
   you whether a saved copy is still intact. It never writes to the device and
-  never uploads anything. Reading from real Beacn gear is **experimental**:
-  it hasn't been tested on real devices yet. It only sends read requests,
-  only to a device that already shows a USB firmware mode that can give its
-  firmware back, and it never switches a device into that mode (that could
-  leave it stuck until it's unplugged). If it can't read, it says why and
-  changes nothing. Please send what happens through the bug report button.
+  never uploads anything. To read it, Lantern Audio switches the device into
+  its USB firmware mode for a moment (its sound stops), reads, and switches
+  it back, with a Stop button and each step said on screen. Reading from real
+  Beacn gear is **experimental**: it hasn't been tested on real devices yet.
+  It only sends read requests and the standard USB requests to switch modes
+  (never anything that writes), and only to a device whose USB details say it
+  can give its firmware back. If a device doesn't come back by itself, unplug
+  it, wait a few seconds and plug it back in. If it can't read, it says why
+  and changes nothing. Please send what happens through the bug report button.
 - **Profiles:** your devices' settings are kept in profiles you can name,
   switch between, back up to one file and restore. When a device is plugged
   back in, it gets the active profile's settings again. Profiles also keep

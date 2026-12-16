@@ -142,11 +142,13 @@ Flickable {
             }
         }
 
-        // Firmware backup for the picked device (read-only).
+        // Firmware backup for the picked device (read-only). It stays while
+        // the device is away in its firmware mode.
         FirmwarePanel {
             readonly property var picked: page.devices.find((d) => d.id === DeviceHub.current_id) || null
-            visible: picked !== null && picked.error === ""
+            visible: (picked !== null && picked.error === "") || holding
             device: picked
+            devices: page.devices
             width: Math.min(parent.width, 760)
         }
 

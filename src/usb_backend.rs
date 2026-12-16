@@ -399,7 +399,7 @@ impl Drop for UsbWatcher {
 /// `LANTERN_SIM` lists them, separated by commas: `mic`, `studio`, `mix`,
 /// `mixcreate`, or `all` for one of each. A model can carry a fault after a
 /// colon, for example `mic:busy` or `studio:noperm` (also `silent`, `short`,
-/// `garbled`, `stall`, `badvalues`, `noreads`, `nochange`, firmware backup reads `fwfail`, `fwshort`, `fwflaky`), or `old` for older firmware
+/// `garbled`, `stall`, `badvalues`, `noreads`, `nochange`, firmware backup reads `fwfail`, `fwshort`, `fwflaky`, and its switch into firmware mode `fwrefuse`, `fwnoswitch`, `fwstuck`, `fwvanish`), or `old` for older firmware
 /// (before the headphone EQ for each ear). Simulated Mics and Studios hold
 /// every setting at its default. Returns false when the variable isn't set.
 ///
@@ -408,6 +408,7 @@ impl Drop for UsbWatcher {
 pub fn install_sim_from_env() -> bool {
     let Ok(list) = std::env::var("LANTERN_SIM") else { return false };
     let bus = beacn_lib::sim::install();
+    crate::firmware_switch::SimUsb::forget_all();
     for spec in parse_sim_list(&list) {
         bus.plug(spec);
     }
@@ -451,6 +452,10 @@ pub(crate) fn parse_sim_list(list: &str) -> Vec<beacn_lib::sim::SimSpec> {
             "fwfail" => f.firmware_read_fails = true,
             "fwshort" => f.firmware_read_short = true,
             "fwflaky" => f.firmware_read_flaky = true,
+            "fwrefuse" => f.firmware_switch_refused = true,
+            "fwnoswitch" => f.firmware_switch_ignored = true,
+            "fwstuck" => f.firmware_mode_stuck = true,
+            "fwvanish" => f.firmware_vanish_mid_read = true,
             "old" => old = true,
             other => log::warn!("LANTERN_SIM: unknown fault {other:?}"),
         }
@@ -836,6 +841,64 @@ pub(crate) mod tests {
             }
         }
         sim::uninstall();
+    }
+
+    /// A firmware backup switches a Mic into firmware mode and back: the app
+    /// sees it leave and come back with the same settings at a new address,
+    /// a change made meanwhile is answered as not sent, and the other device
+    /// is left alone.
+    #[test]
+    fn a_firmware_backup_switch_is_seen_as_leave_and_come_back() {
+        let _t = sim_turn();
+        use crate::firmware_switch::{self as sw, SimUsb, Stage};
+        SimUsb::forget_all();
+        let bus = sim::install();
+        for spec in parse_sim_list("mic,studio") {
+            bus.plug(spec);
+        }
+        let (w, rx) = watch();
+        let devs = found_with_settings(&until_settled(&rx));
+        let (mic, mic_st) = devs.iter().find(|(d, _)| d.kind == DeviceKind::Mic).cloned().unwrap();
+        let studio = devs.iter().find(|(d, _)| d.kind == DeviceKind::Studio).map(|(d, _)| d.clone()).unwrap();
+        let mic_st = mic_st.unwrap();
+        let addr: u8 = mic.id.rsplit('.').next().unwrap().parse().unwrap();
+        let spot = SimUsb::spot_of(addr).unwrap();
+        let w = std::sync::Mutex::new(w);
+        let mut asked = false;
+        let out = sw::read_twice(&mut SimUsb, &spot, &|| false, &mut |s| {
+            if s == Stage::Reading(1) && !asked {
+                asked = true;
+                w.lock().unwrap().write(vec![change(&mic_st, &mic.id, "mic.gain", 12.0, 1)]);
+            }
+        });
+        assert!(out.reads.is_ok());
+        assert_eq!(out.back, sw::Back::Normal);
+        // Gone, the change answered as not sent, then back.
+        let mut gone = false;
+        let mut answered = None;
+        let mut back = None;
+        while back.is_none() || answered.is_none() || !gone {
+            match next_event(&rx) {
+                UsbEvent::Gone(id) => {
+                    assert_eq!(id, mic.id, "only the Mic left");
+                    gone = true;
+                }
+                UsbEvent::Sent(id, a) => answered = Some((id, a)),
+                UsbEvent::Found(d, st) => back = Some((d, st)),
+                other => panic!("{other:?}"),
+            }
+        }
+        let (id, a) = answered.unwrap();
+        assert_eq!(id, mic.id);
+        assert!(a.iter().all(|x| x.result.is_err()), "nothing reached a device in firmware mode");
+        let (d, st) = back.unwrap();
+        assert_eq!((d.kind, d.serial.as_str()), (DeviceKind::Mic, mic.serial.as_str()));
+        assert_ne!(d.id, mic.id, "a new address, as real gear gets");
+        let st = st.expect("settings were read again");
+        assert_eq!(st.read("mic.gain"), mic_st.read("mic.gain"), "settings came back as they were");
+        assert!(bus.devices().iter().any(|x| x.is_plugged() && x.serial() == studio.serial));
+        sim::uninstall();
+        SimUsb::forget_all();
     }
 
     #[test]

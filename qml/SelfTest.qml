@@ -26,6 +26,10 @@ Item {
     property string simOld: ""
     property var fwStudio: null
     property string fwFolder: ""
+    // What the page showed at each step of a firmware backup.
+    property var fwSeen: []
+    property string fwStopAt: ""
+    property string fwStuck: ""
     property string simLocked: ""
     property real gainBefore: 0
     property real micLightBefore: 0
@@ -37,6 +41,28 @@ Item {
     property int pageBefore: 0
     property string confBefore: ""
     readonly property var pageNames: ["mixer", "devices", "channel", "mic", "headphones", "routing", "settings", "link"]
+
+    Connections {
+        target: FirmwareBackup
+        function onStageChanged() {
+            if (FirmwareBackup.stage === "") return
+            var stage = FirmwareBackup.stage
+            if (stage === st.fwStopAt) { st.fwStopAt = ""; FirmwareBackup.stop() }
+            // Look once the page has caught up with the new step.
+            Qt.callLater(function () {
+                var panel = st.find("firmwarepanel")
+                var line = st.find("firmwarestage")
+                st.fwSeen.push({ stage: stage,
+                                 panel: panel !== null && st.shown(panel) && panel.holding,
+                                 text: FirmwareBackup.stage === stage && line !== null && st.shown(line) ? line.text : "(moved on)",
+                                 stop: st.find("firmwarestop") !== null && st.shown(st.find("firmwarestop")),
+                                 listed: st.win.devices.some((d) => panel !== null && panel.held !== null && d.id === panel.held.id) })
+            })
+        }
+    }
+    function fwStages() { return fwSeen.map((x) => x.stage).join(",") }
+    function fwAt(stage) { return fwSeen.find((x) => x.stage === stage) || null }
+    function studioNow() { return win.devices.find((d) => d.kind === "studio" && d.serial === st.fwStudio.serial) || null }
 
     // ---- helpers ------------------------------------------------------
     function say(line) { diagnostics.report(line) }
@@ -91,8 +117,8 @@ Item {
     property string pairCode: ""
     function step(name, fn) { steps.push({ name: name, fn: fn }) }
     // Wait (up to about 5 seconds) until cond() is true, then check it.
-    function waitFor(name, cond, detail) {
-        var tries = 70
+    function waitFor(name, cond, detail, most) {
+        var tries = most || 70
         step(name, function () {
             var ok = false
             try { ok = cond() } catch (e) { ok = false }
@@ -1249,6 +1275,7 @@ Item {
             var real = JSON.parse(FirmwareBackup.readiness("usb:1.99", "studio", "1.3.0.12"))
             check("real gear that can't be read safely says why", real.state === "noread" && real.text.indexOf("Nothing was changed") >= 0, real.state + " " + real.text)
             check("a simulated device isn't marked experimental", !shown(find("firmwareexperimental")) && !shown(find("firmwarewarning")) && !shown(find("firmwarereport")))
+            st.fwSeen = []
             FirmwareBackup.back_up_to(st.fwStudio.id, "studio", st.fwStudio.firmware, "firmware-backups")
         })
         waitFor("the backup is saved", function () { return !FirmwareBackup.busy && FirmwareBackup.outcome !== "" },
@@ -1260,6 +1287,27 @@ Item {
             check("the folder is named for the model, version and date", FirmwareBackup.folder_name.indexOf("Beacn Studio firmware 1.3.0.12, ") === 0
                   && FirmwareBackup.folder_name.indexOf("(simulated)") > 0, FirmwareBackup.folder_name)
             check("the note shows on the panel", shown(find("firmwarenote")) && shown(find("firmwarefolder")))
+            check("it switched into firmware mode, read twice and switched back", fwStages() === "switching,reading1,reading2,returning", fwStages())
+            var r = fwAt("reading1")
+            check("while it's read, the Studio is off the device list but the panel stays", r !== null && r.panel && !r.listed, JSON.stringify(r))
+            var said = { switching: "Switching your Beacn Studio into its firmware mode…", reading1: "Reading the firmware (copy 1 of 2)…",
+                         reading2: "Reading the firmware again (copy 2 of 2)…", returning: "Putting your Beacn Studio back to normal…" }
+            check("each step is said in plain words, with a Stop button", r !== null && r.stop
+                  && st.fwSeen.every((x) => x.text === said[x.stage] || x.text === "(moved on)")
+                  && st.fwSeen.filter((x) => x.text !== "(moved on)").length >= 2, JSON.stringify(st.fwSeen))
+            check("it says the Studio is back to normal", FirmwareBackup.note.indexOf("Your Beacn Studio is back to normal.") > 0, FirmwareBackup.note)
+            check("Stop goes away when it's done", !shown(find("firmwarestop")) && !shown(find("firmwarestage")))
+        })
+        waitFor("the Studio comes back and is picked again", function () {
+            var s = studioNow()
+            return s !== null && s.id !== st.fwStudio.id && DeviceHub.current_id === s.id
+        }, function () { return JSON.stringify(studioNow()) + " picked " + DeviceHub.current_id })
+        step("Studio back", function () {
+            var s = studioNow()
+            check("it came back at a new address with the same serial", s !== null && s.id !== st.fwStudio.id && s.serial === st.fwStudio.serial && s.error === "")
+            check("its settings came back too", DeviceHub.value("mic.gain") === 30, DeviceHub.value("mic.gain"))
+            check("the panel still shows the result for it", shown(find("firmwarepanel")) && find("firmwarepanel").mine && shown(find("firmwarenote")))
+            st.fwStudio = s
         })
         shot("midnight-firmware-backup")
         step("checking a backup", function () {
@@ -1274,6 +1322,69 @@ Item {
             check("a folder that isn't a backup is refused", FirmwareBackup.outcome === "badbackup", FirmwareBackup.note)
             FirmwareBackup.clear()
             check("the note can be hidden", FirmwareBackup.outcome === "" && !shown(find("firmwarenote")))
+        })
+        // Stop part way: it still comes back.
+        step("firmware stop", function () {
+            st.fwSeen = []
+            st.fwStopAt = "switching"
+            FirmwareBackup.back_up_to(st.fwStudio.id, "studio", st.fwStudio.firmware, "firmware-backups")
+        })
+        waitFor("a stopped backup ends", function () { return !FirmwareBackup.busy && FirmwareBackup.outcome !== "" },
+                function () { return FirmwareBackup.outcome + " " + FirmwareBackup.note })
+        waitFor("after Stop the Studio is back and picked", function () {
+            var s = studioNow()
+            return s !== null && s.id !== st.fwStudio.id && DeviceHub.current_id === s.id
+        })
+        step("firmware stopped", function () {
+            check("Stop says no backup was made and the Studio is back", FirmwareBackup.outcome === "cancelled"
+                  && FirmwareBackup.note.indexOf("Stopped, so no backup was made.") === 0
+                  && FirmwareBackup.note.indexOf("back to normal") > 0, FirmwareBackup.outcome + " " + FirmwareBackup.note)
+            check("it went back to normal after Stop, without reading", fwStages().indexOf("returning") > 0 && fwStages().indexOf("reading") < 0, fwStages())
+            st.fwStudio = studioNow()
+            // A Mic that stays stuck in its firmware mode.
+            st.fwStuck = DeviceHub.sim_plug("mic:fwstuck")
+            check("a Mic that gets stuck is plugged in", st.fwStuck !== "")
+        })
+        waitFor("the Mic that gets stuck shows up", function () {
+            return win.devices.some((d) => d.serial === st.fwStuck && d.error === "")
+        })
+        step("firmware stuck", function () {
+            var m = win.devices.find((d) => d.serial === st.fwStuck)
+            check("it can be picked", DeviceHub.select(m.id))
+            st.fwSeen = []
+            FirmwareBackup.back_up_to(m.id, "mic", m.firmware, "firmware-backups")
+        })
+        waitFor("the stuck backup ends", function () { return !FirmwareBackup.busy && FirmwareBackup.outcome !== "" },
+                function () { return FirmwareBackup.outcome + " " + FirmwareBackup.note }, 200)
+        step("firmware stuck said", function () {
+            check("it says plainly to unplug the Mic and plug it back in", FirmwareBackup.outcome === "stuck"
+                  && FirmwareBackup.note.indexOf("Your Beacn Mic didn't come back from its firmware mode by itself. Unplug it, wait a few seconds and plug it back in. Nothing on it was changed.") > 0,
+                  FirmwareBackup.outcome + " " + FirmwareBackup.note)
+            check("the copies it read are still kept", FirmwareBackup.folder_name !== "" && shown(find("firmwarefolder")), FirmwareBackup.folder_name)
+            check("the panel stays for the stuck Mic even though it's gone", shown(find("firmwarepanel")) && find("firmwarepanel").holding
+                  && shown(find("firmwarenote")) && !win.devices.some((d) => d.serial === st.fwStuck))
+            check("the stuck note isn't shown as an error", Qt.colorEqual(find("firmwarenote").color, Theme.c.accent2))
+            check("the gone Mic can't be backed up again until it's back", !find("firmwarebackup").enabled)
+        })
+        shot("midnight-firmware-stuck")
+        step("firmware unplug and replug", function () {
+            check("unplugging and replugging the Mic works", FirmwareBackup.sim_power_cycle(st.fwStuck))
+        })
+        waitFor("the Mic comes back and is picked", function () {
+            var m = win.devices.find((d) => d.serial === st.fwStuck && d.error === "")
+            return m !== undefined && DeviceHub.current_id === m.id && !find("firmwarepanel").holding
+        })
+        step("firmware stuck over", function () {
+            check("a backup can be made again", find("firmwarebackup").enabled)
+            FirmwareBackup.clear()
+            check("the stuck Mic can be unplugged", DeviceHub.sim_unplug(st.fwStuck))
+        })
+        waitFor("the Studio is picked again", function () {
+            var s = studioNow()
+            return s !== null && (DeviceHub.current_id === s.id || DeviceHub.select(s.id))
+        })
+        step("", function () {
+            check("the panel isn't held on to the unplugged Mic", !find("firmwarepanel").holding)
             // How real gear looks (no real device here, so it can't be read).
             var panel = find("firmwarepanel")
             panel.device = { id: "usb:1.99", kind: "studio", model: "Beacn Studio", firmware: "1.3.0.12", error: "" }
@@ -1281,7 +1392,8 @@ Item {
         wait()
         step("real gear in the firmware panel", function () {
             check("real gear is marked experimental", shown(find("firmwareexperimental")) && shown(find("firmwarewarning"))
-                  && find("firmwarewarning").text.indexOf("It only reads and never switches or changes your device") >= 0)
+                  && find("firmwarewarning").text.indexOf("it does switch it into its firmware mode for a moment") >= 0
+                  && find("firmwarewarning").text.indexOf("unplug it, wait a few seconds and plug it back in") >= 0)
             check("real gear that can't be read can't be backed up", !find("firmwarebackup").enabled && shown(find("firmwareready")))
             var report = findIn(find("firmwarereport"), "reportdetails").text
             check("real gear offers details for a bug report, without the serial", shown(find("firmwarereport"))
