@@ -343,26 +343,63 @@ Item {
         step("link net", function () {
             check("the test-with-another-PC panel shows in demo mode", shown(find("linknet")))
             check("it starts switched off", !LinkHub.net_running)
+            check("a pretend home router is used for this test", LinkHub.net_test_router("open"))
             find("linknettoggle").flip()
             check("switching it on starts listening", LinkHub.net_running && net().on === true, LinkHub.net_error)
             check("it listens on Link's port", net().port === 47800)
         })
-        waitFor("it says it's waiting and shows an address or explains", function () {
+        waitFor("the router lets the test app in and the page gives the address to send", function () {
             LinkHub.net_refresh()
-            return shown(find("linknetstate")) && find("linknetstate").text.indexOf("Waiting") === 0 && find("linknetaddress").text !== ""
+            return shown(find("linknetstate")) && find("linknetstate").text.indexOf("Waiting") === 0
+                && find("linknetaddress").text.indexOf("Send the other person this address:\n203.0.113.7") >= 0
         }, function () { return find("linknetstate").text + " | " + find("linknetaddress").text })
         step("link net sound", function () {
+            check("the page says the other person sees this home's address", shown(find("linknetprivacy")) && find("linknetprivacy").text.indexOf("sees your home's internet address") >= 0)
+            check("and that the way in closes again", find("linknetprivacy").text.indexOf("within an hour") >= 0, find("linknetprivacy").text)
+            check("there's a button to copy the address", shown(find("linknetcopy")))
+            find("linknetcopy").clicked()
+            check("pressing it says it's copied", find("linknetcopy").text === "Copied")
             check("music is picked at first", net().sound === "music")
             find("linknetsound:leftright").clicked()
             check("picking a sound changes it", net().sound === "leftright")
             find("linknetsend").flip()
             check("nothing is sent before pairing", !net().sending)
-            find("linknetconnectaddr").text = "8.8.8.8"
+            find("linknetconnectaddr").text = "224.0.0.1"
             find("linknetconnect").clicked()
-            check("an internet address is refused in plain words", find("linknetnote").text.indexOf("isn't on the home network") >= 0, find("linknetnote").text)
+            check("an address no PC can have is refused in plain words", find("linknetnote").text.indexOf("isn't an address another PC can have") >= 0, find("linknetnote").text)
         })
         shot("midnight-link-test-another-pc")
         step("link net off", function () {
+            find("linknettoggle").flip()
+            check("switching it off stops listening", !LinkHub.net_running)
+            LinkHub.net_test_router("shared")
+            find("linknettoggle").flip()
+        })
+        waitFor("a provider that shares one address between homes is explained", function () {
+            LinkHub.net_refresh()
+            return find("linknetaddress").text.indexOf("shares one internet address") >= 0 && !shown(find("linknetprivacy"))
+        }, function () { return find("linknetaddress").text })
+        step("link net router refuses", function () {
+            find("linknettoggle").flip()
+            LinkHub.net_test_router("refuse")
+            find("linknettoggle").flip()
+        })
+        waitFor("a router that won't open it gets the steps to do it by hand", function () {
+            LinkHub.net_refresh()
+            var t = find("linknetaddress").text
+            return t.indexOf("forward UDP port 47800 to this PC") >= 0 && t.indexOf("203.0.113.7") >= 0
+        }, function () { return find("linknetaddress").text })
+        shot("midnight-link-router-by-hand")
+        step("link net router without a time limit", function () {
+            find("linknettoggle").flip()
+            LinkHub.net_test_router("permanent")
+            find("linknettoggle").flip()
+        })
+        waitFor("a router that only opens without a time limit is explained", function () {
+            LinkHub.net_refresh()
+            return find("linknetaddress").text.indexOf("203.0.113.7") >= 0 && find("linknetprivacy").text.indexOf("keeps it until then") >= 0
+        }, function () { return find("linknetprivacy").text })
+        step("link net off again", function () {
             find("linknettoggle").flip()
             check("switching it off stops listening", !LinkHub.net_running)
         })

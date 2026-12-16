@@ -98,11 +98,17 @@ pub mod qobject {
         /// Read the latest counts into `net_json`.
         #[qinvokable]
         fn net_refresh(self: Pin<&mut LinkHub>);
+
+        /// Self-test only: use a pretend home router ("open", "shared",
+        /// "refuse" or "permanent") the next time listening starts.
+        #[qinvokable]
+        fn net_test_router(self: Pin<&mut LinkHub>, kind: &QString) -> bool;
     }
 }
 
 use crate::link_demo::LinkDemo;
-use crate::link_net::LinkNet;
+use crate::link_net::{LinkNet, RouterLook};
+use lantern_link::upnp::fake;
 use core::pin::Pin;
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::QString;
@@ -120,6 +126,19 @@ pub struct LinkHubRust {
     /// The last note shown, so an old typing mistake is cleared once
     /// something new happens.
     net_last_note: String,
+    /// Self-test only: a pretend home router.
+    test_router: Option<fake::FakeRouter>,
+}
+
+impl LinkHubRust {
+    /// Which router to ask. LANTERN_NO_ROUTER=1 asks none (for developers'
+    /// tests on a shared network).
+    fn router_look(&self) -> RouterLook {
+        if let Some(r) = &self.test_router {
+            return RouterLook::At(r.ssdp);
+        }
+        if std::env::var("LANTERN_NO_ROUTER").is_ok_and(|v| v == "1") { RouterLook::Off } else { RouterLook::Home }
+    }
 }
 
 impl qobject::LinkHub {
@@ -212,7 +231,7 @@ impl qobject::LinkHub {
         if self.rust().net.is_some() {
             return true;
         }
-        match LinkNet::start(lantern_link::net::LINK_PORT) {
+        match LinkNet::start(lantern_link::net::LINK_PORT, self.rust().router_look()) {
             Ok(n) => {
                 self.as_mut().rust_mut().net = Some(n);
                 self.as_mut().set_net_error(QString::default());
@@ -225,6 +244,22 @@ impl qobject::LinkHub {
                 false
             }
         }
+    }
+
+    fn net_test_router(mut self: Pin<&mut Self>, kind: &QString) -> bool {
+        if std::env::var("LANTERN_SELFTEST").is_err() {
+            return false;
+        }
+        let base = fake::Setup::default();
+        let setup = match kind.to_string().as_str() {
+            "open" => base,
+            "shared" => fake::Setup { external_ip: "100.72.1.9".into(), ..base },
+            "refuse" => fake::Setup { refuse: Some(606), ..base },
+            "permanent" => fake::Setup { permanent_only: true, ..base },
+            _ => return false,
+        };
+        self.as_mut().rust_mut().test_router = Some(fake::start(setup));
+        true
     }
 
     fn net_stop(mut self: Pin<&mut Self>) {

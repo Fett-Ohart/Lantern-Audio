@@ -3,25 +3,32 @@
 //! "Test with a PC somewhere else": Lantern Audio's side of the Link test.
 //!
 //! While the user has it turned on (demo mode, Link page), this copy listens
-//! on UDP port 47800 for the Lantern Link test app on another PC: on the
-//! home network, or somewhere else over a private network such as
-//! Tailscale. The test app shows a pairing code, the user types it here,
-//! and this copy sends a test sound (tones, music, or left-then-right). The
-//! test app reports back what it hears, and the page shows that.
+//! on UDP port 47800 for the Lantern Link test app on another PC: at home,
+//! or in another home over the internet. For the second, the home router is
+//! asked (UPnP) to let that one port through to this PC, only while the
+//! listener is on; the way in closes again when it's turned off, and by
+//! itself within an hour if Lantern Audio stops without tidying up. If the
+//! router can't do that, the page shows the steps to do it by hand.
 //!
-//! Only test sounds go out; nothing from the PC's real sound. Packets from
-//! the open internet are dropped unread (see `lantern_link::net`). The
-//! pairing here is still the stand-in from the foundation, NOT locked with
-//! keys, which is fine for test tones but not for real sound.
+//! The test app shows a pairing code, the user types it here, and this copy
+//! sends a test sound (tones, music, or left-then-right). The test app
+//! reports back what it hears, and the page shows that.
+//!
+//! Only test sounds go out; nothing from the PC's real sound. The pairing
+//! here is still the stand-in from the foundation, NOT locked with keys,
+//! which is fine for test tones but not for real sound.
 
 use crate::link_api::*;
 use crate::link_udp::UdpLink;
 use lantern_link::net::{self, LINK_PORT};
 use lantern_link::test_sound::{Pacer, Sound};
 use serde_json::json;
+use lantern_link::upnp;
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The name other PCs see. Deliberately not the PC's own name, which can
 /// hold a person's name.
@@ -50,9 +57,124 @@ fn stats_json(s: &LinkStats) -> serde_json::Value {
             "roundTrip": r(s.round_trip_ms), "buffer": r(s.buffer_ms) })
 }
 
+/// Where to look for the home router.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum RouterLook {
+    /// Ask the routers on the home network (the normal case).
+    Home,
+    /// Ask this address only (a pretend router in tests).
+    At(SocketAddr),
+    /// Don't ask any router.
+    Off,
+}
+
+/// How long the router keeps the way in open before it needs asking again.
+/// If Lantern Audio stops without closing it, it closes by itself then.
+const LEASE_S: u32 = 3600;
+/// How often the way in is asked for again while the listener is on.
+const RENEW: Duration = Duration::from_secs(1800);
+
+/// What the router said, for the page.
+#[derive(Debug, Clone, PartialEq)]
+struct RouterInfo {
+    /// looking, open, shared, taken, none, off
+    state: &'static str,
+    /// The address on the internet, when the router said it.
+    outside: String,
+    /// The router's own refusal, for the steps by hand.
+    why: String,
+    /// The way in has no time limit (the router only takes those).
+    no_limit: bool,
+}
+
+impl RouterInfo {
+    fn new(state: &'static str) -> RouterInfo {
+        RouterInfo { state, outside: String::new(), why: String::new(), no_limit: false }
+    }
+}
+
+/// The newest listener for each port. A listener that was turned off only
+/// closes the way in if no newer one has started since (turning the switch
+/// off and on quickly mustn't leave the new one shut out).
+static NEWEST: Mutex<Vec<(u16, u64)>> = Mutex::new(Vec::new());
+static NEXT_TURN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn newest(port: u16) -> u64 {
+    NEWEST.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(p, _)| *p == port).map_or(0, |(_, t)| *t)
+}
+
+/// Ask the router to open `port`, keep it open until `stop`, then close it.
+/// Runs on its own thread, so a slow router never holds up the window.
+fn router_thread(look: RouterLook, port: u16, info: Arc<Mutex<RouterInfo>>, stop: Arc<AtomicBool>) {
+    let turn = NEXT_TURN.fetch_add(1, Ordering::Relaxed);
+    {
+        let mut n = NEWEST.lock().unwrap_or_else(|e| e.into_inner());
+        n.retain(|(p, _)| *p != port);
+        n.push((port, turn));
+    }
+    let set = |f: &dyn Fn(&mut RouterInfo)| {
+        let mut i = info.lock().unwrap_or_else(|e| e.into_inner());
+        f(&mut i);
+    };
+    let found = match look {
+        RouterLook::Off => {
+            set(&|i| *i = RouterInfo::new("off"));
+            return;
+        }
+        RouterLook::Home => upnp::find_router(Duration::from_secs(3)),
+        RouterLook::At(a) => upnp::find_router_at(a, Duration::from_secs(3)),
+    };
+    let router = match found {
+        Ok(r) => r,
+        Err(_) => {
+            set(&|i| *i = RouterInfo::new("none"));
+            return;
+        }
+    };
+    let outside = router.external_ip().ok();
+    if let Some(ip) = outside
+        && upnp::shared_address(ip)
+    {
+        // Nobody outside can reach this address, so nothing is opened.
+        set(&|i| *i = RouterInfo::new("shared"));
+        return;
+    }
+    let outside_text = outside.map(|ip| ip.to_string()).unwrap_or_default();
+    let mut opened = false;
+    let mut last_ask: Option<Instant> = None;
+    while !stop.load(Ordering::Relaxed) {
+        if last_ask.is_none_or(|t| t.elapsed() >= RENEW) {
+            last_ask = Some(Instant::now());
+            match router.open(port, LEASE_S) {
+                Ok(lease) => {
+                    opened = true;
+                    let o = outside_text.clone();
+                    set(&|i| *i = RouterInfo { state: "open", outside: o.clone(), why: String::new(), no_limit: lease == 0 });
+                }
+                Err(upnp::UpnpError::PortTaken) => {
+                    let o = outside_text.clone();
+                    set(&|i| *i = RouterInfo { state: "taken", outside: o.clone(), why: String::new(), no_limit: false });
+                    return;
+                }
+                Err(e) if !opened => {
+                    let (o, why) = (outside_text.clone(), e.to_string());
+                    set(&|i| *i = RouterInfo { state: "none", outside: o.clone(), why: why.clone(), no_limit: false });
+                    return;
+                }
+                // A renewal that fails leaves the old way in (it lasts an hour).
+                Err(_) => {}
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if opened && newest(port) == turn {
+        let _ = router.close(port);
+    }
+}
+
 /// A paired test app that hasn't been heard from for this long has gone
 /// (paired PCs ping four times a second), for example its window was closed.
-/// Long enough to ride out a network change or Tailscale reconnecting;
+/// Long enough to ride out a network change or a router restarting;
 /// closing the test app's window tells this PC straight away anyway.
 const GONE_US: u64 = 30_000_000;
 
@@ -140,7 +262,7 @@ impl NetState {
     }
 
     fn snapshot(&self) -> serde_json::Value {
-        let (ts, home) = net::my_addresses();
+        let home = net::home_address();
         let peers: Vec<_> = self
             .link
             .peers()
@@ -159,7 +281,6 @@ impl NetState {
         json!({
             "on": true,
             "port": LINK_PORT,
-            "tailscale": ts.map(|a| a.to_string()).unwrap_or_default(),
             "home": home.map(|a| a.to_string()).unwrap_or_default(),
             "peers": peers,
             "asked": self.asked.is_some(),
@@ -187,18 +308,22 @@ pub struct LinkNet {
     state: Arc<Mutex<NetState>>,
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
+    router: Arc<Mutex<RouterInfo>>,
+    /// Says when the router thread has closed the way in.
+    router_done: Option<Receiver<()>>,
 }
 
 impl LinkNet {
-    /// Listen on Link's port on every network this PC is on. `port` is
+    /// Listen on Link's port on every network this PC is on, and ask the
+    /// home router to let the test app in from the internet. `port` is
     /// `LINK_PORT` except in tests.
-    pub fn start(port: u16) -> Result<LinkNet, LinkError> {
-        Self::start_with(port, |_| {})
+    pub fn start(port: u16, router: RouterLook) -> Result<LinkNet, LinkError> {
+        Self::start_with(port, router, |_| {})
     }
 
     /// `start`, with a change to the copy before it runs (tests use this to
     /// move its clock).
-    pub fn start_with(port: u16, setup: impl FnOnce(&mut UdpLink)) -> Result<LinkNet, LinkError> {
+    pub fn start_with(port: u16, router: RouterLook, setup: impl FnOnce(&mut UdpLink)) -> Result<LinkNet, LinkError> {
         let link = UdpLink::new(NET_NAME, &format!("0.0.0.0:{port}")).map_err(|e| match e {
             LinkError::Io(m) if m.contains("in use") => {
                 LinkError::Io(format!("Port {port} is already in use. Is another copy of Lantern Audio already open on this PC?"))
@@ -206,6 +331,8 @@ impl LinkNet {
             other => other,
         })?;
         let mut link = link;
+        // The test app may be in another home.
+        link.set_allow_internet(true);
         setup(&mut link);
         let state = Arc::new(Mutex::new(NetState {
             link,
@@ -231,7 +358,15 @@ impl LinkNet {
                 }
             })
             .map_err(|e| LinkError::Io(e.to_string()))?;
-        Ok(LinkNet { state, stop, thread: Some(thread) })
+        let info = Arc::new(Mutex::new(RouterInfo::new(if router == RouterLook::Off { "off" } else { "looking" })));
+        let (done_tx, done_rx) = channel();
+        let (i, sp) = (info.clone(), stop.clone());
+        let started = std::thread::Builder::new().name("lantern-link-router".into()).spawn(move || {
+            router_thread(router, port, i, sp);
+            let _ = done_tx.send(());
+        });
+        let router_done = started.is_ok().then_some(done_rx);
+        Ok(LinkNet { state, stop, thread: Some(thread), router: info, router_done })
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut NetState) -> T) -> T {
@@ -246,7 +381,7 @@ impl LinkNet {
         let text = address.trim().to_string();
         let numeric = text.parse::<std::net::SocketAddr>().is_ok() || text.parse::<std::net::IpAddr>().is_ok();
         if numeric {
-            let addr = net::parse_address(&text).map_err(LinkError::Io)?;
+            let addr = net::parse_address_any(&text).map_err(LinkError::Io)?;
             return self.with(|s| {
                 s.link.introduce(&addr.to_string())?;
                 s.note = format!("Looking for the test app at {text}...");
@@ -261,7 +396,7 @@ impl LinkNet {
         // "Let the test app connect" is turned off.
         let state = Arc::downgrade(&self.state);
         std::thread::spawn(move || {
-            let found = net::parse_address(&text);
+            let found = net::parse_address_any(&text);
             let Some(state) = state.upgrade() else { return };
             let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
             match found.map(|a| s.link.introduce(&a.to_string())) {
@@ -312,7 +447,10 @@ impl LinkNet {
     }
 
     pub fn snapshot(&self) -> serde_json::Value {
-        self.with(|s| s.snapshot())
+        let mut snap = self.with(|s| s.snapshot());
+        let r = self.router.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        snap["router"] = json!({ "state": r.state, "outside": r.outside, "why": r.why, "noLimit": r.no_limit });
+        snap
     }
 }
 
@@ -329,6 +467,12 @@ impl Drop for LinkNet {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+        // Give the router a moment to close the way in. A router that
+        // doesn't answer isn't waited for; the way in closes by itself
+        // within the hour anyway.
+        if let Some(done) = self.router_done.take() {
+            let _ = done.recv_timeout(Duration::from_millis(1500));
+        }
     }
 }
 
@@ -341,7 +485,7 @@ pub fn listen_for_tests(port: u16, sound: &str, code_file: &str, seconds: u64) -
     if code_file.is_empty() {
         anyhow::bail!("no code file given: link-listen <port> <sound> <code-file> <seconds>");
     }
-    let net = LinkNet::start(port).map_err(|e| anyhow::anyhow!("{}", e.plain()))?;
+    let net = LinkNet::start(port, RouterLook::Off).map_err(|e| anyhow::anyhow!("{}", e.plain()))?;
     net.set_sound(sound);
     println!("Listening on port {port}");
     let mut last_code = String::new();
@@ -381,6 +525,7 @@ pub fn listen_for_tests(port: u16, sound: &str, code_file: &str, seconds: u64) -
 mod tests {
     use super::*;
     use lantern_link::test_sound::identify;
+    use std::net::IpAddr;
 
     fn wait(net: &LinkNet, other: &mut UdpLink, mut cond: impl FnMut(&serde_json::Value, &mut UdpLink) -> bool) -> serde_json::Value {
         for _ in 0..800 {
@@ -396,7 +541,7 @@ mod tests {
 
     #[test]
     fn a_test_app_pairs_and_hears_the_chosen_sound() {
-        let net = LinkNet::start(47861).unwrap();
+        let net = LinkNet::start(47861, RouterLook::Off).unwrap();
         // The test app, as it does: says hello by address, then shows a code.
         let mut app = UdpLink::new("Link test app", "127.0.0.1:0").unwrap();
         app.introduce("127.0.0.1:47861").unwrap();
@@ -454,14 +599,14 @@ mod tests {
 
     #[test]
     fn the_port_in_use_is_explained() {
-        let _a = LinkNet::start(47862).unwrap();
-        let err = LinkNet::start(47862).err().expect("second copy refused").to_string();
+        let _a = LinkNet::start(47862, RouterLook::Off).unwrap();
+        let err = LinkNet::start(47862, RouterLook::Off).err().expect("second copy refused").to_string();
         assert!(err.contains("already in use"), "{err}");
     }
 
     #[test]
     fn this_copy_can_show_the_code_instead() {
-        let net = LinkNet::start(47863).unwrap();
+        let net = LinkNet::start(47863, RouterLook::Off).unwrap();
         let mut other = UdpLink::new("Other Lantern", "127.0.0.1:0").unwrap();
         net.connect(&other.address()).unwrap();
         wait(&net, &mut other, |s, _| !s["peers"].as_array().unwrap().is_empty());
@@ -474,5 +619,129 @@ mod tests {
         };
         other.enter_code(id, &code).unwrap();
         wait(&net, &mut other, |s, _| s["paired"] == true);
+    }
+
+    fn router_state(net: &LinkNet, want: &str) -> serde_json::Value {
+        for _ in 0..800 {
+            let r = net.snapshot()["router"].clone();
+            if r["state"] == want {
+                return r;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("router never got to {want}: {}", net.snapshot()["router"]);
+    }
+
+    #[test]
+    fn the_router_opens_the_way_in_only_while_listening() {
+        use lantern_link::upnp::fake;
+        let r = fake::start(fake::Setup::default());
+        let net = LinkNet::start(47864, RouterLook::At(r.ssdp)).unwrap();
+        let info = router_state(&net, "open");
+        assert_eq!(info["outside"], "203.0.113.7");
+        assert_eq!(info["noLimit"], false);
+        assert_eq!(r.state.lock().unwrap().mappings, vec![(47864, "127.0.0.1".to_string(), LEASE_S)]);
+        drop(net);
+        assert!(r.state.lock().unwrap().mappings.is_empty(), "turning it off closes the way in");
+    }
+
+    #[test]
+    fn what_the_router_says_is_shown() {
+        use lantern_link::upnp::fake;
+        let shared = fake::start(fake::Setup { external_ip: "100.72.1.9".into(), ..Default::default() });
+        let net = LinkNet::start(47865, RouterLook::At(shared.ssdp)).unwrap();
+        router_state(&net, "shared");
+        assert!(shared.state.lock().unwrap().mappings.is_empty(), "nothing is opened when nobody can reach it");
+        drop(net);
+
+        let refuses = fake::start(fake::Setup { refuse: Some(606), ..Default::default() });
+        let net = LinkNet::start(47866, RouterLook::At(refuses.ssdp)).unwrap();
+        let info = router_state(&net, "none");
+        assert_eq!(info["outside"], "203.0.113.7", "the address is still shown for the steps by hand");
+        drop(net);
+
+        let quiet = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let addr = quiet.local_addr().unwrap();
+        drop(quiet);
+        let started = Instant::now();
+        let net = LinkNet::start(47867, RouterLook::At(addr)).unwrap();
+        assert_eq!(net.snapshot()["router"]["state"], "looking");
+        router_state(&net, "none");
+        drop(net);
+        assert!(started.elapsed() < Duration::from_secs(8));
+
+        let taken = fake::start(fake::Setup::default());
+        taken.state.lock().unwrap().mappings.push((47868, "192.168.1.50".into(), 0));
+        let net = LinkNet::start(47868, RouterLook::At(taken.ssdp)).unwrap();
+        router_state(&net, "taken");
+        drop(net);
+        assert_eq!(taken.state.lock().unwrap().mappings.len(), 1, "another PC's way in is left alone");
+
+        let off = LinkNet::start(47869, RouterLook::Off).unwrap();
+        assert_eq!(off.snapshot()["router"]["state"], "off");
+    }
+
+    #[test]
+    fn turning_off_is_quick_even_when_the_router_is_slow() {
+        // A router that answers "is there a router?" and then never answers.
+        let udp = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let tcp = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let (ssdp, http) = (udp.local_addr().unwrap(), tcp.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let mut b = [0u8; 1024];
+            while let Ok((_, from)) = udp.recv_from(&mut b) {
+                let _ = udp.send_to(format!("HTTP/1.1 200 OK\r\nLOCATION: http://{http}/d.xml\r\n\r\n").as_bytes(), from);
+            }
+        });
+        let _hold = std::thread::spawn(move || {
+            let conns: Vec<_> = tcp.incoming().take(4).collect();
+            std::thread::sleep(Duration::from_secs(20));
+            drop(conns);
+        });
+        let net = LinkNet::start(47870, RouterLook::At(ssdp)).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let t = Instant::now();
+        drop(net);
+        assert!(t.elapsed() < Duration::from_secs(3), "took {:?}", t.elapsed());
+    }
+
+    #[test]
+    fn the_listener_takes_the_internet_but_says_where_from() {
+        let net = LinkNet::start(47871, RouterLook::Off).unwrap();
+        assert!(net.with(|s| s.link.accepts("81.2.69.160".parse::<IpAddr>().unwrap())));
+        assert!(!net.with(|s| s.link.accepts("224.0.0.9".parse::<IpAddr>().unwrap())));
+    }
+
+    #[test]
+    fn off_and_on_quickly_leaves_the_way_in_open() {
+        use lantern_link::upnp::fake;
+        let r = fake::start(fake::Setup::default());
+        let run = |stop: Arc<AtomicBool>| {
+            let info = Arc::new(Mutex::new(RouterInfo::new("looking")));
+            let i = info.clone();
+            let t = std::thread::spawn(move || router_thread(RouterLook::At(r.ssdp), 47873, i, stop));
+            (info, t)
+        };
+        let wait_open = |info: &Arc<Mutex<RouterInfo>>| {
+            for _ in 0..500 {
+                if info.lock().unwrap().state == "open" {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            panic!("never opened");
+        };
+        let (stop_a, stop_b) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let (info_a, a) = run(stop_a.clone());
+        wait_open(&info_a);
+        // The switch goes on again before the old listener has tidied up.
+        let (info_b, b) = run(stop_b.clone());
+        wait_open(&info_b);
+        stop_a.store(true, Ordering::Relaxed);
+        a.join().unwrap();
+        assert_eq!(r.state.lock().unwrap().mappings.len(), 1, "the old listener leaves the new one's way in alone");
+        stop_b.store(true, Ordering::Relaxed);
+        b.join().unwrap();
+        assert!(r.state.lock().unwrap().mappings.is_empty());
     }
 }

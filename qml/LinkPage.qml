@@ -22,7 +22,7 @@ Flickable {
     readonly property bool paired: other === "paired" && otherSide === "paired"
     readonly property var n: LinkHub.net_json ? JSON.parse(LinkHub.net_json) : ({ on: false })
     readonly property bool netOn: LinkHub.net_running && n.on === true
-    contentWidth: Math.max(width, 1180); contentHeight: Math.max(height, 1000)
+    contentWidth: Math.max(width, 1180); contentHeight: Math.max(height, page.demo ? netPanel.y + netPanel.height + 150 : 1000)
     clip: true; boundsBehavior: Flickable.StopAtBounds
     ScrollBar.vertical: ScrollBar { policy: page.contentHeight > page.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
 
@@ -197,18 +197,42 @@ Flickable {
     }
 
     // ---- Test with a PC somewhere else ---------------------------------------
-    // Listens for the Lantern Link test app on another PC (home network or a
-    // private network like Tailscale) and sends it a test sound.
+    // Listens for the Lantern Link test app on another PC (at home, or in
+    // another home over the internet, with the router asked to let it in
+    // while this is on) and sends it a test sound.
     Panel {
         id: netPanel
         objectName: "linknet"
         visible: page.demo
-        x: 24; y: 528; width: 1132; height: 330
+        x: 24; y: 528; width: 1132; height: Math.max(330, netLeft.y + netLeft.height + 20)
         readonly property var r: page.netOn && page.n.remote ? page.n.remote : null
+        // What the home router said about letting the test app in.
+        readonly property var router: page.netOn && page.n.router ? page.n.router : ({ state: "looking", outside: "", why: "", noLimit: false })
+        readonly property string home: page.netOn && page.n.home ? page.n.home : ""
+        readonly property string atHome: home !== "" ? "\nA PC at home uses  " + home + "  instead." : ""
+        readonly property string findMine: "Your router didn't say your internet address: search \"what is my IP\" in a web browser on this PC and send them the number it shows."
+        function addressText() {
+            if (!page.netOn) return ""
+            var r = router
+            if (r.state === "looking") return "Asking your router to let the test app in from the internet..."
+            if (r.state === "open")
+                return (r.outside !== "" ? "Your router lets the test app in while this is on. Send the other person this address:\n" + r.outside
+                                         : "Your router lets the test app in while this is on. " + findMine) + atHome
+            if (r.state === "shared")
+                return "Your internet provider shares one internet address between several homes (or there's a second router in front of yours), so a PC in another home can't reach this one, and nothing was opened."
+                     + (home !== "" ? "\nTesting at home still works: the other PC types  " + home : "")
+            if (r.state === "taken")
+                return "Another PC at home already uses port " + page.n.port + " on your router, so it can't be opened for this one. Turn this off on the other PC first, or test at home." + atHome
+            if (r.state === "none")
+                return "Your router didn't open the way in by itself (its automatic setting, called UPnP, may be off). To do it by hand, open your router's settings and forward UDP port "
+                     + page.n.port + " to this PC" + (home !== "" ? ", " + home : "") + ". Then send the other person "
+                     + (r.outside !== "" ? "this address:\n" + r.outside : "your internet address: search \"what is my IP\" in a web browser on this PC.") + atHome
+            return home !== "" ? "Give the other person this address:  " + home + "  (home network)." : "No network found. Check that this PC is online."
+        }
 
         Txt { x: 20; y: 16; text: "Test with a PC somewhere else"; font.pixelSize: 16; font.weight: Font.DemiBold }
         Txt { x: 20; y: 42; width: 700; wrapMode: Text.WordWrap; color: page.t.dim; font.pixelSize: 12
-            text: "Send a test sound to the Lantern Link test app on another PC, at home or somewhere else over Tailscale. No Beacn gear needed. Only test sounds go out, never your real sound." }
+            text: "Send a test sound to the Lantern Link test app on another PC, at home or in another home over the internet. No Beacn gear needed. Only test sounds go out, never your real sound." }
         Toggle {
             objectName: "linknettoggle"
             x: 20; y: 86
@@ -217,25 +241,41 @@ Flickable {
             onToggled: (v) => { if (v) LinkHub.net_start(); else LinkHub.net_stop() }
         }
         Txt {
-            objectName: "linknetaddress"
-            x: 20; y: 122; width: 520; wrapMode: Text.WordWrap; font.pixelSize: 13
-            visible: page.netOn
-            text: page.netOn ? (page.n.tailscale !== "" && page.n.home !== "" ? "A friend's test app finds this PC by itself through Tailscale. At home, the other PC types this address:  " + page.n.home
-                                : page.n.tailscale !== "" ? "A friend's test app finds this PC by itself through Tailscale (this PC's address there:  " + page.n.tailscale + ")."
-                                : page.n.home !== "" ? "Give the other person this address:  " + page.n.home + "  (home network). For a PC somewhere else, turn on Tailscale first."
-                                : "No network found. Check that this PC is online.") : ""
-        }
-        Txt {
             objectName: "linkneterror"
             x: 20; y: 122; width: 520; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.danger
             visible: !page.netOn && LinkHub.net_error !== ""
             text: LinkHub.net_error
         }
 
-        // Pairing
+        // Holds the text for "Copy the address" (QML copies from a text box).
+        TextEdit { id: copyBox; visible: false }
+
+        // Where to connect, then pairing
         Column {
-            x: 20; y: 168; width: 520; spacing: 8
+            id: netLeft
+            x: 20; y: 122; width: 520; spacing: 8
             visible: page.netOn
+            Txt {
+                objectName: "linknetaddress"
+                width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 13
+                text: netPanel.addressText()
+            }
+            PillButton {
+                objectName: "linknetcopy"
+                visible: page.netOn && netPanel.router.outside !== "" && (netPanel.router.state === "open" || netPanel.router.state === "none")
+                text: copied ? "Copied" : "Copy the address"
+                property bool copied: false
+                onClicked: { copyBox.text = netPanel.router.outside; copyBox.selectAll(); copyBox.copy(); copied = true; copiedTimer.restart() }
+                Timer { id: copiedTimer; interval: 2000; onTriggered: parent.copied = false }
+            }
+            Txt {
+                objectName: "linknetprivacy"
+                width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: page.t.faint
+                visible: page.netOn && netPanel.router.state !== "off" && netPanel.router.state !== "shared"
+                text: "The other person sees your home's internet address, and you see theirs. The way in closes when you turn this off"
+                      + (netPanel.router.noLimit ? " (this router keeps it until then, or until it restarts)." : " (or by itself within an hour if Lantern Audio stops suddenly).")
+            }
+            Item { width: 1; height: 4 }
             Txt { objectName: "linknetstate"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 13
                 color: page.netOn && page.n.paired ? page.t.accent : page.t.text
                 text: !page.netOn ? "" : page.n.asked ? (page.n.paired ? "Paired with " + page.n.pairedName + ". Another PC, " + page.n.askedName + " at " + page.n.askedFrom + "," : page.n.askedName + " at " + page.n.askedFrom) + " wants to pair. If that's the PC you expect, type the code it shows:"
@@ -329,7 +369,7 @@ Flickable {
 
     // ---- When it's not demo mode, and what's still to come ------------------
     Column {
-        x: 24; y: page.demo ? 872 : 530; width: 1132; spacing: 10
+        x: 24; y: page.demo ? netPanel.y + netPanel.height + 14 : 530; width: 1132; spacing: 10
         Row {
             visible: !page.demo; spacing: 12
             Txt { anchors.verticalCenter: parent.verticalCenter; color: page.t.dim

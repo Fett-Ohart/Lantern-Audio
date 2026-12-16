@@ -11,7 +11,8 @@ publish = false
 # Community protocol library (MIT, Craig McLure), kept as our own editable copy in crates/beacn-lib.
 beacn-lib = { path = "crates/beacn-lib" }
 # Lantern Link (our own code), shared with the Windows Link test app.
-lantern-link = { path = "crates/lantern-link" }
+# The pretend home router (test-router) is for `lantern-audio selftest` only.
+lantern-link = { path = "crates/lantern-link", features = ["test-router"] }
 anyhow = "1"
 log = "0.4"
 env_logger = "0.11"
