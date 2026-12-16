@@ -123,8 +123,9 @@ pub enum DeviceEvent {
 ///
 /// Rules every backend must follow (checked by [`contract`]):
 /// - ids are unique and stable while a device stays plugged in;
-/// - every key in the device's schema reads back a valid value, or every read
-///   fails with `Unsupported` on a read-only backend;
+/// - every key `keys` lists reads back a valid value, and every other key in
+///   the device's schema fails with `Unsupported` (older firmware, or a
+///   setting a real device didn't give);
 /// - `write` checks the value against the schema first, and a refused write
 ///   changes nothing;
 /// - `write` returns the value actually stored (snapped to the setting's step);
@@ -150,14 +151,18 @@ pub trait DeviceBackend: Send {
         self.devices().into_iter().find(|d| d.id == id)
     }
 
-    /// Read every setting the device has, in schema order.
-    #[allow(dead_code)] // for the hardware backend and profiles, after the foundation
-    fn read_all(&self, id: &str) -> Result<Vec<(&'static str, f64)>, DeviceError> {
+    /// The settings this device has right now, in schema order. Usually
+    /// every key in its kind's schema; a real device can have fewer (older
+    /// firmware, or settings it didn't give when it was read).
+    fn keys(&self, id: &str) -> Result<Vec<&'static str>, DeviceError> {
         let dev = self.device(id).ok_or_else(|| DeviceError::UnknownDevice(id.to_string()))?;
-        crate::schema::specs_for(dev.kind)
-            .iter()
-            .map(|s| self.read(id, s.key).map(|v| (s.key, v)))
-            .collect()
+        Ok(crate::schema::specs_for(dev.kind).iter().map(|s| s.key).collect())
+    }
+
+    /// Read every setting the device has, in schema order.
+    #[allow(dead_code)] // for profiles (stage 4)
+    fn read_all(&self, id: &str) -> Result<Vec<(&'static str, f64)>, DeviceError> {
+        self.keys(id)?.into_iter().map(|k| self.read(id, k).map(|v| (k, v))).collect()
     }
 }
 
@@ -166,7 +171,7 @@ pub trait DeviceBackend: Send {
 #[cfg(test)]
 pub mod contract {
     use super::*;
-    use crate::schema::{SpecKind, spec};
+    use crate::schema::{SettingSpec, SpecKind, spec_for};
 
     /// Run every check on one backend that already has at least one device.
     pub fn check_all(b: &mut dyn DeviceBackend) {
@@ -182,7 +187,7 @@ pub mod contract {
     pub fn read_all_matches_single_reads(b: &dyn DeviceBackend) {
         for d in b.devices() {
             if let Ok(all) = b.read_all(&d.id) {
-                assert_eq!(all.len(), crate::schema::specs_for(d.kind).len());
+                assert_eq!(all.len(), b.keys(&d.id).unwrap().len());
                 for (k, v) in all {
                     assert_eq!(b.read(&d.id, k).unwrap(), v);
                 }
@@ -223,36 +228,37 @@ pub mod contract {
 
     pub fn reads_are_valid(b: &dyn DeviceBackend) {
         for d in b.devices() {
+            let keys = b.keys(&d.id).unwrap();
             let specs = crate::schema::specs_for(d.kind);
-            let mut unsupported = 0;
+            for k in &keys {
+                assert!(specs.iter().any(|s| s.key == *k), "{}: {} lists {k}, which isn't in its schema", b.name(), d.id);
+            }
             for s in specs {
                 match b.read(&d.id, s.key) {
-                    Ok(v) => assert!(
-                        s.validate(v).is_ok_and(|ok| ok == v),
-                        "{}: {} read {v} for {}, which its own schema refuses",
-                        b.name(),
-                        d.id,
-                        s.key
-                    ),
-                    Err(DeviceError::Unsupported(_)) => unsupported += 1,
+                    Ok(v) => {
+                        assert!(keys.contains(&s.key), "{}: {} reads {} but doesn't list it", b.name(), d.id, s.key);
+                        assert!(
+                            s.validate(v).is_ok_and(|ok| ok == v),
+                            "{}: {} read {v} for {}, which its own schema refuses",
+                            b.name(),
+                            d.id,
+                            s.key
+                        );
+                    }
+                    Err(DeviceError::Unsupported(_)) => {
+                        assert!(!keys.contains(&s.key), "{}: {} lists {} but can't read it", b.name(), d.id, s.key)
+                    }
                     Err(e) => panic!("{}: reading {} on {} failed: {e}", b.name(), s.key, d.id),
                 }
             }
-            // Either everything reads, or (read-only backend) nothing does.
-            assert!(
-                unsupported == 0 || unsupported == specs.len(),
-                "{}: {} reads only some settings",
-                b.name(),
-                d.id
-            );
         }
     }
 
     pub fn writes_round_trip(b: &mut dyn DeviceBackend) {
         for d in b.devices().into_iter().filter(|d| d.writable) {
-            for s in crate::schema::specs_for(d.kind) {
+            for s in b.keys(&d.id).unwrap().into_iter().filter_map(|k| spec_for(d.kind, k)) {
                 let before = b.read(&d.id, s.key).unwrap();
-                for v in sample_values(s.key) {
+                for v in sample_values(s) {
                     let stored = b.write(&d.id, s.key, v).unwrap_or_else(|e| panic!("{}: write {} = {v}: {e}", b.name(), s.key));
                     assert_eq!(b.read(&d.id, s.key).unwrap(), stored, "{}: {} didn't read back", b.name(), s.key);
                 }
@@ -263,9 +269,9 @@ pub mod contract {
 
     pub fn refused_writes_change_nothing(b: &mut dyn DeviceBackend) {
         for d in b.devices().into_iter().filter(|d| d.writable) {
-            for s in crate::schema::specs_for(d.kind) {
+            for s in b.keys(&d.id).unwrap().into_iter().filter_map(|k| spec_for(d.kind, k)) {
                 let before = b.read(&d.id, s.key).unwrap();
-                for bad in bad_values(s.key) {
+                for bad in bad_values(s) {
                     assert!(
                         matches!(b.write(&d.id, s.key, bad), Err(DeviceError::OutOfRange { .. })),
                         "{}: {} accepted bad value {bad}",
@@ -279,8 +285,7 @@ pub mod contract {
     }
 
     /// Good values for a setting: its ends and middle.
-    pub fn sample_values(key: &str) -> Vec<f64> {
-        let s = spec(key).unwrap();
+    pub fn sample_values(s: &SettingSpec) -> Vec<f64> {
         match s.kind {
             SpecKind::Float { min, max, .. } => vec![min, max, s.validate((min + max) / 2.0).unwrap()],
             SpecKind::Bool => vec![0.0, 1.0],
@@ -290,8 +295,7 @@ pub mod contract {
     }
 
     /// Values a setting must refuse.
-    pub fn bad_values(key: &str) -> Vec<f64> {
-        let s = spec(key).unwrap();
+    pub fn bad_values(s: &SettingSpec) -> Vec<f64> {
         let mut v = vec![f64::NAN, f64::INFINITY];
         match s.kind {
             SpecKind::Float { min, max, .. } => v.extend([min - 1.0, max + 1.0]),

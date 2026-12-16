@@ -54,9 +54,10 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   for example to a streaming PC. It pairs with a six-digit code. It is not
   compatible with Beacn's own Link app.
 - **Devices:** connected gear shows up by itself when you plug it in, with
-  its serial number and firmware version (read only). If a device can't be
-  opened, it says why in plain words. So far this is tested on simulated
-  devices only.
+  its serial number and firmware version. Each Mic and Studio's settings are
+  read from it and shown on the Mic and Headphones pages (read only for now).
+  If a device can't be opened or read, it says why in plain words. So far
+  this is tested on simulated devices only.
 - **Tray icon** like on Windows: closing or minimizing hides the window to the
   tray, and Quit is in the tray menu. Both can be changed in Settings.
 - **Demo mode** (on by default) fills every screen with pretend devices and
@@ -69,7 +70,8 @@ devices for all four models:
 
 1. **Finding your gear:** plug and unplug, model, serial number and firmware
    version, with a block that keeps anything from ever touching firmware.
-2. **Reading settings** from each device.
+2. **Reading settings** from each device (done; Mix settings are kept by
+   the app, since the Mix keeps few of its own).
 3. **Changing settings**, with safe limits on every value.
 4. **Saving and restoring** profiles, plus a small background helper that keeps
    your settings applied after a reboot or replug.

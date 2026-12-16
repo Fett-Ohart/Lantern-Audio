@@ -51,12 +51,13 @@ Item {
 
             Section {
                 title: "Mic"; group: "mic"
-                width: 300; height: implicitHeight
+                width: implicitWidth; height: implicitHeight
                 Column {
                     spacing: 10
                     Row {
                         spacing: 6
                         Knob { key: "mic.gain" }
+                        Knob { key: "mic.output_gain"; label: "To computer" }
                         Column {
                             spacing: 8; anchors.verticalCenter: parent.verticalCenter
                             Txt { text: "Voice preset"; font.pixelSize: 11; color: page.t.dim }
@@ -64,52 +65,38 @@ Item {
                         }
                     }
                     Toggle { key: "mic.mute"; label: "Mute the mic" }
-                    Column {
-                        visible: page.studio; spacing: 8
-                        Txt { text: "Studio input"; font.pixelSize: 11; color: page.t.dim }
-                        KeyDrop { key: "studio.input"; width: 220 }
-                        Toggle { key: "studio.phantom"; label: "Phantom power (48 V)" }
-                    }
+                    Toggle { visible: page.studio; key: "studio.phantom"; label: "Phantom power (48 V)" }
                 }
             }
 
             Section {
                 id: eqSec
-                title: "Equaliser"; onKey: "eq.on"; group: "eq"
-                width: Math.min(voiceFlow.width, 720); height: implicitHeight
-                readonly property string bandKey: "eq.band" + eqGraph.picked + "."
+                title: "Equaliser"; group: "eq"
+                width: Math.min(voiceFlow.width, 760); height: implicitHeight
                 Column {
-                    spacing: 12
-                    EqGraph { id: eqGraph; width: eqSec.width - 28; height: 230 }
-                    Row {
-                        spacing: 14
-                        Column {
-                            spacing: 8; anchors.verticalCenter: parent.verticalCenter
-                            Txt { text: "Band " + eqGraph.picked; font.weight: Font.DemiBold }
-                            Toggle { key: eqSec.bandKey + "on"; label: "On" }
-                        }
-                        Column {
-                            spacing: 8; anchors.verticalCenter: parent.verticalCenter
-                            Txt { text: "Shape"; font.pixelSize: 11; color: page.t.dim }
-                            KeyDrop { key: eqSec.bandKey + "type"; width: 140 }
-                        }
-                        Knob { key: eqSec.bandKey + "freq" }
-                        // Cuts and notches have no gain of their own.
-                        Knob { key: eqSec.bandKey + "gain"; active: eqGraph.values[eqGraph.picked - 1].type < 3 }
-                        Knob { key: eqSec.bandKey + "q" }
-                    }
+                    spacing: 10
+                    ViewPick { key: "eq.mode" }
+                    EqEditor { prefix: "eq"; width: eqSec.width - 28 }
                 }
             }
 
             Section {
                 title: "Noise gate"; onKey: "gate.on"; group: "gate"; width: implicitWidth; height: implicitHeight
                 hint: "Closes the mic when you're not talking"
-                Row { spacing: 4; Knob { key: "gate.threshold" } Knob { key: "gate.ratio" } Knob { key: "gate.attack" } Knob { key: "gate.release" } }
+                Column {
+                    spacing: 8
+                    ViewPick { key: "gate.mode" }
+                    Row { spacing: 4; Knob { key: "gate.threshold" } Knob { key: "gate.ratio" } Knob { key: "gate.attack" } Knob { key: "gate.release" } }
+                }
             }
             Section {
                 title: "Compressor"; onKey: "compressor.on"; group: "compressor"; width: implicitWidth; height: implicitHeight
-                Row { spacing: 4; Knob { key: "compressor.threshold" } Knob { key: "compressor.ratio" } Knob { key: "compressor.attack" }
-                      Knob { key: "compressor.release" } Knob { key: "compressor.makeup" } }
+                Column {
+                    spacing: 8
+                    ViewPick { key: "compressor.mode" }
+                    Row { spacing: 4; Knob { key: "compressor.threshold" } Knob { key: "compressor.ratio" } Knob { key: "compressor.attack" }
+                          Knob { key: "compressor.release" } Knob { key: "compressor.makeup" } }
+                }
             }
             Section {
                 title: "De-esser"; onKey: "deesser.on"; group: "deesser"; width: implicitWidth; height: implicitHeight
@@ -121,7 +108,20 @@ Item {
             }
             Section {
                 title: "Low boost"; onKey: "bass.on"; group: "bass"; width: implicitWidth; height: implicitHeight
-                Row { Knob { key: "bass.amount" } }
+                Row {
+                    spacing: 8
+                    Knob { key: "bass.amount" }
+                    Column {
+                        visible: { DeviceHub.revision; return DeviceHub.has("bass.preset") }
+                        spacing: 8; anchors.verticalCenter: parent.verticalCenter
+                        Txt { text: "Style"; font.pixelSize: 11; color: page.t.dim }
+                        KeyDrop { key: "bass.preset"; width: 110 }
+                    }
+                }
+            }
+            Section {
+                title: "Deep bass"; onKey: "subwoofer.on"; group: "subwoofer"; width: implicitWidth; height: implicitHeight
+                Row { Knob { key: "subwoofer.amount" } }
             }
             Section {
                 title: "Noise removal"; onKey: "suppressor.on"; group: "suppressor"; width: implicitWidth; height: implicitHeight
@@ -133,11 +133,9 @@ Item {
                         Txt { text: "Style"; font.pixelSize: 11; color: page.t.dim }
                         KeyDrop { key: "suppressor.style"; width: 130 }
                     }
+                    Knob { key: "suppressor.sensitivity" }
+                    Knob { key: "suppressor.adapt" }
                 }
-            }
-            Section {
-                title: "Limiter"; onKey: "limiter.on"; group: "limiter"; width: implicitWidth; height: implicitHeight
-                Row { Knob { key: "limiter.threshold" } }
             }
         }
     }
@@ -147,8 +145,9 @@ Item {
         id: lighting
         visible: picker.ready && page.tab === 1
         x: 0; y: 100; width: parent.width; height: parent.height - 100
-        contentWidth: width; contentHeight: 560
+        contentWidth: width; contentHeight: lightSec.height + 30
         clip: true; boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar { policy: lighting.contentHeight > lighting.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
 
         Section {
             id: lightSec
@@ -163,17 +162,28 @@ Item {
                         spacing: 16
                         Column { spacing: 6
                             Txt { text: "Light style"; font.pixelSize: 11; color: page.t.dim }
-                            KeyDrop { key: "light.mode"; width: 200 } }
+                            KeyDrop { key: "light.mode"; width: 210 } }
                         Column { spacing: 6
-                            Txt { text: "When muted"; font.pixelSize: 11; color: page.t.dim }
-                            KeyDrop { key: "light.mute"; width: 160 } }
+                            Txt { text: "Level from"; font.pixelSize: 11; color: page.t.dim }
+                            KeyDrop { key: "light.meter_source"; width: 140 } }
                     }
                     Txt { text: "Main colour"; font.pixelSize: 11; color: page.t.dim }
                     Swatches { key: "light.color1" }
                     Txt { text: "Second colour"; font.pixelSize: 11; color: page.t.dim }
                     Swatches { key: "light.color2" }
-                    Row { spacing: 4; Knob { key: "light.brightness" } Knob { key: "light.speed" } }
-                    Toggle { key: "light.meter"; label: "Show your level on the ring" }
+                    Row { spacing: 4; Knob { key: "light.brightness" } Knob { key: "light.speed" } Knob { key: "light.meter_sensitivity"; label: "Level sensitivity" } }
+                    Row {
+                        spacing: 16
+                        Column { spacing: 6
+                            Txt { text: "When muted"; font.pixelSize: 11; color: page.t.dim }
+                            KeyDrop { key: "light.mute_mode"; width: 160 } }
+                        Column { spacing: 6
+                            Txt { text: "When the computer sleeps"; font.pixelSize: 11; color: page.t.dim }
+                            KeyDrop { key: "light.sleep_mode"; width: 160 } }
+                    }
+                    Txt { text: "Mute colour"; font.pixelSize: 11; color: page.t.dim }
+                    Swatches { key: "light.mute_color" }
+                    Knob { key: "light.sleep_brightness"; label: "Sleep brightness" }
                 }
             }
         }

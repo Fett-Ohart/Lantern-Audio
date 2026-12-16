@@ -2,8 +2,9 @@
 // Copyright (C) 2026 Lantern Audio contributors
 // A titled panel for one part of a page, such as the compressor. When
 // `onKey` is set, the title has an on/off switch for that part, and the
-// controls inside dim when it's off. The reset button puts the part's
-// settings back to their defaults.
+// controls inside dim when it's off; a part the device doesn't have (older
+// firmware, say) is hidden. The reset button puts the part's settings back
+// to their defaults.
 import QtQuick
 import LanternAudio
 
@@ -15,6 +16,8 @@ Panel {
     property string hint: ""
     default property alias content: body.data
     readonly property bool partOn: onKey === "" ? true : ({ r: DeviceHub.revision, v: DeviceHub.value(onKey) }).v === 1
+    readonly property bool available: onKey === "" ? true : ({ r: DeviceHub.revision, v: DeviceHub.has(onKey) }).v
+    visible: available
     objectName: "section:" + (group || title)
     implicitWidth: Math.max(body.childrenRect.width + 28, head.implicitWidth + 28 + (group !== "" ? resetText.implicitWidth + 20 : 0))
     implicitHeight: body.childrenRect.height + 58

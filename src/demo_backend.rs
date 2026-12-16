@@ -7,6 +7,7 @@
 //! look lived-in.
 
 use crate::device_api::{DeviceBackend, DeviceError, DeviceEvent, DeviceInfo, DeviceKind};
+use crate::beacn_model::{NOT_ON_FIRMWARE, has_key, parse_version};
 use crate::schema::{spec_for, specs_for};
 use std::collections::HashMap;
 
@@ -47,36 +48,39 @@ impl DemoBackend {
             id: id.clone(),
             kind,
             serial: format!("DEMO-{}-{n:02}", kind.code().to_uppercase()),
+            // The same versions the simulated devices report, so demo mode
+            // shows the settings that firmware has.
             firmware: match kind {
-                DeviceKind::Mic => "1.2.0",
-                DeviceKind::Studio => "1.1.4",
-                DeviceKind::Mix => "1.3.0",
-                DeviceKind::MixCreate => "1.3.2",
+                DeviceKind::Mic => "1.3.2.40",
+                DeviceKind::Studio => "1.3.0.12",
+                DeviceKind::Mix | DeviceKind::MixCreate => "1.1.4.7",
             }
             .to_string(),
             pretend: true,
             writable: true,
             problem: None,
         };
-        for s in specs_for(kind) {
+        let fw = parse_version(&info.firmware).expect("demo firmware is a version");
+        for s in specs_for(kind).iter().filter(|s| has_key(kind, fw, s.key)) {
             self.values.insert((id.clone(), s.key), s.default);
         }
-        // A lived-in look: a gentle voice EQ curve and a tuned compressor.
+        // A lived-in look: a gentle voice EQ curve, a bit of headphone EQ
+        // and more gain.
         for (k, v) in [
             ("eq.band2.gain", 2.5),
             ("eq.band3.gain", -3.0),
             ("eq.band4.gain", 1.5),
             ("eq.band5.gain", 3.0),
             ("eq.band5.q", 1.2),
-            ("mic.gain", 34.0),
-            ("headphones.eq.left.63", 2.0),
-            ("headphones.eq.left.8000", -1.5),
-            ("headphones.eq.right.63", 2.0),
-            ("headphones.eq.right.8000", -1.5),
-            ("headphones.eq.on", 1.0),
+            ("mic.gain", if kind == DeviceKind::Studio { 34.0 } else { 14.0 }),
+            ("headphones.eq.left.band2.gain", 2.0),
+            ("headphones.eq.left.band8.gain", -1.5),
+            ("headphones.eq.right.band2.gain", 2.0),
+            ("headphones.eq.right.band8.gain", -1.5),
         ] {
-            if let Some(s) = spec_for(kind, k) {
-                self.values.insert((id.clone(), s.key), v);
+            let key = (id.clone(), k);
+            if let Some(slot) = self.values.get_mut(&key) {
+                *slot = v;
             }
         }
         self.devices.push(info.clone());
@@ -110,15 +114,23 @@ impl DeviceBackend for DemoBackend {
         self.devices.clone()
     }
 
+    fn keys(&self, id: &str) -> Result<Vec<&'static str>, DeviceError> {
+        let kind = self.kind_of(id)?;
+        Ok(specs_for(kind).iter().map(|s| s.key).filter(|k| self.values.contains_key(&(id.to_string(), *k))).collect())
+    }
+
     fn read(&self, id: &str, key: &str) -> Result<f64, DeviceError> {
         let kind = self.kind_of(id)?;
         let s = spec_for(kind, key).ok_or_else(|| DeviceError::UnknownSetting(key.to_string()))?;
-        Ok(*self.values.get(&(id.to_string(), s.key)).unwrap_or(&s.default))
+        self.values.get(&(id.to_string(), s.key)).copied().ok_or_else(|| DeviceError::Unsupported(NOT_ON_FIRMWARE.into()))
     }
 
     fn write(&mut self, id: &str, key: &str, value: f64) -> Result<f64, DeviceError> {
         let kind = self.kind_of(id)?;
         let s = spec_for(kind, key).ok_or_else(|| DeviceError::UnknownSetting(key.to_string()))?;
+        if !self.values.contains_key(&(id.to_string(), s.key)) {
+            return Err(DeviceError::Unsupported(NOT_ON_FIRMWARE.into()));
+        }
         let stored = s.validate(value)?;
         let old = self.values.insert((id.to_string(), s.key), stored);
         if old != Some(stored) {
@@ -185,7 +197,7 @@ mod tests {
         let mut b = DemoBackend::with_devices(&[DeviceKind::Mic, DeviceKind::Mic]);
         let ids: Vec<_> = b.devices().into_iter().map(|d| d.id).collect();
         b.write(&ids[0], "mic.gain", 10.0).unwrap();
-        assert_eq!(b.read(&ids[1], "mic.gain").unwrap(), 34.0);
+        assert_eq!(b.read(&ids[1], "mic.gain").unwrap(), 14.0);
     }
 
     #[test]
@@ -210,8 +222,8 @@ mod tests {
         let devs = b.devices();
         for _ in 0..20_000 {
             let d = &devs[(rnd() % devs.len() as u64) as usize];
-            let specs = specs_for(d.kind);
-            let s = &specs[(rnd() % specs.len() as u64) as usize];
+            let keys = b.keys(&d.id).unwrap();
+            let s = spec_for(d.kind, keys[(rnd() % keys.len() as u64) as usize]).unwrap();
             let v = (rnd() % 40_000) as f64 / 3.0 - 6_000.0;
             let before = b.read(&d.id, s.key).unwrap();
             match b.write(&d.id, s.key, v) {
@@ -220,5 +232,18 @@ mod tests {
             }
         }
         contract::reads_are_valid(&b);
+    }
+
+    #[test]
+    fn demo_devices_have_what_their_firmware_has() {
+        let b = DemoBackend::with_devices(&[DeviceKind::Mic, DeviceKind::Studio]);
+        let ids: Vec<_> = b.devices().into_iter().map(|d| d.id).collect();
+        // Newer firmware: an EQ for each ear, not the older bass/mids/treble.
+        for id in &ids {
+            assert!(b.read(id, "headphones.eq.left.band2.gain").is_ok());
+            assert_eq!(b.read(id, "headphones.eq.bass.amount"), Err(DeviceError::Unsupported(NOT_ON_FIRMWARE.into())));
+        }
+        assert_eq!(b.read(&ids[1], "studio.phantom"), Ok(0.0));
+        assert!(matches!(b.read(&ids[0], "studio.phantom"), Err(DeviceError::UnknownSetting(_))));
     }
 }

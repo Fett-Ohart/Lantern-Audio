@@ -9,6 +9,7 @@ import LanternAudio
 Item {
     id: k
     property string key: ""
+    property string alsoKey: ""        // gets the same value (one EQ for both ears)
     property string label: ""          // empty: use the setting's own label
     property real size: 58
     property bool active: true         // false: shown dimmed (still works), e.g. gain on a cut filter
@@ -29,7 +30,9 @@ Item {
         var s = spec.step > 0 ? spec.step : span / 200
         v = Math.round((v - spec.min) / s) * s + spec.min
         v = Math.max(spec.min, Math.min(spec.max, v))
-        return DeviceHub.set_value(k.key, v)
+        var ok = DeviceHub.set_value(k.key, v)
+        if (ok && k.alsoKey !== "") ok = DeviceHub.set_value(k.alsoKey, v)
+        return ok
     }
     function nudge(steps) { setValue(value + steps * (spec.step > 0 ? spec.step : span / 100)) }
 

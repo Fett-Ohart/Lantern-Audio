@@ -4,10 +4,11 @@
 //!
 //! A [`UsbWatcher`] runs beacn-lib's plug-in watcher on its own threads. For
 //! each Beacn device it opens the device once, reads its serial and firmware
-//! version, and closes it again. Nothing else is sent: beacn-lib's guard
-//! (`crates/beacn-lib/src/guard.rs`) checks every packet, and in this stage
-//! only the opening handshake gets through. Nothing here can change settings
-//! or firmware.
+//! version, reads every setting of a Mic or Studio (stage 2), and closes it
+//! again. Only reads are sent: beacn-lib's guard
+//! (`crates/beacn-lib/src/guard.rs`) checks every packet, and in these
+//! stages only the opening handshake and setting reads get through. Nothing
+//! here can change settings or firmware.
 //!
 //! When something goes wrong, the device still shows up, with a short note in
 //! plain words saying what the person can do about it.
@@ -16,7 +17,9 @@
 //! USB (see [`install_sim_from_env`]). That is how the tests and the self-test
 //! check all four models without hardware.
 
+use crate::beacn_model::{self, DeviceSettings};
 use crate::device_api::{DeviceInfo, DeviceKind};
+use beacn_lib::audio::BeacnAudioDevice;
 use beacn_lib::manager::{DeviceLocation, DeviceType, HotPlugMessage, HotPlugThreadManagement, spawn_hotplug_handler};
 use beacn_lib::{BeacnError, MaybeFuture, UsbError};
 use std::collections::HashMap;
@@ -57,37 +60,88 @@ pub fn plain_problem(e: &BeacnError) -> &'static str {
     }
 }
 
-/// Open the device once, read who it is, and close it again.
-pub fn identify(loc: &DeviceLocation, t: DeviceType) -> DeviceInfo {
+/// The Mic or Studio answered who it is but none of its settings.
+pub const PROBLEM_NO_SETTINGS: &str = "Lantern Audio found this device but couldn't read its settings. Unplug it, wait a few seconds, plug it back in, then press Look again.";
+
+/// Open the device once, read who it is (and, for a Mic or Studio, every
+/// setting it holds), and close it again.
+pub fn identify(loc: &DeviceLocation, t: DeviceType) -> (DeviceInfo, Option<DeviceSettings>) {
     let read = match t {
-        DeviceType::BeacnMic | DeviceType::BeacnStudio => beacn_lib::audio::open_audio_device(loc.clone())
-            .wait()
-            .map(|d| (d.get_serial(), d.get_version().to_string())),
+        DeviceType::BeacnMic | DeviceType::BeacnStudio => beacn_lib::audio::open_audio_device(loc.clone()).wait().map(|d| {
+            let settings = read_settings(&*d, kind_of(t));
+            (d.get_serial(), d.get_version().to_string(), settings)
+        }),
         DeviceType::BeacnMix | DeviceType::BeacnMixCreate => {
             // No dial or button input wanted here, and a health channel of
             // our own so closing the device doesn't look like a fault.
             let (health_tx, _health_rx) = beacn_lib::flume::unbounded();
             beacn_lib::controller::open_control_device(loc.clone(), None, health_tx)
                 .wait()
-                .map(|d| (d.get_serial(), d.get_version().to_string()))
+                .map(|d| (d.get_serial(), d.get_version().to_string(), None))
         }
     };
-    let (serial, firmware, problem) = match read {
-        Ok((s, f)) => (s, f, None),
+    let (serial, firmware, settings, problem) = match read {
+        Ok((s, f, settings)) => {
+            let problem = match &settings {
+                Some(st) if st.values.is_empty() => Some(PROBLEM_NO_SETTINGS.to_string()),
+                _ => None,
+            };
+            (s, f, settings.filter(|st| !st.values.is_empty()), problem)
+        }
         Err(e) => {
             log::warn!("couldn't open the {} at {loc}: {e}", kind_of(t).label());
-            (String::new(), String::new(), Some(plain_problem(&e).to_string()))
+            (String::new(), String::new(), None, Some(plain_problem(&e).to_string()))
         }
     };
-    DeviceInfo { id: device_id(loc), kind: kind_of(t), serial, firmware, pretend: false, writable: false, problem }
+    (DeviceInfo { id: device_id(loc), kind: kind_of(t), serial, firmware, pretend: false, writable: false, problem }, settings)
+}
+
+/// Give up after this many reads in a row went unanswered before any
+/// worked (each one waits a few seconds, so a device that has stopped
+/// answering would otherwise hold the list up for minutes).
+const GIVE_UP_AT_START: usize = 3;
+/// Give up after this many failed reads in a row, even after some worked.
+const GIVE_UP_LATER: usize = 8;
+
+/// Ask a Mic or Studio for every setting it has. Only "get" messages are
+/// sent; the guard refuses anything else in this stage.
+fn read_settings(d: &dyn BeacnAudioDevice, kind: DeviceKind) -> Option<DeviceSettings> {
+    let v = d.get_version();
+    let mut s = DeviceSettings::new(kind, v);
+    let list = beacn_model::fetch_list(kind, v);
+    let mut in_a_row = 0;
+    for (i, m) in list.iter().enumerate() {
+        match d.handle_message(*m).wait() {
+            Ok(reply) => {
+                in_a_row = 0;
+                s.record(&reply);
+            }
+            Err(e) => {
+                s.missing += 1;
+                in_a_row += 1;
+                log::debug!("couldn't read {m:?}: {e}");
+                let unplugged = matches!(e, BeacnError::Usb(UsbError::Disconnected | UsbError::NotFound));
+                let limit = if s.values.is_empty() { GIVE_UP_AT_START } else { GIVE_UP_LATER };
+                if unplugged || in_a_row >= limit {
+                    s.missing += list.len() - i - 1;
+                    log::warn!("stopped reading {} settings after {in_a_row} failed reads", kind.label());
+                    break;
+                }
+            }
+        }
+    }
+    if s.missing > 0 {
+        log::info!("{} of {} settings couldn't be read from the {}", s.missing, list.len(), kind.label());
+    }
+    Some(s)
 }
 
 /// What the watcher tells the window.
 #[derive(Debug, Clone, PartialEq)]
 pub enum UsbEvent {
     /// A device was found, or read again. Replaces any earlier entry with
-    /// the same id.
-    Found(DeviceInfo),
+    /// the same id. A Mic or Studio that could be read brings its settings.
+    Found(DeviceInfo, Option<DeviceSettings>),
     /// A device was unplugged.
     Gone(String),
     /// The devices plugged in at the start (or at a "Look again") have all
@@ -125,15 +179,16 @@ impl UsbWatcher {
                     if recheck_rx.try_recv().is_ok() {
                         while recheck_rx.try_recv().is_ok() {}
                         for (loc, t) in &known {
-                            on_event(UsbEvent::Found(identify(loc, *t)));
+                            let (info, settings) = identify(loc, *t);
+                            on_event(UsbEvent::Found(info, settings));
                         }
                         on_event(UsbEvent::Settled);
                     }
                     match hotplug_rx.recv_timeout(SETTLE) {
                         Ok(HotPlugMessage::DeviceAttached(loc, t, _health)) => {
-                            let info = identify(&loc, t);
+                            let (info, settings) = identify(&loc, t);
                             known.insert(loc, t);
-                            on_event(UsbEvent::Found(info));
+                            on_event(UsbEvent::Found(info, settings));
                         }
                         Ok(HotPlugMessage::DeviceRemoved(loc)) => {
                             known.remove(&loc);
@@ -183,7 +238,9 @@ impl Drop for UsbWatcher {
 /// `LANTERN_SIM` lists them, separated by commas: `mic`, `studio`, `mix`,
 /// `mixcreate`, or `all` for one of each. A model can carry a fault after a
 /// colon, for example `mic:busy` or `studio:noperm` (also `silent`, `short`,
-/// `garbled`, `stall`). Returns false when the variable isn't set.
+/// `garbled`, `stall`, `badvalues`, `noreads`), or `old` for older firmware
+/// (before the headphone EQ for each ear). Simulated Mics and Studios hold
+/// every setting at its default. Returns false when the variable isn't set.
 ///
 /// Once installed, the app sees only these devices and never touches real
 /// USB, so it is safe to use on a PC that has Beacn gear plugged in.
@@ -196,6 +253,10 @@ pub fn install_sim_from_env() -> bool {
     log::info!("Simulated devices are on (LANTERN_SIM={list}); real USB devices are ignored.");
     true
 }
+
+/// Firmware for `:old` simulated devices: before the headphone EQ for each
+/// ear, so the older bass, mids and treble controls show instead.
+pub(crate) const OLD_SIM_FIRMWARE: beacn_lib::version::VersionNumber = beacn_lib::version::VersionNumber(1, 2, 1, 50);
 
 pub(crate) fn parse_sim_list(list: &str) -> Vec<beacn_lib::sim::SimSpec> {
     use beacn_lib::sim::{Faults, SimSpec};
@@ -214,6 +275,7 @@ pub(crate) fn parse_sim_list(list: &str) -> Vec<beacn_lib::sim::SimSpec> {
             }
         };
         let mut f = Faults::default();
+        let mut old = false;
         match fault.to_ascii_lowercase().as_str() {
             "" => {}
             "busy" => f.busy = true,
@@ -222,6 +284,9 @@ pub(crate) fn parse_sim_list(list: &str) -> Vec<beacn_lib::sim::SimSpec> {
             "short" => f.short_info = true,
             "garbled" => f.garbled_serial = true,
             "stall" => f.stall_first_read = true,
+            "badvalues" => f.bad_values = true,
+            "noreads" => f.ignore_reads = true,
+            "old" => old = true,
             other => log::warn!("LANTERN_SIM: unknown fault {other:?}"),
         }
         for &k in kinds {
@@ -230,7 +295,15 @@ pub(crate) fn parse_sim_list(list: &str) -> Vec<beacn_lib::sim::SimSpec> {
             let n = out.iter().filter(|s: &&SimSpec| s.kind == k).count() + 1;
             let base = SimSpec::new(k);
             let serial = format!("{}{n:04}", base.serial.trim_end_matches(char::is_numeric));
-            out.push(base.serial(&serial).faults(f.clone()));
+            let mut spec = base.serial(&serial).faults(f.clone());
+            if old && matches!(k, DeviceType::BeacnMic | DeviceType::BeacnStudio) {
+                spec = spec.firmware(OLD_SIM_FIRMWARE);
+            }
+            if matches!(k, DeviceType::BeacnMic | DeviceType::BeacnStudio) {
+                let regs = beacn_model::sim_registers(kind_of(k), spec.firmware);
+                spec = spec.registers(regs);
+            }
+            out.push(spec);
         }
     }
     out
@@ -260,7 +333,7 @@ pub(crate) mod tests {
     /// Collect events until `Settled` (or give up after a while).
     fn until_settled(rx: &mpsc::Receiver<UsbEvent>) -> Vec<UsbEvent> {
         let mut out = vec![];
-        while let Ok(e) = rx.recv_timeout(Duration::from_secs(10)) {
+        while let Ok(e) = rx.recv_timeout(Duration::from_secs(30)) {
             if e == UsbEvent::Settled {
                 return out;
             }
@@ -278,10 +351,19 @@ pub(crate) mod tests {
         }
     }
 
+    fn found_with_settings(ev: &[UsbEvent]) -> Vec<(DeviceInfo, Option<DeviceSettings>)> {
+        ev.iter()
+            .filter_map(|e| match e {
+                UsbEvent::Found(d, s) => Some((d.clone(), s.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
     fn found(ev: &[UsbEvent]) -> Vec<DeviceInfo> {
         ev.iter()
             .filter_map(|e| match e {
-                UsbEvent::Found(d) => Some(d.clone()),
+                UsbEvent::Found(d, _) => Some(d.clone()),
                 _ => None,
             })
             .collect()
@@ -326,7 +408,7 @@ pub(crate) mod tests {
         assert!(found(&until_settled(&rx)).is_empty());
 
         let mix = bus.plug(SimSpec::new(DeviceType::BeacnMix));
-        let UsbEvent::Found(d) = next_event(&rx) else { panic!("expected a device") };
+        let UsbEvent::Found(d, _) = next_event(&rx) else { panic!("expected a device") };
         assert_eq!((d.kind, d.serial.as_str()), (DeviceKind::Mix, "SIMMIX0001"));
 
         mix.unplug();
@@ -394,7 +476,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn only_opening_packets_are_ever_sent() {
+    fn only_reads_are_ever_sent() {
         let _t = sim_turn();
         let bus = sim::install();
         for spec in parse_sim_list("all,mic:stall,mix:short") {
@@ -415,6 +497,114 @@ pub(crate) mod tests {
                 );
             }
         }
+        sim::uninstall();
+    }
+
+    #[test]
+    fn every_setting_is_read_from_a_mic_or_studio() {
+        let _t = sim_turn();
+        let bus = sim::install();
+        for spec in parse_sim_list("mic,studio,mix") {
+            bus.plug(spec);
+        }
+        let (_w, rx) = watch();
+        let mut got = found_with_settings(&until_settled(&rx));
+        got.sort_by_key(|(d, _)| d.kind.code());
+        assert_eq!(got.len(), 3);
+        for (d, st) in &got {
+            if !d.kind.has_audio() {
+                assert!(st.is_none(), "a Mix keeps its settings in the app");
+                continue;
+            }
+            let st = st.as_ref().expect("settings were read");
+            assert_eq!(st.missing, 0, "{:?} left settings unread", d.kind);
+            assert!(d.problem.is_none());
+            // Every setting the device has reads back as the app's default.
+            for en in beacn_model::entries(d.kind, st.firmware) {
+                let spec = crate::schema::spec_for(d.kind, en.key).unwrap();
+                assert_eq!(st.read(en.key), Some(spec.default), "{:?} {}", d.kind, en.key);
+            }
+        }
+        // Each device was asked once for each of its settings, no more.
+        for dev in bus.devices().iter().filter(|d| matches!(d.kind(), DeviceType::BeacnMic | DeviceType::BeacnStudio)) {
+            let kind = kind_of(dev.kind());
+            let fw = got.iter().find(|(d, _)| d.kind == kind).unwrap().1.as_ref().unwrap().firmware;
+            assert_eq!(dev.reads(), beacn_model::fetch_list(kind, fw).len());
+            assert!(!dev.is_claimed(), "the device is left free for other programs");
+        }
+        sim::uninstall();
+    }
+
+    #[test]
+    fn a_change_made_elsewhere_is_seen_after_look_again() {
+        let _t = sim_turn();
+        let bus = sim::install();
+        let mic = bus.plug(parse_sim_list("mic").remove(0));
+        let (w, rx) = watch();
+        let (_, st) = found_with_settings(&until_settled(&rx)).remove(0);
+        let st = st.unwrap();
+        assert_eq!(st.read("mic.gain"), Some(12.0));
+
+        // Another app (or the device's own knob) sets the gain to 17.
+        let m = beacn_model::set_message(&st, "mic.gain", 17.0).unwrap();
+        mic.set_register(m.to_beacn_key(st.firmware), beacn_model::read_bytes(&m, st.firmware));
+        w.recheck();
+        let (_, again) = found_with_settings(&until_settled(&rx)).remove(0);
+        assert_eq!(again.unwrap().read("mic.gain"), Some(17.0));
+        sim::uninstall();
+    }
+
+    #[test]
+    fn older_firmware_gives_the_older_headphone_eq() {
+        let _t = sim_turn();
+        let bus = sim::install();
+        bus.plug(parse_sim_list("studio:old").remove(0));
+        let (_w, rx) = watch();
+        let (d, st) = found_with_settings(&until_settled(&rx)).remove(0);
+        let st = st.unwrap();
+        assert_eq!(d.firmware, "1.2.1.50");
+        assert_eq!(st.missing, 0);
+        assert_eq!(st.read("headphones.eq.bass.amount"), Some(0.0));
+        assert_eq!(st.read("headphones.eq.left.band1.freq"), None);
+        sim::uninstall();
+    }
+
+    #[test]
+    fn unreadable_values_are_never_shown() {
+        let _t = sim_turn();
+        let bus = sim::install();
+        bus.plug(parse_sim_list("mic:badvalues").remove(0));
+        let (_w, rx) = watch();
+        let (d, st) = found_with_settings(&until_settled(&rx)).remove(0);
+        let mut scan = crate::hub::ScanBackend::default();
+        scan.upsert(d.clone(), st);
+        use crate::device_api::DeviceBackend;
+        for s in crate::schema::specs_for(d.kind) {
+            if let Ok(v) = scan.read(&d.id, s.key) {
+                assert!(
+                    crate::beacn_model::APP_KEPT.contains(&s.key) || s.validate(v) == Ok(v),
+                    "{} showed {v}",
+                    s.key
+                );
+            }
+        }
+        sim::uninstall();
+    }
+
+    #[test]
+    fn a_device_that_ignores_reads_gives_up_quickly_with_a_plain_note() {
+        let _t = sim_turn();
+        let bus = sim::install();
+        let mic = bus.plug(parse_sim_list("mic:noreads").remove(0));
+        let (_w, rx) = watch();
+        let started = std::time::Instant::now();
+        let (d, st) = found_with_settings(&until_settled(&rx)).remove(0);
+        assert!(started.elapsed() < Duration::from_secs(20), "took {:?}", started.elapsed());
+        assert_eq!(d.problem.as_deref(), Some(PROBLEM_NO_SETTINGS));
+        assert!(st.is_none());
+        assert_eq!(d.serial, "SIMMIC0001", "who it is was still read");
+        assert!(mic.reads() == 0, "nothing was answered");
+        assert!(!mic.is_claimed());
         sim::uninstall();
     }
 

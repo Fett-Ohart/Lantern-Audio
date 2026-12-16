@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Lantern Audio contributors
 // The Headphones page: volume, hearing your own mic, balance, headphone
-// type and a ten-band EQ for each ear (or one for both).
+// type and the headphone EQ. Newer firmware has a nine-band EQ for each ear
+// (or one for both); older firmware has bass, mids and treble.
 import QtQuick
 import QtQuick.Controls.Basic
 import LanternAudio
@@ -11,19 +12,23 @@ Item {
     property var devices: []
     signal tryDemo()
     readonly property var t: Theme.c
-    readonly property var bands: [31, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
     readonly property bool linked: { DeviceHub.revision; return DeviceHub.value("headphones.eq.linked") === 1 }
+    readonly property bool earEq: { DeviceHub.revision; return DeviceHub.has("headphones.eq.left.band1.on") }
+    readonly property bool oldEq: { DeviceHub.revision; return DeviceHub.has("headphones.eq.bass.on") }
+    readonly property var parts: ["on", "type", "freq", "gain", "q"]
 
     // Turning "same EQ for both ears" on copies the left ear to the right,
     // so what you see is what both ears get.
     function setLinked(on) {
         var ok = DeviceHub.set_value("headphones.eq.linked", on ? 1 : 0)
         if (ok && on)
-            for (var i = 0; i < bands.length; i++)
-                ok = DeviceHub.set_value("headphones.eq.right." + bands[i], DeviceHub.value("headphones.eq.left." + bands[i])) && ok
+            for (var n = 1; n <= 9; n++)
+                for (var i = 0; i < parts.length; i++) {
+                    var k = ".band" + n + "." + parts[i]
+                    ok = DeviceHub.set_value("headphones.eq.right" + k, DeviceHub.value("headphones.eq.left" + k)) && ok
+                }
         return ok
     }
-    function bandLabel(hz) { return hz >= 1000 ? (hz / 1000) + "k" : String(hz) }
 
     DevicePicker { id: picker; title: "Headphones"; kinds: ["mic", "studio"]; devices: page.devices }
     EmptyState { visible: !picker.ready; anchors.centerIn: parent; onTryDemo: page.tryDemo() }
@@ -48,7 +53,6 @@ Item {
                     Knob { key: "headphones.level"; label: "Volume" }
                     Knob { key: "headphones.monitor" }
                     Knob { key: "headphones.balance" }
-                    Knob { key: "studio.line_out"; visible: DeviceHub.current_kind === "studio" }
                     Item { width: 18; height: 1 }
                     Column {
                         spacing: 12; anchors.verticalCenter: parent.verticalCenter
@@ -56,13 +60,15 @@ Item {
                             Txt { text: "Headphone type"; font.pixelSize: 11; color: page.t.dim }
                             KeyDrop { key: "headphones.type"; width: 180 } }
                         Toggle { key: "headphones.mono"; label: "Mono (same sound in both ears)" }
+                        Toggle { key: "headphones.fx"; label: "Hear your mic with its effects" }
                     }
                 }
             }
 
             Section {
                 id: eqSec
-                title: "Headphone EQ"; onKey: "headphones.eq.on"; group: "headphones.eq"
+                visible: page.earEq
+                title: "Headphone EQ"; group: "headphones.eq"
                 width: Math.min(col.width, 900); height: implicitHeight
                 Column {
                     spacing: 12
@@ -77,20 +83,32 @@ Item {
                         Column {
                             id: ear
                             required property var modelData
-                            spacing: 4
+                            spacing: 6
                             Txt { text: ear.modelData[1]; font.weight: Font.DemiBold }
-                            Row {
-                                spacing: 18
-                                Repeater {
-                                    model: page.bands
-                                    BandSlider {
-                                        required property var modelData
-                                        key: ["headphones.eq", ear.modelData[0], modelData].join(".")
-                                        alsoKey: page.linked ? "headphones.eq.right." + modelData : ""
-                                        label: page.bandLabel(modelData)
-                                    }
-                                }
+                            EqEditor {
+                                prefix: "headphones.eq." + ear.modelData[0]
+                                mirror: page.linked ? "headphones.eq.right" : ""
+                                width: eqSec.width - 28
                             }
+                        }
+                    }
+                }
+            }
+
+            Section {
+                visible: page.oldEq
+                title: "Headphone EQ"; group: "headphones.eq"
+                width: Math.min(col.width, 900); height: implicitHeight
+                Row {
+                    spacing: 30
+                    Repeater {
+                        model: [["bass", "Bass"], ["mids", "Mids"], ["treble", "Treble"]]
+                        Column {
+                            id: tone
+                            required property var modelData
+                            spacing: 8
+                            Toggle { key: "headphones.eq." + tone.modelData[0] + ".on"; label: tone.modelData[1] }
+                            BandSlider { key: "headphones.eq." + tone.modelData[0] + ".amount" }
                         }
                     }
                 }

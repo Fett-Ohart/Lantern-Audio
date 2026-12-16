@@ -31,6 +31,8 @@ fn main() {
                 "qml/KeyDrop.qml",
                 "qml/Swatches.qml",
                 "qml/BandSlider.qml",
+                "qml/EqEditor.qml",
+                "qml/ViewPick.qml",
                 "qml/EqGraph.qml",
                 "qml/DevicePicker.qml",
                 "qml/EmptyState.qml",

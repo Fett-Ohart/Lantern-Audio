@@ -134,6 +134,17 @@ impl Message {
         }
     }
 
+    /// Lantern Audio: true when this message exists on this kind of device
+    /// with this firmware, so asking for it can't be refused for that reason.
+    pub fn is_valid_for(&self, device_type: DeviceType, v: VersionNumber) -> bool {
+        let kind_ok = match self.get_device_message_type() {
+            DeviceMessageType::Common => true,
+            DeviceMessageType::BeacnMic => device_type == DeviceType::BeacnMic,
+            DeviceMessageType::BeacnStudio => device_type == DeviceType::BeacnStudio,
+        };
+        kind_ok && v >= self.get_message_minimum_version() && v <= self.get_message_maximum_version()
+    }
+
     pub fn to_beacn_key(&self, vn: VersionNumber) -> [u8; 3] {
         let (top, sub) = match self {
             Message::BassEnhancement(v) => (BeacnMessage::BassEnhance as u8, v.to_beacn_key(vn)),

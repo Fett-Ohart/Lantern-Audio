@@ -9,7 +9,7 @@ Row {
     property string key: ""
     readonly property var t: Theme.c
     readonly property int current: { DeviceHub.revision; return Math.round(DeviceHub.value(sw.key)) }
-    readonly property var colours: [0x3fe0ff, 0xff5fd2, 0x8c7bff, 0x4dffb5, 0xffb547, 0xff6b6b, 0x5fa8ff, 0xffffff, 0xd4a463, 0x7dff6a]
+    readonly property var colours: [0x3fe0ff, 0xff5fd2, 0x8c7bff, 0x4dffb5, 0xffb547, 0xff6b6b, 0x5fa8ff, 0xffffff, 0xd4a463, 0x7dff6a, 0xff3b30]
     objectName: "swatches:" + key
     spacing: 7
     function hex(n) { var s = n.toString(16); while (s.length < 6) s = "0" + s; return "#" + s }

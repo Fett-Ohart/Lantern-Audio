@@ -7,6 +7,7 @@ import LanternAudio
 Drop {
     id: kd
     property string key: ""
+    property string alsoKey: ""        // gets the same value (one EQ for both ears)
     readonly property var spec: { DeviceHub.current_id; return JSON.parse(DeviceHub.spec(kd.key)) }
     readonly property int chosen: { DeviceHub.revision; return Math.round(DeviceHub.value(kd.key)) }
     objectName: "choice:" + key
@@ -16,6 +17,10 @@ Drop {
     size: 12
     implicitHeight: 30
     enabled: { DeviceHub.revision; return DeviceHub.has(kd.key) }
-    function choose(i) { return DeviceHub.set_value(kd.key, i) }
+    function choose(i) {
+        var ok = DeviceHub.set_value(kd.key, i)
+        if (ok && kd.alsoKey !== "") ok = DeviceHub.set_value(kd.alsoKey, i)
+        return ok
+    }
     onActivated: (i) => choose(i)
 }

@@ -187,7 +187,7 @@ impl qobject::DeviceHub {
             // If the window has closed in the meantime, there is nothing to update.
             let _ = qt_thread.queue(move |mut hub| {
                 match ev {
-                    UsbEvent::Found(info) => hub.as_mut().hub_mut().usb_found(info),
+                    UsbEvent::Found(info, settings) => hub.as_mut().hub_mut().usb_found(info, settings),
                     UsbEvent::Gone(id) => hub.as_mut().hub_mut().usb_gone(&id),
                     UsbEvent::Settled => hub.as_mut().set_scanning(false),
                     UsbEvent::Stopped => {

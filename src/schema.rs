@@ -4,9 +4,11 @@
 //!
 //! The screens look settings up here by key, so a control always knows its
 //! range and units, and the tests check that every key a screen uses exists.
-//! Labels are our own wording. Ranges are sensible working ranges for the
-//! foundation; when the real hardware backend arrives, each key gets mapped
-//! to the device's own message and the ranges are checked against it.
+//! Labels are our own wording. For the Mic and Studio, the ranges and choices
+//! are the devices' own (see `crate::beacn_model`, which ties each key to the
+//! device message behind it). A key can differ in range or choices between
+//! the Mic and the Studio (input gain, light styles), but always means the
+//! same thing.
 
 use crate::device_api::{DeviceError, DeviceKind};
 use std::sync::LazyLock;
@@ -92,18 +94,23 @@ impl SettingSpec {
     }
 }
 
-/// Fixed frequencies of the headphone EQ's ten bands, in Hz.
-pub const HEADPHONE_BANDS: [u32; 10] = [31, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
-/// Number of bands in the mic EQ.
-pub const MIC_EQ_BANDS: usize = 6;
+/// Number of bands in each EQ (the mic's, and each ear's on newer firmware).
+pub const EQ_BANDS: usize = 9;
 
-const EQ_TYPES: &[&str] = &["Bell", "Low shelf", "High shelf", "Low cut", "High cut", "Notch"];
+/// Band shapes, in the device's own order. Bell and the two shelves (4 to
+/// 6) have a gain of their own; `qml/EqGraph.qml` follows the same order.
+pub const EQ_TYPES: &[&str] = &["Not set", "High cut", "Low cut", "Notch", "Bell", "Low shelf", "High shelf"];
+const SIMPLE_ADVANCED: &[&str] = &["Simple", "Advanced"];
 const VOICE_PRESETS: &[&str] = &["Natural", "Broadcast", "Bright", "Warm", "Custom"];
-const LIGHT_MODES: &[&str] = &["Solid", "Two-tone", "Follows your voice", "Rainbow", "Breathing", "Off"];
-const MUTE_LIGHT: &[&str] = &["Turn red", "Turn off", "No change"];
-const HEADPHONE_TYPES: &[&str] = &["Closed back", "Open back", "In-ear", "Gaming headset"];
-const STUDIO_INPUTS: &[&str] = &["Microphone (XLR)", "Instrument / line"];
-const SUPPRESS_STYLES: &[&str] = &["Gentle", "Balanced", "Strong"];
+const MIC_LIGHT_MODES: &[&str] =
+    &["Solid", "Spectrum", "Gradient", "Ring follows your voice", "Meter up", "Meter down", "Random sparkle", "Sparkle meter"];
+const STUDIO_LIGHT_MODES: &[&str] = &["Solid", "Peak meter", "Spectrum"];
+const METER_SOURCES: &[&str] = &["Your mic", "Headphones"];
+const MUTE_LIGHT: &[&str] = &["No change", "Mute colour", "Lights off"];
+const SLEEP_LIGHT: &[&str] = &["No change", "Lights off", "Dim"];
+const HEADPHONE_TYPES: &[&str] = &["Line level", "Normal", "High impedance", "In-ear monitors"];
+const SUPPRESS_STYLES: &[&str] = &["Instant", "Adaptive", "Snapshot"];
+const BASS_PRESETS: &[&str] = &["Style 1", "Style 2", "Style 3", "Style 4"];
 const DIM_AFTER: &[&str] = &["Never", "1 minute", "5 minutes", "15 minutes"];
 
 fn leak(s: String) -> &'static str {
@@ -124,114 +131,134 @@ fn col(key: &'static str, label: &'static str, group: &'static str, default: u32
     SettingSpec { key, label, group, kind: SpecKind::Color, default: default as f64 }
 }
 
-/// Voice processing, headphones and lighting: shared by the Mic and Studio.
-fn voice_specs() -> Vec<SettingSpec> {
-    let mut v = vec![
-        f("mic.gain", "Input gain", "mic", 0.0, 60.0, 1.0, "dB", 30.0),
-        c("mic.preset", "Voice preset", "mic", VOICE_PRESETS, 0),
-        b("mic.mute", "Mute", "mic", false),
-        b("eq.on", "Equaliser", "eq", true),
-    ];
-    // Six-band mic EQ, spread across the voice range by default.
-    let defaults: [(usize, f64, f64); MIC_EQ_BANDS] =
-        [(3, 80.0, 0.0), (1, 160.0, 0.0), (0, 400.0, 0.0), (0, 1500.0, 0.0), (0, 4000.0, 0.0), (2, 9000.0, 0.0)];
-    for (i, (ty, freq, gain)) in defaults.into_iter().enumerate() {
+/// One parametric EQ: nine bands, each with on/off, shape, frequency, gain
+/// and width. `prefix` is for example "eq" or "headphones.eq.left".
+fn eq_bands(prefix: &str, group: &'static str) -> Vec<SettingSpec> {
+    // Spread across the voice range: a low cut, seven bells, a gentle top shelf.
+    const FREQ: [f64; EQ_BANDS] = [80.0, 160.0, 315.0, 630.0, 1250.0, 2500.0, 5000.0, 8000.0, 12000.0];
+    const TYPE: [usize; EQ_BANDS] = [2, 4, 4, 4, 4, 4, 4, 4, 6];
+    let mut v = vec![];
+    for i in 0..EQ_BANDS {
         let n = i + 1;
+        let k = |what: &str| leak(format!("{prefix}.band{n}.{what}"));
+        v.push(SettingSpec { key: k("on"), label: leak(format!("Band {n}")), group, kind: SpecKind::Bool, default: 1.0 });
+        v.push(SettingSpec { key: k("type"), label: "Shape", group, kind: SpecKind::Choice(EQ_TYPES), default: TYPE[i] as f64 });
         v.push(SettingSpec {
-            key: leak(format!("eq.band{n}.on")),
-            label: leak(format!("Band {n}")),
-            group: "eq",
-            kind: SpecKind::Bool,
-            default: 1.0,
-        });
-        v.push(SettingSpec { key: leak(format!("eq.band{n}.type")), label: "Shape", group: "eq", kind: SpecKind::Choice(EQ_TYPES), default: ty as f64 });
-        v.push(SettingSpec {
-            key: leak(format!("eq.band{n}.freq")),
+            key: k("freq"),
             label: "Frequency",
-            group: "eq",
+            group,
             kind: SpecKind::Float { min: 20.0, max: 20000.0, step: 1.0, unit: "Hz" },
-            default: freq,
+            default: FREQ[i],
         });
         v.push(SettingSpec {
-            key: leak(format!("eq.band{n}.gain")),
+            key: k("gain"),
             label: "Gain",
-            group: "eq",
+            group,
             kind: SpecKind::Float { min: -12.0, max: 12.0, step: 0.1, unit: "dB" },
-            default: gain,
+            default: 0.0,
         });
         v.push(SettingSpec {
-            key: leak(format!("eq.band{n}.q")),
+            key: k("q"),
             label: "Width",
-            group: "eq",
+            group,
             kind: SpecKind::Float { min: 0.1, max: 10.0, step: 0.01, unit: "" },
             default: 0.71,
         });
     }
+    v
+}
+
+/// Voice processing, headphones and lighting on a Mic or Studio.
+///
+/// These follow what the devices themselves hold (from beacn-lib's list of
+/// device messages): the same names, ranges and choices. `crate::beacn_model`
+/// ties each key to the device's own message. A few keys (`mic.preset`,
+/// `mic.mute`) are kept by the app itself, because the device has no such
+/// setting.
+fn voice_specs(studio: bool) -> Vec<SettingSpec> {
+    let mut v = vec![
+        if studio {
+            f("mic.gain", "Input gain", "mic", 0.0, 69.0, 1.0, "dB", 30.0)
+        } else {
+            f("mic.gain", "Input gain", "mic", 3.0, 20.0, 1.0, "dB", 12.0)
+        },
+        f("mic.output_gain", "Level to the computer", "mic", 0.0, 12.0, 0.5, "dB", 0.0),
+        c("mic.preset", "Voice preset", "mic", VOICE_PRESETS, 0),
+        b("mic.mute", "Mute", "mic", false),
+    ];
+    if studio {
+        v.push(b("studio.phantom", "Phantom power (48 V)", "mic", false));
+    }
+    v.push(c("eq.mode", "EQ view", "eq", SIMPLE_ADVANCED, 0));
+    v.extend(eq_bands("eq", "eq"));
     v.extend([
+        c("gate.mode", "Gate view", "gate", SIMPLE_ADVANCED, 0),
         b("gate.on", "Noise gate", "gate", true),
         f("gate.threshold", "Threshold", "gate", -90.0, 0.0, 0.5, "dB", -50.0),
         f("gate.ratio", "Ratio", "gate", 1.0, 10.0, 0.1, ":1", 3.0),
-        f("gate.attack", "Attack", "gate", 1.0, 200.0, 1.0, "ms", 10.0),
-        f("gate.release", "Release", "gate", 10.0, 2000.0, 1.0, "ms", 200.0),
+        f("gate.attack", "Attack", "gate", 1.0, 2000.0, 1.0, "ms", 10.0),
+        f("gate.release", "Release", "gate", 1.0, 2000.0, 1.0, "ms", 200.0),
+        c("compressor.mode", "Compressor view", "compressor", SIMPLE_ADVANCED, 0),
         b("compressor.on", "Compressor", "compressor", true),
-        f("compressor.threshold", "Threshold", "compressor", -60.0, 0.0, 0.5, "dB", -18.0),
-        f("compressor.ratio", "Ratio", "compressor", 1.0, 20.0, 0.1, ":1", 3.0),
-        f("compressor.attack", "Attack", "compressor", 1.0, 200.0, 1.0, "ms", 5.0),
-        f("compressor.release", "Release", "compressor", 10.0, 1000.0, 1.0, "ms", 120.0),
-        f("compressor.makeup", "Make-up gain", "compressor", 0.0, 24.0, 0.5, "dB", 4.0),
+        f("compressor.threshold", "Threshold", "compressor", -40.0, 0.0, 0.5, "dB", -18.0),
+        f("compressor.ratio", "Ratio", "compressor", 1.0, 16.0, 0.1, ":1", 3.0),
+        f("compressor.attack", "Attack", "compressor", 1.0, 2000.0, 1.0, "ms", 5.0),
+        f("compressor.release", "Release", "compressor", 1.0, 2000.0, 1.0, "ms", 120.0),
+        f("compressor.makeup", "Make-up gain", "compressor", 0.0, 12.0, 0.5, "dB", 4.0),
         b("deesser.on", "De-esser", "deesser", true),
         f("deesser.amount", "Amount", "deesser", 0.0, 100.0, 1.0, "%", 35.0),
         b("exciter.on", "Sparkle", "exciter", false),
         f("exciter.amount", "Amount", "exciter", 0.0, 100.0, 1.0, "%", 25.0),
-        f("exciter.freq", "From", "exciter", 1000.0, 10000.0, 10.0, "Hz", 5000.0),
+        f("exciter.freq", "From", "exciter", 600.0, 5000.0, 10.0, "Hz", 3000.0),
         b("bass.on", "Low boost", "bass", false),
-        f("bass.amount", "Amount", "bass", 0.0, 100.0, 1.0, "%", 30.0),
+        f("bass.amount", "Amount", "bass", 0.0, 10.0, 0.1, "", 3.0),
+        c("bass.preset", "Style", "bass", BASS_PRESETS, 0),
+        b("subwoofer.on", "Deep bass", "subwoofer", false),
+        f("subwoofer.amount", "Amount", "subwoofer", 0.0, 10.0, 1.0, "", 3.0),
         b("suppressor.on", "Background noise removal", "suppressor", true),
         f("suppressor.amount", "Amount", "suppressor", 0.0, 100.0, 1.0, "%", 50.0),
         c("suppressor.style", "Style", "suppressor", SUPPRESS_STYLES, 1),
-        b("limiter.on", "Limiter", "limiter", true),
-        f("limiter.threshold", "Ceiling", "limiter", -30.0, 0.0, 0.5, "dB", -3.0),
+        f("suppressor.sensitivity", "Sensitivity", "suppressor", -120.0, -60.0, 1.0, "dB", -90.0),
+        f("suppressor.adapt", "Adapts over", "suppressor", 100.0, 5000.0, 10.0, "ms", 1000.0),
         // Headphones
-        f("headphones.level", "Headphone volume", "headphones", 0.0, 100.0, 1.0, "%", 60.0),
-        f("headphones.monitor", "Hear your mic", "headphones", 0.0, 100.0, 1.0, "%", 15.0),
+        f("headphones.level", "Headphone volume", "headphones", -70.0, 0.0, 0.5, "dB", -20.0),
+        f("headphones.monitor", "Hear your mic", "headphones", -100.0, 6.0, 0.5, "dB", -30.0),
+        b("headphones.fx", "Hear your mic with effects", "headphones", true),
         f("headphones.balance", "Balance", "headphones", -100.0, 100.0, 1.0, "", 0.0),
         b("headphones.mono", "Mono", "headphones", false),
-        c("headphones.type", "Headphone type", "headphones", HEADPHONE_TYPES, 0),
-        b("headphones.eq.on", "Headphone EQ", "headphones.eq", false),
+        c("headphones.type", "Headphone type", "headphones", HEADPHONE_TYPES, 1),
         b("headphones.eq.linked", "Same EQ for both ears", "headphones.eq", true),
     ]);
-    for ear in ["left", "right"] {
-        for hz in HEADPHONE_BANDS {
-            v.push(SettingSpec {
-                key: leak(format!("headphones.eq.{ear}.{hz}")),
-                label: leak(if hz >= 1000 { format!("{}k", hz / 1000) } else { hz.to_string() }),
-                group: "headphones.eq",
-                kind: SpecKind::Float { min: -12.0, max: 12.0, step: 0.5, unit: "dB" },
-                default: 0.0,
-            });
-        }
+    // Newer firmware: a nine-band EQ per ear.
+    v.extend(eq_bands("headphones.eq.left", "headphones.eq"));
+    v.extend(eq_bands("headphones.eq.right", "headphones.eq"));
+    // Older firmware: bass, mids and treble.
+    for (part, label) in [("bass", "Bass"), ("mids", "Mids"), ("treble", "Treble")] {
+        v.push(b(leak(format!("headphones.eq.{part}.on")), label, "headphones.eq", false));
+        v.push(f(leak(format!("headphones.eq.{part}.amount")), label, "headphones.eq", -12.0, 12.0, 0.5, "dB", 0.0));
     }
     v.extend([
-        c("light.mode", "Light style", "light", LIGHT_MODES, 2),
+        if studio {
+            c("light.mode", "Light style", "light", STUDIO_LIGHT_MODES, 0)
+        } else {
+            c("light.mode", "Light style", "light", MIC_LIGHT_MODES, 3)
+        },
         col("light.color1", "Main colour", "light", 0x3fe0ff),
         col("light.color2", "Second colour", "light", 0xff5fd2),
         f("light.brightness", "Brightness", "light", 0.0, 100.0, 1.0, "%", 70.0),
-        f("light.speed", "Speed", "light", 0.0, 100.0, 1.0, "%", 40.0),
-        c("light.mute", "When muted", "light", MUTE_LIGHT, 0),
-        b("light.meter", "Show level on the ring", "light", true),
+        f("light.speed", "Speed", "light", -10.0, 10.0, 1.0, "", 0.0),
+        c("light.meter_source", "Level from", "light", METER_SOURCES, 0),
+        f("light.meter_sensitivity", "Level sensitivity", "light", 0.0, 10.0, 0.1, "", 5.0),
+        c("light.mute_mode", "When muted", "light", MUTE_LIGHT, 1),
+        col("light.mute_color", "Mute colour", "light", 0xff3b30),
+        c("light.sleep_mode", "When the computer sleeps", "light", SLEEP_LIGHT, 1),
+        f("light.sleep_brightness", "Sleep brightness", "light", 0.0, 100.0, 1.0, "%", 20.0),
     ]);
     v
 }
 
-fn studio_extra() -> Vec<SettingSpec> {
-    vec![
-        c("studio.input", "Input", "mic", STUDIO_INPUTS, 0),
-        b("studio.phantom", "Phantom power (48 V)", "mic", false),
-        f("studio.line_out", "Line out level", "headphones", 0.0, 100.0, 1.0, "%", 80.0),
-    ]
-}
-
-/// Screen and lights on the Mix and Mix Create.
+/// Screen and lights on the Mix and Mix Create. These can't be read back
+/// from the device, so the app keeps them itself.
 fn mix_specs(create: bool) -> Vec<SettingSpec> {
     let mut v = vec![
         f("display.brightness", "Screen brightness", "display", 0.0, 100.0, 1.0, "%", 80.0),
@@ -254,12 +281,8 @@ fn mix_specs(create: bool) -> Vec<SettingSpec> {
     v
 }
 
-static MIC: LazyLock<Vec<SettingSpec>> = LazyLock::new(voice_specs);
-static STUDIO: LazyLock<Vec<SettingSpec>> = LazyLock::new(|| {
-    let mut v = voice_specs();
-    v.extend(studio_extra());
-    v
-});
+static MIC: LazyLock<Vec<SettingSpec>> = LazyLock::new(|| voice_specs(false));
+static STUDIO: LazyLock<Vec<SettingSpec>> = LazyLock::new(|| voice_specs(true));
 static MIX: LazyLock<Vec<SettingSpec>> = LazyLock::new(|| mix_specs(false));
 static MIX_CREATE: LazyLock<Vec<SettingSpec>> = LazyLock::new(|| mix_specs(true));
 
@@ -325,15 +348,31 @@ mod tests {
 
     #[test]
     fn same_key_means_same_thing_on_every_device() {
+        // Ranges and choices can differ by model (the Studio's gain goes
+        // higher), but the label, section and kind of control never do.
+        let shape = |k: &SpecKind| std::mem::discriminant(k);
         for a in DeviceKind::ALL {
             for s in specs_for(a) {
                 for b in DeviceKind::ALL {
                     if let Some(o) = spec_for(b, s.key) {
-                        assert_eq!(o, s, "{} differs between {a:?} and {b:?}", s.key);
+                        assert_eq!((o.label, o.group, shape(&o.kind)), (s.label, s.group, shape(&s.kind)), "{} differs between {a:?} and {b:?}", s.key);
                     }
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_models_differ_where_the_devices_do() {
+        let gain = |k| spec_for(k, "mic.gain").unwrap().kind;
+        assert_eq!(gain(DeviceKind::Mic), SpecKind::Float { min: 3.0, max: 20.0, step: 1.0, unit: "dB" });
+        assert_eq!(gain(DeviceKind::Studio), SpecKind::Float { min: 0.0, max: 69.0, step: 1.0, unit: "dB" });
+        assert!(spec_for(DeviceKind::Mic, "studio.phantom").is_none());
+        let modes = |k| match spec_for(k, "light.mode").unwrap().kind {
+            SpecKind::Choice(o) => o.len(),
+            _ => 0,
+        };
+        assert_eq!((modes(DeviceKind::Mic), modes(DeviceKind::Studio)), (8, 3));
     }
 
     #[test]
@@ -345,17 +384,17 @@ mod tests {
 
     #[test]
     fn validate_snaps_and_refuses() {
-        let g = spec("mic.gain").unwrap();
-        assert_eq!(g.validate(30.4), Ok(30.0));
-        assert_eq!(g.validate(30.6), Ok(31.0));
-        assert!(g.validate(-0.1).is_err() && g.validate(60.1).is_err() && g.validate(f64::NAN).is_err());
+        let g = spec_for(DeviceKind::Mic, "mic.gain").unwrap();
+        assert_eq!(g.validate(12.4), Ok(12.0));
+        assert_eq!(g.validate(12.6), Ok(13.0));
+        assert!(g.validate(2.9).is_err() && g.validate(20.1).is_err() && g.validate(f64::NAN).is_err());
         let q = spec("eq.band1.q").unwrap();
         assert_eq!(q.validate(0.707), Ok(0.71));
-        let m = spec("light.mode").unwrap();
-        assert!(m.validate(5.0).is_ok() && m.validate(6.0).is_err() && m.validate(1.5).is_err());
+        let m = spec_for(DeviceKind::Mic, "light.mode").unwrap();
+        assert!(m.validate(7.0).is_ok() && m.validate(8.0).is_err() && m.validate(1.5).is_err());
         let cl = spec("light.color1").unwrap();
         assert!(cl.validate(16_777_215.0).is_ok() && cl.validate(16_777_216.0).is_err());
-        let on = spec("eq.on").unwrap();
+        let on = spec("eq.band1.on").unwrap();
         assert!(on.validate(1.0).is_ok() && on.validate(0.5).is_err());
     }
 
@@ -364,8 +403,8 @@ mod tests {
         let j = spec("compressor.ratio").unwrap().to_json();
         assert_eq!(j["type"], "float");
         assert_eq!(j["unit"], ":1");
-        let j = spec("light.mode").unwrap().to_json();
-        assert_eq!(j["options"].as_array().unwrap().len(), LIGHT_MODES.len());
+        let j = spec_for(DeviceKind::Studio, "light.mode").unwrap().to_json();
+        assert_eq!(j["options"].as_array().unwrap().len(), STUDIO_LIGHT_MODES.len());
     }
 
     /// Every setting key written in a screen file must exist, so a typo in a

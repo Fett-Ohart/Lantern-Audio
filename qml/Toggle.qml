@@ -8,6 +8,7 @@ import LanternAudio
 Item {
     id: sw
     property string key: ""
+    property string alsoKey: ""        // gets the same value (one EQ for both ears)
     property string label: ""
     property bool checked: false
     signal toggled(bool on)
@@ -22,7 +23,12 @@ Item {
 
     function flip() {
         if (!enabledHere) return false
-        if (bound) return DeviceHub.set_value(key, on ? 0 : 1)
+        if (bound) {
+            var v = on ? 0 : 1
+            var ok = DeviceHub.set_value(key, v)
+            if (ok && alsoKey !== "") ok = DeviceHub.set_value(alsoKey, v)
+            return ok
+        }
         toggled(!checked)
         return true
     }

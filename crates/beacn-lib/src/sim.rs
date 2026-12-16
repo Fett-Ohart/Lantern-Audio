@@ -23,7 +23,7 @@ use crate::version::VersionNumber;
 use flume::{Receiver, Sender};
 use nusb::ErrorKind;
 use nusb::transfer::TransferError;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fmt::{Debug, Formatter};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -117,6 +117,7 @@ impl SimBus {
                 serial: spec.serial,
                 firmware: spec.firmware,
                 faults: spec.faults,
+                registers: spec.registers.into_iter().collect(),
                 ..DevState::default()
             }),
         });
@@ -143,6 +144,10 @@ pub struct SimSpec {
     /// unknown model.
     pub vendor_id: Option<u16>,
     pub product_id: Option<u16>,
+    /// Settings the device holds from the moment it's plugged in, as the
+    /// three-byte key and four-byte value the library reads (Mic and Studio).
+    /// A key that isn't here reads as four zero bytes.
+    pub registers: Vec<([u8; 3], [u8; 4])>,
 }
 
 impl SimSpec {
@@ -161,6 +166,7 @@ impl SimSpec {
             faults: Faults::default(),
             vendor_id: None,
             product_id: None,
+            registers: Vec::new(),
         }
     }
     pub fn serial(mut self, s: &str) -> Self {
@@ -173,6 +179,10 @@ impl SimSpec {
     }
     pub fn faults(mut self, f: Faults) -> Self {
         self.faults = f;
+        self
+    }
+    pub fn registers(mut self, r: Vec<([u8; 3], [u8; 4])>) -> Self {
+        self.registers = r;
         self
     }
 }
@@ -195,6 +205,10 @@ pub struct Faults {
     pub stall_first_read: bool,
     /// The device is unplugged as soon as opening starts.
     pub vanish_on_open: bool,
+    /// Setting reads come back with an unreadable value.
+    pub bad_values: bool,
+    /// Setting reads are never answered.
+    pub ignore_reads: bool,
 }
 
 /// One simulated device, as a test sees it.
@@ -231,6 +245,18 @@ impl SimDevice {
     pub fn is_claimed(&self) -> bool {
         lock(&self.0.state).claimed
     }
+    /// Change a setting on the device itself, like turning a knob on it.
+    pub fn set_register(&self, key: [u8; 3], value: [u8; 4]) {
+        lock(&self.0.state).registers.insert(key, value);
+    }
+    /// A setting as the device holds it.
+    pub fn register(&self, key: [u8; 3]) -> Option<[u8; 4]> {
+        lock(&self.0.state).registers.get(&key).copied()
+    }
+    /// How many setting reads the device has answered.
+    pub fn reads(&self) -> usize {
+        lock(&self.0.state).reads
+    }
 }
 
 /// Public part of a simulated device's bus entry.
@@ -259,6 +285,8 @@ struct DevState {
     claimed: bool,
     stalled: bool,
     opens: usize,
+    registers: HashMap<[u8; 3], [u8; 4]>,
+    reads: usize,
 }
 
 impl Dev {
@@ -311,6 +339,37 @@ impl Dev {
         if data == [0, 0, 0, last] && !s.faults.silent {
             let reply = info_reply(&s, last);
             s.inbox.push_back(reply);
+            return Ok(());
+        }
+        if !self.is_audio() || s.faults.silent {
+            return Ok(());
+        }
+        // Reading a setting: three key bytes and 0xa3. The answer repeats the
+        // key, then 0xa4 and the four value bytes.
+        if data.len() == 4 && data[3] == 0xa3 && !s.faults.ignore_reads {
+            let key = [data[0], data[1], data[2]];
+            let value = if s.faults.bad_values {
+                [0xff, 0xff, 0xff, 0x7f]
+            } else {
+                s.registers.get(&key).copied().unwrap_or([0; 4])
+            };
+            s.reads += 1;
+            let mut reply = key.to_vec();
+            reply.push(0xa4);
+            reply.extend_from_slice(&value);
+            s.inbox.push_back(reply);
+        }
+        // Changing a setting: key, 0xa4, value. Only reaches here when the
+        // packet guard let it through (the app switched to changing settings).
+        if data.len() == 8 && data[3] == 0xa4 {
+            let key = [data[0], data[1], data[2]];
+            let mut value = [data[4], data[5], data[6], data[7]];
+            // Headphone balance is sent as a decimal number and read back as
+            // a whole one (as beacn-lib expects of the real devices).
+            if key == [0x0c, 0x00, 0x00] {
+                value = (f32::from_le_bytes(value).round() as i32).to_le_bytes();
+            }
+            s.registers.insert(key, value);
         }
         Ok(())
     }
@@ -671,6 +730,90 @@ mod tests {
             }
         }
         only_safe_packets(&dev);
+        drop(d);
+        uninstall();
+    }
+
+    /// Put the packet guard back to read-only when a test ends, even if it fails.
+    struct ReadOnlyAfter;
+    impl Drop for ReadOnlyAfter {
+        fn drop(&mut self) {
+            crate::guard::set_mode(crate::guard::WriteMode::ReadOnly);
+        }
+    }
+
+    fn open_mic(bus: &SimBus, spec: SimSpec) -> (SimDevice, Box<dyn crate::audio::BeacnAudioDevice>) {
+        let dev = bus.plug(spec);
+        let loc = locations(dev.kind()).into_iter().last().unwrap();
+        (dev, open_audio_device(loc).wait().unwrap())
+    }
+
+    #[test]
+    fn settings_are_read_from_the_device() {
+        use crate::audio::messages::Message;
+        use crate::audio::messages::mic_setup::MicSetup;
+        let _t = turn();
+        let bus = install();
+        let gain = Message::MicSetup(MicSetup::GetMicGain);
+        let v = SimSpec::new(DeviceType::BeacnMic).firmware;
+        let held = Message::MicSetup(MicSetup::MicGain(14u32.into()));
+        let (dev, d) = open_mic(&bus, SimSpec::new(DeviceType::BeacnMic).registers(vec![(held.to_beacn_key(v), held.to_beacn_value(v))]));
+        let got = d.handle_message(gain).wait().unwrap();
+        assert!(matches!(got, Message::MicSetup(MicSetup::MicGain(g)) if g.0 == 14), "{got:?}");
+        // Turned on the device itself, then read again.
+        dev.set_register(held.to_beacn_key(v), Message::MicSetup(MicSetup::MicGain(9u32.into())).to_beacn_value(v));
+        let got = d.handle_message(gain).wait().unwrap();
+        assert!(matches!(got, Message::MicSetup(MicSetup::MicGain(g)) if g.0 == 9), "{got:?}");
+        assert_eq!(dev.reads(), 2);
+        only_safe_packets(&dev);
+        drop(d);
+        uninstall();
+    }
+
+    #[test]
+    fn unreadable_or_unanswered_settings_are_errors() {
+        use crate::audio::messages::Message;
+        use crate::audio::messages::mic_setup::MicSetup;
+        let _t = turn();
+        let bus = install();
+        // A setting the device never held reads as zeros, which is out of
+        // range for the Mic's gain: an error, not a crash.
+        let (_dev, d) = open_mic(&bus, SimSpec::new(DeviceType::BeacnMic));
+        assert!(d.handle_message(Message::MicSetup(MicSetup::GetMicGain)).wait().is_err());
+        drop(d);
+        let (dev, d) = open_mic(&bus, SimSpec::new(DeviceType::BeacnMic).faults(Faults { bad_values: true, ..Faults::default() }));
+        assert!(d.handle_message(Message::MicSetup(MicSetup::GetMicGain)).wait().is_err());
+        dev.set_faults(Faults { ignore_reads: true, ..Faults::default() });
+        let started = std::time::Instant::now();
+        assert!(d.handle_message(Message::MicSetup(MicSetup::GetMicGain)).wait().is_err());
+        assert!(started.elapsed() < Duration::from_secs(10), "a read that's never answered gives up");
+        drop(d);
+        uninstall();
+    }
+
+    #[test]
+    fn changes_reach_the_device_only_when_allowed() {
+        use crate::audio::messages::Message;
+        use crate::audio::messages::mic_setup::MicSetup;
+        use crate::guard::{WriteMode, set_mode};
+        let _t = turn();
+        let _after = ReadOnlyAfter;
+        let bus = install();
+        let v = SimSpec::new(DeviceType::BeacnMic).firmware;
+        let start = Message::MicSetup(MicSetup::MicGain(10u32.into()));
+        let key = start.to_beacn_key(v);
+        let (dev, d) = open_mic(&bus, SimSpec::new(DeviceType::BeacnMic).registers(vec![(key, start.to_beacn_value(v))]));
+        let change = Message::MicSetup(MicSetup::MicGain(16u32.into()));
+
+        set_mode(WriteMode::ReadOnly);
+        assert!(d.handle_message(change).wait().is_err());
+        assert_eq!(dev.register(key), Some(start.to_beacn_value(v)), "refused before it left the computer");
+        only_safe_packets(&dev);
+
+        set_mode(WriteMode::Settings);
+        assert!(d.handle_message(change).wait().is_ok());
+        assert_eq!(dev.register(key), Some(change.to_beacn_value(v)));
+        set_mode(WriteMode::ReadOnly);
         drop(d);
         uninstall();
     }

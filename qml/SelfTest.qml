@@ -23,6 +23,7 @@ Item {
     property var sizeBefore: [0, 0]
     property string simStudio: ""
     property string simMic: ""
+    property string simOld: ""
     readonly property var pageNames: ["mixer", "devices", "channel", "mic", "headphones", "routing", "settings", "link"]
 
     // ---- helpers ------------------------------------------------------
@@ -410,23 +411,30 @@ Item {
         step("mic knobs", function () {
             check("Mic page is ready with a pretend Mic", !shown(findIn(st.pageItem(3), "emptystate")))
             var k = find("knob:mic.gain")
-            check("gain knob writes the setting", k.setValue(40) && near(v("mic.gain"), 40), v("mic.gain"))
-            k.setValue(41.4)
-            check("knob values snap to the setting's steps", near(v("mic.gain"), 41), v("mic.gain"))
-            var ok = DeviceHub.set_value("mic.gain", 99)
-            check("a value out of range is refused", !ok && near(v("mic.gain"), 41) && DeviceHub.last_error !== "", DeviceHub.last_error)
+            check("gain knob writes the setting", k.setValue(16) && near(v("mic.gain"), 16), v("mic.gain"))
+            k.setValue(15.4)
+            check("knob values snap to the setting's steps", near(v("mic.gain"), 15), v("mic.gain"))
+            check("the Mic's gain range is the Mic's own", k.spec.min === 3 && k.spec.max === 20, JSON.stringify(k.spec))
+            var ok = DeviceHub.set_value("mic.gain", 21)
+            check("a value out of range is refused", !ok && near(v("mic.gain"), 15) && DeviceHub.last_error !== "", DeviceHub.last_error)
             check("an unknown setting is refused", !DeviceHub.set_value("mic.loudness", 1))
             check("Studio-only controls are off for a Mic", !DeviceHub.has("studio.phantom"))
         })
         step("mic EQ", function () {
-            var eq = find("eqgraph")
+            var eq = find("eqgraph:eq")
             check("EQ curve shows", shown(eq))
+            check("the EQ has nine bands", shown(find("eqhandle:eq:9")) && find("eqhandle:eq:10") === null)
+            check("the EQ view can be picked", shown(find("choice:eq.mode")))
             check("dragging a band moves it", eq.moveBand(3, 2000, 6) && near(v("eq.band3.freq"), 2000) && near(v("eq.band3.gain"), 6))
             eq.picked = 3
             check("EQ curve rises where the band is boosted", eq.totalDb(2000) > 4 && Math.abs(eq.totalDb(20000)) < 3, eq.totalDb(2000).toFixed(2))
-            DeviceHub.set_value("eq.on", 0)
-            check("turning the EQ off flattens the curve", near(eq.totalDb(2000), 0))
-            DeviceHub.set_value("eq.on", 1)
+            var with3 = eq.totalDb(2000)
+            DeviceHub.set_value("eq.band3.on", 0)
+            check("turning a band off takes it out of the curve", with3 - eq.totalDb(2000) > 5, (with3 - eq.totalDb(2000)).toFixed(2))
+            DeviceHub.set_value("eq.band3.on", 1)
+            DeviceHub.set_value("eq.band3.type", 1)
+            check("a cut has no gain of its own", Math.abs(eq.handleDb(eq.values[2])) < 1e-6 && eq.totalDb(18000) < -6, eq.totalDb(18000).toFixed(2))
+            DeviceHub.set_value("eq.band3.type", 4)
         })
         wait()
         step("mic EQ band controls", function () {
@@ -435,6 +443,7 @@ Item {
             check("band width knob works", q.setValue(2.5) && near(v("eq.band3.q"), 2.5), v("eq.band3.q"))
             find("choice:eq.band3.type").choose(5)
             check("band shape can be changed", near(v("eq.band3.type"), 5))
+            check("a section the Mic doesn't have is hidden", !shown(find("section:limiter")) && find("knob:limiter.threshold") === null)
         })
         step("reset a section", function () {
             find("knob:gate.threshold").setValue(-20)
@@ -446,8 +455,14 @@ Item {
             find("toggle:compressor.on").flip()
         })
         step("lighting", function () {
-            find("choice:light.mode").choose(3)
-            check("light style can be changed", near(v("light.mode"), 3) && find("lightring").s.mode === 3)
+            find("choice:light.mode").choose(4)
+            check("light style can be changed", near(v("light.mode"), 4) && find("lightring").s.mode === "Meter up", find("lightring").s.mode)
+            check("the Mic has its eight light styles", find("lightring").modes.length === 8)
+            find("choice:light.mute_mode").choose(2)
+            DeviceHub.set_value("mic.mute", 1)
+            check("lights off when muted stops the preview", !find("lightring").moving)
+            DeviceHub.set_value("mic.mute", 0)
+            find("choice:light.mute_mode").choose(1)
             find("swatches:light.color1").pick(0xffb547)
             check("light colour can be picked", near(v("light.color1"), 0xffb547))
             check("an impossible colour is refused", !DeviceHub.set_value("light.color1", 0x1000000))
@@ -457,29 +472,42 @@ Item {
         step("studio", function () {
             var s = win.devices.find((d) => d.kind === "studio")
             check("picking the Studio works", DeviceHub.select(s.id) && DeviceHub.current_kind === "studio")
-            check("Studio has its own input and phantom power", DeviceHub.has("studio.input") && DeviceHub.has("studio.phantom"))
-            check("each device keeps its own settings", !near(v("mic.gain"), 41), v("mic.gain"))
+            check("Studio has phantom power", DeviceHub.has("studio.phantom"))
+            check("each device keeps its own settings", !near(v("mic.gain"), 15), v("mic.gain"))
+            check("the Studio's gain goes higher than the Mic's", JSON.parse(DeviceHub.spec("mic.gain")).max === 69)
+            check("the Studio has its own light styles", JSON.parse(DeviceHub.spec("light.mode")).options.length === 3)
         })
         step("", function () { win.page = 4 })
         wait(); wait()
         step("headphones", function () {
-            check("Studio line out shows on the Headphones page", shown(find("knob:studio.line_out")))
+            check("hearing your mic with its effects can be switched", shown(find("toggle:headphones.fx")))
+            check("newer firmware shows an EQ for each ear, not bass, mids and treble",
+                  shown(find("eqgraph:headphones.eq.left")) && find("band:headphones.eq.bass.amount") !== null && !shown(find("band:headphones.eq.bass.amount")))
             var hp = st.pageItem(4)
             hp.setLinked(true)
         })
         wait()
         step("headphone EQ linked", function () {
-            var b = find("band:headphones.eq.left.1000")
-            check("one EQ for both ears", b.setValue(4) && near(v("headphones.eq.left.1000"), 4) && near(v("headphones.eq.right.1000"), 4))
+            var eq = find("eqgraph:headphones.eq.left")
+            check("linked shows one EQ", findIn(st.pageItem(4), "eqgraph:headphones.eq.right") === null)
+            check("one EQ for both ears", eq.moveBand(4, 1000, 4) && near(v("headphones.eq.left.band4.gain"), 4) && near(v("headphones.eq.right.band4.gain"), 4)
+                  && near(v("headphones.eq.right.band4.freq"), 1000))
+            eq.picked = 4
+        })
+        wait()
+        step("headphone EQ linked band controls", function () {
+            find("knob:headphones.eq.left.band4.q").setValue(3)
+            check("band controls change both ears too", near(v("headphones.eq.left.band4.q"), 3) && near(v("headphones.eq.right.band4.q"), 3))
             st.pageItem(4).setLinked(false)
         })
         wait()
         step("headphone EQ unlinked", function () {
-            check("unlinking shows a row per ear", findIn(st.pageItem(4), "band:headphones.eq.right.63") !== null)
-            find("band:headphones.eq.left.63").setValue(-6)
-            check("each ear on its own once unlinked", near(v("headphones.eq.left.63"), -6) && !near(v("headphones.eq.right.63"), -6))
-            find("band:headphones.eq.left.63").setValue(99)
-            check("EQ bands stop at their limits", near(v("headphones.eq.left.63"), 12), v("headphones.eq.left.63"))
+            check("unlinking shows an EQ per ear", findIn(st.pageItem(4), "eqgraph:headphones.eq.right") !== null)
+            var left = find("eqgraph:headphones.eq.left")
+            left.moveBand(2, 63, -6)
+            check("each ear on its own once unlinked", near(v("headphones.eq.left.band2.gain"), -6) && !near(v("headphones.eq.right.band2.gain"), -6))
+            left.moveBand(2, 63, 99)
+            check("EQ bands stop at their limits", near(v("headphones.eq.left.band2.gain"), 12), v("headphones.eq.left.band2.gain"))
             check("balance shows as words", find("knob:headphones.balance").text(0) === "Centre" && find("knob:headphones.balance").text(-20) === "L 20")
         })
 
@@ -542,11 +570,31 @@ Item {
             check("a device in use by another app says so in plain words", mic && mic.error.indexOf("Another app is using this device") === 0 && shown(find("problem:" + mic.id)),
                   JSON.stringify(mic))
             check("the device that works is picked", DeviceHub.current_kind === "studio", DeviceHub.current_kind)
-            check("real devices are shown only, not changed, for now", !DeviceHub.current_writable && !DeviceHub.set_value("mic.gain", 20))
+            check("the Studio's settings are read from it", near(v("mic.gain"), 30) && near(v("light.mode"), 0) && DeviceHub.has("eq.band9.freq"),
+                  v("mic.gain"))
+            check("real devices are shown only, not changed, for now", !DeviceHub.current_writable && !DeviceHub.set_value("mic.gain", 20)
+                  && DeviceHub.last_error.indexOf("changing them isn't ready yet") >= 0, DeviceHub.last_error)
+            check("a busy device shows no settings", !mic || DeviceHub.select(mic.id) && !DeviceHub.has("mic.gain"))
+            DeviceHub.select(studio.id)
             check("Look again is offered", shown(find("lookagain")))
             check("real devices can't be unplugged from the app", !DeviceHub.demo_unplug(studio.id))
         })
         shot("midnight-devices-real")
+        step("older firmware plugged in", function () {
+            st.simOld = DeviceHub.sim_plug("studio:old")
+        })
+        waitFor("a Studio with older firmware shows up", function () {
+            return win.devices.some((d) => d.serial === st.simOld && d.error === "") && !DeviceHub.scanning
+        }, function () { return JSON.stringify(win.devices) })
+        step("older firmware", function () {
+            var old = win.devices.find((d) => d.serial === st.simOld)
+            check("picking it works", DeviceHub.select(old.id) && old.firmware === "1.2.1.50", old.firmware)
+            check("older firmware has bass, mids and treble, not an EQ for each ear",
+                  DeviceHub.has("headphones.eq.bass.amount") && !DeviceHub.has("headphones.eq.left.band1.on"))
+            check("the deep bass part shows on older firmware", DeviceHub.has("subwoofer.on"))
+            check("it can be unplugged", DeviceHub.sim_unplug(st.simOld))
+        })
+        waitFor("the older Studio goes away", function () { return !win.devices.some((d) => d.serial === st.simOld) })
         step("other app closed", function () {
             DeviceHub.sim_fix(st.simMic)
             DeviceHub.refresh()

@@ -8,6 +8,7 @@
 
 mod app_instance;
 mod app_settings;
+mod beacn_model;
 mod demo_backend;
 mod device_api;
 mod device_hub;

@@ -1,54 +1,67 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Lantern Audio contributors
-// The mic EQ: a curve of the six bands together, with a handle per band.
-// Drag a handle to move that band; click one to edit its shape and width
-// below. The curve is worked out the same way a standard digital EQ does it
-// (biquad filters at 48 kHz), so it shows the real shape, not a guess.
+// A parametric EQ: a curve of all nine bands together, with a handle per
+// band. Drag a handle to move that band; click one to edit its shape and
+// width below. `prefix` picks which EQ ("eq" for the mic, or
+// "headphones.eq.left" and "headphones.eq.right"). The curve is worked out
+// the way a standard digital EQ does it (biquad filters at 48 kHz), so it
+// shows the real shape, not a guess.
+//
+// Band shapes, in the device's order: 0 not set, 1 high cut, 2 low cut,
+// 3 notch, 4 bell, 5 low shelf, 6 high shelf. Only bell and the shelves
+// have a gain of their own.
 import QtQuick
 import LanternAudio
 
 Item {
     id: eq
     readonly property var t: Theme.c
-    readonly property int bands: 6
+    property string prefix: "eq"
+    property string mirror: ""          // another EQ that gets every change too
+    readonly property int bands: 9
     property int picked: 1
+    property bool on: true              // false: drawn flat and grey
     readonly property real fmin: 20
     readonly property real fmax: 20000
     readonly property real dbRange: 15
-    objectName: "eqgraph"
+    objectName: "eqgraph:" + prefix
     implicitHeight: 230
+
+    function bandKey(n) { return prefix + ".band" + n + "." }
+    function hasGain(type) { return type >= 4 && type <= 6 }
 
     // Current band values, refreshed whenever a setting changes.
     readonly property var values: {
         DeviceHub.revision
         var out = []
         for (var n = 1; n <= bands; n++) {
-            var p = "eq.band" + n + "."
+            var p = bandKey(n)
             out.push({ on: DeviceHub.value(p + "on") === 1, type: Math.round(DeviceHub.value(p + "type")),
                        freq: DeviceHub.value(p + "freq"), gain: DeviceHub.value(p + "gain"), q: DeviceHub.value(p + "q") })
         }
         return out
     }
-    readonly property bool eqOn: { DeviceHub.revision; return DeviceHub.value("eq.on") === 1 }
 
     function xOf(f) { return plot.width * Math.log(f / fmin) / Math.log(fmax / fmin) }
     function fOf(x) { return fmin * Math.pow(fmax / fmin, Math.max(0, Math.min(1, x / plot.width))) }
     function yOf(db) { return plot.height / 2 - db / dbRange * plot.height / 2 }
     function dbOf(y) { return (plot.height / 2 - y) / (plot.height / 2) * dbRange }
 
-    // One band's coefficients (Robert Bristow-Johnson's EQ cookbook).
+    // One band's coefficients (Robert Bristow-Johnson's EQ cookbook), or
+    // null for a band with no shape yet.
     function coeffs(b) {
         var fs = 48000, w0 = 2 * Math.PI * Math.min(b.freq, fs / 2 - 1) / fs, cw = Math.cos(w0), sw = Math.sin(w0)
         var q = Math.max(0.1, b.q), al = sw / (2 * q), A = Math.pow(10, b.gain / 40), sA = Math.sqrt(A)
         switch (b.type) {
-        case 0: return [1 + al * A, -2 * cw, 1 - al * A, 1 + al / A, -2 * cw, 1 - al / A]
-        case 1: return [A * ((A + 1) - (A - 1) * cw + 2 * sA * al), 2 * A * ((A - 1) - (A + 1) * cw), A * ((A + 1) - (A - 1) * cw - 2 * sA * al),
+        case 1: return [(1 - cw) / 2, 1 - cw, (1 - cw) / 2, 1 + al, -2 * cw, 1 - al]       // high cut
+        case 2: return [(1 + cw) / 2, -(1 + cw), (1 + cw) / 2, 1 + al, -2 * cw, 1 - al]    // low cut
+        case 3: return [1, -2 * cw, 1, 1 + al, -2 * cw, 1 - al]                            // notch
+        case 4: return [1 + al * A, -2 * cw, 1 - al * A, 1 + al / A, -2 * cw, 1 - al / A]  // bell
+        case 5: return [A * ((A + 1) - (A - 1) * cw + 2 * sA * al), 2 * A * ((A - 1) - (A + 1) * cw), A * ((A + 1) - (A - 1) * cw - 2 * sA * al),
                         (A + 1) + (A - 1) * cw + 2 * sA * al, -2 * ((A - 1) + (A + 1) * cw), (A + 1) + (A - 1) * cw - 2 * sA * al]
-        case 2: return [A * ((A + 1) + (A - 1) * cw + 2 * sA * al), -2 * A * ((A - 1) + (A + 1) * cw), A * ((A + 1) + (A - 1) * cw - 2 * sA * al),
+        case 6: return [A * ((A + 1) + (A - 1) * cw + 2 * sA * al), -2 * A * ((A - 1) + (A + 1) * cw), A * ((A + 1) + (A - 1) * cw - 2 * sA * al),
                         (A + 1) - (A - 1) * cw + 2 * sA * al, 2 * ((A - 1) - (A + 1) * cw), (A + 1) - (A - 1) * cw - 2 * sA * al]
-        case 3: return [(1 + cw) / 2, -(1 + cw), (1 + cw) / 2, 1 + al, -2 * cw, 1 - al]
-        case 4: return [(1 - cw) / 2, 1 - cw, (1 - cw) / 2, 1 + al, -2 * cw, 1 - al]
-        default: return [1, -2 * cw, 1, 1 + al, -2 * cw, 1 - al]
+        default: return null
         }
     }
     function bandDb(c, f) {
@@ -59,19 +72,28 @@ Item {
     }
     // The whole EQ's boost or cut at one frequency, in dB.
     function totalDb(f) {
-        if (!eqOn) return 0
+        if (!on) return 0
         var sum = 0
-        for (var i = 0; i < values.length; i++) if (values[i].on) sum += bandDb(coeffs(values[i]), f)
+        for (var i = 0; i < values.length; i++) {
+            if (!values[i].on) continue
+            var c = coeffs(values[i])
+            if (c) sum += bandDb(c, f)
+        }
         return sum
     }
-    // Where a band's handle sits: cuts and notches sit on the 0 dB line.
-    function handleDb(b) { return (b.type >= 3) ? 0 : b.gain }
+    // Where a band's handle sits: bands with no gain sit on the 0 dB line.
+    function handleDb(b) { return hasGain(b.type) ? b.gain : 0 }
 
+    function put(key, v) {
+        var ok = DeviceHub.set_value(prefix + key, v)
+        if (ok && mirror !== "") ok = DeviceHub.set_value(mirror + key, v)
+        return ok
+    }
     // Move a band to a frequency and gain. Used by dragging and the self-test.
     function moveBand(n, freq, gain) {
-        var p = "eq.band" + n + "."
-        var ok = DeviceHub.set_value(p + "freq", Math.round(Math.max(fmin, Math.min(fmax, freq))))
-        if (values[n - 1].type < 3) ok = DeviceHub.set_value(p + "gain", Math.round(Math.max(-12, Math.min(12, gain)) * 10) / 10) && ok
+        var k = ".band" + n + "."
+        var ok = put(k + "freq", Math.round(Math.max(fmin, Math.min(fmax, freq))))
+        if (hasGain(values[n - 1].type)) ok = put(k + "gain", Math.round(Math.max(-12, Math.min(12, gain)) * 10) / 10) && ok
         return ok
     }
 
@@ -86,7 +108,7 @@ Item {
             id: curve
             anchors.fill: parent
             property var v: eq.values
-            property bool on: eq.eqOn
+            property bool on: eq.on
             property color accent: eq.t.accent
             property color grid: eq.t.faint
             onVChanged: requestPaint()
@@ -117,12 +139,12 @@ Item {
                 required property int index
                 readonly property var b: eq.values[index]
                 readonly property bool isPicked: eq.picked === index + 1
-                objectName: "eqhandle:" + (index + 1)
+                objectName: "eqhandle:" + eq.prefix + ":" + (index + 1)
                 width: 22; height: 22; radius: 11
                 x: eq.xOf(b.freq) - 11; y: eq.yOf(eq.handleDb(b)) - 11
                 color: isPicked ? eq.t.accent : Qt.rgba(eq.t.accent.r, eq.t.accent.g, eq.t.accent.b, 0.25)
                 border.color: eq.t.accent; border.width: 1.5
-                opacity: b.on ? 1 : 0.4
+                opacity: b.on && b.type !== 0 ? 1 : 0.4
                 Txt { anchors.centerIn: parent; text: h.index + 1; font.pixelSize: 11; font.weight: Font.Bold; color: h.isPicked ? eq.t.onAccent : eq.t.text }
                 MouseArea {
                     anchors.fill: parent; anchors.margins: -6
