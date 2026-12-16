@@ -17,6 +17,9 @@ Flickable {
     signal closeActionPicked(string action)
     signal minimizeActionPicked(string action)
     signal startInTrayPicked(bool on)
+    property bool startAtLogin: false
+    property string loginError: ""
+    signal startAtLoginPicked(bool on)
     property bool ownTitleBar: true
     signal ownTitleBarPicked(bool on)
     readonly property bool wayland: Qt.platform.pluginName === "wayland"
@@ -109,6 +112,14 @@ Flickable {
                 currentIndex: page.startInTray ? 1 : 0
                 onActivated: (i) => page.startInTrayPicked(i === 1)
             }
+            Txt { text: "When I log in"; height: 30; verticalAlignment: Text.AlignVCenter }
+            Drop {
+                objectName: "loginaction"
+                width: 280; implicitHeight: 30; size: 12; textColor: page.t.text
+                model: ["Don't start Lantern Audio", "Start it in the tray"]
+                currentIndex: page.startAtLogin ? 1 : 0
+                onActivated: (i) => page.startAtLoginPicked(i === 1)
+            }
             Txt { text: "Title bar"; height: 30; verticalAlignment: Text.AlignVCenter }
             Drop {
                 objectName: "titlebaraction"
@@ -117,6 +128,13 @@ Flickable {
                 currentIndex: page.ownTitleBar ? 0 : 1
                 onActivated: (i) => page.ownTitleBarPicked(i === 0)
             }
+        }
+        Txt {
+            objectName: "loginnote"
+            width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12
+            color: page.loginError !== "" ? page.t.danger : page.t.faint
+            text: page.loginError !== "" ? page.loginError
+                : "Starting at login keeps your profile on your devices whenever they're plugged in, with the window out of the way."
         }
         Txt {
             visible: !page.trayWorks

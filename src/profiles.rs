@@ -1,0 +1,605 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lantern Audio contributors
+//! Profiles: named sets of settings for each kind of device.
+//!
+//! A profile holds, for each kind of device (Mic, Studio, Mix, Mix Create),
+//! the value of every setting the person can change. The profile picked on
+//! the Mixer page is the active one: every change made in the app or on the
+//! device goes into it, and it's put back on a device when the device is
+//! plugged in, so settings stay the same after a reboot or replug.
+//!
+//! Profiles are kept in one small JSON file in the user's config folder
+//! (`~/.config/lantern-audio/profiles.json`). They hold only setting values,
+//! never serial numbers, device names or anything else about the person, so
+//! a backup file can be shared without giving anything away. Settings are
+//! kept per kind of device for now; two of the same device comes later.
+//!
+//! Everything read from a file (the profiles file or a backup someone
+//! hands over) is checked against the settings' ranges before it's used.
+//! Anything unknown or out of range is left out, never sent to a device.
+
+use crate::device_api::DeviceKind;
+use crate::schema::spec_for;
+use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// Settings a profile never holds, so switching profiles can't surprise
+/// anyone: mute and headphone volume follow the device's own button and
+/// knob (a profile never makes headphones louder), and the Studio's
+/// phantom power stays as it is, since some microphones can be harmed by it.
+pub const NOT_IN_PROFILES: &[&str] = &["mic.mute", "headphones.level", "studio.phantom"];
+
+/// Name of the first profile, made when there are none.
+pub const FIRST_PROFILE: &str = "My settings";
+
+/// The most profiles kept; a backup with more is cut to this many.
+pub const MAX_PROFILES: usize = 100;
+/// The longest profile name, in characters.
+pub const MAX_NAME: usize = 40;
+/// The biggest file read (profiles or a backup).
+pub const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
+
+/// What a backup file says it is, so a wrong file is turned down.
+const BACKUP_KIND: &str = "lantern-audio-profiles";
+const VERSION: u64 = 1;
+
+/// One named profile.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Profile {
+    pub name: String,
+    /// Kind code ("mic", "studio", "mix", "mixcreate") to setting values.
+    pub kinds: BTreeMap<String, BTreeMap<String, f64>>,
+}
+
+impl Profile {
+    fn new(name: &str) -> Self {
+        Self { name: name.to_string(), kinds: BTreeMap::new() }
+    }
+
+    /// The saved values for one kind of device, in the order they should be
+    /// put back: view choices first ("eq.mode" and the like), so the values
+    /// after them go to the right view.
+    pub fn values(&self, kind: DeviceKind) -> Vec<(String, f64)> {
+        let mut v: Vec<(String, f64)> =
+            self.kinds.get(kind.code()).map(|m| m.iter().map(|(k, x)| (k.clone(), *x)).collect()).unwrap_or_default();
+        v.sort_by_key(|(k, _)| !k.ends_with(".mode"));
+        v
+    }
+
+    pub fn has_kind(&self, kind: DeviceKind) -> bool {
+        self.kinds.get(kind.code()).is_some_and(|m| !m.is_empty())
+    }
+}
+
+/// Plain answers for the window when something about profiles can't be done.
+pub mod msg {
+    pub const NAME_EMPTY: &str = "Give the profile a name.";
+    pub const NAME_TAKEN: &str = "There's already a profile with that name.";
+    pub const NAME_LONG: &str = "That name is too long. Keep it under 40 letters.";
+    pub const NO_SUCH: &str = "That profile isn't there any more.";
+    pub const LAST_ONE: &str = "This is your only profile, so it can't be deleted.";
+    pub const TOO_MANY: &str = "You have as many profiles as Lantern Audio keeps (100). Delete one first.";
+    pub const NOT_A_BACKUP: &str = "That file isn't a Lantern Audio profile backup.";
+    pub const UNREADABLE: &str = "Lantern Audio couldn't open that file.";
+    pub const TOO_BIG: &str = "That file is too big to be a Lantern Audio profile backup.";
+    pub const NOT_WRITTEN: &str = "Lantern Audio couldn't save the file there. Try another folder.";
+}
+
+/// All profiles and which one is active.
+#[derive(Debug, Clone)]
+pub struct ProfileStore {
+    /// Where they're saved; `None` keeps them in memory only (demo mode
+    /// and tests).
+    path: Option<PathBuf>,
+    profiles: Vec<Profile>,
+    active: usize,
+    dirty: bool,
+}
+
+impl Default for ProfileStore {
+    fn default() -> Self {
+        Self::in_memory(&[FIRST_PROFILE])
+    }
+}
+
+/// `~/.config/lantern-audio/profiles.json`, beside the app's settings.
+pub fn profiles_path() -> Option<PathBuf> {
+    crate::app_settings::settings_path().map(|p| p.with_file_name("profiles.json"))
+}
+
+/// Make a name safe to show and keep: no control characters, single spaces,
+/// trimmed. Too long or empty names are refused by the caller.
+pub fn clean_name(raw: &str) -> String {
+    let no_ctrl: String = raw.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    no_ctrl.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn kind_from_code(code: &str) -> Option<DeviceKind> {
+    DeviceKind::ALL.into_iter().find(|k| k.code() == code)
+}
+
+/// Can this setting be kept in a profile for this kind of device?
+pub fn keepable(kind: DeviceKind, key: &str) -> bool {
+    !NOT_IN_PROFILES.contains(&key) && spec_for(kind, key).is_some()
+}
+
+/// Read one profile from JSON, keeping only known settings with valid
+/// values. A profile with no usable name gives `None`.
+fn profile_from_json(v: &Value) -> Option<Profile> {
+    let name = clean_name(v.get("name")?.as_str()?);
+    if name.is_empty() || name.chars().count() > MAX_NAME {
+        return None;
+    }
+    let mut p = Profile::new(&name);
+    if let Some(kinds) = v.get("settings").and_then(Value::as_object) {
+        for (code, values) in kinds {
+            let Some(kind) = kind_from_code(code) else { continue };
+            let Some(values) = values.as_object() else { continue };
+            let mut kept = BTreeMap::new();
+            for (key, x) in values {
+                if !keepable(kind, key) {
+                    continue;
+                }
+                let Some(x) = x.as_f64() else { continue };
+                if let Some(Ok(ok)) = spec_for(kind, key).map(|s| s.validate(x)) {
+                    kept.insert(key.clone(), ok);
+                }
+            }
+            if !kept.is_empty() {
+                p.kinds.insert(code.clone(), kept);
+            }
+        }
+    }
+    Some(p)
+}
+
+fn profile_to_json(p: &Profile) -> Value {
+    let mut kinds = Map::new();
+    for (code, values) in &p.kinds {
+        let m: Map<String, Value> = values.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+        kinds.insert(code.clone(), Value::Object(m));
+    }
+    json!({ "name": p.name, "settings": kinds })
+}
+
+/// Read a JSON file no bigger than [`MAX_FILE_BYTES`].
+fn read_json(path: &Path) -> Result<Value, &'static str> {
+    let meta = std::fs::metadata(path).map_err(|_| msg::UNREADABLE)?;
+    if !meta.is_file() {
+        return Err(msg::UNREADABLE);
+    }
+    if meta.len() > MAX_FILE_BYTES {
+        return Err(msg::TOO_BIG);
+    }
+    let text = std::fs::read_to_string(path).map_err(|_| msg::UNREADABLE)?;
+    serde_json::from_str(&text).map_err(|_| msg::NOT_A_BACKUP)
+}
+
+/// Write a file all at once: to a temporary file beside it, then renamed
+/// over the old one, so a crash never leaves half a file.
+fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let tmp = path.with_file_name(format!(".{name}.saving"));
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
+
+impl ProfileStore {
+    /// Profiles kept in memory only, with these names, the first active.
+    pub fn in_memory(names: &[&str]) -> Self {
+        let mut profiles: Vec<Profile> = names.iter().map(|n| Profile::new(n)).collect();
+        if profiles.is_empty() {
+            profiles.push(Profile::new(FIRST_PROFILE));
+        }
+        Self { path: None, profiles, active: 0, dirty: false }
+    }
+
+    /// Load the profiles file. A missing or broken file gives one empty
+    /// profile; a broken one is kept beside it as `profiles.json.broken`
+    /// so nothing is lost.
+    pub fn load(path: PathBuf) -> Self {
+        let mut s = Self { path: Some(path.clone()), ..Self::in_memory(&[]) };
+        if !path.exists() {
+            return s;
+        }
+        let parsed = read_json(&path).ok().and_then(|v| {
+            let list = v.get("profiles")?.as_array()?;
+            let active = v.get("active").and_then(Value::as_str).map(str::to_string);
+            Some((list.iter().filter_map(profile_from_json).collect::<Vec<_>>(), active))
+        });
+        match parsed {
+            Some((list, active)) if !list.is_empty() => {
+                let mut seen = vec![];
+                s.profiles = list
+                    .into_iter()
+                    .filter(|p| {
+                        let fresh = !seen.contains(&p.name.to_lowercase());
+                        seen.push(p.name.to_lowercase());
+                        fresh
+                    })
+                    .take(MAX_PROFILES)
+                    .collect();
+                s.active = active.and_then(|a| s.position(&a)).unwrap_or(0);
+            }
+            _ => {
+                log::warn!("the profiles file couldn't be read; starting with a fresh one and keeping the old one beside it");
+                let _ = std::fs::rename(&path, path.with_extension("json.broken"));
+            }
+        }
+        s
+    }
+
+    pub fn names(&self) -> Vec<String> {
+        self.profiles.iter().map(|p| p.name.clone()).collect()
+    }
+
+    pub fn active(&self) -> &Profile {
+        &self.profiles[self.active]
+    }
+
+    pub fn active_name(&self) -> &str {
+        &self.active().name
+    }
+
+    fn position(&self, name: &str) -> Option<usize> {
+        let name = name.to_lowercase();
+        self.profiles.iter().position(|p| p.name.to_lowercase() == name)
+    }
+
+    fn check_new_name(&self, raw: &str, except: Option<usize>) -> Result<String, &'static str> {
+        let name = clean_name(raw);
+        if name.is_empty() {
+            return Err(msg::NAME_EMPTY);
+        }
+        if name.chars().count() > MAX_NAME {
+            return Err(msg::NAME_LONG);
+        }
+        match self.position(&name) {
+            Some(i) if Some(i) != except => Err(msg::NAME_TAKEN),
+            _ => Ok(name),
+        }
+    }
+
+    /// Make the named profile the active one. Returns it, so its settings
+    /// can be put on the devices.
+    pub fn switch(&mut self, name: &str) -> Result<&Profile, &'static str> {
+        let i = self.position(name).ok_or(msg::NO_SUCH)?;
+        if i != self.active {
+            self.active = i;
+            self.dirty = true;
+        }
+        Ok(&self.profiles[i])
+    }
+
+    /// A new profile, starting as a copy of the active one, and made active
+    /// (so nothing changes on the devices). Returns its name.
+    pub fn create(&mut self, raw: &str) -> Result<String, &'static str> {
+        if self.profiles.len() >= MAX_PROFILES {
+            return Err(msg::TOO_MANY);
+        }
+        let name = self.check_new_name(raw, None)?;
+        let mut p = self.active().clone();
+        p.name = name.clone();
+        self.profiles.push(p);
+        self.active = self.profiles.len() - 1;
+        self.dirty = true;
+        Ok(name)
+    }
+
+    pub fn rename(&mut self, old: &str, raw: &str) -> Result<String, &'static str> {
+        let i = self.position(old).ok_or(msg::NO_SUCH)?;
+        let name = self.check_new_name(raw, Some(i))?;
+        self.profiles[i].name = name.clone();
+        self.dirty = true;
+        Ok(name)
+    }
+
+    /// Delete a profile. If it was active, the first one left becomes
+    /// active and is returned, so its settings can be put on the devices.
+    pub fn delete(&mut self, name: &str) -> Result<Option<&Profile>, &'static str> {
+        let i = self.position(name).ok_or(msg::NO_SUCH)?;
+        if self.profiles.len() == 1 {
+            return Err(msg::LAST_ONE);
+        }
+        self.profiles.remove(i);
+        self.dirty = true;
+        if i == self.active {
+            self.active = 0;
+            Ok(Some(&self.profiles[0]))
+        } else {
+            if i < self.active {
+                self.active -= 1;
+            }
+            Ok(None)
+        }
+    }
+
+    /// Remember a setting in the active profile. Settings that can't be
+    /// kept (mute, unknown keys) and invalid values are ignored.
+    pub fn record(&mut self, kind: DeviceKind, key: &str, value: f64) {
+        if !keepable(kind, key) {
+            return;
+        }
+        let Some(Ok(v)) = spec_for(kind, key).map(|s| s.validate(value)) else { return };
+        let slot = self.profiles[self.active].kinds.entry(kind.code().to_string()).or_default();
+        if slot.get(key) != Some(&v) {
+            slot.insert(key.to_string(), v);
+            self.dirty = true;
+        }
+    }
+
+    #[cfg(test)]
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    fn to_json(&self) -> Value {
+        json!({
+            "kind": BACKUP_KIND,
+            "version": VERSION,
+            "active": self.active_name(),
+            "profiles": self.profiles.iter().map(profile_to_json).collect::<Vec<_>>(),
+        })
+    }
+
+    /// Save to the profiles file if anything changed. In-memory stores just
+    /// forget they changed.
+    pub fn save(&mut self) -> std::io::Result<()> {
+        if !self.dirty {
+            return Ok(());
+        }
+        if let Some(path) = &self.path {
+            let text = serde_json::to_string_pretty(&self.to_json()).unwrap_or_default();
+            write_whole(path, &text)?;
+        }
+        self.dirty = false;
+        Ok(())
+    }
+
+    /// Write every profile to one backup file.
+    pub fn backup(&self, to: &Path) -> Result<usize, &'static str> {
+        let text = serde_json::to_string_pretty(&self.to_json()).unwrap_or_default();
+        write_whole(to, &text).map_err(|_| msg::NOT_WRITTEN)?;
+        Ok(self.profiles.len())
+    }
+
+    /// Add the profiles from a backup file. Nothing is replaced: a profile
+    /// whose name is taken comes back as "Name (2)". The active profile
+    /// stays the same. Returns how many were added.
+    pub fn restore(&mut self, from: &Path) -> Result<usize, &'static str> {
+        let v = read_json(from)?;
+        if v.get("kind").and_then(Value::as_str) != Some(BACKUP_KIND) {
+            return Err(msg::NOT_A_BACKUP);
+        }
+        let list = v.get("profiles").and_then(Value::as_array).ok_or(msg::NOT_A_BACKUP)?;
+        let mut added = 0;
+        for mut p in list.iter().filter_map(profile_from_json) {
+            if self.profiles.len() >= MAX_PROFILES {
+                break;
+            }
+            if self.position(&p.name).is_some() {
+                let base: String = p.name.chars().take(MAX_NAME - 5).collect();
+                match (2..=MAX_PROFILES + 1).map(|n| format!("{base} ({n})")).find(|n| self.position(n).is_none()) {
+                    Some(n) => p.name = n,
+                    None => continue,
+                }
+            }
+            self.profiles.push(p);
+            added += 1;
+        }
+        if added == 0 && list.is_empty() {
+            return Err(msg::NOT_A_BACKUP);
+        }
+        self.dirty |= added > 0;
+        Ok(added)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp() -> PathBuf {
+        let d = std::env::temp_dir().join(format!("lantern-profiles-{}-{}", std::process::id(), rand_suffix()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn rand_suffix() -> u64 {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static N: AtomicU64 = AtomicU64::new(0);
+        N.fetch_add(1, Ordering::SeqCst)
+    }
+
+    #[test]
+    fn a_fresh_store_has_one_profile() {
+        let d = tmp();
+        let s = ProfileStore::load(d.join("profiles.json"));
+        assert_eq!(s.names(), vec![FIRST_PROFILE]);
+        assert!(!s.active().has_kind(DeviceKind::Mic));
+    }
+
+    #[test]
+    fn changes_go_into_the_active_profile_and_survive_a_restart() {
+        let d = tmp();
+        let path = d.join("profiles.json");
+        let mut s = ProfileStore::load(path.clone());
+        s.record(DeviceKind::Mic, "mic.gain", 14.0);
+        s.record(DeviceKind::Mix, "display.brightness", 50.0);
+        s.create("Game night").unwrap();
+        s.record(DeviceKind::Mic, "mic.gain", 9.0);
+        s.save().unwrap();
+        assert!(!s.is_dirty());
+
+        let mut again = ProfileStore::load(path);
+        assert_eq!(again.names(), vec![FIRST_PROFILE, "Game night"]);
+        assert_eq!(again.active_name(), "Game night");
+        assert_eq!(again.active().values(DeviceKind::Mic), vec![("mic.gain".into(), 9.0)]);
+        let first = again.switch(FIRST_PROFILE).unwrap();
+        assert_eq!(first.values(DeviceKind::Mic), vec![("mic.gain".into(), 14.0)]);
+    }
+
+    #[test]
+    fn mute_and_bad_values_are_never_kept() {
+        let mut s = ProfileStore::default();
+        s.record(DeviceKind::Mic, "mic.mute", 1.0);
+        s.record(DeviceKind::Mic, "headphones.level", 0.0);
+        s.record(DeviceKind::Studio, "studio.phantom", 1.0);
+        s.record(DeviceKind::Mic, "mic.gain", 500.0);
+        s.record(DeviceKind::Mic, "no.such", 1.0);
+        s.record(DeviceKind::Mic, "mic.gain", f64::NAN);
+        assert!(!s.active().has_kind(DeviceKind::Mic));
+        assert!(!s.is_dirty());
+    }
+
+    #[test]
+    fn view_choices_are_put_back_first() {
+        let mut s = ProfileStore::default();
+        s.record(DeviceKind::Mic, "eq.band1.gain", 3.0);
+        s.record(DeviceKind::Mic, "compressor.mode", 1.0);
+        s.record(DeviceKind::Mic, "eq.mode", 1.0);
+        let keys: Vec<String> = s.active().values(DeviceKind::Mic).into_iter().map(|(k, _)| k).collect();
+        assert!(keys[0].ends_with(".mode") && keys[1].ends_with(".mode"), "{keys:?}");
+    }
+
+    #[test]
+    fn names_are_checked() {
+        let mut s = ProfileStore::default();
+        assert_eq!(s.create("   "), Err(msg::NAME_EMPTY));
+        assert_eq!(s.create(&"x".repeat(41)), Err(msg::NAME_LONG));
+        assert_eq!(s.create("my SETTINGS"), Err(msg::NAME_TAKEN));
+        assert_eq!(s.create(" Late\n\tnight  show "), Ok("Late night show".into()));
+        assert_eq!(s.rename("late night show", "Late Night Show"), Ok("Late Night Show".into()));
+        assert_eq!(s.rename("Late Night Show", FIRST_PROFILE), Err(msg::NAME_TAKEN));
+        assert_eq!(s.rename("gone", "x"), Err(msg::NO_SUCH));
+    }
+
+    #[test]
+    fn a_new_profile_starts_as_a_copy_and_deleting_moves_on() {
+        let mut s = ProfileStore::default();
+        s.record(DeviceKind::Studio, "mic.gain", 10.0);
+        s.create("Copy").unwrap();
+        assert_eq!(s.active().values(DeviceKind::Studio), vec![("mic.gain".into(), 10.0)]);
+        // Deleting the active one switches to the first and says so.
+        let next = s.delete("Copy").unwrap().map(|p| p.name.clone());
+        assert_eq!(next.as_deref(), Some(FIRST_PROFILE));
+        assert_eq!(s.delete(FIRST_PROFILE), Err(msg::LAST_ONE));
+        // Deleting one before the active one keeps the same one active.
+        s.create("B").unwrap();
+        s.create("C").unwrap();
+        s.switch("C").unwrap();
+        assert_eq!(s.delete("B"), Ok(None));
+        assert_eq!(s.active_name(), "C");
+    }
+
+    #[test]
+    fn there_is_a_limit_on_profiles() {
+        let mut s = ProfileStore::default();
+        for n in 1..MAX_PROFILES {
+            s.create(&format!("P{n}")).unwrap();
+        }
+        assert_eq!(s.create("one more"), Err(msg::TOO_MANY));
+    }
+
+    #[test]
+    fn backup_and_restore_bring_every_profile_back_without_replacing_any() {
+        let d = tmp();
+        let mut a = ProfileStore::default();
+        a.record(DeviceKind::Mic, "mic.gain", 13.0);
+        a.create("Stream").unwrap();
+        a.record(DeviceKind::Mic, "light.mode", 2.0);
+        let file = d.join("backup.json");
+        assert_eq!(a.backup(&file), Ok(2));
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("serial"), "backups hold no serial numbers");
+
+        let mut b = ProfileStore::in_memory(&["Stream"]);
+        assert_eq!(b.restore(&file), Ok(2));
+        assert_eq!(b.names(), vec!["Stream", FIRST_PROFILE, "Stream (2)"]);
+        assert_eq!(b.active_name(), "Stream", "restoring doesn't switch profiles");
+        b.switch("Stream (2)").unwrap();
+        assert_eq!(b.active().values(DeviceKind::Mic).len(), 2);
+    }
+
+    #[test]
+    fn wrong_or_hostile_backup_files_are_turned_down_or_cleaned() {
+        let d = tmp();
+        let mut s = ProfileStore::default();
+        assert_eq!(s.restore(&d.join("missing.json")), Err(msg::UNREADABLE));
+        assert_eq!(s.restore(&d), Err(msg::UNREADABLE), "a folder isn't a file");
+
+        let junk = d.join("junk.json");
+        std::fs::write(&junk, "not json").unwrap();
+        assert_eq!(s.restore(&junk), Err(msg::NOT_A_BACKUP));
+        std::fs::write(&junk, r#"{"profiles":[{"name":"x"}]}"#).unwrap();
+        assert_eq!(s.restore(&junk), Err(msg::NOT_A_BACKUP), "it must say what it is");
+
+        let big = d.join("big.json");
+        std::fs::write(&big, vec![b' '; (MAX_FILE_BYTES + 1) as usize]).unwrap();
+        assert_eq!(s.restore(&big), Err(msg::TOO_BIG));
+
+        // Out-of-range values, unknown settings, mute, bad kinds and bad
+        // names are dropped; what's left is used.
+        let hostile = d.join("hostile.json");
+        std::fs::write(
+            &hostile,
+            serde_json::to_string(&json!({
+                "kind": BACKUP_KIND,
+                "profiles": [
+                    {"name": "Fine\u{7}", "settings": {
+                        "mic": {"mic.gain": 10, "mic.mute": 1, "light.color1": 99999999, "firmware.update": 1, "eq.band1.gain": "loud"},
+                        "toaster": {"mic.gain": 1}
+                    }},
+                    {"name": "", "settings": {}},
+                    {"name": "y".repeat(500)},
+                    {"settings": {}},
+                    "not an object"
+                ]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(s.restore(&hostile), Ok(1));
+        s.switch("Fine").unwrap();
+        assert_eq!(s.active().values(DeviceKind::Mic), vec![("mic.gain".into(), 10.0)]);
+        assert_eq!(s.active().kinds.len(), 1);
+    }
+
+    #[test]
+    fn a_broken_profiles_file_is_kept_aside_not_lost() {
+        let d = tmp();
+        let path = d.join("profiles.json");
+        std::fs::write(&path, "{ half a file").unwrap();
+        let s = ProfileStore::load(path.clone());
+        assert_eq!(s.names(), vec![FIRST_PROFILE]);
+        assert_eq!(std::fs::read_to_string(path.with_extension("json.broken")).unwrap(), "{ half a file");
+    }
+
+    #[test]
+    fn duplicate_names_in_the_file_keep_the_first() {
+        let d = tmp();
+        let path = d.join("profiles.json");
+        std::fs::write(&path, r#"{"kind":"lantern-audio-profiles","active":"b","profiles":[{"name":"A"},{"name":"a"},{"name":"B"}]}"#)
+            .unwrap();
+        let s = ProfileStore::load(path);
+        assert_eq!(s.names(), vec!["A", "B"]);
+        assert_eq!(s.active_name(), "B");
+    }
+
+    #[test]
+    fn saving_never_leaves_half_a_file() {
+        let d = tmp();
+        let path = d.join("profiles.json");
+        let mut s = ProfileStore::load(path.clone());
+        s.record(DeviceKind::Mic, "mic.gain", 11.0);
+        s.save().unwrap();
+        let leftovers: Vec<_> = std::fs::read_dir(&d).unwrap().filter_map(|e| e.ok()).map(|e| e.file_name()).collect();
+        assert_eq!(leftovers, vec![std::ffi::OsString::from("profiles.json")]);
+    }
+}

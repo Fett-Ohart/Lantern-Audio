@@ -26,15 +26,23 @@ pub mod qobject {
         #[qproperty(QString, minimize_action)]
         #[qproperty(bool, start_in_tray)]
         #[qproperty(bool, own_title_bar)]
+        #[qproperty(bool, start_at_login)]
+        #[qproperty(bool, started_at_login)]
         type AppSettings = super::AppSettingsRust;
 
         /// Write the current settings to disk.
         #[qinvokable]
         fn save(self: &AppSettings);
+
+        /// Turn "start Lantern Audio when I log in" on or off. Returns an
+        /// empty text when it worked, or what went wrong in plain words.
+        #[qinvokable]
+        fn set_login_start(self: Pin<&mut AppSettings>, on: bool) -> QString;
     }
 }
 
 use cxx_qt_lib::QString;
+use std::pin::Pin;
 use std::path::{Path, PathBuf};
 
 /// The styles the app knows. Anything else in the file falls back to Midnight.
@@ -120,6 +128,11 @@ pub struct AppSettingsRust {
     minimize_action: QString,
     start_in_tray: bool,
     own_title_bar: bool,
+    /// Whether the login entry is there (src/autostart.rs). Not kept in
+    /// the settings file: the entry itself is the setting.
+    start_at_login: bool,
+    /// Whether this copy was started at login (`lantern-audio login`).
+    started_at_login: bool,
 }
 
 impl Default for AppSettingsRust {
@@ -134,6 +147,8 @@ impl Default for AppSettingsRust {
             minimize_action: QString::from(&saved.minimize_action),
             start_in_tray: saved.start_in_tray,
             own_title_bar: saved.own_title_bar,
+            start_at_login: crate::autostart::is_on(),
+            started_at_login: std::env::var("LANTERN_LOGIN").is_ok_and(|v| v == "1"),
         }
     }
 }
@@ -151,6 +166,15 @@ impl qobject::AppSettings {
         };
         if let Err(e) = store(&path, &s) {
             log::warn!("couldn't save settings to {}: {e}", path.display());
+        }
+    }
+
+    pub fn set_login_start(mut self: Pin<&mut Self>, on: bool) -> QString {
+        let result = crate::autostart::set(on);
+        self.as_mut().set_start_at_login(crate::autostart::is_on());
+        match result {
+            Ok(()) => QString::default(),
+            Err(e) => QString::from(e),
         }
     }
 }

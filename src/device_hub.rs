@@ -29,6 +29,9 @@ pub mod qobject {
         #[qproperty(i32, revision)]
         #[qproperty(QString, last_error)]
         #[qproperty(QString, notice)]
+        #[qproperty(QString, profiles_json)]
+        #[qproperty(QString, active_profile)]
+        #[qproperty(QString, profile_message)]
         type DeviceHub = super::DeviceHubRust;
 
         /// Look for connected devices again.
@@ -100,6 +103,41 @@ pub mod qobject {
         /// Hide the note about a change a device didn't take.
         #[qinvokable]
         fn clear_notice(self: Pin<&mut DeviceHub>);
+
+        /// Pick a profile and put its settings on the devices.
+        #[qinvokable]
+        fn switch_profile(self: Pin<&mut DeviceHub>, name: &QString) -> bool;
+
+        /// Make a new profile (a copy of the active one) and pick it.
+        /// False with `profile_message` saying why when it can't.
+        #[qinvokable]
+        fn create_profile(self: Pin<&mut DeviceHub>, name: &QString) -> bool;
+
+        #[qinvokable]
+        fn rename_profile(self: Pin<&mut DeviceHub>, old: &QString, name: &QString) -> bool;
+
+        #[qinvokable]
+        fn delete_profile(self: Pin<&mut DeviceHub>, name: &QString) -> bool;
+
+        /// Ask where to save a backup of every profile, and save it there.
+        #[qinvokable]
+        fn back_up_profiles(self: Pin<&mut DeviceHub>) -> bool;
+
+        /// Ask for a backup file and add its profiles.
+        #[qinvokable]
+        fn restore_profiles(self: Pin<&mut DeviceHub>) -> bool;
+
+        /// Self-test only: back up to, or restore from, a path given here.
+        #[qinvokable]
+        fn back_up_profiles_to(self: Pin<&mut DeviceHub>, path: &QString) -> bool;
+
+        #[qinvokable]
+        fn restore_profiles_from(self: Pin<&mut DeviceHub>, path: &QString) -> bool;
+
+        /// Save profile changes to disk now (the window calls this every few
+        /// seconds and on quit).
+        #[qinvokable]
+        fn save_profiles(self: Pin<&mut DeviceHub>);
     }
 
     impl cxx_qt::Threading for DeviceHub {}
@@ -107,6 +145,11 @@ pub mod qobject {
 
 use crate::device_api::DeviceKind;
 use crate::hub::Hub;
+use crate::profiles::ProfileStore;
+use std::path::{Path, PathBuf};
+
+/// Plain answers about profile backups.
+const DEMO_BACKUP: &str = "Turn off demo mode to back up or restore your own profiles.";
 
 /// Why a change wasn't sent when the device watcher isn't running.
 const NOT_WATCHING: &str = "Lantern Audio isn't watching for devices right now. Press Look again on the Devices page.";
@@ -125,8 +168,17 @@ pub struct DeviceHubRust {
     revision: i32,
     last_error: QString,
     notice: QString,
+    profiles_json: QString,
+    active_profile: QString,
+    profile_message: QString,
     hub: Hub,
     usb: Option<UsbWatcher>,
+}
+
+impl Drop for DeviceHubRust {
+    fn drop(&mut self) {
+        self.hub.save_profiles();
+    }
 }
 
 impl Default for DeviceHubRust {
@@ -141,7 +193,16 @@ impl Default for DeviceHubRust {
             revision: 0,
             last_error: QString::default(),
             notice: QString::default(),
-            hub: Hub::default(),
+            profiles_json: QString::from("[]"),
+            active_profile: QString::default(),
+            profile_message: QString::default(),
+            hub: {
+                let mut hub = Hub::default();
+                if let Some(path) = crate::profiles::profiles_path() {
+                    hub.set_profiles(ProfileStore::load(path));
+                }
+                hub
+            },
             usb: None,
         }
     }
@@ -187,6 +248,11 @@ impl qobject::DeviceHub {
         self.as_mut().set_current_id(QString::from(cur.as_ref().map(|d| d.id.as_str()).unwrap_or("")));
         self.as_mut().set_current_kind(QString::from(cur.as_ref().map(|d| d.kind.code()).unwrap_or("")));
         self.as_mut().set_current_writable(cur.as_ref().is_some_and(|d| d.writable));
+        let shown = self.hub().shown_profiles();
+        let names = serde_json::to_string(&shown.names()).unwrap_or_else(|_| "[]".into());
+        let active = shown.active_name().to_string();
+        self.as_mut().set_profiles_json(QString::from(&names));
+        self.as_mut().set_active_profile(QString::from(&active));
         let r = *self.revision();
         self.as_mut().set_revision(r.wrapping_add(1));
     }
@@ -367,4 +433,104 @@ impl qobject::DeviceHub {
     pub fn clear_notice(mut self: Pin<&mut Self>) {
         self.as_mut().set_notice(QString::default());
     }
+
+    /// Show the outcome of a profile action, then refresh the window.
+    fn profile_done(mut self: Pin<&mut Self>, result: Result<String, &'static str>) -> bool {
+        let (ok, text) = match result {
+            Ok(t) => (true, t),
+            Err(e) => (false, e.to_string()),
+        };
+        self.as_mut().set_profile_message(QString::from(&text));
+        self.publish();
+        ok
+    }
+
+    pub fn switch_profile(mut self: Pin<&mut Self>, name: &QString) -> bool {
+        let r = self.as_mut().hub_mut().switch_profile(&name.to_string()).map(|_| String::new());
+        self.profile_done(r)
+    }
+
+    pub fn create_profile(mut self: Pin<&mut Self>, name: &QString) -> bool {
+        let r = self.as_mut().hub_mut().create_profile(&name.to_string()).map(|_| String::new());
+        self.profile_done(r)
+    }
+
+    pub fn rename_profile(mut self: Pin<&mut Self>, old: &QString, name: &QString) -> bool {
+        let r = self.as_mut().hub_mut().rename_profile(&old.to_string(), &name.to_string()).map(|_| String::new());
+        self.profile_done(r)
+    }
+
+    pub fn delete_profile(mut self: Pin<&mut Self>, name: &QString) -> bool {
+        let r = self.as_mut().hub_mut().delete_profile(&name.to_string()).map(|_| String::new());
+        self.profile_done(r)
+    }
+
+    fn back_up_to(mut self: Pin<&mut Self>, path: &Path) -> bool {
+        let r = if self.hub().demo_on() {
+            Err(DEMO_BACKUP)
+        } else {
+            self.as_mut().hub_mut().save_profiles();
+            self.hub().backup_profiles(path).map(|n| {
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                format!("Saved {n} {} to {name}.", if n == 1 { "profile" } else { "profiles" })
+            })
+        };
+        self.profile_done(r)
+    }
+
+    fn restore_from(mut self: Pin<&mut Self>, path: &Path) -> bool {
+        let r = if self.hub().demo_on() {
+            Err(DEMO_BACKUP)
+        } else {
+            self.as_mut().hub_mut().restore_profiles(path).map(|n| match n {
+                0 => "That backup had no profiles to add.".to_string(),
+                1 => "Added 1 profile. Pick it from the Profile list to use it.".to_string(),
+                n => format!("Added {n} profiles. Pick one from the Profile list to use it."),
+            })
+        };
+        let ok = self.as_mut().profile_done(r);
+        self.as_mut().hub_mut().save_profiles();
+        ok
+    }
+
+    pub fn back_up_profiles(mut self: Pin<&mut Self>) -> bool {
+        if self.hub().demo_on() {
+            return self.profile_done(Err(DEMO_BACKUP));
+        }
+        let Some(path) = crate::pick_file(true, "Back up all profiles", "lantern-audio-profiles.json") else {
+            // Cancelled: nothing to say.
+            self.as_mut().set_profile_message(QString::default());
+            return false;
+        };
+        self.back_up_to(&path)
+    }
+
+    pub fn restore_profiles(mut self: Pin<&mut Self>) -> bool {
+        if self.hub().demo_on() {
+            return self.profile_done(Err(DEMO_BACKUP));
+        }
+        let Some(path) = crate::pick_file(false, "Restore profiles from a backup", "") else {
+            // Cancelled: nothing to say.
+            self.as_mut().set_profile_message(QString::default());
+            return false;
+        };
+        self.restore_from(&path)
+    }
+
+    // These two skip the file window, so they only work in the self-test.
+    pub fn back_up_profiles_to(self: Pin<&mut Self>, path: &QString) -> bool {
+        selftest() && self.back_up_to(&PathBuf::from(path.to_string()))
+    }
+
+    pub fn restore_profiles_from(self: Pin<&mut Self>, path: &QString) -> bool {
+        selftest() && self.restore_from(&PathBuf::from(path.to_string()))
+    }
+
+    pub fn save_profiles(mut self: Pin<&mut Self>) {
+        self.as_mut().hub_mut().save_profiles();
+    }
+}
+
+fn selftest() -> bool {
+    std::env::var("LANTERN_SELFTEST").is_ok_and(|v| v == "1")
 }

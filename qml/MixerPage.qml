@@ -77,7 +77,7 @@ Flickable {
         Meter { x: 858; y: -40; width: 4; height: 180; rotation: 90; level: (page.levels[0] || 0) * 0.9 }
         Icon { name: "stream"; color: page.t.dim; width: 26; height: 26; x: 966; y: 34 }
         Txt { text: "Profile"; x: 1100; y: 8; font.weight: Font.DemiBold }
-        Drop { x: 1100; y: 34; width: 250; implicitHeight: 32; textColor: page.t.text; size: 13; model: ["Evening stream (live)", "Quiet work", "Game night"] }
+        ProfileMenu { x: 1100; y: 34; width: 250; height: 32 }
     }
 
     // Apps and routing tabs.

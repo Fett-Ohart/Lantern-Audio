@@ -50,6 +50,11 @@ pub fn socket_path() -> PathBuf {
     dir.join("lantern-audio.sock")
 }
 
+/// Whether another copy is running (without asking it to do anything).
+pub fn is_running(path: &Path) -> bool {
+    UnixStream::connect(path).is_ok()
+}
+
 /// Ask a running copy to show its window. True if one answered.
 pub fn ask_running_copy_to_show(path: &Path) -> bool {
     let Ok(mut s) = UnixStream::connect(path) else { return false };

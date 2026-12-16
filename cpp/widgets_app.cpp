@@ -52,6 +52,8 @@ bool lantern_app_can_make_widget_menu()
 #include <QtGui/QWindow>
 #include <QtGui/QMouseEvent>
 #include <QtGui/QWheelEvent>
+#include <QtGui/QImage>
+#include <QtQuick/QQuickWindow>
 
 namespace {
 QWindow* main_window()
@@ -87,6 +89,14 @@ bool lantern_test_drag(double x1, double y1, double x2, double y2, int steps)
     return true;
 }
 
+// Save a picture of the whole window, open popups included (self-test only).
+bool lantern_test_grab(const char* path_utf8)
+{
+    auto* w = qobject_cast<QQuickWindow*>(main_window());
+    if (!w || !path_utf8) return false;
+    return w->grabWindow().save(QString::fromUtf8(path_utf8));
+}
+
 // One mouse-wheel notch (dy = 120 is one notch up) at (x, y).
 bool lantern_test_wheel(double x, double y, int dy)
 {
@@ -97,6 +107,49 @@ bool lantern_test_wheel(double x, double y, int dy)
     e.setTimestamp(g_stamp += 16);
     QGuiApplication::sendEvent(w, &e);
     return true;
+}
+
+}
+
+// ---- Choosing a file for profile backups ---------------------------------
+// The desktop's own file window (on KDE through its own dialog or the
+// desktop portal), so it looks and works like every other app's.
+#include <QtWidgets/QFileDialog>
+#include <QtCore/QDir>
+#include <QtCore/QByteArray>
+#include <cstring>
+#include <cstdlib>
+
+extern "C" {
+
+// Ask where to save (save = true) or which file to open. Returns a path the
+// caller frees with lantern_free_text, or null when the person cancels.
+char* lantern_pick_file(bool save, const char* title_utf8, const char* suggested_name_utf8)
+{
+    const QString title = QString::fromUtf8(title_utf8);
+    const QString filter = QStringLiteral("Lantern Audio profile backups (*.json);;All files (*)");
+    QString path;
+    if (save) {
+        const QString start = QDir::home().filePath(QString::fromUtf8(suggested_name_utf8));
+        path = QFileDialog::getSaveFileName(nullptr, title, start, filter);
+        if (!path.isEmpty() && !path.endsWith(QStringLiteral(".json"), Qt::CaseInsensitive))
+            path += QStringLiteral(".json");
+    } else {
+        path = QFileDialog::getOpenFileName(nullptr, title, QDir::homePath(), filter);
+    }
+    if (path.isEmpty())
+        return nullptr;
+    const QByteArray bytes = path.toUtf8();
+    char* out = static_cast<char*>(std::malloc(bytes.size() + 1));
+    if (!out)
+        return nullptr;
+    std::memcpy(out, bytes.constData(), bytes.size() + 1);
+    return out;
+}
+
+void lantern_free_text(char* text)
+{
+    std::free(text);
 }
 
 }

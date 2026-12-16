@@ -37,12 +37,30 @@ pub mod qobject {
         #[qinvokable]
         fn can_make_widget_menu(self: &Diagnostics) -> bool;
 
+        /// The saved profiles file as it is on disk (empty if there is none).
+        #[qinvokable]
+        fn saved_profiles(self: &Diagnostics) -> QString;
+
+        /// The login entry as it is on disk (empty if there is none).
+        #[qinvokable]
+        fn saved_login_entry(self: &Diagnostics) -> QString;
+
+        /// A file path next to the settings file, for the self-test's
+        /// profile backups. Only plain names are allowed.
+        #[qinvokable]
+        fn scratch_path(self: &Diagnostics, name: &QString) -> QString;
+
         /// Drag with the mouse in the window (window coordinates), as a
         /// real mouse would. Only for the self-test.
         #[qinvokable]
         fn drag(self: &Diagnostics, x1: f64, y1: f64, x2: f64, y2: f64, steps: i32) -> bool;
 
         /// One mouse-wheel step (120 = one notch up). Only for the self-test.
+        /// Save a picture of the whole window, popups included, into the
+        /// screenshot folder. Only for the self-test.
+        #[qinvokable]
+        fn grab_window(self: &Diagnostics, file: &QString) -> bool;
+
         #[qinvokable]
         fn wheel(self: &Diagnostics, x: f64, y: f64, dy: i32) -> bool;
 
@@ -88,12 +106,41 @@ impl qobject::Diagnostics {
         QString::from(&text)
     }
 
+    pub fn saved_profiles(&self) -> QString {
+        let text = crate::profiles::profiles_path().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+        QString::from(&text)
+    }
+
+    pub fn saved_login_entry(&self) -> QString {
+        let text = crate::autostart::autostart_path().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+        QString::from(&text)
+    }
+
+    pub fn scratch_path(&self, name: &QString) -> QString {
+        let name = name.to_string();
+        let plain = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.') && !name.starts_with('.');
+        let path = crate::app_settings::settings_path().and_then(|p| p.parent().map(|d| d.join(&name)));
+        match (plain, path) {
+            (true, Some(p)) => QString::from(&p.to_string_lossy().into_owned()),
+            _ => QString::default(),
+        }
+    }
+
     pub fn can_make_widget_menu(&self) -> bool {
         crate::app_can_make_widget_menu()
     }
 
     pub fn drag(&self, x1: f64, y1: f64, x2: f64, y2: f64, steps: i32) -> bool {
         self.selftest && crate::test_drag(x1, y1, x2, y2, steps)
+    }
+
+    pub fn grab_window(&self, file: &QString) -> bool {
+        let dir = self.shot_dir.to_string();
+        let file = file.to_string();
+        if !self.selftest || dir.is_empty() || file.contains('/') || file.starts_with('.') {
+            return false;
+        }
+        crate::test_grab(&format!("{dir}/{file}.png"))
     }
 
     pub fn wheel(&self, x: f64, y: f64, dy: i32) -> bool {

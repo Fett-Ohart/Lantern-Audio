@@ -24,6 +24,7 @@ Item {
     property string simStudio: ""
     property string simMic: ""
     property string simOld: ""
+    property real gainBefore: 0
     readonly property var pageNames: ["mixer", "devices", "channel", "mic", "headphones", "routing", "settings", "link"]
 
     // ---- helpers ------------------------------------------------------
@@ -62,9 +63,11 @@ Item {
     }
     function link() { return LinkHub.state_json ? JSON.parse(LinkHub.state_json) : ({ running: false }) }
     function wait() { step("", function () {}) }
-    function shot(file) {
+    // withPopups: grab the whole window, so open popups show too.
+    function shot(file, withPopups) {
         step("screenshot " + file, function () {
             if (diagnostics.shot_dir === "") return
+            if (withPopups) { check("screenshot " + file, diagnostics.grab_window(file)); return }
             root.grabToImage(function (r) {
                 var path = diagnostics.shot_dir + "/" + file + ".png"
                 check("screenshot " + file, r.saveToFile(path), path)
@@ -607,6 +610,50 @@ Item {
             check("the Studio takes changes again", DeviceHub.set_value("mic.gain", 30))
         })
         wait(); wait()
+
+        // Profiles with a (simulated) real Studio
+        step("profiles with a real device", function () {
+            var names = JSON.parse(DeviceHub.profiles_json)
+            check("your own profiles start with one", names.length === 1 && DeviceHub.active_profile === "My settings", DeviceHub.profiles_json)
+            DeviceHub.save_profiles()
+            var saved = diagnostics.saved_profiles()
+            check("the Studio's settings are kept in the profile", saved.indexOf("\"studio\"") >= 0 && saved.indexOf("\"mic.gain\": 30") >= 0, saved.slice(0, 300))
+            check("the profile file holds no serial numbers", saved !== "" && saved.indexOf(st.simStudio) < 0 && saved.indexOf(st.simMic) < 0)
+            check("the profile file never holds mute, headphone volume or phantom power",
+                  saved.indexOf("mic.mute") < 0 && saved.indexOf("headphones.level") < 0 && saved.indexOf("studio.phantom") < 0)
+            check("a new profile can be made", DeviceHub.create_profile("Loud") && DeviceHub.active_profile === "Loud")
+            check("a profile change is sent to the Studio", DeviceHub.set_value("mic.gain", 50) && near(v("mic.gain"), 50))
+            st.gainBefore = v("studio.phantom")
+            DeviceHub.set_value("studio.phantom", st.gainBefore > 0.5 ? 0 : 1)
+            check("switching back puts the old settings back", DeviceHub.switch_profile("My settings") && near(v("mic.gain"), 30), v("mic.gain"))
+            check("switching never touches phantom power", !near(v("studio.phantom"), st.gainBefore), v("studio.phantom"))
+            DeviceHub.set_value("studio.phantom", st.gainBefore)
+            DeviceHub.switch_profile("Loud")
+            DeviceHub.refresh()
+        })
+        waitFor("a switched profile reaches the Studio itself", function () { return !DeviceHub.scanning && near(v("mic.gain"), 50) },
+                function () { return v("mic.gain") })
+        step("profile backup", function () {
+            var path = diagnostics.scratch_path("profiles-backup.json")
+            check("a backup goes to one file", path !== "" && DeviceHub.back_up_profiles_to(path), DeviceHub.profile_message)
+            check("the backup says how many it saved", DeviceHub.profile_message === "Saved 2 profiles to profiles-backup.json.", DeviceHub.profile_message)
+            check("a profile can be deleted", DeviceHub.delete_profile("Loud") && DeviceHub.active_profile === "My settings" && near(v("mic.gain"), 30),
+                  DeviceHub.active_profile + " " + v("mic.gain"))
+            check("the last profile can't be deleted", !DeviceHub.delete_profile("My settings") && DeviceHub.profile_message.indexOf("only profile") >= 0,
+                  DeviceHub.profile_message)
+            check("a backup brings profiles back without replacing any", DeviceHub.restore_profiles_from(path)
+                  && JSON.stringify(JSON.parse(DeviceHub.profiles_json)) === JSON.stringify(["My settings", "My settings (2)", "Loud"])
+                  && DeviceHub.active_profile === "My settings", DeviceHub.profiles_json)
+            check("restoring says what it added", DeviceHub.profile_message.indexOf("Added 2 profiles") === 0, DeviceHub.profile_message)
+            check("restoring doesn't change the devices", near(v("mic.gain"), 30), v("mic.gain"))
+            check("a file that isn't a backup is refused", !DeviceHub.restore_profiles_from(diagnostics.scratch_path("settings.json"))
+                  && DeviceHub.profile_message === "That file isn't a Lantern Audio profile backup.", DeviceHub.profile_message)
+            check("a missing file is refused", !DeviceHub.restore_profiles_from(diagnostics.scratch_path("nothing-here.json")))
+            check("odd file names are never used", diagnostics.scratch_path("../x.json") === "" && diagnostics.scratch_path(".hidden") === "")
+            DeviceHub.delete_profile("My settings (2)")
+            DeviceHub.save_profiles()
+            check("the restored profiles are saved", diagnostics.saved_profiles().indexOf("\"Loud\"") >= 0)
+        })
         step("older firmware plugged in", function () {
             st.simOld = DeviceHub.sim_plug("studio:old")
         })
@@ -636,6 +683,76 @@ Item {
             win.setDemo(true)
             check("demo on brings the pretend devices back", win.devices.length === 3)
             check("demo on starts the pretend Link copies again", LinkHub.running)
+        })
+
+        // Profiles in demo mode: pretend profiles, kept apart from your own
+        step("", function () { win.page = 0; DeviceHub.select(win.devices.find((d) => d.kind === "mic").id) })
+        wait(); wait()
+        step("profiles in demo mode", function () {
+            var names = JSON.parse(DeviceHub.profiles_json)
+            check("demo mode has its own pretend profiles", names.length === 3 && names[0] === "Evening stream"
+                  && DeviceHub.active_profile === "Evening stream" && names.indexOf("Loud") < 0, DeviceHub.profiles_json)
+            check("the profile list shows the active profile", find("profilepick").currentText === "Evening stream", find("profilepick").currentText)
+            st.gainBefore = v("mic.gain")
+            find("profilepick").activated(1)
+            check("picking a profile switches to it", DeviceHub.active_profile === "Quiet work", DeviceHub.active_profile)
+            check("a profile changes the device's settings", near(v("mic.gain"), 8), v("mic.gain"))
+            check("the profile list follows", find("profilepick").currentText === "Quiet work", find("profilepick").currentText)
+            find("profilepick").activated(0)
+            check("switching back puts the settings back", near(v("mic.gain"), st.gainBefore), v("mic.gain") + " " + st.gainBefore)
+            find("profilemenu").menuPopup.open()
+        })
+        wait(); wait()
+        step("profile menu", function () {
+            var m = find("profilemenu").menuPopup
+            check("the gear opens the profile menu", m.visible && shown(find("profilemenu:open")))
+            var all = ["new", "rename", "delete", "backup", "restore"].every((id) => findIn(m.contentItem, "profilemenu:" + id) !== null)
+            check("the menu has new, rename, delete, back up and restore", all)
+        })
+        shot("midnight-profile-menu", true)
+        step("new profile", function () {
+            var pm = find("profilemenu")
+            pm.choose("new")
+            check("New asks for a name", pm.namePopup.visible && !pm.menuPopup.visible)
+            findIn(pm.namePopup.contentItem, "profilename:field").text = "Quiet work"
+            findIn(pm.namePopup.contentItem, "profilename:ok").clicked()
+            check("a name that's taken says so and keeps the box open", pm.namePopup.visible
+                  && findIn(pm.namePopup.contentItem, "profilename:error").text === "There's already a profile with that name.",
+                  findIn(pm.namePopup.contentItem, "profilename:error").text)
+            findIn(pm.namePopup.contentItem, "profilename:field").text = "  Podcast  "
+            findIn(pm.namePopup.contentItem, "profilename:ok").clicked()
+            check("a new profile is made and picked", !pm.namePopup.visible && DeviceHub.active_profile === "Podcast", DeviceHub.active_profile)
+            check("a new profile starts as a copy", near(v("mic.gain"), st.gainBefore), v("mic.gain"))
+            check("names are always shown as plain text, never as formatting", find("profilepick").contentItem.textFormat === Text.PlainText
+                  && findIn(pm.namePopup.contentItem, "profilename:error").textFormat === Text.PlainText)
+        })
+        wait()
+        step("rename profile", function () {
+            var pm = find("profilemenu")
+            pm.choose("rename")
+            check("Rename starts with the current name", findIn(pm.namePopup.contentItem, "profilename:field").text === "Podcast")
+            findIn(pm.namePopup.contentItem, "profilename:field").text = "Podcast night"
+            findIn(pm.namePopup.contentItem, "profilename:ok").clicked()
+            check("a profile can be renamed", !pm.namePopup.visible && DeviceHub.active_profile === "Podcast night"
+                  && find("profilepick").currentText === "Podcast night", DeviceHub.active_profile)
+            pm.choose("delete")
+            check("Delete asks first", pm.deletePopup.visible)
+        })
+        shot("midnight-profile-delete", true)
+        step("delete profile", function () {
+            var pm = find("profilemenu")
+            findIn(pm.deletePopup.contentItem, "profiledelete:ok").clicked()
+            check("a profile can be deleted", !pm.deletePopup.visible && JSON.parse(DeviceHub.profiles_json).indexOf("Podcast night") < 0
+                  && DeviceHub.active_profile === "Evening stream", DeviceHub.profiles_json + " " + DeviceHub.active_profile)
+            pm.choose("backup")
+            check("backup is off in demo mode, with a note that says why", pm.notePopup.visible
+                  && DeviceHub.profile_message === "Turn off demo mode to back up or restore your own profiles.", DeviceHub.profile_message)
+        })
+        shot("midnight-profile-demo-note", true)
+        step("", function () {
+            find("profilemenu").notePopup.close()
+            check("demo profiles never reach your own saved profiles", diagnostics.saved_profiles().indexOf("Evening stream") < 0
+                  && diagnostics.saved_profiles().indexOf("Podcast") < 0)
         })
 
         // Tray and window buttons
@@ -757,6 +874,24 @@ Item {
         step("", function () {
             win.trayTestMode = 1
             check("defaults are back", settings.close_action === "tray" && settings.minimize_action === "tray" && !settings.start_in_tray)
+        })
+
+        // Start at login: a desktop entry in the person's own autostart folder
+        step("start at login", function () {
+            check("start at login is off by default", !settings.start_at_login && find("loginaction").currentIndex === 0
+                  && diagnostics.saved_login_entry() === "")
+            check("this copy wasn't started at login", !settings.started_at_login)
+            find("loginaction").activated(1)
+            var e = diagnostics.saved_login_entry()
+            check("turning it on adds a login entry", settings.start_at_login && find("loginaction").currentIndex === 1
+                  && e.indexOf("[Desktop Entry]") === 0, e)
+            check("the login entry starts Lantern Audio in the tray", /\nExec="\/[^\n]*" login\n/.test(e) && e.indexOf("Terminal=false") >= 0, e)
+            check("no problem is shown", find("loginnote").text.indexOf("couldn't") < 0, find("loginnote").text)
+        })
+        shot("midnight-settings-login")
+        step("start at login off", function () {
+            find("loginaction").activated(0)
+            check("turning it off removes the login entry", !settings.start_at_login && diagnostics.saved_login_entry() === "")
         })
 
         // Icons and font (Solar and Manrope, the project owner's picks)

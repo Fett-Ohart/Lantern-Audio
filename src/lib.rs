@@ -8,6 +8,7 @@
 
 mod app_instance;
 mod app_settings;
+mod autostart;
 mod beacn_model;
 mod demo_backend;
 mod device_api;
@@ -20,6 +21,7 @@ mod link_demo;
 mod link_hub;
 mod link_net;
 pub(crate) use lantern_link::link_udp;
+mod profiles;
 mod schema;
 mod usb_backend;
 
@@ -31,6 +33,7 @@ lantern-audio - unofficial native Linux app for Beacn audio hardware (GPL-3.0-or
 USAGE:
     lantern-audio             Open the Lantern Audio window
     lantern-audio demo        Open the window with pretend devices (no hardware needed)
+    lantern-audio login       Start hidden in the tray (what Settings, When I log in, uses)
     lantern-audio list        Find connected Beacn devices and show model, serial and firmware
     lantern-audio settings    Read and print every current setting on a Mic or Studio
     lantern-audio watch       Show plug/unplug events and Mix / Mix Create dial and button input
@@ -54,6 +57,12 @@ pub fn run() -> Result<()> {
         "demo" => {
             // SAFETY: called before Qt or any other thread starts.
             unsafe { std::env::set_var("LANTERN_DEMO", "1") };
+            std::process::exit(open_window());
+        }
+        // Started by the login entry (Settings: "When I log in").
+        "login" => {
+            // SAFETY: called before Qt or any other thread starts.
+            unsafe { std::env::set_var("LANTERN_LOGIN", "1") };
             std::process::exit(open_window());
         }
         "selftest" => {
@@ -130,11 +139,23 @@ fn open_window() -> i32 {
         unsafe { std::env::set_var("QT_LOGGING_RULES", "qml.info=true") };
     }
 
+    let selftest = std::env::var("LANTERN_SELFTEST").is_ok();
+    // Started at login while a copy is already running: nothing to do, and
+    // its window stays where it is.
+    if !selftest && std::env::var("LANTERN_LOGIN").is_ok() && app_instance::is_running(&app_instance::socket_path()) {
+        return 0;
+    }
     // Only one copy at a time: if one is already running (perhaps hidden in
     // the tray), ask it to show its window and stop here.
-    if std::env::var("LANTERN_SELFTEST").is_err() && app_instance::ask_running_copy_to_show(&app_instance::socket_path()) {
+    if !selftest && app_instance::ask_running_copy_to_show(&app_instance::socket_path()) {
         println!("Lantern Audio is already running, so its window was brought up.");
         return 0;
+    }
+
+    // If this copy was moved (an AppImage in a new folder, say), point the
+    // login entry at it.
+    if !selftest {
+        autostart::refresh();
     }
 
     // A Qt Widgets app object, because KDE's tray support needs Widgets (see
@@ -171,10 +192,31 @@ unsafe extern "C" {
     fn lantern_app_can_make_widget_menu() -> bool;
     fn lantern_test_drag(x1: f64, y1: f64, x2: f64, y2: f64, steps: i32) -> bool;
     fn lantern_test_wheel(x: f64, y: f64, dy: i32) -> bool;
+    fn lantern_test_grab(path_utf8: *const std::ffi::c_char) -> bool;
     fn lantern_tray_prepare() -> bool;
     fn lantern_tray_attach();
     fn lantern_tray_kind() -> *const std::ffi::c_char;
     fn lantern_tray_host() -> bool;
+    fn lantern_pick_file(save: bool, title_utf8: *const std::ffi::c_char, suggested_utf8: *const std::ffi::c_char) -> *mut std::ffi::c_char;
+    fn lantern_free_text(text: *mut std::ffi::c_char);
+}
+
+/// Ask the person for a file with the desktop's own file window: where to
+/// save (`save`) or which file to open. `None` when they cancel. Main
+/// thread only.
+pub(crate) fn pick_file(save: bool, title: &str, suggested: &str) -> Option<std::path::PathBuf> {
+    let title = std::ffi::CString::new(title.replace('\0', "")).ok()?;
+    let suggested = std::ffi::CString::new(suggested.replace('\0', "")).ok()?;
+    // SAFETY: both strings live past the call; the result is ours to free.
+    let raw = unsafe { lantern_pick_file(save, title.as_ptr(), suggested.as_ptr()) };
+    if raw.is_null() {
+        return None;
+    }
+    // SAFETY: a NUL-ended string from lantern_pick_file.
+    let path = unsafe { std::ffi::CStr::from_ptr(raw) }.to_string_lossy().into_owned();
+    // SAFETY: freed once, with the matching function.
+    unsafe { lantern_free_text(raw) };
+    Some(std::path::PathBuf::from(path))
 }
 
 /// "own" when the app draws its tray icon itself (cpp/tray.cpp), else "qt".
@@ -197,6 +239,12 @@ pub(crate) fn test_drag(x1: f64, y1: f64, x2: f64, y2: f64, steps: i32) -> bool 
 }
 
 /// Self-test: one mouse-wheel step in the app's window.
+pub(crate) fn test_grab(path: &str) -> bool {
+    let Ok(path) = std::ffi::CString::new(path) else { return false };
+    // SAFETY: the string lives past the call; only reads the app's own window.
+    unsafe { lantern_test_grab(path.as_ptr()) }
+}
+
 pub(crate) fn test_wheel(x: f64, y: f64, dy: i32) -> bool {
     // SAFETY: only sends an ordinary wheel event to the app's own window.
     unsafe { lantern_test_wheel(x, y, dy) }

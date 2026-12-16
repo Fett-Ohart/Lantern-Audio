@@ -40,6 +40,7 @@ fn main() {
                 "qml/SelfTest.qml",
                 "qml/TitleBar.qml",
                 "qml/LinkPage.qml",
+                "qml/ProfileMenu.qml",
             ]))
         .files(["src/app_instance.rs", "src/app_settings.rs", "src/device_hub.rs", "src/diagnostics.rs", "src/link_hub.rs"])
         // The tray icon (PNG, so it shows even where Qt's SVG support isn't
@@ -52,6 +53,8 @@ fn main() {
             "assets/fonts/manrope/Manrope-SemiBold.ttf",
         ])
         .qt_module("Widgets")
+        // For the self-test's whole-window pictures (QQuickWindow).
+        .qt_module("Quick")
         .cpp_file("cpp/widgets_app.cpp")
         // Our own tray icon over D-Bus (see cpp/tray.cpp).
         .qt_module("DBus")

@@ -60,8 +60,16 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   a device doesn't take a change, its old value is put back with a note.
   If a device can't be opened or read, it says why in plain words. So far
   this is tested on simulated devices only.
+- **Profiles:** your devices' settings are kept in profiles you can name,
+  switch between, back up to one file and restore. When a device is plugged
+  back in, it gets the active profile's settings again. Switching profiles
+  never changes mute, headphone volume or 48V phantom power, so it can't
+  surprise you with a loud headphone or harm a mic that doesn't want phantom
+  power.
 - **Tray icon** like on Windows: closing or minimizing hides the window to the
-  tray, and Quit is in the tray menu. Both can be changed in Settings.
+  tray, and Quit is in the tray menu. Both can be changed in Settings, and
+  Lantern Audio can start in the tray when you log in (off unless you turn it
+  on), so your settings are put back whenever a device is plugged in.
 - **Demo mode** (on by default) fills every screen with pretend devices and
   moving meters, so you can try everything without any hardware.
 
@@ -76,8 +84,8 @@ devices for all four models:
    the app, since the Mix keeps few of its own).
 3. **Changing settings**, with safe limits on every value (done for the Mic
    and Studio; the Mix's settings are kept by the app).
-4. **Saving and restoring** profiles, plus a small background helper that keeps
-   your settings applied after a reboot or replug.
+4. **Saving and restoring** profiles, backup to one file, and start at login
+   in the tray to keep your settings applied after a reboot or replug (done).
 5. **Sound through PipeWire:** Lantern's channels show up as ordinary sound
    devices in your desktop's sound settings, even when the app is closed.
 6. **Meters** from the real sound.
@@ -85,9 +93,8 @@ devices for all four models:
 8. **Packages** (.deb, .rpm, Arch and AppImage, then Flathub) that set up
    device access for you, so nobody needs a terminal.
 
-Also planned: start at login in the tray, an optional mic mute hotkey (off by
-default), making Lantern's channels your default outputs, backup and restore
-of all profiles in one file, SteamOS Gaming Mode support, two of the same
+Also planned: an optional mic mute hotkey (off by default), making Lantern's
+channels your default outputs, SteamOS Gaming Mode support, two of the same
 device at once, and translations.
 
 The app doesn't update firmware, and Beacn's firmware files are never shipped
@@ -141,12 +148,13 @@ the official app or its files.
 `cargo test` runs:
 
 - unit tests for the device interface, the setting list, the pretend
-  devices, saved settings, the single-copy check and Lantern Link (pairing,
+  devices, saved settings, profiles and their backups, the login entry, the
+  single-copy check and Lantern Link (pairing,
   strangers kept out, lost, swapped and doubled sound blocks, delay, clock
   matching and the adaptive buffer);
 - two separate copies of the app pairing and sending sound to each other;
 - `lantern-audio selftest`, which opens the real window off screen and clicks
-  through every page in every look (over 240 checks);
+  through every page in every look (over 350 checks);
 - `tests/tray_check.py`, which talks to the tray icon the same way KDE does
   (needs `dbus-run-session`, `xvfb-run` and the Python `dbus-next` package;
   skipped with a note if they're missing).

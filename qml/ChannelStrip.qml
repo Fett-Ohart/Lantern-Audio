@@ -19,7 +19,7 @@ Panel {
         visible: s.t.scribble
         x: 10; y: 9; width: parent.width - 20; height: 26; radius: 1
         color: "#ece6d4"; rotation: s.idx % 2 ? 0.6 : -0.5
-        Text { anchors.centerIn: parent; text: s.ch.name; font.pixelSize: 15; font.italic: true; font.bold: true; color: "#20283a" }
+        Text { anchors.centerIn: parent; text: s.ch.name; font.pixelSize: 15; font.italic: true; font.bold: true; color: "#20283a"; textFormat: Text.PlainText }
     }
     Item {
         visible: !s.t.scribble

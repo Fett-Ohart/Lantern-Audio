@@ -3,12 +3,16 @@
 //! The hub joins every backend into one list for the window: real devices
 //! found by the read-only scan, plus pretend ones while demo mode is on.
 //!
-//! It also remembers which device each page is showing. It's plain Rust with
-//! no Qt in it, so all of it is covered by `cargo test`.
+//! It also remembers which device each page is showing, and keeps the
+//! profiles: every change goes into the active profile, and a profile's
+//! settings are put back on a device when it's plugged in or the profile is
+//! picked (see [`crate::profiles`]). It's plain Rust with no Qt in it, so all
+//! of it is covered by `cargo test`.
 
 use crate::beacn_model::{self, APP_KEPT, Change, DeviceSettings, NOT_ON_FIRMWARE, has_key, path_and_value};
 use crate::demo_backend::DemoBackend;
-use crate::device_api::{DeviceBackend, DeviceError, DeviceEvent, DeviceInfo};
+use crate::device_api::{DeviceBackend, DeviceError, DeviceEvent, DeviceInfo, DeviceKind};
+use crate::profiles::{Profile, ProfileStore, keepable};
 use crate::schema::{spec_for, specs_for};
 use beacn_lib::audio::messages::Message;
 use serde_json::Value;
@@ -22,7 +26,7 @@ use std::collections::HashMap;
 /// thread to send. When the device answers, its own answer is kept; when it
 /// doesn't take the change, the last value it confirmed comes back and a
 /// plain note says so. Mix settings, and the few a Mic or Studio doesn't
-/// keep itself, are kept by the app (saving them comes with profiles).
+/// keep itself, are kept by the app and saved in the active profile.
 #[derive(Default)]
 pub struct ScanBackend {
     devices: Vec<DeviceInfo>,
@@ -261,6 +265,12 @@ impl DeviceBackend for ScanBackend {
 pub struct Hub {
     pub scan: ScanBackend,
     demo: Option<DemoBackend>,
+    /// The person's own profiles (saved to disk by the window's hub).
+    profiles: ProfileStore,
+    /// Pretend profiles while demo mode is on. They change only pretend
+    /// devices and are never saved, so trying demo mode never touches the
+    /// person's own profiles or gear.
+    demo_profiles: Option<ProfileStore>,
     /// The device the device pages are showing.
     current: Option<String>,
     /// True once the person picked a device themselves; until then a better
@@ -278,8 +288,14 @@ impl Hub {
     pub fn set_demo(&mut self, on: bool) {
         if on && self.demo.is_none() {
             self.demo = Some(DemoBackend::default());
+            self.demo_profiles = Some(demo_profiles());
+            let first = self.demo_profiles.as_ref().map(|s| s.active().clone());
+            if let Some(p) = first {
+                self.apply(&p, true);
+            }
         } else if !on {
             self.demo = None;
+            self.demo_profiles = None;
         }
         self.fix_current();
     }
@@ -294,8 +310,20 @@ impl Hub {
     }
 
     /// A device the live watcher found or read again.
+    /// The active profile's settings are put back on it (or, if the profile
+    /// has none for this kind of device yet, the device's own settings go
+    /// into the profile).
     pub fn usb_found(&mut self, info: DeviceInfo, settings: Option<DeviceSettings>) {
+        let id = info.id.clone();
         self.scan.upsert(info, settings);
+        if let Some(dev) = self.scan.device(&id).filter(|d| d.writable) {
+            let profile = self.profiles.active().clone();
+            if profile.has_kind(dev.kind) {
+                self.apply_to(&dev, &profile);
+            } else {
+                self.snapshot(&dev);
+            }
+        }
         self.fix_current();
     }
 
@@ -308,6 +336,12 @@ impl Hub {
     /// The USB thread's answers about changes it sent to one device.
     pub fn usb_sent(&mut self, id: &str, answers: Vec<Sent>) {
         self.scan.sent(id, answers);
+        // A change the device didn't take was put back: keep the profile
+        // matching what the device really holds, so it isn't tried again at
+        // the next plug-in.
+        if let Some(dev) = self.scan.device(id).filter(|d| d.writable && d.problem.is_none()) {
+            self.snapshot(&dev);
+        }
     }
 
     /// A plain note about a change a device didn't take, once.
@@ -387,7 +421,124 @@ impl Hub {
             _ => return Err(DeviceError::UnknownDevice(id.to_string())),
         };
         log::debug!("{}: {id} {key} = {value}", backend.name());
-        backend.write(id, key, value)
+        let stored = backend.write(id, key, value)?;
+        if let Some(dev) = backend.device(id) {
+            self.store_for(dev.pretend).record(dev.kind, key, stored);
+        }
+        Ok(stored)
+    }
+
+    // ---- Profiles ----
+
+    /// The profiles a device's changes go into: pretend ones for pretend
+    /// devices (while demo mode is on), the person's own otherwise.
+    fn store_for(&mut self, pretend: bool) -> &mut ProfileStore {
+        match (&mut self.demo_profiles, pretend) {
+            (Some(d), true) => d,
+            _ => &mut self.profiles,
+        }
+    }
+
+    /// The profiles the window shows: pretend ones in demo mode.
+    pub fn shown_profiles(&self) -> &ProfileStore {
+        self.demo_profiles.as_ref().unwrap_or(&self.profiles)
+    }
+
+    fn shown_profiles_mut(&mut self) -> &mut ProfileStore {
+        let demo = self.demo_profiles.is_some();
+        self.store_for(demo)
+    }
+
+    /// Use the person's own profiles from now on (loaded from disk).
+    pub fn set_profiles(&mut self, store: ProfileStore) {
+        self.profiles = store;
+    }
+
+    /// Save the person's own profiles if anything changed.
+    pub fn save_profiles(&mut self) {
+        if let Err(e) = self.profiles.save() {
+            log::warn!("couldn't save profiles: {e}");
+        }
+    }
+
+    /// Put a profile's settings on one device. Only settings the device has
+    /// and that differ are changed, and every change goes through the same
+    /// checks as one made by hand.
+    fn apply_to(&mut self, dev: &DeviceInfo, profile: &Profile) {
+        for (key, v) in profile.values(dev.kind) {
+            match self.read(&dev.id, &key) {
+                Ok(cur) if (cur - v).abs() > 1e-9 => {
+                    if let Err(e) = self.write(&dev.id, &key, v) {
+                        log::warn!("profile {:?}: {key} wasn't put on {}: {e}", profile.name, dev.id);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Put a profile on every device it's for: pretend devices for demo
+    /// profiles, real ones otherwise. Devices the profile has nothing for
+    /// keep their settings, and those go into the profile.
+    fn apply(&mut self, profile: &Profile, pretend: bool) {
+        let devs: Vec<DeviceInfo> =
+            self.devices().into_iter().filter(|d| d.pretend == pretend && d.writable && d.problem.is_none()).collect();
+        for dev in devs {
+            if profile.has_kind(dev.kind) {
+                self.apply_to(&dev, profile);
+            } else {
+                self.snapshot(&dev);
+            }
+        }
+    }
+
+    /// Copy a device's current settings into the active profile.
+    fn snapshot(&mut self, dev: &DeviceInfo) {
+        let Ok(keys) = self.backend_for(&dev.id).and_then(|b| b.keys(&dev.id)) else { return };
+        let values: Vec<(&str, f64)> =
+            keys.into_iter().filter(|k| keepable(dev.kind, k)).filter_map(|k| self.read(&dev.id, k).ok().map(|v| (k, v))).collect();
+        let store = self.store_for(dev.pretend);
+        for (k, v) in values {
+            store.record(dev.kind, k, v);
+        }
+    }
+
+    /// Pick a profile and put it on the devices.
+    pub fn switch_profile(&mut self, name: &str) -> Result<(), &'static str> {
+        let demo = self.demo_profiles.is_some();
+        let p = self.shown_profiles_mut().switch(name)?.clone();
+        self.apply(&p, demo);
+        Ok(())
+    }
+
+    /// A new profile, as a copy of the active one, made active.
+    pub fn create_profile(&mut self, name: &str) -> Result<String, &'static str> {
+        self.shown_profiles_mut().create(name)
+    }
+
+    pub fn rename_profile(&mut self, old: &str, new: &str) -> Result<String, &'static str> {
+        self.shown_profiles_mut().rename(old, new)
+    }
+
+    /// Delete a profile. If it was the active one, the next is put on the
+    /// devices.
+    pub fn delete_profile(&mut self, name: &str) -> Result<(), &'static str> {
+        let demo = self.demo_profiles.is_some();
+        let next = self.shown_profiles_mut().delete(name)?.cloned();
+        if let Some(p) = next {
+            self.apply(&p, demo);
+        }
+        Ok(())
+    }
+
+    /// Back up the person's own profiles to one file.
+    pub fn backup_profiles(&self, to: &std::path::Path) -> Result<usize, &'static str> {
+        self.profiles.backup(to)
+    }
+
+    /// Add the profiles from a backup file to the person's own.
+    pub fn restore_profiles(&mut self, from: &std::path::Path) -> Result<usize, &'static str> {
+        self.profiles.restore(from)
     }
 
     /// Put every setting in one group (for example "compressor") back to its
@@ -448,10 +599,33 @@ impl Hub {
     }
 }
 
+/// Three pretend profiles for demo mode, different enough to see the change.
+fn demo_profiles() -> ProfileStore {
+    let names = ["Evening stream", "Quiet work", "Game night"];
+    let mut s = ProfileStore::in_memory(&names);
+    // The first starts as the pretend devices are (it's filled from them
+    // when demo mode starts); the other two differ.
+    let looks: [(f64, f64, f64, f64); 2] = [(8.0, 24.0, 0x4dffb5 as f64, 40.0), (16.0, 38.0, 0xff5fd2 as f64, 100.0)];
+    for (name, (mic_gain, studio_gain, colour, bright)) in names[1..].iter().zip(looks) {
+        let _ = s.switch(name);
+        for kind in [DeviceKind::Mic, DeviceKind::Studio] {
+            s.record(kind, "mic.gain", if kind == DeviceKind::Mic { mic_gain } else { studio_gain });
+            s.record(kind, "light.color1", colour);
+            s.record(kind, "compressor.on", if *name == "Quiet work" { 0.0 } else { 1.0 });
+        }
+        for kind in [DeviceKind::Mix, DeviceKind::MixCreate] {
+            s.record(kind, "display.brightness", bright);
+            s.record(kind, "buttons.color", colour);
+        }
+    }
+    let _ = s.switch(names[0]);
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::device_api::{DeviceKind, contract};
+    use crate::device_api::contract;
 
     fn real(loc: &str, kind: DeviceKind) -> DeviceInfo {
         DeviceInfo { id: format!("usb:{loc}"), kind, serial: "S".into(), firmware: "1".into(), pretend: false, writable: false, problem: None }
@@ -790,5 +964,128 @@ mod tests {
         h.usb_gone("usb:sim.9");
         assert_eq!(h.poll(), vec![DeviceEvent::Removed("usb:sim.2".into())]);
         assert_eq!(h.current().unwrap().id, "usb:sim.1");
+    }
+
+    // ---- Profiles ----
+
+    #[test]
+    fn a_new_device_fills_an_empty_profile_with_its_own_settings() {
+        let mut h = Hub::default();
+        let mut st = mic_settings();
+        st.record(&crate::beacn_model::set_message(&st, "mic.gain", 17.0).unwrap());
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(st));
+        let p = h.shown_profiles().active();
+        assert!(p.values(DeviceKind::Mic).contains(&("mic.gain".into(), 17.0)));
+        assert!(!p.values(DeviceKind::Mic).iter().any(|(k, _)| k == "mic.mute"), "mute isn't kept");
+        assert!(h.take_outbox().is_empty(), "nothing was sent");
+    }
+
+    #[test]
+    fn a_replugged_device_gets_the_profile_back() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.write("usb:1-1", "mic.gain", 14.0).unwrap();
+        h.write("usb:1-1", "eq.mode", 1.0).unwrap();
+        let _ = h.take_outbox();
+        h.usb_gone("usb:1-1");
+        // Plugged back in after something else reset it to the defaults.
+        h.usb_found(real("1-2", DeviceKind::Mic), Some(mic_settings()));
+        assert_eq!(h.read("usb:1-2", "mic.gain"), Ok(14.0));
+        let out = h.take_outbox();
+        let keys: Vec<&str> = out.iter().map(|o| o.change.key.as_str()).collect();
+        assert_eq!(keys.first(), Some(&"eq.mode"), "the view is put back first: {keys:?}");
+        assert!(keys.contains(&"mic.gain"));
+        assert_eq!(keys.len(), 2, "only what differs is sent");
+    }
+
+    #[test]
+    fn a_change_the_device_refused_is_not_kept_in_the_profile() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        let before = h.read("usb:1-1", "mic.gain").unwrap();
+        h.write("usb:1-1", "mic.gain", 19.0).unwrap();
+        assert!(h.shown_profiles().active().values(DeviceKind::Mic).contains(&("mic.gain".into(), 19.0)));
+        let out = h.take_outbox();
+        h.usb_sent("usb:1-1", vec![Sent { seq: out[0].seq, path: out[0].change.path.clone(), result: Err("no".into()) }]);
+        assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(before));
+        assert!(h.shown_profiles().active().values(DeviceKind::Mic).contains(&("mic.gain".into(), before)), "the profile follows the device");
+    }
+
+    #[test]
+    fn a_mix_gets_its_screen_and_lights_back_after_a_replug() {
+        let mut h = Hub::default();
+        h.usb_found(real("2-1", DeviceKind::Mix), None);
+        h.write("usb:2-1", "display.brightness", 30.0).unwrap();
+        h.usb_gone("usb:2-1");
+        h.usb_found(real("2-1", DeviceKind::Mix), None);
+        assert_eq!(h.read("usb:2-1", "display.brightness"), Ok(30.0));
+    }
+
+    #[test]
+    fn switching_profiles_changes_the_devices_and_back() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.write("usb:1-1", "mic.gain", 9.0).unwrap();
+        h.create_profile("Loud").unwrap();
+        h.write("usb:1-1", "mic.gain", 18.0).unwrap();
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(9.0));
+        h.switch_profile("loud").unwrap();
+        assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(18.0));
+        assert_eq!(h.switch_profile("nope"), Err(crate::profiles::msg::NO_SUCH));
+        // Deleting the active profile puts the next one on.
+        h.delete_profile("Loud").unwrap();
+        assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(9.0));
+    }
+
+    #[test]
+    fn a_profile_never_changes_mute_headphone_volume_or_phantom_power() {
+        let mut h = Hub::default();
+        let studio = real("1-1", DeviceKind::Studio);
+        h.usb_found(studio, Some(crate::beacn_model::default_settings(DeviceKind::Studio, beacn_lib::version::VersionNumber(1, 3, 2, 40))));
+        h.create_profile("Other").unwrap();
+        for (k, v) in [("mic.mute", 1.0), ("headphones.level", -5.0), ("studio.phantom", 1.0)] {
+            if h.read("usb:1-1", k).is_ok() {
+                h.write("usb:1-1", k, v).unwrap();
+            }
+        }
+        let _ = h.take_outbox();
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        for o in h.take_outbox() {
+            assert!(!["mic.mute", "headphones.level", "studio.phantom"].contains(&o.change.key.as_str()), "{}", o.change.key);
+        }
+    }
+
+    #[test]
+    fn demo_profiles_only_touch_pretend_devices() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        let before = h.read("usb:1-1", "mic.gain").unwrap();
+        let _ = h.take_outbox();
+        h.set_demo(true);
+        assert_eq!(h.shown_profiles().names(), vec!["Evening stream", "Quiet work", "Game night"]);
+        let pretend = h.devices().into_iter().find(|d| d.pretend && d.kind == DeviceKind::Mic).unwrap();
+        assert_eq!(h.read(&pretend.id, "mic.gain"), Ok(14.0), "the pretend devices start as they are");
+        h.switch_profile("Game night").unwrap();
+        assert_eq!(h.read(&pretend.id, "mic.gain"), Ok(16.0));
+        assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(before), "real gear isn't touched");
+        assert!(h.take_outbox().is_empty());
+        // Pretend changes stay out of the person's own profiles.
+        h.write(&pretend.id, "mic.gain", 10.0).unwrap();
+        h.set_demo(false);
+        assert_eq!(h.shown_profiles().names(), vec![crate::profiles::FIRST_PROFILE]);
+        assert!(h.shown_profiles().active().values(DeviceKind::Mic).contains(&("mic.gain".into(), before)));
+    }
+
+    #[test]
+    fn a_device_with_a_problem_is_left_alone() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.write("usb:1-1", "mic.gain", 15.0).unwrap();
+        let _ = h.take_outbox();
+        let mut busy = real("1-2", DeviceKind::Mic);
+        busy.problem = Some("busy".into());
+        h.usb_found(busy, None);
+        assert!(h.take_outbox().is_empty());
     }
 }

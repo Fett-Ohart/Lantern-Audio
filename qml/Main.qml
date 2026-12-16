@@ -108,8 +108,12 @@ ApplicationWindow {
     function quitApp() {
         quitting = true
         settings.save()
+        DeviceHub.save_profiles()
         Qt.quit()
     }
+
+    // Profile changes are saved a moment after they're made.
+    Timer { interval: 2000; running: true; repeat: true; onTriggered: DeviceHub.save_profiles() }
 
     onClosing: (close) => {
         if (closeDecision() === "hide") { close.accepted = false; hideToTray() }
@@ -155,7 +159,10 @@ ApplicationWindow {
         DeviceHub.set_demo_mode(settings.demo)
         DeviceHub.refresh()
         if (!diagnostics.selftest) instance.listen()
-        if (settings.start_in_tray && trayWorks && !diagnostics.selftest) hiddenToTray = true
+        // Started at login: wait in the tray (or minimized, with no tray).
+        const quiet = !diagnostics.selftest && (settings.start_in_tray || settings.started_at_login)
+        if (quiet && trayWorks) hiddenToTray = true
+        else if (quiet && settings.started_at_login) window.showMinimized()
         else window.show()
     }
     Component.onCompleted: startUp()
@@ -306,6 +313,8 @@ ApplicationWindow {
                 closeAction: settings.close_action
                 minimizeAction: settings.minimize_action
                 startInTray: settings.start_in_tray
+                startAtLogin: settings.start_at_login
+                onStartAtLoginPicked: (on) => { loginError = settings.set_login_start(on) }
                 trayWorks: window.trayWorks
                 onCloseActionPicked: (a) => { settings.close_action = a; settings.save() }
                 onMinimizeActionPicked: (a) => { settings.minimize_action = a; settings.save() }

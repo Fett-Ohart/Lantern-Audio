@@ -7,6 +7,9 @@ import LanternAudio
 Text {
     property bool caps: false
     color: Theme.c.text
+    // Plain text always: names come from people, files and devices, and
+    // must never be read as formatting or pictures to load.
+    textFormat: Text.PlainText
     font.family: Theme.font
     font.pixelSize: 13
     font.capitalization: (Theme.c.upper || caps) ? Font.AllUppercase : Font.MixedCase
