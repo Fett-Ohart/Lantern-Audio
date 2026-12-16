@@ -212,6 +212,13 @@ pub struct Faults {
     /// Setting changes arrive but are never kept, so reading back shows the
     /// old value (beacn-lib then reports the change failed).
     pub ignore_changes: bool,
+    /// A firmware read-back fails part way.
+    pub firmware_read_fails: bool,
+    /// A firmware read-back ends early, as if the copy were cut short.
+    pub firmware_read_short: bool,
+    /// Every other firmware read-back comes back with one byte changed, as a
+    /// flaky cable might give.
+    pub firmware_read_flaky: bool,
 }
 
 /// One simulated device, as a test sees it.
@@ -260,6 +267,91 @@ impl SimDevice {
     pub fn reads(&self) -> usize {
         lock(&self.0.state).reads
     }
+    /// The bus address it reports (the number after `sim.` in its location).
+    pub fn address(&self) -> u8 {
+        self.0.info.address
+    }
+    /// The firmware version it reports.
+    pub fn firmware(&self) -> VersionNumber {
+        lock(&self.0.state).firmware
+    }
+    /// How many firmware read-backs it has answered.
+    pub fn firmware_reads(&self) -> usize {
+        lock(&self.0.state).firmware_reads
+    }
+
+    /// Lantern Audio change: a pretend firmware read-back, for testing the
+    /// app's firmware backup without hardware.
+    ///
+    /// Nothing here goes through the packet path or the guard, and no real
+    /// device has this. The image is made-up bytes (see
+    /// [`simulated_firmware_image`]), never real firmware. Reading is
+    /// read-only: the device's state, settings and firmware don't change.
+    /// How big the device says its firmware is, as a real device would
+    /// report its flash size. A cut-short read gives fewer bytes than this.
+    pub fn firmware_size(&self) -> usize {
+        let firmware = lock(&self.0.state).firmware;
+        simulated_firmware_image(self.0.kind, firmware).len()
+    }
+    pub fn read_firmware_image(&self) -> Result<Vec<u8>, UsbError> {
+        let (kind, firmware, faults, n) = {
+            let mut s = lock(&self.0.state);
+            if !s.plugged {
+                return Err(UsbError::Sim(ErrorKind::Disconnected, "the simulated device was unplugged"));
+            }
+            if s.claimed {
+                return Err(UsbError::Sim(ErrorKind::Busy, "the device is in use by another program (simulated)"));
+            }
+            s.firmware_reads += 1;
+            (self.0.kind, s.firmware, s.faults.clone(), s.firmware_reads)
+        };
+        if faults.no_permission {
+            return Err(UsbError::Sim(ErrorKind::PermissionDenied, "permission denied (simulated)"));
+        }
+        if faults.busy {
+            return Err(UsbError::Sim(ErrorKind::Busy, "the device is in use by another program (simulated)"));
+        }
+        if faults.firmware_read_fails {
+            return Err(UsbError::Sim(ErrorKind::Other, "the firmware read stopped part way (simulated)"));
+        }
+        let mut image = simulated_firmware_image(kind, firmware);
+        if faults.firmware_read_short {
+            image.truncate(image.len() / 3);
+        }
+        if faults.firmware_read_flaky {
+            // A different byte comes back wrong on every read, so no two
+            // reads ever match.
+            let at = (image.len() / 2 + n) % image.len();
+            image[at] ^= 0x5a;
+        }
+        Ok(image)
+    }
+}
+
+/// The made-up firmware image a simulated device gives back: a plain header
+/// saying it's simulated, then bytes worked out from the model and version,
+/// so each model and version gives its own image and the same one every
+/// time. Never real firmware.
+pub fn simulated_firmware_image(kind: DeviceType, firmware: VersionNumber) -> Vec<u8> {
+    let model: u8 = match kind {
+        DeviceType::BeacnMic => 1,
+        DeviceType::BeacnStudio => 2,
+        DeviceType::BeacnMix => 3,
+        DeviceType::BeacnMixCreate => 4,
+    };
+    let VersionNumber(a, b, c, d) = firmware;
+    let mut out = format!("LANTERN SIMULATED FIRMWARE, NOT REAL. model {model} version {a}.{b}.{c}.{d}\n").into_bytes();
+    // 64 KiB plus a little, so the size isn't a round number.
+    let len = 64 * 1024 + 4096 * model as usize + 37;
+    let mut x: u32 = 0x9e37_79b9 ^ (model as u32) ^ a.wrapping_mul(0x0100_0193) ^ b.rotate_left(8) ^ c.rotate_left(16) ^ d.rotate_left(24);
+    while out.len() < len {
+        // xorshift32: cheap, fixed made-up bytes.
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        out.push((x >> 11) as u8);
+    }
+    out
 }
 
 /// Public part of a simulated device's bus entry.
@@ -290,6 +382,7 @@ struct DevState {
     opens: usize,
     registers: HashMap<[u8; 3], [u8; 4]>,
     reads: usize,
+    firmware_reads: usize,
 }
 
 impl Dev {

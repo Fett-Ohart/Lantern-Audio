@@ -24,6 +24,8 @@ Item {
     property string simStudio: ""
     property string simMic: ""
     property string simOld: ""
+    property var fwStudio: null
+    property string fwFolder: ""
     property string simLocked: ""
     property real gainBefore: 0
     property real micLightBefore: 0
@@ -1233,6 +1235,46 @@ Item {
             check("the Studio takes changes again", DeviceHub.set_value("mic.gain", 30))
         })
         wait(); wait()
+
+        // Firmware backup (read-only) from the simulated Studio.
+        step("firmware backup", function () {
+            st.fwStudio = win.devices.find((d) => d.kind === "studio")
+            check("the firmware backup panel shows for the picked device", shown(find("firmwarepanel")))
+            check("it has a (?) that says it only reads", find("info:firmware") !== null
+                  && find("info:firmware").text.indexOf("it never changes it") >= 0)
+            check("a simulated device can be backed up", find("firmwarebackup").enabled
+                  && JSON.parse(FirmwareBackup.readiness(st.fwStudio.id, "studio", st.fwStudio.firmware)).state === "ready")
+            var pretend = JSON.parse(FirmwareBackup.readiness("demo:mic-1", "mic", "1.3.0.12"))
+            check("a pretend device says it has no firmware to back up", pretend.state === "pretend" && pretend.text !== "", pretend.text)
+            var real = JSON.parse(FirmwareBackup.readiness("usb:1.99", "studio", "1.3.0.12"))
+            check("real gear waits for the gear check", real.state === "waits" || real.state === "gone", real.state)
+            FirmwareBackup.back_up_to(st.fwStudio.id, "studio", st.fwStudio.firmware, "firmware-backups")
+        })
+        waitFor("the backup is saved", function () { return !FirmwareBackup.busy && FirmwareBackup.outcome !== "" },
+                function () { return FirmwareBackup.outcome + " " + FirmwareBackup.note })
+        step("backup saved", function () {
+            check("it says it was saved, in plain words", FirmwareBackup.outcome === "saved"
+                  && FirmwareBackup.note.indexOf("Saved a checked copy of your Beacn Studio's firmware") === 0, FirmwareBackup.note)
+            check("it says a simulated image isn't real firmware", FirmwareBackup.note.indexOf("not real firmware") >= 0)
+            check("the folder is named for the model, version and date", FirmwareBackup.folder_name.indexOf("Beacn Studio firmware 1.3.0.12, ") === 0
+                  && FirmwareBackup.folder_name.indexOf("(simulated)") > 0, FirmwareBackup.folder_name)
+            check("the note shows on the panel", shown(find("firmwarenote")) && shown(find("firmwarefolder")))
+        })
+        shot("midnight-firmware-backup")
+        step("checking a backup", function () {
+            st.fwFolder = "firmware-backups/" + FirmwareBackup.folder_name
+            FirmwareBackup.check_backup_at(st.fwStudio.id, "studio", st.fwFolder)
+            check("a good backup checks out", FirmwareBackup.outcome === "checked"
+                  && FirmwareBackup.note.indexOf("This backup checks out: a Beacn Studio on firmware 1.3.0.12") === 0, FirmwareBackup.note)
+            FirmwareBackup.check_backup_at(st.fwStudio.id, "mic", st.fwFolder)
+            check("a backup from another model is refused", FirmwareBackup.outcome === "badbackup"
+                  && FirmwareBackup.note.indexOf("This backup is from a Beacn Studio, not a Beacn Mic") === 0, FirmwareBackup.note)
+            FirmwareBackup.check_backup_at(st.fwStudio.id, "studio", "firmware-backups/not-there")
+            check("a folder that isn't a backup is refused", FirmwareBackup.outcome === "badbackup", FirmwareBackup.note)
+            FirmwareBackup.clear()
+            check("the note can be hidden", FirmwareBackup.outcome === "" && !shown(find("firmwarenote")))
+        })
+        wait()
 
         // Profiles with a (simulated) real Studio
         step("profiles with a real device", function () {

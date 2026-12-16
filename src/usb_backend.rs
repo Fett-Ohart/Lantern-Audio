@@ -399,7 +399,7 @@ impl Drop for UsbWatcher {
 /// `LANTERN_SIM` lists them, separated by commas: `mic`, `studio`, `mix`,
 /// `mixcreate`, or `all` for one of each. A model can carry a fault after a
 /// colon, for example `mic:busy` or `studio:noperm` (also `silent`, `short`,
-/// `garbled`, `stall`, `badvalues`, `noreads`, `nochange`), or `old` for older firmware
+/// `garbled`, `stall`, `badvalues`, `noreads`, `nochange`, firmware backup reads `fwfail`, `fwshort`, `fwflaky`), or `old` for older firmware
 /// (before the headphone EQ for each ear). Simulated Mics and Studios hold
 /// every setting at its default. Returns false when the variable isn't set.
 ///
@@ -448,6 +448,9 @@ pub(crate) fn parse_sim_list(list: &str) -> Vec<beacn_lib::sim::SimSpec> {
             "badvalues" => f.bad_values = true,
             "noreads" => f.ignore_reads = true,
             "nochange" => f.ignore_changes = true,
+            "fwfail" => f.firmware_read_fails = true,
+            "fwshort" => f.firmware_read_short = true,
+            "fwflaky" => f.firmware_read_flaky = true,
             "old" => old = true,
             other => log::warn!("LANTERN_SIM: unknown fault {other:?}"),
         }

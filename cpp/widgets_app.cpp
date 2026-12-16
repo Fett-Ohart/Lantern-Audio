@@ -215,6 +215,25 @@ char* lantern_pick_file(bool save, const char* title_utf8, const char* suggested
     return out;
 }
 
+// Ask for a folder (firmware backups). Starts in the person's Documents
+// folder when there is one. Returns a path the caller frees with
+// lantern_free_text, or null when the person cancels.
+char* lantern_pick_folder(const char* title_utf8)
+{
+    const QString title = QString::fromUtf8(title_utf8);
+    const QString docs = QDir::home().filePath(QStringLiteral("Documents"));
+    const QString start = QFileInfo(docs).isDir() ? docs : QDir::homePath();
+    const QString path = QFileDialog::getExistingDirectory(nullptr, title, start, QFileDialog::ShowDirsOnly);
+    if (path.isEmpty())
+        return nullptr;
+    const QByteArray bytes = path.toUtf8();
+    char* out = static_cast<char*>(std::malloc(bytes.size() + 1));
+    if (!out)
+        return nullptr;
+    std::memcpy(out, bytes.constData(), bytes.size() + 1);
+    return out;
+}
+
 void lantern_free_text(char* text)
 {
     std::free(text);

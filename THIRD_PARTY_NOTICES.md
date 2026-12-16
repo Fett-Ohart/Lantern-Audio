@@ -14,6 +14,7 @@ GPL-3.0-or-later program (checked 2026-12-15):
 | Manrope font (`assets/fonts/manrope`) | SIL OFL 1.1 | Yes (the font keeps its own license) |
 | Qt 6 (system library, not in this repo; bundled only in the AppImage) | LGPL-3.0 | Yes |
 | snow and spake2 (`crates/snow`, `crates/spake2`), Lantern Link's lock | MIT OR Apache-2.0 | Yes (either one) |
+| sha2 (`crates/sha2`), checksums for firmware backups (and used by the lock) | MIT OR Apache-2.0 | Yes (either one) |
 | Every Rust library below | MIT, Apache-2.0, Unlicense, Zlib, Unicode-3.0, BSD-3-Clause | Yes (Apache-2.0 fits GPL version 3, not version 2; BSD-3-Clause keeps its notice) |
 
 Our own changes to a copied library stay under that library's license, so
@@ -54,6 +55,15 @@ next to them and must ship with every build.
 - Manrope font (`assets/fonts/manrope`), SIL Open Font License 1.1, Copyright
   2018 The Manrope Project Authors. Cut from a variable font to static
   weights, which the OFL allows.
+
+## SHA-256 checksums (sha2)
+
+Firmware backups are saved with a SHA-256 checksum, made by sha2 0.10.9
+from the RustCrypto hashes project, copied into `crates/sha2` with its
+licenses (MIT OR Apache-2.0, Copyright (c) 2006-2009 Graydon Hoare,
+2009-2013 Mozilla Foundation, 2016 Artyom Pavlov; see
+crates/sha2/LICENSE-MIT and crates/sha2/LICENSE-APACHE, and
+crates/sha2/UPSTREAM.md). The lock's libraries use the same copy.
 
 ## Lantern Link's lock (snow and spake2)
 

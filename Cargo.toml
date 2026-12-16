@@ -19,6 +19,8 @@ log = "0.4"
 env_logger = "0.11"
 ctrlc = "3"
 serde_json = "1"
+# SHA-256 checksums for firmware backups (MIT OR Apache-2.0, RustCrypto), our own copy in crates/sha2.
+sha2 = "0.10.9"
 # Qt 6 window, through the CXX-Qt bridge (MIT/Apache-2.0, KDAB).
 cxx = "1"
 cxx-qt = "0.10"
@@ -32,7 +34,7 @@ cxx-qt-build = "0.10"
 members = [".", "crates/lantern-link", "crates/lantern-lock", "crates/lantern-link-tester"]
 default-members = [".", "crates/lantern-link", "crates/lantern-lock", "crates/lantern-link-tester"]
 # Outside libraries keep their own tests; we don't run them with ours.
-exclude = ["crates/snow", "crates/spake2"]
+exclude = ["crates/snow", "crates/spake2", "crates/sha2"]
 
 [patch.crates-io]
 cxx-qt = { path = "crates/cxx-qt/cxx-qt" }
@@ -47,3 +49,4 @@ cxxbridge-flags = { path = "crates/cxx/cxxbridge-flags" }
 cxxbridge-macro = { path = "crates/cxx/cxxbridge-macro" }
 snow = { path = "crates/snow" }
 spake2 = { path = "crates/spake2" }
+sha2 = { path = "crates/sha2" }

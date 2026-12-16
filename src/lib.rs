@@ -17,6 +17,8 @@ mod device_api;
 mod device_hub;
 mod devices;
 mod diagnostics;
+mod firmware_backup;
+mod firmware_hub;
 mod hub;
 pub(crate) use lantern_link::link_api;
 mod link_demo;
@@ -249,6 +251,7 @@ unsafe extern "C" {
     fn lantern_tray_kind() -> *const std::ffi::c_char;
     fn lantern_tray_host() -> bool;
     fn lantern_pick_file(save: bool, title_utf8: *const std::ffi::c_char, suggested_utf8: *const std::ffi::c_char) -> *mut std::ffi::c_char;
+    fn lantern_pick_folder(title_utf8: *const std::ffi::c_char) -> *mut std::ffi::c_char;
     fn lantern_free_text(text: *mut std::ffi::c_char);
 }
 
@@ -264,6 +267,22 @@ pub(crate) fn pick_file(save: bool, title: &str, suggested: &str) -> Option<std:
         return None;
     }
     // SAFETY: a NUL-ended string from lantern_pick_file.
+    let path = unsafe { std::ffi::CStr::from_ptr(raw) }.to_string_lossy().into_owned();
+    // SAFETY: freed once, with the matching function.
+    unsafe { lantern_free_text(raw) };
+    Some(std::path::PathBuf::from(path))
+}
+
+/// Ask the person for a folder with the desktop's own file window. `None`
+/// when they cancel. Main thread only.
+pub(crate) fn pick_folder(title: &str) -> Option<std::path::PathBuf> {
+    let title = std::ffi::CString::new(title.replace('\0', "")).ok()?;
+    // SAFETY: the string lives past the call; the result is ours to free.
+    let raw = unsafe { lantern_pick_folder(title.as_ptr()) };
+    if raw.is_null() {
+        return None;
+    }
+    // SAFETY: a NUL-ended string from lantern_pick_folder.
     let path = unsafe { std::ffi::CStr::from_ptr(raw) }.to_string_lossy().into_owned();
     // SAFETY: freed once, with the matching function.
     unsafe { lantern_free_text(raw) };

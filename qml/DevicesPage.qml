@@ -142,6 +142,14 @@ Flickable {
             }
         }
 
+        // Firmware backup for the picked device (read-only).
+        FirmwarePanel {
+            readonly property var picked: page.devices.find((d) => d.id === DeviceHub.current_id) || null
+            visible: picked !== null && picked.error === ""
+            device: picked
+            width: Math.min(parent.width, 760)
+        }
+
         // Settings for a picked Mix or Mix Create
         Txt {
             objectName: "mixnotsent"

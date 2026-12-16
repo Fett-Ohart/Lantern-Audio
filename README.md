@@ -127,6 +127,13 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   a device doesn't take a change, its old value is put back with a note.
   If a device can't be opened or read, it says why in plain words. So far
   this is tested on simulated devices only.
+- **Firmware backup** (read-only, on the Devices page): save a copy of a
+  device's firmware in a folder you pick, with a checksum and a small info
+  file (model, version, date, never your serial number). Lantern Audio reads
+  it twice and keeps it only if both reads match, and "Check a backup" tells
+  you whether a saved copy is still intact. It never writes to the device and
+  never uploads anything. Reading from real Beacn gear stays off until it's
+  been checked on real hardware; today it works with simulated devices.
 - **Profiles:** your devices' settings are kept in profiles you can name,
   switch between, back up to one file and restore. When a device is plugged
   back in, it gets the active profile's settings again. Profiles also keep
