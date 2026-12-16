@@ -79,6 +79,15 @@ pub fn run() -> Result<()> {
             // USB scan, so the test never touches the user's own setup.
             let cfg = std::env::temp_dir().join(format!("lantern-selftest-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&cfg);
+            // Made here, private, and only if nothing was put back in its
+            // place meanwhile (a link to somewhere else, say).
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                std::fs::DirBuilder::new()
+                    .mode(0o700)
+                    .create(&cfg)
+                    .map_err(|e| anyhow::anyhow!("couldn't make the self-test folder {}: {e}", cfg.display()))?;
+            }
             // SAFETY: called before Qt or any other thread starts.
             unsafe {
                 std::env::set_var("XDG_CONFIG_HOME", &cfg);

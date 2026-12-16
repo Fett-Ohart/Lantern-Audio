@@ -58,7 +58,14 @@ struct NetState {
     /// A code this copy shows (when it started the pairing).
     showing: Option<String>,
     note: String,
+    /// Packets from a copy of another version of Lantern Link so far, and
+    /// when the last new one came (the page says so for a while, so the
+    /// warning goes once the other side is updated).
+    other_version: (u64, Option<Instant>),
 }
+
+/// How long the page says another version was heard from (30 s).
+const OTHER_VERSION_SHOWN: Duration = Duration::from_secs(30);
 
 fn stats_json(s: &LinkStats) -> serde_json::Value {
     let r = |x: f64| (x * 10.0).round() / 10.0;
@@ -339,6 +346,10 @@ impl NetState {
             }
             _ => self.pause_sound(),
         }
+        let ov = self.link.totals().other_version;
+        if ov != self.other_version.0 {
+            self.other_version = (ov, Some(Instant::now()));
+        }
     }
 
     fn snapshot(&self) -> serde_json::Value {
@@ -378,8 +389,8 @@ impl NetState {
             "remote": self.paired.and_then(|id| self.link.remote_stats(id)).map(|s| stats_json(&s)),
             "roundTrip": self.paired.map(|id| (self.link.stats(id).round_trip_ms * 10.0).round() / 10.0).unwrap_or(0.0),
             "outside": self.link.totals().outside,
-            // Packets from a copy of another version of Lantern Link.
-            "otherVersion": self.link.totals().other_version,
+            // A copy of another version of Lantern Link spoke lately.
+            "otherVersion": self.other_version.1.is_some_and(|t| t.elapsed() < OTHER_VERSION_SHOWN),
             "note": self.note,
             "report": self.report,
             "lockReal": self.link.lock_is_real(),
@@ -434,6 +445,7 @@ impl LinkNet {
             paired: None,
             showing: None,
             note: String::new(),
+            other_version: (0, None),
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let (st, sp) = (state.clone(), stop.clone());
@@ -629,6 +641,35 @@ mod tests {
     /// A copy with the real lock, as the test app and other copies have.
     fn real(name: &str, bind: &str) -> UdpLink {
         UdpLink::with_lock(name, bind, Box::new(NoiseLock::generate().unwrap())).unwrap()
+    }
+
+    /// The warning about another version goes once that copy has been
+    /// quiet for a while (say it was updated), instead of staying for good.
+    #[test]
+    fn the_other_version_warning_goes_after_a_while() {
+        let net = LinkNet::start_locked(0, RouterLook::Off, NoiseLock::generate().unwrap(), |_| {}).unwrap();
+        let port: u16 = net.with(|s| s.link.address()).rsplit(':').next().unwrap().parse().unwrap();
+        assert_eq!(net.snapshot()["otherVersion"], false);
+        let other = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let mut hello = b"LLNK".to_vec();
+        hello.extend_from_slice(&[99, 1]);
+        hello.extend_from_slice(&[3u8; 16]);
+        hello.push(6);
+        hello.extend_from_slice(b"Old PC");
+        let mut seen = false;
+        for _ in 0..400 {
+            let _ = other.send_to(&hello, ("127.0.0.1", port));
+            std::thread::sleep(Duration::from_millis(5));
+            if net.snapshot()["otherVersion"] == true {
+                seen = true;
+                break;
+            }
+        }
+        assert!(seen, "the other version is said");
+        // 31 s later with nothing new from it: the warning has gone.
+        std::thread::sleep(Duration::from_millis(100));
+        net.with(|s| s.other_version.1 = Instant::now().checked_sub(Duration::from_secs(31)));
+        assert_eq!(net.snapshot()["otherVersion"], false);
     }
 
     fn wait(net: &LinkNet, other: &mut UdpLink, mut cond: impl FnMut(&serde_json::Value, &mut UdpLink) -> bool) -> serde_json::Value {

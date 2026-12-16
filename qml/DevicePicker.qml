@@ -39,7 +39,7 @@ Item {
         Rectangle {
             visible: dp.current !== undefined && dp.current.demo === true
             anchors.verticalCenter: parent.verticalCenter
-            width: tag.width + 16; height: 22; radius: 11; color: Qt.rgba(dp.t.accent2.r, dp.t.accent2.g, dp.t.accent2.b, 0.18)
+            width: tag.width + 16; height: 22; radius: 11; color: Qt.alpha(dp.t.accent2, 0.18)
             Txt { id: tag; anchors.centerIn: parent; text: "Pretend"; font.pixelSize: 11; color: dp.t.accent2 }
         }
         Drop {

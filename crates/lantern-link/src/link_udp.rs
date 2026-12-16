@@ -1294,10 +1294,15 @@ impl UdpLink {
                         p.last_answer = now;
                         let pkt = packet(me, Kind::SessionReply, &[&st.to_le_bytes()[..], reply].concat());
                         let _ = self.send_to(addr, &pkt);
-                    } else if !(from == p.addr && p.session.is_some()) {
-                        // Not while a session works at this address: a
-                        // start played back with the PC's own address would
-                        // hold up the real PC's next start (it restarted).
+                    } else if from == p.addr && p.session.is_some() {
+                        // Not held while a session works at this address:
+                        // a start played back with the PC's own address
+                        // would hold up the real PC's next start (it
+                        // restarted). Counted as an answer instead, so
+                        // replays still cost at most a few key exchanges a
+                        // second.
+                        p.last_answer = now;
+                    } else {
                         self.hold_starts_from(from, now);
                     }
                     return;
@@ -2988,6 +2993,28 @@ mod tests {
         a.handle(known, &fresh);
         assert!(a.peers[&bi].their_stamp > before, "the real PC's new start is taken");
         assert!(a.peers[&bi].ready());
+    }
+
+    /// Old starts played back with the PC's own address during a session
+    /// count as answers, so a flood of them costs a few key exchanges a
+    /// second at most, not one each.
+    #[test]
+    fn old_starts_played_back_during_a_session_are_limited() {
+        let (mut a, b) = ready_pair();
+        let bi = b.id();
+        let known = a.peer_addr(bi).unwrap();
+        let taken = a.clock();
+        a.peers.get_mut(&bi).unwrap().their_stamp = taken;
+        a.peers.get_mut(&bi).unwrap().last_answer = 0;
+        a.handle(known, &session_init(&b, &a, taken - 5_000_000));
+        let first = a.peers[&bi].last_answer;
+        assert!(first > 0, "a replay during a session counts as an answer");
+        let refused = a.totals.refused;
+        for _ in 0..50 {
+            a.handle(known, &session_init(&b, &a, taken - 5_000_000));
+        }
+        assert_eq!(a.totals.refused, refused, "the rest wait for the answer gap, before any key exchange");
+        assert!(a.peers[&bi].ready(), "the live session is untouched");
     }
 
     /// A new session (the sending PC restarted, so it counts its blocks

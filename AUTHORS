@@ -2,6 +2,11 @@
 #
 # "Lantern Audio contributors" in the copyright line at the top of each file
 # means the people listed here. To change the owner's public name, change the
-# Owner line below; nothing else in the repo names a person.
+# Owner line below and the three other places that name the owner:
+#   packaging/deb/build-deb.sh (the Maintainer line)
+#   packaging/rpm/lantern-audio.spec (the %changelog entry)
+#   packaging/linux/io.github.fett_ohart.LanternAudio.metainfo.xml (developer name)
+# Nothing else in the repo names a person, apart from the outside code copied
+# into crates/ and assets/vendor, which keeps its own authors.
 
 Owner: Joshua C

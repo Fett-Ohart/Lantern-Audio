@@ -115,8 +115,9 @@ pub fn profiles_path() -> Option<PathBuf> {
 }
 
 /// Make a name safe to show and keep: no control characters, no invisible
-/// zero-width or text-direction characters (which could make a blank-looking
-/// name, a look-alike of another profile, or text shown backwards), no "�"
+/// or blank-looking characters (zero-width, text-direction, Hangul fillers
+/// and the like, which could make a blank-looking name, a look-alike of
+/// another profile, or text shown backwards; see `invisible_format`), no "�"
 /// left at the end by the window cutting a character in half, single spaces,
 /// trimmed. Too long or empty names are refused by the caller.
 pub fn clean_name(raw: &str) -> String {
@@ -660,7 +661,16 @@ mod tests {
     fn invisible_and_text_direction_characters_are_dropped_from_names() {
         let mut s = ProfileStore::default();
         // Names made only of invisible characters end up empty.
-        for raw in ["\u{200B}", "\u{202E}", "\u{FEFF}\u{2066}", " \u{061C} \u{200F} "] {
+        for raw in [
+            "\u{200B}",
+            "\u{202E}",
+            "\u{FEFF}\u{2066}",
+            " \u{061C} \u{200F} ",
+            "\u{3164}",
+            "\u{2800}\u{2800}",
+            "\u{00AD} \u{115F}\u{1160} \u{FFA0}",
+            "\u{034F}\u{17B4}\u{17B5}\u{180B}\u{180C}\u{180D}\u{180E}\u{180F}",
+        ] {
             assert_eq!(s.create(raw), Err(msg::NAME_EMPTY), "{raw:?}");
         }
         assert_eq!(s.active_name(), FIRST_PROFILE, "a blank-looking profile never became active");
@@ -671,6 +681,8 @@ mod tests {
         // No right-to-left override to show the name backwards.
         assert_eq!(s.create("a\u{202E}evil"), Ok("aevil".into()));
         assert_eq!(clean_name("x\u{200C}y\u{200D}z"), "xyz");
+        assert_eq!(s.create("Stre\u{00AD}am\u{3164}"), Err(msg::NAME_TAKEN));
+        assert_eq!(clean_name("Game \u{1F3AE}\u{FE0F}"), "Game \u{1F3AE}\u{FE0F}", "emoji keep their selector");
     }
 
     #[test]

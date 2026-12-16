@@ -49,7 +49,15 @@ COPY
 # Libraries the program links to, worked out by the system's own tool.
 mkdir -p "$work/debian"
 printf 'Source: lantern-audio\n' > "$work/debian/control"
-shlibs=$(cd "$work" && dpkg-shlibdeps -O -e"$root/usr/bin/lantern-audio" 2>/dev/null | sed -n 's/^shlibs:Depends=//p')
+if ! deps=$(cd "$work" && dpkg-shlibdeps -O -e"$root/usr/bin/lantern-audio"); then
+    echo "build-deb: dpkg-shlibdeps couldn't work out the libraries the program needs (see above)." >&2
+    exit 1
+fi
+shlibs=$(printf '%s\n' "$deps" | sed -n 's/^shlibs:Depends=//p')
+if [ -z "$shlibs" ]; then
+    echo "build-deb: dpkg-shlibdeps found no libraries for the program, so the package would install without them." >&2
+    exit 1
+fi
 # QML modules the window uses, which the linker can't see.
 qml="qml6-module-qtqml, qml6-module-qtqml-models, qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-templates, qml6-module-qtquick-window, qml6-module-qtqml-workerscript, qml6-module-qt-labs-platform, qt6-qpa-plugins"
 

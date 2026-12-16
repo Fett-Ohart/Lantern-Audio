@@ -373,7 +373,7 @@ Flickable {
             Txt { objectName: "linknetnote"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim
                 visible: text !== ""; text: page.netOn ? (LinkHub.net_error !== "" ? LinkHub.net_error : page.n.note) : "" }
             Txt { objectName: "linknetversion"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.danger
-                visible: page.netOn && !page.n.paired && (page.n.otherVersion || 0) > 0
+                visible: page.netOn && !page.n.paired && page.n.otherVersion === true
                 text: "The other PC runs a different version of Lantern Link. Update both to the newest version." }
             ReportBox { visible: page.netOn && !page.n.paired && (page.n.report || "") !== ""; report: page.netOn ? (page.n.report || "") : "" }
             // For another copy of Lantern Audio, or when the test app can't reach this PC.

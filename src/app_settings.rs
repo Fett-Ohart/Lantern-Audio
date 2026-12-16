@@ -88,9 +88,30 @@ pub fn clean_pc_name(n: &str) -> String {
     n.trim().chars().take(PC_NAME_MAX).collect::<String>().trim().to_string()
 }
 
-/// Zero-width and text-direction characters (also used for profile names).
+/// Zero-width and text-direction characters, and characters that show as
+/// nothing or as a blank (soft hyphen, Hangul fillers, the empty Braille
+/// pattern, Mongolian selectors and the like), so a name can't look blank
+/// or like another. Emoji presentation (U+FE0F) and tag characters stay,
+/// since emoji need them. Also used for profile names.
 pub(crate) fn invisible_format(c: char) -> bool {
-    matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}' | '\u{061C}')
+    matches!(
+        c,
+        '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2069}'
+            | '\u{FEFF}'
+            | '\u{061C}'
+            | '\u{00AD}'
+            | '\u{034F}'
+            | '\u{115F}'
+            | '\u{1160}'
+            | '\u{17B4}'
+            | '\u{17B5}'
+            | '\u{180B}'..='\u{180F}'
+            | '\u{2800}'
+            | '\u{3164}'
+            | '\u{FFA0}'
+    )
 }
 
 /// The name Lantern Link shows other PCs: the person's own pick, or the
@@ -389,6 +410,13 @@ mod tests {
         assert_eq!(clean_pc_name("\u{202E}\u{200B}"), "");
         // The Arabic letter mark and the rest of U+2060-U+2069 count too.
         assert_eq!(clean_pc_name("A\u{061C}B\u{2065}C"), "ABC");
+        // Blank-looking characters: a name of only these is empty too.
+        let blank = "\u{00AD}\u{034F}\u{115F}\u{1160}\u{17B4}\u{17B5}\u{180B}\u{180C}\u{180D}\u{180E}\u{180F}\u{2800}\u{3164}\u{FFA0}";
+        assert_eq!(clean_pc_name(blank), "");
+        assert_eq!(clean_pc_name(&format!("Desk{blank}PC")), "DeskPC");
+        // Emoji keep what they need.
+        assert_eq!(clean_pc_name("PC \u{2764}\u{FE0F}"), "PC \u{2764}\u{FE0F}");
+        assert_eq!(clean_pc_name("\u{1F3F4}\u{E0067}\u{E0062}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E007F}");
     }
 
     #[test]

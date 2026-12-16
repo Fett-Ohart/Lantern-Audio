@@ -247,6 +247,9 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
     // "Mute the mic", and whether it was just turned off (unmute once).
     let mut mic_muted = false;
     let mut unmute = false;
+    // The cookie of the PipeWire last read: a new one means PipeWire
+    // restarted (maybe not from here), so apps' serials start again.
+    let mut cookie: Option<u64> = None;
     loop {
         let job = match jobs.recv_timeout(every) {
             Ok(j) => Some(j),
@@ -302,6 +305,17 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             log::debug!("PipeWire's list didn't read; looking again");
             every = Duration::from_secs(1);
             continue;
+        }
+        // PipeWire restarted since the last read, even from outside (say
+        // `systemctl --user restart pipewire`): its serials start again, so
+        // a new app could have the serial of one handled before and be
+        // skipped. Every app is looked at again.
+        if graph.cookie.is_some() {
+            if cookie.is_some() && cookie != graph.cookie {
+                log::debug!("PipeWire restarted; looking at every app again");
+                moved.clear();
+            }
+            cookie = graph.cookie;
         }
         // A muted mic is looked at often too, so one plugged in again is
         // muted again at once.
@@ -404,6 +418,10 @@ impl qobject::SoundHub {
             // devices that are loaded now: the running sound uses the old
             // ones until it restarts.
             Ok(w) => {
+                // An earlier save that failed has now worked.
+                if self.problem().to_string() == NOT_WRITTEN {
+                    self.as_mut().set_problem(QString::default());
+                }
                 if w.device || w.guard {
                     log::debug!("sound-device files updated (device file: {}, WirePlumber files: {})", w.device, w.guard);
                 }
@@ -428,9 +446,11 @@ impl qobject::SoundHub {
         if let Some(p) = r.problem {
             self.as_mut().set_problem(QString::from(&p));
         }
-        // Still waiting on the restart the person asked for (nothing has
-        // been shown since), and it was moments ago.
-        let settling = r.settling && self.state().to_string() == "restarting";
+        // The restart the person asked for was moments ago (the worker only
+        // says so within SETTLE of a restart that worked), so a failed read
+        // or missing devices mean "still restarting". Not tied to the state
+        // shown: a read that started before the click can show "on" first.
+        let settling = r.settling;
         let Some(g) = r.graph else {
             self.as_mut().rs().remeter = true;
             if settling {
@@ -442,6 +462,11 @@ impl qobject::SoundHub {
             self.as_mut().set_problem(QString::from(NOT_FOUND));
             return;
         };
+        if sg::pipewire_restarted(&self.rust().graph, &g) {
+            // PipeWire restarted from outside (no failed read in between):
+            // the meters' listeners were on the old one.
+            self.as_mut().rs().remeter = true;
+        }
         let mic_before = self.rust().graph.beacn_mic().map(|n| n.name.clone());
         let first = !self.rust().read;
         let listen_before = sg::listening_device(&self.rust().graph, self.rust().saved.listen_on.as_deref());
@@ -732,6 +757,66 @@ mod tests {
         jobs.send(super::Job::Restart).unwrap();
         assert!(wait_for(&reports, |r| r.graph.is_none() && r.settling && r.restarted), "the first failed read says so");
         assert!(wait_for(&reports, |r| r.graph.is_some() && r.settling), "and it's read again within seconds");
+    }
+
+    /// A PipeWire read from a script: Lantern's devices loaded and one app
+    /// (serial 40) playing on the speakers. `cookie` is PipeWire's cookie.
+    struct Scripted {
+        cookie: std::sync::Arc<std::sync::Mutex<u64>>,
+        moves: std::sync::Arc<std::sync::Mutex<Vec<u32>>>,
+    }
+    impl Tools for Scripted {
+        fn dump(&mut self) -> Result<String, String> {
+            let c = *self.cookie.lock().unwrap();
+            let you = crate::pw_config::mix_node(0);
+            let music = crate::pw_config::channel_node(2);
+            Ok(format!(
+                r#"[{{"id":0,"type":"PipeWire:Interface:Core","info":{{"cookie":{c}}}}},
+                    {{"id":31,"type":"PipeWire:Interface:Node","info":{{"props":{{"node.name":"{you}","media.class":"Audio/Sink","object.serial":31}}}}}},
+                    {{"id":32,"type":"PipeWire:Interface:Node","info":{{"props":{{"node.name":"{music}","media.class":"Audio/Sink","object.serial":32}}}}}},
+                    {{"id":33,"type":"PipeWire:Interface:Node","info":{{"props":{{"node.name":"alsa_output.pci-0000_00_1f.3.analog-stereo","media.class":"Audio/Sink","object.serial":33}}}}}},
+                    {{"id":40,"type":"PipeWire:Interface:Node","info":{{"props":{{"node.name":"pretend.music","application.name":"Music player","media.class":"Stream/Output/Audio","object.serial":40}}}}}},
+                    {{"id":90,"type":"PipeWire:Interface:Link","info":{{"output-node-id":40,"input-node-id":33}}}}]"#
+            ))
+        }
+        fn apply(&mut self, c: &crate::sound_graph::Change) -> Result<(), String> {
+            if let crate::sound_graph::Change::Target { id, .. } = c {
+                self.moves.lock().unwrap().push(*id);
+            }
+            Ok(())
+        }
+        fn restart(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    /// After PipeWire restarts from outside, serials start again: a new app
+    /// with the serial of one handled before still goes to its channel.
+    #[test]
+    fn apps_are_looked_at_again_after_pipewire_restarts_from_outside() {
+        let cookie = std::sync::Arc::new(std::sync::Mutex::new(1u64));
+        let moves = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (jobs, reports) = run_worker(Box::new(Scripted { cookie: cookie.clone(), moves: moves.clone() }));
+        let job = || super::Job::Sync { mixer: Box::default(), listen: None, apps: [("Music player".to_string(), 2usize)].into(), mic_muted: false };
+        let next = || reports.recv_timeout(std::time::Duration::from_secs(8)).expect("a report");
+        jobs.send(job()).unwrap();
+        next();
+        assert_eq!(*moves.lock().unwrap(), [40], "the app goes to its channel");
+        // Read again with the same PipeWire: it was handled (moved back
+        // elsewhere by hand, as far as Lantern knows), so it's left alone.
+        jobs.send(job()).unwrap();
+        next();
+        assert_eq!(*moves.lock().unwrap(), [40]);
+        // PipeWire restarted from outside: serial 40 is a new app now.
+        *cookie.lock().unwrap() = 2;
+        jobs.send(job()).unwrap();
+        for _ in 0..3 {
+            next();
+            if moves.lock().unwrap().len() == 2 {
+                break;
+            }
+        }
+        assert_eq!(*moves.lock().unwrap(), [40, 40], "the new app with an old serial still goes to its channel");
     }
 
     #[test]

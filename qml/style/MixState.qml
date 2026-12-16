@@ -80,6 +80,9 @@ QtObject {
         if (c.linked) chans.setProperty(i, other, clamp(c[other] + v - c[which]))
         chans.setProperty(i, which, v)
     }
+    // Move just one fader, whether or not the channel is linked (the
+    // Listening volume: only how loud you hear, never the Stream mix).
+    function setOneLevel(i, which, v) { chans.setProperty(i, which, clamp(v)) }
     function toggleMute(i, which) {
         var k = which === "you" ? "youMuted" : "streamMuted"
         chans.setProperty(i, k, !chans.get(i)[k])

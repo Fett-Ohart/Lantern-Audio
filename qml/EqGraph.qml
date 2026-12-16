@@ -171,7 +171,7 @@ Item {
                 objectName: "eqhandle:" + eq.prefix + ":" + (index + 1)
                 width: 22; height: 22; radius: 11
                 x: eq.xOf(b.freq) - 11; y: eq.yOf(eq.handleDb(b)) - 11
-                color: isPicked ? eq.t.accent : Qt.rgba(eq.t.accent.r, eq.t.accent.g, eq.t.accent.b, 0.25)
+                color: isPicked ? eq.t.accent : Qt.alpha(eq.t.accent, 0.25)
                 border.color: eq.t.accent; border.width: 1.5
                 opacity: b.on && b.type !== 0 ? 1 : 0.4
                 Txt { anchors.centerIn: parent; text: h.index + 1; font.pixelSize: 11; font.weight: Font.Bold; color: h.isPicked ? eq.t.onAccent : eq.t.text }

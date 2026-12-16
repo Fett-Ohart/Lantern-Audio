@@ -39,8 +39,8 @@ Flickable {
                     readonly property bool on: index === page.sel
                     objectName: "chanrow:" + index
                     width: 204; height: 44; radius: Math.min(page.t.radius, 10)
-                    color: on ? Qt.rgba(page.t.accent.r, page.t.accent.g, page.t.accent.b, 0.14)
-                              : (rowArea.containsMouse ? Qt.rgba(page.t.text.r, page.t.text.g, page.t.text.b, 0.05) : "transparent")
+                    color: on ? Qt.alpha(page.t.accent, 0.14)
+                              : (rowArea.containsMouse ? Qt.alpha(page.t.text, 0.05) : "transparent")
                     Rectangle { x: 12; anchors.verticalCenter: parent.verticalCenter; width: 10; height: 10; radius: 5; color: page.t.chan[row.colorSlot % page.t.chan.length] }
                     Txt { x: 32; anchors.verticalCenter: parent.verticalCenter; text: row.name; width: 160; elide: Text.ElideRight
                         font.weight: row.on ? Font.DemiBold : Font.Normal; color: row.on ? page.t.accent : page.t.text }

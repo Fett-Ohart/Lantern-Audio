@@ -57,7 +57,7 @@ Flickable {
                                 model: 5
                                 Rectangle {
                                     required property int index
-                                    width: 30; height: 72; radius: Math.min(card.s.radius, 6); color: card.s.metal ? "#34373c" : (card.s.light ? card.s.panel : card.s.panel2)
+                                    width: 30; height: 72; radius: Math.min(card.s.radius, 6); color: card.s.metal || card.s.light ? card.s.panel : card.s.panel2
                                     border.color: card.s.border
                                     Rectangle { x: 13; y: 8; width: 4; height: 56; radius: 2; color: card.s.track }
                                     Rectangle { x: 13; y: 64 - height; width: 4; height: 20 + index * 7; radius: 2; color: card.s.chan[index] }
@@ -263,7 +263,7 @@ Flickable {
                 }
             }
             Txt { anchors.verticalCenter: sw.verticalCenter; width: col.width - 70; wrapMode: Text.WordWrap; color: page.t.dim
-                text: "Shows pretend devices and moving meters, so you can try every screen without hardware. Nothing is sent to real devices." }
+                text: "Shows pretend devices and moving meters, so you can try every screen without hardware. Changes to pretend devices go nowhere; real devices still work as usual." }
         }
         Item { width: 1; height: 14 }
         Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: page.t.faint

@@ -40,7 +40,7 @@ ComboBox {
         y: box.height + 2; width: box.width; padding: 4
         implicitHeight: Math.min(contentItem.implicitHeight + 8, 300)
         contentItem: ListView { clip: true; implicitHeight: contentHeight; model: box.popup.visible ? box.delegateModel : null; currentIndex: box.highlightedIndex }
-        background: Rectangle { radius: Math.min(box.t.radius, 8); color: box.t.light ? box.t.panel : (box.t.glow ? "#1a1f45" : box.t.bg2); border.color: box.t.border }
+        background: Rectangle { radius: Math.min(box.t.radius, 8); color: box.t.popup; border.color: box.t.border }
     }
     delegate: ItemDelegate {
         required property int index
@@ -48,7 +48,7 @@ ComboBox {
         width: ListView.view ? ListView.view.width : box.width
         height: 28
         contentItem: Txt { text: modelData; font.pixelSize: box.size; color: index === box.currentIndex ? box.t.accent : box.t.text; verticalAlignment: Text.AlignVCenter }
-        background: Rectangle { radius: 6; color: parent.highlighted || parent.hovered ? Qt.rgba(box.t.accent.r, box.t.accent.g, box.t.accent.b, 0.15) : "transparent" }
+        background: Rectangle { radius: 6; color: parent.highlighted || parent.hovered ? Qt.alpha(box.t.accent, 0.15) : "transparent" }
         highlighted: box.highlightedIndex === index
     }
 }

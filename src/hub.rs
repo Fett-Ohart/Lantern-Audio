@@ -321,15 +321,22 @@ impl Hub {
     }
 
     /// A device the live watcher found or read again.
-    /// The active profile's settings are put back on it (or, if the profile
-    /// has none for this kind of device yet, the device's own settings go
-    /// into the profile).
+    /// A device newly plugged in (or shown with its settings for the first
+    /// time, say after another app let go of it) gets the active profile's
+    /// settings back (or, if the profile has none for this kind of device
+    /// yet, the device's own settings go into the profile). A device that
+    /// was already showing its settings and is only read again ("Look
+    /// again") keeps what it holds now, changes made on the device itself
+    /// included, and that goes into the profile.
     pub fn usb_found(&mut self, info: DeviceInfo, settings: Option<DeviceSettings>) {
         let id = info.id.clone();
+        let was_shown = self.scan.device(&id).is_some_and(|d| d.writable);
         self.scan.upsert(info, settings);
         if let Some(dev) = self.scan.device(&id).filter(|d| d.writable) {
             let profile = self.profiles.active().clone();
-            if profile.has_kind(dev.kind) {
+            if was_shown {
+                self.snapshot(&dev);
+            } else if profile.has_kind(dev.kind) {
                 self.apply_to(&dev, &profile);
             } else {
                 self.snapshot(&dev);
@@ -1178,6 +1185,41 @@ mod tests {
     }
 
     #[test]
+    fn look_again_keeps_changes_made_on_the_device() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.write("usb:1-1", "headphones.level", -20.0).unwrap();
+        let _ = h.take_outbox();
+        // Turned down on the device itself, then Look again reads it.
+        let mut st = mic_settings();
+        st.record(&crate::beacn_model::set_message(&st, "headphones.level", -50.0).unwrap());
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(st));
+        assert_eq!(h.read("usb:1-1", "headphones.level"), Ok(-50.0), "the device's own change stays");
+        assert!(!h.ramping(), "no climb back up");
+        assert!(h.take_outbox().is_empty(), "nothing is sent");
+        assert!(h.shown_profiles().active().values(DeviceKind::Mic).contains(&("headphones.level".into(), -50.0)));
+        // A real unplug and replug still puts the profile back.
+        h.usb_gone("usb:1-1");
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        assert_eq!(h.read("usb:1-1", "headphones.level"), Ok(-50.0));
+        assert!(!h.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn a_device_read_for_the_first_time_after_a_problem_gets_the_profile() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.write("usb:1-1", "mic.gain", 15.0).unwrap();
+        h.usb_gone("usb:1-1");
+        // Plugged back in while another app holds it, then Look again.
+        let mut busy = real("1-1", DeviceKind::Mic);
+        busy.problem = Some("busy".into());
+        h.usb_found(busy, None);
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(15.0));
+    }
+
+    #[test]
     fn a_change_the_device_refused_is_not_kept_in_the_profile() {
         let mut h = Hub::default();
         h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
@@ -1385,6 +1427,18 @@ mod tests {
         h.answer_phantom(false).unwrap();
         assert_eq!(h.read("usb:1-1", "studio.phantom"), Ok(1.0));
         assert_eq!(h.read("usb:1-2", "studio.phantom"), Ok(1.0));
+    }
+
+    #[test]
+    fn look_again_keeps_the_phantom_question_and_the_profile() {
+        let mut h = two_studios_asking();
+        let st = h.scan.settings.get("usb:1-1").cloned();
+        h.usb_found(real("1-1", DeviceKind::Studio), st);
+        assert_eq!(h.phantom_question(), Some("Condenser"));
+        let kept = h.shown_profiles().active().values(DeviceKind::Studio);
+        assert!(kept.contains(&("studio.phantom".into(), 1.0)), "{kept:?}");
+        h.answer_phantom(true).unwrap();
+        assert_eq!(h.read("usb:1-1", "studio.phantom"), Ok(1.0));
     }
 
     #[test]

@@ -23,7 +23,7 @@ Item {
         id: well
         anchors.top: parent.top; anchors.horizontalCenter: parent.horizontalCenter
         width: 50; height: 168; radius: f.t.radius
-        color: f.t.metal ? "#1f2124" : f.t.well
+        color: f.t.well
         border.width: f.selected && f.t.glow ? 1.5 : 1
         border.color: f.selected ? (f.t.metal ? "#5c6068" : Qt.rgba(f.chan.r, f.chan.g, f.chan.b, f.t.light ? 0.55 : 0.7)) : f.t.border
         Rectangle {
@@ -53,7 +53,7 @@ Item {
             height: f.t.metal ? 18 : (f.t.glow ? 22 : 10)
             radius: f.t.capRadius
             color: f.t.cap
-            border.color: f.t.light ? "#c9d1dc" : (f.t.metal ? "#8d8a83" : "transparent")
+            border.color: f.t.light ? f.t.border : (f.t.metal ? "#8d8a83" : "transparent")
             gradient: f.t.metal ? capGrad : null
             scale: drag.pressed ? 1.08 : 1
             Behavior on scale { NumberAnimation { duration: 90 } }
@@ -107,7 +107,7 @@ Item {
         anchors.top: well.bottom; anchors.topMargin: 8; anchors.horizontalCenter: parent.horizontalCenter
         width: 44; height: 44
         radius: f.t.metal ? 22 : f.t.radius
-        color: f.muted ? Qt.rgba(1, 0.25, 0.2, f.t.light ? 0.12 : 0.18) : f.t.panel2
+        color: f.muted ? Qt.alpha(f.t.mute, f.t.light ? 0.12 : 0.18) : f.t.panel2
         border.color: f.muted ? f.t.mute : (btnArea.containsMouse ? f.t.accent : f.t.border)
         border.width: f.muted ? 1.5 : 1
         gradient: f.t.metal && !f.muted ? btnGrad : null

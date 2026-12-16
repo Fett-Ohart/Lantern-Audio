@@ -48,6 +48,50 @@ const GONE_US: u64 = 15_000_000;
 /// Most PCs kept in the saved list.
 const MAX_SAVED: usize = 32;
 
+/// A saved PC's new name is only taken once it has said the same name for
+/// this long while proven in a live session...
+const RENAME_STEADY: Duration = Duration::from_secs(6);
+
+/// ...and at most this often per PC. A plain hello isn't proven, so a PC
+/// faking hellos from a paired PC's address with changing names can't
+/// rewrite the saved list or keep remaking its Link device (a sound
+/// dropout each time).
+const RENAME_EVERY: Duration = Duration::from_secs(60);
+
+/// Watches the name a saved PC says in its hellos and says when to take it.
+#[derive(Default)]
+struct NameWatch {
+    /// The new name heard, and since when it has stayed the same.
+    heard: Option<(String, Instant)>,
+    /// When the saved name was last changed.
+    last_change: Option<Instant>,
+}
+
+impl NameWatch {
+    /// `said` is the name the PC says now, `saved` the name on the list and
+    /// `proven` whether the PC has proven its key in a live session. Gives
+    /// the new name once it should be taken.
+    fn update(&mut self, said: &str, saved: &str, proven: bool, now: Instant) -> Option<String> {
+        if said.is_empty() || said == saved {
+            self.heard = None;
+            return None;
+        }
+        match &self.heard {
+            Some((n, _)) if n == said => {}
+            _ => self.heard = Some((said.to_string(), now)),
+        }
+        let since = self.heard.as_ref().map(|(_, t)| *t)?;
+        let steady = now.saturating_duration_since(since) >= RENAME_STEADY;
+        let not_too_soon = self.last_change.is_none_or(|t| now.saturating_duration_since(t) >= RENAME_EVERY);
+        if proven && steady && not_too_soon {
+            self.heard = None;
+            self.last_change = Some(now);
+            return Some(said.to_string());
+        }
+        None
+    }
+}
+
 /// After a mix or a Link device couldn't be opened or stopped working (say
 /// PipeWire restarted), wait this long before trying again; the loop runs
 /// every millisecond.
@@ -298,6 +342,8 @@ struct LiveState {
     /// Packets from a copy of another version of Lantern Link so far, and
     /// when the last new one came (the page says so for a while).
     other_version: (u64, Option<Instant>),
+    /// New names heard from saved PCs, taken only once they're steady.
+    names: HashMap<LinkId, NameWatch>,
 }
 
 /// How long the page says another version was heard from (30 s).
@@ -356,8 +402,9 @@ impl LiveState {
                     if let Some((_, key, name)) = saved_key {
                         let address = self.link.peer_addr(id).map(|a| a.to_string()).unwrap_or_default();
                         if let Some(s) = self.saved_mut(id) {
+                            // A PC paired before keeps its saved name here: a
+                            // new name is taken below once it's steady.
                             s.key = key;
-                            s.name = clean_name(&name);
                             s.address = address;
                         } else {
                             if self.saved.len() >= MAX_SAVED {
@@ -390,11 +437,20 @@ impl LiveState {
         }
         // Keep saved PCs' addresses and names up to date when they move or
         // the other PC is renamed. Only a paired PC at its known address
-        // can rename itself (see Hello in link_udp).
+        // can rename itself (see Hello in link_udp), but a hello isn't
+        // proven, so a new name is only taken once it has stayed the same
+        // for a while, and at most once a minute (NameWatch). Until then the
+        // saved name is used everywhere: the list, the page and the Link
+        // device's label.
         let mut moved = false;
+        let now = Instant::now();
+        self.names.retain(|id, _| self.saved.iter().any(|s| s.id() == *id));
         for i in 0..self.saved.len() {
             let id = self.saved[i].id();
-            if !self.paired_here(id) {
+            let proven = self.paired_here(id);
+            let said = self.link.peer(id).map(|p| clean_name(&p.name)).unwrap_or_default();
+            let new_name = self.names.entry(id).or_default().update(&said, &self.saved[i].name, proven, now);
+            if !proven {
                 continue;
             }
             if let Some(a) = self.link.peer_addr(id).map(|a| a.to_string())
@@ -403,10 +459,7 @@ impl LiveState {
                 self.saved[i].address = a;
                 moved = true;
             }
-            if let Some(name) = self.link.peer(id).map(|p| clean_name(&p.name))
-                && !name.is_empty()
-                && self.saved[i].name != name
-            {
+            if let Some(name) = new_name {
                 self.saved[i].name = name;
                 moved = true;
                 // Made again with the new name, so the Link device's label
@@ -539,14 +592,17 @@ impl LiveState {
             .link
             .peers()
             .into_iter()
-            // A PC that was only remembered, or was removed, shows once it's
-            // heard from again.
+            // A saved PC always shows (as away until it proves its key); a
+            // PC that isn't saved shows while it's heard from.
             .filter(|p| {
                 self.saved.iter().any(|s| s.id() == p.id) || p.state != PeerState::Found || self.link.quiet_us(p.id).is_some_and(|q| q < GONE_US)
             })
             .map(|p| {
                 let saved = self.saved.iter().find(|s| s.id() == p.id);
                 let state = match &p.state {
+                    // A saved PC is remembered as Found until it starts a
+                    // session: it's paired, just not around (or not proven).
+                    PeerState::Found if saved.is_some() => "away",
                     PeerState::Found => "found",
                     PeerState::ShowingCode { .. } => "showing",
                     PeerState::WaitingForCode => "waiting",
@@ -557,12 +613,13 @@ impl LiveState {
                 json!({
                     "id": hex(&p.id.0),
                     "short": p.id.short(),
-                    "name": p.name,
+                    // A saved PC goes by its saved name (see NameWatch).
+                    "name": saved.map(|s| s.name.clone()).unwrap_or_else(|| p.name.clone()),
                     // Shown only when the person presses Show.
                     "address": p.address,
                     "state": state,
                     "code": code,
-                    "here": self.around(p.id) || (p.state != PeerState::Paired && self.link.quiet_us(p.id).is_some_and(|q| q < GONE_US)),
+                    "here": self.around(p.id) || (state != "away" && p.state != PeerState::Paired && self.link.quiet_us(p.id).is_some_and(|q| q < GONE_US)),
                     "saved": saved.is_some(),
                     "way": saved.map(|s| s.way.key()).unwrap_or("send"),
                     "mix": saved.map(|s| s.mix.as_str()).unwrap_or("stream"),
@@ -658,6 +715,7 @@ impl LinkLive {
             retry_mix: HashMap::new(),
             retry_out: HashMap::new(),
             other_version: (0, None),
+            names: HashMap::new(),
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let (st, sp) = (state.clone(), stop.clone());
@@ -914,9 +972,13 @@ mod tests {
         (mk("Gaming PC", pa, pb, "a.json"), mk("Stream PC", pb, pa, "b.json"))
     }
 
-    fn wait(mut cond: impl FnMut() -> bool) -> bool {
+    fn wait(cond: impl FnMut() -> bool) -> bool {
+        wait_up_to(Duration::from_secs(10), cond)
+    }
+
+    fn wait_up_to(limit: Duration, mut cond: impl FnMut() -> bool) -> bool {
         let t = Instant::now();
-        while t.elapsed() < Duration::from_secs(10) {
+        while t.elapsed() < limit {
             if cond() {
                 return true;
             }
@@ -1118,13 +1180,15 @@ mod tests {
         assert_eq!(saved[0].name, "Gaming PC");
         assert_eq!(saved[0].way, Way::Receive);
         // Both start again with new locks: the old pairing can't be used
-        // by a different key, so the saved PC shows as away, not paired.
+        // by a different key, so the saved PC shows as away (paired, not
+        // around), not paired and not as a PC to pair with.
         let heard = Heard::default();
         let b2 = LinkLive::start("Stream PC", &format!("127.0.0.1:{pb}"), NoiseLock::generate().unwrap(), vec![SocketAddr::from(([127, 0, 0, 1], pa))], Some(file.clone()), fake(&heard)).unwrap();
         let snap = b2.snapshot();
         let p = pc(&snap, "Gaming PC").unwrap();
         assert_eq!(p["saved"], true);
-        assert_ne!(p["state"], "paired", "nothing is paired until the saved PC proves its key");
+        assert_eq!(p["state"], "away", "nothing is paired until the saved PC proves its key: {p}");
+        assert_eq!(p["here"], false);
         // Removing it takes it off the list.
         b2.forget(p["id"].as_str().unwrap()).unwrap();
         assert!(pc(&b2.snapshot(), "Gaming PC").is_none());
@@ -1205,11 +1269,44 @@ mod tests {
         drop(b);
         let hb2 = Heard::default();
         let b2 = start("Studio PC", pb, pa, "b", &hb2);
-        assert!(wait(|| load_saved(&dir.join("a.json")).first().is_some_and(|s| s.name == "Studio PC")), "saved under the new name");
+        // The new name is taken once it has stayed the same for a while.
+        let long = Duration::from_secs(20);
+        assert!(wait_up_to(long, || load_saved(&dir.join("a.json")).first().is_some_and(|s| s.name == "Studio PC")), "saved under the new name");
         assert!(wait(|| label(&ha).as_deref() == Some("Lantern Link: from Studio PC")), "{:?}", ha.opened.lock().unwrap());
         assert!(wait(|| pc(&a.live.snapshot(), "Studio PC").is_some_and(|p| p["playing"] == true)));
         drop((a, b2));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A saved PC's new name is only taken once it's steady and proven, and
+    /// at most once a minute: names that keep changing (faked hellos) never
+    /// touch the saved list or the Link device.
+    #[test]
+    fn a_new_name_is_taken_only_once_steady_and_proven() {
+        let t0 = Instant::now();
+        let s = |n: u64| t0 + Duration::from_millis(n);
+        let mut w = NameWatch::default();
+        // The same name as saved: nothing to do.
+        assert_eq!(w.update("Stream PC", "Stream PC", true, s(0)), None);
+        // Names that keep changing are never taken.
+        for i in 0..100u64 {
+            let n = if i % 2 == 0 { "Fake A" } else { "Fake B" };
+            assert_eq!(w.update(n, "Stream PC", true, s(i * 500)), None);
+        }
+        // A steady name, but not proven: not taken.
+        let mut w = NameWatch::default();
+        assert_eq!(w.update("Studio PC", "Stream PC", false, s(0)), None);
+        assert_eq!(w.update("Studio PC", "Stream PC", false, s(7000)), None);
+        // Proven, but not steady long enough yet.
+        let mut w = NameWatch::default();
+        assert_eq!(w.update("Studio PC", "Stream PC", true, s(0)), None);
+        assert_eq!(w.update("Studio PC", "Stream PC", true, s(5000)), None);
+        assert_eq!(w.update("Studio PC", "Stream PC", true, s(6000)).as_deref(), Some("Studio PC"));
+        // Another new name soon after waits for a minute since the last one.
+        assert_eq!(w.update("Desk PC", "Studio PC", true, s(10_000)), None);
+        assert_eq!(w.update("Desk PC", "Studio PC", true, s(30_000)), None);
+        assert_eq!(w.update("Desk PC", "Studio PC", true, s(65_999)), None);
+        assert_eq!(w.update("Desk PC", "Studio PC", true, s(66_000)).as_deref(), Some("Desk PC"));
     }
 
     /// A copy of another version of Lantern Link is said on the page.

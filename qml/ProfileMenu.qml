@@ -105,7 +105,7 @@ Item {
                     objectName: "profilemenu:" + modelData.id
                     width: 248; height: 30; radius: 6
                     enabled: !modelData.off
-                    color: (item.containsMouse || activeFocus) && !modelData.off ? Qt.rgba(root.t.accent.r, root.t.accent.g, root.t.accent.b, 0.15) : "transparent"
+                    color: (item.containsMouse || activeFocus) && !modelData.off ? Qt.alpha(root.t.accent, 0.15) : "transparent"
                     Accessible.role: Accessible.MenuItem
                     Accessible.name: modelData.text
                     Accessible.onPressAction: root.choose(modelData.id)

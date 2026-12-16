@@ -30,7 +30,7 @@ Item {
     Rectangle {
         id: box
         anchors.centerIn: parent; width: 22; height: 22; radius: rc.t.metal ? 2 : 11
-        color: rc.active ? (rc.t.metal ? "#1d2a1c" : rc.t.accent) : (cellArea.containsMouse ? Qt.rgba(rc.t.accent.r, rc.t.accent.g, rc.t.accent.b, 0.12) : "transparent")
+        color: rc.active ? (rc.t.metal ? "#1d2a1c" : rc.t.accent) : (cellArea.containsMouse ? Qt.alpha(rc.t.accent, 0.12) : "transparent")
         border.color: rc.active ? rc.t.accent : rc.t.faint; border.width: 1.5
         Icon { anchors.centerIn: parent; width: 16; height: 16; lw: 2.4; name: rc.active ? "on" : "off"
             color: rc.active ? (rc.t.metal ? rc.t.accent : rc.t.onAccent) : rc.t.faint }

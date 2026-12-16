@@ -46,7 +46,7 @@ Flickable {
                     id: rr
                     required property int index; required property string name; required property string about; required property string on
                     width: 1148; height: 48; radius: Math.min(page.t.radius, 10)
-                    color: index % 2 ? "transparent" : Qt.rgba(page.t.text.r, page.t.text.g, page.t.text.b, 0.03)
+                    color: index % 2 ? "transparent" : Qt.alpha(page.t.text, 0.03)
                     Column {
                         x: 10; anchors.verticalCenter: parent.verticalCenter; width: 230
                         Txt { text: rr.name; font.weight: Font.DemiBold }

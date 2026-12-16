@@ -40,7 +40,8 @@ fn find_all() -> Vec<(DeviceLocation, DeviceType)> {
 fn permission_hint() {
     eprintln!(
         "If a device shows up but can't be opened, your user may not have access to it.\n\
-         See packaging/udev/README.md for the udev rule, then unplug and replug the device."
+         Open Lantern Audio's Devices page and press \"Allow Lantern Audio to use your Beacn gear\"\n\
+         (or, from the source code, see packaging/udev/README.md), then unplug and replug the device."
     );
 }
 

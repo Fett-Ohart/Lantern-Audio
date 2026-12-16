@@ -91,12 +91,14 @@ Flickable {
         }
         // Pretend only: a second device to listen on isn't made yet.
         Drop { visible: page.demo; x: 14; y: 58; width: 220; model: ["Speakers", "Desk headset"] }
-        // How loud you hear Your mix: the same as Main Out's top fader.
+        // How loud you hear Your mix: the same as Main Out's top fader. Only
+        // that one: a linked Main Out would also move the Stream mix, and
+        // your audience would hear the change.
         Slider {
             id: listen; objectName: "listeningvolume"
             x: 250; y: 26; width: 200; from: 0; to: 1; value: page.mainYou
             Accessible.name: "Listening volume"
-            onMoved: MixState.setLevel(0, "you", value)
+            onMoved: MixState.setOneLevel(0, "you", value)
             background: Rectangle { x: listen.leftPadding; y: listen.topPadding + listen.availableHeight / 2 - 2; width: listen.availableWidth; height: 4; radius: 2; color: page.t.track
                 border.color: listen.visualFocus ? page.t.accent : page.t.border; border.width: listen.visualFocus ? 2 : 1
                 Rectangle { width: listen.visualPosition * parent.width; height: 4; radius: 2; color: page.t.accent } }

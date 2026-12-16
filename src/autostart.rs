@@ -48,13 +48,23 @@ pub fn program() -> Option<PathBuf> {
 /// programs they start, so a copy installed normally but started from
 /// another AppImage would otherwise point the login entry at that one.
 fn program_from(exe: Option<PathBuf>, appimage: Option<OsString>, appdir: Option<OsString>) -> Option<PathBuf> {
-    let exe = exe.filter(|p| p.is_absolute());
+    let exe = exe.map(undeleted).filter(|p| p.is_absolute());
     let inside = appdir
         .map(PathBuf::from)
         .filter(|d| d.is_absolute())
         .is_some_and(|d| exe.as_ref().is_some_and(|e| e.starts_with(&d)));
     let appimage = appimage.filter(|_| inside).map(PathBuf::from).filter(|p| p.is_absolute() && p.is_file());
     appimage.or(exe)
+}
+
+/// The running file's path without the " (deleted)" Linux adds once the
+/// file was replaced while running (a package upgrade, say). The new copy
+/// is at the plain path. A file really named that way is kept as it is.
+fn undeleted(exe: PathBuf) -> PathBuf {
+    match exe.to_str().and_then(|s| s.strip_suffix(" (deleted)")) {
+        Some(plain) if !exe.exists() => PathBuf::from(plain),
+        _ => exe,
+    }
 }
 
 /// Quote a path for a desktop entry's `Exec=` line. The quoting rules
@@ -267,6 +277,23 @@ mod tests {
         assert_eq!(program_from(Some(PathBuf::from("lantern-audio")), os(&image), os(Path::new("."))), None);
         assert_eq!(program_from(Some(inner.clone()), Some("Lantern.AppImage".into()), os(mount)), Some(inner));
         assert_eq!(program_from(None, os(&image), os(mount)), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_program_replaced_while_running_is_started_from_its_plain_path() {
+        // After a package upgrade the running file reads as "... (deleted)".
+        let gone = PathBuf::from("/nonexistent-lantern/usr/bin/lantern-audio (deleted)");
+        assert_eq!(program_from(Some(gone), None, None), Some(PathBuf::from("/nonexistent-lantern/usr/bin/lantern-audio")));
+        let e = entry(&program_from(Some(PathBuf::from("/usr/bin/lantern-audio (deleted)")), None, None).unwrap()).unwrap();
+        assert!(e.contains("\nExec=\"/usr/bin/lantern-audio\" login\n"), "{e}");
+        // A file that really has that name is left alone.
+        let dir = std::env::temp_dir().join(format!("lantern-autostart-{}-deleted", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let odd = dir.join("lantern-audio (deleted)");
+        std::fs::write(&odd, "").unwrap();
+        assert_eq!(program_from(Some(odd.clone()), None, None), Some(odd));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -30,6 +30,7 @@ Item {
     property real studioLightBefore: 0
     property real noteGainBefore: 0
     property real clockBefore: 0
+    property real scrollBefore: 0
     property string confBefore: ""
     readonly property var pageNames: ["mixer", "devices", "channel", "mic", "headphones", "routing", "settings", "link"]
 
@@ -309,6 +310,21 @@ Item {
             var y = far.mapToItem(fl, 0, 0).y
             check("Tab to a control out of sight scrolls the page to it", y >= 0 && y + far.height <= fl.height, y)
             far.focus = false
+            // A dial only half in sight, clicked with the real mouse: it takes
+            // focus, but the page mustn't scroll under the pointer.
+            var k = findIn(st.pageItem(3), "knob:compressor.threshold")
+            fl.contentY = Math.max(0, k.mapToItem(fl.contentItem, 0, 0).y + 16 + k.size / 2 + 10 - fl.height)
+            st.scrollBefore = fl.contentY
+            var p = k.mapToItem(null, k.width / 2, 16 + k.size / 2)
+            diagnostics.drag(p.x, p.y, p.x, p.y, 1)
+        })
+        wait(); wait()
+        step("", function () {
+            var k = findIn(st.pageItem(3), "knob:compressor.threshold")
+            var fl = k; while (fl && fl.contentY === undefined) fl = fl.parent
+            check("a click on a half-hidden dial gives it focus", k.activeFocus)
+            check("and doesn't scroll the page under the pointer", fl.contentY === st.scrollBefore, st.scrollBefore + " -> " + fl.contentY)
+            k.focus = false
             fl.contentY = 0
         })
         step("", function () { win.width = st.sizeBefore[0]; win.height = st.sizeBefore[1] })

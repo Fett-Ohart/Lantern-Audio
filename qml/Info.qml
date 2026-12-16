@@ -65,14 +65,18 @@ Item {
     Popup {
         id: bubble
         objectName: info.name !== "" ? "infotext:" + info.name : ""
-        y: info.height + 6; x: -8
+        // Parented to the click area, so a press anywhere on it (even just
+        // outside the circle) isn't a press outside, which would close the
+        // bubble only for the click to open it again.
+        parent: area
+        y: area.height; x: -2
         // Below the (?), or above it when there's no room below (near the
         // foot of the window), so it never covers its own (?).
         onAboutToShow: {
             const below = info.mapToItem(null, 0, info.height).y + 6
             const room = info.Window.height - margins
             y = below + implicitHeight > room && below - info.height - 12 - implicitHeight >= margins
-                ? -implicitHeight - 6 : info.height + 6
+                ? -implicitHeight : area.height
         }
         margins: 8
         padding: 10

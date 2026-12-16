@@ -39,6 +39,10 @@ ApplicationWindow {
 
     readonly property var t: Theme.c
     property int page: 0
+    // A page hidden by a click mustn't keep keyboard focus: Space or the
+    // arrows would change its settings out of sight.
+    onPageChanged: Qt.callLater(window.dropHiddenFocus)
+    function dropHiddenFocus() { if (window.activeFocusItem !== null && !window.activeFocusItem.visible) root.forceActiveFocus() }
     readonly property var devices: ({ r: DeviceHub.revision, v: DeviceHub.devices_json ? JSON.parse(DeviceHub.devices_json) : [] }).v
 
     AppSettings { id: settings }
@@ -208,10 +212,16 @@ ApplicationWindow {
     // Not after a click or tap: what was clicked is already in sight, and
     // the page shouldn't jump under the pointer.
     property real pointerAt: 0
+    property Item lastShown: null
     onActiveFocusItemChanged: Qt.callLater(window.showFocus)
     function showFocus() {
         const it = window.activeFocusItem
-        if (!it || pointer.active || Date.now() - pointerAt < 250) return
+        // Focus coming back (window active again, a popup closed) isn't a move.
+        let inRoot = false
+        for (let q = it; q; q = q.parent) if (q === root) { inRoot = true; break }
+        if (!inRoot || it === lastShown) return
+        lastShown = it
+        if (pointer.active || Date.now() - pointerAt < 250) return
         const m = 8
         for (let child = it, p = it.parent; p; child = p, p = p.parent) {
             // A Flickable, and the focused item is inside what it scrolls.
@@ -287,8 +297,6 @@ ApplicationWindow {
         objectName: "root"
         anchors.fill: parent
         anchors.margins: window.shadow
-        // Sees every press and release without taking it (see showFocus).
-        PointHandler { id: pointer; acceptedButtons: Qt.AllButtons; onActiveChanged: window.pointerAt = Date.now() }
         Rectangle {
             anchors.fill: parent
             gradient: Gradient { GradientStop { position: 0; color: window.t.bg } GradientStop { position: 1; color: window.t.bg2 } }
@@ -300,7 +308,7 @@ ApplicationWindow {
             width: 76; height: parent.height
             color: window.t.rail
             border.color: window.t.light ? window.t.border : "transparent"
-            Rectangle { visible: window.t.glow; anchors.right: parent.right; width: 1; height: parent.height; color: "#18ffffff" }
+            Rectangle { visible: window.t.glow; anchors.right: parent.right; width: 1; height: parent.height; color: window.t.border }
             Icon { name: "lantern"; color: window.t.accent; width: 26; height: 26; anchors.horizontalCenter: parent.horizontalCenter; y: 14 }
             // With our own title bar, the top of the rail moves the window too.
             Item {
@@ -333,8 +341,8 @@ ApplicationWindow {
                         objectName: "nav:" + pageNo
                         width: 56; height: navCol.itemSize
                         radius: window.t.metal ? 6 : (window.t.glow ? Math.min(18, height / 2 - 4) : Math.min(window.t.radius + 6, 28, height / 2))
-                        color: on ? (window.t.metal ? "#2d3a2b" : Qt.rgba(window.t.accent.r, window.t.accent.g, window.t.accent.b, 0.14))
-                                  : (navArea.containsMouse ? Qt.rgba(window.t.text.r, window.t.text.g, window.t.text.b, 0.06) : "transparent")
+                        color: on ? window.t.navOn
+                                  : (navArea.containsMouse ? Qt.alpha(window.t.text, 0.06) : "transparent")
                         border.color: on && window.t.metal ? window.t.accent : "transparent"
                         border.width: on && window.t.metal ? 1 : 0
                         Rectangle { visible: navItem.on && !window.t.metal; width: 3; height: 26; radius: 2; color: window.t.accent; anchors.verticalCenter: parent.verticalCenter; x: -10 }
@@ -369,7 +377,7 @@ ApplicationWindow {
                     visible: window.trayWorks && !window.ownBar
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: 40; height: 40; radius: 12
-                    color: hideArea.containsMouse ? Qt.rgba(window.t.text.r, window.t.text.g, window.t.text.b, 0.06) : "transparent"
+                    color: hideArea.containsMouse ? Qt.alpha(window.t.text, 0.06) : "transparent"
                     Icon { anchors.centerIn: parent; name: "tray"; width: 22; height: 22; lw: 1.8; color: hideArea.containsMouse ? window.t.accent : window.t.faint }
                     MouseArea { id: hideArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: window.hideToTray() }
                     ToolTip.visible: hideArea.containsMouse || hideButton.activeFocus; ToolTip.delay: 500; ToolTip.text: "Hide to the tray"
@@ -389,7 +397,7 @@ ApplicationWindow {
                     objectName: "demobadge"
                     visible: settings.demo
                     anchors.horizontalCenter: parent.horizontalCenter
-                    width: 60; height: 22; radius: 11; color: Qt.rgba(window.t.accent2.r, window.t.accent2.g, window.t.accent2.b, 0.2)
+                    width: 60; height: 22; radius: 11; color: Qt.alpha(window.t.accent2, 0.2)
                     Txt { anchors.centerIn: parent; text: "Demo"; font.pixelSize: 11; color: window.t.accent2 }
                 }
             }
@@ -501,6 +509,8 @@ ApplicationWindow {
                     x: 16; anchors.verticalCenter: parent.verticalCenter
                     width: parent.width - 56; wrapMode: Text.WordWrap
                     text: DeviceHub.notice
+                    // A new note gets its own full time on screen.
+                    onTextChanged: if (noticeText.text !== "") noticeTimer.restart()
                 }
                 Txt {
                     id: noticeClose
@@ -522,6 +532,7 @@ ApplicationWindow {
                     }
                 }
                 Timer {
+                    id: noticeTimer
                     running: notice.visible; interval: 9000
                     onTriggered: noticeClose.hide()
                 }
@@ -536,7 +547,7 @@ ApplicationWindow {
         anchors.fill: root
         color: "transparent"
         border.width: 1
-        border.color: window.t.light ? "#33000000" : "#2effffff"
+        border.color: window.t.edge
     }
 
     // Resizing from the edges and corners, done by the desktop so it feels
@@ -561,6 +572,10 @@ ApplicationWindow {
         Grip { edges: Qt.BottomEdge | Qt.LeftEdge; cursorShape: Qt.SizeBDiagCursor; x: 0; y: parent.height - height; width: grips.g + 6; height: grips.g + 6 }
         Grip { edges: Qt.BottomEdge | Qt.RightEdge; cursorShape: Qt.SizeFDiagCursor; x: parent.width - width; y: parent.height - height; width: grips.g + 6; height: grips.g + 6 }
     }
+
+    // Sees every press and release without taking it (see showFocus). Last
+    // and on top, so it sees a press even when a control below takes it.
+    Item { anchors.fill: parent; PointHandler { id: pointer; acceptedButtons: Qt.AllButtons; onActiveChanged: window.pointerAt = Date.now() } }
 
     // The self-test drives the real window (`lantern-audio selftest`).
     Loader {

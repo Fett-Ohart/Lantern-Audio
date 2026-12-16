@@ -41,6 +41,23 @@ pub struct Graph {
     pub nodes: Vec<Node>,
     /// The output the user picked as the computer's default, by node name.
     pub configured_default: Option<String>,
+    /// The running PipeWire's cookie (a random number each time PipeWire
+    /// starts), when pw-dump gave it. A new cookie means PipeWire restarted,
+    /// even if nothing here asked it to.
+    pub cookie: Option<u64>,
+}
+
+/// Whether a node is a Beacn device's, by its ALSA name. The name comes from
+/// the USB device's own names, so it's matched whatever the case ("BEACN").
+pub fn is_beacn(n: &Node) -> bool {
+    n.name.to_ascii_lowercase().contains("beacn")
+}
+
+/// PipeWire restarted between these two reads (its cookie changed): the
+/// meters' listeners and the apps' serials from before belong to the old
+/// one. False when either read has no cookie.
+pub fn pipewire_restarted(before: &Graph, after: &Graph) -> bool {
+    matches!((before.cookie, after.cookie), (Some(a), Some(b)) if a != b)
 }
 
 impl Graph {
@@ -57,11 +74,11 @@ impl Graph {
     }
     /// The Beacn mic's node: a Mic or a Studio (its own mic input).
     pub fn beacn_mic(&self) -> Option<&Node> {
-        self.nodes.iter().find(|n| n.class == "Audio/Source" && n.name.starts_with("alsa_input.") && n.name.contains("Beacn") && pw_config::usable_node_name(&n.name))
+        self.nodes.iter().find(|n| n.class == "Audio/Source" && n.name.starts_with("alsa_input.") && is_beacn(n) && pw_config::usable_node_name(&n.name))
     }
     /// The Beacn headphone output, if one is plugged in.
     pub fn beacn_output(&self) -> Option<&Node> {
-        self.outputs().into_iter().find(|n| n.name.starts_with("alsa_output.") && n.name.contains("Beacn"))
+        self.outputs().into_iter().find(|n| n.name.starts_with("alsa_output.") && is_beacn(n))
     }
     /// Apps playing sound (not Lantern Audio's own streams).
     pub fn apps(&self) -> Vec<&Node> {
@@ -79,11 +96,14 @@ pub fn parse(dump: &str) -> Graph {
     let mut nodes: BTreeMap<u64, Node> = BTreeMap::new();
     let mut links = Vec::new();
     let mut configured_default = None;
+    let mut cookie = None;
     for o in &objects {
         let kind = o.get("type").and_then(|v| v.as_str()).unwrap_or("");
         let info = o.get("info").unwrap_or(&Value::Null);
         let Some(id) = o.get("id").and_then(|v| v.as_u64()) else { continue };
-        if kind.ends_with(":Node") {
+        if kind.ends_with(":Core") {
+            cookie = info.get("cookie").and_then(|v| v.as_u64());
+        } else if kind.ends_with(":Node") {
             let p = info.get("props").unwrap_or(&Value::Null);
             let serial = match p.get("object.serial") {
                 Some(Value::Number(v)) => v.as_u64(),
@@ -132,7 +152,7 @@ pub fn parse(dump: &str) -> Graph {
             from.sends_to.push(to);
         }
     }
-    Graph { nodes: nodes.into_values().collect(), configured_default }
+    Graph { nodes: nodes.into_values().collect(), configured_default, cookie }
 }
 
 /// One change to the running graph.
@@ -438,7 +458,7 @@ pub fn plan(g: &Graph, m: &Mixer, mic: Option<&str>, listen: Option<&str>) -> Ve
 
 /// Every Beacn mic in the graph (a Mic or a Studio's own mic input).
 fn beacn_mics(g: &Graph) -> impl Iterator<Item = &Node> {
-    g.nodes.iter().filter(|n| n.class == "Audio/Source" && n.name.starts_with("alsa_input.") && n.name.contains("Beacn") && pw_config::usable_node_name(&n.name))
+    g.nodes.iter().filter(|n| n.class == "Audio/Source" && n.name.starts_with("alsa_input.") && is_beacn(n) && pw_config::usable_node_name(&n.name))
 }
 
 /// "Mute the mic": every Beacn mic is kept muted in PipeWire while it's on
@@ -576,6 +596,7 @@ impl Pretend {
             p.add(name, app, "Stream/Output/Audio", app);
         }
         p.graph.configured_default = Some("alsa_output.pci-0000_00_1f.3.analog-stereo".into());
+        p.graph.cookie = Some(1);
         p.settle();
         if p.config.as_ref().is_some_and(|c| c.exists()) {
             let _ = p.restart();
@@ -628,6 +649,9 @@ impl Pretend {
 impl Tools for Pretend {
     fn dump(&mut self) -> Result<String, String> {
         let mut objects = Vec::new();
+        if let Some(c) = self.graph.cookie {
+            objects.push(json!({ "id": 0, "type": "PipeWire:Interface:Core", "info": { "cookie": c, "name": "pipewire-0" } }));
+        }
         let ids: BTreeMap<String, u32> = self.graph.nodes.iter().map(|n| (n.name.clone(), n.id)).collect();
         for n in &self.graph.nodes {
             let mut props = json!({ "node.name": n.name, "node.description": n.description, "media.class": n.class, "object.serial": n.serial });
@@ -682,6 +706,8 @@ impl Tools for Pretend {
     /// would: every node it names, linked where the file says.
     fn restart(&mut self) -> Result<(), String> {
         let text = self.config.as_ref().and_then(|c| std::fs::read_to_string(c).ok());
+        // A new PipeWire has a new cookie.
+        self.graph.cookie = Some(self.graph.cookie.unwrap_or(0).wrapping_add(1));
         self.graph.nodes.retain(|n| !n.name.starts_with(PREFIX));
         for n in &mut self.graph.nodes {
             n.sends_to.retain(|t| !t.starts_with(PREFIX));
@@ -745,6 +771,30 @@ impl Tools for Pretend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// pw-dump's Core object carries a cookie that's new each time PipeWire
+    /// starts: a change between two reads means PipeWire restarted.
+    #[test]
+    fn a_new_pipewire_cookie_means_pipewire_restarted() {
+        let dump = |cookie: u64| {
+            format!(
+                r#"[{{"id":0,"type":"PipeWire:Interface:Core","info":{{"cookie":{cookie},"user-name":"me","name":"pipewire-0"}}}},
+                    {{"id":40,"type":"PipeWire:Interface:Node","info":{{"props":{{"node.name":"alsa_input.usb-BEACN_Mic_X-00.mono-fallback","media.class":"Audio/Source","object.serial":40}}}}}}]"#
+            )
+        };
+        let a = parse(&dump(1_234_567));
+        let same = parse(&dump(1_234_567));
+        let b = parse(&dump(7_654_321));
+        assert_eq!(a.cookie, Some(1_234_567));
+        assert!(!pipewire_restarted(&a, &same));
+        assert!(pipewire_restarted(&a, &b));
+        // No cookie (an old pw-dump, or the first read): not a restart.
+        assert!(!pipewire_restarted(&Graph::default(), &b));
+        assert!(!pipewire_restarted(&a, &Graph::default()));
+        // The Beacn mic is found whatever the case of "Beacn" in its name.
+        assert_eq!(a.beacn_mic().map(|n| n.name.as_str()), Some("alsa_input.usb-BEACN_Mic_X-00.mono-fallback"));
+        assert_eq!(plan_mic_mute(&a, true, false).len(), 1, "an upper-case BEACN mic is muted too");
+    }
 
     fn tmpdir(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("lantern-sound-{}-{name}", std::process::id()));

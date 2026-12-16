@@ -6,6 +6,7 @@
 // pretend devices now and real ones later.
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Window
 import LanternAudio
 
 Item {
@@ -16,6 +17,9 @@ Item {
     signal tryDemo()
     readonly property var t: Theme.c
     property int tab: 0
+    // Keys mustn't reach a control on the tab just hidden.
+    onTabChanged: Qt.callLater(page.dropHiddenFocus)
+    function dropHiddenFocus() { if (Window.activeFocusItem !== null && !Window.activeFocusItem.visible) page.forceActiveFocus() }
     readonly property bool studio: DeviceHub.current_kind === "studio"
 
     DevicePicker { id: picker; title: "Mic"; kinds: ["mic", "studio"]; devices: page.devices }
@@ -72,6 +76,7 @@ Item {
                 Column {
                     spacing: 10
                     Row {
+                        id: micKnobs
                         spacing: 6
                         Knob { key: "mic.gain" }
                         Knob { key: "mic.output_gain"; label: "To computer" }
@@ -85,7 +90,15 @@ Item {
                         }
                     }
                     Toggle { key: "mic.mute"; label: "Mute the mic"; helpName: "mute"
-                        help: "While this is on, your computer gets only silence from the mic, so no app and none of Lantern's mixes can hear you." }
+                        help: "While this is on, your computer gets only silence from the mic, so no app and none of Lantern's mixes can hear you. If Lantern Audio is closed while it's on, the mic stays muted until it's plugged in again or the computer restarts." }
+                    // The mute is made in PipeWire, so without it there's none.
+                    Txt {
+                        objectName: "mic:mutenote"
+                        visible: SoundHub.state === "missing" && DeviceHub.current_id.indexOf("demo:") !== 0
+                        width: Math.max(240, micKnobs.width); wrapMode: Text.WordWrap
+                        font.pixelSize: 12; color: page.t.danger
+                        text: "Lantern Audio can't mute the mic without PipeWire, so it isn't muted now."
+                    }
                     Toggle { visible: page.studio; key: "studio.phantom"; label: "Phantom power (48 V)"; helpName: "phantom"
                         help: "Power that some microphones need through their cable, mostly condenser mics. Only turn it on if your mic needs it." }
                 }

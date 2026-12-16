@@ -42,7 +42,7 @@ Flickable {
         Column {
             spacing: 6
             Txt { text: "Devices"; font.pixelSize: 24; font.weight: Font.Bold }
-            Txt { text: page.demo ? "Demo mode is on, so pretend devices are listed. Nothing is sent to real hardware." : "Beacn devices plugged into this computer. Click one to pick it."; color: page.t.dim }
+            Txt { text: page.demo ? "Demo mode is on, so pretend devices are listed too. Changes to them aren't sent anywhere." : "Beacn devices plugged into this computer. Click one to pick it."; color: page.t.dim }
         }
         Row {
             visible: page.devices.some((d) => !d.demo)
@@ -120,12 +120,12 @@ Flickable {
                         Rectangle {
                             visible: card.sim
                             objectName: "simtag:" + card.modelData.id
-                            width: simTag.width + 16; height: 22; radius: 11; color: Qt.rgba(page.t.accent2.r, page.t.accent2.g, page.t.accent2.b, 0.18)
+                            width: simTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18)
                             Txt { id: simTag; anchors.centerIn: parent; text: "Simulated"; font.pixelSize: 11; color: page.t.accent2 }
                         }
                         Rectangle {
                             visible: card.modelData.demo === true
-                            width: tag.width + 16; height: 22; radius: 11; color: Qt.rgba(page.t.accent2.r, page.t.accent2.g, page.t.accent2.b, 0.18)
+                            width: tag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18)
                             Txt { id: tag; anchors.centerIn: parent; text: "Pretend"; font.pixelSize: 11; color: page.t.accent2 }
                         }
                     }

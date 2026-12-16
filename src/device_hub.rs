@@ -246,6 +246,10 @@ impl Default for DeviceHubRust {
 }
 
 /// -1 with no real Mic or Studio, 1 when any real one is set to muted, else 0.
+/// A Mic or Studio whose settings weren't read (yet) never counts as
+/// unmuted: its mute would read as the default (off), which would unmute
+/// the mic in PipeWire even though the profile says muted. A mute kept for
+/// it still counts, since muting is the safe way.
 fn real_mic_mute(hub: &Hub) -> i32 {
     let mut out = -1;
     for d in hub.devices() {
@@ -255,8 +259,9 @@ fn real_mic_mute(hub: &Hub) -> i32 {
         }
         match hub.read(&d.id, "mic.mute") {
             Ok(v) if v > 0.5 => return 1,
-            Ok(_) => out = 0,
-            Err(_) => {}
+            // `writable` is set once a Mic's or Studio's settings were read.
+            Ok(_) if d.writable => out = 0,
+            _ => {}
         }
     }
     out
@@ -623,12 +628,19 @@ mod tests {
         assert_eq!(real_mic_mute(&h), -1, "pretend devices don't count");
         h.usb_found(real("1-1", DeviceKind::Mix), None);
         assert_eq!(real_mic_mute(&h), -1, "a Mix has no mic");
+        // A Mic found but not read: its mute reads as the default (off),
+        // which must not count as unmuted.
+        h.usb_found(real("1-3", DeviceKind::Mic), None);
+        assert_eq!(real_mic_mute(&h), -1, "an unread mic doesn't count as unmuted");
         h.usb_found(real("1-2", DeviceKind::Mic), Some(settings()));
         assert_eq!(real_mic_mute(&h), 0);
         h.write("usb:1-2", "mic.mute", 1.0).unwrap();
         assert_eq!(real_mic_mute(&h), 1, "whichever device the pages show");
         h.write("usb:1-2", "mic.mute", 0.0).unwrap();
         assert_eq!(real_mic_mute(&h), 0);
+        // A mute kept for the unread mic still counts: muting is safe.
+        h.write("usb:1-3", "mic.mute", 1.0).unwrap();
+        assert_eq!(real_mic_mute(&h), 1);
     }
 
     #[test]

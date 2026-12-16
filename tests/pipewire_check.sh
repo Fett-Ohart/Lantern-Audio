@@ -31,8 +31,8 @@ context.objects = [
       media.class = Audio/Sink audio.position = [ FL FR ] object.linger = true } }
 ]
 CONF
-LANTERN_PW_SAMPLE="$work/cfg/pipewire/pipewire.conf.d/50-lantern-audio.conf" \
-    cargo test --release --quiet --lib -- --ignored --exact pw_config::tests::write_sample_for_pipewire >/dev/null
+(cd "$here" && LANTERN_PW_SAMPLE="$work/cfg/pipewire/pipewire.conf.d/50-lantern-audio.conf" \
+    cargo test --release --quiet --lib -- --ignored --exact pw_config::tests::write_sample_for_pipewire >/dev/null)
 # The live-control test, built now so it starts at once inside PipeWire.
 live=$(cd "$here" && cargo test --release --quiet --lib --no-run --message-format=json 2>/dev/null \
     | python3 -c "import json,sys
