@@ -3,10 +3,12 @@
 // The mixer's channels and routing, shared by the Mixer, Channel and Routing
 // pages so a change on one shows on the others at once.
 //
-// For the foundation this is pretend data. Later it is filled from PipeWire,
-// and the pages stay the same.
+// The names, routing, faders and mutes are saved (sound.json) and, when
+// sound devices are on in Settings, drive PipeWire through SoundHub. The
+// meters' "activity" and the demo apps are pretend data for demo mode.
 pragma Singleton
 import QtQuick
+import LanternAudio
 
 QtObject {
     id: mix
@@ -29,6 +31,21 @@ QtObject {
     // Apps sending sound to each channel (pretend ones in demo mode).
     property var demoApps: [["Desk headset", "Speakers"], ["Lantern mic", "Webcam mic"], ["Voice chat"], ["Music player"], ["Web browser"], ["Steam game"], ["Notifications"], [], []]
     property var noApps: [[], [], [], [], [], [], [], [], []]
+
+    // Real apps playing sound, from SoundHub: [{id, name, channel}].
+    readonly property var liveApps: {
+        try { var a = JSON.parse(SoundHub.apps_json); return Array.isArray(a) ? a : [] } catch (e) { return [] }
+    }
+    // The real apps' names, per channel (none when sound devices are off).
+    readonly property var liveAppNames: {
+        var out = [[], [], [], [], [], [], [], [], []]
+        for (var i = 0; i < liveApps.length; i++) {
+            var a = liveApps[i]
+            if (a.channel >= 2 && a.channel <= 8) out[a.channel].push(String(a.name))
+        }
+        return out
+    }
+    function appsShown(demo) { return demo ? demoApps : liveAppNames }
 
     readonly property var knobChoices: ["Knob: mute all", "Knob: mute stream", "Knob: mute yours"]
     readonly property var pressChoices: ["Press: mute stream", "Press: mute all", "Press: mute yours"]
@@ -69,7 +86,7 @@ QtObject {
     function setLinked(i, on) { chans.setProperty(i, "linked", on) }
     function rename(i, name) {
         name = String(name).trim()
-        if (name.length > 0 && name.length <= 24) chans.setProperty(i, "name", name)
+        if (name.length > 0 && name.length <= 24 && !/[\u0000-\u001f\u007f-\u009f]/.test(name)) chans.setProperty(i, "name", name)
         return chans.get(i).name
     }
     function routed(r, ch) { return ch >= 1 && routes.get(r).on.charAt(ch - 1) === "1" }
@@ -78,4 +95,40 @@ QtObject {
         var s = routes.get(r).on
         routes.setProperty(r, "on", s.substring(0, ch - 1) + (on ? "1" : "0") + s.substring(ch))
     }
+
+    // What SoundHub keeps: the same keys as sound.json's "mixer".
+    function snapshot() {
+        var o = { names: [], you: [], stream: [], youMuted: [], streamMuted: [], routes: [] }
+        for (var i = 0; i < chans.count; i++) {
+            var c = chans.get(i)
+            o.names.push(c.name); o.you.push(c.you); o.stream.push(c.stream)
+            o.youMuted.push(c.youMuted); o.streamMuted.push(c.streamMuted)
+        }
+        for (var r = 0; r < routes.count; r++) o.routes.push(routes.get(r).on)
+        return o
+    }
+    // Put back what was saved. SoundHub has already checked every value.
+    function load(text) {
+        var o
+        try { o = JSON.parse(text) } catch (e) { return }
+        if (!o) return
+        for (var i = 0; i < chans.count; i++) {
+            if (o.names && typeof o.names[i] === "string") chans.setProperty(i, "name", o.names[i])
+            if (o.you && typeof o.you[i] === "number") chans.setProperty(i, "you", o.you[i])
+            if (o.stream && typeof o.stream[i] === "number") chans.setProperty(i, "stream", o.stream[i])
+            if (o.youMuted && typeof o.youMuted[i] === "boolean") chans.setProperty(i, "youMuted", o.youMuted[i])
+            if (o.streamMuted && typeof o.streamMuted[i] === "boolean") chans.setProperty(i, "streamMuted", o.streamMuted[i])
+        }
+        for (var r = 0; r < routes.count; r++)
+            if (o.routes && typeof o.routes[r] === "string") routes.setProperty(r, "on", o.routes[r])
+    }
+
+    // Send changes to SoundHub a moment after the last one, so dragging a
+    // fader doesn't flood PipeWire.
+    property bool ready: false
+    property Timer sender: Timer { interval: 150; onTriggered: SoundHub.update_mixer(JSON.stringify(mix.snapshot())) }
+    function changed() { if (ready) sender.restart() }
+    property Connections chanWatch: Connections { target: mix.chans; function onDataChanged() { mix.changed() } }
+    property Connections routeWatch: Connections { target: mix.routes; function onDataChanged() { mix.changed() } }
+    Component.onCompleted: { load(SoundHub.mixer_json); ready = true; sender.restart() }
 }

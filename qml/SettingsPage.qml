@@ -147,6 +147,52 @@ Flickable {
             text: "With your desktop's title bar on Wayland, its minimize button uses the taskbar, because the desktop doesn't tell apps when it's pressed. To hide to the tray, click the tray icon or the tray button at the bottom left, or switch back to Lantern Audio's own title bar."
         }
         Item { width: 1; height: 14 }
+        Txt { text: "Sound devices"; font.pixelSize: 16; font.weight: Font.DemiBold }
+        Txt { width: parent.width; wrapMode: Text.WordWrap; color: page.t.dim
+            text: "Lantern Audio can add its channels to your computer's sound settings, so any app can play into Chat, Music, Game and the others, and its mixes show up as microphones for voice chat and recording. It adds one small file in your home folder and changes nothing else. Turning it off removes the file." }
+        Toggle {
+            objectName: "soundswitch"
+            label: "Add Lantern Audio's channels to my sound settings"
+            checked: SoundHub.enabled
+            onToggled: (on) => SoundHub.set_enabled_by_user(on)
+        }
+        Rectangle {
+            objectName: "soundrestart"
+            visible: SoundHub.state === "restart" || SoundHub.state === "restarting" || SoundHub.rename_pending
+            width: parent.width; height: restartCol.height + 24; radius: Math.min(page.t.radius, 10)
+            color: page.t.panel2; border.color: page.t.accent
+            Column {
+                id: restartCol
+                x: 14; y: 12; width: parent.width - 28; spacing: 10
+                Txt { width: parent.width; wrapMode: Text.WordWrap
+                    text: SoundHub.state === "restarting" ? "Restarting your computer's sound..."
+                        : SoundHub.rename_pending && SoundHub.state === "on" ? "Your new channel names show in your sound settings after a quick restart of your computer's sound. Sound stops for a second or two. Or wait, and they show next time you log in."
+                        : SoundHub.enabled ? "Your computer's sound needs a quick restart to add the channels. Sound stops for a second or two. Or wait, and they appear next time you log in."
+                        : "Your computer's sound needs a quick restart to remove the channels. Sound stops for a second or two. Or wait, and they go next time you log in." }
+                PillButton { objectName: "soundrestart:now"; visible: SoundHub.state !== "restarting"; primary: true; text: "Restart sound now"; onClicked: SoundHub.restart_sound() }
+            }
+        }
+        Toggle {
+            objectName: "defaultoutputs"
+            visible: SoundHub.enabled
+            label: "Use Lantern Audio's System channel as my default output"
+            checked: SoundHub.default_outputs
+            onToggled: (on) => SoundHub.set_default_outputs_by_user(on)
+        }
+        Txt {
+            visible: SoundHub.enabled
+            width: parent.width; wrapMode: Text.WordWrap; color: page.t.faint; font.pixelSize: 12
+            text: SoundHub.default_outputs && !page.startAtLogin
+                ? "Apps that don't pick an output now play through the System channel. Tip: set \"When I log in\" above to start Lantern Audio, so your mixer is always running when your sound goes through it."
+                : "Apps that don't pick an output play through the System channel, so you can control them on the mixer. Turning this off puts back the output you had before."
+        }
+        Txt {
+            objectName: "soundproblem"
+            visible: SoundHub.problem !== ""
+            width: parent.width; wrapMode: Text.WordWrap; color: page.t.danger; font.pixelSize: 12
+            text: SoundHub.problem
+        }
+        Item { width: 1; height: 14 }
         Txt { text: "Demo mode"; font.pixelSize: 16; font.weight: Font.DemiBold }
         Row {
             spacing: 14

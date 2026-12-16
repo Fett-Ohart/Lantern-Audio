@@ -1,0 +1,449 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lantern Audio contributors
+//! The bridge between the mixer pages and PipeWire (stage 5).
+//!
+//! `SoundHub` is one shared Qt object (a QML singleton). It keeps the
+//! mixer's names, routing, faders and mutes in sound.json, writes Lantern
+//! Audio's sound-device file (src/pw_config.rs) when they change, and keeps
+//! the running graph in step (src/sound_graph.rs) on a background thread,
+//! so a slow or stuck PipeWire never freezes the window.
+//!
+//! Sound devices are off until the person turns them on in Settings. The
+//! file then exists; the devices show up once PipeWire restarts, which the
+//! person is asked about first (the sound stops for a moment).
+
+#[cxx_qt::bridge]
+pub mod qobject {
+    unsafe extern "C++" {
+        include!("cxx-qt-lib/qstring.h");
+        type QString = cxx_qt_lib::QString;
+    }
+
+    extern "RustQt" {
+        #[qobject]
+        #[qml_element]
+        #[qml_singleton]
+        /// "off", "restart" (waiting for PipeWire to restart), "on",
+        /// "missing" (no PipeWire found) or "starting" (not read yet).
+        #[qproperty(QString, state)]
+        /// What went wrong last, in plain words (empty if nothing).
+        #[qproperty(QString, problem)]
+        /// The device file exists (Settings' switch).
+        #[qproperty(bool, enabled)]
+        /// A channel was renamed; the new names show after a restart.
+        #[qproperty(bool, rename_pending)]
+        #[qproperty(bool, default_outputs)]
+        /// Real outputs: [{name, label}].
+        #[qproperty(QString, outputs_json)]
+        /// The output Your mix plays on now (a node name, or empty).
+        #[qproperty(QString, listen_on)]
+        /// Apps playing sound: [{id, name, channel}], channel as the mixer
+        /// counts them (2 = Chat to 8 = Extra 2; 0 = not one of ours).
+        #[qproperty(QString, apps_json)]
+        /// The saved mixer, for the pages to start from.
+        #[qproperty(QString, mixer_json)]
+        #[qproperty(i32, revision)]
+        type SoundHub = super::SoundHubRust;
+
+        /// The mixer changed (names, routing, faders, mutes), as JSON.
+        #[qinvokable]
+        fn update_mixer(self: Pin<&mut SoundHub>, json: &QString);
+
+        /// Turn sound devices on or off. Returns false (with `problem`) if
+        /// the file couldn't be written or removed.
+        #[qinvokable]
+        fn set_enabled_by_user(self: Pin<&mut SoundHub>, on: bool) -> bool;
+
+        /// Restart the computer's sound so a changed device file is used.
+        #[qinvokable]
+        fn restart_sound(self: Pin<&mut SoundHub>);
+
+        /// Play Your mix on this output (a node name from `outputs_json`).
+        #[qinvokable]
+        fn pick_listening(self: Pin<&mut SoundHub>, name: &QString);
+
+        /// Send an app's sound into a channel, as the mixer counts them
+        /// (2 = Chat to 8 = Extra 2; the Mic channel takes no apps), and
+        /// remember it for that app.
+        #[qinvokable]
+        fn move_app(self: Pin<&mut SoundHub>, id: i32, channel: i32) -> bool;
+
+        /// Make the System channel the computer's default output, or put
+        /// back the one there was before.
+        #[qinvokable]
+        fn set_default_outputs_by_user(self: Pin<&mut SoundHub>, on: bool);
+
+        /// The device file as it is on disk (for the self-test).
+        #[qinvokable]
+        fn saved_config(self: &SoundHub) -> QString;
+
+        /// The computer's default output as PipeWire last reported it (for
+        /// the self-test).
+        #[qinvokable]
+        fn default_output(self: &SoundHub) -> QString;
+    }
+
+    impl cxx_qt::Threading for SoundHub {}
+}
+
+use crate::pw_config;
+use crate::sound_graph::{self as sg, Change, Graph, Mixer, SoundSaved, Tools};
+use cxx_qt::{CxxQtType, Threading};
+use cxx_qt_lib::QString;
+use serde_json::json;
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::mpsc;
+use std::time::Duration;
+
+/// What the background thread is asked to do.
+enum Job {
+    /// Bring the running graph in line with this.
+    Sync { mixer: Mixer, listen: Option<String>, apps: std::collections::BTreeMap<String, usize> },
+    Change(Change),
+    Restart,
+}
+
+/// What the background thread tells the window.
+struct Report {
+    graph: Option<Graph>,
+    problem: Option<String>,
+}
+
+/// The System channel, in the device file's numbering.
+const SYSTEM: usize = 5;
+
+const NOT_FOUND: &str = "Lantern Audio couldn't find PipeWire, the sound system it works with. Most Linux desktops have it; if yours doesn't, sound devices can't be used.";
+const RESTART_FAILED: &str = "Your computer's sound couldn't be restarted from here. Log out and back in, and the change takes effect.";
+const NOT_WRITTEN: &str = "Lantern Audio couldn't save its sound-device file in your home folder.";
+
+pub struct SoundHubRust {
+    state: QString,
+    problem: QString,
+    enabled: bool,
+    rename_pending: bool,
+    default_outputs: bool,
+    outputs_json: QString,
+    listen_on: QString,
+    apps_json: QString,
+    mixer_json: QString,
+    revision: i32,
+    saved: SoundSaved,
+    sound_path: Option<PathBuf>,
+    config: Option<PathBuf>,
+    graph: Graph,
+    jobs: Option<mpsc::Sender<Job>>,
+}
+
+impl Default for SoundHubRust {
+    fn default() -> Self {
+        let sound_path = sg::sound_path();
+        let saved = sound_path.as_deref().map(sg::load).unwrap_or_default();
+        let config = pw_config::config_path();
+        Self {
+            state: QString::from("starting"),
+            problem: QString::default(),
+            enabled: config.as_ref().is_some_and(|c| c.exists()),
+            rename_pending: false,
+            default_outputs: saved.default_outputs,
+            outputs_json: QString::from("[]"),
+            listen_on: QString::default(),
+            apps_json: QString::from("[]"),
+            mixer_json: QString::from(&saved.mixer.to_json().to_string()),
+            revision: 0,
+            saved,
+            sound_path,
+            config,
+            graph: Graph::default(),
+            jobs: None,
+        }
+    }
+}
+
+fn selftest() -> bool {
+    std::env::var("LANTERN_SELFTEST").is_ok_and(|v| v == "1")
+}
+
+/// The background thread: runs the tools, and every two seconds reads the
+/// graph and puts right anything that drifted (a new app, a device that
+/// came or went).
+fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(Report) + Send + 'static) {
+    let mut want: Option<(Mixer, Option<String>, std::collections::BTreeMap<String, usize>)> = None;
+    let mut moved = Vec::new();
+    // Look often while Lantern Audio's devices are loaded (apps come and
+    // go), and only now and then while they aren't.
+    let mut every = Duration::from_secs(2);
+    loop {
+        let job = match jobs.recv_timeout(every) {
+            Ok(j) => Some(j),
+            Err(mpsc::RecvTimeoutError::Timeout) => None,
+            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+        };
+        let mut problem = None;
+        match job {
+            Some(Job::Sync { mixer, listen, apps }) => want = Some((mixer, listen, apps)),
+            Some(Job::Change(c)) => {
+                if let Err(e) = tools.apply(&c) {
+                    log::warn!("sound change {c:?}: {e}");
+                }
+            }
+            Some(Job::Restart) => {
+                if let Err(e) = tools.restart() {
+                    log::warn!("restarting PipeWire: {e}");
+                    problem = Some(RESTART_FAILED.to_string());
+                }
+                std::thread::sleep(Duration::from_millis(if selftest() { 50 } else { 1500 }));
+                moved.clear();
+            }
+            None => {}
+        }
+        let graph = match tools.dump() {
+            Ok(text) => sg::parse(&text),
+            Err(e) => {
+                log::debug!("reading PipeWire: {e}");
+                report(Report { graph: None, problem });
+                continue;
+            }
+        };
+        let mut graph = graph;
+        every = Duration::from_secs(if graph.has_lantern() { 2 } else { 10 });
+        if let Some((mixer, listen, apps)) = &want
+            && graph.has_lantern()
+        {
+            let mic = graph.beacn_mic().map(|n| n.name.clone());
+            let listen = sg::listening_device(&graph, listen.as_deref());
+            let mut changes = sg::plan(&graph, mixer, mic.as_deref(), listen.as_deref());
+            changes.extend(sg::plan_apps(&graph, apps, &mut moved));
+            for c in &changes {
+                if let Err(e) = tools.apply(c) {
+                    log::warn!("sound change {c:?}: {e}");
+                }
+            }
+            if !changes.is_empty()
+                && let Ok(text) = tools.dump()
+            {
+                graph = sg::parse(&text);
+            }
+        }
+        report(Report { graph: Some(graph), problem });
+    }
+}
+
+impl qobject::SoundHub {
+    fn rs(self: Pin<&mut Self>) -> &mut SoundHubRust {
+        // SAFETY: SoundHubRust is Unpin; only the Qt side needs a stable address.
+        unsafe { self.rust_mut().get_unchecked_mut() }
+    }
+
+    /// Start the background thread the first time it's needed.
+    fn send(mut self: Pin<&mut Self>, job: Job) {
+        if self.rust().jobs.is_none() {
+            let config = self.rust().config.clone();
+            let tools: Box<dyn Tools> = if selftest() { Box::new(sg::Pretend::new(config)) } else { Box::new(sg::Real) };
+            let (tx, rx) = mpsc::channel();
+            let qt = self.qt_thread();
+            let spawned = std::thread::Builder::new().name("lantern-sound".into()).spawn(move || {
+                worker(tools, rx, move |r| {
+                    let _ = qt.queue(move |hub| hub.take_report(r));
+                })
+            });
+            if let Err(e) = spawned {
+                log::warn!("couldn't start the sound thread: {e}");
+                return;
+            }
+            self.as_mut().rs().jobs = Some(tx);
+        }
+        if let Some(tx) = &self.rust().jobs {
+            let _ = tx.send(job);
+        }
+    }
+
+    fn sync_job(&self) -> Job {
+        let s = &self.rust().saved;
+        Job::Sync { mixer: s.mixer.clone(), listen: s.listen_on.clone(), apps: s.apps.clone() }
+    }
+
+    fn save(&self) {
+        if let Some(p) = &self.rust().sound_path
+            && let Err(e) = sg::store(p, &self.rust().saved)
+        {
+            log::warn!("couldn't save sound settings to {}: {e}", p.display());
+        }
+    }
+
+    /// Write the device file again if it's on (it only changes on disk if
+    /// something in it changed).
+    fn rewrite(mut self: Pin<&mut Self>) {
+        if !*self.enabled() {
+            return;
+        }
+        let Some(path) = self.rust().config.clone() else { return };
+        let g = &self.rust().graph;
+        let mic = g.beacn_mic().map(|n| n.name.clone());
+        let listen = sg::listening_device(g, self.rust().saved.listen_on.as_deref());
+        let layout = self.rust().saved.mixer.layout(mic, listen);
+        if let Err(e) = pw_config::write_at(&path, &layout) {
+            log::warn!("couldn't write {}: {e}", path.display());
+            self.as_mut().set_problem(QString::from(NOT_WRITTEN));
+        }
+    }
+
+    fn take_report(mut self: Pin<&mut Self>, r: Report) {
+        if let Some(p) = r.problem {
+            self.as_mut().set_problem(QString::from(&p));
+        }
+        let Some(g) = r.graph else {
+            self.as_mut().set_state(QString::from("missing"));
+            self.as_mut().set_problem(QString::from(NOT_FOUND));
+            return;
+        };
+        let mic_before = self.rust().graph.beacn_mic().map(|n| n.name.clone());
+        self.as_mut().rs().graph = g;
+        let g = &self.rust().graph;
+        let loaded = g.has_lantern();
+        let enabled = *self.enabled();
+        let state = match (enabled, loaded) {
+            (true, true) => "on",
+            (false, false) => "off",
+            _ => "restart",
+        };
+        // Names in the running graph that differ from the mixer's. The
+        // device file's channel i is the mixer's channel i + 1 (the mixer
+        // starts with Main Out).
+        let names = &self.rust().saved.mixer.names;
+        let renamed = loaded
+            && enabled
+            && (1..pw_config::CHANNELS.len()).any(|i| {
+                g.by_name(&pw_config::channel_node(i)).is_some_and(|n| n.description != format!("{} (Lantern Audio)", names[i + 1]))
+            });
+        let outputs: Vec<_> = g.outputs().iter().map(|n| json!({ "name": n.name, "label": if n.description.is_empty() { &n.name } else { &n.description } })).collect();
+        let listen = if loaded { g.by_name(&format!("{}listen.out", pw_config::PREFIX)).and_then(|n| n.sends_to.first().cloned()).filter(|t| !t.starts_with(pw_config::PREFIX)) } else { None };
+        let apps: Vec<_> = g.apps().iter().map(|a| json!({ "id": a.id, "name": if a.app.is_empty() { &a.name } else { &a.app }, "channel": sg::app_channel(a).map_or(0, |c| c + 1) })).collect();
+        let mic_after = g.beacn_mic().map(|n| n.name.clone());
+        self.as_mut().set_state(QString::from(state));
+        self.as_mut().set_rename_pending(renamed);
+        self.as_mut().set_outputs_json(QString::from(&serde_json::Value::Array(outputs).to_string()));
+        self.as_mut().set_listen_on(QString::from(listen.as_deref().unwrap_or("")));
+        self.as_mut().set_apps_json(QString::from(&serde_json::Value::Array(apps).to_string()));
+        if state != "missing" && self.problem().to_string() == NOT_FOUND {
+            self.as_mut().set_problem(QString::default());
+        }
+        if mic_before != mic_after {
+            // The Beacn mic came or went: the file follows it for next time.
+            self.as_mut().rewrite();
+        }
+        let r = *self.revision();
+        self.as_mut().set_revision(r.wrapping_add(1));
+    }
+
+    pub fn update_mixer(mut self: Pin<&mut Self>, text: &QString) {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text.to_string()) else { return };
+        let m = Mixer::from_json(&v);
+        if m == self.rust().saved.mixer && self.rust().jobs.is_some() {
+            return;
+        }
+        self.as_mut().rs().saved.mixer = m;
+        self.save();
+        self.as_mut().rewrite();
+        let job = self.sync_job();
+        self.send(job);
+    }
+
+    pub fn set_enabled_by_user(mut self: Pin<&mut Self>, on: bool) -> bool {
+        let Some(path) = self.rust().config.clone() else {
+            self.as_mut().set_problem(QString::from(NOT_WRITTEN));
+            return false;
+        };
+        if !on && *self.default_outputs() {
+            self.as_mut().set_default_outputs_by_user(false);
+        }
+        self.as_mut().set_enabled(on);
+        let result = if on {
+            self.as_mut().rewrite();
+            Ok(path.exists())
+        } else {
+            pw_config::remove_at(&path).map(|_| true)
+        };
+        let ok = matches!(result, Ok(true));
+        if !ok {
+            self.as_mut().set_enabled(path.exists());
+            self.as_mut().set_problem(QString::from(NOT_WRITTEN));
+        } else {
+            self.as_mut().set_problem(QString::default());
+        }
+        let job = self.sync_job();
+        self.send(job);
+        ok
+    }
+
+    pub fn restart_sound(mut self: Pin<&mut Self>) {
+        self.as_mut().set_problem(QString::default());
+        self.as_mut().set_state(QString::from("restarting"));
+        self.send(Job::Restart);
+    }
+
+    pub fn pick_listening(mut self: Pin<&mut Self>, name: &QString) {
+        let name = name.to_string();
+        if !pw_config::usable_node_name(&name) || !self.rust().graph.outputs().iter().any(|n| n.name == name) {
+            return;
+        }
+        self.as_mut().rs().saved.listen_on = Some(name);
+        self.save();
+        self.as_mut().rewrite();
+        let job = self.sync_job();
+        self.send(job);
+    }
+
+    pub fn move_app(mut self: Pin<&mut Self>, id: i32, channel: i32) -> bool {
+        // The mixer's channel 2 (Chat) is the device file's channel 1.
+        let Some(ch) = usize::try_from(channel).ok().and_then(|c| c.checked_sub(1)) else { return false };
+        if !(1..pw_config::CHANNELS.len()).contains(&ch) || !self.rust().graph.has_lantern() {
+            return false;
+        }
+        let Some(app) = self.rust().graph.apps().into_iter().find(|a| a.id as i32 == id).cloned() else { return false };
+        if !app.app.is_empty() {
+            self.as_mut().rs().saved.apps.insert(app.app.clone(), ch);
+            self.save();
+        }
+        self.as_mut().send(Job::Change(Change::Target { id: app.id, to: pw_config::channel_node(ch) }));
+        let job = self.sync_job();
+        self.send(job);
+        true
+    }
+
+    pub fn set_default_outputs_by_user(mut self: Pin<&mut Self>, on: bool) {
+        if on == self.rust().saved.default_outputs {
+            self.as_mut().set_default_outputs(on);
+            return;
+        }
+        let change = if on {
+            // Remember what it was, unless it was already one of ours.
+            let before = self.rust().graph.configured_default.clone().filter(|d| !d.starts_with(pw_config::PREFIX));
+            self.as_mut().rs().saved.previous_default = before;
+            Change::Default(Some(pw_config::channel_node(SYSTEM)))
+        } else {
+            Change::Default(self.rust().saved.previous_default.clone())
+        };
+        self.as_mut().rs().saved.default_outputs = on;
+        self.save();
+        self.as_mut().set_default_outputs(on);
+        self.send(Job::Change(change));
+    }
+
+    pub fn default_output(&self) -> QString {
+        QString::from(self.rust().graph.configured_default.as_deref().unwrap_or(""))
+    }
+
+    pub fn saved_config(&self) -> QString {
+        let text = self.rust().config.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+        QString::from(&text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_system_channel_is_system() {
+        assert_eq!(crate::pw_config::CHANNELS[super::SYSTEM], "system");
+    }
+}

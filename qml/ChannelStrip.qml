@@ -67,7 +67,7 @@ Panel {
                     color: index === 0 && s.idx <= 1 ? s.t.accent : s.t.dim }
             }
         }
-        Txt { visible: s.ch.apps.length === 0; text: "Drop apps here"; font.pixelSize: 11; color: s.t.faint; anchors.centerIn: parent }
+        Txt { visible: s.ch.apps.length === 0; text: "No apps yet"; font.pixelSize: 11; color: s.t.faint; anchors.centerIn: parent }
     }
     Drop { x: 8; y: 392; width: parent.width - 16; model: s.ch.main ? MixState.mainKnob : MixState.knobChoices
         currentIndex: s.ch.knob; onActivated: (i) => MixState.chans.setProperty(s.idx, "knob", i) }

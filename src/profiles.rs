@@ -24,11 +24,6 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// Settings a profile never holds, so switching profiles can't surprise
-/// anyone: mute and headphone volume follow the device's own button and
-/// knob (a profile never makes headphones louder), and the Studio's
-/// phantom power stays as it is, since some microphones can be harmed by it.
-pub const NOT_IN_PROFILES: &[&str] = &["mic.mute", "headphones.level", "studio.phantom"];
 
 /// Name of the first profile, made when there are none.
 pub const FIRST_PROFILE: &str = "My settings";
@@ -119,9 +114,12 @@ fn kind_from_code(code: &str) -> Option<DeviceKind> {
     DeviceKind::ALL.into_iter().find(|k| k.code() == code)
 }
 
-/// Can this setting be kept in a profile for this kind of device?
+/// Can this setting be kept in a profile for this kind of device? Every
+/// known setting is, mute, headphone volume and phantom power included
+/// (the project owner's choice, Dec 16 2026). src/hub.rs raises headphones gently and
+/// asks before a profile turns phantom power on.
 pub fn keepable(kind: DeviceKind, key: &str) -> bool {
-    !NOT_IN_PROFILES.contains(&key) && spec_for(kind, key).is_some()
+    spec_for(kind, key).is_some()
 }
 
 /// Read one profile from JSON, keeping only known settings with valid
@@ -446,16 +444,24 @@ mod tests {
     }
 
     #[test]
-    fn mute_and_bad_values_are_never_kept() {
+    fn bad_values_are_never_kept() {
         let mut s = ProfileStore::default();
-        s.record(DeviceKind::Mic, "mic.mute", 1.0);
-        s.record(DeviceKind::Mic, "headphones.level", 0.0);
-        s.record(DeviceKind::Studio, "studio.phantom", 1.0);
         s.record(DeviceKind::Mic, "mic.gain", 500.0);
         s.record(DeviceKind::Mic, "no.such", 1.0);
         s.record(DeviceKind::Mic, "mic.gain", f64::NAN);
         assert!(!s.active().has_kind(DeviceKind::Mic));
         assert!(!s.is_dirty());
+    }
+
+    #[test]
+    fn mute_headphone_volume_and_phantom_power_are_kept() {
+        let mut s = ProfileStore::default();
+        s.record(DeviceKind::Mic, "mic.mute", 1.0);
+        s.record(DeviceKind::Mic, "headphones.level", -12.0);
+        s.record(DeviceKind::Studio, "studio.phantom", 1.0);
+        let keys: Vec<String> = s.active().values(DeviceKind::Mic).into_iter().map(|(k, _)| k).collect();
+        assert!(keys.contains(&"mic.mute".to_string()) && keys.contains(&"headphones.level".to_string()), "{keys:?}");
+        assert_eq!(s.active().values(DeviceKind::Studio), vec![("studio.phantom".into(), 1.0)]);
     }
 
     #[test]
@@ -544,8 +550,8 @@ mod tests {
         std::fs::write(&big, vec![b' '; (MAX_FILE_BYTES + 1) as usize]).unwrap();
         assert_eq!(s.restore(&big), Err(msg::TOO_BIG));
 
-        // Out-of-range values, unknown settings, mute, bad kinds and bad
-        // names are dropped; what's left is used.
+        // Out-of-range values, unknown settings, bad kinds and bad names are
+        // dropped; what's left is used.
         let hostile = d.join("hostile.json");
         std::fs::write(
             &hostile,
@@ -567,7 +573,7 @@ mod tests {
         .unwrap();
         assert_eq!(s.restore(&hostile), Ok(1));
         s.switch("Fine").unwrap();
-        assert_eq!(s.active().values(DeviceKind::Mic), vec![("mic.gain".into(), 10.0)]);
+        assert_eq!(s.active().values(DeviceKind::Mic), vec![("mic.gain".into(), 10.0), ("mic.mute".into(), 1.0)]);
         assert_eq!(s.active().kinds.len(), 1);
     }
 

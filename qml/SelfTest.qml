@@ -25,6 +25,7 @@ Item {
     property string simMic: ""
     property string simOld: ""
     property real gainBefore: 0
+    property string confBefore: ""
     readonly property var pageNames: ["mixer", "devices", "channel", "mic", "headphones", "routing", "settings", "link"]
 
     // ---- helpers ------------------------------------------------------
@@ -180,6 +181,7 @@ Item {
             check("the Channel page shows the new name", find("channelname").text === "Browser games", find("channelname").text)
             check("an empty name is refused", MixState.rename(4, "   ") === "Browser games")
             check("a name over 24 letters is refused", MixState.rename(4, "x".repeat(25)) === "Browser games")
+            check("a name with a line break or tab is refused", MixState.rename(4, "Two\nlines") === "Browser games" && MixState.rename(4, "a\tb") === "Browser games")
             MixState.chans.setProperty(4, "colorSlot", 6)
             check("colour choice is kept", MixState.chans.get(4).colorSlot === 6)
             find("chfader:you").moved(0.3)
@@ -267,6 +269,117 @@ Item {
             MixState.setRouted(0, 0, true)
             check("Main Out can't be routed into a mix", MixState.routes.get(0).on.length === 8)
         })
+
+        // Sound devices (stage 5), with a pretend PipeWire: the switch in
+        // Settings, the restart prompt, the listening device, apps, routing,
+        // renames, default outputs, and turning it all off again.
+        step("", function () { win.setDemo(false); win.page = 6 })
+        waitFor("sound devices start off, with no file written", function () {
+            return SoundHub.state === "off" && !SoundHub.enabled && SoundHub.saved_config() === ""
+        }, function () { return SoundHub.state + " " + SoundHub.enabled })
+        step("sound devices switch", function () {
+            check("Settings shows the sound devices switch", shown(find("soundswitch")))
+            check("no restart is asked for while nothing changed", !shown(find("soundrestart")))
+            check("the default output choice stays hidden until sound devices are on", !shown(find("defaultoutputs")))
+            find("soundswitch").flip()
+            var conf = SoundHub.saved_config()
+            check("turning sound devices on writes the device file", SoundHub.enabled && conf.indexOf("lantern_audio.channel.chat") >= 0, conf.length)
+            check("the device file says how to remove it", conf.indexOf("turn \"Sound devices\" off") >= 0)
+            check("the file uses the Beacn mic for the Mic channel", conf.indexOf("alsa_input.usb-Beacn_Studio_LA0001-00.mono-fallback") >= 0)
+        })
+        waitFor("a restart is offered before the channels appear", function () { return SoundHub.state === "restart" && shown(find("soundrestart")) },
+                function () { return SoundHub.state })
+        step("", function () { var sp = st.pageItem(6); sp.contentY = Math.max(0, find("soundswitch").mapToItem(sp.contentItem, 0, 0).y - 140) })
+        shot("midnight-settings-sound-restart")
+        step("", function () { st.pageItem(6).contentY = 0 })
+        step("restart sound", function () { find("soundrestart:now").clicked() })
+        waitFor("after the restart the channels are there", function () { return SoundHub.state === "on" && !shown(find("soundrestart")) },
+                function () { return SoundHub.state + " " + SoundHub.problem })
+        step("sound devices on", function () {
+            check("no problem is shown", SoundHub.problem === "" && !shown(find("soundproblem")), SoundHub.problem)
+            check("the default output choice shows once sound devices are on", shown(find("defaultoutputs")))
+            check("your mix plays on the Beacn headphones by default", SoundHub.listen_on === "alsa_output.usb-Beacn_Studio_LA0001-00.analog-stereo", SoundHub.listen_on)
+            var outs = JSON.parse(SoundHub.outputs_json).map((o) => o.label)
+            check("the listening device list holds only real outputs", outs.length === 2 && outs.indexOf("Speakers") >= 0 && outs.indexOf("Beacn Studio headphones") >= 0, outs.join(", "))
+        })
+        step("", function () { var sp = st.pageItem(6); sp.contentY = Math.max(0, find("soundswitch").mapToItem(sp.contentItem, 0, 0).y - 140) })
+        shot("midnight-settings-sound-on")
+        step("", function () { st.pageItem(6).contentY = 0 })
+
+        // The mixer's listening device and apps
+        step("", function () { win.page = 0; st.pageItem(0).tab = 0 })
+        waitFor("the mixer lists the apps playing sound", function () { return MixState.liveApps.length === 4 && shown(find("appchannel:0")) },
+                function () { return SoundHub.apps_json })
+        step("listening device and apps", function () {
+            check("the listening device box shows the Beacn headphones", find("listening").currentText === "Beacn Studio headphones", find("listening").currentText)
+            SoundHub.pick_listening("alsa_output.pci-0000_00_1f.3.analog-stereo")
+            check("picking another listening device rewrites the file", SoundHub.saved_config().indexOf("alsa_output.pci-0000_00_1f.3.analog-stereo") >= 0)
+            SoundHub.pick_listening("lantern_audio.channel.chat")
+            SoundHub.pick_listening("not.a.real.device")
+            check("only real outputs can be picked to listen on", SoundHub.saved_config().indexOf("lantern_audio.listen") >= 0 && SoundHub.saved_config().indexOf("not.a.real.device") < 0)
+            var music = MixState.liveApps.find((a) => a.name === "Music player")
+            check("an app can be sent into a channel", SoundHub.move_app(music.id, 3))
+            check("an app can't be sent into Main Out, the Mic channel or past the last channel", !SoundHub.move_app(music.id, 0) && !SoundHub.move_app(music.id, 1) && !SoundHub.move_app(music.id, 9))
+        })
+        waitFor("the app plays into that channel", function () { return MixState.liveAppNames[3].indexOf("Music player") >= 0 },
+                function () { return SoundHub.apps_json })
+        waitFor("the listening device follows the pick", function () { return SoundHub.listen_on === "alsa_output.pci-0000_00_1f.3.analog-stereo" },
+                function () { return SoundHub.listen_on })
+        step("apps on the mixer", function () {
+            var i = MixState.liveApps.findIndex((a) => a.name === "Music player")
+            check("the app's channel box shows the channel's name", find("appchannel:" + i).currentText === MixState.chans.get(3).name, find("appchannel:" + i).currentText)
+            var strip = find("strip:3")
+            check("the Music strip lists the app", strip.ch.apps.indexOf("Music player") >= 0, JSON.stringify(strip.ch.apps))
+        })
+        shot("midnight-mixer-apps")
+
+        // Routing ticks, renames and faders reach the device file and PipeWire.
+        step("routing reaches the sound devices", function () {
+            st.confBefore = SoundHub.saved_config()
+            MixState.setRouted(0, 3, false)
+        })
+        waitFor("unticking a route moves it in the device file", function () { return SoundHub.saved_config() !== st.confBefore })
+        step("", function () { MixState.setRouted(0, 3, true) })
+        waitFor("ticking it again puts the file back as it was", function () { return SoundHub.saved_config() === st.confBefore })
+        step("rename shows after a restart", function () { MixState.rename(3, "Tunes") })
+        waitFor("a renamed channel asks for a restart to show its new name", function () { return SoundHub.rename_pending && SoundHub.saved_config().indexOf("Tunes (Lantern Audio)") >= 0 })
+        step("", function () { win.page = 6 })
+        waitFor("Settings explains the rename restart", function () { return shown(find("soundrestart")) })
+        step("", function () { find("soundrestart:now").clicked() })
+        waitFor("after the restart the new name is in use", function () { return SoundHub.state === "on" && !SoundHub.rename_pending },
+                function () { return SoundHub.state + " " + SoundHub.rename_pending })
+        waitFor("apps go back to their channel after a restart", function () { return MixState.liveAppNames[3].indexOf("Music player") >= 0 },
+                function () { return SoundHub.apps_json })
+        step("", function () { MixState.rename(3, "Music") })
+        waitFor("renaming back asks again", function () { return SoundHub.rename_pending })
+        step("", function () { SoundHub.restart_sound() })
+        waitFor("and settles again", function () { return SoundHub.state === "on" && !SoundHub.rename_pending })
+
+        // Default outputs, then turning everything off.
+        step("default outputs", function () {
+            find("defaultoutputs").flip()
+            check("the System channel can be made the default output", SoundHub.default_outputs)
+        })
+        waitFor("the computer's default output is now the System channel", function () { return SoundHub.default_output() === "lantern_audio.channel.system" },
+                function () { return SoundHub.default_output() })
+        step("", function () { find("defaultoutputs").flip() })
+        waitFor("turning it off puts back the output there was before", function () { return !SoundHub.default_outputs && SoundHub.default_output() === "alsa_output.pci-0000_00_1f.3.analog-stereo" },
+                function () { return SoundHub.default_output() })
+        step("", function () { find("defaultoutputs").flip() })
+        waitFor("on again for the next check", function () { return SoundHub.default_output() === "lantern_audio.channel.system" })
+        step("turn sound devices off", function () {
+            find("soundswitch").flip()
+            check("turning sound devices off removes the file", !SoundHub.enabled && SoundHub.saved_config() === "")
+            check("turning them off also gives back the default output", !SoundHub.default_outputs)
+        })
+        waitFor("turning sound devices off puts back the default output", function () { return SoundHub.default_output() === "alsa_output.pci-0000_00_1f.3.analog-stereo" },
+                function () { return SoundHub.default_output() })
+        waitFor("a restart is offered to remove the channels", function () { return SoundHub.state === "restart" && shown(find("soundrestart")) })
+        step("", function () { SoundHub.restart_sound() })
+        waitFor("after the restart the channels are gone", function () { return SoundHub.state === "off" && MixState.liveAppNames[3].length === 0 },
+                function () { return SoundHub.state + " " + SoundHub.apps_json })
+        step("", function () { win.setDemo(true); win.page = 0 })
+        wait()
 
         // Lantern Link (project owner, Dec 15 2026: "we need to test as best we can as
         // we go"). Two pretend copies on this PC, real network packets.
@@ -619,16 +732,31 @@ Item {
             var saved = diagnostics.saved_profiles()
             check("the Studio's settings are kept in the profile", saved.indexOf("\"studio\"") >= 0 && saved.indexOf("\"mic.gain\": 30") >= 0, saved.slice(0, 300))
             check("the profile file holds no serial numbers", saved !== "" && saved.indexOf(st.simStudio) < 0 && saved.indexOf(st.simMic) < 0)
-            check("the profile file never holds mute, headphone volume or phantom power",
-                  saved.indexOf("mic.mute") < 0 && saved.indexOf("headphones.level") < 0 && saved.indexOf("studio.phantom") < 0)
+            check("the profile file also holds mute, headphone volume and phantom power",
+                  saved.indexOf("mic.mute") >= 0 && saved.indexOf("headphones.level") >= 0 && saved.indexOf("studio.phantom") >= 0, saved.slice(0, 300))
+            DeviceHub.set_value("studio.phantom", 0)
+            DeviceHub.set_value("headphones.level", -40)
             check("a new profile can be made", DeviceHub.create_profile("Loud") && DeviceHub.active_profile === "Loud")
             check("a profile change is sent to the Studio", DeviceHub.set_value("mic.gain", 50) && near(v("mic.gain"), 50))
-            st.gainBefore = v("studio.phantom")
-            DeviceHub.set_value("studio.phantom", st.gainBefore > 0.5 ? 0 : 1)
+            DeviceHub.set_value("studio.phantom", 1)
+            DeviceHub.set_value("headphones.level", -6)
             check("switching back puts the old settings back", DeviceHub.switch_profile("My settings") && near(v("mic.gain"), 30), v("mic.gain"))
-            check("switching never touches phantom power", !near(v("studio.phantom"), st.gainBefore), v("studio.phantom"))
-            DeviceHub.set_value("studio.phantom", st.gainBefore)
+            check("a profile turns phantom power off at once", near(v("studio.phantom"), 0), v("studio.phantom"))
+            check("a profile makes headphones quieter at once", near(v("headphones.level"), -40) && !DeviceHub.ramping, v("headphones.level"))
+            check("nothing is asked when phantom power goes off", !shown(find("phantomask")))
             DeviceHub.switch_profile("Loud")
+            check("a profile raises headphones a little at a time", DeviceHub.ramping && v("headphones.level") > -40 && v("headphones.level") < -30, v("headphones.level"))
+            check("a profile asks before turning phantom power on", DeviceHub.phantom_question === "Loud" && near(v("studio.phantom"), 0), DeviceHub.phantom_question)
+        })
+        waitFor("the headphones reach the profile's volume", function () { return !DeviceHub.ramping && near(v("headphones.level"), -6) },
+                function () { return v("headphones.level") })
+        step("phantom power question", function () {
+            check("the question is shown, with the profile's name", shown(find("phantomask")) && find("phantomask:text").text.indexOf("“Loud”") >= 0)
+        })
+        shot("midnight-phantom-ask")
+        step("phantom power answered", function () {
+            find("phantomask:on").clicked()
+            check("saying yes turns it on and the question goes", near(v("studio.phantom"), 1) && !shown(find("phantomask")), v("studio.phantom"))
             DeviceHub.refresh()
         })
         waitFor("a switched profile reaches the Studio itself", function () { return !DeviceHub.scanning && near(v("mic.gain"), 50) },

@@ -1,0 +1,917 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lantern Audio contributors
+//! Live control of Lantern Audio's sound devices in PipeWire, while they
+//! run: routing ticks, faders and mute buttons, which channel each app
+//! plays into, the listening device, and making the channels the
+//! computer's default output. None of this cuts the sound; only renaming a
+//! channel (src/pw_config.rs) needs PipeWire restarted.
+//!
+//! The graph is read with `pw-dump` and changed with `pw-metadata` and
+//! `wpctl`, the tools that come with PipeWire and WirePlumber. They sit
+//! behind the [`Tools`] trait so the self-test and the unit tests use a
+//! pretend graph ([`Pretend`]) and never touch the computer's own sound.
+
+use crate::pw_config::{self, CHANNELS, MIXES, PREFIX};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// One node (a device, an app's sound, or a piece of Lantern Audio's own).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Node {
+    pub id: u32,
+    pub name: String,
+    pub description: String,
+    pub class: String,
+    /// The app's own name, for an app's sound.
+    pub app: String,
+    /// Names of the nodes this one sends sound into.
+    pub sends_to: Vec<String>,
+    /// Fader position 0..1 (what wpctl shows), and mute.
+    pub level: Option<f32>,
+    pub muted: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Graph {
+    pub nodes: Vec<Node>,
+    /// The output the user picked as the computer's default, by node name.
+    pub configured_default: Option<String>,
+}
+
+impl Graph {
+    pub fn by_name(&self, name: &str) -> Option<&Node> {
+        self.nodes.iter().find(|n| n.name == name)
+    }
+    /// Whether Lantern Audio's devices are loaded.
+    pub fn has_lantern(&self) -> bool {
+        self.by_name(&pw_config::mix_node(0)).is_some()
+    }
+    /// Real outputs (never Lantern Audio's own), for "Your listening device".
+    pub fn outputs(&self) -> Vec<&Node> {
+        self.nodes.iter().filter(|n| n.class == "Audio/Sink" && !n.name.starts_with(PREFIX) && pw_config::usable_node_name(&n.name)).collect()
+    }
+    /// The Beacn mic's node: a Mic or a Studio (its own mic input).
+    pub fn beacn_mic(&self) -> Option<&Node> {
+        self.nodes.iter().find(|n| n.class == "Audio/Source" && n.name.starts_with("alsa_input.") && n.name.contains("Beacn") && pw_config::usable_node_name(&n.name))
+    }
+    /// The Beacn headphone output, if one is plugged in.
+    pub fn beacn_output(&self) -> Option<&Node> {
+        self.outputs().into_iter().find(|n| n.name.starts_with("alsa_output.") && n.name.contains("Beacn"))
+    }
+    /// Apps playing sound (not Lantern Audio's own streams).
+    pub fn apps(&self) -> Vec<&Node> {
+        self.nodes.iter().filter(|n| n.class == "Stream/Output/Audio" && !n.name.starts_with(PREFIX)).collect()
+    }
+}
+
+fn props_str(p: &Value, key: &str) -> String {
+    p.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string()
+}
+
+/// Read `pw-dump`'s output. Anything odd in it is skipped, never trusted.
+pub fn parse(dump: &str) -> Graph {
+    let Ok(Value::Array(objects)) = serde_json::from_str::<Value>(dump) else { return Graph::default() };
+    let mut nodes: BTreeMap<u64, Node> = BTreeMap::new();
+    let mut links = Vec::new();
+    let mut configured_default = None;
+    for o in &objects {
+        let kind = o.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        let info = o.get("info").unwrap_or(&Value::Null);
+        let Some(id) = o.get("id").and_then(|v| v.as_u64()) else { continue };
+        if kind.ends_with(":Node") {
+            let p = info.get("props").unwrap_or(&Value::Null);
+            let mut n = Node {
+                id: id as u32,
+                name: props_str(p, "node.name"),
+                description: props_str(p, "node.description"),
+                class: props_str(p, "media.class"),
+                app: props_str(p, "application.name"),
+                ..Node::default()
+            };
+            if let Some(Value::Array(ps)) = info.get("params").and_then(|v| v.get("Props")) {
+                for pr in ps {
+                    if let Some(v) = pr.get("channelVolumes").and_then(|v| v.as_array()).and_then(|a| a.first()).and_then(|v| v.as_f64()) {
+                        n.level = Some((v.max(0.0) as f32).cbrt());
+                    }
+                    if let Some(m) = pr.get("mute").and_then(|v| v.as_bool()) {
+                        n.muted = Some(m);
+                    }
+                }
+            }
+            nodes.insert(id, n);
+        } else if kind.ends_with(":Link") {
+            let out = info.get("output-node-id").and_then(|v| v.as_u64());
+            let inp = info.get("input-node-id").and_then(|v| v.as_u64());
+            if let (Some(a), Some(b)) = (out, inp) {
+                links.push((a, b));
+            }
+        } else if kind.ends_with(":Metadata") && o.get("props").and_then(|p| p.get("metadata.name")).and_then(|v| v.as_str()) == Some("default") {
+            for m in o.get("metadata").and_then(|v| v.as_array()).into_iter().flatten() {
+                if m.get("key").and_then(|v| v.as_str()) == Some("default.configured.audio.sink") {
+                    configured_default = m.get("value").and_then(|v| v.get("name")).and_then(|v| v.as_str()).map(String::from);
+                }
+            }
+        }
+    }
+    for (a, b) in links {
+        if let Some(to) = nodes.get(&b).map(|n| n.name.clone())
+            && let Some(from) = nodes.get_mut(&a)
+            && !from.sends_to.contains(&to)
+        {
+            from.sends_to.push(to);
+        }
+    }
+    Graph { nodes: nodes.into_values().collect(), configured_default }
+}
+
+/// One change to the running graph.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Change {
+    /// Send a stream somewhere else (pw-metadata target.object).
+    Target { id: u32, to: String },
+    Level { id: u32, level: f32 },
+    Mute { id: u32, on: bool },
+    /// The computer's default output: a node name, or back to the desktop's choice.
+    Default(Option<String>),
+}
+
+/// What the PipeWire tools can do. The real one runs them; the pretend one
+/// keeps a graph in memory.
+pub trait Tools: Send {
+    fn dump(&mut self) -> Result<String, String>;
+    fn apply(&mut self, c: &Change) -> Result<(), String>;
+    /// Restart the user's PipeWire so a new config file is loaded.
+    fn restart(&mut self) -> Result<(), String>;
+}
+
+/// The mixer as the pages show it: names, routing ticks, faders and mutes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mixer {
+    /// Channel names, Main Out first (9).
+    pub names: Vec<String>,
+    /// One string per mix, one letter per channel after Main Out.
+    pub routes: Vec<String>,
+    pub you: Vec<f32>,
+    pub stream: Vec<f32>,
+    pub you_muted: Vec<bool>,
+    pub stream_muted: Vec<bool>,
+}
+
+const DEFAULT_NAMES: [&str; 9] = ["Main Out", "Mic", "Chat", "Music", "Browser", "Game", "System", "Extra 1", "Extra 2"];
+const DEFAULT_ROUTES: [&str; 5] = ["01111111", "11111111", "10000000", "11011100", "00010000"];
+
+impl Default for Mixer {
+    fn default() -> Self {
+        Self {
+            names: DEFAULT_NAMES.iter().map(|s| s.to_string()).collect(),
+            routes: DEFAULT_ROUTES.iter().map(|s| s.to_string()).collect(),
+            you: vec![0.72, 0.82, 0.55, 0.66, 0.40, 0.55, 0.55, 0.55, 0.55],
+            stream: vec![0.80, 0.82, 0.55, 0.66, 0.40, 0.55, 0.55, 0.55, 0.55],
+            you_muted: vec![false, true, false, false, false, false, false, false, false],
+            stream_muted: vec![false; 9],
+        }
+    }
+}
+
+impl Mixer {
+    /// From the JSON the pages send. Anything missing or odd keeps the
+    /// default, so a bad file or message never breaks the mixer.
+    pub fn from_json(v: &Value) -> Self {
+        let mut m = Mixer::default();
+        if let Some(a) = v.get("names").and_then(|v| v.as_array()) {
+            for (i, n) in a.iter().take(9).enumerate() {
+                if let Some(s) = n.as_str().map(str::trim).filter(|s| !s.is_empty() && s.chars().count() <= 24 && !s.chars().any(char::is_control)) {
+                    m.names[i] = s.to_string();
+                }
+            }
+        }
+        if let Some(a) = v.get("routes").and_then(|v| v.as_array()) {
+            for (i, r) in a.iter().take(5).enumerate() {
+                if let Some(s) = r.as_str().filter(|s| s.len() == 8 && s.chars().all(|c| c == '0' || c == '1')) {
+                    m.routes[i] = s.to_string();
+                }
+            }
+        }
+        let num = |key: &str, into: &mut Vec<f32>| {
+            if let Some(a) = v.get(key).and_then(|v| v.as_array()) {
+                for (i, x) in a.iter().take(9).enumerate() {
+                    if let Some(f) = x.as_f64().filter(|f| f.is_finite()) {
+                        into[i] = f.clamp(0.0, 1.0) as f32;
+                    }
+                }
+            }
+        };
+        num("you", &mut m.you);
+        num("stream", &mut m.stream);
+        let flag = |key: &str, into: &mut Vec<bool>| {
+            if let Some(a) = v.get(key).and_then(|v| v.as_array()) {
+                for (i, x) in a.iter().take(9).enumerate() {
+                    if let Some(b) = x.as_bool() {
+                        into[i] = b;
+                    }
+                }
+            }
+        };
+        flag("youMuted", &mut m.you_muted);
+        flag("streamMuted", &mut m.stream_muted);
+        m
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!({ "names": self.names, "routes": self.routes, "you": self.you, "stream": self.stream,
+                "youMuted": self.you_muted, "streamMuted": self.stream_muted })
+    }
+
+    pub fn routed(&self, mix: usize, ch: usize) -> bool {
+        ch >= 1 && self.routes.get(mix).and_then(|r| r.as_bytes().get(ch - 1)).is_some_and(|b| *b == b'1')
+    }
+
+    /// The config file's layout (src/pw_config.rs).
+    pub fn layout(&self, mic: Option<String>, listen_on: Option<String>) -> pw_config::Layout {
+        pw_config::Layout::from_routes(&self.names[1..], &self.routes, mic, listen_on)
+    }
+
+    /// A route's fader: Your mix follows the channel's "you" fader, the other
+    /// mixes its "stream" fader. Muted, or with Main Out muted, means silent.
+    fn route_level(&self, ch: usize, mix: usize) -> (f32, bool) {
+        if mix == 0 { (self.you[ch], self.you_muted[ch]) } else { (self.stream[ch], self.stream_muted[ch]) }
+    }
+}
+
+/// Saved alongside settings.json as sound.json.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SoundSaved {
+    pub mixer: Mixer,
+    /// The listening device the user picked (a node name), if any.
+    pub listen_on: Option<String>,
+    /// Which channel each app plays into, by app name.
+    pub apps: BTreeMap<String, usize>,
+    /// "Make Lantern channels my default outputs".
+    pub default_outputs: bool,
+    /// The default output before that was turned on, to put it back.
+    pub previous_default: Option<String>,
+}
+
+pub fn sound_path() -> Option<PathBuf> {
+    crate::app_settings::settings_path().and_then(|p| p.parent().map(|d| d.join("sound.json")))
+}
+
+pub fn load(path: &Path) -> SoundSaved {
+    let v: Value = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
+    let name = |key: &str| v.get(key).and_then(|v| v.as_str()).filter(|s| pw_config::usable_node_name(s)).map(String::from);
+    let mut apps = BTreeMap::new();
+    if let Some(o) = v.get("apps").and_then(|v| v.as_object()) {
+        for (k, c) in o.iter().take(200) {
+            if let Some(c) = c.as_u64().map(|c| c as usize).filter(|c| (1..CHANNELS.len()).contains(c))
+                && !k.is_empty()
+                && k.chars().count() <= 100
+            {
+                apps.insert(k.clone(), c);
+            }
+        }
+    }
+    SoundSaved {
+        mixer: Mixer::from_json(v.get("mixer").unwrap_or(&Value::Null)),
+        listen_on: name("listen_on"),
+        apps,
+        default_outputs: v.get("default_outputs").and_then(|v| v.as_bool()).unwrap_or(false),
+        previous_default: name("previous_default"),
+    }
+}
+
+pub fn store(path: &Path, s: &SoundSaved) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let v = json!({ "mixer": s.mixer.to_json(), "listen_on": s.listen_on, "apps": s.apps,
+                    "default_outputs": s.default_outputs, "previous_default": s.previous_default });
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_string_pretty(&v)?)?;
+    std::fs::rename(&tmp, path)
+}
+
+/// Where Your mix plays: the device the user picked, else the Beacn
+/// headphones, else the first other output.
+pub fn listening_device(g: &Graph, picked: Option<&str>) -> Option<String> {
+    let outs = g.outputs();
+    picked
+        .and_then(|p| outs.iter().find(|n| n.name == p).copied())
+        .or_else(|| g.beacn_output())
+        .or_else(|| outs.first().copied())
+        .map(|n| n.name.clone())
+}
+
+fn close(a: Option<f32>, b: f32) -> bool {
+    a.is_some_and(|a| (a - b).abs() < 0.01)
+}
+
+/// The changes that bring the running graph in line with the mixer. Only
+/// what differs is changed, so calling this often costs nothing.
+pub fn plan(g: &Graph, m: &Mixer, mic: Option<&str>, listen: Option<&str>) -> Vec<Change> {
+    let mut out = Vec::new();
+    let off = pw_config::off_node();
+    for (mix, mix_name) in MIXES.iter().enumerate() {
+        for (ch, ch_name) in CHANNELS.iter().enumerate() {
+            let base = format!("{PREFIX}route.{ch_name}.{mix_name}");
+            // A route's sound goes into its mix when ticked, else nowhere.
+            if let Some(n) = g.by_name(&format!("{base}.out")) {
+                let to = if m.routed(mix, ch + 1) { pw_config::mix_node(mix) } else { off.clone() };
+                if n.sends_to != [to.clone()] {
+                    out.push(Change::Target { id: n.id, to });
+                }
+                let (level, muted) = m.route_level(ch + 1, mix);
+                if !close(n.level, level) {
+                    out.push(Change::Level { id: n.id, level });
+                }
+                if n.muted != Some(muted) {
+                    out.push(Change::Mute { id: n.id, on: muted });
+                }
+            }
+            // The mic routes listen to the Beacn mic, or to nothing.
+            if ch == 0
+                && let Some(n) = g.by_name(&format!("{base}.in"))
+            {
+                let from = mic.map(String::from).unwrap_or_else(pw_config::no_mic_node);
+                if !g.nodes.iter().any(|s| s.name == from && s.sends_to.contains(&n.name)) {
+                    out.push(Change::Target { id: n.id, to: from });
+                }
+            }
+        }
+    }
+    // Main Out: "you" is how loud Your mix plays, "stream" how loud the
+    // Stream mix mic is.
+    if let Some(n) = g.by_name(&format!("{PREFIX}listen.out")) {
+        // Never into one of our own nodes: that would feed Your mix back
+        // into itself.
+        let dev = listen.filter(|d| pw_config::usable_node_name(d)).map(String::from).unwrap_or_else(pw_config::off_node);
+        if n.sends_to != [dev.clone()] {
+            out.push(Change::Target { id: n.id, to: dev });
+        }
+        if !close(n.level, m.you[0]) {
+            out.push(Change::Level { id: n.id, level: m.you[0] });
+        }
+        if n.muted != Some(m.you_muted[0]) {
+            out.push(Change::Mute { id: n.id, on: m.you_muted[0] });
+        }
+    }
+    if let Some(n) = g.by_name(&pw_config::mix_mic_node(1)) {
+        if !close(n.level, m.stream[0]) {
+            out.push(Change::Level { id: n.id, level: m.stream[0] });
+        }
+        if n.muted != Some(m.stream_muted[0]) {
+            out.push(Change::Mute { id: n.id, on: m.stream_muted[0] });
+        }
+    }
+    out
+}
+
+/// Apps that should move to the channel they were put on before. `moved`
+/// holds the apps already handled, so a move made elsewhere (say in KDE's
+/// sound settings) is left alone afterwards.
+pub fn plan_apps(g: &Graph, apps: &BTreeMap<String, usize>, moved: &mut Vec<u32>) -> Vec<Change> {
+    let mut out = Vec::new();
+    for a in g.apps() {
+        if moved.contains(&a.id) {
+            continue;
+        }
+        moved.push(a.id);
+        if let Some(&ch) = apps.get(&a.app) {
+            let to = pw_config::channel_node(ch);
+            if a.sends_to != [to.clone()] {
+                out.push(Change::Target { id: a.id, to });
+            }
+        }
+    }
+    moved.retain(|id| g.nodes.iter().any(|n| n.id == *id));
+    out
+}
+
+/// Which channel an app plays into now, if it's one of ours.
+pub fn app_channel(a: &Node) -> Option<usize> {
+    a.sends_to.iter().find_map(|t| (1..CHANNELS.len()).find(|&i| *t == pw_config::channel_node(i)))
+}
+
+// ---- The real tools ----------------------------------------------------
+
+/// Runs PipeWire's own command-line tools. Each gets a few seconds, then is
+/// stopped, so a stuck PipeWire never freezes the app.
+pub struct Real;
+
+fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String, String> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("{program} couldn't start: {e}"))?;
+    let mut stdout = child.stdout.take().ok_or("no output")?;
+    let reader = std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = stdout.read_to_string(&mut s);
+        s
+    });
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let text = reader.join().unwrap_or_default();
+                return if status.success() { Ok(text) } else { Err(format!("{program} said no ({status})")) };
+            }
+            Ok(None) if start.elapsed() < timeout => std::thread::sleep(Duration::from_millis(10)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("{program} took too long"));
+            }
+        }
+    }
+}
+
+impl Tools for Real {
+    fn dump(&mut self) -> Result<String, String> {
+        run("pw-dump", &[], Duration::from_secs(5))
+    }
+    fn apply(&mut self, c: &Change) -> Result<(), String> {
+        let t = Duration::from_secs(3);
+        match c {
+            Change::Target { id, to } => run("pw-metadata", &[&id.to_string(), "target.object", to, "Spa:String"], t),
+            Change::Level { id, level } => run("wpctl", &["set-volume", &id.to_string(), &format!("{:.3}", level.clamp(0.0, 1.0))], t),
+            Change::Mute { id, on } => run("wpctl", &["set-mute", &id.to_string(), if *on { "1" } else { "0" }], t),
+            Change::Default(Some(name)) => {
+                let v = json!({ "name": name }).to_string();
+                run("pw-metadata", &["-n", "default", "0", "default.configured.audio.sink", &v, "Spa:String:JSON"], t)
+            }
+            Change::Default(None) => run("pw-metadata", &["-n", "default", "-d", "0", "default.configured.audio.sink"], t),
+        }
+        .map(|_| ())
+    }
+    fn restart(&mut self) -> Result<(), String> {
+        run("systemctl", &["--user", "try-restart", "pipewire.service", "wireplumber.service"], Duration::from_secs(20))?;
+        // pipewire-pulse isn't on every computer; restart it if it's there.
+        let _ = run("systemctl", &["--user", "try-restart", "pipewire-pulse.service"], Duration::from_secs(20));
+        Ok(())
+    }
+}
+
+// ---- A pretend graph, for the self-test and unit tests ------------------
+
+/// A pretend PipeWire with Lantern Audio's devices loaded (once "restarted"),
+/// a Beacn Studio, speakers and a few apps.
+pub struct Pretend {
+    pub graph: Graph,
+    pub loaded: bool,
+    next: u32,
+    /// Every change made, for the tests to look at.
+    pub log: Vec<Change>,
+    /// The config file the pretend PipeWire "loads" on restart.
+    pub config: Option<PathBuf>,
+}
+
+impl Pretend {
+    pub fn new(config: Option<PathBuf>) -> Self {
+        let mut p = Pretend { graph: Graph::default(), loaded: false, next: 30, log: Vec::new(), config };
+        p.add("alsa_output.usb-Beacn_Studio_LA0001-00.analog-stereo", "Beacn Studio headphones", "Audio/Sink", "");
+        p.add("alsa_output.pci-0000_00_1f.3.analog-stereo", "Speakers", "Audio/Sink", "");
+        p.add("alsa_input.usb-Beacn_Studio_LA0001-00.mono-fallback", "Beacn Studio mic", "Audio/Source", "");
+        for (name, app) in [("pretend.game", "Steam game"), ("pretend.music", "Music player"), ("pretend.browser", "Web browser"), ("pretend.chat", "Voice chat")] {
+            p.add(name, app, "Stream/Output/Audio", app);
+        }
+        p.graph.configured_default = Some("alsa_output.pci-0000_00_1f.3.analog-stereo".into());
+        p.settle();
+        if p.config.as_ref().is_some_and(|c| c.exists()) {
+            let _ = p.restart();
+        }
+        p
+    }
+
+    fn add(&mut self, name: &str, description: &str, class: &str, app: &str) -> u32 {
+        self.next += 1;
+        self.graph.nodes.push(Node { id: self.next, name: name.into(), description: description.into(), class: class.into(), app: app.into(), ..Node::default() });
+        self.next
+    }
+
+    /// Like WirePlumber: apps with no target play into the default output.
+    fn settle(&mut self) {
+        let default = self.graph.configured_default.clone().filter(|d| self.graph.by_name(d).is_some());
+        let fallback = self.graph.outputs().first().map(|n| n.name.clone());
+        for n in &mut self.graph.nodes {
+            if n.class == "Stream/Output/Audio" && !n.name.starts_with(PREFIX) && n.sends_to.is_empty() {
+                n.sends_to = default.clone().or(fallback.clone()).into_iter().collect();
+            }
+        }
+    }
+
+    fn set_target(&mut self, id: u32, to: &str) -> Result<(), String> {
+        if self.graph.by_name(to).is_none() {
+            return Err(format!("no node called {to}"));
+        }
+        let Some(i) = self.graph.nodes.iter().position(|n| n.id == id) else { return Err("no such node".into()) };
+        if self.graph.nodes[i].name.ends_with(".in") {
+            // A capture stream: the source sends into it.
+            let me = self.graph.nodes[i].name.clone();
+            for n in &mut self.graph.nodes {
+                n.sends_to.retain(|t| *t != me);
+            }
+            if let Some(src) = self.graph.nodes.iter_mut().find(|n| n.name == to) {
+                src.sends_to.push(me);
+            }
+        } else {
+            self.graph.nodes[i].sends_to = vec![to.to_string()];
+        }
+        Ok(())
+    }
+
+    fn node_mut(&mut self, id: u32) -> Result<&mut Node, String> {
+        self.graph.nodes.iter_mut().find(|n| n.id == id).ok_or_else(|| "no such node".to_string())
+    }
+}
+
+impl Tools for Pretend {
+    fn dump(&mut self) -> Result<String, String> {
+        let mut objects = Vec::new();
+        let ids: BTreeMap<String, u32> = self.graph.nodes.iter().map(|n| (n.name.clone(), n.id)).collect();
+        for n in &self.graph.nodes {
+            let mut props = json!({ "node.name": n.name, "node.description": n.description, "media.class": n.class });
+            if !n.app.is_empty() {
+                props["application.name"] = json!(n.app);
+            }
+            let mut info = json!({ "props": props });
+            if n.level.is_some() || n.muted.is_some() {
+                let v = n.level.unwrap_or(1.0).powi(3);
+                info["params"] = json!({ "Props": [{ "channelVolumes": [v, v], "mute": n.muted.unwrap_or(false) }] });
+            }
+            objects.push(json!({ "id": n.id, "type": "PipeWire:Interface:Node", "info": info }));
+            for t in &n.sends_to {
+                if let Some(to) = ids.get(t) {
+                    objects.push(json!({ "id": 9000 + objects.len(), "type": "PipeWire:Interface:Link", "info": { "output-node-id": n.id, "input-node-id": to } }));
+                }
+            }
+        }
+        let mut meta = Vec::new();
+        if let Some(d) = &self.graph.configured_default {
+            meta.push(json!({ "subject": 0, "key": "default.configured.audio.sink", "type": "Spa:String:JSON", "value": { "name": d } }));
+        }
+        objects.push(json!({ "id": 5, "type": "PipeWire:Interface:Metadata", "props": { "metadata.name": "default" }, "metadata": meta }));
+        Ok(Value::Array(objects).to_string())
+    }
+
+    fn apply(&mut self, c: &Change) -> Result<(), String> {
+        self.log.push(c.clone());
+        match c {
+            Change::Target { id, to } => self.set_target(*id, to),
+            Change::Level { id, level } => {
+                self.node_mut(*id)?.level = Some(level.clamp(0.0, 1.0));
+                Ok(())
+            }
+            Change::Mute { id, on } => {
+                self.node_mut(*id)?.muted = Some(*on);
+                Ok(())
+            }
+            Change::Default(d) => {
+                self.graph.configured_default = d.clone();
+                Ok(())
+            }
+        }
+    }
+
+    /// Loads Lantern Audio's devices from the config file, the way PipeWire
+    /// would: every node it names, linked where the file says.
+    fn restart(&mut self) -> Result<(), String> {
+        let text = self.config.as_ref().and_then(|c| std::fs::read_to_string(c).ok());
+        self.graph.nodes.retain(|n| !n.name.starts_with(PREFIX));
+        for n in &mut self.graph.nodes {
+            n.sends_to.retain(|t| !t.starts_with(PREFIX));
+        }
+        self.loaded = text.is_some();
+        let Some(text) = text else {
+            self.settle();
+            return Ok(());
+        };
+        let mut pending: Vec<(String, String, bool)> = Vec::new();
+        let mut name = String::new();
+        let mut description = String::new();
+        let mut in_capture = false;
+        for line in text.lines().map(str::trim) {
+            if line.starts_with("capture.props") {
+                in_capture = true;
+            } else if line.starts_with("playback.props") {
+                in_capture = false;
+            }
+            if let Some(v) = line.strip_prefix("node.name = ") {
+                name = v.trim_matches('"').to_string();
+                description.clear();
+            } else if let Some(d) = line.strip_prefix("node.description = ") {
+                description = d.trim_matches('"').replace("\\\"", "\"").replace("\\\\", "\\");
+            } else if let Some(c) = line.strip_prefix("media.class = ") {
+                let c = c.trim_matches('"');
+                if !name.is_empty() && self.graph.by_name(&name).is_none() {
+                    self.add(&name.clone(), &description.clone(), c, "");
+                }
+            } else if let Some(t) = line.strip_prefix("target.object = ") {
+                if !name.is_empty() && self.graph.by_name(&name).is_none() {
+                    let class = if in_capture { "Stream/Input/Audio" } else { "Stream/Output/Audio" };
+                    self.add(&name.clone(), "", class, "");
+                }
+                pending.push((name.clone(), t.trim_matches('"').to_string(), in_capture));
+            }
+        }
+        // Mix mics have no target; they're sources.
+        for n in &mut self.graph.nodes {
+            if n.name.starts_with(&format!("{PREFIX}mic.")) && !n.name.ends_with(".in") {
+                n.class = "Audio/Source".into();
+            }
+        }
+        for (node, target, capture) in pending {
+            if self.graph.by_name(&target).is_none() {
+                continue;
+            }
+            if capture {
+                if let Some(src) = self.graph.nodes.iter_mut().find(|n| n.name == target) {
+                    src.sends_to.push(node);
+                }
+            } else if let Some(n) = self.graph.nodes.iter_mut().find(|n| n.name == node) {
+                n.sends_to = vec![target];
+            }
+        }
+        self.settle();
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmpdir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("lantern-sound-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// A pretend PipeWire with the usual layout loaded.
+    fn loaded(name: &str) -> (Pretend, Mixer) {
+        let d = tmpdir(name);
+        let conf = d.join("50-lantern-audio.conf");
+        let m = Mixer::default();
+        let mut p = Pretend::new(Some(conf.clone()));
+        let g = parse(&p.dump().unwrap());
+        let mic = g.beacn_mic().map(|n| n.name.clone());
+        let listen = listening_device(&g, None);
+        pw_config::write_at(&conf, &m.layout(mic, listen)).unwrap();
+        p.restart().unwrap();
+        (p, m)
+    }
+
+    fn apply_all(p: &mut Pretend, changes: &[Change]) {
+        for c in changes {
+            p.apply(c).unwrap();
+        }
+    }
+
+    fn sync(p: &mut Pretend, m: &Mixer) -> Vec<Change> {
+        let g = parse(&p.dump().unwrap());
+        let mic = g.beacn_mic().map(|n| n.name.clone());
+        let listen = listening_device(&g, None);
+        let c = plan(&g, m, mic.as_deref(), listen.as_deref());
+        apply_all(p, &c);
+        c
+    }
+
+    #[test]
+    fn reading_a_dump_finds_nodes_links_levels_and_the_default() {
+        let (mut p, _) = loaded("parse");
+        let g = parse(&p.dump().unwrap());
+        assert!(g.has_lantern());
+        assert_eq!(g.beacn_mic().unwrap().name, "alsa_input.usb-Beacn_Studio_LA0001-00.mono-fallback");
+        assert_eq!(g.outputs().len(), 2, "only real outputs, never Lantern's channels");
+        assert_eq!(listening_device(&g, None).as_deref(), Some("alsa_output.usb-Beacn_Studio_LA0001-00.analog-stereo"));
+        assert_eq!(listening_device(&g, Some("alsa_output.pci-0000_00_1f.3.analog-stereo")).as_deref(), Some("alsa_output.pci-0000_00_1f.3.analog-stereo"));
+        assert_eq!(listening_device(&g, Some("gone")).as_deref(), Some("alsa_output.usb-Beacn_Studio_LA0001-00.analog-stereo"));
+        assert_eq!(g.apps().len(), 4);
+        assert_eq!(g.configured_default.as_deref(), Some("alsa_output.pci-0000_00_1f.3.analog-stereo"));
+        assert_eq!(parse("not json"), Graph::default());
+        assert_eq!(parse("[{\"id\": \"x\"}, 5, null]"), Graph::default());
+    }
+
+    #[test]
+    fn syncing_fixes_what_differs_then_changes_nothing() {
+        let (mut p, m) = loaded("sync");
+        let first = sync(&mut p, &m);
+        assert!(!first.is_empty(), "levels and mutes start unset");
+        assert!(sync(&mut p, &m).is_empty(), "a second pass has nothing to do");
+        let g = parse(&p.dump().unwrap());
+        let r = g.by_name("lantern_audio.route.game.stream.out").unwrap();
+        assert_eq!(r.sends_to, ["lantern_audio.mix.stream"]);
+        assert!((r.level.unwrap() - 0.55).abs() < 0.01);
+        let unticked = g.by_name("lantern_audio.route.mic.you.out").unwrap();
+        assert_eq!(unticked.sends_to, [pw_config::off_node()], "an unticked route goes nowhere");
+        let mic = g.beacn_mic().unwrap();
+        assert!(mic.sends_to.contains(&"lantern_audio.route.mic.stream.in".to_string()));
+    }
+
+    #[test]
+    fn a_routing_tick_moves_only_that_route() {
+        let (mut p, mut m) = loaded("tick");
+        sync(&mut p, &m);
+        m.routes[2] = "10001000".into(); // Game into Voice chat mic
+        let c = sync(&mut p, &m);
+        let g = parse(&p.dump().unwrap());
+        let id = g.by_name("lantern_audio.route.game.voicechat.out").unwrap().id;
+        assert_eq!(c, vec![Change::Target { id, to: "lantern_audio.mix.voicechat".into() }]);
+    }
+
+    #[test]
+    fn faders_and_mutes_go_to_the_right_routes() {
+        let (mut p, mut m) = loaded("faders");
+        sync(&mut p, &m);
+        m.stream[5] = 0.2;
+        m.you_muted[3] = true;
+        sync(&mut p, &m);
+        let g = parse(&p.dump().unwrap());
+        for mix in ["stream", "voicechat", "rec2", "rec3"] {
+            assert!((g.by_name(&format!("lantern_audio.route.game.{mix}.out")).unwrap().level.unwrap() - 0.2).abs() < 0.01, "{mix}");
+        }
+        assert!((g.by_name("lantern_audio.route.game.you.out").unwrap().level.unwrap() - 0.55).abs() < 0.01, "Your mix keeps its own fader");
+        assert_eq!(g.by_name("lantern_audio.route.music.you.out").unwrap().muted, Some(true));
+        assert_eq!(g.by_name("lantern_audio.route.music.stream.out").unwrap().muted, Some(false));
+        m.you[0] = 0.3;
+        m.stream_muted[0] = true;
+        sync(&mut p, &m);
+        let g = parse(&p.dump().unwrap());
+        assert!((g.by_name("lantern_audio.listen.out").unwrap().level.unwrap() - 0.3).abs() < 0.01, "Main Out is how loud you hear Your mix");
+        assert_eq!(g.by_name("lantern_audio.mic.stream").unwrap().muted, Some(true), "Main Out's stream mute silences the Stream mix mic");
+    }
+
+    #[test]
+    fn no_mic_means_the_mic_routes_hear_nothing() {
+        let (mut p, m) = loaded("nomic");
+        sync(&mut p, &m);
+        let g = parse(&p.dump().unwrap());
+        let id = g.by_name("lantern_audio.route.mic.stream.in").unwrap().id;
+        let c = plan(&g, &m, None, None);
+        assert!(c.contains(&Change::Target { id, to: pw_config::no_mic_node() }), "{c:?}");
+    }
+
+    #[test]
+    fn your_mix_is_never_fed_into_a_lantern_channel() {
+        let (mut p, m) = loaded("loop");
+        sync(&mut p, &m);
+        let g = parse(&p.dump().unwrap());
+        let id = g.by_name("lantern_audio.listen.out").unwrap().id;
+        // As if the headphones went away and the default output took over.
+        p.apply(&Change::Target { id, to: pw_config::channel_node(6) }).unwrap();
+        let g = parse(&p.dump().unwrap());
+        for listen in [None, Some("lantern_audio.channel.system")] {
+            assert!(plan(&g, &m, None, listen).contains(&Change::Target { id, to: pw_config::off_node() }));
+        }
+    }
+
+    #[test]
+    fn apps_go_back_to_their_channel_once() {
+        let (mut p, _) = loaded("apps");
+        let mut apps = BTreeMap::new();
+        apps.insert("Steam game".to_string(), 5usize);
+        let mut moved = Vec::new();
+        let g = parse(&p.dump().unwrap());
+        let c = plan_apps(&g, &apps, &mut moved);
+        assert_eq!(c.len(), 1);
+        apply_all(&mut p, &c);
+        let g = parse(&p.dump().unwrap());
+        let game = g.apps().into_iter().find(|a| a.app == "Steam game").unwrap().clone();
+        assert_eq!(app_channel(&game), Some(5));
+        // Moved somewhere else by hand: left alone.
+        p.apply(&Change::Target { id: game.id, to: "alsa_output.pci-0000_00_1f.3.analog-stereo".into() }).unwrap();
+        let g = parse(&p.dump().unwrap());
+        assert!(plan_apps(&g, &apps, &mut moved).is_empty());
+    }
+
+    #[test]
+    fn sound_settings_save_and_odd_files_are_safe() {
+        let d = tmpdir("store");
+        let path = d.join("sound.json");
+        assert_eq!(load(&path), SoundSaved::default());
+        let mut s = SoundSaved::default();
+        s.mixer.names[5] = "Games".into();
+        s.mixer.routes[2] = "10001000".into();
+        s.mixer.you[3] = 0.25;
+        s.listen_on = Some("alsa_output.pci-0000_00_1f.3.analog-stereo".into());
+        s.apps.insert("Steam game".into(), 5);
+        s.default_outputs = true;
+        s.previous_default = Some("alsa_output.pci-0000_00_1f.3.analog-stereo".into());
+        store(&path, &s).unwrap();
+        assert_eq!(load(&path), s);
+        std::fs::write(&path, r#"{"mixer": {"names": ["", "x"], "routes": ["2", "11111111x"], "you": [9, -1, "a"]}, "listen_on": "a b", "apps": {"x": 0, "y": 99, "z": 3}, "default_outputs": "yes"}"#).unwrap();
+        let l = load(&path);
+        assert_eq!(l.mixer.names[0], "Main Out");
+        assert_eq!(l.mixer.names[1], "x");
+        assert_eq!(l.mixer.routes, Mixer::default().routes);
+        assert_eq!((l.mixer.you[0], l.mixer.you[1]), (1.0, 0.0));
+        assert_eq!(l.listen_on, None);
+        assert_eq!(l.apps.len(), 1);
+        assert!(!l.default_outputs);
+    }
+
+    #[test]
+    fn a_tool_that_hangs_is_stopped() {
+        let start = Instant::now();
+        assert!(run("sleep", &["5"], Duration::from_millis(200)).is_err());
+        assert!(start.elapsed() < Duration::from_secs(2));
+        assert!(run("lantern-no-such-program", &[], Duration::from_secs(1)).is_err());
+        assert_eq!(run("echo", &["hi"], Duration::from_secs(2)).unwrap(), "hi\n");
+    }
+
+    /// Used by tests/pipewire_check.sh, inside its private PipeWire: the
+    /// real tools change the running graph the way the app will.
+    #[test]
+    #[ignore]
+    fn live_control_on_a_real_pipewire() {
+        let mut t = Real;
+        let read = |t: &mut Real| parse(&t.dump().expect("pw-dump"));
+        let settle = |t: &mut Real, m: &Mixer| {
+            let mut last = Vec::new();
+            for _ in 0..30 {
+                let g = read(t);
+                let c = plan(&g, m, Some("pretend_mic"), Some("pretend_headphones"));
+                if c.is_empty() {
+                    return true;
+                }
+                for x in &c {
+                    t.apply(x).expect("change");
+                }
+                last = c.iter().map(|x| {
+                    let id = match x { Change::Target { id, .. } | Change::Level { id, .. } | Change::Mute { id, .. } => *id, Change::Default(_) => 0 };
+                    let n = g.nodes.iter().find(|n| n.id == id);
+                    format!("{x:?} on {:?} now {:?}", n.map(|n| &n.name), n.map(|n| (&n.sends_to, n.level, n.muted)))
+                }).collect();
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            println!("LIVE still to do: {last:?}");
+            false
+        };
+        let g = read(&mut t);
+        assert!(g.has_lantern(), "LIVE: Lantern Audio's devices aren't loaded");
+        let mut m = Mixer::default();
+        assert!(settle(&mut t, &m), "LIVE: the graph never matched the mixer");
+        println!("LIVE ok   faders, mutes and routes match the mixer");
+        let g = read(&mut t);
+        let r = g.by_name("lantern_audio.route.game.stream.out").unwrap();
+        assert!(close(r.level, 0.55), "LIVE: fader reads back as {:?}", r.level);
+        assert_eq!(g.by_name("lantern_audio.route.mic.you.out").unwrap().muted, Some(true));
+        println!("LIVE ok   a fader reads back where it was set");
+        m.routes[2] = "10001000".into();
+        assert!(settle(&mut t, &m));
+        let g = read(&mut t);
+        assert_eq!(g.by_name("lantern_audio.route.game.voicechat.out").unwrap().sends_to, ["lantern_audio.mix.voicechat"]);
+        let mic = g.by_name("pretend_mic").unwrap();
+        assert!(mic.sends_to.contains(&"lantern_audio.route.mic.voicechat.in".to_string()), "LIVE: the mic sends to {:?}", mic.sends_to);
+        println!("LIVE ok   ticking Game into Voice chat mic links it without a restart");
+        m.routes[2] = "10000000".into();
+        assert!(settle(&mut t, &m));
+        assert_eq!(read(&mut t).by_name("lantern_audio.route.game.voicechat.out").unwrap().sends_to, [pw_config::off_node()]);
+        println!("LIVE ok   unticking sends it nowhere again");
+        let quiet = |t: &mut Real, mic: Option<&str>| {
+            for _ in 0..20 {
+                let g = read(t);
+                let c: Vec<Change> = plan(&g, &m, mic, Some("pretend_headphones"));
+                if c.is_empty() {
+                    return true;
+                }
+                for x in &c {
+                    t.apply(x).unwrap();
+                }
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            false
+        };
+        assert!(quiet(&mut t, None), "LIVE: the mic routes didn't let go of the mic");
+        assert!(read(&mut t).by_name("pretend_mic").unwrap().sends_to.iter().all(|s| !s.starts_with("lantern_audio.")));
+        assert!(quiet(&mut t, Some("pretend_mic")), "LIVE: the mic routes didn't pick the mic up again");
+        println!("LIVE ok   the mic routes let go of the mic and pick it up again");
+        let app = read(&mut t).apps().into_iter().find(|a| a.app == "Pretend game").cloned().expect("LIVE: the pretend game isn't playing");
+        t.apply(&Change::Target { id: app.id, to: pw_config::channel_node(5) }).unwrap();
+        let mut ok = false;
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(200));
+            if read(&mut t).nodes.iter().find(|n| n.id == app.id).and_then(app_channel) == Some(5) {
+                ok = true;
+                break;
+            }
+        }
+        assert!(ok, "LIVE: the game didn't move to the Game channel");
+        println!("LIVE ok   an app moves to a channel");
+        t.apply(&Change::Default(Some(pw_config::channel_node(6)))).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(read(&mut t).configured_default, Some(pw_config::channel_node(6)));
+        t.apply(&Change::Default(None)).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(read(&mut t).configured_default, None);
+        println!("LIVE ok   the System channel can be made the default output, and put back");
+        println!("LIVE PASSED");
+    }
+}

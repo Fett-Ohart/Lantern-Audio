@@ -32,7 +32,18 @@ pub mod qobject {
         #[qproperty(QString, profiles_json)]
         #[qproperty(QString, active_profile)]
         #[qproperty(QString, profile_message)]
+        #[qproperty(bool, ramping)]
+        #[qproperty(QString, phantom_question)]
         type DeviceHub = super::DeviceHubRust;
+
+        /// One step of a profile raising headphone volume gently. The window
+        /// calls this on a short timer while `ramping` is true.
+        #[qinvokable]
+        fn step_ramp(self: Pin<&mut DeviceHub>);
+
+        /// The answer to "turn phantom power on for this profile?".
+        #[qinvokable]
+        fn answer_phantom(self: Pin<&mut DeviceHub>, on: bool);
 
         /// Look for connected devices again.
         #[qinvokable]
@@ -171,6 +182,8 @@ pub struct DeviceHubRust {
     profiles_json: QString,
     active_profile: QString,
     profile_message: QString,
+    ramping: bool,
+    phantom_question: QString,
     hub: Hub,
     usb: Option<UsbWatcher>,
 }
@@ -196,6 +209,8 @@ impl Default for DeviceHubRust {
             profiles_json: QString::from("[]"),
             active_profile: QString::default(),
             profile_message: QString::default(),
+            ramping: false,
+            phantom_question: QString::default(),
             hub: {
                 let mut hub = Hub::default();
                 if let Some(path) = crate::profiles::profiles_path() {
@@ -253,6 +268,10 @@ impl qobject::DeviceHub {
         let active = shown.active_name().to_string();
         self.as_mut().set_profiles_json(QString::from(&names));
         self.as_mut().set_active_profile(QString::from(&active));
+        let ramping = self.hub().ramping();
+        self.as_mut().set_ramping(ramping);
+        let ask = self.hub().phantom_question().unwrap_or("").to_string();
+        self.as_mut().set_phantom_question(QString::from(&ask));
         let r = *self.revision();
         self.as_mut().set_revision(r.wrapping_add(1));
     }
@@ -324,12 +343,29 @@ impl qobject::DeviceHub {
         self.hub().read(&id, &key.to_string()).is_ok()
     }
 
+    pub fn step_ramp(mut self: Pin<&mut Self>) {
+        self.as_mut().hub_mut().step_ramp();
+        self.publish();
+    }
+
+    pub fn answer_phantom(mut self: Pin<&mut Self>, on: bool) {
+        if let Err(e) = self.as_mut().hub_mut().answer_phantom(on) {
+            log::warn!("phantom power: {e}");
+            self.as_mut().set_last_error(QString::from(&e.to_string()));
+        }
+        self.publish();
+    }
+
     pub fn set_value(mut self: Pin<&mut Self>, key: &QString, value: f64) -> bool {
         let Some(id) = self.current() else {
             self.as_mut().set_last_error(QString::from("No device is picked"));
             return false;
         };
         let key = key.to_string();
+        if key == "headphones.level" {
+            // Turning the volume by hand stops a profile's gentle rise.
+            self.as_mut().hub_mut().stop_ramp();
+        }
         let result = self.as_mut().hub_mut().write(&id, &key, value);
         match result {
             Ok(_) => {

@@ -22,7 +22,10 @@ mod link_hub;
 mod link_net;
 pub(crate) use lantern_link::link_udp;
 mod profiles;
+mod pw_config;
 mod schema;
+mod sound_graph;
+mod sound_hub;
 mod usb_backend;
 
 use anyhow::Result;

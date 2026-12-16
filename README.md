@@ -62,10 +62,20 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   this is tested on simulated devices only.
 - **Profiles:** your devices' settings are kept in profiles you can name,
   switch between, back up to one file and restore. When a device is plugged
-  back in, it gets the active profile's settings again. Switching profiles
-  never changes mute, headphone volume or 48V phantom power, so it can't
-  surprise you with a loud headphone or harm a mic that doesn't want phantom
-  power.
+  back in, it gets the active profile's settings again. Profiles also keep
+  mute, headphone volume and 48V phantom power, with two safeguards: a
+  profile that makes your headphones louder raises them a little at a time,
+  and one that would turn phantom power on asks first, because some older
+  ribbon mics can be harmed by it.
+- **Sound devices** (off until you turn them on in Settings): Lantern's
+  channels show up as outputs in your desktop's sound settings, and its
+  mixes as microphones for voice chat and recording. Routing ticks, faders
+  and mutes on the mixer move the real sound straight away, apps can be
+  sent into a channel from the mixer's Apps tab, and the System channel can
+  be your default output. It's one small file in your home folder, made for
+  PipeWire, which most Linux desktops use; turning it off removes the file.
+  So far this is tested with a pretend PipeWire and a real PipeWire with
+  pretend devices.
 - **Tray icon** like on Windows: closing or minimizing hides the window to the
   tray, and Quit is in the tray menu. Both can be changed in Settings, and
   Lantern Audio can start in the tray when you log in (off unless you turn it
@@ -87,14 +97,14 @@ devices for all four models:
 4. **Saving and restoring** profiles, backup to one file, and start at login
    in the tray to keep your settings applied after a reboot or replug (done).
 5. **Sound through PipeWire:** Lantern's channels show up as ordinary sound
-   devices in your desktop's sound settings, even when the app is closed.
+   devices in your desktop's sound settings, even when the app is closed
+   (done).
 6. **Meters** from the real sound.
 7. **Lantern Link with real sound** and proper encrypted pairing.
 8. **Packages** (.deb, .rpm, Arch and AppImage, then Flathub) that set up
    device access for you, so nobody needs a terminal.
 
-Also planned: an optional mic mute hotkey (off by default), making Lantern's
-channels your default outputs, SteamOS Gaming Mode support, two of the same
+Also planned: an optional mic mute hotkey (off by default), SteamOS Gaming Mode support, two of the same
 device at once, and translations.
 
 The app doesn't update firmware, and Beacn's firmware files are never shipped
@@ -154,7 +164,13 @@ the official app or its files.
   matching and the adaptive buffer);
 - two separate copies of the app pairing and sending sound to each other;
 - `lantern-audio selftest`, which opens the real window off screen and clicks
-  through every page in every look (over 350 checks);
+  through every page in every look (about 400 checks, with a pretend
+  PipeWire for the sound devices);
+- `tests/pipewire_check.sh`, which starts a private PipeWire with pretend
+  sound cards, loads Lantern's sound devices and checks what the desktop
+  sees and that routing, faders, apps and the default output change live
+  (needs `pipewire`, `wireplumber`, `pipewire-pulse` and `pactl`; it never
+  touches your own sound);
 - `tests/tray_check.py`, which talks to the tray icon the same way KDE does
   (needs `dbus-run-session`, `xvfb-run` and the Python `dbus-next` package;
   skipped with a note if they're missing).

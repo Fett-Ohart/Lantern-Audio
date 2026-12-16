@@ -328,6 +328,36 @@ ApplicationWindow {
                 onTryDemo: window.setDemo(true)
             }
 
+            // A profile that uses phantom power asks before turning it on,
+            // since some microphones can be harmed by it.
+            Rectangle {
+                id: phantomAsk
+                objectName: "phantomask"
+                visible: DeviceHub.phantom_question !== ""
+                z: 5
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom; anchors.bottomMargin: 20
+                width: Math.min(parent.width - 48, 460)
+                height: askCol.height + 28
+                radius: Math.min(window.t.radius, 12)
+                color: window.t.bg; border.color: window.t.accent
+                Column {
+                    id: askCol
+                    x: 18; y: 14; width: parent.width - 36; spacing: 8
+                    Txt { width: parent.width; wrapMode: Text.WordWrap; font.weight: Font.DemiBold; font.pixelSize: 14
+                        text: "Turn on phantom power (48 V)?" }
+                    Txt { objectName: "phantomask:text"; width: parent.width; wrapMode: Text.WordWrap; color: window.t.dim; font.pixelSize: 12
+                        text: "The profile “" + DeviceHub.phantom_question + "” uses it. Condenser mics need it, but some older ribbon mics can be harmed by it. If you're not sure which mic is plugged in, leave it off." }
+                    Row {
+                        spacing: 8; layoutDirection: Qt.RightToLeft; width: parent.width
+                        PillButton { objectName: "phantomask:on"; text: "Turn it on"; primary: true; onClicked: DeviceHub.answer_phantom(true) }
+                        PillButton { objectName: "phantomask:off"; text: "Leave it off"; onClicked: DeviceHub.answer_phantom(false) }
+                    }
+                }
+            }
+            // A profile raising headphone volume does it a little at a time.
+            Timer { interval: 120; repeat: true; running: DeviceHub.ramping; onTriggered: DeviceHub.step_ramp() }
+
             // A short note when a device didn't take a change. The setting
             // has already gone back to what the device holds.
             Rectangle {

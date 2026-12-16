@@ -20,7 +20,12 @@ Flickable {
     signal openChannel(int i)
     readonly property var chans: MixState.chans
     // Apps sending sound to each channel (pretend ones in demo mode).
-    readonly property var apps: demo ? MixState.demoApps : MixState.noApps
+    readonly property var apps: MixState.appsShown(demo)
+    // Real outputs (speakers, headphones) from SoundHub: [{name, label}].
+    readonly property var outputs: {
+        try { var a = JSON.parse(SoundHub.outputs_json); return Array.isArray(a) ? a : [] } catch (e) { return [] }
+    }
+    readonly property bool soundOn: SoundHub.state === "on"
 
     // Pretend audio levels for demo mode, updated every frame.
     property var levels: [0, 0, 0, 0, 0, 0, 0, 0, 0]
@@ -62,7 +67,13 @@ Flickable {
     Panel {
         x: 8; y: 470; width: 1370; height: 86; inset: page.t.metal
         Txt { text: "Your listening device"; x: 14; y: 8; font.weight: Font.DemiBold }
-        Drop { x: 14; y: 30; width: 220; textColor: page.t.accent; size: 13; model: page.demo ? ["Desk headset", "Speakers"] : ["No device yet"] }
+        Drop {
+            objectName: "listening"
+            x: 14; y: 30; width: 220; textColor: page.t.accent; size: 13
+            model: page.demo ? ["Desk headset", "Speakers"] : (page.outputs.length > 0 ? page.outputs.map(o => o.label) : ["No device yet"])
+            currentIndex: page.demo ? 0 : Math.max(0, page.outputs.findIndex(o => o.name === SoundHub.listen_on))
+            onActivated: (i) => { if (!page.demo && i < page.outputs.length) SoundHub.pick_listening(page.outputs[i].name) }
+        }
         Drop { x: 14; y: 58; width: 220; model: page.demo ? ["Speakers", "Desk headset"] : ["No device yet"] }
         Slider {
             id: listen; x: 250; y: 26; width: 200; from: 0; to: 1; value: 0.75
@@ -96,10 +107,42 @@ Flickable {
         }
     }
     Panel {
+        objectName: "mixerapps"
         visible: page.tab === 0
-        x: 300; y: 600; width: 800; height: 180; inset: true
-        Txt { anchors.centerIn: parent; width: 600; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; color: page.t.dim
-            text: page.demo ? "Drag an app onto a channel to send its sound there. (Pretend apps in demo mode.)" : "Apps playing sound will show up here once Lantern Audio is connected to your mixer." }
+        x: 300; y: 600; width: 800; height: 214; inset: true
+        readonly property bool live: !page.demo && page.soundOn && MixState.liveApps.length > 0
+        Txt { visible: !parent.live; anchors.centerIn: parent; width: 600; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; color: page.t.dim
+            text: page.demo ? "Pick a channel for an app to send its sound there. (Pretend apps in demo mode.)"
+                : page.soundOn ? "No apps are playing sound right now. They show up here when they do."
+                : "Apps playing sound show up here once Lantern Audio's sound devices are on. You can turn them on in Settings." }
+        ListView {
+            visible: parent.live
+            x: 14; y: 10; width: parent.width - 28; height: parent.height - 20
+            clip: true; spacing: 6
+            model: parent.live ? MixState.liveApps : []
+            delegate: Row {
+                id: arow
+                required property var modelData
+                required property int index
+                spacing: 12
+                Txt { width: 300; text: arow.modelData.name; elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter }
+                Drop {
+                    objectName: "appchannel:" + arow.index
+                    width: 240; implicitHeight: 28; size: 12; textColor: page.t.text
+                    // Chat to Extra 2 by their names (the Mic channel takes
+                    // no apps), plus "somewhere else" for an app the person
+                    // sent elsewhere themselves.
+                    model: {
+                        var out = []
+                        for (var i = 2; i < page.chans.count; i++) out.push(page.chans.get(i).name)
+                        if (arow.modelData.channel < 2) out.push("Not a Lantern channel")
+                        return out
+                    }
+                    currentIndex: arow.modelData.channel >= 2 ? arow.modelData.channel - 2 : count - 1
+                    onActivated: (i) => { if (i < 7) SoundHub.move_app(arow.modelData.id, i + 2) }
+                }
+            }
+        }
     }
     Panel {
         id: routing

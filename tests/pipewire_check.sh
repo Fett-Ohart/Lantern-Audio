@@ -1,0 +1,139 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Lantern Audio contributors
+#
+# Loads Lantern Audio's sound-device config into a real, private PipeWire
+# (with WirePlumber) and checks that every channel and mix shows up and
+# every routing tick is linked. Nothing touches the computer's own sound:
+# everything runs in a throwaway folder with its own runtime directory.
+# Needs pipewire, wireplumber, pw-dump, dbus-run-session and python3;
+# skipped with a note if any is missing. With pipewire-pulse and pactl it
+# also checks what the desktop's sound settings list (KDE asks this way).
+set -eu
+for t in pipewire wireplumber pw-dump dbus-run-session python3; do
+    command -v "$t" >/dev/null 2>&1 || { echo "PIPEWIRE skipped: $t isn't installed"; exit 0; }
+done
+here=$(cd "$(dirname "$0")/.." && pwd)
+work=$(mktemp -d)
+trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/dump.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
+mkdir -p "$work/run" "$work/cfg/pipewire/pipewire.conf.d" "$work/cfg/wireplumber"
+chmod 700 "$work/run"
+# WirePlumber's Bluetooth part stops it where there's no login manager.
+for f in /usr/share/wireplumber/wireplumber.conf /etc/wireplumber/wireplumber.conf; do
+    [ -f "$f" ] && sed '/bluetooth.lua, type/d' "$f" > "$work/cfg/wireplumber/wireplumber.conf"
+done
+# A pretend mic and pretend headphones.
+cat > "$work/cfg/pipewire/pipewire.conf.d/10-pretend.conf" <<'CONF'
+context.objects = [
+  { factory = adapter args = { factory.name = support.null-audio-sink node.name = "pretend_mic"
+      media.class = Audio/Source/Virtual audio.position = [ FL FR ] object.linger = true } }
+  { factory = adapter args = { factory.name = support.null-audio-sink node.name = "pretend_headphones"
+      media.class = Audio/Sink audio.position = [ FL FR ] object.linger = true } }
+]
+CONF
+LANTERN_PW_SAMPLE="$work/cfg/pipewire/pipewire.conf.d/50-lantern-audio.conf" \
+    cargo test --release --quiet --lib -- --ignored --exact pw_config::tests::write_sample_for_pipewire >/dev/null
+# The live-control test, built now so it starts at once inside PipeWire.
+live=$(cd "$here" && cargo test --release --quiet --lib --no-run --message-format=json 2>/dev/null \
+    | python3 -c "import json,sys
+for l in sys.stdin:
+    try: m = json.loads(l)
+    except Exception: continue
+    if m.get('reason') == 'compiler-artifact' and m.get('executable') and m['target']['name'] == 'lantern_audio' and m['profile']['test']: print(m['executable'])" | head -1)
+# Ten seconds of silence for a pretend game to play.
+python3 -c "import wave; w = wave.open('$work/silence.wav', 'wb'); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000); w.writeframes(bytes(48000 * 4 * 10)); w.close()"
+export XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/cfg"
+unset PIPEWIRE_REMOTE PULSE_SERVER || true
+cd "$work"
+export LIVE="$live"
+timeout 60 dbus-run-session -- sh -c '
+    pipewire > pw.log 2>&1 & P=$!
+    sleep 1
+    wireplumber > wp.log 2>&1 & W=$!
+    Q=""
+    if command -v pipewire-pulse >/dev/null && command -v pactl >/dev/null; then
+        pipewire-pulse > pp.log 2>&1 & Q=$!
+    fi
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 1; pw-dump > dump.json 2>/dev/null || true
+        python3 -c "import json,sys; d=json.load(open(\"dump.json\")); sys.exit(0 if sum(o[\"type\"].endswith(\"Link\") for o in d) >= 170 else 1)" 2>/dev/null && break
+    done
+    pw-play -P "{ application.name = \"Pretend game\" }" silence.wav > /dev/null 2>&1 & G=$!
+    sleep 1
+    if [ -n "$Q" ]; then
+        pactl list short sinks > sinks.txt 2>/dev/null || true
+        pactl list short sources > sources.txt 2>/dev/null || true
+        kill $Q
+    fi
+    if [ -n "$LIVE" ]; then
+        "$LIVE" --ignored --exact --nocapture sound_graph::tests::live_control_on_a_real_pipewire > live.txt 2>&1 || true
+    fi
+    kill $G $W $P; wait' 2>/dev/null || true
+python3 - "$here" <<'PY'
+import json, sys
+d = json.load(open("dump.json"))
+nodes = {o["id"]: o["info"]["props"] for o in d if o["type"].endswith("Node")}
+name = {i: p.get("node.name", "") for i, p in nodes.items()}
+links = [(name.get(o["info"]["output-node-id"]), name.get(o["info"]["input-node-id"]))
+         for o in d if o["type"].endswith("Link")]
+fails = 0
+def check(what, ok, detail=""):
+    global fails
+    print(("PIPEWIRE ok   " if ok else "PIPEWIRE FAIL ") + what + ("" if ok else "  (" + str(detail) + ")"))
+    fails += not ok
+chans = ["chat", "music", "browser", "game", "system", "extra1", "extra2"]
+mixes = ["you", "stream", "voicechat", "rec2", "rec3"]
+names = set(name.values())
+check("every channel is a sound output", all("lantern_audio.channel." + c in names for c in chans))
+check("every mix is there", all("lantern_audio.mix." + m in names for m in mixes))
+cls = {p.get("node.name"): p.get("media.class") for p in nodes.values()}
+check("mixes are kept to Lantern Audio", all(cls.get("lantern_audio.mix." + m) == "Audio/Sink/Internal" for m in mixes))
+mics = ["lantern_audio.mic." + m for m in mixes[1:]]
+check("every mix but Your mix shows up as a mic", all(cls.get(n) == "Audio/Source" for n in mics) and "lantern_audio.mic.you" not in names,
+      [cls.get(n) for n in mics])
+check("each mix mic hears its mix", all(links.count(("lantern_audio.mix." + m, "lantern_audio.mic.%s.in" % m)) == 2 for m in mixes[1:]))
+check("channels show their names", any(p.get("node.description") == "Game (Lantern Audio)" for p in nodes.values()))
+routes = ["01111111", "11111111", "10000000", "11011100", "00010000"]
+allch = ["mic"] + chans
+missing = []
+for m, r in zip(mixes, routes):
+    for c, on in zip(allch, r):
+        if on != "1": continue
+        src = "pretend_mic" if c == "mic" else "lantern_audio.channel." + c
+        base = "lantern_audio.route.%s.%s" % (c, m)
+        if links.count((src, base + ".in")) < 2 or links.count((base + ".out", "lantern_audio.mix." + m)) < 2:
+            missing.append(base)
+check("every routing tick is linked, both sides", not missing, missing)
+leaks = []
+for m, r in zip(mixes, routes):
+    for c, on in zip(allch, r):
+        if on == "1": continue
+        base = "lantern_audio.route.%s.%s" % (c, m)
+        if base + ".out" not in names or any(a == base + ".out" and b != "lantern_audio.off" for a, b in links):
+            leaks.append(base)
+check("unticked routes go nowhere", not leaks, leaks)
+check("your mix plays on the listening device", links.count(("lantern_audio.listen.out", "pretend_headphones")) == 2
+      and links.count(("lantern_audio.mix.you", "lantern_audio.listen.in")) == 2)
+loops = [l for l in links if l[0] and l[1] and l[0].startswith("lantern_audio.channel") and l[1].startswith("lantern_audio.mix")]
+check("no channel is linked straight into a mix (only through its route)", not loops, loops)
+import os
+if os.path.exists("sinks.txt") and os.path.getsize("sinks.txt") > 0:
+    sinks = [l.split("\t")[1] for l in open("sinks.txt") if "\t" in l]
+    sources = [l.split("\t")[1] for l in open("sources.txt") if "\t" in l]
+    want = {"lantern_audio.channel." + c for c in chans} | {"pretend_headphones"}
+    check("the desktop's output list has the channels and nothing else of ours", set(sinks) == want, sinks)
+    ours = {s for s in sources if s.startswith("lantern_audio.") and not s.endswith(".monitor")}
+    check("the desktop's mic list has the four mix mics", ours == set(mics), sorted(ours))
+else:
+    print("PIPEWIRE note  pipewire-pulse or pactl isn't installed, so the desktop's lists weren't checked")
+if os.path.exists("live.txt"):
+    live = open("live.txt").read()
+    for line in live.splitlines():
+        if line.startswith("LIVE ok"):
+            print("PIPEWIRE ok   " + line[9:].strip())
+    check("live control (routing, faders, apps, default output) works", "LIVE PASSED" in live,
+          live.splitlines()[-8:])
+else:
+    check("live control test ran", False, "no live.txt")
+print("PIPEWIRE PASSED" if fails == 0 else "PIPEWIRE FAILED %d" % fails)
+sys.exit(1 if fails else 0)
+PY

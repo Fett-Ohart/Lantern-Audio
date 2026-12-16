@@ -276,7 +276,16 @@ pub struct Hub {
     /// True once the person picked a device themselves; until then a better
     /// one (a working Mic or Studio) that shows up later is picked instead.
     picked_by_hand: bool,
+    /// A profile raising headphone volume: the device and the level it's
+    /// heading for, a few dB at a time (see `step_ramp`).
+    ramp: Option<(String, f64)>,
+    /// A profile that wants phantom power on: the device and the profile's
+    /// name. It waits for the person to say yes in the window.
+    phantom_ask: Option<(String, String)>,
 }
+
+/// How much louder headphones get per step when a profile raises them.
+pub const RAMP_STEP_DB: f64 = 3.0;
 
 
 impl Hub {
@@ -464,9 +473,27 @@ impl Hub {
     /// Put a profile's settings on one device. Only settings the device has
     /// and that differ are changed, and every change goes through the same
     /// checks as one made by hand.
+    ///
+    /// Two settings get extra care. Headphones are made louder a few dB at a
+    /// time, so a profile never makes them jump. Phantom power is only turned
+    /// off by a profile; turning it on waits for the person's yes, since some
+    /// microphones can be harmed by it.
     fn apply_to(&mut self, dev: &DeviceInfo, profile: &Profile) {
+        if self.ramp.as_ref().is_some_and(|(id, _)| *id == dev.id) {
+            self.ramp = None;
+        }
+        if self.phantom_ask.as_ref().is_some_and(|(id, _)| *id == dev.id) {
+            self.phantom_ask = None;
+        }
         for (key, v) in profile.values(dev.kind) {
             match self.read(&dev.id, &key) {
+                Ok(cur) if key == "studio.phantom" && v > 0.5 && cur < 0.5 => {
+                    self.phantom_ask = Some((dev.id.clone(), profile.name.clone()));
+                }
+                Ok(cur) if key == "headphones.level" && v > cur + RAMP_STEP_DB => {
+                    self.ramp = Some((dev.id.clone(), v));
+                    self.step_ramp();
+                }
                 Ok(cur) if (cur - v).abs() > 1e-9 => {
                     if let Err(e) = self.write(&dev.id, &key, v) {
                         log::warn!("profile {:?}: {key} wasn't put on {}: {e}", profile.name, dev.id);
@@ -501,6 +528,43 @@ impl Hub {
         for (k, v) in values {
             store.record(dev.kind, k, v);
         }
+    }
+
+    /// One step of a headphone volume rise. True while there's more to do;
+    /// the window calls this on a short timer while `ramping()`.
+    pub fn step_ramp(&mut self) -> bool {
+        let Some((id, target)) = self.ramp.clone() else { return false };
+        let Ok(cur) = self.read(&id, "headphones.level") else {
+            self.ramp = None;
+            return false;
+        };
+        let next = (cur + RAMP_STEP_DB).min(target);
+        if self.write(&id, "headphones.level", next).is_err() || next >= target {
+            self.ramp = None;
+            return false;
+        }
+        true
+    }
+
+    pub fn ramping(&self) -> bool {
+        self.ramp.is_some()
+    }
+
+    /// Stop a headphone volume rise (the person turned the volume themselves).
+    pub fn stop_ramp(&mut self) {
+        self.ramp = None;
+    }
+
+    /// The profile waiting to turn phantom power on, if any.
+    pub fn phantom_question(&self) -> Option<&str> {
+        self.phantom_ask.as_ref().filter(|(id, _)| self.read(id, "studio.phantom").is_ok()).map(|(_, p)| p.as_str())
+    }
+
+    /// The person's answer: turn phantom power on, or leave it off (and the
+    /// profile then keeps it off).
+    pub fn answer_phantom(&mut self, on: bool) -> Result<(), DeviceError> {
+        let Some((id, _)) = self.phantom_ask.take() else { return Ok(()) };
+        self.write(&id, "studio.phantom", if on { 1.0 } else { 0.0 }).map(|_| ())
     }
 
     /// Pick a profile and put it on the devices.
@@ -976,7 +1040,7 @@ mod tests {
         h.usb_found(real("1-1", DeviceKind::Mic), Some(st));
         let p = h.shown_profiles().active();
         assert!(p.values(DeviceKind::Mic).contains(&("mic.gain".into(), 17.0)));
-        assert!(!p.values(DeviceKind::Mic).iter().any(|(k, _)| k == "mic.mute"), "mute isn't kept");
+        assert!(p.values(DeviceKind::Mic).iter().any(|(k, _)| k == "mic.mute"), "mute is kept too");
         assert!(h.take_outbox().is_empty(), "nothing was sent");
     }
 
@@ -1038,22 +1102,79 @@ mod tests {
         assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(9.0));
     }
 
-    #[test]
-    fn a_profile_never_changes_mute_headphone_volume_or_phantom_power() {
+    fn studio_hub() -> Hub {
         let mut h = Hub::default();
         let studio = real("1-1", DeviceKind::Studio);
         h.usb_found(studio, Some(crate::beacn_model::default_settings(DeviceKind::Studio, beacn_lib::version::VersionNumber(1, 3, 2, 40))));
-        h.create_profile("Other").unwrap();
-        for (k, v) in [("mic.mute", 1.0), ("headphones.level", -5.0), ("studio.phantom", 1.0)] {
-            if h.read("usb:1-1", k).is_ok() {
-                h.write("usb:1-1", k, v).unwrap();
-            }
-        }
-        let _ = h.take_outbox();
+        h
+    }
+
+    #[test]
+    fn a_profile_puts_back_mute_and_lowers_headphones_at_once() {
+        let mut h = studio_hub();
+        h.write("usb:1-1", "mic.mute", 0.0).unwrap();
+        h.write("usb:1-1", "headphones.level", -30.0).unwrap();
+        h.create_profile("Quiet").unwrap();
         h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
-        for o in h.take_outbox() {
-            assert!(!["mic.mute", "headphones.level", "studio.phantom"].contains(&o.change.key.as_str()), "{}", o.change.key);
+        h.write("usb:1-1", "mic.mute", 1.0).unwrap();
+        h.write("usb:1-1", "headphones.level", -10.0).unwrap();
+        h.switch_profile("Quiet").unwrap();
+        assert_eq!(h.read("usb:1-1", "mic.mute"), Ok(0.0));
+        assert_eq!(h.read("usb:1-1", "headphones.level"), Ok(-30.0), "quieter happens at once");
+        assert!(!h.ramping());
+    }
+
+    #[test]
+    fn a_profile_raises_headphones_a_few_db_at_a_time() {
+        let mut h = studio_hub();
+        h.write("usb:1-1", "headphones.level", -6.0).unwrap();
+        h.create_profile("Loud").unwrap();
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        h.write("usb:1-1", "headphones.level", -40.0).unwrap();
+        h.switch_profile("Loud").unwrap();
+        assert!(h.ramping());
+        let mut seen = vec![h.read("usb:1-1", "headphones.level").unwrap()];
+        while h.step_ramp() {
+            seen.push(h.read("usb:1-1", "headphones.level").unwrap());
         }
+        seen.push(h.read("usb:1-1", "headphones.level").unwrap());
+        assert_eq!(seen.first(), Some(&-37.0), "the first step is small");
+        assert_eq!(seen.last(), Some(&-6.0), "and it gets there");
+        assert!(seen.windows(2).all(|w| w[1] - w[0] <= RAMP_STEP_DB + 1e-9), "{seen:?}");
+        // Turning the volume by hand stops a rise.
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        assert_eq!(h.read("usb:1-1", "headphones.level"), Ok(-40.0));
+        h.switch_profile("Loud").unwrap();
+        h.stop_ramp();
+        assert!(!h.step_ramp());
+        assert!(h.read("usb:1-1", "headphones.level").unwrap() < -30.0);
+    }
+
+    #[test]
+    fn a_profile_asks_before_turning_phantom_power_on() {
+        let mut h = studio_hub();
+        h.write("usb:1-1", "studio.phantom", 1.0).unwrap();
+        h.create_profile("Condenser").unwrap();
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        h.write("usb:1-1", "studio.phantom", 0.0).unwrap();
+        h.create_profile("Ribbon").unwrap();
+        h.switch_profile("Condenser").unwrap();
+        assert_eq!(h.read("usb:1-1", "studio.phantom"), Ok(0.0), "not on until the person says so");
+        assert_eq!(h.phantom_question(), Some("Condenser"));
+        h.answer_phantom(true).unwrap();
+        assert_eq!(h.read("usb:1-1", "studio.phantom"), Ok(1.0));
+        assert_eq!(h.phantom_question(), None);
+        // Turning it off needs no question.
+        h.switch_profile("Ribbon").unwrap();
+        assert_eq!(h.read("usb:1-1", "studio.phantom"), Ok(0.0));
+        assert_eq!(h.phantom_question(), None);
+        // Saying no leaves it off, and the profile keeps it off from then on.
+        h.switch_profile("Condenser").unwrap();
+        h.answer_phantom(false).unwrap();
+        assert_eq!(h.read("usb:1-1", "studio.phantom"), Ok(0.0));
+        h.switch_profile("Ribbon").unwrap();
+        h.switch_profile("Condenser").unwrap();
+        assert_eq!(h.phantom_question(), None);
     }
 
     #[test]

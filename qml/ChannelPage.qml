@@ -171,15 +171,17 @@ Flickable {
                 Column {
                     x: 10; y: 8; spacing: 4
                     Repeater {
-                        model: (page.demo ? MixState.demoApps : MixState.noApps)[page.sel]
+                        model: MixState.appsShown(page.demo)[page.sel]
                         Txt { required property var modelData; text: modelData; font.pixelSize: 12 }
                     }
                 }
                 Txt {
-                    visible: (page.demo ? MixState.demoApps : MixState.noApps)[page.sel].length === 0
+                    visible: MixState.appsShown(page.demo)[page.sel].length === 0
                     anchors.centerIn: parent; width: 210; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter
                     font.pixelSize: 11; color: page.t.faint
-                    text: page.demo ? "No apps here yet. Drag one onto this channel in the mixer." : "Apps show up here once Lantern Audio is connected to your mixer."
+                    text: page.demo ? "No apps here yet. Pick this channel for one on the mixer's Apps tab."
+                        : SoundHub.state === "on" ? "No apps are playing into this channel right now."
+                        : "Apps show up here once Lantern Audio's sound devices are on in Settings."
                 }
             }
         }
