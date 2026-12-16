@@ -27,7 +27,9 @@ Item {
     readonly property real pos: span > 0 ? (value - spec.min) / span : 0
     readonly property bool enabledHere: ({ r: DeviceHub.revision, v: DeviceHub.has(k.key) }).v
     objectName: "knob:" + key
-    width: Math.max(size + 10, 92); height: size + 44
+    // Wide enough for its title (Console's capitals are wider), up to a
+    // limit so a row of knobs still fits; a longer title is cut short.
+    width: Math.max(size + 10, 92, Math.min(Math.ceil(title.implicitWidth) + 4, 140)); height: size + 44
     opacity: enabledHere && active ? 1 : 0.4
 
     // Change the setting. The one place the knob writes, used by the mouse,
@@ -54,6 +56,7 @@ Item {
 
     Txt {
         id: title
+        objectName: "knobtitle"
         anchors.horizontalCenter: parent.horizontalCenter
         text: k.label || k.spec.label || ""
         font.pixelSize: 11; color: k.t.dim

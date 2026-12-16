@@ -17,7 +17,9 @@ Item {
     // at or focused: stays shut until the pointer comes back or focus moves.
     property bool hushed: false
     readonly property var t: Theme.c
-    readonly property bool shown: text !== "" && !hushed && (pinned || area.containsMouse || activeFocus)
+    // Only while the (?) itself is on screen: a bubble pinned with Space
+    // mustn't stay over another page once its own page is hidden.
+    readonly property bool shown: text !== "" && visible && !hushed && (pinned || area.containsMouse || activeFocus)
     readonly property bool bubbleOpen: bubble.visible
     readonly property alias bubble: bubble      // for the self-test
     objectName: name !== "" ? "info:" + name : ""
@@ -32,8 +34,34 @@ Item {
     // (Hushing closes the bubble at once, and closing unpins, so read first.)
     function toggle() { const was = pinned; hushed = was && shown; pinned = !was }
     onActiveFocusChanged: hushed = false
+    onVisibleChanged: if (!visible) pinned = false
 
     onShownChanged: shown ? bubble.open() : bubble.close()
+
+    // Scrolling the page the (?) is on until it's out of sight closes the
+    // bubble (it would stay at the window's edge, over the title bar).
+    property Item scroller: null       // the nearest page (Flickable) round it
+    function findScroller() {
+        for (let child = info, p = info.parent; p; child = p, p = p.parent)
+            if (p.contentItem === child && p.flickableDirection !== undefined) return p
+        return null
+    }
+    // The middle of the (?) is inside every page round it.
+    function inSight() {
+        for (let child = info, p = info.parent; p; child = p, p = p.parent) {
+            if (p.contentItem !== child || p.flickableDirection === undefined) continue
+            const r = info.mapToItem(p, info.width / 2, info.height / 2)
+            if (r.x < 0 || r.y < 0 || r.x > p.width || r.y > p.height) return false
+        }
+        return true
+    }
+    function checkSight() { if (bubble.visible && !inSight()) { pinned = false; hushed = true } }
+    Connections {
+        target: info.bubbleOpen ? info.scroller : null
+        ignoreUnknownSignals: true
+        function onContentXChanged() { info.checkSight() }
+        function onContentYChanged() { info.checkSight() }
+    }
     Keys.onPressed: (e) => {
         if (e.key === Qt.Key_Space || e.key === Qt.Key_Return || e.key === Qt.Key_Enter) { toggle(); e.accepted = true }
         else if (e.key === Qt.Key_Escape && shown) { pinned = false; hushed = true; e.accepted = true }
@@ -73,6 +101,7 @@ Item {
         // Below the (?), or above it when there's no room below (near the
         // foot of the window), so it never covers its own (?).
         onAboutToShow: {
+            info.scroller = info.findScroller()
             const below = info.mapToItem(null, 0, info.height).y + 6
             const room = info.Window.height - margins
             y = below + implicitHeight > room && below - info.height - 12 - implicitHeight >= margins

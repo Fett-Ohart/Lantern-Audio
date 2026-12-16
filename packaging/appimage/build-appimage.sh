@@ -26,6 +26,9 @@ target=${CARGO_TARGET_DIR:-$here/target}
 id=io.github.fett_ohart.LanternAudio
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$here/Cargo.toml" | head -n 1)
 
+# Without PipeWire's development files the build still works but leaves
+# the meters and Lantern Link sound out, so a package would ship without them.
+pkg-config --exists libpipewire-0.3 || { echo "build: install PipeWire's development files first (meters and Lantern Link sound need them): libpipewire-0.3-dev on Debian, Ubuntu and Mint, pipewire-devel on Fedora, pipewire on Arch" >&2; exit 1; }
 cargo build --release --locked -p lantern-audio --manifest-path "$here/Cargo.toml"
 
 work=$(mktemp -d)

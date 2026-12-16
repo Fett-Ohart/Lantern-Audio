@@ -15,7 +15,7 @@ for t in pipewire wireplumber pw-dump dbus-run-session python3; do
 done
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
-trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/meters.txt "$work"/linksound.txt "$work"/dump.json "$work"/gone.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
+trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/meters.txt "$work"/linksound.txt "$work"/dump.json "$work"/gone.json "$work"/nothing.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
 mkdir -p "$work/run" "$work/cfg/pipewire/pipewire.conf.d" "$work/cfg/wireplumber"
 chmod 700 "$work/run"
 # WirePlumber's Bluetooth part stops it where there's no login manager.
@@ -89,6 +89,13 @@ timeout 75 dbus-run-session -- sh -c '
     for n in pretend_mic pretend_headphones; do pw-cli destroy "$(python3 idof.py $n)" > /dev/null 2>&1; done
     sleep 2
     pw-dump > gone.json 2>/dev/null || true
+    # No real mic or output left, and no default picked by hand: the
+    # defaults on the desktop must be silent, not a mix mic or a channel.
+    pw-cli destroy "$(python3 idof.py pretend_laptop_mic)" > /dev/null 2>&1
+    pw-metadata -n default -d 0 default.configured.audio.sink > /dev/null 2>&1
+    pw-metadata -n default -d 0 default.configured.audio.source > /dev/null 2>&1
+    sleep 2
+    pw-dump > nothing.json 2>/dev/null || true
     kill $G $W $P; wait' 2>/dev/null || true
 python3 - "$here" <<'PY'
 import json, sys
@@ -141,10 +148,10 @@ import os
 if os.path.exists("sinks.txt") and os.path.getsize("sinks.txt") > 0:
     sinks = [l.split("\t")[1] for l in open("sinks.txt") if "\t" in l]
     sources = [l.split("\t")[1] for l in open("sources.txt") if "\t" in l]
-    want = {"lantern_audio.channel." + c for c in chans} | {"pretend_headphones"}
-    check("the desktop's output list has the channels and nothing else of ours", set(sinks) == want, sinks)
+    want = {"lantern_audio.channel." + c for c in chans} | {"lantern_audio.nooutput", "pretend_headphones"}
+    check("the desktop's output list has the channels, the silent no-output and nothing else of ours", set(sinks) == want, sinks)
     ours = {s for s in sources if s.startswith("lantern_audio.") and not s.endswith(".monitor")}
-    check("the desktop's mic list has the four mix mics", ours == set(mics), sorted(ours))
+    check("the desktop's mic list has the four mix mics and the silent no-mic", ours == set(mics) | {"lantern_audio.nomic"}, sorted(ours))
 else:
     print("PIPEWIRE note  pipewire-pulse or pactl isn't installed, so the desktop's lists weren't checked")
 if os.path.exists("live.txt"):
@@ -178,6 +185,23 @@ if os.path.exists("gone.json"):
           moved or sorted(n for n in gname.values() if n.startswith("pretend")))
 else:
     check("unplugging test ran", False, "no gone.json")
+if os.path.exists("nothing.json"):
+    n = json.load(open("nothing.json"))
+    nname = {o["id"]: o["info"]["props"].get("node.name", "") for o in n if o["type"].endswith("Node")}
+    default = {}
+    for o in n:
+        if o["type"].endswith("Metadata") and o.get("props", {}).get("metadata.name") == "default":
+            for m in o.get("metadata") or []:
+                if m.get("subject") == 0 and m.get("key") in ("default.audio.source", "default.audio.sink"):
+                    v = m.get("value")
+                    default[m["key"]] = v.get("name") if isinstance(v, dict) else v
+    real = sorted(x for x in nname.values() if x.startswith("pretend"))
+    check("with no real mic, the default mic is the silent no-mic (never a mix mic)",
+          not real and default.get("default.audio.source") == "lantern_audio.nomic", (default, real))
+    check("with no real output, the default output is the silent no-output (never a channel)",
+          not real and default.get("default.audio.sink") == "lantern_audio.nooutput", (default, real))
+else:
+    check("no-devices test ran", False, "no nothing.json")
 print("PIPEWIRE PASSED" if fails == 0 else "PIPEWIRE FAILED %d" % fails)
 sys.exit(1 if fails else 0)
 PY

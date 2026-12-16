@@ -238,7 +238,8 @@ pub fn clean_name(s: &str) -> Option<String> {
     if s.chars().any(char::is_control) {
         return None;
     }
-    let s: String = s.chars().filter(|c| !crate::app_settings::invisible_format(*c) && *c != '\u{FFFD}').collect();
+    let s: String = s.chars().filter(|c| *c != '\u{FFFD}').collect();
+    let s = crate::app_settings::drop_invisible(&s);
     let s = s.trim();
     (!s.is_empty() && s.chars().count() <= 24).then(|| s.to_string())
 }

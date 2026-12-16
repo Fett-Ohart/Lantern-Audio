@@ -32,7 +32,7 @@ Panel {
     function wayText(w) { return w === "send" ? "Send" : w === "receive" ? "Receive" : w === "both" ? "Both" : "Off" }
     function stateText(p) {
         if (p.state === "paired") return p.here ? "Paired and connected" : "Paired, not connected right now"
-        if (p.state === "away") return "Paired, not around right now"
+        if (p.state === "away") return "Paired, not connected right now"
         if (p.state === "showing") return "Type this code on that PC:"
         if (p.state === "waiting") return "Wants to pair: type the code it shows"
         return "Found, not paired"
@@ -40,20 +40,21 @@ Panel {
     function soundText(p) {
         if (p.state !== "paired" || !p.here) return ""
         var parts = []
-        if (p.way === "send" || p.way === "both") parts.push("Sending " + p.mixName)
+        // That PC only gets sound while it's set to Receive or Both there.
+        if (p.way === "send" || p.way === "both") parts.push("Sending " + p.mixName + (p.theyPlay ? "" : " once that PC picks Receive or Both"))
         if (p.way === "receive" || p.way === "both") parts.push(p.playing ? "Playing its sound on \"Lantern Link: from " + p.name + "\"" : "Ready to play its sound")
-        if (parts.length === 0) return "Nothing goes either way (Off)"
+        if (parts.length === 0) return "Nothing goes either way (Off). That PC is told not to send anything."
         return parts.join(". ") + (p.locked ? ". Locked." : ". Not locked (both PCs at home with the switch off).")
     }
 
     Txt { x: 20; y: 16; text: "Your PCs at home"; font.pixelSize: 16; font.weight: Font.DemiBold }
-    Txt { objectName: "linkhomedesc"; x: 20; y: 42; width: parent.width - 40; wrapMode: Text.WordWrap; color: home.t.dim; font.pixelSize: 12
+    Txt { id: homeDesc; objectName: "linkhomedesc"; x: 20; y: 42; width: parent.width - 40; wrapMode: Text.WordWrap; color: home.t.dim; font.pixelSize: 12
         text: "Link this PC with your other PCs that run Lantern Audio, on your home network. Pair once with a code and they find each other by themselves after that. "
             + "For each PC you pick whether this PC sends its sound, plays the sound that PC sends, or both. Sound you receive shows up as its own Lantern device, like a mic." }
 
     Column {
         id: body
-        x: 20; y: 42 + 52; width: parent.width - 40; spacing: 12
+        x: 20; y: homeDesc.y + homeDesc.height + 18; width: parent.width - 40; spacing: 12
 
         Row {
             spacing: 24
@@ -134,7 +135,7 @@ Panel {
             Panel {
                 id: card
                 required property int index
-                readonly property var p: home.pcs[index] || ({ id: "", name: "", short: "", state: "found", code: "", here: false, saved: false, way: "send", mix: "stream", mixName: "", address: "", locked: true, playing: false })
+                readonly property var p: home.pcs[index] || ({ id: "", name: "", short: "", state: "found", code: "", here: false, saved: false, way: "send", mix: "stream", mixName: "", address: "", locked: true, playing: false, theyPlay: false })
                 objectName: "livepc:" + p.name
                 // The cards go by place in the list, which is sorted by name,
                 // so another PC can move into this card: a half-typed code
@@ -155,10 +156,20 @@ Panel {
                         Txt { objectName: "livestate:" + card.p.name; text: home.stateText(card.p); color: home.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
                         Txt { objectName: "livecode:" + card.p.name; visible: card.p.state === "showing"; text: card.p.code; font.pixelSize: 20; font.letterSpacing: 3; font.weight: Font.Bold; color: home.t.accent; anchors.verticalCenter: parent.verticalCenter }
                     }
+                    // Saved here, but its saved key doesn't connect: it's off,
+                    // or it removed this PC while this one was off.
+                    Txt {
+                        objectName: "liveawayhint:" + card.p.name
+                        visible: card.p.state === "away"
+                        width: cardCol.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: home.t.dim
+                        text: "If it's on, it may have removed this PC: press Pair to pair again."
+                    }
                     // Not paired yet
                     PillButton {
                         objectName: "livepair:" + card.p.name
-                        visible: card.p.state === "found"
+                        // Also on a saved PC that isn't connected: if it's on,
+                        // it may have removed this PC while this one was off.
+                        visible: card.p.state === "found" || card.p.state === "away"
                         text: "Pair"; primary: true
                         onClicked: LinkHub.live_pair(card.p.id)
                     }

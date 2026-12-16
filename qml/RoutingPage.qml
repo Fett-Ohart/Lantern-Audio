@@ -11,8 +11,17 @@ Flickable {
     id: page
     property bool demo: false
     readonly property var t: Theme.c
-    readonly property var outputs: demo ? ["Desk headset", "Speakers", "Stream software", "Voice chat app", "Recorder"] : ["No device yet"]
+    readonly property var outputs: ["Desk headset", "Speakers", "Stream software", "Voice chat app", "Recorder"]
     property var playsOn: [0, 2, 3, 4, 4]
+    // Outside demo mode only Your mix plays on a device: the listening
+    // device picked on the Mixer page. The other mixes are mics for apps.
+    readonly property string listenLabel: {
+        if (SoundHub.listen_on === "") return "No device yet"
+        var a = []
+        try { a = JSON.parse(SoundHub.outputs_json) } catch (e) {}
+        var o = Array.isArray(a) ? a.find(x => x.name === SoundHub.listen_on) : undefined
+        return o && o.label ? o.label : SoundHub.listen_on
+    }
     contentWidth: Math.max(width, 1220); contentHeight: Math.max(height, 560)
     clip: true; boundsBehavior: Flickable.StopAtBounds
     ScrollBar.horizontal: ScrollBar { policy: page.contentWidth > page.width ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
@@ -59,7 +68,8 @@ Flickable {
                     }
                     Drop {
                         x: 904; anchors.verticalCenter: parent.verticalCenter; width: 230; implicitHeight: 30; size: 12; textColor: page.t.text
-                        model: page.outputs
+                        objectName: "playson:" + rr.index
+                        model: page.demo ? page.outputs : [rr.index === 0 ? page.listenLabel : "Not played here"]
                         currentIndex: page.demo ? page.playsOn[rr.index] : 0
                         onActivated: (i) => { var p = page.playsOn.slice(); p[rr.index] = i; page.playsOn = p }
                     }

@@ -36,7 +36,7 @@ use std::time::{Duration, Instant};
 
 /// Link between Lantern Audio copies at home. The test listener for the
 /// Lantern Link test app keeps `LINK_PORT` (47800), so both can be on.
-pub const LIVE_PORT: u16 = 47801;
+pub const LIVE_PORT: u16 = lantern_link::net::HOME_PORT;
 
 /// How often to say hello to the home network while Link is on.
 const FIND_EVERY_US: u64 = 3_000_000;
@@ -136,9 +136,12 @@ impl Way {
     }
 }
 
-/// The mixes Link can send: key, name shown, PipeWire node.
+/// The mixes Link can send: key, name shown, PipeWire node. The Stream mix
+/// is read from its mic (what OBS records), which comes after Main Out's
+/// Stream fader and mute, so a muted Stream mix sends silence; the others
+/// are read from their mix's monitor.
 pub const MIXES: [(&str, &str, &str); 3] = [
-    ("stream", "Stream mix", "lantern_audio.mix.stream"),
+    ("stream", "Stream mix", "lantern_audio.mic.stream"),
     ("you", "Your mix", "lantern_audio.mix.you"),
     ("voicechat", "Voice chat mic", "lantern_audio.mix.voicechat"),
 ];
@@ -202,7 +205,8 @@ impl SoundSystem {
     /// The real one: PipeWire.
     pub fn pipewire() -> SoundSystem {
         SoundSystem {
-            open_mix: Box::new(|node| crate::link_audio::Capture::new(node, true).map(|c| Box::new(c) as Box<dyn MixIn>)),
+            // A mix's monitor is read as a sink; a mix's mic as a source.
+            open_mix: Box::new(|node| crate::link_audio::Capture::new(node, node.starts_with("lantern_audio.mix.")).map(|c| Box::new(c) as Box<dyn MixIn>)),
             open_out: Box::new(|node, label| crate::link_audio::LinkSource::new(node, label).map(|s| Box::new(s) as Box<dyn SoundOut>)),
         }
     }
@@ -389,7 +393,12 @@ impl LiveState {
                 LinkEvent::Found(_) => {}
                 LinkEvent::PairingAsked(id) => {
                     self.asked = Some(id);
-                    self.note = "A PC wants to pair: type the code it shows. Only do this if you asked it to pair.".into();
+                    // Only when this PC has a box to type the code in: if
+                    // both PCs pressed Pair at once, this one may be showing
+                    // its own code instead.
+                    if self.link.peer(id).is_some_and(|p| p.state == PeerState::WaitingForCode) {
+                        self.note = "A PC wants to pair: type the code it shows. Only do this if you asked it to pair.".into();
+                    }
                 }
                 LinkEvent::Paired(id) => {
                     self.report.clear();
@@ -474,17 +483,29 @@ impl LiveState {
         if ov != self.other_version.0 {
             self.other_version = (ov, Some(Instant::now()));
         }
+        self.tell_wants();
         self.move_sound();
+    }
+
+    /// Tell each paired PC whether this PC plays its sound (Receive or
+    /// Both), so it sends nothing otherwise. Cheap when nothing changed; a
+    /// change goes out at once.
+    fn tell_wants(&mut self) {
+        for p in &self.saved {
+            self.link.set_wants_sound(p.id(), p.way.receives());
+        }
     }
 
     /// Read the mixes that paired PCs are set to get, send them, and play
     /// what paired PCs send.
     fn move_sound(&mut self) {
         let plans: Vec<(LinkId, Way, String, String)> = self.saved.iter().map(|p| (p.id(), p.way, p.mix.clone(), p.name.clone())).collect();
-        // Which mixes are wanted right now.
+        // Which mixes are wanted right now: only while a PC that plays one
+        // is there (a PC set to Off or Send only there gets nothing, see
+        // `tell_wants`).
         let mut wanted: Vec<String> = Vec::new();
         for (id, way, mix, _) in &plans {
-            if way.sends() && self.around(*id) && !wanted.contains(mix) {
+            if way.sends() && self.around(*id) && self.link.peer_wants_sound(*id) && !wanted.contains(mix) {
                 wanted.push(mix.clone());
             }
         }
@@ -529,7 +550,9 @@ impl LiveState {
                     self.mix_trouble = None;
                 }
                 for (id, way, mix, _) in &plans {
-                    if *mix != key || !way.sends() || !self.around(*id) {
+                    // The block count only goes on for blocks that go, so
+                    // the other PC sees no gap when it starts playing again.
+                    if *mix != key || !way.sends() || !self.around(*id) || !self.link.peer_wants_sound(*id) {
                         continue;
                     }
                     let o = self.out.entry(*id).or_insert(Outgoing { seq: 0 });
@@ -631,6 +654,9 @@ impl LiveState {
                     "delayMs": s.delay_ms_avg,
                     "locked": self.link.sound_locked(p.id).unwrap_or(true),
                     "playing": self.playing.contains_key(&p.id),
+                    // That PC plays this one's sound (it's set to Receive or
+                    // Both there), so sound goes to it.
+                    "theyPlay": self.link.peer_wants_sound(p.id),
                 })
             })
             .collect();
@@ -641,7 +667,7 @@ impl LiveState {
             .filter(|s| self.link.peer(s.id()).is_none())
             .map(|s| json!({ "id": hex(&s.id().0), "short": s.id().short(), "name": s.name, "address": s.address, "state": "away", "code": "",
                              "here": false, "saved": true, "way": s.way.key(), "mix": s.mix, "mixName": mix_label(&s.mix),
-                             "sent": 0, "received": 0, "played": 0, "lost": 0, "delayMs": 0.0, "locked": true, "playing": false }))
+                             "sent": 0, "received": 0, "played": 0, "lost": 0, "delayMs": 0.0, "locked": true, "playing": false, "theyPlay": false }))
             .collect();
         let mut all = pcs;
         all.extend(away);
@@ -693,8 +719,12 @@ impl LinkLive {
             other => other,
         })?;
         let saved = save_to.as_deref().map(load_saved).unwrap_or_default();
+        // Privacy first: paired PCs send this PC nothing until it says it
+        // plays their sound (before any PC pairs or comes back).
+        link.only_wanted_sound();
         for p in &saved {
             let _ = link.remember(p.id(), p.key, &p.name, &p.address);
+            link.set_wants_sound(p.id(), p.way.receives());
         }
         let state = Arc::new(Mutex::new(LiveState {
             link,
@@ -780,6 +810,7 @@ impl LinkLive {
             let p = s.saved_mut(id).ok_or(LinkError::NotPaired)?;
             p.way = way;
             s.save();
+            s.link.set_wants_sound(id, way.receives());
             Ok(())
         })
     }
@@ -991,6 +1022,12 @@ mod tests {
         v["pcs"].as_array()?.iter().find(|p| p["name"] == name)
     }
 
+    /// Blocks that came over the network to `at` from the PC with this id.
+    fn received(at: &Pc, from: &str) -> u64 {
+        let id = LinkId(unhex::<16>(from).unwrap());
+        at.live.with(|s| s.link.stats(id).received)
+    }
+
     /// Pair a with b: a asks, b types the code.
     fn pair(a: &Pc, b: &Pc) -> (String, String) {
         assert!(wait(|| pc(&a.live.snapshot(), "Stream PC").is_some() && pc(&b.live.snapshot(), "Gaming PC").is_some()), "they find each other");
@@ -1064,7 +1101,7 @@ mod tests {
         assert_eq!(pc(&a.live.snapshot(), "Stream PC").unwrap()["way"], "send");
         b.live.set_way(&a_id, Way::Receive).unwrap();
         assert!(wait(|| b.heard.blocks.load(Ordering::Relaxed) > 200), "b plays the stream mix from a");
-        assert_eq!(a.heard.mixes.lock().unwrap().as_slice(), ["lantern_audio.mix.stream"], "a reads only the Stream mix");
+        assert_eq!(a.heard.mixes.lock().unwrap().as_slice(), ["lantern_audio.mic.stream"], "a reads only the Stream mix, after Main Out's Stream fader");
         let opened = b.heard.opened.lock().unwrap().clone();
         assert_eq!(opened.len(), 1);
         assert!(opened[0].0.starts_with("lantern_audio.link.from."));
@@ -1100,7 +1137,7 @@ mod tests {
         assert!(wait(|| b.heard.blocks.load(Ordering::Relaxed) > heard + 100), "the sound plays again");
         assert!(b.heard.opened.lock().unwrap().len() > outs, "b made its Link device again");
         assert!(wait(|| a.live.snapshot()["mixTrouble"] == ""), "{}", a.live.snapshot());
-        assert!(a.heard.mixes.lock().unwrap().iter().all(|m| m == "lantern_audio.mix.stream"), "only the chosen mix is ever opened");
+        assert!(a.heard.mixes.lock().unwrap().iter().all(|m| m == "lantern_audio.mic.stream"), "only the chosen mix is ever opened");
     }
 
     #[test]
@@ -1121,8 +1158,12 @@ mod tests {
         assert_eq!(a.heard.blocks.load(Ordering::Relaxed), na);
         assert_eq!(b.heard.blocks.load(Ordering::Relaxed), nb);
         assert!(a.live.set_mix(&b_id, "nope").is_err());
-        // Changing the mix while sending switches to the new one.
+        // Changing the mix while sending switches to the new one (once b
+        // plays it again: a reads no mix for a PC that doesn't).
         a.live.set_way(&b_id, Way::Both).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(a.heard.mixes.lock().unwrap().len(), 1, "no mix is read while b plays nothing");
+        b.live.set_way(&a_id, Way::Receive).unwrap();
         assert!(wait(|| a.heard.mixes.lock().unwrap().len() == 2));
         a.live.set_mix(&b_id, "you").unwrap();
         assert!(wait(|| a.heard.mixes.lock().unwrap().last().map(String::as_str) == Some("lantern_audio.mix.you")));
@@ -1132,11 +1173,13 @@ mod tests {
     fn sending_but_not_receiving_plays_nothing() {
         let (a, b) = two(None);
         let (_a_id, _b_id) = pair(&a, &b);
-        // Both left on Send: each sends, neither plays.
+        // Both left on Send: neither plays, so nothing is read or sent.
         std::thread::sleep(Duration::from_millis(600));
         assert_eq!(a.heard.blocks.load(Ordering::Relaxed), 0);
         assert_eq!(b.heard.blocks.load(Ordering::Relaxed), 0);
         assert!(b.heard.opened.lock().unwrap().is_empty(), "no device is made for sound that isn't wanted");
+        assert!(a.heard.mixes.lock().unwrap().is_empty() && b.heard.mixes.lock().unwrap().is_empty(), "no mix is read for a PC that doesn't play it");
+        assert_eq!(received(&a, &_b_id) + received(&b, &_a_id), 0, "nothing went over the network");
     }
 
     #[test]
@@ -1360,5 +1403,82 @@ mod tests {
         let mut l = UdpLink::with_lock("x", "127.0.0.1:0", Box::new(NoiseLock::generate().unwrap())).unwrap();
         assert!(l.find_on_network(SocketAddr::from(([81, 2, 69, 160], LIVE_PORT))).is_err());
         assert!(l.find_on_network(SocketAddr::from(([127, 0, 0, 1], free_port()))).is_ok());
+    }
+
+    /// A PC that doesn't play this PC's sound (set to Off or Send only
+    /// there) gets none over the network, locked or not; once it's set to
+    /// Receive the sound goes.
+    #[test]
+    fn a_pc_that_doesnt_play_the_sound_gets_none() {
+        let (a, b) = two(None);
+        let (a_id, b_id) = pair(&a, &b);
+        a.live.set_way(&b_id, Way::Both).unwrap();
+        for lock in [true, false] {
+            a.live.set_lock_sound(lock);
+            b.live.set_lock_sound(lock);
+            for way in [Way::Off, Way::Send] {
+                b.live.set_way(&a_id, way).unwrap();
+                assert!(wait(|| pc(&a.live.snapshot(), "Stream PC").unwrap()["theyPlay"] == false));
+                std::thread::sleep(Duration::from_millis(100));
+                let n = received(&b, &a_id);
+                std::thread::sleep(Duration::from_millis(400));
+                assert_eq!(received(&b, &a_id), n, "lock {lock}, {way:?}: sound went to a PC that doesn't play it");
+            }
+        }
+        b.live.set_way(&a_id, Way::Receive).unwrap();
+        assert!(wait(|| pc(&a.live.snapshot(), "Stream PC").unwrap()["theyPlay"] == true));
+        assert!(wait(|| b.heard.blocks.load(Ordering::Relaxed) > 100), "the sound goes once b plays it");
+        assert_eq!(pc(&b.live.snapshot(), "Gaming PC").unwrap()["theyPlay"], true, "a plays b's sound too (Both)");
+    }
+
+    /// Both PCs press Pair at once: a PC that shows its own code isn't told
+    /// to type the other's code (it has no box to type it in).
+    #[test]
+    fn both_pressing_pair_at_once_asks_only_the_typing_side_to_type() {
+        let (a, b) = two(None);
+        assert!(wait(|| pc(&a.live.snapshot(), "Stream PC").is_some() && pc(&b.live.snapshot(), "Gaming PC").is_some()));
+        let b_id = pc(&a.live.snapshot(), "Stream PC").unwrap()["id"].as_str().unwrap().to_string();
+        let a_id = pc(&b.live.snapshot(), "Gaming PC").unwrap()["id"].as_str().unwrap().to_string();
+        let _ = a.live.pair(&b_id);
+        let _ = b.live.pair(&a_id);
+        std::thread::sleep(Duration::from_millis(1500));
+        for (me, other) in [(&a, "Stream PC"), (&b, "Gaming PC")] {
+            let s = me.live.snapshot();
+            let card = pc(&s, other).unwrap();
+            if card["state"] != "waiting" {
+                assert!(!s["note"].as_str().unwrap().contains("type the code"), "{} shows {} but says: {}", other, card["state"], s["note"]);
+            }
+        }
+    }
+
+    /// A PC removed while this one was off shows as away when this one
+    /// comes back (the key it saved no longer works there); pressing Pair on
+    /// that card pairs the two again.
+    #[test]
+    fn a_pc_that_removed_this_one_while_away_can_be_paired_again() {
+        let dir = std::env::temp_dir().join(format!("lantern-live-away-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (pa, pb) = (free_port(), free_port());
+        let mk = |name: &str, me: u16, other: u16, tag: &str| {
+            let heard = Heard::default();
+            let lock = lantern_lock::key_file::load_or_make(&dir.join(format!("{tag}.key"))).unwrap();
+            let live = LinkLive::start(name, &format!("127.0.0.1:{me}"), lock, vec![SocketAddr::from(([127, 0, 0, 1], other))], Some(dir.join(format!("{tag}.json"))), fake(&heard)).unwrap();
+            Pc { live, heard, port: me }
+        };
+        let a = mk("Gaming PC", pa, pb, "a");
+        let b = mk("Stream PC", pb, pa, "b");
+        let (a_id, b_id) = pair(&a, &b);
+        drop(a);
+        b.live.forget(&a_id).unwrap();
+        let a = mk("Gaming PC", pa, pb, "a");
+        assert!(wait(|| pc(&b.live.snapshot(), "Gaming PC").is_some_and(|p| p["state"] == "found")), "b sees a again");
+        assert_eq!(pc(&a.live.snapshot(), "Stream PC").unwrap()["state"], "away", "a still has b saved, but b's key no longer works");
+        let code = a.live.pair(&b_id).unwrap();
+        assert!(wait(|| b.live.snapshot()["asked"] == a_id.as_str()), "b is asked");
+        b.live.enter_code(&a_id, &code).unwrap();
+        assert!(wait(|| pc(&a.live.snapshot(), "Stream PC").is_some_and(|p| p["state"] == "paired" && p["here"] == true)
+            && pc(&b.live.snapshot(), "Gaming PC").is_some_and(|p| p["state"] == "paired")), "paired again from the away card");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

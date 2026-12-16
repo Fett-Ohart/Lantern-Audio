@@ -121,11 +121,9 @@ pub fn profiles_path() -> Option<PathBuf> {
 /// left at the end by the window cutting a character in half, single spaces,
 /// trimmed. Too long or empty names are refused by the caller.
 pub fn clean_name(raw: &str) -> String {
-    let mut kept: String = raw
-        .chars()
-        .filter(|c| !crate::app_settings::invisible_format(*c))
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
+    let spaced: String = raw.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    // Looks at neighbours, so emoji and words that need a joiner keep it.
+    let mut kept = crate::app_settings::drop_invisible(&spaced);
     // The window's length limit counts UTF-16 units, so a cut can leave half
     // of a character, which arrives here as U+FFFD.
     if kept.ends_with('\u{FFFD}') {

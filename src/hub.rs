@@ -101,15 +101,40 @@ impl ScanBackend {
 
     /// Add a device the watcher found, or replace it after it was read again.
     /// Settings read before are dropped when the new read brings none.
+    ///
+    /// A device read again while changes to it are still on their way (the
+    /// read was queued before them, so it saw the old values) keeps showing
+    /// those changes, and the device's answer to each still counts. If a
+    /// change isn't taken, the freshly read value comes back.
     pub fn upsert(&mut self, info: DeviceInfo, settings: Option<DeviceSettings>) {
-        // A fresh read replaces what was shown, changes on their way included.
-        self.in_flight.retain(|(id, _), _| id != &info.id);
         let mut info = info;
         match settings {
-            Some(st) if info.problem.is_none() && st.kind == info.kind => {
-                self.settings.insert(info.id.clone(), st);
+            Some(mut st) if info.problem.is_none() && st.kind == info.kind => {
+                let id = info.id.clone();
+                let same = self.settings.get(&id).filter(|old| old.kind == st.kind && old.firmware == st.firmware);
+                match same {
+                    Some(old) if self.devices.iter().any(|d| d.id == id) => {
+                        for ((dev, path), (confirmed, _)) in self.in_flight.iter_mut() {
+                            if *dev != id {
+                                continue;
+                            }
+                            let fresh = st.values.get(path).cloned();
+                            if let Some(v) = old.values.get(path) {
+                                st.values.insert(path.clone(), v.clone());
+                            }
+                            if fresh.is_some() {
+                                *confirmed = fresh;
+                            }
+                        }
+                    }
+                    // A new device, or one whose earlier read can't be
+                    // matched: nothing of its own is on its way.
+                    _ => self.in_flight.retain(|(d, _), _| *d != id),
+                }
+                self.settings.insert(id, st);
             }
             _ => {
+                self.in_flight.retain(|(d, _), _| *d != info.id);
                 self.settings.remove(&info.id);
             }
         }
@@ -331,10 +356,17 @@ impl Hub {
     pub fn usb_found(&mut self, info: DeviceInfo, settings: Option<DeviceSettings>) {
         let id = info.id.clone();
         let was_shown = self.scan.device(&id).is_some_and(|d| d.writable);
+        // Settings the window could already show; one that wasn't read
+        // before ("Press Look again to read it again") still gets the
+        // profile's value when it's read now.
+        let known: Vec<&'static str> = if was_shown { self.scan.keys(&id).unwrap_or_default() } else { Vec::new() };
         self.scan.upsert(info, settings);
         if let Some(dev) = self.scan.device(&id).filter(|d| d.writable) {
             let profile = self.profiles.active().clone();
             if was_shown {
+                if profile.has_kind(dev.kind) {
+                    self.put_on(&dev, &profile, |k| !known.contains(&k));
+                }
                 self.snapshot(&dev);
             } else if profile.has_kind(dev.kind) {
                 self.apply_to(&dev, &profile);
@@ -495,12 +527,24 @@ impl Hub {
     fn apply_to(&mut self, dev: &DeviceInfo, profile: &Profile) {
         self.ramp.retain(|(id, _)| *id != dev.id);
         self.phantom_ask.retain(|(id, _)| *id != dev.id);
+        self.put_on(dev, profile, |_| true);
+    }
+
+    /// Put the profile's values for the keys `want` picks on one device,
+    /// with the same care as [`Self::apply_to`], keeping any rise or phantom
+    /// question already under way for other keys.
+    fn put_on(&mut self, dev: &DeviceInfo, profile: &Profile, want: impl Fn(&str) -> bool) {
         for (key, v) in profile.values(dev.kind) {
+            if !want(&key) {
+                continue;
+            }
             match self.read(&dev.id, &key) {
                 Ok(cur) if key == "studio.phantom" && v > 0.5 && cur < 0.5 => {
+                    self.phantom_ask.retain(|(id, _)| *id != dev.id);
                     self.phantom_ask.push((dev.id.clone(), profile.name.clone()));
                 }
                 Ok(cur) if key == "headphones.level" && v > cur + RAMP_STEP_DB => {
+                    self.ramp.retain(|(id, _)| *id != dev.id);
                     self.ramp.push((dev.id.clone(), v));
                     self.step_one(&dev.id);
                 }
@@ -905,17 +949,37 @@ mod tests {
     }
 
     #[test]
-    fn a_fresh_read_replaces_changes_on_their_way() {
+    fn a_fresh_read_keeps_changes_on_their_way() {
+        // Look again's read was queued before the change, so it saw the old
+        // gain; the change is still on its way and stays shown.
         let mut s = ScanBackend::default();
         s.upsert(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        let fresh = s.read("usb:1-1", "mic.gain").unwrap();
         s.write("usb:1-1", "mic.gain", 12.0).unwrap();
         let out = s.take_outbox();
         s.upsert(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        assert_eq!(s.in_flight(), 1);
+        assert_eq!(s.read("usb:1-1", "mic.gain"), Ok(12.0), "the change on its way still shows");
+        // The device's answer to it is honoured.
+        s.sent("usb:1-1", vec![answer(&out[0])]);
         assert_eq!(s.in_flight(), 0);
-        let fresh = s.read("usb:1-1", "mic.gain").unwrap();
-        s.sent("usb:1-1", vec![Sent { seq: out[0].seq, path: out[0].change.path.clone(), result: Err("late".into()) }]);
-        assert_eq!(s.read("usb:1-1", "mic.gain"), Ok(fresh), "a late answer can't undo a fresh read");
-        assert_eq!(s.take_notice(), None);
+        assert_eq!(s.read("usb:1-1", "mic.gain"), Ok(12.0));
+        // A refused change after a fresh read puts back the freshly read value.
+        let mut st = mic_settings();
+        st.record(&crate::beacn_model::set_message(&st, "mic.gain", 7.0).unwrap());
+        s.write("usb:1-1", "mic.gain", 20.0).unwrap();
+        let out = s.take_outbox();
+        s.upsert(real("1-1", DeviceKind::Mic), Some(st));
+        assert_eq!(s.read("usb:1-1", "mic.gain"), Ok(20.0));
+        s.sent("usb:1-1", vec![Sent { seq: out[0].seq, path: out[0].change.path.clone(), result: Err("no".into()) }]);
+        assert_eq!(s.read("usb:1-1", "mic.gain"), Ok(7.0), "the device's own value comes back");
+        assert!(s.take_notice().is_some());
+        // A replug (unplug first) still drops everything on its way.
+        s.write("usb:1-1", "mic.gain", 3.0).unwrap();
+        s.remove("usb:1-1");
+        s.upsert(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        assert_eq!(s.in_flight(), 0);
+        assert_eq!(s.read("usb:1-1", "mic.gain"), Ok(fresh));
     }
 
     #[test]
@@ -1189,8 +1253,11 @@ mod tests {
         let mut h = Hub::default();
         h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
         h.write("usb:1-1", "headphones.level", -20.0).unwrap();
-        let _ = h.take_outbox();
-        // Turned down on the device itself, then Look again reads it.
+        let out = h.take_outbox();
+        // The device took it (the answer comes before any later read)...
+        h.usb_sent("usb:1-1", vec![answer(&out[0])]);
+        // ...then it was turned down on the device itself, and Look again
+        // reads that.
         let mut st = mic_settings();
         st.record(&crate::beacn_model::set_message(&st, "headphones.level", -50.0).unwrap());
         h.usb_found(real("1-1", DeviceKind::Mic), Some(st));
@@ -1524,6 +1591,95 @@ mod tests {
         let mut busy = real("1-2", DeviceKind::Mic);
         busy.problem = Some("busy".into());
         h.usb_found(busy, None);
+        assert!(h.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn a_change_made_while_look_again_reads_is_kept() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.write("usb:1-1", "mic.gain", 18.0).unwrap();
+        let out = h.take_outbox();
+        // Look again's read saw the old gain.
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        let gain = |h: &Hub| h.shown_profiles().active().values(DeviceKind::Mic).into_iter().find(|(k, _)| k == "mic.gain").map(|(_, v)| v);
+        assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(18.0));
+        assert_eq!(gain(&h), Some(18.0));
+        assert!(h.take_outbox().is_empty(), "nothing extra is sent");
+        h.usb_sent("usb:1-1", vec![answer(&out[0])]);
+        assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(18.0));
+        assert_eq!(gain(&h), Some(18.0));
+    }
+
+    #[test]
+    fn a_profile_switch_while_look_again_reads_is_kept() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.create_profile("Game night").unwrap();
+        h.write("usb:1-1", "mic.gain", 18.0).unwrap();
+        h.write("usb:1-1", "compressor.on", 0.0).unwrap();
+        let _ = h.take_outbox();
+        h.switch_profile("My settings").unwrap();
+        let _ = h.take_outbox();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.switch_profile("Game night").unwrap();
+        let out = h.take_outbox();
+        assert_eq!(out.len(), 2);
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        let vals = h.shown_profiles().active().values(DeviceKind::Mic);
+        assert!(vals.contains(&("mic.gain".into(), 18.0)), "{vals:?}");
+        assert!(vals.contains(&("compressor.on".into(), 0.0)), "{vals:?}");
+        assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(18.0));
+    }
+
+    #[test]
+    fn phantom_turned_on_while_look_again_reads_shows_on() {
+        let fw = beacn_lib::version::VersionNumber(1, 3, 0, 12);
+        let mut h = Hub::default();
+        let mut on = crate::beacn_model::default_settings(DeviceKind::Studio, fw);
+        on.record(&crate::beacn_model::set_message(&on, "studio.phantom", 1.0).unwrap());
+        h.usb_found(real("1-1", DeviceKind::Studio), Some(on));
+        h.usb_gone("usb:1-1");
+        let off = crate::beacn_model::default_settings(DeviceKind::Studio, fw);
+        h.usb_found(real("1-1", DeviceKind::Studio), Some(off.clone()));
+        assert!(h.phantom_question().is_some());
+        h.answer_phantom(true).unwrap();
+        let out = h.take_outbox();
+        h.usb_found(real("1-1", DeviceKind::Studio), Some(off));
+        assert_eq!(h.read("usb:1-1", "studio.phantom"), Ok(1.0), "48 V is on its way, not off");
+        h.usb_sent("usb:1-1", vec![answer(&out[0])]);
+        assert_eq!(h.read("usb:1-1", "studio.phantom"), Ok(1.0));
+        assert!(h.shown_profiles().active().values(DeviceKind::Studio).contains(&("studio.phantom".into(), 1.0)));
+        assert_eq!(h.phantom_question(), None);
+    }
+
+    #[test]
+    fn a_setting_first_read_by_look_again_gets_the_profile_value() {
+        let mut h = Hub::default();
+        let mut st = mic_settings();
+        st.record(&crate::beacn_model::set_message(&st, "compressor.threshold", -30.0).unwrap());
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(st));
+        h.usb_gone("usb:1-1");
+        // Plugged in again, but the threshold wasn't read.
+        let mut partial = mic_settings();
+        partial.values.retain(|p, _| !p.starts_with("Compressor.Threshold"));
+        partial.missing = 1;
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(partial));
+        let _ = h.take_outbox();
+        assert!(h.read("usb:1-1", "compressor.threshold").is_err());
+        // Look again reads it (at the device's default).
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        assert_eq!(h.read("usb:1-1", "compressor.threshold"), Ok(-30.0));
+        assert!(h.shown_profiles().active().values(DeviceKind::Mic).contains(&("compressor.threshold".into(), -30.0)));
+        let out = h.take_outbox();
+        assert_eq!(out.len(), 1, "only the newly read setting is sent");
+        // Settings that were already shown keep what the device holds.
+        let mut moved = mic_settings();
+        moved.record(&crate::beacn_model::set_message(&moved, "compressor.threshold", -30.0).unwrap());
+        moved.record(&crate::beacn_model::set_message(&moved, "mic.gain", 5.0).unwrap());
+        h.usb_sent("usb:1-1", vec![answer(&out[0])]);
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(moved));
+        assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(5.0));
         assert!(h.take_outbox().is_empty());
     }
 }

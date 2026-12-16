@@ -90,7 +90,7 @@ Item {
                         }
                     }
                     Toggle { key: "mic.mute"; label: "Mute the mic"; helpName: "mute"
-                        help: "While this is on, your computer gets only silence from the mic, so no app and none of Lantern's mixes can hear you. If Lantern Audio is closed while it's on, the mic stays muted until it's plugged in again or the computer restarts." }
+                        help: "While this is on, your computer gets only silence from the mic, so no app and none of Lantern's mixes can hear you. If Lantern Audio is closed while it's on, the mic stays muted until it's plugged in again, you log out, or the computer or its sound restarts." }
                     // The mute is made in PipeWire, so without it there's none.
                     Txt {
                         objectName: "mic:mutenote"

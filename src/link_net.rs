@@ -358,6 +358,9 @@ impl NetState {
             .link
             .peers()
             .into_iter()
+            // A PC that went quiet (the test app was closed) drops off the
+            // page, so it doesn't keep saying it was found.
+            .filter(|p| p.state == PeerState::Paired || self.link.quiet_us(p.id).is_some_and(|q| q < GONE_US))
             .map(|p| {
                 let kind = self.link.peer_addr(p.id).map(|a| net::kind(a.ip()));
                 json!({ "name": p.name, "address": p.address,
@@ -432,6 +435,9 @@ impl LinkNet {
         let mut link = link;
         // The test app may be in another home.
         link.set_allow_internet(true);
+        // This side only sends the test sound: it tells paired PCs to send
+        // it nothing.
+        link.only_wanted_sound();
         setup(&mut link);
         let state = Arc::new(Mutex::new(NetState {
             link,
@@ -670,6 +676,45 @@ mod tests {
         std::thread::sleep(Duration::from_millis(100));
         net.with(|s| s.other_version.1 = Instant::now().checked_sub(Duration::from_secs(31)));
         assert_eq!(net.snapshot()["otherVersion"], false);
+    }
+
+    /// A test app that was found and then closed drops off the page, so
+    /// it doesn't keep saying "Found ... Waiting for it to ask to pair".
+    #[test]
+    fn a_test_app_that_went_away_drops_off_the_page() {
+        let net = LinkNet::start_locked(0, RouterLook::Off, NoiseLock::generate().unwrap(), |_| {}).unwrap();
+        let port: u16 = net.with(|s| s.link.address()).rsplit(':').next().unwrap().parse().unwrap();
+        {
+            let mut app = real("Link test app", "127.0.0.1:0");
+            app.introduce(&format!("127.0.0.1:{port}")).unwrap();
+            let s = wait(&net, &mut app, |s, _| s["peers"].as_array().unwrap().len() == 1);
+            assert_eq!(s["peers"][0]["name"], "Link test app");
+        }
+        // The app was closed; GONE_US later it has gone from the page.
+        net.with(|s| s.link.clock_skew_us = GONE_US as i64 + 1_000_000);
+        assert_eq!(net.snapshot()["peers"].as_array().unwrap().len(), 0, "{}", net.snapshot());
+    }
+
+    /// The listener only sends: it tells the test app to send it nothing.
+    #[test]
+    fn the_listener_asks_for_no_sound() {
+        let net = LinkNet::start_locked(0, RouterLook::Off, NoiseLock::generate().unwrap(), |_| {}).unwrap();
+        let port: u16 = net.with(|s| s.link.address()).rsplit(':').next().unwrap().parse().unwrap();
+        let mut app = real("Link test app", "127.0.0.1:0");
+        app.introduce(&format!("127.0.0.1:{port}")).unwrap();
+        wait(&net, &mut app, |s, _| s["peers"].as_array().unwrap().len() == 1);
+        let lantern = app.peers().into_iter().find(|p| p.name == NET_NAME).unwrap().id;
+        let code = app.start_pairing(lantern).unwrap();
+        wait(&net, &mut app, |s, _| s["asked"] == true);
+        net.enter_code(&code).unwrap();
+        wait(&net, &mut app, |s, app| s["paired"] == true && app.peer(lantern).is_some_and(|p| p.state == PeerState::Paired));
+        // Pings go both ways; the app hears it may send nothing.
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_millis(600) {
+            app.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!app.peer_wants_sound(lantern));
     }
 
     fn wait(net: &LinkNet, other: &mut UdpLink, mut cond: impl FnMut(&serde_json::Value, &mut UdpLink) -> bool) -> serde_json::Value {

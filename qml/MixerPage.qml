@@ -117,6 +117,10 @@ Flickable {
 
     // Apps and routing tabs.
     property int tab: 1
+    // Keys mustn't reach a control on the tab just hidden (a click on a tab
+    // doesn't move focus, so Space would still flip a hidden routing tick).
+    onTabChanged: Qt.callLater(page.dropHiddenFocus)
+    function dropHiddenFocus() { if (Window.activeFocusItem !== null && !Window.activeFocusItem.visible) page.forceActiveFocus() }
     Row {
         x: 10; y: 566; spacing: 22
         Repeater {
@@ -124,6 +128,7 @@ Flickable {
             Column {
                 id: mixTab
                 required property var modelData; required property int index
+                objectName: "mixertab:" + index
                 spacing: 4
                 activeFocusOnTab: true
                 Accessible.role: Accessible.PageTab

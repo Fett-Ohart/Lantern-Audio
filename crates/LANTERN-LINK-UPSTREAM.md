@@ -10,7 +10,7 @@ Audio keeps this copy so it builds without fetching code.
 - `crates/lantern-link-tester`
 - `docs/LINK.md`, `docs/LINK-TEST.md`
 
-This copy matches Lantern-Link commit 37ec695.
+This copy matches Lantern-Link commit 625b49e.
 
 Make changes to these folders in the Lantern-Link repo first, run its
 tests, then copy the folders here and update the commit above. Its

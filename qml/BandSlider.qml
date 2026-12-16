@@ -62,7 +62,8 @@ Item {
             preventStealing: true
             property real wheelRest: 0
             function set(y) { bs.setValue(bs.spec.min + (1 - (y - 12) / slot.height) * (bs.spec.max - bs.spec.min)) }
-            onPressed: (e) => set(e.y)
+            // Takes focus like a knob, so the arrow keys then move this band.
+            onPressed: (e) => { bs.forceActiveFocus(); set(e.y) }
             onPositionChanged: (e) => { if (pressed) set(e.y) }
             onDoubleClicked: bs.setValue(0)
             onWheel: (e) => { var n = Theme.wheelSteps(this, e); if (n !== 0) bs.setValue(bs.value + n * 0.5) }

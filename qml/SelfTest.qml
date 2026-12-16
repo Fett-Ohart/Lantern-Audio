@@ -31,6 +31,7 @@ Item {
     property real noteGainBefore: 0
     property real clockBefore: 0
     property real scrollBefore: 0
+    property int pageBefore: 0
     property string confBefore: ""
     readonly property var pageNames: ["mixer", "devices", "channel", "mic", "headphones", "routing", "settings", "link"]
 
@@ -171,7 +172,16 @@ Item {
                         if (pg === 3) {
                             step("", function () { st.pageItem(3).tab = 1 })
                             wait(); wait()
-                            step("lighting tab in " + style, function () { check(style + ": light ring preview shows", shown(find("lightring"))) })
+                            step("lighting tab in " + style, function () {
+                                check(style + ": light ring preview shows", shown(find("lightring")))
+                                // Console's capitals made the longer knob titles too wide to fit.
+                                var cut = ["light.brightness", "light.speed", "light.meter_sensitivity", "light.sleep_brightness"]
+                                    .filter(function (k) { return findIn(find("knob:" + k), "knobtitle").truncated })
+                                check(style + ": light knob titles fit", cut.length === 0, cut.join(", "))
+                                var kn = find("knob:light.meter_sensitivity")
+                                check(style + ": the light knobs stay inside the page", kn.mapToItem(st.pageItem(3), kn.width, 0).x <= st.pageItem(3).width,
+                                      kn.mapToItem(st.pageItem(3), kn.width, 0).x + " / " + st.pageItem(3).width)
+                            })
                             shot(style + "-mic-lighting")
                             step("", function () { st.pageItem(3).tab = 0 })
                         }
@@ -326,6 +336,38 @@ Item {
             check("and doesn't scroll the page under the pointer", fl.contentY === st.scrollBefore, st.scrollBefore + " -> " + fl.contentY)
             k.focus = false
             fl.contentY = 0
+            // A (?) pinned open with Space, then another page: the bubble
+            // mustn't stay over that page.
+            var i = find("info:mic")
+            i.forceActiveFocus(Qt.TabFocusReason)
+            i.toggle()
+            check("a (?) can be pinned open", i.bubbleOpen && i.pinned)
+            i.focus = false
+            check("a pinned bubble stays open when focus moves on", i.bubbleOpen)
+            win.page = 4
+        })
+        wait()
+        step("", function () {
+            var i = find("info:mic")
+            check("a pinned bubble closes when its page is hidden", !i.bubbleOpen && !i.pinned, i.bubbleOpen + " " + i.pinned)
+            win.page = 3
+        })
+        wait(); wait()
+        step("", function () {
+            var i = find("info:mic")
+            var p = i.mapToItem(null, i.width / 2, i.height / 2)
+            diagnostics.drag(p.x, p.y, p.x, p.y, 1)
+        })
+        wait()
+        step("", function () {
+            var i = find("info:mic")
+            var fl = i; while (fl && fl.contentY === undefined) fl = fl.parent
+            check("a click opens the bubble again", i.bubbleOpen)
+            // Scroll the (?) out of sight: the bubble mustn't stay pinned at
+            // the window's top, over the title bar.
+            fl.contentY = Math.min(fl.contentHeight - fl.height, i.mapToItem(fl.contentItem, 0, 0).y + 60)
+            check("scrolling its (?) out of sight closes the bubble", !i.bubbleOpen && !i.pinned, fl.contentY + " " + i.bubbleOpen)
+            fl.contentY = 0
         })
         step("", function () { win.width = st.sizeBefore[0]; win.height = st.sizeBefore[1] })
         wait()
@@ -344,6 +386,22 @@ Item {
             check("unticking under the mixer shows on the Routing page", cell.active === before)
             MixState.setRouted(0, 0, true)
             check("Main Out can't be routed into a mix", MixState.routes.get(0).on.length === 8)
+            win.page = 0
+        })
+        wait(); wait()
+        step("", function () {
+            st.pageItem(0).tab = 1
+            findIn(find("mixerrouting"), "route:2:3").forceActiveFocus(Qt.TabFocusReason)
+            var tab = find("mixertab:0")
+            var p = tab.mapToItem(null, tab.width / 2, 8)
+            diagnostics.drag(p.x, p.y, p.x, p.y, 1)
+        })
+        wait(); wait()
+        step("", function () {
+            check("a mouse click on the mixer's Apps tab shows it", st.pageItem(0).tab === 0)
+            check("and keyboard focus leaves the hidden routing grid", !findIn(find("mixerrouting"), "route:2:3").activeFocus
+                  && win.activeFocusItem !== null && win.activeFocusItem.visible, win.activeFocusItem)
+            st.pageItem(0).tab = 1
         })
 
         // Sound devices (stage 5), with a pretend PipeWire: the switch in
@@ -958,6 +1016,26 @@ Item {
             left.moveBand(2, 63, 99)
             check("EQ bands stop at their limits", near(v("headphones.eq.left.band2.gain"), 12), v("headphones.eq.left.band2.gain"))
             check("balance shows as words", find("knob:headphones.balance").text(0) === "Centre" && find("knob:headphones.balance").text(-20) === "L 20")
+            var sw = find("toggle:headphones.eq.linked")
+            var fl = sw; while (fl && fl.contentY === undefined) fl = fl.parent
+            fl.contentY = Math.max(0, Math.min(fl.contentHeight - fl.height, sw.mapToItem(fl.contentItem, 0, 0).y - 60))
+            find("eqgraph:headphones.eq.right").forceActiveFocus(Qt.TabFocusReason)
+        })
+        wait()
+        step("", function () {
+            var sw = find("toggle:headphones.eq.linked")
+            var p = sw.mapToItem(null, 20, 12)
+            diagnostics.drag(p.x, p.y, p.x, p.y, 1)
+        })
+        wait(); wait()
+        step("", function () {
+            var sw = find("toggle:headphones.eq.linked")
+            check("a click on Same EQ for both ears links them", st.pageItem(4).linked)
+            check("focus in the right ear's EQ goes to the switch, not lost", sw.activeFocus, win.activeFocusItem)
+            sw.focus = false
+            st.pageItem(4).setLinked(false)
+            var fl = sw; while (fl && fl.contentY === undefined) fl = fl.parent
+            fl.contentY = 0
         })
 
         // Devices coming and going
@@ -1168,6 +1246,30 @@ Item {
             check("older firmware has bass, mids and treble, not an EQ for each ear",
                   DeviceHub.has("headphones.eq.bass.amount") && !DeviceHub.has("headphones.eq.left.band1.on"))
             check("the deep bass part shows on older firmware", DeviceHub.has("subwoofer.on"))
+            st.pageBefore = win.page
+            win.page = 4
+        })
+        wait(); wait()
+        step("", function () {
+            var b = find("band:headphones.eq.treble.amount")
+            var fl = b; while (fl && fl.contentY === undefined) fl = fl.parent
+            fl.contentY = Math.max(0, Math.min(fl.contentHeight - fl.height, b.mapToItem(fl.contentItem, 0, 0).y - 60))
+            find("knob:headphones.level").forceActiveFocus(Qt.TabFocusReason)
+        })
+        wait()
+        step("", function () {
+            var b = find("band:headphones.eq.treble.amount")
+            var p = b.mapToItem(null, b.width / 2, 70)
+            diagnostics.drag(p.x, p.y, p.x, p.y - 10, 2)
+        })
+        wait()
+        step("", function () {
+            var b = find("band:headphones.eq.treble.amount")
+            check("pressing a bass, mids or treble slider gives it keyboard focus", b.activeFocus, win.activeFocusItem)
+            b.focus = false
+            var fl = b; while (fl && fl.contentY === undefined) fl = fl.parent
+            fl.contentY = 0
+            win.page = st.pageBefore
             check("it can be unplugged", DeviceHub.sim_unplug(st.simOld))
         })
         waitFor("the older Studio goes away", function () { return !win.devices.some((d) => d.serial === st.simOld) })

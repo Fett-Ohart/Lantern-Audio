@@ -82,23 +82,37 @@ pub const PC_NAME_MAX: usize = 40;
 /// characters that change how text around them reads (zero-width spaces,
 /// right-to-left overrides and the like, which could make one PC's name
 /// look like another's), no spaces at either end, at most `PC_NAME_MAX`
-/// characters.
+/// characters. Joiners inside emoji and words, and emoji flag tags, stay.
 pub fn clean_pc_name(n: &str) -> String {
-    let n: String = n.chars().filter(|c| !c.is_control() && !invisible_format(*c)).collect();
-    n.trim().chars().take(PC_NAME_MAX).collect::<String>().trim().to_string()
+    let n: String = n.chars().filter(|c| !c.is_control()).collect();
+    let n = drop_invisible(&n);
+    let n: String = n.trim().chars().take(PC_NAME_MAX).collect();
+    // The cut can leave a joiner or a selector with nothing after it.
+    drop_invisible(&n).trim().to_string()
 }
 
-/// Zero-width and text-direction characters, and characters that show as
-/// nothing or as a blank (soft hyphen, Hangul fillers, the empty Braille
-/// pattern, Mongolian selectors and the like), so a name can't look blank
-/// or like another. Emoji presentation (U+FE0F) and tag characters stay,
-/// since emoji need them. Also used for profile names.
+/// Characters that are always left out of a name: zero-width and
+/// text-direction characters, and characters that show as nothing or as a
+/// blank (soft hyphen, Hangul fillers, the empty Braille pattern,
+/// invisible operators, interlinear annotation marks, musical formatting,
+/// shorthand format controls, tag characters and the like), so a name
+/// can't look blank or like another. Also used for profile and channel
+/// names.
+///
+/// A few of these belong in some places: the joiners (U+200C, U+200D)
+/// inside emoji and words of scripts that join letters, a flag's tag
+/// characters, a Mongolian selector after a Mongolian letter. One
+/// character at a time can't tell, so they're left out here (a hidden
+/// joiner in "Str\u{200D}eam" would make a look-alike);
+/// [`drop_invisible`], which sees the characters around them, keeps them
+/// where they belong. Variation selectors are kept here, since emoji need
+/// them.
 pub(crate) fn invisible_format(c: char) -> bool {
     matches!(
         c,
         '\u{200B}'..='\u{200F}'
             | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'..='\u{2069}'
+            | '\u{2060}'..='\u{206F}'
             | '\u{FEFF}'
             | '\u{061C}'
             | '\u{00AD}'
@@ -111,7 +125,118 @@ pub(crate) fn invisible_format(c: char) -> bool {
             | '\u{2800}'
             | '\u{3164}'
             | '\u{FFA0}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{1D173}'..='\u{1D17A}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
+            | '\u{E0000}'..='\u{E007F}'
     )
+}
+
+fn joiner(c: char) -> bool {
+    matches!(c, '\u{200C}' | '\u{200D}')
+}
+
+fn variation_selector(c: char) -> bool {
+    matches!(c, '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}' | '\u{180B}'..='\u{180D}' | '\u{180F}')
+}
+
+fn tag(c: char) -> bool {
+    matches!(c, '\u{E0000}'..='\u{E007F}')
+}
+
+/// Letters and digits of scripts where a joiner changes nothing that shows
+/// (Latin, Greek, Cyrillic, CJK, Hangul), so one there only hides a
+/// look-alike.
+fn joins_nothing(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0000}'..='\u{024F}'
+            | '\u{0370}'..='\u{052F}'
+            | '\u{1E00}'..='\u{1FFF}'
+            | '\u{2E80}'..='\u{9FFF}'
+            | '\u{AC00}'..='\u{D7AF}'
+            | '\u{F900}'..='\u{FAFF}'
+            | '\u{FF00}'..='\u{FFEF}'
+            | '\u{20000}'..='\u{3FFFF}'
+    )
+}
+
+fn mongolian_letter(c: char) -> bool {
+    matches!(c, '\u{1800}'..='\u{18AF}') && c.is_alphabetic()
+}
+
+/// Something that shows on its own (not a blank, joiner, selector or tag).
+fn visible(c: char) -> bool {
+    !c.is_whitespace() && !c.is_control() && !joiner(c) && !variation_selector(c) && !tag(c) && !invisible_format(c)
+}
+
+/// A name with every invisible character left out (see
+/// [`invisible_format`]), looking at the characters around the few that
+/// only belong in some places:
+/// - a joiner (U+200C, U+200D) stays only between two visible characters
+///   (inside an emoji such as 👩‍💻 or a word in Persian or Sinhala), and
+///   not next to a Latin, Greek, Cyrillic, CJK or Hangul character, where
+///   it shows nothing;
+/// - a variation selector stays only right after a visible character, and
+///   a Mongolian one only after a Mongolian letter;
+/// - tag characters stay only as an emoji flag's tags, right after 🏴.
+///
+/// A name left with nothing visible comes back empty.
+pub(crate) fn drop_invisible(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let mut out: Vec<char> = Vec::with_capacity(chars.len());
+    // True while the kept characters end in 🏴 and its tags so far.
+    let mut in_flag = false;
+    for (i, &c) in chars.iter().enumerate() {
+        let prev = out.last().copied();
+        let keep = if joiner(c) {
+            // The character before (past any selector) and after are visible.
+            let before = out.iter().rev().find(|p| !variation_selector(**p)).copied();
+            let after = chars.get(i + 1).copied();
+            [before, after].iter().all(|n| n.is_some_and(|n| visible(n) && !joins_nothing(n)))
+        } else if matches!(c, '\u{180B}'..='\u{180D}' | '\u{180F}') {
+            prev.is_some_and(mongolian_letter)
+        } else if variation_selector(c) {
+            prev.is_some_and(visible)
+        } else if tag(c) {
+            in_flag && matches!(c, '\u{E0030}'..='\u{E0039}' | '\u{E0061}'..='\u{E007A}' | '\u{E007F}')
+        } else {
+            !invisible_format(c)
+        };
+        if keep {
+            out.push(c);
+            in_flag = c == '\u{1F3F4}' || (in_flag && tag(c) && c != '\u{E007F}');
+        } else if !tag(c) {
+            in_flag = false;
+        }
+    }
+    // A flag's tags count only as a whole: at least one tag and the closing
+    // U+E007F. An unfinished run would hide text behind a plain 🏴.
+    let mut done: Vec<char> = Vec::with_capacity(out.len());
+    let mut run_start: Option<usize> = None;
+    for c in out.into_iter().chain(std::iter::once('\0')) {
+        if tag(c) {
+            run_start.get_or_insert(done.len());
+            done.push(c);
+            if c == '\u{E007F}' {
+                if done.len() - run_start.unwrap_or(0) < 2 {
+                    done.truncate(run_start.unwrap_or(done.len()));
+                }
+                run_start = None;
+            }
+            continue;
+        }
+        if let Some(start) = run_start.take() {
+            done.truncate(start);
+        }
+        if c != '\0' {
+            done.push(c);
+        }
+    }
+    if !done.iter().any(|c| visible(*c)) {
+        return String::new();
+    }
+    done.into_iter().collect()
 }
 
 /// The name Lantern Link shows other PCs: the person's own pick, or the
@@ -417,6 +542,71 @@ mod tests {
         // Emoji keep what they need.
         assert_eq!(clean_pc_name("PC \u{2764}\u{FE0F}"), "PC \u{2764}\u{FE0F}");
         assert_eq!(clean_pc_name("\u{1F3F4}\u{E0067}\u{E0062}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E007F}");
+    }
+
+    #[test]
+    fn names_lose_every_invisible_kind_but_keep_what_emoji_and_words_need() {
+        use crate::profiles::{ProfileStore, clean_name};
+        // Characters that show as nothing, alone or after a name.
+        for raw in [
+            "\u{E0041}\u{E0042}",
+            "\u{FE0F}",
+            "\u{206A}\u{206F}",
+            "\u{FFF9}\u{FFFB}",
+            "\u{1D173}\u{1D17A}",
+            "\u{E0001}",
+            "\u{FE00}",
+            "\u{E0100}",
+            "\u{1BCA0}\u{1BCA3}",
+            "\u{200D}",
+            "\u{200C}\u{200D} \u{200D}",
+            " \u{FE0F} \u{E007F}",
+        ] {
+            assert_eq!(clean_pc_name(raw), "", "{raw:?}");
+            assert_eq!(drop_invisible(raw), "", "{raw:?}");
+        }
+        // Profile names go through `invisible_format` one character at a time.
+        for raw in ["\u{E0041}\u{E0042}", "\u{206A}\u{206F}", "\u{FFF9}\u{FFFB}", "\u{1D173}\u{1D17A}", "\u{E0001}", "\u{1BCA0}"] {
+            assert!(ProfileStore::default().create(raw).is_err(), "{raw:?}");
+        }
+        assert_eq!(clean_pc_name("Desk\u{206A}\u{FFF9}\u{1D173}\u{1BCA0}\u{E0001}\u{E0020}PC"), "DeskPC");
+        // Look-alikes of a name that's already there are the same name.
+        let mut s = ProfileStore::default();
+        s.create("Stream").unwrap();
+        for twin in ["Stream\u{206A}", "Stream\u{E0020}", "Stream\u{FFFB}", "Stream\u{1D17A}"] {
+            assert!(s.create(twin).is_err(), "{twin:?}");
+        }
+        assert_eq!(drop_invisible("\u{FE0F}Stream"), "Stream");
+        // Joiners inside emoji and words stay; stray ones go.
+        let joined = [
+            "Team \u{1F469}\u{200D}\u{1F4BB}",
+            "\u{1F3F3}\u{FE0F}\u{200D}\u{1F308}",
+            "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0645}",
+            "\u{0DC1}\u{0DCA}\u{200D}\u{0DBB}\u{0DD3}",
+        ];
+        for kept in joined.iter().chain(&[
+            "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F} Desk",
+            "\u{1820}\u{180B}\u{1821}",
+            "\u{2764}\u{FE0F}\u{200D}\u{1F525}",
+        ]) {
+            assert_eq!(clean_pc_name(kept), *kept, "{kept:?}");
+            assert_eq!(drop_invisible(kept), *kept, "{kept:?}");
+        }
+        // Profile names use the same rule, so their emoji stay whole too.
+        assert_eq!(clean_name(joined[0]), joined[0]);
+        let pc = |s: &str| clean_pc_name(s);
+        assert_eq!(pc("\u{200D}\u{0D9A}\u{200D}\u{200D}\u{0DBA}\u{200C}"), "\u{0D9A}\u{200D}\u{0DBA}");
+        assert_eq!(pc("\u{0D9A} \u{200D}\u{0DBA}"), "\u{0D9A} \u{0DBA}");
+        // Between Latin letters a joiner shows nothing: a look-alike.
+        assert_eq!(pc("Str\u{200D}eam"), "Stream");
+        assert_eq!(pc("x\u{200C}y\u{200D}z"), "xyz");
+        assert_eq!(pc("Team\u{200D}\u{1F4BB}"), "Team\u{1F4BB}");
+        // A Mongolian selector after anything else, and an unfinished flag, go.
+        assert_eq!(clean_pc_name("A\u{180B}"), "A");
+        assert_eq!(clean_pc_name("\u{1F3F4}\u{E0067}\u{E0062}"), "\u{1F3F4}");
+        // A cut at the length limit leaves no joiner hanging.
+        let long = format!("{}\u{1F469}\u{200D}\u{1F4BB}", "x".repeat(PC_NAME_MAX - 2));
+        assert_eq!(clean_pc_name(&long), format!("{}\u{1F469}", "x".repeat(PC_NAME_MAX - 2)));
     }
 
     #[test]

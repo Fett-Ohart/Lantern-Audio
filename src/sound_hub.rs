@@ -158,8 +158,30 @@ fn meter_targets(g: &Graph) -> Vec<Target> {
     for i in 1..pw_config::CHANNELS.len() {
         out.push(sink(pw_config::channel_node(i)));
     }
-    out.push(sink(pw_config::mix_node(1)));
+    // The Stream mix as apps record it: after Main Out's Stream fader and
+    // mute, so a muted Stream mix shows no level.
+    let stream = pw_config::mix_mic_node(1);
+    out.push(Target { sink: false, node: if g.by_name(&stream).is_some() { stream } else { String::new() } });
     out
+}
+
+/// Whether missing devices mean "still restarting": the worker says a
+/// restart that worked was moments ago, and the person hasn't turned the
+/// sound devices on or off since asking for it.
+fn still_restarting(settling: bool, restart_asked: bool) -> bool {
+    settling && restart_asked
+}
+
+/// The state shown for the sound devices: whether they're turned on, whether
+/// PipeWire has them loaded, and whether a restart is still settling.
+fn shown_state(enabled: bool, loaded: bool, settling: bool) -> &'static str {
+    match (enabled, loaded) {
+        (true, true) => "on",
+        (false, false) => "off",
+        // Moments after a restart the devices may not be there yet.
+        (true, false) if settling => "restarting",
+        _ => "restart",
+    }
 }
 
 /// The System channel, in the device file's numbering.
@@ -194,6 +216,10 @@ pub struct SoundHubRust {
     /// PipeWire restarted or went away since the meters were made: their
     /// listeners belong to the old one, so they're made again.
     remeter: bool,
+    /// The person asked for a restart, and hasn't turned the sound devices
+    /// on or off since. Turned on or off after it, the devices need another
+    /// restart: missing devices then mean "restart", not "restarting".
+    restart_asked: bool,
 }
 
 impl Default for SoundHubRust {
@@ -222,6 +248,7 @@ impl Default for SoundHubRust {
             meters: None,
             metering: false,
             remeter: false,
+            restart_asked: false,
         }
     }
 }
@@ -450,10 +477,12 @@ impl qobject::SoundHub {
         // says so within SETTLE of a restart that worked), so a failed read
         // or missing devices mean "still restarting". Not tied to the state
         // shown: a read that started before the click can show "on" first.
-        let settling = r.settling;
+        // For missing devices, only if they weren't turned on or off since
+        // the click: that restart didn't load the change, another is needed.
+        let settling = still_restarting(r.settling, self.rust().restart_asked);
         let Some(g) = r.graph else {
             self.as_mut().rs().remeter = true;
-            if settling {
+            if r.settling {
                 // PipeWire is still coming back from the restart.
                 self.as_mut().set_state(QString::from("restarting"));
                 return;
@@ -475,13 +504,7 @@ impl qobject::SoundHub {
         let g = &self.rust().graph;
         let loaded = g.has_lantern();
         let enabled = *self.enabled();
-        let state = match (enabled, loaded) {
-            (true, true) => "on",
-            (false, false) => "off",
-            // Moments after a restart the devices may not be there yet.
-            (true, false) if settling => "restarting",
-            _ => "restart",
-        };
+        let state = shown_state(enabled, loaded, settling);
         // Names in the running graph that differ from the mixer's. The
         // device file's channel i is the mixer's channel i + 1 (the mixer
         // starts with Main Out).
@@ -547,6 +570,8 @@ impl qobject::SoundHub {
             self.as_mut().set_default_outputs_by_user(false);
         }
         self.as_mut().set_enabled(on);
+        // A restart asked for before this doesn't load the change.
+        self.as_mut().rs().restart_asked = false;
         let result = if on {
             self.as_mut().rewrite();
             Ok(path.exists())
@@ -566,6 +591,7 @@ impl qobject::SoundHub {
     }
 
     pub fn restart_sound(mut self: Pin<&mut Self>) {
+        self.as_mut().rs().restart_asked = true;
         self.as_mut().set_problem(QString::default());
         self.as_mut().set_state(QString::from("restarting"));
         self.send(Job::Restart);
@@ -817,6 +843,23 @@ mod tests {
             }
         }
         assert_eq!(*moves.lock().unwrap(), [40, 40], "the new app with an old serial still goes to its channel");
+    }
+
+    /// Devices turned off, Restart clicked (nothing to load), then turned on
+    /// again within the settle time: that restart didn't load them, so the
+    /// Restart button shows, not "Restarting..." with no button.
+    #[test]
+    fn turning_devices_on_after_a_restart_asks_for_another() {
+        use super::{shown_state, still_restarting};
+        // Moments after the restart the person asked for, devices not there yet.
+        assert_eq!(shown_state(true, false, still_restarting(true, true)), "restarting");
+        // Turned on (or off) since: the restart didn't load the change.
+        assert_eq!(shown_state(true, false, still_restarting(true, false)), "restart");
+        // Long after a restart, or one from outside.
+        assert_eq!(shown_state(true, false, still_restarting(false, true)), "restart");
+        assert_eq!(shown_state(false, true, still_restarting(true, false)), "restart");
+        assert_eq!(shown_state(true, true, false), "on");
+        assert_eq!(shown_state(false, false, true), "off");
     }
 
     #[test]

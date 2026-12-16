@@ -86,9 +86,29 @@ pub fn off_node() -> String {
 /// What the mic routes listen to when no Beacn mic is plugged in: silence,
 /// so they never pick up some other mic by mistake. (On WirePlumber 0.4 the
 /// guard script parks them here when the mic goes away.)
+///
+/// It's also the desktop's default mic when there's no real one: it shows
+/// up in mic lists as "No mic (Lantern Audio)", with a low priority so any
+/// real mic wins. Without it, WirePlumber would pick one of the mix mics
+/// (say the Stream mix) as the default mic, and an app that records the
+/// default mic would get the stream's sound.
 pub fn no_mic_node() -> String {
     format!("{PREFIX}nomic")
 }
+/// The desktop's default output when there's no real one: silence. It shows
+/// up in output lists as "No output (Lantern Audio)", with a low priority so
+/// any real output wins. Without it, WirePlumber would pick one of the
+/// channels (say Chat), and every app's sound would go into the mixes that
+/// channel is ticked for: the stream or a voice chat. (WirePlumber makes a
+/// silent "Dummy Output" of its own when there are no outputs at all, but
+/// the channels count as outputs.)
+pub fn no_output_node() -> String {
+    format!("{PREFIX}nooutput")
+}
+/// The priority of the no-mic and no-output nodes, for WirePlumber's pick
+/// of the default: above the channels and mix mics (which have none), below
+/// any real device (ALSA's and Bluetooth's are in the hundreds or more).
+const STAND_IN_PRIORITY: &str = "priority.session = 5";
 
 /// Mixes are sinks that only Lantern Audio uses. "Internal" keeps them out of
 /// the desktop's list of outputs (it only lists plain "Audio/Sink").
@@ -125,9 +145,12 @@ fn channel_name(l: &Layout, i: usize) -> String {
     format!("{n} (Lantern Audio)")
 }
 
-fn null_sink(node: &str, description: &str, class: &str) -> String {
+/// A null sink. `extra` are more `key = value` lines (fixed text, never
+/// what the person types).
+fn null_sink(node: &str, description: &str, class: &str, extra: &[&str]) -> String {
+    let extra: String = extra.iter().map(|l| format!("      {l}\n")).collect();
     format!(
-        "  {{ factory = adapter\n    args = {{\n      factory.name = support.null-audio-sink\n      node.name = {}\n      node.description = {}\n      media.class = {class}\n      audio.position = [ FL FR ]\n      monitor.channel-volumes = true\n      node.virtual = true\n      object.linger = true\n    }}\n  }}\n",
+        "  {{ factory = adapter\n    args = {{\n      factory.name = support.null-audio-sink\n      node.name = {}\n      node.description = {}\n      media.class = {class}\n      audio.position = [ FL FR ]\n      monitor.channel-volumes = true\n      node.virtual = true\n      object.linger = true\n{extra}    }}\n  }}\n",
         quoted(node),
         quoted(description)
     )
@@ -144,14 +167,23 @@ fn null_sink(node: &str, description: &str, class: &str) -> String {
 /// themselves; WirePlumber 0.4 ignores it, so the guard script
 /// ([`GUARD_SCRIPT`]) parks such a route on Lantern Audio's own silent node
 /// instead, whether the app is running or not.
+///
+/// WirePlumber keeps each stream's volume and mute, keyed on its
+/// `application.id` if it has one, else its `media.name`. The loopback's
+/// `media.name` is the description, which has the channel's name in it, so
+/// a renamed channel would come back at full volume and unmuted. Each side
+/// gets its node name as `application.id`, which never changes.
 fn loopback(name: &str, description: &str, from: &str, from_is_sink: bool, to: &str) -> String {
+    let (input, output) = (format!("{name}.in"), format!("{name}.out"));
     format!(
-        "  {{ name = libpipewire-module-loopback\n    args = {{\n      node.description = {}\n      capture.props = {{\n        node.name = {}\n        target.object = {}\n        stream.capture.sink = {from_is_sink}\n        node.passive = true\n        node.dont-fallback = true\n        audio.position = [ FL FR ]\n      }}\n      playback.props = {{\n        node.name = {}\n        target.object = {}\n        node.dont-fallback = true\n        audio.position = [ FL FR ]\n      }}\n    }}\n  }}\n",
+        "  {{ name = libpipewire-module-loopback\n    args = {{\n      node.description = {}\n      capture.props = {{\n        node.name = {}\n        target.object = {}\n        stream.capture.sink = {from_is_sink}\n        node.passive = true\n        node.dont-fallback = true\n        audio.position = [ FL FR ]\n        application.id = {}\n      }}\n      playback.props = {{\n        node.name = {}\n        target.object = {}\n        node.dont-fallback = true\n        audio.position = [ FL FR ]\n        application.id = {}\n      }}\n    }}\n  }}\n",
         quoted(description),
-        quoted(&format!("{name}.in")),
+        quoted(&input),
         quoted(from),
-        quoted(&format!("{name}.out")),
+        quoted(&input),
+        quoted(&output),
         quoted(to),
+        quoted(&output),
     )
 }
 
@@ -173,13 +205,17 @@ pub fn render(l: &Layout) -> String {
     let listen = l.listen_on.as_deref().filter(|n| usable_node_name(n));
     let mut objects = String::new();
     for i in 1..CHANNELS.len() {
-        objects += &null_sink(&channel_node(i), &channel_name(l, i), "Audio/Sink");
+        objects += &null_sink(&channel_node(i), &channel_name(l, i), "Audio/Sink", &[]);
     }
     for (m, name) in MIX_NAMES.iter().enumerate() {
-        objects += &null_sink(&mix_node(m), &format!("{name} (Lantern Audio mix)"), MIX_CLASS);
+        objects += &null_sink(&mix_node(m), &format!("{name} (Lantern Audio mix)"), MIX_CLASS, &[]);
     }
-    objects += &null_sink(&off_node(), "Unticked routes (Lantern Audio)", MIX_CLASS);
-    objects += &null_sink(&no_mic_node(), "No mic (Lantern Audio)", "Audio/Source/Internal");
+    objects += &null_sink(&off_node(), "Unticked routes (Lantern Audio)", MIX_CLASS, &[]);
+    // Silent stand-ins for the desktop's default mic and output when there's
+    // no real one (WirePlumber picks only plain and virtual sources and plain
+    // sinks, by priority).
+    objects += &null_sink(&no_mic_node(), "No mic (Lantern Audio)", "Audio/Source/Virtual", &[STAND_IN_PRIORITY]);
+    objects += &null_sink(&no_output_node(), "No output (Lantern Audio)", "Audio/Sink", &[STAND_IN_PRIORITY]);
     // Every channel has a route into every mix, so ticking one on the
     // Routing page only moves its sound (no restart). Unticked ones go to
     // the "off" sink, which nothing listens to.
@@ -614,10 +650,11 @@ mod tests {
             assert!(t.contains(&format!("node.name = \"{}\"", channel_node(i))));
         }
         assert!(!t.contains("lantern_audio.channel.mic\""), "the mic channel is the mic itself");
-        assert_eq!(count(&t, "factory.name = support.null-audio-sink"), 7 + 5 + 2);
-        assert_eq!(count(&t, "media.class = Audio/Sink\n"), 7, "only the channels are outputs");
+        assert_eq!(count(&t, "factory.name = support.null-audio-sink"), 7 + 5 + 3);
+        assert_eq!(count(&t, "media.class = Audio/Sink\n"), 7 + 1, "the channels and the no-output stand-in are outputs");
         assert_eq!(count(&t, "media.class = Audio/Sink/Internal"), 6, "mixes and the off sink stay out of the output list");
-        assert_eq!(count(&t, "media.class = Audio/Source/Internal"), 1, "the no-mic stand-in isn't a mic anyone can pick");
+        assert_eq!(count(&t, "media.class = Audio/Source/Internal"), 0);
+        assert_eq!(count(&t, "media.class = Audio/Source/Virtual"), 1, "the no-mic stand-in");
         assert_eq!(count(&t, "media.class = Audio/Source\n"), 4, "four mixes show up as mics");
         assert!(!t.contains("lantern_audio.mic.you"), "Your mix is heard, not recorded");
         assert!(t.contains("node.description = \"Game (Lantern Audio)\""));
@@ -662,6 +699,59 @@ mod tests {
         assert!(render(&l).contains(silent));
         l.mic = Some("bad name with spaces".into());
         assert!(render(&l).contains(silent));
+    }
+
+    /// With no real mic (or output), WirePlumber picks the highest priority
+    /// of what's left as the desktop's default. That must be a silent
+    /// stand-in, never a mix mic (an app recording the default mic would
+    /// get the stream) or a channel (every app's sound would go into the
+    /// mixes); and any real device must still win.
+    #[test]
+    fn the_default_mic_and_output_fall_back_to_silence() {
+        let t = render(&layout());
+        let mic = "node.name = \"lantern_audio.nomic\"\n      node.description = \"No mic (Lantern Audio)\"\n      media.class = Audio/Source/Virtual\n";
+        let out = "node.name = \"lantern_audio.nooutput\"\n      node.description = \"No output (Lantern Audio)\"\n      media.class = Audio/Sink\n";
+        for (what, start) in [("mic", mic), ("output", out)] {
+            let at = t.find(start).unwrap_or_else(|| panic!("the no-{what} stand-in is there"));
+            let node = &t[at..at + t[at..].find("}").unwrap()];
+            assert!(node.contains("\n      priority.session = 5\n"), "the no-{what} stand-in has a low priority: {node}");
+        }
+        // Only the stand-ins have a priority: the channels and mix mics have
+        // none (0), so the stand-ins win over them.
+        assert_eq!(count(&t, "priority.session"), 2);
+        let five: u32 = STAND_IN_PRIORITY.rsplit(' ').next().unwrap().parse().unwrap();
+        assert!(five > 0 && five < 100, "above nothing, below any real device");
+        // Nothing of ours plays into the no-output stand-in.
+        assert!(!t.contains(&format!("target.object = \"{}\"", no_output_node())));
+        assert!(!usable_node_name(&no_output_node()), "never a listening device");
+    }
+
+    /// WirePlumber keeps a route's volume and mute under its application.id
+    /// (else under its media.name, which has the channel's name in it), so
+    /// renaming a channel must not change it.
+    #[test]
+    fn a_rename_keeps_each_routes_saved_volume() {
+        let mut l = layout();
+        let before = render(&l);
+        l.channel_names[4] = "Racing".into();
+        let after = render(&l);
+        assert_ne!(before, after);
+        let ids = |t: &str| t.lines().filter(|x| x.trim_start().starts_with("application.id")).map(String::from).collect::<Vec<_>>();
+        assert_eq!(ids(&before), ids(&after));
+        // Both sides of every route and of the listening loopback.
+        assert_eq!(ids(&before).len(), 2 * (8 * 5 + 1));
+        assert!(after.contains("audio.position = [ FL FR ]\n        application.id = \"lantern_audio.route.game.stream.in\"\n"));
+        assert!(after.contains("audio.position = [ FL FR ]\n        application.id = \"lantern_audio.route.game.stream.out\"\n"));
+        assert!(after.contains("application.id = \"lantern_audio.listen.out\"\n"));
+        // Each is its own node's name.
+        for block in after.split("libpipewire-module-loopback").skip(1) {
+            for side in block.split(".props = {").skip(1) {
+                let field = |k: &str| side.lines().find_map(|x| x.trim().strip_prefix(k).map(String::from));
+                if let Some(id) = field("application.id = ") {
+                    assert_eq!(Some(id), field("node.name = "));
+                }
+            }
+        }
     }
 
     #[test]

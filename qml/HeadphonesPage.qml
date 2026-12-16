@@ -5,6 +5,7 @@
 // (or one for both); older firmware has bass, mids and treble.
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Window
 import LanternAudio
 
 Item {
@@ -29,6 +30,9 @@ Item {
                 }
         return ok
     }
+    // Switching it rebuilds the ear EQs: keyboard focus in one of them would
+    // drop to the window, so it moves to the switch first.
+    function eqHasFocus() { for (let q = Window.activeFocusItem; q; q = q.parent) if (q === eqParts) return true; return false }
 
     DevicePicker { id: picker; title: "Headphones"; kinds: ["mic", "studio"]; devices: page.devices }
     EmptyState { visible: !picker.ready; anchors.centerIn: parent; onTryDemo: page.tryDemo() }
@@ -72,12 +76,14 @@ Item {
                 help: "Changes how things sound in your headphones only. It doesn't change what others hear."
                 width: Math.min(col.width, 900); height: implicitHeight
                 Column {
+                    id: eqParts
                     spacing: 12
                     Toggle {
+                        id: linkSwitch
                         objectName: "toggle:headphones.eq.linked"
                         label: "Same EQ for both ears"
                         checked: page.linked
-                        onToggled: (on) => page.setLinked(on)
+                        onToggled: (on) => { if (page.eqHasFocus()) linkSwitch.forceActiveFocus(); page.setLinked(on) }
                     }
                     Repeater {
                         model: page.linked ? [["left", "Both ears"]] : [["left", "Left ear"], ["right", "Right ear"]]

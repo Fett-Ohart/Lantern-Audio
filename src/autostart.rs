@@ -54,7 +54,10 @@ fn program_from(exe: Option<PathBuf>, appimage: Option<OsString>, appdir: Option
         .filter(|d| d.is_absolute())
         .is_some_and(|d| exe.as_ref().is_some_and(|e| e.starts_with(&d)));
     let appimage = appimage.filter(|_| inside).map(PathBuf::from).filter(|p| p.is_absolute() && p.is_file());
-    appimage.or(exe)
+    // Inside an AppImage whose file was moved or deleted there is no
+    // program to start: the running file lives in a folder that's gone
+    // once it quits, so it's never used instead.
+    if inside { appimage } else { exe }
 }
 
 /// The running file's path without the " (deleted)" Linux adds once the
@@ -268,14 +271,21 @@ mod tests {
         assert_eq!(program_from(Some(installed.clone()), os(&image), os(mount)), Some(installed.clone()));
         // APPIMAGE with no APPDIR: not believed.
         assert_eq!(program_from(Some(inner.clone()), os(&image), None), Some(inner.clone()));
-        // Inside, but the AppImage file isn't there: the running file.
-        assert_eq!(program_from(Some(inner.clone()), os(&dir.join("gone.AppImage")), os(mount)), Some(inner.clone()));
+        // Inside, but the AppImage file was moved or deleted: nothing to
+        // start (the running file's folder is gone once it quits), so the
+        // switch says it can't, rather than writing the mount path.
+        assert_eq!(program_from(Some(inner.clone()), os(&dir.join("gone.AppImage")), os(mount)), None);
+        let deleted = mount.join("usr/bin/lantern-audio (deleted)");
+        assert_eq!(program_from(Some(deleted), None, os(mount)), None);
+        let p = dir.join("autostart").join("lantern-audio.desktop");
+        assert_eq!(set_at(&p, true, program_from(Some(inner.clone()), os(&dir.join("gone.AppImage")), os(mount)).as_deref()), Err(msg::NO_PROGRAM));
+        assert!(!p.exists());
         // A prefix of the folder's name isn't inside it.
         let beside = PathBuf::from("/tmp/.mount_LanternXyzOther/usr/bin/lantern-audio");
         assert_eq!(program_from(Some(beside.clone()), os(&image), os(mount)), Some(beside));
         // Relative paths are never used.
         assert_eq!(program_from(Some(PathBuf::from("lantern-audio")), os(&image), os(Path::new("."))), None);
-        assert_eq!(program_from(Some(inner.clone()), Some("Lantern.AppImage".into()), os(mount)), Some(inner));
+        assert_eq!(program_from(Some(inner.clone()), Some("Lantern.AppImage".into()), os(mount)), None);
         assert_eq!(program_from(None, os(&image), os(mount)), None);
         let _ = std::fs::remove_dir_all(&dir);
     }

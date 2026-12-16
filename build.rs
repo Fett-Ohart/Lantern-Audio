@@ -95,8 +95,44 @@ fn main() {
         })
     };
     builder.build();
+    check_compiled_qml();
     if pipewire.is_some() {
         // dlopen lives in libdl on older C libraries.
         println!("cargo::rustc-link-lib=dl");
     }
+}
+
+/// Qt 6.4's QML compiler (the Qt on Linux Mint 22) can read a property of
+/// an item as if the item were a plain value, for code like
+/// `var it = x.activeFocusItem; if (it && !it.visible) ...`, and the app
+/// then crashes at start. Stop the build if the compiled QML holds such a
+/// read, so it's rewritten (see Main.qml's dropHiddenFocus) before anyone
+/// runs it. The same check as the Lantern Link app's.
+fn check_compiled_qml() {
+    let Some(out) = std::env::var_os("OUT_DIR") else {
+        return;
+    };
+    let mut bad = Vec::new();
+    let mut stack = vec![std::path::Path::new(&out).join("qmlcachegen")];
+    while let Some(d) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.extension().is_some_and(|x| x == "cpp")
+                && let Ok(text) = std::fs::read_to_string(&p)
+                && text.lines().any(|l| l.contains("initGetValueLookup(") && l.contains("*\")"))
+            {
+                bad.push(p.display().to_string());
+            }
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "This Qt's QML compiler reads an item's property as a plain value in {bad:?}, which can crash \
+         the app at start. Rewrite that check (for example `if (it === null) return` first)."
+    );
 }
