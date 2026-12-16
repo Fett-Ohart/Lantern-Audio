@@ -177,6 +177,12 @@ Flickable {
         }
         PillButton {
             objectName: "accessremove"
+            // Looked at again whenever Settings shows (the rule can be
+            // removed outside the app).
+            Connections {
+                target: page
+                function onVisibleChanged() { if (page.visible && !UsbAccess.asking) UsbAccess.check() }
+            }
             visible: UsbAccess.installed === "app"
             enabled: !UsbAccess.asking
             text: UsbAccess.asking ? "Waiting for your password…" : "Remove the rule"

@@ -30,7 +30,10 @@ Flickable {
     readonly property bool netOn: LinkHub.net_running && n.on === true
     // The test panel shows the other PC's address only after "Show address".
     property bool netAddressShown: false
-    onNetOnChanged: if (!netOn) netAddressShown = false
+    // This home's own internet address stays hidden the same way: it's the
+    // most private address on the page, and the page may be on a stream.
+    property bool netOwnShown: false
+    onNetOnChanged: if (!netOn) { netAddressShown = false; netOwnShown = false }
     contentWidth: Math.max(width, 1180); contentHeight: Math.max(height, page.demo ? netPanel.y + netPanel.height + 150 : homePanel.y + homePanel.height + 120)
     clip: true; boundsBehavior: Flickable.StopAtBounds
     ScrollBar.horizontal: ScrollBar { objectName: "linkpage:hscroll"; policy: page.contentWidth > page.width ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
@@ -238,7 +241,7 @@ Flickable {
             var r = router
             if (r.state === "looking") return "Asking your router to let a PC in another home connect…"
             if (r.state === "open")
-                return r.outside !== "" ? "Your router lets it in while this is on. Send the other person this address:\n" + r.outside
+                return r.outside !== "" ? "Your router lets it in while this is on. Send the other person your internet address (Copy it below, or Show it)."
                                         : "Your router lets it in while this is on. " + findMine
             if (r.state === "shared")
                 return "Your internet provider shares one internet address between several homes (or there's a second router in front of yours), so a PC in another home can't reach this one, and nothing was opened." + atHomeFine
@@ -247,7 +250,7 @@ Flickable {
             if (r.state === "none")
                 return "Your router didn't let a PC in another home in by itself (its automatic setting, called UPnP, may be off)." + atHomeFine
                      + " If you can change your router's settings, forward UDP port " + page.n.port + " to this PC" + (home !== "" ? ", " + home : "") + ", then send the other person "
-                     + (r.outside !== "" ? "this address:\n" + r.outside : "your internet address: search \"what is my IP\" in a web browser on this PC.")
+                     + (r.outside !== "" ? "your internet address (Copy it below, or Show it)." : "your internet address: search \"what is my IP\" in a web browser on this PC.")
             return ""
         }
 
@@ -313,13 +316,28 @@ Flickable {
                 width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim
                 text: netPanel.addressText()
             }
-            PillButton {
-                objectName: "linknetcopy"
+            Row {
+                spacing: 8
                 visible: page.netOn && netPanel.router.outside !== "" && (netPanel.router.state === "open" || netPanel.router.state === "none")
-                text: copied ? "Copied" : "Copy the address"
-                property bool copied: false
-                onClicked: { copyBox.text = netPanel.router.outside; copyBox.selectAll(); copyBox.copy(); copied = true; copiedTimer.restart() }
-                Timer { id: copiedTimer; interval: 2000; onTriggered: parent.copied = false }
+                PillButton {
+                    objectName: "linknetcopy"
+                    text: copied ? "Copied" : "Copy the address"
+                    property bool copied: false
+                    onClicked: { copyBox.text = netPanel.router.outside; copyBox.selectAll(); copyBox.copy(); copied = true; copiedTimer.restart() }
+                    Timer { id: copiedTimer; interval: 2000; onTriggered: parent.copied = false }
+                }
+                PillButton {
+                    objectName: "linknetownshow"
+                    text: page.netOwnShown ? "Hide" : "Show"
+                    onClicked: page.netOwnShown = !page.netOwnShown
+                }
+                Txt {
+                    objectName: "linknetown"
+                    visible: page.netOwnShown
+                    anchors.verticalCenter: parent.verticalCenter
+                    font.pixelSize: 12; color: page.t.dim
+                    text: netPanel.router.outside
+                }
             }
             Txt {
                 objectName: "linknetprivacy"

@@ -72,6 +72,11 @@ pub mod qobject {
         #[qinvokable]
         fn move_app(self: Pin<&mut SoundHub>, id: i32, channel: i32) -> bool;
 
+        /// A channel name as it will be kept (the same cleaning as the
+        /// device file), or "" when it can't be used.
+        #[qinvokable]
+        fn clean_channel_name(self: &SoundHub, name: &QString) -> QString;
+
         /// Take an app out of Lantern's channels: forget the channel kept
         /// for it, and send it back to the desktop's default output.
         #[qinvokable]
@@ -291,7 +296,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             }
             Some(Job::Change(c)) => {
                 if let Err(e) = tools.apply(&c) {
-                    log::warn!("sound change {c:?}: {e}");
+                    log::warn!("sound change ({}): {e}", c.kind());
                 }
             }
             Some(Job::Restart) => {
@@ -365,7 +370,13 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
         }
         for c in &changes {
             if let Err(e) = tools.apply(c) {
-                log::warn!("sound change {c:?}: {e}");
+                log::warn!("sound change ({}): {e}", c.kind());
+                if e.ends_with("took too long") {
+                    // PipeWire isn't answering: don't wait a few seconds on
+                    // each of the rest. They're planned again next time.
+                    every = Duration::from_secs(1);
+                    break;
+                }
             }
         }
         if !changes.is_empty()
@@ -607,6 +618,10 @@ impl qobject::SoundHub {
         self.as_mut().rewrite();
         let job = self.sync_job();
         self.send(job);
+    }
+
+    pub fn clean_channel_name(&self, name: &QString) -> QString {
+        QString::from(sg::clean_name(&name.to_string()).unwrap_or_default().as_str())
     }
 
     pub fn move_app(mut self: Pin<&mut Self>, id: i32, channel: i32) -> bool {

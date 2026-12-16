@@ -36,7 +36,7 @@ pub mod qobject {
 }
 
 use cxx_qt::{CxxQtType, Threading};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -134,7 +134,14 @@ pub fn ask_running_copy_to_show(path: &Path) -> bool {
     let Ok(mut s) = UnixStream::connect(path) else { return false };
     let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
     let _ = s.set_write_timeout(Some(Duration::from_secs(2)));
-    if s.write_all(b"show\n").is_err() {
+    // On Wayland the desktop hands the new copy a token that lets a window
+    // come to the front; pass it on so the running copy's window can.
+    let token = std::env::var("XDG_ACTIVATION_TOKEN").ok().filter(|t| usable_token(t));
+    let ask = match token {
+        Some(t) => format!("show {t}\n"),
+        None => "show\n".to_string(),
+    };
+    if s.write_all(ask.as_bytes()).is_err() {
         return false;
     }
     let mut answer = String::new();
@@ -168,21 +175,41 @@ pub fn claim_early(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// A desktop's activation token: plain printable text of a sensible length.
+fn usable_token(t: &str) -> bool {
+    !t.is_empty() && t.len() <= 256 && t.bytes().all(|b| b.is_ascii_graphic())
+}
+
+/// Read one request: "show", or "show" and the desktop's activation token.
+fn parse_request(line: &str) -> Option<Option<String>> {
+    let line = line.trim();
+    if line == "show" {
+        return Some(None);
+    }
+    let token = line.strip_prefix("show ")?;
+    Some(usable_token(token).then(|| token.to_string()))
+}
+
 /// Answer other copies until the app exits. Calls `on_show` for each
-/// "show" request; anything else is ignored.
-pub fn serve(listener: UnixListener, on_show: impl Fn() + Send + 'static) {
+/// "show" request, with the desktop's activation token when one came;
+/// anything else is ignored.
+pub fn serve(listener: UnixListener, on_show: impl Fn(Option<String>) + Send + 'static) {
     std::thread::spawn(move || {
         for conn in listener.incoming() {
             let Ok(mut conn) = conn else { continue };
             let _ = conn.set_read_timeout(Some(Duration::from_secs(2)));
             let mut line = String::new();
-            let ok = BufReader::new(&conn).read_line(&mut line).is_ok();
-            if ok && line.trim() == "show" {
-                on_show();
+            let ok = BufReader::new((&conn).take(1024)).read_line(&mut line).is_ok();
+            if let Some(token) = ok.then(|| parse_request(&line)).flatten() {
+                on_show(token);
                 let _ = conn.write_all(b"ok\n");
             }
         }
     });
+}
+
+unsafe extern "C" {
+    fn lantern_set_activation_token(token: *const std::ffi::c_char);
 }
 
 #[derive(Default)]
@@ -203,8 +230,14 @@ impl qobject::AppInstance {
             Ok(listener) => {
                 self.as_mut().rust_mut().get_mut().listening = true;
                 let qt = self.qt_thread();
-                serve(listener, move || {
-                    let _ = qt.queue(|me| me.show_requested());
+                serve(listener, move |token| {
+                    let _ = qt.queue(move |me| {
+                        if let Some(t) = token.and_then(|t| std::ffi::CString::new(t).ok()) {
+                            // SAFETY: a plain C string, copied by the callee.
+                            unsafe { lantern_set_activation_token(t.as_ptr()) };
+                        }
+                        me.show_requested()
+                    });
                 });
             }
             Err(e) => log::warn!("couldn't set up {}: {e}", path.display()),
@@ -232,11 +265,21 @@ mod tests {
     fn a_second_copy_asks_the_first_to_show() {
         let p = sock("show");
         let (tx, rx) = mpsc::channel();
-        serve(claim(&p).unwrap(), move || tx.send(()).unwrap());
+        serve(claim(&p).unwrap(), move |_| tx.send(()).unwrap());
         assert!(ask_running_copy_to_show(&p));
         rx.recv_timeout(Duration::from_secs(2)).expect("first copy was asked to show");
         assert!(ask_running_copy_to_show(&p), "works more than once");
         rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    }
+
+    #[test]
+    fn the_desktops_raise_permission_is_passed_on_only_when_it_looks_right() {
+        assert_eq!(parse_request("show\n"), Some(None));
+        assert_eq!(parse_request("show abc_123:x\n"), Some(Some("abc_123:x".into())));
+        assert_eq!(parse_request("show two words\n"), Some(None), "still shows, without the odd token");
+        assert_eq!(parse_request(&format!("show {}", "a".repeat(300))), Some(None));
+        assert_eq!(parse_request("quit\n"), None);
+        assert_eq!(parse_request("shown\n"), None);
     }
 
     #[test]
@@ -254,7 +297,7 @@ mod tests {
         assert!(p.exists());
         assert!(!ask_running_copy_to_show(&p));
         let (tx, rx) = mpsc::channel();
-        serve(claim(&p).unwrap(), move || tx.send(()).unwrap());
+        serve(claim(&p).unwrap(), move |_| tx.send(()).unwrap());
         assert!(ask_running_copy_to_show(&p));
         rx.recv_timeout(Duration::from_secs(2)).unwrap();
     }
@@ -332,7 +375,7 @@ mod tests {
     fn junk_requests_are_ignored() {
         let p = sock("junk");
         let (tx, rx) = mpsc::channel();
-        serve(claim(&p).unwrap(), move || tx.send(()).unwrap());
+        serve(claim(&p).unwrap(), move |_| tx.send(()).unwrap());
         let mut s = UnixStream::connect(&p).unwrap();
         s.write_all(b"rm -rf /\n").unwrap();
         drop(s);

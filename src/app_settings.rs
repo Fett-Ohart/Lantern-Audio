@@ -114,6 +114,9 @@ pub(crate) fn invisible_format(c: char) -> bool {
             | '\u{202A}'..='\u{202E}'
             | '\u{2060}'..='\u{206F}'
             | '\u{FEFF}'
+            // Line and paragraph separators would break a name over lines.
+            | '\u{2028}'
+            | '\u{2029}'
             | '\u{061C}'
             | '\u{00AD}'
             | '\u{034F}'
@@ -183,6 +186,21 @@ fn visible(c: char) -> bool {
 ///
 /// A name left with nothing visible comes back empty.
 pub(crate) fn drop_invisible(s: &str) -> String {
+    // Taking one character out can leave a joiner or selector next to it
+    // with nothing to join, so look again until nothing changes: a cleaned
+    // name then always cleans to itself.
+    let mut out = drop_invisible_once(s);
+    for _ in 0..8 {
+        let again = drop_invisible_once(&out);
+        if again == out {
+            break;
+        }
+        out = again;
+    }
+    out
+}
+
+fn drop_invisible_once(s: &str) -> String {
     let chars: Vec<char> = s.chars().collect();
     let mut out: Vec<char> = Vec::with_capacity(chars.len());
     // True while the kept characters end in 🏴 and its tags so far.
@@ -265,7 +283,7 @@ pub fn settings_path() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+        .or_else(|| std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute()).map(|h| h.join(".config")))?;
     Some(base.join("lantern-audio").join("settings.json"))
 }
 

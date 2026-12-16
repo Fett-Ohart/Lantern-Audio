@@ -61,6 +61,7 @@ Item {
         readonly property color ink: area.containsMouse && danger ? bar.t.closeInk : (area.containsMouse ? bar.t.text : bar.t.dim)
         Accessible.role: Accessible.Button
         Accessible.name: tip
+        Accessible.onPressAction: b.clicked()
         Canvas {
             id: glyph
             anchors.centerIn: parent

@@ -69,31 +69,36 @@ pub fn set_mode(mode: WriteMode) {
 }
 
 pub fn mode() -> WriteMode {
-    if MODE.load(Ordering::SeqCst) == WriteMode::Settings as u8 || SCOPES.load(Ordering::SeqCst) > 0 {
+    if MODE.load(Ordering::SeqCst) == WriteMode::Settings as u8 || SCOPES.with(|s| s.get()) > 0 {
         WriteMode::Settings
     } else {
         WriteMode::ReadOnly
     }
 }
 
-static SCOPES: AtomicU64 = AtomicU64::new(0);
+thread_local! {
+    // Per thread: a scope held while the USB thread sends a change the
+    // person made must not let through a packet another thread (say a Mix's
+    // own background thread starting up) happens to send at that moment.
+    static SCOPES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
 
 /// Allows setting changes only while it's held. The app holds one just for
 /// the moment it sends a change the person made, so setting changes are
 /// refused at every other time, even if a bug tried to send one.
 #[must_use = "setting changes are allowed only while this is held"]
-pub struct SettingsScope(());
+pub struct SettingsScope(std::marker::PhantomData<*const ()>);
 
 /// Allow setting changes until the returned scope is dropped. Firmware,
 /// pictures and unknown packets stay refused either way.
 pub fn allow_settings() -> SettingsScope {
-    SCOPES.fetch_add(1, Ordering::SeqCst);
-    SettingsScope(())
+    SCOPES.with(|s| s.set(s.get() + 1));
+    SettingsScope(std::marker::PhantomData)
 }
 
 impl Drop for SettingsScope {
     fn drop(&mut self) {
-        SCOPES.fetch_sub(1, Ordering::SeqCst);
+        SCOPES.with(|s| s.set(s.get().saturating_sub(1)));
     }
 }
 

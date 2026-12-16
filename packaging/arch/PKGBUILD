@@ -12,6 +12,8 @@ license=('GPL-3.0-or-later')
 depends=('qt6-base' 'qt6-declarative' 'pipewire' 'wireplumber' 'gcc-libs' 'glibc')
 optdepends=('qt6-wayland: Wayland desktops' 'polkit: the in-app allow button')
 makedepends=('cargo' 'git' 'clang')
+# makepkg's link-time optimisation flags don't mix with Rust's own linking.
+options=('!lto')
 source=("git+https://github.com/Fett-Ohart/Lantern-Audio.git")
 sha256sums=('SKIP')
 

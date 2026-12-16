@@ -121,14 +121,26 @@ pub fn profiles_path() -> Option<PathBuf> {
 /// left at the end by the window cutting a character in half, single spaces,
 /// trimmed. Too long or empty names are refused by the caller.
 pub fn clean_name(raw: &str) -> String {
+    // Cleaned until nothing changes, so a cleaned name always cleans to
+    // itself (a profile is found by its cleaned name; see `position`).
+    let mut s = clean_once(raw);
+    for _ in 0..4 {
+        let again = clean_once(&s);
+        if again == s {
+            break;
+        }
+        s = again;
+    }
+    s
+}
+
+fn clean_once(raw: &str) -> String {
     let spaced: String = raw.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-    // Looks at neighbours, so emoji and words that need a joiner keep it.
-    let mut kept = crate::app_settings::drop_invisible(&spaced);
     // The window's length limit counts UTF-16 units, so a cut can leave half
     // of a character, which arrives here as U+FFFD.
-    if kept.ends_with('\u{FFFD}') {
-        kept.pop();
-    }
+    let spaced = spaced.trim_end().trim_end_matches('\u{FFFD}');
+    // Looks at neighbours, so emoji and words that need a joiner keep it.
+    let kept = crate::app_settings::drop_invisible(spaced);
     kept.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -409,8 +421,14 @@ impl ProfileStore {
                 continue;
             }
             if self.position(&p.name).is_some() {
-                let base: String = p.name.chars().take(MAX_NAME - 5).collect();
-                match (2..=MAX_PROFILES + 1).map(|n| format!("{base} ({n})")).find(|n| self.position(n).is_none()) {
+                // "Name (2)": cut the name so the whole fits, and clean it
+                // again (the cut can leave a space or half an emoji).
+                let numbered = |n: usize| {
+                    let tail = format!(" ({n})");
+                    let base: String = p.name.chars().take(MAX_NAME.saturating_sub(tail.chars().count())).collect();
+                    clean_name(&format!("{}{tail}", clean_name(&base)))
+                };
+                match (2..=MAX_PROFILES + 1).map(numbered).find(|n| self.position(n).is_none()) {
                     Some(n) => p.name = n,
                     None => {
                         left_out += 1;
@@ -561,6 +579,50 @@ mod tests {
         s.delete("P5").unwrap();
         assert_eq!(s.restore(&file), Ok(Restored { added: 1, left_out: 2 }));
         assert_eq!(s.names().len(), MAX_PROFILES);
+    }
+
+    /// A cleaned name always cleans to itself, so every kept profile can
+    /// be picked, renamed and deleted (found by `position`).
+    #[test]
+    fn a_cleaned_name_cleans_to_itself() {
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+        let tricky = [
+            format!("Stream {family}"),
+            "Stream \u{1F468}\u{200D}\u{FFFD}".to_string(),
+            "Name\u{FFFD}\u{FFFD}".to_string(),
+            "a \u{200D} b".to_string(),
+            "x\u{FE0F}\u{FFFD}\u{200D}".to_string(),
+            "\u{1F3F4}\u{E0067}\u{E0062}\u{FFFD}".to_string(),
+        ];
+        for raw in &tricky {
+            let once = clean_name(raw);
+            assert_eq!(clean_name(&once), once, "{raw:?}");
+        }
+        // The cut at the window's limit can land just after a joiner.
+        let mut s = ProfileStore::default();
+        let cut: String = format!("{}{family}", "y".repeat(MAX_NAME - 3)).chars().take(MAX_NAME).collect();
+        let made = s.create(&format!("{cut}\u{FFFD}")).unwrap();
+        assert!(s.position(&made).is_some(), "the new profile can be found again");
+    }
+
+    #[test]
+    fn restored_copies_with_long_names_keep_a_clean_name_within_the_limit() {
+        let d = tmp();
+        let file = d.join("backup.json");
+        // A space where the cut falls, and an emoji where it falls.
+        let spaced = format!("{} tail end", "a".repeat(MAX_NAME - 9));
+        let emoji = format!("{}\u{1F468}\u{200D}\u{1F469}", "b".repeat(MAX_NAME - 6));
+        ProfileStore::in_memory(&[spaced.as_str(), emoji.as_str()]).backup(&file).unwrap();
+        let mut s = ProfileStore::in_memory(&[spaced.as_str(), emoji.as_str()]);
+        for _ in 0..3 {
+            s.restore(&file).unwrap();
+        }
+        for n in s.names() {
+            assert!(n.chars().count() <= MAX_NAME, "{n:?}");
+            assert_eq!(clean_name(&n), n, "{n:?}");
+            assert!(!n.contains("  "), "{n:?}");
+            assert!(s.position(&n).is_some(), "{n:?}");
+        }
     }
 
     #[test]

@@ -21,6 +21,10 @@ Panel {
         target: UsbAccess
         function onOutcomeChanged() { if (UsbAccess.outcome === "done") box.lookAgain() }
     }
+    // The rule can be added or removed outside the app: look again each
+    // time the panel shows.
+    onVisibleChanged: if (visible && !UsbAccess.asking) UsbAccess.check()
+    Component.onCompleted: if (visible && !UsbAccess.asking) UsbAccess.check()
 
     Icon { name: "lock"; color: box.t.accent; width: 30; height: 30; x: 22; y: 22 }
     Column {

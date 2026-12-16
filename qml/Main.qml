@@ -84,6 +84,9 @@ ApplicationWindow {
     }
 
     function setDemo(on) {
+        // Already on with every pretend device unplugged: start demo mode
+        // afresh, which plugs the pretend devices back in.
+        if (on && DeviceHub.demo) DeviceHub.set_demo_mode(false)
         settings.demo = on
         settings.save()
         DeviceHub.set_demo_mode(on)
@@ -456,8 +459,14 @@ ApplicationWindow {
                 onTryDemo: window.setDemo(true)
                 onLockSoundPicked: (on) => { settings.link_lock_sound = on; settings.save() }
                 pcName: settings.link_pc_name
-                // Saved first, so Link starts again with the new name.
-                onPcNamePicked: (n) => { settings.link_pc_name = n; settings.save(); LinkHub.live_restart() }
+                // Saved first, so Link starts again with the new name. The
+                // same name again changes nothing, so Link keeps running.
+                onPcNamePicked: (n) => {
+                    var was = settings.link_pc_name
+                    settings.link_pc_name = n
+                    if (settings.link_pc_name === was) return
+                    settings.save(); LinkHub.live_restart()
+                }
             }
 
             // A profile that uses phantom power asks before turning it on,

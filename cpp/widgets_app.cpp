@@ -39,6 +39,24 @@ int lantern_app_exec(void* app)
     return static_cast<QApplication*>(app)->exec();
 }
 
+// True once the window was made. If its QML failed to load (a missing Qt
+// part, say), there is none, and the app must stop rather than run on
+// with no window (it would also hold the one-copy socket, so later
+// launches would quietly quit).
+bool lantern_app_has_window()
+{
+    return !QGuiApplication::topLevelWindows().isEmpty();
+}
+
+// Wayland: a second copy opened from the app menu passes on the desktop's
+// permission to raise a window. Qt reads it when the window asks to be
+// raised, the same way as for the tray icon.
+void lantern_set_activation_token(const char *token)
+{
+    if (token && *token)
+        qputenv("XDG_ACTIVATION_TOKEN", QByteArray(token));
+}
+
 // True when the running app can build Widgets menus, the way KDE's tray
 // support does. Used by the self-test.
 bool lantern_app_can_make_widget_menu()
@@ -59,6 +77,7 @@ bool lantern_app_can_make_widget_menu()
 #include <QtGui/QWindow>
 #include <QtGui/QMouseEvent>
 #include <QtGui/QWheelEvent>
+#include <QtGui/QKeyEvent>
 #include <QtGui/QImage>
 #include <QtQuick/QQuickWindow>
 
@@ -113,6 +132,19 @@ bool lantern_test_wheel(double x, double y, int dy)
     QWheelEvent e(p, w->mapToGlobal(p), QPoint(), QPoint(0, dy), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
     e.setTimestamp(g_stamp += 16);
     QGuiApplication::sendEvent(w, &e);
+    return true;
+}
+
+// Press and release one key (a Qt::Key value) in the window, sent to
+// whatever has keyboard focus there.
+bool lantern_test_key(int key)
+{
+    QWindow* w = main_window();
+    if (!w) return false;
+    QKeyEvent down(QEvent::KeyPress, key, Qt::NoModifier);
+    QGuiApplication::sendEvent(w, &down);
+    QKeyEvent up(QEvent::KeyRelease, key, Qt::NoModifier);
+    QGuiApplication::sendEvent(w, &up);
     return true;
 }
 

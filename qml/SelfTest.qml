@@ -312,6 +312,14 @@ Item {
             var far = findIn(st.pageItem(3), "knob:gate.threshold")
             check("a control far down starts out of sight", far.mapToItem(fl, 0, 0).y > fl.height, far.mapToItem(fl, 0, 0).y)
             far.forceActiveFocus(Qt.TabFocusReason)
+            // Wide ranges: Home and End reach the ends, Page Up jumps a tenth.
+            diagnostics.key(Qt.Key_End)
+            check("End turns a dial all the way up", far.value === far.spec.max, far.value)
+            diagnostics.key(Qt.Key_Home)
+            check("Home turns a dial all the way down", far.value === far.spec.min, far.value)
+            diagnostics.key(Qt.Key_PageUp)
+            check("Page Up jumps a tenth of the way", Math.abs(far.value - (far.spec.min + far.span / 10)) <= Math.max(far.spec.step, far.span / 200) + 1e-6, far.value)
+            far.setValue(far.spec["default"])
         })
         wait()
         step("keyboard focus scrolls into sight", function () {
@@ -634,6 +642,7 @@ Item {
 
         // "Test with a PC somewhere else": listens for the Link test app.
         function net() { return LinkHub.net_json ? JSON.parse(LinkHub.net_json) : ({ on: false }) }
+        function netPanelOutside() { var n = net(); return n.router ? n.router.outside : "" }
         step("link net", function () {
             check("the test-with-another-PC panel shows in demo mode", shown(find("linknet")))
             check("it starts switched off", !LinkHub.net_running)
@@ -661,12 +670,18 @@ Item {
         waitFor("the router lets the test app in and the page gives the address to send", function () {
             LinkHub.net_refresh()
             return shown(find("linknetstate")) && find("linknetstate").text.indexOf("Waiting") === 0
-                && find("linknetaddress").text.indexOf("Send the other person this address:\n203.0.113.7") >= 0
+                && find("linknetaddress").text.indexOf("Send the other person your internet address") >= 0
+                && netPanelOutside() === "203.0.113.7"
         }, function () { return find("linknetstate").text + " | " + find("linknetaddress").text })
         step("link net sound", function () {
             check("the page says the other person sees this home's address", shown(find("linknetprivacy")) && find("linknetprivacy").text.indexOf("sees your home's internet address") >= 0)
             check("and that the way in closes again", find("linknetprivacy").text.indexOf("within an hour") >= 0, find("linknetprivacy").text)
             check("there's a button to copy the address", shown(find("linknetcopy")))
+            check("this home's internet address stays hidden until Show", find("linknetaddress").text.indexOf("203.0.113.7") < 0 && !shown(find("linknetown")))
+            find("linknetownshow").clicked()
+            check("Show shows this home's internet address", shown(find("linknetown")) && find("linknetown").text === "203.0.113.7" && find("linknetownshow").text === "Hide")
+            find("linknetownshow").clicked()
+            check("Hide hides it again", !shown(find("linknetown")))
             var homeAddr = net().home || ""
             check("a PC at home gets this PC's home address first, in big type",
                   homeAddr === "" ? shown(find("linknethomelabel")) : (shown(find("linknethome")) && find("linknethome").text === homeAddr
@@ -748,7 +763,7 @@ Item {
         waitFor("a router that won't open it gets the steps to do it by hand", function () {
             LinkHub.net_refresh()
             var t = find("linknetaddress").text
-            return t.indexOf("forward UDP port 47800 to this PC") >= 0 && t.indexOf("203.0.113.7") >= 0 && t.indexOf("PCs at home aren't affected") > 0
+            return t.indexOf("forward UDP port 47800 to this PC") >= 0 && t.indexOf("203.0.113.7") < 0 && netPanelOutside() === "203.0.113.7" && t.indexOf("PCs at home aren't affected") > 0
         }, function () { return find("linknetaddress").text })
         shot("midnight-link-router-by-hand")
         step("link net router without a time limit", function () {
@@ -758,7 +773,7 @@ Item {
         })
         waitFor("a router that only opens without a time limit is explained", function () {
             LinkHub.net_refresh()
-            return find("linknetaddress").text.indexOf("203.0.113.7") >= 0 && find("linknetprivacy").text.indexOf("keeps it until then") >= 0
+            return netPanelOutside() === "203.0.113.7" && find("linknetprivacy").text.indexOf("keeps it until then") >= 0
         }, function () { return find("linknetprivacy").text })
         step("link net off again", function () {
             find("linknettoggle").flip()
@@ -1063,6 +1078,20 @@ Item {
         wait(); wait()
         step("mic back", function () {
             check("plugging a Mic back in brings the page back", !shown(findIn(st.pageItem(3), "emptystate")))
+            // Every pretend device unplugged: no dead end.
+            win.page = 1
+            win.devices.slice().forEach(function (d) { DeviceHub.demo_unplug(d.id) })
+        })
+        wait(); wait()
+        step("all unplugged in demo mode", function () {
+            check("unplugging every pretend device leaves none", win.devices.length === 0, win.devices.length)
+            var b = find("demoagain")
+            check("the Devices page offers to bring the pretend devices back", shown(b) && b.text.indexOf("Bring back") === 0, b ? b.text : "")
+            b.clicked()
+        })
+        wait(); wait()
+        step("pretend devices back", function () {
+            check("the button brings the pretend devices back", win.devices.length > 0, win.devices.length)
         })
 
         // Demo mode off and on

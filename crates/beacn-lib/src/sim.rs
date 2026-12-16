@@ -821,6 +821,21 @@ mod tests {
         uninstall();
     }
 
+    /// A scope held on one thread doesn't let another thread's setting
+    /// packet through (say a Mix's own thread starting up at that moment).
+    #[test]
+    fn a_settings_scope_counts_only_on_its_own_thread() {
+        use crate::guard::{Refusal, WriteMode, allow_settings, check, set_mode};
+        let _t = turn();
+        let _after = ReadOnlyAfter;
+        set_mode(WriteMode::ReadOnly);
+        let set = [0x12, 0x34, 0x56, 0xa4, 1, 2, 3, 4];
+        let _scope = allow_settings();
+        assert!(check(&set).is_ok());
+        let other = std::thread::spawn(move || check(&set)).join().unwrap();
+        assert_eq!(other, Err(Refusal::ReadOnly), "another thread stays read-only");
+    }
+
     #[test]
     fn a_settings_scope_allows_changes_only_while_held() {
         use crate::guard::{Refusal, WriteMode, allow_settings, check, set_mode};

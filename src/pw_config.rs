@@ -119,7 +119,12 @@ const MIX_CLASS: &str = "Audio/Sink/Internal";
 /// and backslashes are escaped, and it's cut to 64 letters.
 pub fn quoted(s: &str) -> String {
     let mut out = String::from("\"");
-    for c in s.chars().filter(|c| !crate::app_settings::invisible_format(*c)).take(64) {
+    // The same cleaning as channel names (emoji keep their joiners and flag
+    // tags), so the name PipeWire shows matches the mixer's and the
+    // "restart to show new names" note goes away.
+    let kept = crate::app_settings::drop_invisible(s);
+    let cut: String = kept.chars().take(64).collect();
+    for c in crate::app_settings::drop_invisible(&cut).chars() {
         match c {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
@@ -135,6 +140,7 @@ pub fn quoted(s: &str) -> String {
 /// Only plain names are used, and never one of Lantern Audio's own.
 pub fn usable_node_name(name: &str) -> bool {
     !name.is_empty()
+        && !name.starts_with('-')
         && name.len() <= 200
         && name.chars().all(|c| c.is_ascii_alphanumeric() || "._:-".contains(c))
         && !name.starts_with(PREFIX)
@@ -258,7 +264,7 @@ pub fn config_path() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+        .or_else(|| std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute()).map(|h| h.join(".config")))?;
     Some(base.join("pipewire").join("pipewire.conf.d").join(FILE_NAME))
 }
 
@@ -757,6 +763,18 @@ mod tests {
     #[test]
     fn invisible_characters_never_reach_a_description() {
         assert_eq!(quoted("Ch\u{202E}at\u{200B}"), "\"Chat\"");
+    }
+
+    /// Emoji that need a joiner or flag tags keep them in the device file,
+    /// exactly as the mixer keeps the name, so the shown name matches and
+    /// the "restart to show new names" note doesn't stay up for ever.
+    #[test]
+    fn emoji_names_reach_the_device_file_as_the_mixer_keeps_them() {
+        for raw in ["\u{1F469}\u{200D}\u{1F4BB} Code", "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F} Footy"] {
+            let kept = crate::sound_graph::clean_name(raw).unwrap();
+            let shown = format!("{kept} (Lantern Audio)");
+            assert_eq!(quoted(&shown), format!("\"{shown}\""), "{raw:?}");
+        }
     }
 
     #[test]

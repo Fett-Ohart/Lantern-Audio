@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Fedora / openSUSE package. Not yet built on a real Fedora system; please
-# report problems.
+# Fedora package. Not yet built on a real Fedora system; please report
+# problems. The package names below are Fedora's; openSUSE names its Qt
+# packages differently (qt6-base-devel and so on), so it needs a copy with
+# its own names.
 #
 # Untested. Fedora's own build system (Koji, mock) has no network while it
 # builds, so `cargo build` can't fetch crates there. A proper package needs

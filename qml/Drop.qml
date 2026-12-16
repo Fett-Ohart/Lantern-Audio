@@ -47,7 +47,7 @@ ComboBox {
         required property var modelData
         width: ListView.view ? ListView.view.width : box.width
         height: 28
-        contentItem: Txt { text: modelData; font.pixelSize: box.size; color: index === box.currentIndex ? box.t.accent : box.t.text; verticalAlignment: Text.AlignVCenter }
+        contentItem: Txt { text: modelData; font.pixelSize: box.size; color: index === box.currentIndex ? box.t.accent : box.t.text; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
         background: Rectangle { radius: 6; color: parent.highlighted || parent.hovered ? Qt.alpha(box.t.accent, 0.15) : "transparent" }
         highlighted: box.highlightedIndex === index
     }

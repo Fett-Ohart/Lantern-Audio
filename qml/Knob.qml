@@ -108,6 +108,16 @@ Item {
     }
     Keys.onUpPressed: nudge(1)
     Keys.onDownPressed: nudge(-1)
+    Keys.onRightPressed: nudge(1)
+    Keys.onLeftPressed: nudge(-1)
+    // Wide ranges (20 Hz to 20 kHz) take forever one step at a time:
+    // Page Up and Page Down jump a tenth of the way, Home and End to the ends.
+    Keys.onPressed: (e) => {
+        if (e.key === Qt.Key_PageUp) { setValue(value + span / 10); e.accepted = true }
+        else if (e.key === Qt.Key_PageDown) { setValue(value - span / 10); e.accepted = true }
+        else if (e.key === Qt.Key_Home) { setValue(spec.min); e.accepted = true }
+        else if (e.key === Qt.Key_End) { setValue(spec.max); e.accepted = true }
+    }
     activeFocusOnTab: true
     Accessible.role: Accessible.Slider
     Accessible.name: k.label || k.spec.label || k.key

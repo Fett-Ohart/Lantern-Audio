@@ -64,6 +64,10 @@ pub mod qobject {
         #[qinvokable]
         fn wheel(self: &Diagnostics, x: f64, y: f64, dy: i32) -> bool;
 
+        /// Press and release one key (a Qt.Key value). Only for the self-test.
+        #[qinvokable]
+        fn key(self: &Diagnostics, key: i32) -> bool;
+
         /// Which tray icon the app uses: "own" (cpp/tray.cpp) or "qt".
         #[qinvokable]
         fn tray_kind(self: &Diagnostics) -> QString;
@@ -145,6 +149,10 @@ impl qobject::Diagnostics {
 
     pub fn wheel(&self, x: f64, y: f64, dy: i32) -> bool {
         self.selftest && crate::test_wheel(x, y, dy)
+    }
+
+    pub fn key(&self, key: i32) -> bool {
+        self.selftest && crate::test_key(key)
     }
 
     pub fn tray_kind(&self) -> QString {

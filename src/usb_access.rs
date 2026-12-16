@@ -181,7 +181,7 @@ pub fn message(outcome: Outcome, removing: bool, steamos: bool) -> String {
         Outcome::Done => "Done. Lantern Audio can now use your Beacn gear. If it doesn't show up by itself, unplug it and plug it back in.".into(),
         Outcome::Cancelled => "Nothing was changed. Press the button again when you're ready.".into(),
         Outcome::NotAllowed if steamos => "SteamOS doesn't set a password for you, so the password box can't open yet. Open System Settings, go to Users, pick your user and choose Change Password. Then press the button again.".into(),
-        Outcome::NotAllowed => "Your password wasn't accepted, or this user isn't allowed to make changes. Nothing was changed. You can try again, or ask the person who looks after this computer.".into(),
+        Outcome::NotAllowed => "The password box couldn't open, your password wasn't accepted, or this user isn't allowed to make changes. Nothing was changed. You can try again, or ask the person who looks after this computer.".into(),
         Outcome::NoPrompt if removing => "This system has no password prompt for apps (polkit), so Lantern Audio can't remove the rule itself.".into(),
         Outcome::NoPrompt => "This system has no password prompt for apps (polkit), so Lantern Audio can't add the rule itself. Installing Lantern Audio from your system's app store or a package adds it instead.".into(),
         Outcome::Failed if removing => "Something went wrong while removing the rule, so it may still be there. Please try again, or send a bug report.".into(),
@@ -323,6 +323,10 @@ impl qobject::UsbAccess {
         // Only the copy the button added; a package's rule goes with the package.
         if installed(&self.rust().root) == Installed::ByUs {
             self.start(true);
+        } else {
+            // Taken away some other way since it was last looked at: show
+            // what's there now rather than a button that does nothing.
+            self.check();
         }
     }
 

@@ -12,7 +12,10 @@ Column {
     objectName: "emptystate"
     spacing: 14; width: 520
     Txt { width: parent.width; horizontalAlignment: Text.AlignHCenter; font.pixelSize: 20; text: "Nothing to show yet" }
+    // In demo mode with every pretend device unplugged, the button brings
+    // the pretend devices back instead of offering demo mode again.
     Txt { width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; color: es.t.dim
-        text: "Plug in " + es.what + " to use this page. To look around without any hardware, try demo mode." }
-    PillButton { anchors.horizontalCenter: parent.horizontalCenter; text: "Try demo mode"; primary: true; onClicked: es.tryDemo() }
+        text: DeviceHub.demo ? "Plug in " + es.what + " to use this page, or a pretend one on the Devices page."
+                             : "Plug in " + es.what + " to use this page. To look around without any hardware, try demo mode." }
+    PillButton { anchors.horizontalCenter: parent.horizontalCenter; text: DeviceHub.demo ? "Bring back the pretend devices" : "Try demo mode"; primary: true; onClicked: es.tryDemo() }
 }

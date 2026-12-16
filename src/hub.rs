@@ -305,6 +305,10 @@ pub struct Hub {
     /// heading for, a few dB at a time (see `step_ramp`). One entry per
     /// device, so a profile put on two devices raises both.
     ramp: Vec<(String, f64)>,
+    /// The level each rise last asked its device for. A device that reads
+    /// below it at the next step didn't take the step, and the rise stops
+    /// rather than ask again for ever.
+    ramp_wrote: HashMap<String, f64>,
     /// Profiles that want phantom power on: each device and the profile's
     /// name. They wait for the person to say yes in the window. One entry
     /// per device, so a profile put on two Studios asks for both.
@@ -545,6 +549,7 @@ impl Hub {
                 }
                 Ok(cur) if key == "headphones.level" && v > cur + RAMP_STEP_DB => {
                     self.ramp.retain(|(id, _)| *id != dev.id);
+                    self.ramp_wrote.remove(&dev.id);
                     self.ramp.push((dev.id.clone(), v));
                     self.step_one(&dev.id);
                 }
@@ -568,6 +573,11 @@ impl Hub {
             if profile.has_kind(dev.kind) {
                 self.apply_to(&dev, profile);
             } else {
+                // The profile before may have left a rise or a phantom power
+                // question for this device; they belong to that profile.
+                self.ramp.retain(|(id, _)| *id != dev.id);
+                self.ramp_wrote.remove(&dev.id);
+                self.phantom_ask.retain(|(id, _)| *id != dev.id);
                 self.snapshot(&dev);
             }
         }
@@ -612,14 +622,24 @@ impl Hub {
     fn step_one(&mut self, id: &str) {
         let Some(target) = self.ramp.iter().find(|(d, _)| d == id).map(|(_, t)| *t) else { return };
         let done = match self.read(id, "headphones.level") {
+            // The device didn't take the last step (it put the old level
+            // back): stop, rather than ask again every step for ever.
+            Ok(cur) if self.ramp_wrote.get(id).is_some_and(|w| cur < w - 1e-6) => true,
             Ok(cur) => {
                 let next = (cur + RAMP_STEP_DB).min(target);
-                self.write(id, "headphones.level", next).is_err() || next >= target
+                match self.write(id, "headphones.level", next) {
+                    Ok(shown) => {
+                        self.ramp_wrote.insert(id.to_string(), shown);
+                        next >= target
+                    }
+                    Err(_) => true,
+                }
             }
             Err(_) => true,
         };
         if done {
             self.ramp.retain(|(d, _)| d != id);
+            self.ramp_wrote.remove(id);
         } else if let Some(dev) = self.backend_for(id).ok().and_then(|b| b.device(id)) {
             // The step's own change put the half-way level in the profile;
             // the profile still wants the level it's heading for.
@@ -728,6 +748,7 @@ impl Hub {
             if s.key == "headphones.level" {
                 self.ramp.retain(|(d, _)| d != id);
                 if s.default > cur + RAMP_STEP_DB {
+                    self.ramp_wrote.remove(id);
                     self.ramp.push((id.into(), s.default));
                     self.step_one(id);
                     changed += 1;
@@ -1348,6 +1369,32 @@ mod tests {
         assert!(!h.ramping());
     }
 
+    /// A device that refuses every step (it puts the old level back) ends
+    /// the rise: it isn't asked again every step for ever.
+    #[test]
+    fn a_rise_the_device_refuses_stops() {
+        let mut h = studio_hub();
+        h.write("usb:1-1", "headphones.level", -6.0).unwrap();
+        h.create_profile("Loud").unwrap();
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        h.write("usb:1-1", "headphones.level", -40.0).unwrap();
+        for o in h.take_outbox() {
+            h.usb_sent(&o.id, vec![answer(&o)]);
+        }
+        h.switch_profile("Loud").unwrap();
+        let mut steps = 0;
+        while h.ramping() && steps < 50 {
+            for o in h.take_outbox() {
+                h.usb_sent(&o.id, vec![Sent { seq: o.seq, path: o.change.path.clone(), result: Err("no".into()) }]);
+            }
+            h.step_ramp();
+            steps += 1;
+        }
+        assert!(!h.ramping(), "the rise stopped");
+        assert!(steps <= 3, "after the first refused step ({steps})");
+        assert_eq!(h.read("usb:1-1", "headphones.level"), Ok(-40.0));
+    }
+
     #[test]
     fn a_profile_raises_headphones_a_few_db_at_a_time() {
         let mut h = studio_hub();
@@ -1372,6 +1419,32 @@ mod tests {
         h.stop_ramp("usb:1-1");
         assert!(!h.step_ramp());
         assert!(h.read("usb:1-1", "headphones.level").unwrap() < -30.0);
+    }
+
+    /// Switching to a profile that has nothing for a device takes back the
+    /// rise and the phantom power question the profile before left for it.
+    #[test]
+    fn a_profile_with_nothing_for_a_device_ends_the_last_ones_rise_and_question() {
+        let mut h = studio_hub();
+        h.write("usb:1-1", "studio.phantom", 1.0).unwrap();
+        h.write("usb:1-1", "headphones.level", -6.0).unwrap();
+        h.create_profile("Condenser").unwrap();
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        h.write("usb:1-1", "studio.phantom", 0.0).unwrap();
+        h.write("usb:1-1", "headphones.level", -40.0).unwrap();
+        let dir = std::env::temp_dir().join(format!("lantern-hub-empty-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("backup.json");
+        crate::profiles::ProfileStore::in_memory(&["Empty"]).backup(&file).unwrap();
+        h.restore_profiles(&file).unwrap();
+        h.switch_profile("Condenser").unwrap();
+        assert_eq!(h.phantom_question(), Some("Condenser"));
+        assert!(h.ramping());
+        h.switch_profile("Empty").unwrap();
+        assert_eq!(h.phantom_question(), None, "no question on the old profile's behalf");
+        assert!(!h.ramping(), "no rise toward the old profile's level");
+        assert_eq!(h.read("usb:1-1", "studio.phantom"), Ok(0.0));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

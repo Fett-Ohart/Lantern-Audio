@@ -89,10 +89,11 @@ QtObject {
     }
     function setLinked(i, on) { chans.setProperty(i, "linked", on) }
     function rename(i, name) {
-        // Zero-width and text-direction characters are taken out (as
-        // SoundHub does), and half an emoji left by the length limit.
-        name = String(name).replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\u061c\ufffd]/g, "").replace(/[\ud800-\udbff]$/, "").trim()
-        if (name.length > 0 && name.length <= 24 && !/[\u0000-\u001f\u007f-\u009f]/.test(name)) chans.setProperty(i, "name", name)
+        // Cleaned exactly as SoundHub keeps it (invisible characters out,
+        // emoji keep their joiners, half an emoji left by the length limit
+        // dropped), so the page never shows a name that isn't kept.
+        name = SoundHub.clean_channel_name(String(name).replace(/[\ud800-\udbff]$/, ""))
+        if (name.length > 0) chans.setProperty(i, "name", name)
         return chans.get(i).name
     }
     function routed(r, ch) { return ch >= 1 && routes.get(r).on.charAt(ch - 1) === "1" }

@@ -335,15 +335,16 @@ A few ground rules:
 - `lantern-audio selftest`, which opens the real window off screen and clicks
   through every page in every look (about 600 checks, with a pretend
   PipeWire for the sound devices and a pretend second PC for Lantern Link);
-- `tests/pipewire_check.sh`, which starts a private PipeWire with pretend
-  sound cards, loads Lantern's sound devices and checks what the desktop
-  sees, that routing, faders, apps and the default output change live, and
-  that the meters hear a test tone in the right channel
-  (needs `pipewire`, `wireplumber`, `pipewire-pulse` and `pactl`; it never
-  touches your own sound);
 - `tests/tray_check.py`, which talks to the tray icon the same way KDE does
   (needs `dbus-run-session`, `xvfb-run` and the Python `dbus-next` package;
   skipped with a note if they're missing).
+
+One more check is run by hand, with `sh tests/pipewire_check.sh`. It starts
+a private PipeWire with pretend sound cards, loads Lantern's sound devices
+and checks what the desktop sees, that routing, faders, apps and the default
+output change live, and that the meters hear a test tone in the right
+channel (needs `pipewire`, `wireplumber`, `pipewire-pulse` and `pactl`; it
+never touches your own sound).
 
 ## License
 

@@ -173,6 +173,22 @@ pub enum Change {
     Default(Option<String>),
 }
 
+impl Change {
+    /// What the change is, with the node's id only: node names can hold a
+    /// device's serial, so they never go in the log (people paste it into
+    /// bug reports).
+    pub fn kind(&self) -> String {
+        match self {
+            Change::Target { id, .. } => format!("move node {id}"),
+            Change::Level { id, .. } => format!("level of node {id}"),
+            Change::Mute { id, .. } => format!("mute of node {id}"),
+            Change::SourceMute { id, .. } => format!("mic mute of node {id}"),
+            Change::Forget { id } => format!("forget where node {id} goes"),
+            Change::Default(_) => "default output".to_string(),
+        }
+    }
+}
+
 /// What the PipeWire tools can do. The real one runs them; the pretend one
 /// keeps a graph in memory.
 pub trait Tools: Send {
@@ -519,9 +535,12 @@ fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String, String
         .map_err(|e| format!("{program} couldn't start: {e}"))?;
     let mut stdout = child.stdout.take().ok_or("no output")?;
     let reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = stdout.read_to_string(&mut s);
-        s
+        // Read bytes, not text: one app's name with a byte that isn't
+        // UTF-8 would otherwise turn the whole list into nothing (and stop
+        // every sound change, the mic's mute included).
+        let mut b = Vec::new();
+        let _ = stdout.read_to_end(&mut b);
+        String::from_utf8_lossy(&b).into_owned()
     });
     let start = Instant::now();
     loop {
@@ -550,8 +569,11 @@ impl Tools for Real {
     fn apply(&mut self, c: &Change) -> Result<(), String> {
         let t = Duration::from_secs(3);
         match c {
+            // A name starting with "-" would be read as an option.
+            Change::Target { to, .. } if to.starts_with('-') => Err(format!("refused an odd device name for {}", c.kind())),
             Change::Target { id, to } => run("pw-metadata", &[&id.to_string(), "target.object", to, "Spa:String"], t),
-            Change::Level { id, level } => run("wpctl", &["set-volume", &id.to_string(), &format!("{:.3}", level.clamp(0.0, 1.0))], t),
+            // (+ 0.0 turns -0 into 0, which wpctl would read as an option.)
+            Change::Level { id, level } => run("wpctl", &["set-volume", &id.to_string(), &format!("{:.3}", level.clamp(0.0, 1.0) + 0.0)], t),
             Change::Mute { id, on } => run("wpctl", &["set-mute", &id.to_string(), if *on { "1" } else { "0" }], t),
             // Straight on the node, not through wpctl: for a device's node
             // wpctl would set the device's own (hardware) mute.

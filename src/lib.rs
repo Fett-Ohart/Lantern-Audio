@@ -211,6 +211,15 @@ fn open_window() -> i32 {
         engine.as_mut().add_import_path(&QString::from("qrc:/qt/qml"));
         engine.load(&QUrl::from("qrc:/qt/qml/LanternAudio/qml/Main.qml"));
     }
+    // SAFETY: main thread, after the window was loaded (or failed to).
+    if !app.is_null() && !unsafe { lantern_app_has_window() } {
+        eprintln!(
+            "Lantern Audio couldn't open its window: a part of Qt it needs may be missing. \
+             Install the QML modules listed in README.md (or the distro package), then start it again."
+        );
+        drop(engine);
+        return 1;
+    }
     // SAFETY: main thread, window made above (does nothing if it wasn't).
     unsafe { lantern_tray_attach() };
     // SAFETY: `app` is the live app object made above, on this thread.
@@ -227,9 +236,11 @@ fn open_window() -> i32 {
 unsafe extern "C" {
     fn lantern_app_new(name_utf8: *const std::ffi::c_char) -> *mut std::ffi::c_void;
     fn lantern_app_exec(app: *mut std::ffi::c_void) -> i32;
+    fn lantern_app_has_window() -> bool;
     fn lantern_app_can_make_widget_menu() -> bool;
     fn lantern_test_drag(x1: f64, y1: f64, x2: f64, y2: f64, steps: i32) -> bool;
     fn lantern_test_wheel(x: f64, y: f64, dy: i32) -> bool;
+    fn lantern_test_key(key: i32) -> bool;
     fn lantern_test_grab(path_utf8: *const std::ffi::c_char) -> bool;
     fn lantern_tray_prepare() -> bool;
     fn lantern_tray_attach();
@@ -287,6 +298,12 @@ pub(crate) fn test_grab(path: &str) -> bool {
 pub(crate) fn test_wheel(x: f64, y: f64, dy: i32) -> bool {
     // SAFETY: only sends an ordinary wheel event to the app's own window.
     unsafe { lantern_test_wheel(x, y, dy) }
+}
+
+/// Self-test: press and release one key in the app's window.
+pub(crate) fn test_key(key: i32) -> bool {
+    // SAFETY: only sends an ordinary key event to the app's own window.
+    unsafe { lantern_test_key(key) }
 }
 
 /// True when the running app can build Qt Widgets menus, which KDE Plasma's

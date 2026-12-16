@@ -197,11 +197,12 @@ Flickable {
         Txt { width: parent.width; horizontalAlignment: Text.AlignHCenter; font.pixelSize: 20
             text: page.scanning ? "Looking for Beacn devices…" : "No Beacn devices found" }
         Txt { visible: !page.scanning; width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; color: page.t.dim
-            text: "Plug in a Beacn Mic, Studio, Mix or Mix Create. To look around without any hardware, try demo mode." }
+            text: page.demo ? "Plug in a Beacn Mic, Studio, Mix or Mix Create, or bring back the pretend devices."
+                            : "Plug in a Beacn Mic, Studio, Mix or Mix Create. To look around without any hardware, try demo mode." }
         Row {
             anchors.horizontalCenter: parent.horizontalCenter; spacing: 10; visible: !page.scanning
             PillButton { text: "Look again"; onClicked: page.rescan() }
-            PillButton { text: "Try demo mode"; primary: true; onClicked: page.tryDemo() }
+            PillButton { objectName: "demoagain"; text: page.demo ? "Bring back the pretend devices" : "Try demo mode"; primary: true; onClicked: page.tryDemo() }
         }
     }
 }
