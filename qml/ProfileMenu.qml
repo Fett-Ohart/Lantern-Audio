@@ -10,7 +10,8 @@ Item {
     id: root
     objectName: "profilemenu"
     readonly property var t: Theme.c
-    readonly property var names: { DeviceHub.revision; try { return JSON.parse(DeviceHub.profiles_json) } catch (e) { return [] } }
+    readonly property var names: root.readNames(DeviceHub.revision)
+    function readNames(rev) { try { return JSON.parse(DeviceHub.profiles_json) } catch (e) { return [] } }
     readonly property string active: DeviceHub.active_profile
     implicitWidth: 250; implicitHeight: 32
     // For the self-test, which can't reach inside popups otherwise.
@@ -40,8 +41,17 @@ Item {
         border.color: gearArea.containsMouse || menu.visible ? root.t.accent : root.t.border
         Icon { name: "gear"; color: root.t.dim; width: 18; height: 18; anchors.centerIn: parent }
         MouseArea { id: gearArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: menu.open() }
+        activeFocusOnTab: true
         Accessible.role: Accessible.Button
         Accessible.name: "Manage profiles"
+        Accessible.onPressAction: menu.open()
+        Keys.onSpacePressed: menu.open()
+        Keys.onReturnPressed: menu.open()
+        Keys.onEnterPressed: menu.open()
+        Rectangle {
+            visible: gear.activeFocus; anchors.fill: parent; anchors.margins: -3; radius: gear.radius + 3
+            color: "transparent"; border.width: 1; border.color: root.t.accent
+        }
     }
 
     // Everything else about profiles.

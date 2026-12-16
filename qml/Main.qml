@@ -39,7 +39,7 @@ ApplicationWindow {
 
     readonly property var t: Theme.c
     property int page: 0
-    readonly property var devices: { DeviceHub.revision; return DeviceHub.devices_json ? JSON.parse(DeviceHub.devices_json) : [] }
+    readonly property var devices: ({ r: DeviceHub.revision, v: DeviceHub.devices_json ? JSON.parse(DeviceHub.devices_json) : [] }).v
 
     AppSettings { id: settings }
 
@@ -103,6 +103,12 @@ ApplicationWindow {
     property bool quitting: false
     property bool wasMaximized: false
     property bool hiddenToTray: false
+    // The tray went away while the window was hidden in it (the tray service
+    // refused or timed out at login, or the desktop's tray left): there's no
+    // icon to bring it back with, so bring the window back now.
+    onTrayWorksChanged: if (!trayWorks && hiddenToTray) Qt.callLater(function () {
+        if (!window.trayWorks && window.hiddenToTray) window.showFromTray()
+    })
 
     // ---- Our own title bar (Settings > Window and tray) -----------------
     readonly property bool ownBar: settings.own_title_bar
@@ -278,7 +284,21 @@ ApplicationWindow {
                         Rectangle { visible: navItem.on && !window.t.metal; width: 3; height: 26; radius: 2; color: window.t.accent; anchors.verticalCenter: parent.verticalCenter; x: -10 }
                         Icon { anchors.centerIn: parent; name: navItem.modelData[0]; width: 28; height: 28; lw: 1.8; color: navItem.on ? window.t.accent : window.t.dim }
                         MouseArea { id: navArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: window.page = navItem.pageNo }
-                        ToolTip.visible: navArea.containsMouse; ToolTip.delay: 500; ToolTip.text: navItem.modelData[1]
+                        ToolTip.visible: navArea.containsMouse || navItem.activeFocus; ToolTip.delay: 500; ToolTip.text: navItem.modelData[1]
+                        // Tab reaches each page button, Space or Enter opens it. The
+                        // ring shows only with keyboard focus (a click doesn't focus).
+                        activeFocusOnTab: true
+                        Accessible.role: Accessible.PageTab
+                        Accessible.name: navItem.modelData[1]
+                        Accessible.selected: navItem.on
+                        Accessible.onPressAction: window.page = navItem.pageNo
+                        Keys.onSpacePressed: window.page = navItem.pageNo
+                        Keys.onReturnPressed: window.page = navItem.pageNo
+                        Keys.onEnterPressed: window.page = navItem.pageNo
+                        Rectangle {
+                            visible: navItem.activeFocus; anchors.fill: parent; anchors.margins: -3; radius: navItem.radius + 3
+                            color: "transparent"; border.width: 1; border.color: window.t.accent
+                        }
                     }
                 }
             }
@@ -287,6 +307,7 @@ ApplicationWindow {
                 // Hide to the tray: the way to "minimize to tray" on desktops
                 // that don't tell apps about their own minimize button.
                 Rectangle {
+                    id: hideButton
                     objectName: "hidebutton"
                     visible: window.trayWorks && !window.ownBar
                     anchors.horizontalCenter: parent.horizontalCenter
@@ -294,7 +315,18 @@ ApplicationWindow {
                     color: hideArea.containsMouse ? Qt.rgba(window.t.text.r, window.t.text.g, window.t.text.b, 0.06) : "transparent"
                     Icon { anchors.centerIn: parent; name: "tray"; width: 22; height: 22; lw: 1.8; color: hideArea.containsMouse ? window.t.accent : window.t.faint }
                     MouseArea { id: hideArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: window.hideToTray() }
-                    ToolTip.visible: hideArea.containsMouse; ToolTip.delay: 500; ToolTip.text: "Hide to the tray"
+                    ToolTip.visible: hideArea.containsMouse || hideButton.activeFocus; ToolTip.delay: 500; ToolTip.text: "Hide to the tray"
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Hide to the tray"
+                    Accessible.onPressAction: window.hideToTray()
+                    Keys.onSpacePressed: window.hideToTray()
+                    Keys.onReturnPressed: window.hideToTray()
+                    Keys.onEnterPressed: window.hideToTray()
+                    Rectangle {
+                        visible: hideButton.activeFocus; anchors.fill: parent; anchors.margins: -3; radius: hideButton.radius + 3
+                        color: "transparent"; border.width: 1; border.color: window.t.accent
+                    }
                 }
                 Rectangle {
                     visible: settings.demo

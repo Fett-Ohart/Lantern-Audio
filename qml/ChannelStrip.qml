@@ -26,9 +26,20 @@ Panel {
         width: parent.width; height: 42
         Icon { name: "drag"; color: s.t.faint; width: 14; height: 14; x: 8; anchors.verticalCenter: parent.verticalCenter }
         Txt { text: s.ch.name; anchors.centerIn: parent; font.pixelSize: 15; font.weight: Font.DemiBold }
-        Icon { name: "chev"; color: chevArea.containsMouse ? s.t.accent : s.t.dim; width: 15; height: 15; anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
+        Icon { id: chev; name: "chev"; color: chevArea.containsMouse ? s.t.accent : s.t.dim; width: 15; height: 15; anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
             rotation: -90
-            MouseArea { id: chevArea; anchors.fill: parent; anchors.margins: -8; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: s.open() } }
+            MouseArea { id: chevArea; anchors.fill: parent; anchors.margins: -8; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: s.open() }
+            activeFocusOnTab: true
+            Accessible.role: Accessible.Button
+            Accessible.name: "Open " + s.ch.name
+            Accessible.onPressAction: s.open()
+            Keys.onSpacePressed: s.open()
+            Keys.onReturnPressed: s.open()
+            Keys.onEnterPressed: s.open()
+            Rectangle {
+                visible: chev.activeFocus; anchors.fill: parent; anchors.margins: -5; radius: 6
+                color: "transparent"; border.width: 1; border.color: s.t.accent
+            } }
         Rectangle {
             anchors.bottom: parent.bottom; x: 10; width: parent.width - 20; height: 3; radius: 2; color: s.cc
             Rectangle { visible: s.t.glow; anchors.fill: parent; anchors.margins: -3; radius: 4; color: Qt.rgba(s.cc.r, s.cc.g, s.cc.b, 0.25) }
@@ -40,20 +51,37 @@ Panel {
         Fader {
             objectName: "fader:" + s.idx + ":you"
             value: s.ch.you; level: s.level; icon: "you"; muted: s.ch.youMuted; chan: s.cc
+            label: s.ch.name + ", your mix"
             onMoved: (v) => MixState.setLevel(s.idx, "you", v)
             onMuteToggled: MixState.toggleMute(s.idx, "you")
         }
         Fader {
             objectName: "fader:" + s.idx + ":stream"
             value: s.ch.stream; level: s.level * 0.97; icon: "stream"; muted: s.ch.streamMuted; selected: false; chan: s.cc
+            label: s.ch.name + ", stream mix"
             onMoved: (v) => MixState.setLevel(s.idx, "stream", v)
             onMuteToggled: MixState.toggleMute(s.idx, "stream")
         }
     }
     Icon {
+        id: linkIcon
         name: s.ch.linked ? "link" : "unlink"; color: s.ch.linked ? s.t.accent : s.t.faint
         width: 18; height: 18; anchors.horizontalCenter: parent.horizontalCenter; y: 300
         MouseArea { anchors.fill: parent; anchors.margins: -6; cursorShape: Qt.PointingHandCursor; onClicked: MixState.setLinked(s.idx, !s.ch.linked) }
+        activeFocusOnTab: true
+        Accessible.role: Accessible.CheckBox
+        Accessible.name: "Link " + s.ch.name + "'s two mixes"
+        Accessible.checkable: true
+        Accessible.checked: s.ch.linked
+        Accessible.onPressAction: MixState.setLinked(s.idx, !s.ch.linked)
+        Accessible.onToggleAction: MixState.setLinked(s.idx, !s.ch.linked)
+        Keys.onSpacePressed: MixState.setLinked(s.idx, !s.ch.linked)
+        Keys.onReturnPressed: MixState.setLinked(s.idx, !s.ch.linked)
+        Keys.onEnterPressed: MixState.setLinked(s.idx, !s.ch.linked)
+        Rectangle {
+            visible: linkIcon.activeFocus; anchors.fill: parent; anchors.margins: -4; radius: 6
+            color: "transparent"; border.width: 1; border.color: s.t.accent
+        }
     }
     Rectangle {
         x: 8; y: 324; width: parent.width - 16; height: 62; radius: Math.min(s.t.radius, 8); color: s.t.well

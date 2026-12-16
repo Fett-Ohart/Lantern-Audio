@@ -48,6 +48,21 @@ Item {
     }
     Txt { id: labelText; visible: sw.label !== ""; text: sw.label; x: track.width + 10; anchors.verticalCenter: parent.verticalCenter; color: sw.t.text }
     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: sw.flip() }
+    activeFocusOnTab: true
+    Accessible.role: Accessible.CheckBox
+    Accessible.name: sw.label !== "" ? sw.label : (sw.helpName !== "" ? sw.helpName : sw.key)
+    Accessible.checkable: true
+    Accessible.checked: sw.on
+    Accessible.onPressAction: sw.flip()
+    Accessible.onToggleAction: sw.flip()
+    Keys.onSpacePressed: sw.flip()
+    Keys.onReturnPressed: sw.flip()
+    Keys.onEnterPressed: sw.flip()
+    Rectangle {
+        objectName: "focusring"
+        visible: sw.activeFocus; anchors.fill: track; anchors.margins: -3; radius: track.radius + 3
+        color: "transparent"; border.width: 1; border.color: sw.t.accent
+    }
     Info {
         id: helpIcon
         text: sw.help; name: sw.helpName

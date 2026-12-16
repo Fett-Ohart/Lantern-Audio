@@ -31,8 +31,9 @@ Item {
     function hasGain(type) { return type >= 4 && type <= 6 }
 
     // Current band values, refreshed whenever a setting changes.
-    readonly property var values: {
-        DeviceHub.revision
+    // (revision is passed in so the binding depends on it; see Knob.qml.)
+    readonly property var values: eq.readValues(DeviceHub.revision)
+    function readValues(rev) {
         var out = []
         for (var n = 1; n <= bands; n++) {
             var p = bandKey(n)

@@ -26,7 +26,7 @@ Panel {
     Row {
         id: head
         x: 14; y: 12; spacing: 10
-        Toggle { visible: sec.onKey !== ""; key: sec.onKey; anchors.verticalCenter: parent.verticalCenter }
+        Toggle { visible: sec.onKey !== ""; key: sec.onKey; anchors.verticalCenter: parent.verticalCenter; Accessible.name: sec.title }
         Txt { text: sec.title; font.pixelSize: 14; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
         Info { text: sec.help; name: sec.group || sec.title; anchors.verticalCenter: parent.verticalCenter }
     }
@@ -37,6 +37,17 @@ Panel {
         anchors.right: parent.right; anchors.rightMargin: 14; y: 14
         text: "Reset"; font.pixelSize: 11; color: resetArea.containsMouse ? sec.t.accent : sec.t.faint
         MouseArea { id: resetArea; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: DeviceHub.reset_group(sec.group) }
+        activeFocusOnTab: true
+        Accessible.role: Accessible.Button
+        Accessible.name: "Reset " + sec.title
+        Accessible.onPressAction: DeviceHub.reset_group(sec.group)
+        Keys.onSpacePressed: DeviceHub.reset_group(sec.group)
+        Keys.onReturnPressed: DeviceHub.reset_group(sec.group)
+        Keys.onEnterPressed: DeviceHub.reset_group(sec.group)
+        Rectangle {
+            visible: resetText.activeFocus; anchors.fill: parent; anchors.margins: -4; radius: 4
+            color: "transparent"; border.width: 1; border.color: sec.t.accent
+        }
     }
     Item {
         id: body

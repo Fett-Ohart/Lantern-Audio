@@ -15,7 +15,7 @@ for t in pipewire wireplumber pw-dump dbus-run-session python3; do
 done
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
-trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/meters.txt "$work"/linksound.txt "$work"/dump.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
+trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/meters.txt "$work"/linksound.txt "$work"/dump.json "$work"/gone.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
 mkdir -p "$work/run" "$work/cfg/pipewire/pipewire.conf.d" "$work/cfg/wireplumber"
 chmod 700 "$work/run"
 # WirePlumber's Bluetooth part stops it where there's no login manager.
@@ -44,11 +44,18 @@ for l in sys.stdin:
 python3 -c "import wave; w = wave.open('$work/silence.wav', 'wb'); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000); w.writeframes(bytes(48000 * 4 * 10)); w.close()"
 # Ten seconds of a tone at half volume (-6 dB) for the meters to hear.
 python3 -c "import wave, math, struct; w = wave.open('$work/tone.wav', 'wb'); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000); w.writeframes(b''.join(struct.pack('<hh', v, v) for v in (int(16384 * math.sin(2 * math.pi * 440 * i / 48000)) for i in range(48000 * 10)))); w.close()"
+cat > "$work/idof.py" <<'PY'
+import json, subprocess, sys
+for o in json.loads(subprocess.run(["pw-dump"], capture_output=True, text=True).stdout):
+    if o["type"].endswith("Node") and o["info"]["props"].get("node.name") == sys.argv[1]:
+        print(o["id"])
+        break
+PY
 export XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/cfg"
 unset PIPEWIRE_REMOTE PULSE_SERVER || true
 cd "$work"
 export LIVE="$live"
-timeout 60 dbus-run-session -- sh -c '
+timeout 75 dbus-run-session -- sh -c '
     pipewire > pw.log 2>&1 & P=$!
     sleep 1
     wireplumber > wp.log 2>&1 & W=$!
@@ -73,6 +80,15 @@ timeout 60 dbus-run-session -- sh -c '
         "$LIVE" --ignored --exact --nocapture link_audio::tests::live_link_sound_on_a_real_pipewire > linksound.txt 2>&1 || true
         kill $T 2>/dev/null || true
     fi
+    # Unplug the mic and the headphones, with another mic about and a Lantern
+    # channel as the default output: the routes must go quiet, not pick up
+    # the other mic or play Your mix into the channel.
+    pw-cli create-node adapter "{ factory.name = support.null-audio-sink node.name = pretend_laptop_mic media.class = Audio/Source priority.session = 2000 object.linger = true audio.position = [ FL FR ] }" > /dev/null 2>&1
+    pw-metadata -n default 0 default.configured.audio.sink "{\"name\":\"lantern_audio.channel.system\"}" Spa:String:JSON > /dev/null 2>&1
+    sleep 1
+    for n in pretend_mic pretend_headphones; do pw-cli destroy "$(python3 idof.py $n)" > /dev/null 2>&1; done
+    sleep 2
+    pw-dump > gone.json 2>/dev/null || true
     kill $G $W $P; wait' 2>/dev/null || true
 python3 - "$here" <<'PY'
 import json, sys
@@ -150,6 +166,18 @@ if os.path.exists("linksound.txt"):
     check("Link reads Chat in 5 ms blocks and plays it out of a Link mic", "LINKSOUND PASSED" in m, m.splitlines()[-6:])
 else:
     check("Link sound test ran", False, "no linksound.txt")
+if os.path.exists("gone.json"):
+    g = json.load(open("gone.json"))
+    gname = {o["id"]: o["info"]["props"].get("node.name", "") for o in g if o["type"].endswith("Node")}
+    glinks = [(gname.get(o["info"]["output-node-id"]), gname.get(o["info"]["input-node-id"]))
+              for o in g if o["type"].endswith("Link")]
+    unplugged = not {"pretend_mic", "pretend_headphones"} & set(gname.values()) and "pretend_laptop_mic" in gname.values()
+    moved = [l for l in glinks if (l[1] or "").startswith("lantern_audio.route.mic.") and l[0] != "lantern_audio.nomic"]
+    moved += [l for l in glinks if l[0] == "lantern_audio.listen.out" and l[1] != "lantern_audio.off"]
+    check("with the mic and headphones unplugged, no route moves to another device", unplugged and not moved,
+          moved or sorted(n for n in gname.values() if n.startswith("pretend")))
+else:
+    check("unplugging test ran", False, "no gone.json")
 print("PIPEWIRE PASSED" if fails == 0 else "PIPEWIRE FAILED %d" % fails)
 sys.exit(1 if fails else 0)
 PY

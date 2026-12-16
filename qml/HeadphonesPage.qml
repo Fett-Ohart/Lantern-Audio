@@ -12,9 +12,9 @@ Item {
     property var devices: []
     signal tryDemo()
     readonly property var t: Theme.c
-    readonly property bool linked: { DeviceHub.revision; return DeviceHub.value("headphones.eq.linked") === 1 }
-    readonly property bool earEq: { DeviceHub.revision; return DeviceHub.has("headphones.eq.left.band1.on") }
-    readonly property bool oldEq: { DeviceHub.revision; return DeviceHub.has("headphones.eq.bass.on") }
+    readonly property bool linked: ({ r: DeviceHub.revision, v: DeviceHub.value("headphones.eq.linked") === 1 }).v
+    readonly property bool earEq: ({ r: DeviceHub.revision, v: DeviceHub.has("headphones.eq.left.band1.on") }).v
+    readonly property bool oldEq: ({ r: DeviceHub.revision, v: DeviceHub.has("headphones.eq.bass.on") }).v
     readonly property var parts: ["on", "type", "freq", "gain", "q"]
 
     // Turning "same EQ for both ears" on copies the left ear to the right,

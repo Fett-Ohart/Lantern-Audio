@@ -16,7 +16,7 @@
 #
 # Checked Dec 16 2026 with the linuxdeploy and linuxdeploy-plugin-qt
 # "continuous" releases: the AppImage passed the full self-test on X11
-# with only its bundled Qt.
+# and on Wayland (weston) with only its bundled Qt.
 set -eu
 here=$(cd "$(dirname "$0")/../.." && pwd)
 out=${1:-$here/target/packages}
@@ -50,8 +50,32 @@ mkdir -p "$out"
 plugindir=$work/plugins
 mkdir -p "$plugindir"
 ln -s "$LINUXDEPLOY_PLUGIN_QT" "$plugindir/linuxdeploy-plugin-qt"
-APPIMAGE_EXTRACT_AND_RUN=1 PATH="$plugindir:$PATH" "$LINUXDEPLOY" --appdir "$app" \
+export APPIMAGE_EXTRACT_AND_RUN=1
+PATH="$plugindir:$PATH" "$LINUXDEPLOY" --appdir "$app" \
     --desktop-file "$app/usr/share/applications/$id.desktop" \
     --icon-file "$app/usr/share/icons/hicolor/256x256/apps/$id.png" \
-    --plugin qt --output appimage
+    --plugin qt
+
+# The Qt plugin brings the Wayland platform plugins but not the client
+# plugins they load: without the EGL one, Qt Quick has no OpenGL on a
+# Wayland session and can't draw the window. The xdg-shell plugin (the
+# window protocol every Wayland desktop speaks) and the bradient title bar
+# (for desktops that don't draw one) are added too if they're missing.
+qtplugins=$(qtpaths6 --query QT_INSTALL_PLUGINS 2>/dev/null || "${QMAKE:-qmake6}" -query QT_INSTALL_PLUGINS)
+[ -d "$qtplugins" ] || { echo "Couldn't find Qt's plugin folder (tried qtpaths6 and ${QMAKE:-qmake6})" >&2; exit 1; }
+added=
+for p in wayland-graphics-integration-client/libqt-plugin-wayland-egl.so \
+    wayland-shell-integration/libxdg-shell.so \
+    wayland-decoration-client/libbradient.so; do
+    if [ ! -e "$app/usr/plugins/$p" ]; then
+        install -Dm755 "$qtplugins/$p" "$app/usr/plugins/$p"
+        added="$added $app/usr/plugins/$p"
+    fi
+done
+# A second pass bundles what the added plugins need (libwayland-egl and
+# the like) and packs the AppImage.
+deps=
+for f in $added; do deps="$deps --deploy-deps-only=$f"; done
+# shellcheck disable=SC2086
+"$LINUXDEPLOY" --appdir "$app" $deps --output appimage
 echo "Built $LDAI_OUTPUT"

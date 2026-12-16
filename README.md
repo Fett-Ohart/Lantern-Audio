@@ -193,7 +193,7 @@ cargo build --release
 ./target/release/lantern-audio
 ```
 
-You need Rust 1.85 or newer, a C++ compiler, and Qt 6 with QML:
+You need Rust 1.88 or newer, a C++ compiler, and Qt 6 with QML:
 
 - Debian and Ubuntu: `qt6-base-dev qt6-declarative-dev`, the
   `qml6-module-qtquick*` packages and `qml6-module-qt-labs-platform`

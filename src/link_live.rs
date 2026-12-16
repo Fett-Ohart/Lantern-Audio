@@ -309,13 +309,14 @@ impl LiveState {
         }
     }
 
-    /// A PC this one is paired with. A PC that asks to pair again stays
-    /// paired (and keeps its sound) until the new pairing finishes, so a
-    /// faked ask can't cut the sound off.
+    /// A PC this one is paired with. A saved PC that asks to pair again
+    /// stays paired (and keeps its sound) until the new pairing finishes, so
+    /// a faked ask can't cut the sound off. Being saved isn't enough on its
+    /// own: the PC must also have proven its key in a live session, or one
+    /// faked hello would move its saved address and open the mix it gets.
     fn paired_here(&self, id: LinkId) -> bool {
-        self.link.peer(id).is_some_and(|p| {
-            p.state == PeerState::Paired || self.saved.iter().any(|s| s.id() == id)
-        })
+        self.link.peer(id).is_some_and(|p| p.state == PeerState::Paired)
+            || (self.saved.iter().any(|s| s.id() == id) && self.link.pairings().iter().any(|(p, _, _)| *p == id))
     }
 
     fn around(&self, id: LinkId) -> bool {
@@ -907,6 +908,58 @@ mod tests {
         assert!(wait(|| pc(&a.live.snapshot(), "Stream PC").is_some_and(|p| p["state"] == "paired" && p["saved"] == true)
             && pc(&b.live.snapshot(), "Gaming PC").is_some_and(|p| p["state"] == "paired" && p["saved"] == true)));
         (a_id, b_id)
+    }
+
+    #[test]
+    fn a_faked_hello_from_a_saved_pc_moves_nothing_and_opens_no_mix() {
+        let dir = std::env::temp_dir().join(format!("lantern-link-spoof-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let b_id = {
+            let (a, b) = two(Some(&dir));
+            pair(&a, &b).1
+        };
+        // The saved PC is off. Someone else on the home network says hello
+        // with its id (an id is public; only the key proves who it is).
+        let heard = Heard::default();
+        let me = free_port();
+        let a = LinkLive::start("Gaming PC", &format!("127.0.0.1:{me}"), NoiseLock::generate().unwrap(), vec![], Some(dir.join("a.json")), fake(&heard)).unwrap();
+        let spoof = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let spoof_addr = spoof.local_addr().unwrap().to_string();
+        let mut hello = b"LLNK".to_vec();
+        hello.extend_from_slice(&[2, 1]);
+        hello.extend_from_slice(&unhex::<16>(&b_id).unwrap());
+        hello.push(9);
+        hello.extend_from_slice(b"Stream PC");
+        assert!(
+            wait(|| {
+                let _ = spoof.send_to(&hello, ("127.0.0.1", me));
+                pc(&a.snapshot(), "Stream PC").is_some_and(|p| p["address"] == spoof_addr.as_str())
+            }),
+            "the hello is heard"
+        );
+        // Give the live loop time to act on it.
+        for _ in 0..30 {
+            let _ = spoof.send_to(&hello, ("127.0.0.1", me));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let saved = std::fs::read_to_string(dir.join("a.json")).unwrap();
+        assert!(!saved.contains(&spoof_addr), "an unproven hello moved the saved address: {saved}");
+        assert!(heard.mixes.lock().unwrap().is_empty(), "no mix is opened for an unproven PC");
+        assert_ne!(pc(&a.snapshot(), "Stream PC").unwrap()["state"], "paired", "an unproven PC isn't shown as paired");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_paired_pc_asking_to_pair_again_keeps_its_sound() {
+        let (a, b) = two(None);
+        let (a_id, b_id) = pair(&a, &b);
+        b.live.set_way(&a_id, Way::Receive).unwrap();
+        assert!(wait(|| b.heard.blocks.load(Ordering::Relaxed) > 100));
+        let _code = a.live.pair(&b_id).unwrap();
+        assert!(wait(|| b.live.snapshot()["asked"] == a_id.as_str()), "b is asked again");
+        let n = b.heard.blocks.load(Ordering::Relaxed);
+        assert!(wait(|| b.heard.blocks.load(Ordering::Relaxed) > n + 200), "the sound keeps playing while the new ask waits");
     }
 
     #[test]

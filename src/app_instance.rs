@@ -67,8 +67,10 @@ pub fn socket_path() -> PathBuf {
 
 /// Make sure a folder is private: a real folder (not a link), owned by this
 /// user and closed to everyone else (0700). It's made that way if it's
-/// missing. Anything else is refused, because another user could have made
-/// it to listen in or to stop the app from starting.
+/// missing, and closed if it's this user's own but open to others (older
+/// versions made it 0755). A link, or a folder owned by someone else, is
+/// refused, because another user could have made it to listen in or to
+/// stop the app from starting.
 pub fn private_dir(dir: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
     match std::fs::DirBuilder::new().mode(0o700).create(dir) {
@@ -87,7 +89,18 @@ pub fn private_dir(dir: &Path) -> std::io::Result<()> {
         return refuse("belongs to another user");
     }
     if m.permissions().mode() & 0o777 != 0o700 {
-        return refuse("open to other users");
+        // Close it through an open handle, after checking that the handle
+        // is the very folder looked at above, so a link swapped in between
+        // can't redirect the change.
+        let f = std::fs::File::open(dir)?;
+        let fm = f.metadata()?;
+        if fm.dev() != m.dev() || fm.ino() != m.ino() || !fm.is_dir() || fm.uid() != me {
+            return refuse("changed while being checked");
+        }
+        f.set_permissions(std::fs::Permissions::from_mode(0o700))?;
+        if std::fs::symlink_metadata(dir)?.permissions().mode() & 0o777 != 0o700 {
+            return refuse("open to other users");
+        }
     }
     Ok(())
 }
@@ -249,21 +262,46 @@ mod tests {
 
     #[test]
     fn the_fallback_folder_must_be_private() {
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
         let d = std::env::temp_dir().join(format!("lantern-inst-{}-private", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         private_dir(&d).unwrap();
         assert_eq!(std::fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o700, "made closed to others");
         private_dir(&d).unwrap();
+        // One of this user's own that others can read (as older versions
+        // made it) is closed, not refused.
         std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(private_dir(&d).is_err(), "a folder others can read is refused");
-        // A link to a folder is refused too, even a private one.
-        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).unwrap();
+        private_dir(&d).unwrap();
+        assert_eq!(std::fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o700, "closed to others");
+        // A link to a folder is refused, even a private one, and the
+        // folder behind it is left as it is.
         let link = d.with_extension("link");
         let _ = std::fs::remove_file(&link);
         std::os::unix::fs::symlink(&d, &link).unwrap();
         assert!(private_dir(&link).is_err());
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(private_dir(&link).is_err());
+        assert_eq!(std::fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o755, "not changed through a link");
         let _ = std::fs::remove_file(&link);
+        // A plain file is refused.
+        let f = d.with_extension("file");
+        std::fs::write(&f, "").unwrap();
+        assert!(private_dir(&f).is_err());
+        let _ = std::fs::remove_file(&f);
+        // Someone else's folder is refused and left as it is: as root, one
+        // handed to another user; otherwise one root owns.
+        if std::fs::metadata("/proc/self").unwrap().uid() == 0 {
+            let other = d.with_extension("other");
+            let _ = std::fs::remove_dir_all(&other);
+            std::fs::create_dir(&other).unwrap();
+            std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::os::unix::fs::chown(&other, Some(65534), Some(65534)).unwrap();
+            assert!(private_dir(&other).is_err(), "another user's folder is refused");
+            assert_eq!(std::fs::metadata(&other).unwrap().permissions().mode() & 0o777, 0o755);
+            let _ = std::fs::remove_dir_all(&other);
+        } else {
+            assert!(private_dir(Path::new("/usr")).is_err(), "another user's folder is refused");
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 

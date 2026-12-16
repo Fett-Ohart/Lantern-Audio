@@ -20,6 +20,12 @@
 //!
 //! Node names come from fixed short names here, never from what the person
 //! types; their names for the channels only go in the descriptions, quoted.
+//!
+//! WirePlumber 0.4 (Ubuntu 24.04, Mint 22, Debian 12) ignores
+//! `node.dont-fallback`, so two more files go in the person's WirePlumber
+//! folder with it: a small script that keeps Lantern Audio's routes off
+//! other devices ([`GUARD_SCRIPT`]), and the line that loads it. WirePlumber
+//! 0.5 and later don't read that folder's `.lua` files.
 
 use std::path::{Path, PathBuf};
 
@@ -78,7 +84,8 @@ pub fn off_node() -> String {
     format!("{PREFIX}off")
 }
 /// What the mic routes listen to when no Beacn mic is plugged in: silence,
-/// so they never pick up some other mic by mistake.
+/// so they never pick up some other mic by mistake. (On WirePlumber 0.4 the
+/// guard script parks them here when the mic goes away.)
 pub fn no_mic_node() -> String {
     format!("{PREFIX}nomic")
 }
@@ -130,10 +137,12 @@ fn null_sink(node: &str, description: &str, class: &str) -> String {
 /// Lantern Audio moves these while it runs (ticking a route, picking a
 /// listening device), so they must not be "dont-reconnect": WirePlumber
 /// won't move those, and removes them when their device goes away.
-/// "dont-fallback" (WirePlumber 0.5 and later) keeps one from falling back
-/// to the default device when its own goes away, which could otherwise
-/// feed Your mix into a Lantern channel or pick up another mic. Older
-/// WirePlumber ignores it, and the app puts things right while it runs.
+/// "dont-fallback" keeps one from falling back to the default device when
+/// its own goes away, which could otherwise feed Your mix into a Lantern
+/// channel or pick up another mic. WirePlumber 0.5 and later do that
+/// themselves; WirePlumber 0.4 ignores it, so the guard script
+/// ([`GUARD_SCRIPT`]) parks such a route on Lantern Audio's own silent node
+/// instead, whether the app is running or not.
 fn loopback(name: &str, description: &str, from: &str, from_is_sink: bool, to: &str) -> String {
     format!(
         "  {{ name = libpipewire-module-loopback\n    args = {{\n      node.description = {}\n      capture.props = {{\n        node.name = {}\n        target.object = {}\n        stream.capture.sink = {from_is_sink}\n        node.passive = true\n        node.dont-fallback = true\n        audio.position = [ FL FR ]\n      }}\n      playback.props = {{\n        node.name = {}\n        target.object = {}\n        node.dont-fallback = true\n        audio.position = [ FL FR ]\n      }}\n    }}\n  }}\n",
@@ -215,28 +224,280 @@ pub fn config_path() -> Option<PathBuf> {
     Some(base.join("pipewire").join("pipewire.conf.d").join(FILE_NAME))
 }
 
-/// Write the file if it changed. True when it changed (PipeWire then needs
-/// a restart to pick it up).
-pub fn write_at(path: &Path, l: &Layout) -> std::io::Result<bool> {
-    let text = render(l);
+/// The WirePlumber 0.4 line that loads [`GUARD_SCRIPT`], in
+/// `~/.config/wireplumber/policy.lua.d/`. It puts the script first in the
+/// list WirePlumber loads, so the script hears that a device went away
+/// before WirePlumber's policy looks for a new target.
+pub const GUARD_LOADER: &str = r##"-- Written by Lantern Audio, and removed when its sound devices are turned
+-- off (or delete it, with ../scripts/lantern-audio-guard.lua). It loads
+-- that script first of all, so the script hears that a device went away
+-- before WirePlumber's policy does.
+local others = components
+components = { { "lantern-audio-guard.lua", type = "script/lua", optional = true } }
+for k, v in pairs(others) do
+  components[k] = v
+end
+"##;
+
+/// The WirePlumber 0.4 script, in `~/.config/wireplumber/scripts/`: when the
+/// mic or listening device of a route goes away, the route is parked on
+/// `lantern_audio.nomic` or `lantern_audio.off` (never the default device),
+/// and moved back when the device returns.
+pub const GUARD_SCRIPT: &str = r##"-- Written by Lantern Audio, and removed when its sound devices are turned
+-- off. WirePlumber 0.4 ignores node.dont-fallback, so when the mic or the
+-- listening device of one of Lantern Audio's routes went away, the route
+-- was moved to the default device: another mic, or one of Lantern Audio's
+-- own channels. This parks such a route on Lantern Audio's own silent node
+-- instead, and moves it back when its device returns. Only lantern_audio.*
+-- streams that set node.dont-fallback are touched. (WirePlumber 0.5 and
+-- later don't read this folder; they keep to node.dont-fallback.)
+--
+-- 60-lantern-audio.lua loads this before WirePlumber's policy, so it hears
+-- that a node went away first, and the route is parked before the policy
+-- looks for a new target.
+
+local PREFIX = "lantern_audio."
+local SAFE_IN = "lantern_audio.nomic"
+local SAFE_OUT = "lantern_audio.off"
+-- Parked routes, by node id: the target each goes back to.
+local parked = {}
+-- Routes waiting to go back, by node id.
+local returning = {}
+-- Nodes that went away, by name and serial, until they come back.
+local gone_nodes = {}
+
+-- Globals, so the managers live as long as the script.
+nodes_om = ObjectManager { Interest { type = "node" } }
+linkables_om = ObjectManager {
+  Interest {
+    type = "SiLinkable",
+    Constraint { "item.factory.name", "c", "si-audio-adapter", "si-node" },
+    Constraint { "active-features", "!", 0, type = "gobject" },
+  }
+}
+metadata_om = ObjectManager {
+  Interest { type = "metadata", Constraint { "metadata.name", "=", "default" } }
+}
+
+local function guarded (p)
+  local name = p["node.name"] or ""
+  local class = p["media.class"] or ""
+  local flag = p["node.dont-fallback"]
+  return name:sub(1, #PREFIX) == PREFIX and class:sub(1, 7) == "Stream/"
+      and (flag == "true" or flag == "1")
+end
+
+local function safe_for (p)
+  if (p["media.class"] or ""):find("Input") then
+    return SAFE_IN
+  end
+  return SAFE_OUT
+end
+
+-- A target is a node name or an object.serial.
+local function find (om, target, kind)
+  return om:lookup { Constraint { "node.name", "=", target, type = kind } }
+      or (tonumber(target) and
+          om:lookup { Constraint { "object.serial", "=", target, type = kind } })
+end
+
+-- Ready to link to: WirePlumber has its item.
+local function linkable (target)
+  return not gone_nodes[target] and find(linkables_om, target) ~= nil
+end
+
+-- Not there at all (a node that is still starting up doesn't count).
+local function missing (target)
+  return gone_nodes[target]
+      or (find(linkables_om, target) == nil and find(nodes_om, target, "pw") == nil)
+end
+
+-- Where the route should go: the target it was parked from, else the one
+-- the app or a sound settings page picked, else the one in the config file.
+local function wanted (m, p)
+  local id = tonumber(p["node.id"])
+  local want = parked[id] or m:find(id, "target.object") or p["target.object"]
+  if want == "-1" or want == safe_for(p) then
+    return nil
+  end
+  return want
+end
+
+local function check (si)
+  local m = metadata_om:lookup()
+  local p = si.properties
+  if not m or not guarded(p) then
+    return
+  end
+  local id = tonumber(p["node.id"])
+  local want = id and wanted(m, p)
+  if not want then
+    return
+  end
+  if parked[id] then
+    if linkable(want) and not returning[id] then
+      -- Wait one round trip, so the policy has the target's item too.
+      returning[id] = true
+      Core.sync(function ()
+        returning[id] = nil
+        local m = metadata_om:lookup()
+        if m and parked[id] == want and linkable(want) then
+          parked[id] = nil
+          m:set(id, "target.object", "Spa:String", want)
+        end
+      end)
+    end
+  elseif missing(want) then
+    parked[id] = want
+    Log.info(si, "lantern-audio: " .. want .. " is gone, parking on " .. safe_for(p))
+    m:set(id, "target.object", "Spa:String", safe_for(p))
+  end
+end
+
+local function streams ()
+  return linkables_om:iterate { Constraint { "node.name", "#", PREFIX .. "*" } }
+end
+
+-- Check the routes that go to (or were parked from) the node with these
+-- properties.
+local function check_for (p)
+  local m = metadata_om:lookup()
+  if not m then
+    return
+  end
+  local name, serial = p["node.name"], p["object.serial"]
+  for si in streams() do
+    local sp = si.properties
+    if guarded(sp) then
+      local want = wanted(m, sp)
+      if want and (want == name or want == serial) then
+        check(si)
+      end
+    end
+  end
+end
+
+local function check_all ()
+  for si in streams() do
+    check(si)
+  end
+end
+
+local function mark (p, value)
+  for _, key in ipairs { p["node.name"], p["object.serial"] } do
+    gone_nodes[key] = value
+  end
+end
+
+nodes_om:connect("object-added", function (_, node)
+  mark(node.properties, nil)
+end)
+
+nodes_om:connect("object-removed", function (_, node)
+  local p = node.properties
+  mark(p, true)
+  check_for(p)
+end)
+
+linkables_om:connect("object-added", function (_, si)
+  local p = si.properties
+  mark(p, nil)
+  if guarded(p) then
+    check(si)
+  else
+    check_for(p)
+  end
+end)
+
+linkables_om:connect("object-removed", function (_, si)
+  local p = si.properties
+  local id = tonumber(p["node.id"])
+  if guarded(p) and id then
+    parked[id] = nil
+    returning[id] = nil
+  else
+    check_for(p)
+  end
+end)
+
+metadata_om:connect("object-added", function (_, m)
+  m:connect("changed", function (_, subject, key, _, value)
+    if key ~= "target.object" or not parked[subject] then
+      return
+    end
+    -- Someone else (the app, or a sound settings page) picked a target:
+    -- that choice stands, and is checked like any other.
+    local si = linkables_om:lookup { Constraint { "node.id", "=", tostring(subject) } }
+    if si and value ~= safe_for(si.properties) then
+      parked[subject] = nil
+      check(si)
+    end
+  end)
+  check_all()
+end)
+
+nodes_om:activate()
+linkables_om:activate()
+metadata_om:activate()
+"##;
+
+/// The guard's two files for a device file in
+/// `<config>/pipewire/pipewire.conf.d/`: the loader and the script, under
+/// `<config>/wireplumber/`. None for a device file kept anywhere else.
+pub fn guard_paths(path: &Path) -> Option<[PathBuf; 2]> {
+    let conf_d = path.parent()?;
+    let pipewire = conf_d.parent()?;
+    if conf_d.file_name()? != "pipewire.conf.d" || pipewire.file_name()? != "pipewire" {
+        return None;
+    }
+    let wp = pipewire.parent()?.join("wireplumber");
+    Some([wp.join("policy.lua.d").join("60-lantern-audio.lua"), wp.join("scripts").join("lantern-audio-guard.lua")])
+}
+
+/// Write one file if it changed (through a temporary file, so a half
+/// written one is never read). True when it changed.
+fn write_if_changed(path: &Path, text: &str) -> std::io::Result<bool> {
     if std::fs::read_to_string(path).is_ok_and(|old| old == text) {
         return Ok(false);
     }
     let dir = path.parent().ok_or_else(|| std::io::Error::other("no folder"))?;
     std::fs::create_dir_all(dir)?;
-    let tmp = path.with_extension("conf.tmp");
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
     std::fs::write(&tmp, text)?;
     std::fs::rename(&tmp, path)?;
     Ok(true)
 }
 
-/// Take the file away. True if there was one.
-pub fn remove_at(path: &Path) -> std::io::Result<bool> {
+fn remove_if_there(path: &Path) -> std::io::Result<bool> {
     match std::fs::remove_file(path) {
         Ok(()) => Ok(true),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(e),
     }
+}
+
+/// Write the file (and the WirePlumber 0.4 guard next to it) if it changed.
+/// True when something changed (PipeWire and WirePlumber then need a
+/// restart to pick it up).
+pub fn write_at(path: &Path, l: &Layout) -> std::io::Result<bool> {
+    let mut changed = false;
+    if let Some([loader, script]) = guard_paths(path) {
+        changed |= write_if_changed(&script, GUARD_SCRIPT)?;
+        changed |= write_if_changed(&loader, GUARD_LOADER)?;
+    }
+    changed |= write_if_changed(path, &render(l))?;
+    Ok(changed)
+}
+
+/// Take the file (and the guard) away. True if there was a file.
+pub fn remove_at(path: &Path) -> std::io::Result<bool> {
+    let was = remove_if_there(path)?;
+    if let Some([loader, script]) = guard_paths(path) {
+        remove_if_there(&loader)?;
+        remove_if_there(&script)?;
+    }
+    Ok(was)
 }
 
 #[cfg(test)]
@@ -342,6 +603,43 @@ mod tests {
         assert!(remove_at(&p).unwrap());
         assert!(!remove_at(&p).unwrap());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_wireplumber_04_guard_comes_and_goes_with_the_file() {
+        let dir = std::env::temp_dir().join(format!("lantern-pwguard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let p = dir.join("pipewire").join("pipewire.conf.d").join(FILE_NAME);
+        let [loader, script] = guard_paths(&p).unwrap();
+        assert_eq!(loader, dir.join("wireplumber/policy.lua.d/60-lantern-audio.lua"));
+        assert_eq!(script, dir.join("wireplumber/scripts/lantern-audio-guard.lua"));
+        assert!(write_at(&p, &layout()).unwrap());
+        assert_eq!(std::fs::read_to_string(&loader).unwrap(), GUARD_LOADER);
+        assert_eq!(std::fs::read_to_string(&script).unwrap(), GUARD_SCRIPT);
+        assert!(!write_at(&p, &layout()).unwrap(), "nothing changed");
+        // A guard deleted by hand comes back, and counts as a change.
+        std::fs::remove_file(&script).unwrap();
+        assert!(write_at(&p, &layout()).unwrap());
+        assert!(script.exists());
+        assert!(remove_at(&p).unwrap());
+        assert!(!p.exists() && !loader.exists() && !script.exists());
+        assert!(!remove_at(&p).unwrap());
+        // A device file kept anywhere else gets no guard.
+        assert!(guard_paths(&dir.join("x").join(FILE_NAME)).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_guard_only_touches_lantern_routes_and_parks_on_lantern_nodes() {
+        // The loader puts the script first, and WirePlumber still starts
+        // if the script is gone.
+        assert!(GUARD_LOADER.contains(r#"components = { { "lantern-audio-guard.lua", type = "script/lua", optional = true } }"#));
+        assert!(GUARD_SCRIPT.contains(&format!("local PREFIX = \"{PREFIX}\"")));
+        assert!(GUARD_SCRIPT.contains(&format!("local SAFE_IN = \"{}\"", no_mic_node())));
+        assert!(GUARD_SCRIPT.contains(&format!("local SAFE_OUT = \"{}\"", off_node())));
+        // It keeps to the routes that ask for it, as the routes here do.
+        assert!(render(&layout()).contains("node.dont-fallback = true"));
+        assert!(GUARD_SCRIPT.contains(r#"p["node.dont-fallback"]"#));
     }
 
     /// Used by tests/pipewire_check.sh: writes the usual layout where

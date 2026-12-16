@@ -116,6 +116,7 @@ Flickable {
                 Fader {
                     objectName: "chfader:you"
                     value: page.c.you; icon: "you"; muted: page.c.youMuted; chan: page.cc
+                    label: page.c.name + ", your mix"
                     onMoved: (v) => MixState.setLevel(page.sel, "you", v)
                     onMuteToggled: MixState.toggleMute(page.sel, "you")
                 }
@@ -125,10 +126,25 @@ Flickable {
             Item {
                 width: 30; height: 220
                 Icon {
+                    id: chLink
                     objectName: "chlink"
                     name: page.c.linked ? "link" : "unlink"; color: page.c.linked ? page.t.accent : page.t.faint
                     width: 22; height: 22; anchors.centerIn: parent
                     MouseArea { anchors.fill: parent; anchors.margins: -6; cursorShape: Qt.PointingHandCursor; onClicked: MixState.setLinked(page.sel, !page.c.linked) }
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.CheckBox
+                    Accessible.name: "Link " + page.c.name + "'s two mixes"
+                    Accessible.checkable: true
+                    Accessible.checked: page.c.linked
+                    Accessible.onPressAction: MixState.setLinked(page.sel, !page.c.linked)
+                    Accessible.onToggleAction: MixState.setLinked(page.sel, !page.c.linked)
+                    Keys.onSpacePressed: MixState.setLinked(page.sel, !page.c.linked)
+                    Keys.onReturnPressed: MixState.setLinked(page.sel, !page.c.linked)
+                    Keys.onEnterPressed: MixState.setLinked(page.sel, !page.c.linked)
+                    Rectangle {
+                        visible: chLink.activeFocus; anchors.fill: parent; anchors.margins: -4; radius: 6
+                        color: "transparent"; border.width: 1; border.color: page.t.accent
+                    }
                 }
             }
             Column {
@@ -136,6 +152,7 @@ Flickable {
                 Fader {
                     objectName: "chfader:stream"
                     value: page.c.stream; icon: "stream"; muted: page.c.streamMuted; chan: page.cc
+                    label: page.c.name + ", stream mix"
                     onMoved: (v) => MixState.setLevel(page.sel, "stream", v)
                     onMuteToggled: MixState.toggleMute(page.sel, "stream")
                 }

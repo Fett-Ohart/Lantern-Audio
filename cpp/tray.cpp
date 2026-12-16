@@ -26,6 +26,7 @@
 #include <QtCore/QCoreApplication>
 #include <QtCore/QMetaObject>
 #include <QtCore/QPointer>
+#include <QtCore/QTimer>
 #include <QtCore/QVariant>
 #include <QtDBus/QDBusArgument>
 #include <QtDBus/QDBusConnection>
@@ -506,13 +507,56 @@ TrayItem* g_item = nullptr;
 TrayMenu* g_menu = nullptr;
 QString g_service;
 
+bool g_registered = false; // the tray service took our icon
+QTimer* g_recheck = nullptr;
+
+// Whether something is there to draw tray icons. The tray service can stay
+// while the tray itself (Plasma's panel, for example) has gone or isn't up
+// yet. Taken as there when the service doesn't say.
+bool host_there()
+{
+    QDBusMessage call = QDBusMessage::createMethodCall(kWatcherService, QStringLiteral("/StatusNotifierWatcher"),
+        kPropsIface, QStringLiteral("Get"));
+    call.setArguments({ kWatcherService, QStringLiteral("IsStatusNotifierHostRegistered") });
+    QDBusMessage reply = QDBusConnection::sessionBus().call(call, QDBus::Block, 1000);
+    if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty())
+        return true;
+    const QVariant v = qvariant_cast<QDBusVariant>(reply.arguments().constFirst()).variant();
+    return v.typeId() == QMetaType::Bool ? v.toBool() : true;
+}
+
+// Look again whether the tray is there. A tray that left gets a few seconds
+// to come back first (Plasma restarting), so a hidden window isn't popped up
+// for nothing; with no tray, the window comes back (see Main.qml).
+void recheck_host()
+{
+    if (g_registered)
+        set_host(host_there());
+}
+
+void recheck_later(int ms)
+{
+    if (!g_recheck) {
+        g_recheck = new QTimer(qApp);
+        g_recheck->setSingleShot(true);
+        QObject::connect(g_recheck, &QTimer::timeout, qApp, [] { recheck_host(); });
+    }
+    g_recheck->start(ms);
+}
+
 void register_with_watcher()
 {
     QDBusMessage call = QDBusMessage::createMethodCall(kWatcherService, QStringLiteral("/StatusNotifierWatcher"),
         kWatcherService, QStringLiteral("RegisterStatusNotifierItem"));
     call.setArguments({ g_service });
     QDBusMessage reply = QDBusConnection::sessionBus().call(call, QDBus::Block, 3000);
-    set_host(reply.type() == QDBusMessage::ReplyMessage);
+    g_registered = reply.type() == QDBusMessage::ReplyMessage;
+    if (!g_registered)
+        set_host(false); // refused or timed out: no icon
+    else if (host_there())
+        set_host(true);
+    else
+        recheck_later(10000); // the tray may still be starting (at login)
 }
 
 bool on_kde()
@@ -560,11 +604,27 @@ bool lantern_tray_prepare()
     // Plasma restarting, or starting after us at login: register again.
     auto* w = new QDBusServiceWatcher(kWatcherService, bus, QDBusServiceWatcher::WatchForOwnerChange, qApp);
     QObject::connect(w, &QDBusServiceWatcher::serviceOwnerChanged, qApp, [](const QString&, const QString&, const QString& owner) {
-        if (owner.isEmpty())
+        if (owner.isEmpty()) {
+            g_registered = false;
             set_host(false);
-        else
+        } else {
             register_with_watcher();
+        }
     });
+    // The tray itself coming and going while the service stays. (Signals go
+    // to a timer's start(), which needs no slot of our own.)
+    auto* found = new QTimer(qApp);
+    found->setSingleShot(true);
+    found->setInterval(0);
+    QObject::connect(found, &QTimer::timeout, qApp, [] { recheck_host(); });
+    bus.connect(kWatcherService, QStringLiteral("/StatusNotifierWatcher"), kWatcherService,
+        QStringLiteral("StatusNotifierHostRegistered"), found, SLOT(start()));
+    auto* lost = new QTimer(qApp);
+    lost->setSingleShot(true);
+    lost->setInterval(3000);
+    QObject::connect(lost, &QTimer::timeout, qApp, [] { recheck_host(); });
+    bus.connect(kWatcherService, QStringLiteral("/StatusNotifierWatcher"), kWatcherService,
+        QStringLiteral("StatusNotifierHostUnregistered"), lost, SLOT(start()));
     return true;
 }
 
@@ -581,10 +641,12 @@ void lantern_tray_attach()
     g_window = win;
     if (win)
         QObject::connect(win, &QWindow::visibleChanged, qApp, [] { menu_changed(); });
-    if (QDBusConnection::sessionBus().interface()->isServiceRegistered(kWatcherService))
+    if (QDBusConnection::sessionBus().interface()->isServiceRegistered(kWatcherService)) {
         register_with_watcher();
-    else
+    } else {
+        g_registered = false;
         set_host(false);
+    }
 }
 
 }

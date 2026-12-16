@@ -107,10 +107,24 @@ Flickable {
         Repeater {
             model: ["Apps", "Routing"]
             Column {
+                id: mixTab
                 required property var modelData; required property int index
                 spacing: 4
+                activeFocusOnTab: true
+                Accessible.role: Accessible.PageTab
+                Accessible.name: modelData
+                Accessible.selected: page.tab === index
+                Accessible.onPressAction: page.tab = index
+                Keys.onSpacePressed: page.tab = index
+                Keys.onReturnPressed: page.tab = index
+                Keys.onEnterPressed: page.tab = index
                 Txt { text: modelData; font.pixelSize: 14; font.weight: Font.DemiBold; caps: true; color: page.tab === index ? page.t.accent : page.t.dim
-                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: page.tab = index } }
+                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: page.tab = index }
+                    // Keyboard focus ring round the tab and its underline.
+                    Rectangle {
+                        visible: mixTab.activeFocus; anchors.fill: parent; anchors.margins: -5; anchors.bottomMargin: -11; radius: 4
+                        color: "transparent"; border.width: 1; border.color: page.t.accent
+                    } }
                 Rectangle { width: parent.width; height: 2; color: page.tab === index ? page.t.accent : "transparent" }
             }
         }

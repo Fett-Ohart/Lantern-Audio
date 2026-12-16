@@ -11,6 +11,7 @@
 //! Off by default. The file itself is the setting: turning it off removes
 //! the file.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// The file's name. Desktops match autostart entries by name, so a
@@ -38,8 +39,22 @@ pub fn autostart_path() -> Option<PathBuf> {
 /// The program to start at login. An AppImage runs from a folder that is
 /// gone after it quits, so its own file (`$APPIMAGE`) is used instead.
 pub fn program() -> Option<PathBuf> {
-    let appimage = std::env::var_os("APPIMAGE").map(PathBuf::from).filter(|p| p.is_absolute() && p.is_file());
-    appimage.or_else(|| std::env::current_exe().ok()).filter(|p| p.is_absolute())
+    program_from(std::env::current_exe().ok(), std::env::var_os("APPIMAGE"), std::env::var_os("APPDIR"))
+}
+
+/// `program`, with the running file and the environment passed in.
+/// `$APPIMAGE` is only believed when this program runs from inside
+/// `$APPDIR`, the AppImage's own folder: other AppImages pass both to the
+/// programs they start, so a copy installed normally but started from
+/// another AppImage would otherwise point the login entry at that one.
+fn program_from(exe: Option<PathBuf>, appimage: Option<OsString>, appdir: Option<OsString>) -> Option<PathBuf> {
+    let exe = exe.filter(|p| p.is_absolute());
+    let inside = appdir
+        .map(PathBuf::from)
+        .filter(|d| d.is_absolute())
+        .is_some_and(|d| exe.as_ref().is_some_and(|e| e.starts_with(&d)));
+    let appimage = appimage.filter(|_| inside).map(PathBuf::from).filter(|p| p.is_absolute() && p.is_file());
+    appimage.or(exe)
 }
 
 /// Quote a path for a desktop entry's `Exec=` line. The quoting rules
@@ -191,6 +206,36 @@ mod tests {
         // No program known: says so, writes nothing.
         assert_eq!(set_at(&p, true, None), Err(msg::NO_PROGRAM));
         assert!(!is_on_at(&p));
+    }
+
+    #[test]
+    fn appimage_is_only_believed_from_inside_its_own_folder() {
+        let dir = std::env::temp_dir().join(format!("lantern-autostart-{}-appimage", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let image = dir.join("Lantern.AppImage");
+        std::fs::write(&image, "").unwrap();
+        let os = |p: &Path| Some(p.as_os_str().to_owned());
+        let mount = Path::new("/tmp/.mount_LanternXyz");
+        let inner = mount.join("usr/bin/lantern-audio");
+        // Run from inside the AppImage: its own file.
+        assert_eq!(program_from(Some(inner.clone()), os(&image), os(mount)), Some(image.clone()));
+        // An installed copy started from another AppImage, which passed its
+        // own APPIMAGE and APPDIR on: the installed copy.
+        let installed = PathBuf::from("/usr/bin/lantern-audio");
+        assert_eq!(program_from(Some(installed.clone()), os(&image), os(mount)), Some(installed.clone()));
+        // APPIMAGE with no APPDIR: not believed.
+        assert_eq!(program_from(Some(inner.clone()), os(&image), None), Some(inner.clone()));
+        // Inside, but the AppImage file isn't there: the running file.
+        assert_eq!(program_from(Some(inner.clone()), os(&dir.join("gone.AppImage")), os(mount)), Some(inner.clone()));
+        // A prefix of the folder's name isn't inside it.
+        let beside = PathBuf::from("/tmp/.mount_LanternXyzOther/usr/bin/lantern-audio");
+        assert_eq!(program_from(Some(beside.clone()), os(&image), os(mount)), Some(beside));
+        // Relative paths are never used.
+        assert_eq!(program_from(Some(PathBuf::from("lantern-audio")), os(&image), os(Path::new("."))), None);
+        assert_eq!(program_from(Some(inner.clone()), Some("Lantern.AppImage".into()), os(mount)), Some(inner));
+        assert_eq!(program_from(None, os(&image), os(mount)), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -90,6 +90,13 @@ const SESSION_QUIET_US: u64 = 3 * RESEND_US;
 /// elsewhere can't take over a working session. A PC that really moved is
 /// taken a moment later, once its old address has gone quiet.
 const MOVE_QUIET_US: u64 = 4 * PING_US;
+/// After the lock turns down a session start from an address, further
+/// starts from that address are ignored this long (1 s), so a stream of
+/// junk starts can't keep this PC busy with key exchanges. Starts from
+/// other addresses (the real PC's) are still read at once.
+const START_HOLD_US: u64 = 1_000_000;
+/// Most addresses held back at once; the oldest is let go first.
+const MAX_HELD_STARTS: usize = 64;
 
 #[repr(u8)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -604,6 +611,8 @@ pub struct UdpLink {
     /// Lock sound on the home network too (on unless the user turned it
     /// off). Sound over the internet is always locked.
     lock_sound: bool,
+    /// Addresses whose last session start the lock turned down, and when.
+    held_starts: HashMap<SocketAddr, u64>,
 }
 
 impl UdpLink {
@@ -616,7 +625,12 @@ impl UdpLink {
 
     /// A copy with the given lock. Its id comes from the lock's key.
     pub fn with_lock(name: &str, bind: &str, lock: Box<dyn Lock>) -> Result<UdpLink, LinkError> {
-        let sock = UdpSocket::bind(bind).map_err(|e| LinkError::Io(e.to_string()))?;
+        let sock = UdpSocket::bind(bind).map_err(|e| {
+            // Fixed English text for a port in use: once the app sets its
+            // language, the system's own text comes translated, and callers
+            // look for "in use".
+            LinkError::Io(if e.kind() == std::io::ErrorKind::AddrInUse { "address already in use".into() } else { e.to_string() })
+        })?;
         sock.set_nonblocking(true).map_err(|e| LinkError::Io(e.to_string()))?;
         Ok(UdpLink {
             id: LinkId::from_key(&lock.public_key()),
@@ -631,6 +645,7 @@ impl UdpLink {
             clock_skew_us: 0,
             allow_internet: false,
             lock_sound: true,
+            held_starts: HashMap::new(),
         })
     }
 
@@ -773,9 +788,13 @@ impl UdpLink {
             if p.session.is_some() && now.saturating_sub(p.opened) >= SESSION_QUIET_US {
                 // Nothing has come through the session for a while: the
                 // other PC went away, or the session is broken. Start a new
-                // one (just below) with the saved key.
+                // one (just below) with the saved key. The other PC may
+                // have restarted with its clock behind, so its next start
+                // can carry an older stamp than the last one taken.
                 p.session = None;
                 p.hs_sent = 0;
+                p.their_stamp = 0;
+                p.reply_cache = None;
             }
             // A session with a saved key, started (again) when there isn't
             // one, until the other PC answers.
@@ -839,6 +858,19 @@ impl UdpLink {
             }
             None => false,
         }
+    }
+
+    /// Ignore session starts from `from` for a moment (see START_HOLD_US).
+    fn hold_starts_from(&mut self, from: SocketAddr, now: u64) {
+        if self.held_starts.len() >= MAX_HELD_STARTS && !self.held_starts.contains_key(&from) {
+            self.held_starts.retain(|_, t| now.saturating_sub(*t) < START_HOLD_US);
+            if self.held_starts.len() >= MAX_HELD_STARTS
+                && let Some(oldest) = self.held_starts.iter().min_by_key(|(_, t)| **t).map(|(a, _)| *a)
+            {
+                self.held_starts.remove(&oldest);
+            }
+        }
+        self.held_starts.insert(from, now);
     }
 
     fn send_to(&mut self, addr: SocketAddr, data: &[u8]) -> Result<(), LinkError> {
@@ -1178,12 +1210,21 @@ impl UdpLink {
                     // starts the lock refuses can't hold up the real one.
                     return;
                 }
-                let Ok(ans) = self.lock.session_answer(me, sender, body) else {
+                if self.held_starts.get(&from).is_some_and(|t| now.saturating_sub(*t) < START_HOLD_US) {
+                    // The lock turned down a start from here a moment ago:
+                    // don't spend another key exchange on this address yet.
                     self.totals.refused += 1;
                     return;
+                }
+                let Ok(ans) = self.lock.session_answer(me, sender, body) else {
+                    self.totals.refused += 1;
+                    self.hold_starts_from(from, now);
+                    return;
                 };
+                let p = self.peers.get_mut(&sender).unwrap();
                 if ans.their_key != key {
                     self.totals.refused += 1;
+                    self.hold_starts_from(from, now);
                     return;
                 }
                 if ans.stamp <= p.their_stamp {
@@ -1196,6 +1237,8 @@ impl UdpLink {
                         p.last_answer = now;
                         let pkt = packet(me, Kind::SessionReply, &[&st.to_le_bytes()[..], reply].concat());
                         let _ = self.send_to(addr, &pkt);
+                    } else {
+                        self.hold_starts_from(from, now);
                     }
                     return;
                 }
@@ -1378,7 +1421,17 @@ impl LinkTransport for UdpLink {
     }
 
     fn introduce(&mut self, address: &str) -> Result<(), LinkError> {
-        let addr = if self.allow_internet { crate::net::parse_address_any(address) } else { crate::net::parse_address(address) }.map_err(LinkError::Io)?;
+        let mut addr = if self.allow_internet { crate::net::parse_address_any(address) } else { crate::net::parse_address(address) }.map_err(LinkError::Io)?;
+        if let std::net::IpAddr::V6(v6) = addr.ip()
+            && self.sock.local_addr().is_ok_and(|l| l.is_ipv4())
+        {
+            // This copy's socket only speaks IPv4. An IPv4 address written
+            // the IPv6 way (::ffff:192.168.1.20) is the same address.
+            match v6.to_ipv4_mapped() {
+                Some(v4) => addr = SocketAddr::new(v4.into(), addr.port()),
+                None => return Err(LinkError::Io("This PC's Link uses addresses with dots (IPv4). Type the other PC's address like 192.168.1.20.".into())),
+            }
+        }
         let pkt = self.packet(Kind::Hello, &self.hello_body());
         self.send_to(addr, &pkt)
     }
@@ -2594,14 +2647,121 @@ mod tests {
         let junk = packet(ai, Kind::SessionInit, &[0u8; 8 + KEY_LEN + 8]);
         let elsewhere: SocketAddr = "127.0.0.1:9".parse().unwrap();
         let stamp = b.peers[&ai].their_stamp + 1_000_000;
-        for from in [elsewhere, a_addr] {
+        for _ in 0..50 {
             let before = b.totals().refused;
-            b.handle(from, &junk);
+            b.handle(elsewhere, &junk);
             assert_eq!(b.totals().refused, before + 1);
         }
         b.handle(a_addr, &session_init(&a, &b, stamp));
         assert!(b.peers[&ai].session.is_some(), "the real start is answered at once");
         assert_eq!(b.peers[&ai].their_stamp, stamp);
+    }
+
+    /// Once the lock turns down a session start from an address, starts
+    /// from there aren't read for a moment (no key exchange is spent on
+    /// them), so a flood of junk starts can't keep this PC busy. Other
+    /// addresses aren't affected, and the address is read again later.
+    #[test]
+    fn junk_session_starts_hold_back_only_their_own_address() {
+        let (a, mut b) = ready_pair();
+        let ai = a.id();
+        let a_addr = b.peer_addr(ai).unwrap();
+        let p = b.peers.get_mut(&ai).unwrap();
+        p.session = None;
+        p.last_answer = 0;
+        let junk = packet(ai, Kind::SessionInit, &[0u8; 8 + KEY_LEN + 8]);
+        let elsewhere: SocketAddr = "127.0.0.1:9".parse().unwrap();
+        b.handle(elsewhere, &junk);
+        assert!(b.held_starts.contains_key(&elsewhere));
+        // Even a good start from the held address isn't read yet...
+        let stamp = b.peers[&ai].their_stamp + 1_000_000;
+        b.handle(elsewhere, &session_init(&a, &b, stamp));
+        assert!(b.peers[&ai].session.is_none(), "the held address isn't read");
+        assert_eq!(b.peer_addr(ai), Some(a_addr));
+        // ...but is once the moment has passed.
+        *b.held_starts.get_mut(&elsewhere).unwrap() = b.clock() - START_HOLD_US - 1;
+        b.handle(elsewhere, &session_init(&a, &b, stamp));
+        assert!(b.peers[&ai].session.is_some(), "read again after the hold");
+        assert_eq!(b.peer_addr(ai), Some(elsewhere));
+        // The list of held addresses stays small, whatever comes in.
+        let p = b.peers.get_mut(&ai).unwrap();
+        p.session = None;
+        p.last_answer = 0;
+        for port in 1000..1300u16 {
+            b.handle(SocketAddr::from(([127, 0, 0, 1], port)), &junk);
+        }
+        assert_eq!(b.held_starts.len(), MAX_HELD_STARTS);
+        assert!(b.held_starts.contains_key(&SocketAddr::from(([127, 0, 0, 1], 1299))), "the newest is kept");
+    }
+
+    /// A paired PC that restarts with its clock behind (its session starts
+    /// carry older stamps than the last one taken) gets back in once the
+    /// old session has gone quiet here.
+    #[test]
+    fn a_pc_restarted_with_its_clock_behind_gets_back_in() {
+        let key = [7u8; KEY_LEN];
+        let mut a = UdpLink::new("This PC", "127.0.0.1:0").unwrap();
+        let mut b = UdpLink::with_lock("Streaming PC", "127.0.0.1:0", Box::new(PretendLock::with_key(key))).unwrap();
+        contract::find_each_other(&mut a, &mut b);
+        contract::pair_with_code(&mut a, &mut b);
+        let (ai, bi) = (a.id(), b.id());
+        assert!(settle_udp(&mut a, &mut b, |a, b| a.pairings().len() == 1 && b.pairings().len() == 1));
+        let saved = b.pairings();
+        // Which side's start made the session depends on the ids; make it
+        // as if a took a start from b just now.
+        a.peers.get_mut(&bi).unwrap().their_stamp = a.clock();
+        drop(b);
+        let mut b = UdpLink::with_lock("Streaming PC", "127.0.0.1:0", Box::new(PretendLock::with_key(key))).unwrap();
+        b.clock_skew_us = -60_000_000;
+        b.remember(ai, saved[0].1, &saved[0].2, &a.address()).unwrap();
+        let b_addr: SocketAddr = b.address().parse().unwrap();
+        // The old session has gone quiet here: it's dropped and a new one
+        // can start, even with the older stamp.
+        a.peers.get_mut(&bi).unwrap().opened = a.clock() - SESSION_QUIET_US;
+        a.keep_in_touch();
+        assert_eq!(a.peers[&bi].their_stamp, 0);
+        let mut back = false;
+        for _ in 0..800 {
+            a.poll();
+            b.poll();
+            if b.peers[&ai].ready() && a.peers[&bi].ready() && a.peer_addr(bi) == Some(b_addr) {
+                back = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(back, "back in touch after the restart");
+        a.peers.get_mut(&bi).unwrap().reset_sound();
+        assert_eq!(send_and_play(&mut b, &mut a, 20).len(), 20, "sound flows again");
+    }
+
+    /// An IPv6 address can't be reached from this copy's IPv4 socket: a
+    /// plain message says what to type instead. An IPv4 address written
+    /// the IPv6 way still works.
+    #[test]
+    fn an_ipv6_address_gets_a_plain_message() {
+        let mut a = UdpLink::new("This PC", "127.0.0.1:0").unwrap();
+        let mut b = UdpLink::new("Streaming PC", "127.0.0.1:0").unwrap();
+        match a.introduce("[fe80::1]:47800") {
+            Err(LinkError::Io(m)) => assert!(m.contains("192.168.1.20"), "{m}"),
+            other => panic!("{other:?}"),
+        }
+        let port = b.address().parse::<SocketAddr>().unwrap().port();
+        a.introduce(&format!("[::ffff:127.0.0.1]:{port}")).unwrap();
+        let bi = b.id();
+        assert!(contract::settle(&mut a, &mut b, |a, _| a.peers().iter().any(|p| p.id == bi)), "found through the mapped address");
+    }
+
+    /// A port already in use is reported with fixed text (callers look for
+    /// "in use"), whatever language the system speaks.
+    #[test]
+    fn a_port_in_use_says_so_in_fixed_text() {
+        let taken = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let addr = taken.local_addr().unwrap().to_string();
+        match UdpLink::new("This PC", &addr) {
+            Err(e) => assert_eq!(e, LinkError::Io("address already in use".into())),
+            Ok(_) => panic!("the port was free"),
+        }
     }
 
     /// The switch for unlocked sound at home: sound only goes unlocked

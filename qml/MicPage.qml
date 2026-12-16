@@ -28,11 +28,25 @@ Item {
         Repeater {
             model: ["Voice", "Lighting"]
             Column {
+                id: micTab
                 required property var modelData; required property int index
                 objectName: "mictab:" + index
                 spacing: 4
+                activeFocusOnTab: true
+                Accessible.role: Accessible.PageTab
+                Accessible.name: modelData
+                Accessible.selected: page.tab === index
+                Accessible.onPressAction: page.tab = index
+                Keys.onSpacePressed: page.tab = index
+                Keys.onReturnPressed: page.tab = index
+                Keys.onEnterPressed: page.tab = index
                 Txt { text: modelData; font.pixelSize: 14; font.weight: Font.DemiBold; caps: true; color: page.tab === index ? page.t.accent : page.t.dim
-                    MouseArea { anchors.fill: parent; anchors.margins: -6; cursorShape: Qt.PointingHandCursor; onClicked: page.tab = index } }
+                    MouseArea { anchors.fill: parent; anchors.margins: -6; cursorShape: Qt.PointingHandCursor; onClicked: page.tab = index }
+                    // Keyboard focus ring round the tab and its underline.
+                    Rectangle {
+                        visible: micTab.activeFocus; anchors.fill: parent; anchors.margins: -5; anchors.bottomMargin: -11; radius: 4
+                        color: "transparent"; border.width: 1; border.color: page.t.accent
+                    } }
                 Rectangle { width: parent.width; height: 2; color: page.tab === index ? page.t.accent : "transparent" }
             }
         }
@@ -122,7 +136,7 @@ Item {
                     spacing: 8
                     Knob { key: "bass.amount" }
                     Column {
-                        visible: { DeviceHub.revision; return DeviceHub.has("bass.preset") }
+                        visible: ({ r: DeviceHub.revision, v: DeviceHub.has("bass.preset") }).v
                         spacing: 8; anchors.verticalCenter: parent.verticalCenter
                         Txt { text: "Style"; font.pixelSize: 11; color: page.t.dim }
                         KeyDrop { key: "bass.preset"; width: 110 }

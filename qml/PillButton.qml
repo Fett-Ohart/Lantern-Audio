@@ -13,6 +13,20 @@ Rectangle {
     width: label.width + 32; height: 36; radius: Math.min(t.radius, 18)
     color: primary ? t.accent : (area.containsMouse ? t.panel2 : t.panel)
     border.color: primary ? t.accent : t.border
+    // Reachable with Tab and usable with Space or Enter; the ring shows only
+    // then, since a click doesn't give the button focus.
+    activeFocusOnTab: true
+    Accessible.role: Accessible.Button
+    Accessible.name: b.text
+    Accessible.onPressAction: b.clicked()
+    Keys.onSpacePressed: b.clicked()
+    Keys.onReturnPressed: b.clicked()
+    Keys.onEnterPressed: b.clicked()
+    Rectangle {
+        objectName: "focusring"
+        visible: b.activeFocus; anchors.fill: parent; anchors.margins: -3; radius: b.radius + 3
+        color: "transparent"; border.width: 1; border.color: b.t.accent
+    }
     Txt { id: label; anchors.centerIn: parent; text: b.text; font.weight: Font.DemiBold; color: b.primary ? b.t.onAccent : b.t.text }
     MouseArea { id: area; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: b.clicked() }
 }

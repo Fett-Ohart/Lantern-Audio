@@ -8,8 +8,8 @@ Drop {
     id: kd
     property string key: ""
     property string alsoKey: ""        // gets the same value (one EQ for both ears)
-    readonly property var spec: { DeviceHub.current_id; return JSON.parse(DeviceHub.spec(kd.key)) }
-    readonly property int chosen: { DeviceHub.revision; return Math.round(DeviceHub.value(kd.key)) }
+    readonly property var spec: ({ id: DeviceHub.current_id, v: JSON.parse(DeviceHub.spec(kd.key)) }).v
+    readonly property int chosen: ({ r: DeviceHub.revision, v: Math.round(DeviceHub.value(kd.key)) }).v
     objectName: "choice:" + key
     model: spec.options || []
     // Depends on the model too: a new list (another device picked) puts the
@@ -20,7 +20,7 @@ Drop {
     textColor: t.text
     size: 12
     implicitHeight: 30
-    enabled: { DeviceHub.revision; return DeviceHub.has(kd.key) }
+    enabled: ({ r: DeviceHub.revision, v: DeviceHub.has(kd.key) }).v
     function choose(i) {
         var ok = DeviceHub.set_value(kd.key, i)
         if (ok && kd.alsoKey !== "") ok = DeviceHub.set_value(kd.alsoKey, i)

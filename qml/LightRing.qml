@@ -13,9 +13,10 @@ Item {
     property real level: 0.5           // pretend voice level for the level styles
     property bool live: false          // level is the real mic level, so don't wobble it
     property real clock: 0
-    readonly property var modes: { DeviceHub.current_id; return JSON.parse(DeviceHub.spec("light.mode")).options || [] }
-    readonly property var s: {
-        DeviceHub.revision
+    readonly property var modes: ({ id: DeviceHub.current_id, v: JSON.parse(DeviceHub.spec("light.mode")).options || [] }).v
+    // (revision is passed in so the binding depends on it; see Knob.qml.)
+    readonly property var s: ring.readLight(DeviceHub.revision)
+    function readLight(rev) {
         return { mode: ring.modes[Math.round(DeviceHub.value("light.mode"))] || "Solid",
                  c1: DeviceHub.value("light.color1"), c2: DeviceHub.value("light.color2"),
                  bright: DeviceHub.value("light.brightness") / 100, speed: DeviceHub.value("light.speed") / 10,

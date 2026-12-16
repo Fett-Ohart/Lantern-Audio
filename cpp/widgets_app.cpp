@@ -9,6 +9,7 @@
 // Nothing else in the app uses Widgets; the window is all QML.
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QMenu>
+#include <QtGui/QIcon>
 #include <QtCore/QString>
 
 namespace {
@@ -24,6 +25,12 @@ void* lantern_app_new(const char* name_utf8)
 {
     auto* app = new QApplication(g_argc, g_argv);
     app->setApplicationName(QString::fromUtf8(name_utf8));
+    // The desktop file's name: Wayland desktops use it as the app id, to
+    // find the app's icon and group its window (packaging/linux).
+    QGuiApplication::setDesktopFileName(QStringLiteral("io.github.fett_ohart.LanternAudio"));
+    // The window's own icon, for desktops (and the AppImage) where no
+    // installed desktop file gives one.
+    app->setWindowIcon(QIcon(QStringLiteral(":/qt/qml/LanternAudio/assets/lantern-256.png")));
     return app;
 }
 
@@ -133,17 +140,19 @@ char* lantern_pick_file(bool save, const char* title_utf8, const char* suggested
     QString path;
     if (save) {
         const QString start = QDir::home().filePath(QString::fromUtf8(suggested_name_utf8));
-        // The window itself adds ".json" to a name typed without it, so its
-        // "Replace the file?" question covers the name that's really used.
+        // The window itself adds ".json" to a name typed with no dot at all,
+        // so its "Replace the file?" question covers the name that's used.
         QFileDialog dialog(nullptr, title, start, filter);
         dialog.setAcceptMode(QFileDialog::AcceptSave);
         dialog.setFileMode(QFileDialog::AnyFile);
         dialog.setDefaultSuffix(QStringLiteral("json"));
         if (dialog.exec() == QDialog::Accepted && !dialog.selectedFiles().isEmpty())
             path = dialog.selectedFiles().constFirst();
-        // Some desktop file windows don't add it: add it here, and ask
-        // before replacing a file the window didn't ask about.
-        if (!path.isEmpty() && QFileInfo(path).suffix().isEmpty()) {
+        // A name with a dot ("Profiles 16.12.2026") counts as having an
+        // ending, so the window leaves it, and some desktop file windows
+        // never add one: add it here, and ask before replacing a file the
+        // window didn't ask about.
+        if (!path.isEmpty() && !path.endsWith(QStringLiteral(".json"), Qt::CaseInsensitive)) {
             path += QStringLiteral(".json");
             if (QFileInfo::exists(path)
                 && QMessageBox::question(nullptr, title,

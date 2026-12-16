@@ -364,7 +364,7 @@ impl qobject::DeviceHub {
         let key = key.to_string();
         if key == "headphones.level" {
             // Turning the volume by hand stops a profile's gentle rise.
-            self.as_mut().hub_mut().stop_ramp();
+            self.as_mut().hub_mut().stop_ramp(&id);
         }
         let result = self.as_mut().hub_mut().write(&id, &key, value);
         match result {

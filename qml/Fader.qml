@@ -80,6 +80,27 @@ Item {
             onPositionChanged: (e) => { if (pressed) setFrom(e.y) }
             onWheel: (e) => { var n = Theme.wheelSteps(this, e); if (n !== 0) f.moved(Math.max(0, Math.min(1, f.value + n * 0.02))) }
         }
+        // Keyboard and screen readers: Up/Down (and Page Up/Down) move it
+        // like the wheel does. The ring shows only with keyboard focus.
+        function nudge(n) { f.moved(Math.max(0, Math.min(1, f.value + n * 0.02))) }
+        activeFocusOnTab: true
+        Accessible.role: Accessible.Slider
+        Accessible.name: f.label !== "" ? f.label : "Level"
+        Accessible.description: Math.round(f.value * 100) + "%"
+        Accessible.onIncreaseAction: well.nudge(1)
+        Accessible.onDecreaseAction: well.nudge(-1)
+        Keys.onUpPressed: well.nudge(1)
+        Keys.onDownPressed: well.nudge(-1)
+        Keys.onRightPressed: well.nudge(1)
+        Keys.onLeftPressed: well.nudge(-1)
+        Keys.onPressed: (e) => {
+            if (e.key === Qt.Key_PageUp) { well.nudge(5); e.accepted = true }
+            else if (e.key === Qt.Key_PageDown) { well.nudge(-5); e.accepted = true }
+        }
+        Rectangle {
+            visible: well.activeFocus; anchors.fill: parent; anchors.margins: -3; radius: well.radius + 3
+            color: "transparent"; border.width: 1; border.color: f.t.accent
+        }
     }
     Rectangle {
         id: btn
@@ -95,5 +116,19 @@ Item {
         Rectangle { visible: f.t.metal; width: 6; height: 6; radius: 3; anchors.top: parent.top; anchors.right: parent.right; anchors.margins: 4
             color: f.muted ? f.t.danger : f.t.accent }
         MouseArea { id: btnArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: f.muteToggled() }
+        activeFocusOnTab: true
+        Accessible.role: Accessible.CheckBox
+        Accessible.name: "Mute" + (f.label !== "" ? " " + f.label : "")
+        Accessible.checkable: true
+        Accessible.checked: f.muted
+        Accessible.onPressAction: f.muteToggled()
+        Accessible.onToggleAction: f.muteToggled()
+        Keys.onSpacePressed: f.muteToggled()
+        Keys.onReturnPressed: f.muteToggled()
+        Keys.onEnterPressed: f.muteToggled()
+        Rectangle {
+            visible: btn.activeFocus; anchors.fill: parent; anchors.margins: -3; radius: btn.radius + 3
+            color: "transparent"; border.width: 1; border.color: f.t.accent
+        }
     }
 }

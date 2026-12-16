@@ -422,6 +422,12 @@ fn wait_for_file(f: &PathBuf) -> String {
 
 // -------------------------------------------------------------- receiving
 
+/// True if `found` is one of the addresses typed here. A socket bound for
+/// IPv6 sees an IPv4 PC as ::ffff:a.b.c.d, which is the same address.
+fn typed_here(found: SocketAddr, targets: &[SocketAddr]) -> bool {
+    targets.iter().any(|t| t.ip().to_canonical() == found.ip().to_canonical() && t.port() == found.port())
+}
+
 fn receive(o: &Opts, lines: &Receiver<Option<String>>) -> i32 {
     println!("==============================================");
     println!(" Lantern Link test app {VERSION}");
@@ -558,7 +564,7 @@ fn receive(o: &Opts, lines: &Receiver<Option<String>>) -> i32 {
                 LinkEvent::Found(info) => {
                     // Only the PC at an address typed here counts; anything
                     // else that says hello is ignored.
-                    let typed = link.peer_addr(info.id).is_some_and(|a| targets.iter().any(|t| t.ip() == a.ip()));
+                    let typed = link.peer_addr(info.id).is_some_and(|a| typed_here(a, &targets));
                     if !typed {
                         let _ = link.forget(info.id);
                         continue;
@@ -1447,8 +1453,8 @@ mod winbits {
 
 #[cfg(test)]
 mod tests {
-    use super::{near_miss, take_line};
-    use std::net::{IpAddr, Ipv4Addr};
+    use super::{near_miss, take_line, typed_here};
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
     fn v4(a: u8, b: u8, c: u8, d: u8) -> IpAddr {
         IpAddr::V4(Ipv4Addr::new(a, b, c, d))
@@ -1489,5 +1495,18 @@ mod tests {
         let mut again = false;
         assert_eq!(take_line(&rx, &mut again), None);
         assert!(again);
+    }
+
+    /// A PC found through an IPv6 socket (::ffff:a.b.c.d) still matches the
+    /// IPv4 address typed for it; another port or address doesn't.
+    #[test]
+    fn a_mapped_address_matches_the_typed_one() {
+        let typed: Vec<SocketAddr> = vec!["192.168.1.20:47800".parse().unwrap()];
+        assert!(typed_here("192.168.1.20:47800".parse().unwrap(), &typed));
+        assert!(typed_here("[::ffff:192.168.1.20]:47800".parse().unwrap(), &typed));
+        assert!(!typed_here("[::ffff:192.168.1.20]:47801".parse().unwrap(), &typed));
+        assert!(!typed_here("192.168.1.21:47800".parse().unwrap(), &typed));
+        let typed6: Vec<SocketAddr> = vec!["[::ffff:192.168.1.20]:47800".parse().unwrap()];
+        assert!(typed_here("192.168.1.20:47800".parse().unwrap(), &typed6));
     }
 }

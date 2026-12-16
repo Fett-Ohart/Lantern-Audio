@@ -11,8 +11,8 @@ Item {
     property string alsoKey: ""
     property string label: ""
     readonly property var t: Theme.c
-    readonly property var spec: { DeviceHub.current_id; return JSON.parse(DeviceHub.spec(bs.key)) }
-    readonly property real value: { DeviceHub.revision; return DeviceHub.value(bs.key) }
+    readonly property var spec: ({ id: DeviceHub.current_id, v: JSON.parse(DeviceHub.spec(bs.key)) }).v
+    readonly property real value: ({ r: DeviceHub.revision, v: DeviceHub.value(bs.key) }).v
     readonly property real pos: (value - spec.min) / (spec.max - spec.min)
     objectName: "band:" + key
     width: 36; height: 150

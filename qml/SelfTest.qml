@@ -475,10 +475,23 @@ Item {
             }
         })
         shot("midnight-link-paired")
-        step("link stranger", function () { find("linkstranger").clicked() })
+        step("link stranger", function () {
+            // Keyboard use: Tab reaches the button (walk the window's Tab
+            // order, as Tab itself does), and Space presses it.
+            var b = find("linkstranger"), it = win.contentItem, n = 0
+            do { it = it.nextItemInFocusChain(true); n++ } while (it && it !== b && n < 500)
+            check("Tab reaches a button", it === b, n + " steps")
+            check("a button is a button to screen readers", b.Accessible.role === Accessible.Button && b.Accessible.name === b.text)
+            check("no focus ring before it has keyboard focus", !findIn(b, "focusring").visible)
+            b.forceActiveFocus(Qt.TabFocusReason)
+            check("a button reached with Tab shows a focus ring", b.activeFocus && findIn(b, "focusring").visible)
+            b.Keys.spacePressed(null)
+        })
         waitFor("a stranger's sound is refused", function () { LinkHub.refresh(); return st.link().stranger.refused >= 20 })
         step("link stranger result", function () {
             var l = st.link()
+            check("Space pressed the button", l.stranger.refused >= 20)
+            find("linkstranger").focus = false
             check("none of the stranger's sound is played", l.stranger.heard === 0 && l.fromOther.heard.changed === 0)
             check("the page says what the stranger tried", find("linkstrangertext").text.indexOf("refused") >= 0, find("linkstrangertext").text)
             check("the Stream mix is sent by default", MixState.linkSent(1) && !MixState.linkSent(0))
@@ -733,9 +746,24 @@ Item {
             check("gate threshold changed", near(v("gate.threshold"), -20))
             var n = DeviceHub.reset_group("gate")
             check("Reset puts a section back to its defaults", near(v("gate.threshold"), -50) && n > 0, v("gate.threshold"))
-            find("toggle:compressor.on").flip()
+            var sw = find("toggle:compressor.on")
+            check("a switch tells screen readers it's on", sw.Accessible.role === Accessible.CheckBox && sw.Accessible.checked === true)
+            sw.flip()
             check("a section's switch turns it off", near(v("compressor.on"), 0))
-            find("toggle:compressor.on").flip()
+            check("a switch tells screen readers it's off", sw.Accessible.checked === false)
+            sw.flip()
+            check("...and on again", sw.Accessible.checked === true)
+        })
+        step("a click doesn't leave a focus ring", function () {
+            var sw = find("toggle:compressor.on")
+            var fl = sw; while (fl && fl.contentY === undefined) fl = fl.parent
+            if (fl) fl.contentY = Math.max(0, Math.min(fl.contentHeight - fl.height, sw.mapToItem(fl.contentItem, 0, 0).y - 40))
+            var p = sw.mapToItem(null, 20, sw.height / 2)
+            check("a mouse click reaches a switch", diagnostics.drag(p.x, p.y, p.x, p.y, 1) && near(v("compressor.on"), 0))
+            check("clicking a switch doesn't give it a focus ring", !sw.activeFocus && !findIn(sw, "focusring").visible)
+            diagnostics.drag(p.x, p.y, p.x, p.y, 1)
+            check("clicking it again turns it back on", near(v("compressor.on"), 1))
+            if (fl) fl.contentY = 0
         })
         step("lighting", function () {
             find("choice:light.mode").choose(4)
@@ -1337,7 +1365,19 @@ Item {
         step("", function () {
             win.trayTestMode = 1
             check("defaults are back", settings.close_action === "tray" && settings.minimize_action === "tray" && !settings.start_in_tray)
+            win.hideToTray()
         })
+        wait()
+        step("tray goes away", function () {
+            check("hidden in the tray before the tray goes away", !win.visible && win.hiddenToTray)
+            win.trayTestMode = 0
+        })
+        wait(); wait()
+        step("", function () {
+            check("the window comes back when the tray goes away while it's hidden", win.visible && !win.hiddenToTray)
+            win.trayTestMode = 1
+        })
+        wait()
 
         // Start at login: a desktop entry in the person's own autostart folder
         step("start at login", function () {

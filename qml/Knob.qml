@@ -14,11 +14,18 @@ Item {
     property real size: 58
     property bool active: true         // false: shown dimmed (still works), e.g. gain on a cut filter
     readonly property var t: Theme.c
-    readonly property var spec: { DeviceHub.current_id; return JSON.parse(DeviceHub.spec(k.key)) }
-    readonly property real value: { DeviceHub.revision; return DeviceHub.value(k.key) }
+    // DeviceHub.revision (and current_id) carry no value of their own: they
+    // only tell a binding to work itself out again. Never read one as a bare
+    // statement ({ DeviceHub.revision; return ... }), as the comma form or
+    // into an unused var: newer Qt (6.7 and later) compiles QML ahead of time
+    // and drops such a read, and the binding then never updates. Put it in
+    // the result instead: ({ r: DeviceHub.revision, v: ... }).v, or pass it
+    // to a function as an argument, f(DeviceHub.revision).
+    readonly property var spec: ({ id: DeviceHub.current_id, v: JSON.parse(DeviceHub.spec(k.key)) }).v
+    readonly property real value: ({ r: DeviceHub.revision, v: DeviceHub.value(k.key) }).v
     readonly property real span: spec.max - spec.min
     readonly property real pos: span > 0 ? (value - spec.min) / span : 0
-    readonly property bool enabledHere: { DeviceHub.revision; return DeviceHub.has(k.key) }
+    readonly property bool enabledHere: ({ r: DeviceHub.revision, v: DeviceHub.has(k.key) }).v
     objectName: "knob:" + key
     width: Math.max(size + 10, 92); height: size + 44
     opacity: enabledHere && active ? 1 : 0.4
