@@ -1347,6 +1347,145 @@ mod tests {
         assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(9.0));
     }
 
+    /// A long random session: devices come and go, demo mode turns on and
+    /// off, settings change, the devices answer late, out of order or say
+    /// no, profiles are made, switched, renamed and removed, rises step and
+    /// the phantom power question is answered. Nothing may panic, every
+    /// value shown must be one the setting allows, and once everything is
+    /// answered nothing is left waiting.
+    #[test]
+    fn a_long_random_session_keeps_every_rule() {
+        // LANTERN_RANDOM_SEED tries another session by hand.
+        let mut seed: u64 = std::env::var("LANTERN_RANDOM_SEED").ok().and_then(|s| s.parse().ok()).filter(|s| *s != 0).unwrap_or(0x1a77_e125);
+        let mut rnd = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let kinds = [DeviceKind::Mic, DeviceKind::Studio, DeviceKind::Mix, DeviceKind::MixCreate];
+        let firmware = beacn_lib::version::VersionNumber(1, 3, 2, 40);
+        let mut h = Hub::default();
+        let mut waiting: Vec<Outgoing> = Vec::new();
+        let names = ["Stream", "Quiet", "  Late night  ", "\u{1F3AE} Games", "A very long profile name that goes on and on"];
+        for round in 0..10_000u32 {
+            match rnd() % 16 {
+                0 => {
+                    let k = kinds[(rnd() % 4) as usize];
+                    let loc = format!("{}-{}", 1 + rnd() % 2, 1 + rnd() % 3);
+                    let settings = if matches!(k, DeviceKind::Mic | DeviceKind::Studio) && rnd() % 4 != 0 {
+                        Some(crate::beacn_model::default_settings(k, firmware))
+                    } else {
+                        None
+                    };
+                    h.usb_found(real(&loc, k), settings);
+                }
+                1 => {
+                    let ids: Vec<String> = h.devices().into_iter().filter(|d| !d.pretend).map(|d| d.id).collect();
+                    if !ids.is_empty() {
+                        let id = ids[(rnd() % ids.len() as u64) as usize].clone();
+                        h.usb_gone(&id);
+                        waiting.retain(|o| o.id != id);
+                    }
+                }
+                2 => h.set_demo(rnd() % 2 == 0),
+                3 => {
+                    if let Some(d) = h.demo_mut() {
+                        if rnd() % 2 == 0 {
+                            d.plug(kinds[(rnd() % 4) as usize]);
+                        } else if let Some(x) = d.devices().first().map(|x| x.id.clone()) {
+                            d.unplug(&x);
+                        }
+                    }
+                }
+                4 => {
+                    let ids: Vec<String> = h.devices().into_iter().map(|d| d.id).collect();
+                    if !ids.is_empty() {
+                        h.select(&ids[(rnd() % ids.len() as u64) as usize]);
+                    }
+                }
+                5..=8 => {
+                    let devs = h.devices();
+                    if !devs.is_empty() {
+                        let d = &devs[(rnd() % devs.len() as u64) as usize];
+                        let specs = crate::schema::specs_for(d.kind);
+                        let sp = &specs[(rnd() % specs.len() as u64) as usize];
+                        let v = (rnd() % 60_000) as f64 / 7.0 - 4_000.0;
+                        let _ = h.write(&d.id, sp.key, if rnd() % 3 == 0 { sp.default } else { v });
+                    }
+                }
+                9 | 10 => {
+                    waiting.extend(h.take_outbox());
+                    // Answer some, in any order; some are refused.
+                    let n = (rnd() % 4) as usize;
+                    for _ in 0..n.min(waiting.len()) {
+                        let o = waiting.remove((rnd() % waiting.len() as u64) as usize);
+                        let result = if rnd() % 5 == 0 { Err("no".to_string()) } else { Ok(o.change.message) };
+                        h.usb_sent(&o.id, vec![Sent { seq: o.seq, path: o.change.path.clone(), result }]);
+                    }
+                }
+                11 => {
+                    h.step_ramp();
+                }
+                12 => {
+                    if h.phantom_question().is_some() {
+                        let _ = h.answer_phantom(rnd() % 2 == 0);
+                    }
+                }
+                13 => {
+                    let _ = h.create_profile(names[(rnd() % names.len() as u64) as usize]);
+                }
+                14 => {
+                    let all: Vec<String> = h.shown_profiles().names();
+                    let pick = all[(rnd() % all.len() as u64) as usize].clone();
+                    match rnd() % 3 {
+                        0 => {
+                            let _ = h.switch_profile(&pick);
+                        }
+                        1 => {
+                            let _ = h.rename_profile(&pick, names[(rnd() % names.len() as u64) as usize]);
+                        }
+                        _ => {
+                            let _ = h.delete_profile(&pick);
+                        }
+                    }
+                }
+                _ => {
+                    let _ = h.poll();
+                    let _ = h.take_notice();
+                }
+            }
+            if round % 500 == 0 {
+                for d in h.devices() {
+                    for sp in crate::schema::specs_for(d.kind) {
+                        if let Ok(v) = h.read(&d.id, sp.key) {
+                            assert_eq!(sp.validate(v), Ok(v), "{} on {} shows {v} (round {round})", sp.key, d.id);
+                        }
+                    }
+                }
+                if let Some(c) = h.current() {
+                    assert!(h.devices().iter().any(|d| d.id == c.id), "the picked device is listed (round {round})");
+                }
+            }
+        }
+        // Answer everything; let every rise finish.
+        for _ in 0..2_000 {
+            waiting.extend(h.take_outbox());
+            for o in waiting.drain(..) {
+                h.usb_sent(&o.id, vec![answer(&o)]);
+            }
+            if !h.step_ramp() && h.take_outbox().is_empty() {
+                break;
+            }
+        }
+        waiting.extend(h.take_outbox());
+        for o in waiting.drain(..) {
+            h.usb_sent(&o.id, vec![answer(&o)]);
+        }
+        assert!(!h.ramping(), "every rise finishes");
+        assert_eq!(h.take_outbox().len(), 0);
+    }
+
     fn studio_hub() -> Hub {
         let mut h = Hub::default();
         let studio = real("1-1", DeviceKind::Studio);

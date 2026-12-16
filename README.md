@@ -199,9 +199,6 @@ here.
 - **Two-way Link between two real PCs isn't tried yet.** It's tested between
   two copies of Lantern Audio on one PC, and one-way sound has worked between
   two real PCs.
-- **The standalone Lantern Link app and Lantern Audio don't find each other
-  at home yet.** They look for each other on different network ports. Two
-  copies of Lantern Audio find each other fine.
 - **Turning off linking over the internet also removes that pairing,** so you
   need the code again to pair with that PC later.
 - **"Your mix" sent over Link is taken before the Main Out fader and mute,**
