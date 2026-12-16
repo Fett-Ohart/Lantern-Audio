@@ -512,6 +512,18 @@ pub fn plan_apps(g: &Graph, apps: &BTreeMap<String, usize>, moved: &mut Vec<u64>
     out
 }
 
+/// App moves that weren't made (PipeWire stopped answering): forget that
+/// they were planned, so the next round plans them again.
+pub fn retry_app_moves(g: &Graph, not_made: &[Change], moved: &mut Vec<u64>) {
+    for c in not_made {
+        if let Change::Target { id, .. } = c
+            && let Some(n) = g.nodes.iter().find(|n| n.id == *id)
+        {
+            moved.retain(|s| *s != n.serial);
+        }
+    }
+}
+
 /// Which channel an app plays into now, if it's one of ours.
 pub fn app_channel(a: &Node) -> Option<usize> {
     a.sends_to.iter().find_map(|t| (1..CHANNELS.len()).find(|&i| *t == pw_config::channel_node(i)))
@@ -961,6 +973,21 @@ mod tests {
         p.apply(&Change::Target { id: game.id, to: "alsa_output.pci-0000_00_1f.3.analog-stereo".into() }).unwrap();
         let g = parse(&p.dump().unwrap());
         assert!(plan_apps(&g, &apps, &mut moved).is_empty());
+    }
+
+    #[test]
+    fn an_app_move_not_made_is_planned_again() {
+        let (mut p, _) = loaded("apps-retry");
+        let mut apps = BTreeMap::new();
+        apps.insert("Steam game".to_string(), 5usize);
+        let mut moved = Vec::new();
+        let g = parse(&p.dump().unwrap());
+        let c = plan_apps(&g, &apps, &mut moved);
+        assert_eq!(c.len(), 1);
+        assert!(plan_apps(&g, &apps, &mut moved).is_empty(), "planned once");
+        // PipeWire stopped answering before the move was made.
+        retry_app_moves(&g, &c, &mut moved);
+        assert_eq!(plan_apps(&g, &apps, &mut moved), c, "planned again next round");
     }
 
     #[test]

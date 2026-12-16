@@ -12,10 +12,16 @@ Column {
     objectName: "emptystate"
     spacing: 14; width: 520
     Txt { width: parent.width; horizontalAlignment: Text.AlignHCenter; font.pixelSize: 20; text: "Nothing to show yet" }
-    // In demo mode with every pretend device unplugged, the button brings
-    // the pretend devices back instead of offering demo mode again.
+    // In demo mode with the pretend Mic unplugged, the button plugs in a
+    // pretend one instead of offering demo mode again (the other pretend
+    // devices and any demo changes stay as they are).
     Txt { width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; color: es.t.dim
-        text: DeviceHub.demo ? "Plug in " + es.what + " to use this page, or a pretend one on the Devices page."
+        text: DeviceHub.demo ? "Plug in " + es.what + " to use this page, or a pretend one."
                              : "Plug in " + es.what + " to use this page. To look around without any hardware, try demo mode." }
-    PillButton { anchors.horizontalCenter: parent.horizontalCenter; text: DeviceHub.demo ? "Bring back the pretend devices" : "Try demo mode"; primary: true; onClicked: es.tryDemo() }
+    PillButton {
+        objectName: "emptyplug"
+        anchors.horizontalCenter: parent.horizontalCenter; primary: true
+        text: DeviceHub.demo ? "Plug in a pretend Mic" : "Try demo mode"
+        onClicked: { if (DeviceHub.demo) DeviceHub.demo_plug("mic"); else es.tryDemo() }
+    }
 }

@@ -368,12 +368,15 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             changes.extend(sg::plan(&graph, mixer, mic.as_deref(), listen.as_deref()));
             changes.extend(sg::plan_apps(&graph, apps, &mut moved));
         }
-        for c in &changes {
+        for (i, c) in changes.iter().enumerate() {
             if let Err(e) = tools.apply(c) {
                 log::warn!("sound change ({}): {e}", c.kind());
                 if e.ends_with("took too long") {
                     // PipeWire isn't answering: don't wait a few seconds on
-                    // each of the rest. They're planned again next time.
+                    // each of the rest. The mixer's changes are planned
+                    // again next time; app moves are only planned once per
+                    // app, so the ones not made are let go of to try again.
+                    sg::retry_app_moves(&graph, &changes[i..], &mut moved);
                     every = Duration::from_secs(1);
                     break;
                 }

@@ -31,6 +31,7 @@ Item {
     property real noteGainBefore: 0
     property real clockBefore: 0
     property real scrollBefore: 0
+    property int devCount: 0
     property int pageBefore: 0
     property string confBefore: ""
     readonly property var pageNames: ["mixer", "devices", "channel", "mic", "headphones", "routing", "settings", "link"]
@@ -312,13 +313,16 @@ Item {
             var far = findIn(st.pageItem(3), "knob:gate.threshold")
             check("a control far down starts out of sight", far.mapToItem(fl, 0, 0).y > fl.height, far.mapToItem(fl, 0, 0).y)
             far.forceActiveFocus(Qt.TabFocusReason)
-            // Wide ranges: Home and End reach the ends, Page Up jumps a tenth.
-            diagnostics.key(Qt.Key_End)
-            check("End turns a dial all the way up", far.value === far.spec.max, far.value)
+            // Wide ranges: Home goes to the bottom; a level in dB never jumps
+            // up more than 3 dB on one key, so End can't blast the sound.
             diagnostics.key(Qt.Key_Home)
             check("Home turns a dial all the way down", far.value === far.spec.min, far.value)
+            diagnostics.key(Qt.Key_End)
+            check("End raises a dB level by 3 dB at most", far.value > far.spec.min && far.value <= far.spec.min + 3 + 1e-6, far.value)
             diagnostics.key(Qt.Key_PageUp)
-            check("Page Up jumps a tenth of the way", Math.abs(far.value - (far.spec.min + far.span / 10)) <= Math.max(far.spec.step, far.span / 200) + 1e-6, far.value)
+            check("Page Up raises it 3 dB more", Math.abs(far.value - (far.spec.min + 6)) <= far.spec.step + 1e-6, far.value)
+            diagnostics.key(Qt.Key_PageDown)
+            check("Page Down lowers it a tenth of the range", Math.abs(far.value - Math.max(far.spec.min, far.spec.min + 6 - far.span / 10)) <= far.spec.step + 1e-6, far.value)
             far.setValue(far.spec["default"])
         })
         wait()
@@ -1073,11 +1077,15 @@ Item {
         wait(); wait()
         step("empty mic page", function () {
             check("with no Mic or Studio, the Mic page says so", shown(findIn(st.pageItem(3), "emptystate")))
-            DeviceHub.demo_plug("mic")
+            var b = findIn(st.pageItem(3), "emptyplug")
+            st.devCount = win.devices.length
+            check("in demo mode it offers a pretend Mic", b && b.text === "Plug in a pretend Mic", b ? b.text : "")
+            b.clicked()
         })
         wait(); wait()
         step("mic back", function () {
             check("plugging a Mic back in brings the page back", !shown(findIn(st.pageItem(3), "emptystate")))
+            check("and leaves the other pretend devices as they were", win.devices.length === st.devCount + 1, st.devCount + " -> " + win.devices.length)
             // Every pretend device unplugged: no dead end.
             win.page = 1
             win.devices.slice().forEach(function (d) { DeviceHub.demo_unplug(d.id) })

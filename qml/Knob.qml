@@ -112,11 +112,14 @@ Item {
     Keys.onLeftPressed: nudge(-1)
     // Wide ranges (20 Hz to 20 kHz) take forever one step at a time:
     // Page Up and Page Down jump a tenth of the way, Home and End to the ends.
+    // A level in dB (volume, gain) never jumps up: one key goes up 3 dB at
+    // most, so a stray End can't blast the headphones. Down is always fine.
+    readonly property real bigRise: spec.unit === "dB" ? Math.min(span / 10, 3) : span / 10
     Keys.onPressed: (e) => {
-        if (e.key === Qt.Key_PageUp) { setValue(value + span / 10); e.accepted = true }
+        if (e.key === Qt.Key_PageUp) { setValue(value + bigRise); e.accepted = true }
         else if (e.key === Qt.Key_PageDown) { setValue(value - span / 10); e.accepted = true }
         else if (e.key === Qt.Key_Home) { setValue(spec.min); e.accepted = true }
-        else if (e.key === Qt.Key_End) { setValue(spec.max); e.accepted = true }
+        else if (e.key === Qt.Key_End) { setValue(spec.unit === "dB" ? value + bigRise : spec.max); e.accepted = true }
     }
     activeFocusOnTab: true
     Accessible.role: Accessible.Slider
