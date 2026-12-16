@@ -129,6 +129,11 @@ Panel {
                 required property int index
                 readonly property var p: home.pcs[index] || ({ id: "", name: "", short: "", state: "found", code: "", here: false, saved: false, way: "send", mix: "stream", mixName: "", address: "", locked: true, playing: false })
                 objectName: "livepc:" + p.name
+                // The cards go by place in the list, which is sorted by name,
+                // so another PC can move into this card: a half-typed code
+                // was for the PC that was here, so it goes.
+                readonly property string pid: p.id
+                onPidChanged: code.text = ""
                 inset: true
                 width: body.width
                 height: cardCol.y + cardCol.height + 14

@@ -51,7 +51,7 @@ mkdir -p "$work/debian"
 printf 'Source: lantern-audio\n' > "$work/debian/control"
 shlibs=$(cd "$work" && dpkg-shlibdeps -O -e"$root/usr/bin/lantern-audio" 2>/dev/null | sed -n 's/^shlibs:Depends=//p')
 # QML modules the window uses, which the linker can't see.
-qml="qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-templates, qml6-module-qtquick-window, qml6-module-qtqml-workerscript, qml6-module-qt-labs-platform, qt6-qpa-plugins"
+qml="qml6-module-qtqml, qml6-module-qtqml-models, qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-templates, qml6-module-qtquick-window, qml6-module-qtqml-workerscript, qml6-module-qt-labs-platform, qt6-qpa-plugins"
 
 mkdir -p "$root/DEBIAN"
 size=$(du -sk "$root/usr" | cut -f1)

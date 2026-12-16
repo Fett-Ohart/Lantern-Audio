@@ -22,6 +22,7 @@ unsafe extern "C" {
     fn lantern_link_source_new(node_name: *const c_char, description: *const c_char) -> *mut c_void;
     fn lantern_link_source_push(handle: *mut c_void, samples: *const i16, count: usize);
     fn lantern_link_source_queued(handle: *mut c_void) -> usize;
+    fn lantern_link_source_alive(handle: *mut c_void) -> i32;
     fn lantern_link_source_free(handle: *mut c_void);
 }
 
@@ -114,6 +115,12 @@ impl LinkSource {
         // SAFETY: our own live handle.
         unsafe { lantern_link_source_queued(self.handle) }
     }
+
+    /// False once PipeWire dropped it (say PipeWire restarted).
+    pub fn alive(&self) -> bool {
+        // SAFETY: our own live handle.
+        unsafe { lantern_link_source_alive(self.handle) != 0 }
+    }
 }
 
 impl Drop for LinkSource {
@@ -171,10 +178,25 @@ mod tests {
         assert!(heard_blocks > 300, "the Link source plays");
         assert!(heard_peak > sent_peak / 2, "the Link source plays the tone it was given");
         assert!(source.queued() < 48_000, "sound doesn't pile up in the Link source");
-        assert!(from_chat.alive() && hear.alive());
+        assert!(from_chat.alive() && hear.alive() && source.alive());
         drop(hear);
         drop(source);
         drop(from_chat);
+        // A mix that isn't there gives nothing and stops, rather than
+        // falling back to the default output's sound.
+        let mut missing = Capture::new("lantern_audio.mix.not_there", true).expect("a capture is made");
+        let mut missing_blocks = 0usize;
+        for _ in 0..400 {
+            while missing.take_block().is_some() {
+                missing_blocks += 1;
+            }
+            if !missing.alive() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        println!("LINKSOUND missing mix: alive {}, blocks {missing_blocks}", missing.alive());
+        assert!(!missing.alive() && missing_blocks == 0, "a missing mix is never read from another device");
         println!("LINKSOUND PASSED");
     }
 }

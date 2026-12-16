@@ -399,7 +399,8 @@ ApplicationWindow {
                 objectName: "devicenotice"
                 visible: DeviceHub.notice !== ""
                 anchors.horizontalCenter: parent.horizontalCenter
-                anchors.bottom: parent.bottom; anchors.bottomMargin: 20
+                // Above the phantom power question when that's showing too.
+                anchors.bottom: parent.bottom; anchors.bottomMargin: phantomAsk.visible ? phantomAsk.height + 32 : 20
                 width: Math.min(parent.width - 48, noticeText.implicitWidth + 64)
                 height: noticeText.height + 24
                 radius: Math.min(window.t.radius, 12)

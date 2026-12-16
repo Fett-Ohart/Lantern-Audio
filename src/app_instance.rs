@@ -9,6 +9,12 @@
 //!
 //! The two copies talk over a small socket file in the user's runtime
 //! folder (`$XDG_RUNTIME_DIR/lantern-audio.sock`), readable only by them.
+//! Without a runtime folder it goes in a private folder of its own in /tmp
+//! (`/tmp/lantern-audio-$USER`, closed to everyone else).
+//!
+//! The socket is taken before Qt starts (`claim_early`), so two copies
+//! opened at nearly the same moment can't both get going; the window then
+//! starts answering on it (`listen`).
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -34,7 +40,18 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::Mutex;
 use std::time::Duration;
+
+/// The socket this copy took before Qt started, waiting for the window's
+/// `listen`.
+static CLAIMED: Mutex<Option<UnixListener>> = Mutex::new(None);
+
+/// The folder used when there's no runtime folder (rare).
+fn fallback_dir() -> PathBuf {
+    let user = std::env::var("USER").unwrap_or_else(|_| "user".into());
+    std::env::temp_dir().join(format!("lantern-audio-{user}"))
+}
 
 /// Where the socket lives. LANTERN_INSTANCE_SOCKET overrides it (the tests
 /// and the self-test use their own so they never touch a real running copy).
@@ -42,21 +59,58 @@ pub fn socket_path() -> PathBuf {
     if let Some(p) = std::env::var_os("LANTERN_INSTANCE_SOCKET") {
         return PathBuf::from(p);
     }
-    let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| {
-        // No runtime folder (rare): fall back to a per-user name in /tmp.
-        let user = std::env::var("USER").unwrap_or_else(|_| "user".into());
-        std::env::temp_dir().join(format!("lantern-audio-{user}"))
-    });
+    // No runtime folder (rare): fall back to a private per-user folder in
+    // /tmp (see `private_dir`).
+    let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(fallback_dir);
     dir.join("lantern-audio.sock")
+}
+
+/// Make sure a folder is private: a real folder (not a link), owned by this
+/// user and closed to everyone else (0700). It's made that way if it's
+/// missing. Anything else is refused, because another user could have made
+/// it to listen in or to stop the app from starting.
+pub fn private_dir(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    match std::fs::DirBuilder::new().mode(0o700).create(dir) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e),
+    }
+    let refuse = |why: &str| Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{}: {why}", dir.display())));
+    let m = std::fs::symlink_metadata(dir)?;
+    if !m.file_type().is_dir() {
+        return refuse("not a folder");
+    }
+    // This process's user, without an extra library: /proc/self belongs to it.
+    let me = std::fs::metadata("/proc/self")?.uid();
+    if m.uid() != me {
+        return refuse("belongs to another user");
+    }
+    if m.permissions().mode() & 0o777 != 0o700 {
+        return refuse("open to other users");
+    }
+    Ok(())
+}
+
+/// The /tmp fallback folder must be private before the socket in it is
+/// trusted. The runtime folder (and a test's own path) is left as it is.
+fn check_folder(path: &Path) -> std::io::Result<()> {
+    match path.parent() {
+        Some(dir) if dir == fallback_dir() => private_dir(dir),
+        _ => Ok(()),
+    }
 }
 
 /// Whether another copy is running (without asking it to do anything).
 pub fn is_running(path: &Path) -> bool {
-    UnixStream::connect(path).is_ok()
+    check_folder(path).is_ok() && UnixStream::connect(path).is_ok()
 }
 
 /// Ask a running copy to show its window. True if one answered.
 pub fn ask_running_copy_to_show(path: &Path) -> bool {
+    if check_folder(path).is_err() {
+        return false;
+    }
     let Ok(mut s) = UnixStream::connect(path) else { return false };
     let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
     let _ = s.set_write_timeout(Some(Duration::from_secs(2)));
@@ -70,6 +124,7 @@ pub fn ask_running_copy_to_show(path: &Path) -> bool {
 /// Take the socket for this copy. A file left behind by a copy that crashed
 /// is cleared first; a live copy's socket is never taken over.
 pub fn claim(path: &Path) -> std::io::Result<UnixListener> {
+    check_folder(path)?;
     if path.exists() {
         if UnixStream::connect(path).is_ok() {
             return Err(std::io::Error::new(std::io::ErrorKind::AddrInUse, "another copy is running"));
@@ -83,6 +138,14 @@ pub fn claim(path: &Path) -> std::io::Result<UnixListener> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     Ok(l)
+}
+
+/// Take the socket before Qt starts and keep it for the window's `listen`.
+/// Fails with `AddrInUse` when another copy already has it.
+pub fn claim_early(path: &Path) -> std::io::Result<()> {
+    let l = claim(path)?;
+    *CLAIMED.lock().unwrap_or_else(|p| p.into_inner()) = Some(l);
+    Ok(())
 }
 
 /// Answer other copies until the app exits. Calls `on_show` for each
@@ -113,7 +176,10 @@ impl qobject::AppInstance {
             return;
         }
         let path = socket_path();
-        match claim(&path) {
+        // Normally the socket was taken before Qt started; the self-test
+        // takes its own here.
+        let early = CLAIMED.lock().unwrap_or_else(|p| p.into_inner()).take();
+        match early.map_or_else(|| claim(&path), Ok) {
             Ok(listener) => {
                 self.as_mut().rust_mut().get_mut().listening = true;
                 let qt = self.qt_thread();
@@ -179,6 +245,34 @@ mod tests {
         let p = sock("perm");
         let _l = claim(&p).unwrap();
         assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn the_fallback_folder_must_be_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("lantern-inst-{}-private", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        private_dir(&d).unwrap();
+        assert_eq!(std::fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o700, "made closed to others");
+        private_dir(&d).unwrap();
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(private_dir(&d).is_err(), "a folder others can read is refused");
+        // A link to a folder is refused too, even a private one.
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let link = d.with_extension("link");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&d, &link).unwrap();
+        assert!(private_dir(&link).is_err());
+        let _ = std::fs::remove_file(&link);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_socket_taken_early_shuts_out_a_second_copy() {
+        let p = sock("early");
+        let first = claim(&p).unwrap();
+        assert_eq!(claim(&p).unwrap_err().kind(), std::io::ErrorKind::AddrInUse, "before anyone answers on it");
+        drop(first);
     }
 
     #[test]

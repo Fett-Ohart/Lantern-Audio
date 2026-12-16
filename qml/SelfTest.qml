@@ -26,6 +26,10 @@ Item {
     property string simOld: ""
     property string simLocked: ""
     property real gainBefore: 0
+    property real micLightBefore: 0
+    property real studioLightBefore: 0
+    property real noteGainBefore: 0
+    property real clockBefore: 0
     property string confBefore: ""
     readonly property var pageNames: ["mixer", "devices", "channel", "mic", "headphones", "routing", "settings", "link"]
 
@@ -343,7 +347,12 @@ Item {
         waitFor("unticking a route moves it in the device file", function () { return SoundHub.saved_config() !== st.confBefore })
         step("", function () { MixState.setRouted(0, 3, true) })
         waitFor("ticking it again puts the file back as it was", function () { return SoundHub.saved_config() === st.confBefore })
-        step("rename shows after a restart", function () { MixState.rename(3, "Tunes") })
+        step("rename shows after a restart", function () {
+            MixState.rename(3, "Tunes")
+            var i = MixState.liveApps.findIndex((a) => a.name === "Music player")
+            check("renaming a channel leaves each app's channel box on its channel", find("appchannel:" + i).currentText === "Tunes",
+                  find("appchannel:" + i).currentText)
+        })
         waitFor("a renamed channel asks for a restart to show its new name", function () { return SoundHub.rename_pending && SoundHub.saved_config().indexOf("Tunes (Lantern Audio)") >= 0 })
         step("", function () { win.page = 6 })
         waitFor("Settings explains the rename restart", function () { return shown(find("soundrestart")) })
@@ -751,6 +760,46 @@ Item {
             check("the Studio's gain goes higher than the Mic's", JSON.parse(DeviceHub.spec("mic.gain")).max === 69)
             check("the Studio has its own light styles", JSON.parse(DeviceHub.spec("light.mode")).options.length === 3)
         })
+        // The light style box follows the picked device, also when both
+        // devices hold the same style number (their lists differ).
+        step("light style box", function () {
+            var studio = DeviceHub.current_id
+            st.studioLightBefore = v("light.mode")
+            DeviceHub.set_value("light.mode", 1)
+            DeviceHub.select(win.devices.find((d) => d.kind === "mic").id)
+            st.micLightBefore = v("light.mode")
+            DeviceHub.set_value("light.mode", 1)
+            DeviceHub.select(studio)
+            st.pageItem(3).tab = 1
+        })
+        wait()
+        step("", function () {
+            var box = find("choice:light.mode")
+            check("the light style box shows the picked device's own style", box.currentIndex === 1 && box.currentText === "Peak meter"
+                  && find("lightring").s.mode === "Peak meter", box.currentText + " / " + find("lightring").s.mode)
+            // A pick the device refuses (here a style only the Mic has) goes
+            // back to the style that's really set.
+            box.currentIndex = 3
+            box.activated(3)
+            check("a refused light style goes back to the one that's set", near(v("light.mode"), 1) && box.currentIndex === 1 && box.currentText === "Peak meter",
+                  box.currentIndex + " " + box.currentText)
+            box.currentIndex = 2
+            box.activated(2)
+            check("a light style picked in the box is used", near(v("light.mode"), 2) && box.currentIndex === 2, v("light.mode"))
+            DeviceHub.set_value("light.mode", 0)
+            Theme.name = "daylight"
+        })
+        waitFor("a steady light ring is drawn again when the art style changes", function () { return find("lightring").drawnLight })
+        step("", function () { Theme.name = "midnight" })
+        waitFor("and again when it changes back", function () { return !find("lightring").drawnLight })
+        step("", function () {
+            var studio = DeviceHub.current_id
+            DeviceHub.set_value("light.mode", st.studioLightBefore)
+            DeviceHub.select(win.devices.find((d) => d.kind === "mic").id)
+            DeviceHub.set_value("light.mode", st.micLightBefore)
+            DeviceHub.select(studio)
+            st.pageItem(3).tab = 0
+        })
         step("", function () { win.page = 4 })
         wait(); wait()
         step("headphones", function () {
@@ -858,6 +907,19 @@ Item {
             check("real devices can't be unplugged from the app", !DeviceHub.demo_unplug(studio.id))
         })
         shot("midnight-devices-real")
+        step("a busy device on the Mic page", function () {
+            DeviceHub.select(win.devices.find((d) => d.kind === "mic").id)
+            win.page = 3
+        })
+        wait(); wait()
+        step("", function () {
+            var picker = findIn(st.pageItem(3), "devicepicker")
+            check("the Mic page moves off a busy device to one that works", DeviceHub.current_kind === "studio"
+                  && !shown(findIn(st.pageItem(3), "emptystate")) && picker.currentText.indexOf(st.simStudio) >= 0,
+                  DeviceHub.current_kind + " " + picker.currentText)
+            win.page = 1
+        })
+        wait()
         step("read again after changes", function () { DeviceHub.refresh() })
         waitFor("Look again reads the Studio afresh", function () { return !DeviceHub.scanning && DeviceHub.current_kind === "studio" })
         step("changes reached the Studio", function () {
@@ -912,6 +974,24 @@ Item {
             check("the question is shown, with the profile's name", shown(find("phantomask")) && find("phantomask:text").text.indexOf("“Loud”") >= 0)
         })
         shot("midnight-phantom-ask")
+        step("a note while the question is up", function () {
+            st.noteGainBefore = v("mic.gain")
+            DeviceHub.sim_ignore_changes(st.simStudio, true)
+            DeviceHub.set_value("mic.gain", 40)
+        })
+        waitFor("a change the device didn't take is put back while the question is up", function () {
+            return DeviceHub.notice !== "" && near(v("mic.gain"), st.noteGainBefore) }, function () { return v("mic.gain") + " " + DeviceHub.notice })
+        step("", function () {
+            var n = find("devicenotice"), q = find("phantomask")
+            var noteBottom = n.mapToItem(null, 0, n.height).y, askTop = q.mapToItem(null, 0, 0).y
+            check("the note sits above the phantom power question, not under it", shown(n) && shown(q) && noteBottom <= askTop,
+                  noteBottom + " / " + askTop)
+        })
+        shot("midnight-note-and-phantom-ask")
+        step("", function () {
+            DeviceHub.sim_ignore_changes(st.simStudio, false)
+            DeviceHub.clear_notice()
+        })
         step("phantom power answered", function () {
             find("phantomask:on").clicked()
             check("saying yes turns it on and the question goes", near(v("studio.phantom"), 1) && !shown(find("phantomask")), v("studio.phantom"))
@@ -1011,6 +1091,10 @@ Item {
             check("the locked device can be unplugged", DeviceHub.sim_unplug(st.simLocked))
             win.page = 1
         })
+        wait()
+        step("", function () {
+            check("with the rule removed and no gear locked, the allow panel goes", !shown(find("accesspanel")))
+        })
         step("other app closed", function () {
             DeviceHub.sim_fix(st.simMic)
             DeviceHub.refresh()
@@ -1096,6 +1180,43 @@ Item {
             check("demo profiles never reach your own saved profiles", diagnostics.saved_profiles().indexOf("Evening stream") < 0
                   && diagnostics.saved_profiles().indexOf("Podcast") < 0)
         })
+
+        // Pretend meters and the light ring stop while the window is hidden
+        // in the tray or minimized (the pages themselves stay visible then).
+        step("", function () {
+            win.trayTestMode = 1; win.page = 3; st.pageItem(3).tab = 1
+            find("choice:light.mode").choose(find("lightring").modes.indexOf("Spectrum"))
+        })
+        wait()
+        step("animations while shown", function () {
+            check("the light ring moves while the window shows", find("lightring").moving && find("lightring").animating)
+            win.page = 0
+        })
+        wait()
+        step("", function () {
+            check("pretend meters move while the window shows", st.pageItem(0).animating)
+            win.hideToTray()
+        })
+        wait()
+        step("", function () {
+            st.clockBefore = st.pageItem(0).clock
+            check("pretend meters stop while the window is hidden in the tray", !win.visible && st.pageItem(0).visible && !st.pageItem(0).animating)
+            win.page = 3
+        })
+        wait(); wait()
+        step("", function () {
+            check("pretend meters really stand still while hidden", st.pageItem(0).clock === st.clockBefore)
+            check("the light ring stops while the window is hidden in the tray", find("lightring").visible && !find("lightring").animating)
+            win.showFromTray()
+        })
+        wait()
+        step("", function () {
+            check("the light ring moves again once the window is back", find("lightring").animating)
+            st.pageItem(3).tab = 0
+            win.page = 0
+        })
+        wait()
+        step("", function () { check("pretend meters move again once the window is back", st.pageItem(0).animating) })
 
         // Tray and window buttons
         step("", function () { win.page = 6; win.trayTestMode = 1 })

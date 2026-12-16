@@ -3,8 +3,10 @@
 //! Lantern Audio.
 //!
 //! Run with no arguments to open the window. The command-line tools below are
-//! kept for testing. Everything so far is read-only: it never writes settings,
-//! never sends images to a display, and never touches firmware.
+//! kept for testing. The window changes a Mic's or Studio's settings, each
+//! one checked first (see `crate::beacn_model::checked_change`), and
+//! beacn-lib's guard lets only setting changes through, never firmware
+//! commands (see `crate::usb_backend`). Nothing sends images to a display.
 
 mod app_instance;
 mod app_settings;
@@ -159,6 +161,25 @@ fn open_window() -> i32 {
         return 0;
     }
 
+    // Take the single-copy socket now, before Qt starts, so two copies
+    // opened at nearly the same moment can't both open the devices and both
+    // write the profiles. The window starts answering on it once it's up.
+    if !selftest {
+        let path = app_instance::socket_path();
+        match app_instance::claim_early(&path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+                // Another copy got there first and is still starting.
+                if std::env::var("LANTERN_LOGIN").is_err() {
+                    app_instance::ask_running_copy_to_show(&path);
+                    println!("Lantern Audio is already running, so its window was brought up.");
+                }
+                return 0;
+            }
+            Err(e) => log::warn!("couldn't set up {}: {e}", path.display()),
+        }
+    }
+
     // If this copy was moved (an AppImage in a new folder, say), point the
     // login entry at it.
     if !selftest {
@@ -245,13 +266,14 @@ pub(crate) fn test_drag(x1: f64, y1: f64, x2: f64, y2: f64, steps: i32) -> bool 
     unsafe { lantern_test_drag(x1, y1, x2, y2, steps) }
 }
 
-/// Self-test: one mouse-wheel step in the app's window.
+/// Self-test: save a picture of the app's window.
 pub(crate) fn test_grab(path: &str) -> bool {
     let Ok(path) = std::ffi::CString::new(path) else { return false };
     // SAFETY: the string lives past the call; only reads the app's own window.
     unsafe { lantern_test_grab(path.as_ptr()) }
 }
 
+/// Self-test: one mouse-wheel step in the app's window.
 pub(crate) fn test_wheel(x: f64, y: f64, dy: i32) -> bool {
     // SAFETY: only sends an ordinary wheel event to the app's own window.
     unsafe { lantern_test_wheel(x, y, dy) }

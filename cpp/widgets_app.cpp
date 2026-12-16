@@ -115,7 +115,9 @@ bool lantern_test_wheel(double x, double y, int dy)
 // The desktop's own file window (on KDE through its own dialog or the
 // desktop portal), so it looks and works like every other app's.
 #include <QtWidgets/QFileDialog>
+#include <QtWidgets/QMessageBox>
 #include <QtCore/QDir>
+#include <QtCore/QFileInfo>
 #include <QtCore/QByteArray>
 #include <cstring>
 #include <cstdlib>
@@ -131,9 +133,24 @@ char* lantern_pick_file(bool save, const char* title_utf8, const char* suggested
     QString path;
     if (save) {
         const QString start = QDir::home().filePath(QString::fromUtf8(suggested_name_utf8));
-        path = QFileDialog::getSaveFileName(nullptr, title, start, filter);
-        if (!path.isEmpty() && !path.endsWith(QStringLiteral(".json"), Qt::CaseInsensitive))
+        // The window itself adds ".json" to a name typed without it, so its
+        // "Replace the file?" question covers the name that's really used.
+        QFileDialog dialog(nullptr, title, start, filter);
+        dialog.setAcceptMode(QFileDialog::AcceptSave);
+        dialog.setFileMode(QFileDialog::AnyFile);
+        dialog.setDefaultSuffix(QStringLiteral("json"));
+        if (dialog.exec() == QDialog::Accepted && !dialog.selectedFiles().isEmpty())
+            path = dialog.selectedFiles().constFirst();
+        // Some desktop file windows don't add it: add it here, and ask
+        // before replacing a file the window didn't ask about.
+        if (!path.isEmpty() && QFileInfo(path).suffix().isEmpty()) {
             path += QStringLiteral(".json");
+            if (QFileInfo::exists(path)
+                && QMessageBox::question(nullptr, title,
+                       QStringLiteral("%1 already exists. Replace it?").arg(QFileInfo(path).fileName()))
+                    != QMessageBox::Yes)
+                path.clear();
+        }
     } else {
         path = QFileDialog::getOpenFileName(nullptr, title, QDir::homePath(), filter);
     }

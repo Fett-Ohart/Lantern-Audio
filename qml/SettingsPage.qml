@@ -114,11 +114,13 @@ Flickable {
             }
             Txt { text: "When I log in"; height: 30; verticalAlignment: Text.AlignVCenter }
             Drop {
+                id: loginBox
                 objectName: "loginaction"
                 width: 280; implicitHeight: 30; size: 12; textColor: page.t.text
                 model: ["Don't start Lantern Audio", "Start it in the tray"]
                 currentIndex: page.startAtLogin ? 1 : 0
-                onActivated: (i) => page.startAtLoginPicked(i === 1)
+                // If it couldn't be changed, show what's really set again.
+                onActivated: (i) => { page.startAtLoginPicked(i === 1); loginBox.currentIndex = Qt.binding(() => page.startAtLogin ? 1 : 0) }
             }
             Txt { text: "Title bar"; height: 30; verticalAlignment: Text.AlignVCenter }
             Drop {

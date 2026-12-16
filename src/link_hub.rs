@@ -436,6 +436,9 @@ impl qobject::LinkHub {
         if self.rust().live.is_some() {
             return true;
         }
+        // A report left from an earlier try (or the test listener) isn't
+        // about this start.
+        self.as_mut().set_net_report(QString::default());
         let lock = match crate::link_net::app_lock() {
             Ok(l) => l,
             Err(f) => {
@@ -467,6 +470,9 @@ impl qobject::LinkHub {
                 true
             }
             Err(e) => {
+                // Only fixed words go in the report: no addresses or names.
+                let kind = if e.plain().contains("in use") { "Link's network port was already in use" } else { "Link couldn't open its network port" };
+                self.as_mut().set_net_report(QString::from(&crate::link_net::failure_report("starting Link at home", kind, None)));
                 self.set_live_error(QString::from(&e.plain()));
                 false
             }

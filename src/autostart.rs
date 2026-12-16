@@ -76,7 +76,7 @@ pub fn entry(program: &Path) -> Option<String> {
          Name=Lantern Audio\n\
          Comment=Keeps your audio gear's settings and waits in the tray\n\
          Exec={exec} login\n\
-         Icon=lantern-audio\n\
+         Icon=io.github.fett_ohart.LanternAudio\n\
          Terminal=false\n\
          NoDisplay=true\n\
          X-GNOME-Autostart-enabled=true\n\
@@ -170,6 +170,10 @@ mod tests {
         assert!(e.contains("\nTerminal=false\n"));
         assert!(e.contains(MARK));
         assert_eq!(e.lines().filter(|l| l.starts_with("Exec=")).count(), 1);
+        // The same icon name the packages install and the main entry uses.
+        let main = include_str!("../packaging/linux/io.github.fett_ohart.LanternAudio.desktop");
+        let icon = main.lines().find(|l| l.starts_with("Icon=")).unwrap();
+        assert!(e.lines().any(|l| l == icon), "{icon}");
     }
 
     #[test]

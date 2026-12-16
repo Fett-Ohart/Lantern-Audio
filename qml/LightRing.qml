@@ -4,6 +4,7 @@
 // settings. Styles are matched by name, since the Mic and Studio have
 // different lists. It only animates while it's on screen.
 import QtQuick
+import QtQuick.Window
 import LanternAudio
 
 Item {
@@ -38,18 +39,28 @@ Item {
     // The pretend voice level, moving a little.
     function voice() { return ring.live ? ring.level : ring.level * (0.55 + 0.45 * (0.5 + 0.5 * Math.sin(ring.clock * 3.1))) }
 
+    // On screen for real: the window isn't hidden in the tray or minimized
+    // (the ring itself stays visible then).
+    readonly property bool onScreen: ring.visible && Window.window !== null && Window.window.visible
+                                     && Window.window.visibility !== Window.Minimized
+    readonly property bool animating: ring.onScreen && ring.moving
     FrameAnimation {
-        running: ring.visible && ring.moving
+        running: ring.animating
         onTriggered: { ring.clock += frameTime * (0.6 + ring.s.speed * 0.5); canvas.requestPaint() }
     }
     onSChanged: canvas.requestPaint()
+    // The mic body's colours come from the art style.
+    onTChanged: canvas.requestPaint()
     onLevelChanged: if (ring.live && ring.visible) canvas.requestPaint()
 
+    // Whether the last drawing used the light art style's colours (for the self-test).
+    property bool drawnLight: false
     Canvas {
         id: canvas
         anchors.fill: parent
         onPaint: {
             var g = getContext("2d"); g.reset()
+            ring.drawnLight = ring.t.light === true
             var cx = width / 2, cy = height / 2, r = width / 2 - 22, n = 24
             var s = ring.s, b = Math.max(0.08, s.bright), lvl = ring.voice()
             // body of the mic, seen from above

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Lantern Audio contributors
 //! The hub joins every backend into one list for the window: real devices
-//! found by the read-only scan, plus pretend ones while demo mode is on.
+//! found by the live USB watcher, plus pretend ones while demo mode is on.
 //!
 //! It also remembers which device each page is showing, and keeps the
 //! profiles: every change goes into the active profile, and a profile's
@@ -276,9 +276,10 @@ pub struct Hub {
     /// True once the person picked a device themselves; until then a better
     /// one (a working Mic or Studio) that shows up later is picked instead.
     picked_by_hand: bool,
-    /// A profile raising headphone volume: the device and the level it's
-    /// heading for, a few dB at a time (see `step_ramp`).
-    ramp: Option<(String, f64)>,
+    /// Profiles raising headphone volume: each device and the level it's
+    /// heading for, a few dB at a time (see `step_ramp`). One entry per
+    /// device, so a profile put on two devices raises both.
+    ramp: Vec<(String, f64)>,
     /// A profile that wants phantom power on: the device and the profile's
     /// name. It waits for the person to say yes in the window.
     phantom_ask: Option<(String, String)>,
@@ -431,6 +432,10 @@ impl Hub {
         };
         log::debug!("{}: {id} {key} = {value}", backend.name());
         let stored = backend.write(id, key, value)?;
+        if key == "studio.phantom" && self.phantom_ask.as_ref().is_some_and(|(ask, _)| ask == id) {
+            // Setting phantom power by hand answers a profile's question.
+            self.phantom_ask = None;
+        }
         if let Some(dev) = backend.device(id) {
             self.store_for(dev.pretend).record(dev.kind, key, stored);
         }
@@ -479,9 +484,7 @@ impl Hub {
     /// off by a profile; turning it on waits for the person's yes, since some
     /// microphones can be harmed by it.
     fn apply_to(&mut self, dev: &DeviceInfo, profile: &Profile) {
-        if self.ramp.as_ref().is_some_and(|(id, _)| *id == dev.id) {
-            self.ramp = None;
-        }
+        self.ramp.retain(|(id, _)| *id != dev.id);
         if self.phantom_ask.as_ref().is_some_and(|(id, _)| *id == dev.id) {
             self.phantom_ask = None;
         }
@@ -491,8 +494,8 @@ impl Hub {
                     self.phantom_ask = Some((dev.id.clone(), profile.name.clone()));
                 }
                 Ok(cur) if key == "headphones.level" && v > cur + RAMP_STEP_DB => {
-                    self.ramp = Some((dev.id.clone(), v));
-                    self.step_ramp();
+                    self.ramp.push((dev.id.clone(), v));
+                    self.step_one(&dev.id);
                 }
                 Ok(cur) if (cur - v).abs() > 1e-9 => {
                     if let Err(e) = self.write(&dev.id, &key, v) {
@@ -520,10 +523,22 @@ impl Hub {
     }
 
     /// Copy a device's current settings into the active profile.
+    ///
+    /// Two settings are left out while the profile is still on its way to
+    /// them: phantom power while the window is asking about it (the device
+    /// is off but the profile wants it on), and headphone volume while it is
+    /// still rising. Otherwise the half-way state would replace what the
+    /// profile asked for.
     fn snapshot(&mut self, dev: &DeviceInfo) {
         let Ok(keys) = self.backend_for(&dev.id).and_then(|b| b.keys(&dev.id)) else { return };
-        let values: Vec<(&str, f64)> =
-            keys.into_iter().filter(|k| keepable(dev.kind, k)).filter_map(|k| self.read(&dev.id, k).ok().map(|v| (k, v))).collect();
+        let asking = self.phantom_ask.as_ref().is_some_and(|(id, _)| *id == dev.id);
+        let rising = self.ramp.iter().any(|(id, _)| *id == dev.id);
+        let values: Vec<(&str, f64)> = keys
+            .into_iter()
+            .filter(|k| keepable(dev.kind, k))
+            .filter(|k| !(asking && *k == "studio.phantom") && !(rising && *k == "headphones.level"))
+            .filter_map(|k| self.read(&dev.id, k).ok().map(|v| (k, v)))
+            .collect();
         let store = self.store_for(dev.pretend);
         for (k, v) in values {
             store.record(dev.kind, k, v);
@@ -532,32 +547,53 @@ impl Hub {
 
     /// One step of a headphone volume rise. True while there's more to do;
     /// the window calls this on a short timer while `ramping()`.
+    /// Every device that is rising takes one step.
     pub fn step_ramp(&mut self) -> bool {
-        let Some((id, target)) = self.ramp.clone() else { return false };
-        let Ok(cur) = self.read(&id, "headphones.level") else {
-            self.ramp = None;
-            return false;
-        };
-        let next = (cur + RAMP_STEP_DB).min(target);
-        if self.write(&id, "headphones.level", next).is_err() || next >= target {
-            self.ramp = None;
-            return false;
+        let ids: Vec<String> = self.ramp.iter().map(|(id, _)| id.clone()).collect();
+        for id in ids {
+            self.step_one(&id);
         }
-        true
+        self.ramping()
+    }
+
+    /// One step for one device; it leaves the list once it gets there or a
+    /// step fails.
+    fn step_one(&mut self, id: &str) {
+        let Some(target) = self.ramp.iter().find(|(d, _)| d == id).map(|(_, t)| *t) else { return };
+        let done = match self.read(id, "headphones.level") {
+            Ok(cur) => {
+                let next = (cur + RAMP_STEP_DB).min(target);
+                self.write(id, "headphones.level", next).is_err() || next >= target
+            }
+            Err(_) => true,
+        };
+        if done {
+            self.ramp.retain(|(d, _)| d != id);
+        } else if let Some(dev) = self.backend_for(id).ok().and_then(|b| b.device(id)) {
+            // The step's own change put the half-way level in the profile;
+            // the profile still wants the level it's heading for.
+            self.store_for(dev.pretend).record(dev.kind, "headphones.level", target);
+        }
     }
 
     pub fn ramping(&self) -> bool {
-        self.ramp.is_some()
+        !self.ramp.is_empty()
     }
 
-    /// Stop a headphone volume rise (the person turned the volume themselves).
+    /// Stop every headphone volume rise (the person turned the volume
+    /// themselves).
     pub fn stop_ramp(&mut self) {
-        self.ramp = None;
+        self.ramp.clear();
     }
 
     /// The profile waiting to turn phantom power on, if any.
+    /// Hidden once phantom power already reads on (for example the person
+    /// turned it on by hand), so "Leave it off" can't turn it off again.
     pub fn phantom_question(&self) -> Option<&str> {
-        self.phantom_ask.as_ref().filter(|(id, _)| self.read(id, "studio.phantom").is_ok()).map(|(_, p)| p.as_str())
+        self.phantom_ask
+            .as_ref()
+            .filter(|(id, _)| self.read(id, "studio.phantom").is_ok_and(|v| v < 0.5))
+            .map(|(_, p)| p.as_str())
     }
 
     /// The person's answer: turn phantom power on, or leave it off (and the
@@ -1175,6 +1211,63 @@ mod tests {
         h.switch_profile("Ribbon").unwrap();
         h.switch_profile("Condenser").unwrap();
         assert_eq!(h.phantom_question(), None);
+    }
+
+    #[test]
+    fn a_profile_raises_headphones_on_every_device() {
+        let mut h = studio_hub();
+        h.usb_found(real("1-2", DeviceKind::Studio), Some(crate::beacn_model::default_settings(DeviceKind::Studio, beacn_lib::version::VersionNumber(1, 3, 2, 40))));
+        h.write("usb:1-1", "headphones.level", -6.0).unwrap();
+        h.create_profile("Loud").unwrap();
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        h.write("usb:1-1", "headphones.level", -40.0).unwrap();
+        h.write("usb:1-2", "headphones.level", -40.0).unwrap();
+        h.switch_profile("Loud").unwrap();
+        assert!(h.ramping());
+        let mut steps = 0;
+        while h.step_ramp() {
+            steps += 1;
+            assert!(steps < 100);
+        }
+        assert_eq!(h.read("usb:1-1", "headphones.level"), Ok(-6.0), "the first device gets there too");
+        assert_eq!(h.read("usb:1-2", "headphones.level"), Ok(-6.0));
+        assert!(h.shown_profiles().active().values(DeviceKind::Studio).contains(&("headphones.level".into(), -6.0)));
+    }
+
+    #[test]
+    fn a_device_answer_mid_way_does_not_change_the_profile() {
+        let mut h = studio_hub();
+        h.write("usb:1-1", "headphones.level", -6.0).unwrap();
+        h.write("usb:1-1", "studio.phantom", 1.0).unwrap();
+        h.create_profile("Loud").unwrap();
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        h.write("usb:1-1", "headphones.level", -40.0).unwrap();
+        h.write("usb:1-1", "studio.phantom", 0.0).unwrap();
+        h.switch_profile("Loud").unwrap();
+        assert!(h.ramping());
+        assert_eq!(h.phantom_question(), Some("Loud"));
+        // The device answers while the volume is half-way and the question
+        // is still showing.
+        h.usb_sent("usb:1-1", vec![]);
+        let kept = h.shown_profiles().active().values(DeviceKind::Studio);
+        assert!(kept.contains(&("headphones.level".into(), -6.0)), "{kept:?}");
+        assert!(kept.contains(&("studio.phantom".into(), 1.0)), "{kept:?}");
+    }
+
+    #[test]
+    fn phantom_turned_on_by_hand_answers_the_question() {
+        let mut h = studio_hub();
+        h.write("usb:1-1", "studio.phantom", 1.0).unwrap();
+        h.create_profile("Condenser").unwrap();
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        h.write("usb:1-1", "studio.phantom", 0.0).unwrap();
+        h.switch_profile("Condenser").unwrap();
+        assert_eq!(h.phantom_question(), Some("Condenser"));
+        h.write("usb:1-1", "studio.phantom", 1.0).unwrap();
+        assert_eq!(h.phantom_question(), None);
+        // A late "Leave it off" can't turn it off again.
+        h.answer_phantom(false).unwrap();
+        assert_eq!(h.read("usb:1-1", "studio.phantom"), Ok(1.0));
     }
 
     #[test]

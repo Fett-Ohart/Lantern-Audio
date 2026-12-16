@@ -237,12 +237,24 @@ fn expand(path: &str) -> Vec<String> {
 
 /// The settings a device of this kind and firmware has, each with its
 /// message. Keys whose message the firmware doesn't have are left out.
+///
+/// Building the list turns a few hundred messages through serde, which is
+/// slow, and it's asked for on every read and change. So each (kind,
+/// firmware) list is built once and kept.
 pub fn entries(kind: DeviceKind, v: VersionNumber) -> Vec<Entry> {
+    type Cached = (DeviceKind, VersionNumber, Vec<Entry>);
+    static CACHE: std::sync::Mutex<Vec<Cached>> = std::sync::Mutex::new(Vec::new());
+    let mut cache = CACHE.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((_, _, list)) = cache.iter().find(|(k, w, _)| *k == kind && *w == v) {
+        return list.clone();
+    }
     let t = device_type(kind);
-    all_entries(kind, v)
+    let list: Vec<Entry> = all_entries(kind, v)
         .into_iter()
         .filter(|en| expand(&en.path).iter().all(|p| getter(p).is_some_and(|m| m.is_valid_for(t, v))))
-        .collect()
+        .collect();
+    cache.push((kind, v, list.clone()));
+    list
 }
 
 /// True when a device of this kind and firmware has this setting, either
@@ -562,6 +574,23 @@ mod tests {
     const NEW: VersionNumber = VersionNumber(1, 3, 2, 40);
     const ALL: [VersionNumber; 3] = [OLD, BOUNDARY, NEW];
     const AUDIO: [DeviceKind; 2] = [DeviceKind::Mic, DeviceKind::Studio];
+
+    #[test]
+    fn kept_entries_match_a_fresh_build() {
+        for kind in AUDIO {
+            for v in ALL {
+                let t = device_type(kind);
+                let fresh: Vec<Entry> = all_entries(kind, v)
+                    .into_iter()
+                    .filter(|en| expand(&en.path).iter().all(|p| getter(p).is_some_and(|m| m.is_valid_for(t, v))))
+                    .collect();
+                // The first call builds the list, the second comes from the
+                // kept copy; both must be the same as building it fresh.
+                assert_eq!(entries(kind, v), fresh, "{kind:?} {v:?}");
+                assert_eq!(entries(kind, v), fresh, "{kind:?} {v:?} (kept)");
+            }
+        }
+    }
 
     #[test]
     fn every_entry_is_a_real_device_message() {

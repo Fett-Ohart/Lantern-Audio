@@ -17,12 +17,16 @@ Flickable {
     signal tryDemo()
     readonly property var t: Theme.c
     // A device that can't be opened for lack of permission brings up the
-    // allow button; it stays up afterwards to show how it went.
+    // allow button; it stays up afterwards to show how it went, until the
+    // rule is removed again.
     readonly property bool needAccess: devices.some((d) => d.error === UsbAccess.permission_problem())
     property bool askedHere: false
     Connections {
         target: UsbAccess
         function onAskingChanged() { if (UsbAccess.asking && page.needAccess) page.askedHere = true }
+        // Once the rule is gone again (removed in Settings) and nothing needs
+        // it, the panel goes until a device needs it again.
+        function onInstalledChanged() { if (UsbAccess.installed === "no" && !page.needAccess) page.askedHere = false }
     }
     readonly property bool mixPicked: DeviceHub.current_kind === "mix" || DeviceHub.current_kind === "mixcreate"
     contentWidth: width; contentHeight: Math.max(height, content.height + 40)

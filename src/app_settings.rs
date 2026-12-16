@@ -43,6 +43,7 @@ pub mod qobject {
     }
 }
 
+use cxx_qt::CxxQtType;
 use cxx_qt_lib::QString;
 use std::pin::Pin;
 use std::path::{Path, PathBuf};
@@ -163,9 +164,20 @@ pub fn store(path: &Path, s: &Saved) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
+/// The demo setting to write to the file. Demo mode turned on for one run
+/// from the command line or LANTERN_DEMO=1 isn't kept for later starts: the
+/// file keeps what it said before. Turning demo mode off is always kept.
+pub fn demo_to_save(shown: bool, from_env: bool, saved: bool) -> bool {
+    if from_env && shown { saved } else { shown }
+}
+
 pub struct AppSettingsRust {
     theme: QString,
     demo: bool,
+    /// Demo mode was turned on for this run only (`lantern-audio demo` or
+    /// LANTERN_DEMO=1), and what the settings file said before.
+    demo_env: bool,
+    demo_saved: bool,
     close_action: QString,
     minimize_action: QString,
     start_in_tray: bool,
@@ -187,6 +199,8 @@ impl Default for AppSettingsRust {
         Self {
             theme: QString::from(&saved.theme),
             demo: demo_env || saved.demo,
+            demo_env,
+            demo_saved: saved.demo,
             close_action: QString::from(&saved.close_action),
             minimize_action: QString::from(&saved.minimize_action),
             start_in_tray: saved.start_in_tray,
@@ -204,7 +218,7 @@ impl qobject::AppSettings {
         let Some(path) = settings_path() else { return };
         let s = Saved {
             theme: self.theme().to_string(),
-            demo: *self.demo(),
+            demo: demo_to_save(*self.demo(), self.rust().demo_env, self.rust().demo_saved),
             close_action: self.close_action().to_string(),
             minimize_action: self.minimize_action().to_string(),
             start_in_tray: *self.start_in_tray(),
@@ -235,6 +249,18 @@ mod tests {
         let d = std::env::temp_dir().join(format!("lantern-test-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d.join("lantern-audio").join("settings.json")
+    }
+
+    #[test]
+    fn demo_mode_for_one_run_is_not_kept() {
+        // Started with `lantern-audio demo`: the file keeps what it had.
+        assert!(!demo_to_save(true, true, false));
+        assert!(demo_to_save(true, true, true));
+        // Turned off in that run: off is kept.
+        assert!(!demo_to_save(false, true, true));
+        // A normal start: whatever the person picked is kept.
+        assert!(demo_to_save(true, false, false));
+        assert!(!demo_to_save(false, false, true));
     }
 
     #[test]

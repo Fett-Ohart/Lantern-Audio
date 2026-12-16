@@ -128,6 +128,9 @@ void start_slot(Meters *m, Slot *s) {
         PW_KEY_STREAM_MONITOR, "true",
         PW_KEY_NODE_PASSIVE, "true",
         PW_KEY_NODE_DONT_RECONNECT, "true",
+        // A meter whose node is missing shows nothing rather than the
+        // default output's sound (WirePlumber 0.5 falls back otherwise).
+        "node.dont-fallback", "true",
         PW_KEY_TARGET_OBJECT, s->name.c_str(),
         PW_KEY_STREAM_CAPTURE_SINK, s->sink ? "true" : "false",
         PW_KEY_APP_NAME, "Lantern Audio meters",

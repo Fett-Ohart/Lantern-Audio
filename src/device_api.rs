@@ -9,11 +9,11 @@
 //! Today two backends exist:
 //!
 //! - `DemoBackend` (pretend devices kept in memory, for demo mode and tests)
-//! - `ScanBackend` (lists real devices read-only; settings come later)
+//! - `ScanBackend` (real devices found by the live USB watcher: their
+//!   settings are read, and checked changes are sent to them)
 //!
-//! The real hardware backend will implement the same trait, so the screens
-//! don't change when it arrives, and the shared checks in [`contract`] run
-//! against every backend.
+//! The screens don't care which backend a device comes from, and the shared
+//! checks in [`contract`] run against every backend.
 //!
 //! Every setting is a plain number (`f64`). On/off settings are 0 or 1, a
 //! choice is the index of the option, and a colour is `0xRRGGBB`. Each

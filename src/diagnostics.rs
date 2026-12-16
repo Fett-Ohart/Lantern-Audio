@@ -55,12 +55,12 @@ pub mod qobject {
         #[qinvokable]
         fn drag(self: &Diagnostics, x1: f64, y1: f64, x2: f64, y2: f64, steps: i32) -> bool;
 
-        /// One mouse-wheel step (120 = one notch up). Only for the self-test.
         /// Save a picture of the whole window, popups included, into the
         /// screenshot folder. Only for the self-test.
         #[qinvokable]
         fn grab_window(self: &Diagnostics, file: &QString) -> bool;
 
+        /// One mouse-wheel step (120 = one notch up). Only for the self-test.
         #[qinvokable]
         fn wheel(self: &Diagnostics, x: f64, y: f64, dy: i32) -> bool;
 

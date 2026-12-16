@@ -182,7 +182,9 @@ pub fn message(outcome: Outcome, removing: bool, steamos: bool) -> String {
         Outcome::Cancelled => "Nothing was changed. Press the button again when you're ready.".into(),
         Outcome::NotAllowed if steamos => "SteamOS doesn't set a password for you, so the password box can't open yet. Open System Settings, go to Users, pick your user and choose Change Password. Then press the button again.".into(),
         Outcome::NotAllowed => "Your password wasn't accepted, or this user isn't allowed to make changes. Nothing was changed. You can try again, or ask the person who looks after this computer.".into(),
+        Outcome::NoPrompt if removing => "This system has no password prompt for apps (polkit), so Lantern Audio can't remove the rule itself.".into(),
         Outcome::NoPrompt => "This system has no password prompt for apps (polkit), so Lantern Audio can't add the rule itself. Installing Lantern Audio from your system's app store or a package adds it instead.".into(),
+        Outcome::Failed if removing => "Something went wrong while removing the rule, so it may still be there. Please try again, or send a bug report.".into(),
         Outcome::Failed => "Something went wrong while adding the rule, so nothing may have changed. Please try again, or send a bug report.".into(),
     }
 }
@@ -405,6 +407,18 @@ mod tests {
         assert!(message(Outcome::NotAllowed, false, true).contains("System Settings, go to Users"));
         assert!(!message(Outcome::NotAllowed, false, false).contains("SteamOS"));
         assert!(message(Outcome::Cancelled, false, false).starts_with("Nothing was changed"));
+    }
+
+    #[test]
+    fn removing_gets_its_own_words() {
+        for o in [Outcome::Done, Outcome::NoPrompt, Outcome::Failed] {
+            let m = message(o, true, false);
+            assert!(!m.contains("add"), "{o:?} while removing: {m}");
+        }
+        assert!(message(Outcome::NoPrompt, true, false).contains("can't remove the rule itself"));
+        assert!(message(Outcome::Failed, true, false).contains("it may still be there"));
+        assert!(message(Outcome::NoPrompt, false, false).contains("can't add the rule itself"));
+        assert!(message(Outcome::Failed, false, false).contains("while adding the rule"));
     }
 
     #[test]

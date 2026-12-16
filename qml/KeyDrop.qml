@@ -12,7 +12,11 @@ Drop {
     readonly property int chosen: { DeviceHub.revision; return Math.round(DeviceHub.value(kd.key)) }
     objectName: "choice:" + key
     model: spec.options || []
-    currentIndex: chosen
+    // Depends on the model too: a new list (another device picked) puts the
+    // box back to the first entry, even when the value itself is the same.
+    // (A bare read of the model would be dropped when the QML is compiled.)
+    function shownIndex() { return kd.model !== undefined ? kd.chosen : -1 }
+    currentIndex: shownIndex()
     textColor: t.text
     size: 12
     implicitHeight: 30
@@ -22,5 +26,7 @@ Drop {
         if (ok && kd.alsoKey !== "") ok = DeviceHub.set_value(kd.alsoKey, i)
         return ok
     }
-    onActivated: (i) => choose(i)
+    // A pick the device refused leaves the value as it was, so show that
+    // again rather than the pick.
+    onActivated: (i) => { choose(i); kd.currentIndex = Qt.binding(kd.shownIndex) }
 }

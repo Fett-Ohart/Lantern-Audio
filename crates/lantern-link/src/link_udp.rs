@@ -80,6 +80,16 @@ const RESEND_US: u64 = 1_000_000;
 const PENDING_QUIET_US: u64 = 10_000_000;
 /// Least time between two answers to session starts from one PC.
 const ANSWER_GAP_US: u64 = 20_000;
+/// A session that has carried nothing this long (3 s; paired PCs ping each
+/// other four times a second) is dropped and a new one started, so a broken
+/// session (an old start played back, or two starts that crossed) never
+/// leaves the two PCs stuck. The saved key stays.
+const SESSION_QUIET_US: u64 = 3 * RESEND_US;
+/// While the session carried something this recently (1 s), a session
+/// start from a new address is refused, so an old start played back from
+/// elsewhere can't take over a working session. A PC that really moved is
+/// taken a moment later, once its old address has gone quiet.
+const MOVE_QUIET_US: u64 = 4 * PING_US;
 
 #[repr(u8)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -484,6 +494,8 @@ struct Peer {
     their_stamp: u64,
     reply_cache: Option<(u64, Vec<u8>)>,
     last_answer: u64,
+    /// When the session was set up, or last carried a new locked packet.
+    opened: u64,
     /// The other PC said it takes unlocked sound (its own switch is off).
     plain_ok: bool,
     buffer: Buffer,
@@ -516,6 +528,7 @@ impl Peer {
             their_stamp: 0,
             reply_cache: None,
             last_answer: 0,
+            opened: 0,
             plain_ok: false,
             buffer: Buffer::default(),
             pings: Vec::new(),
@@ -756,6 +769,13 @@ impl UdpLink {
                 } else if let Some(c) = &p.confirm {
                     out.push((p.addr, packet(me, Kind::PairDone, c)));
                 }
+            }
+            if p.session.is_some() && now.saturating_sub(p.opened) >= SESSION_QUIET_US {
+                // Nothing has come through the session for a while: the
+                // other PC went away, or the session is broken. Start a new
+                // one (just below) with the saved key.
+                p.session = None;
+                p.hs_sent = 0;
             }
             // A session with a saved key, started (again) when there isn't
             // one, until the other PC answers.
@@ -1139,16 +1159,25 @@ impl UdpLink {
                     self.totals.refused += 1;
                     return;
                 };
-                if p.handshake.is_some() && me < sender {
-                    // Both started at once: the lower id's session wins.
+                let moved = p.addr != from;
+                if moved && p.session.is_some() && now.saturating_sub(p.opened) < MOVE_QUIET_US {
+                    // The session still works at the known address: a start
+                    // from elsewhere is an old one played back.
+                    self.totals.refused += 1;
+                    return;
+                }
+                if p.handshake.is_some() && me < sender && !moved {
+                    // Both started at once: the lower id's session wins. (A
+                    // start from a new address wins: ours went to the old
+                    // address, where nobody answers it.)
                     return;
                 }
                 if now.saturating_sub(p.last_answer) < ANSWER_GAP_US {
                     // At most a few answers a second, so replayed starts
-                    // can't keep this PC busy.
+                    // can't keep this PC busy. Only answers count, so junk
+                    // starts the lock refuses can't hold up the real one.
                     return;
                 }
-                p.last_answer = now;
                 let Ok(ans) = self.lock.session_answer(me, sender, body) else {
                     self.totals.refused += 1;
                     return;
@@ -1164,6 +1193,7 @@ impl UdpLink {
                     if let Some((st, reply)) = &p.reply_cache
                         && *st == ans.stamp
                     {
+                        p.last_answer = now;
                         let pkt = packet(me, Kind::SessionReply, &[&st.to_le_bytes()[..], reply].concat());
                         let _ = self.send_to(addr, &pkt);
                     }
@@ -1174,9 +1204,11 @@ impl UdpLink {
                     p.info.address = from.to_string();
                 }
                 let addr = p.addr;
+                p.last_answer = now;
                 p.their_stamp = ans.stamp;
                 p.reply_cache = Some((ans.stamp, ans.reply.clone()));
                 p.session = Some(Session { sealer: ans.sealer, counter: 1, window: ReplayWindow::default() });
+                p.opened = now;
                 p.handshake = None;
                 let pkt = packet(me, Kind::SessionReply, &[&ans.stamp.to_le_bytes()[..], &ans.reply].concat());
                 let _ = self.send_to(addr, &pkt);
@@ -1196,6 +1228,7 @@ impl UdpLink {
                 match hs.finish(&body[8..]) {
                     Ok(sealer) => {
                         p.session = Some(Session { sealer, counter: 1, window: ReplayWindow::default() });
+                        p.opened = now;
                         self.session_up(sender);
                     }
                     Err(_) => self.totals.refused += 1,
@@ -1228,6 +1261,7 @@ impl UdpLink {
                     }
                     return;
                 }
+                p.opened = now;
                 self.inner(sender, inner, &plain[1..]);
             }
             Kind::Audio => {
@@ -1422,7 +1456,9 @@ impl LinkTransport for UdpLink {
         let me = self.id;
         let plain = {
             let p = self.peers.get(&peer).ok_or(LinkError::UnknownPeer)?;
-            if !p.ready() || p.info.state != PeerState::Paired {
+            // A paired PC asking to pair again doesn't stop the sound: the
+            // old pairing keeps working until a new code is proven.
+            if !p.ready() {
                 return Err(LinkError::NotPaired);
             }
             self.plain_sound(p)
@@ -2195,7 +2231,10 @@ mod tests {
         let code = b.start_pairing(ai).unwrap();
         assert!(matches!(b.peer(ai).unwrap().state, PeerState::ShowingCode { .. }));
         assert!(contract::settle(&mut a, &mut b, |a, _| a.peer(bi).unwrap().state == PeerState::WaitingForCode));
-        assert_eq!(a.send(bi, &demo_block(0, now_us())), Err(LinkError::NotPaired), "no sound while pairing again");
+        // The old pairing keeps working until the new code is proven, so an
+        // ask (real or faked) doesn't cut the sound off.
+        assert_eq!(send_and_play(&mut a, &mut b, 20).len(), 20, "sound still flows while pairing again");
+        assert_eq!(b.send(ai, &demo_block(0, now_us())), Ok(()));
         a.enter_code(bi, &code).unwrap();
         assert!(contract::settle(&mut a, &mut b, |a, b| a.peer(bi).unwrap().state == PeerState::Paired
             && b.peer(ai).unwrap().state == PeerState::Paired));
@@ -2468,6 +2507,101 @@ mod tests {
         assert!(contract::settle(&mut a, &mut b, |a, _| a.peer(bi).unwrap().state == PeerState::Paired), "back in touch");
         b.peers.get_mut(&ai).unwrap().reset_sound();
         assert_eq!(send_and_play(&mut a, &mut b, 20).len(), 20, "sound flows again");
+    }
+
+    /// Like `contract::settle`, with this transport's own calls in reach.
+    fn settle_udp(a: &mut UdpLink, b: &mut UdpLink, cond: impl Fn(&UdpLink, &UdpLink) -> bool) -> bool {
+        for _ in 0..400 {
+            a.poll();
+            b.poll();
+            if cond(a, b) {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        false
+    }
+
+    /// Both copies are paired with a session up.
+    fn ready_pair() -> (UdpLink, UdpLink) {
+        let (mut a, mut b) = pair();
+        let (ai, bi) = (a.id(), b.id());
+        assert!(settle_udp(&mut a, &mut b, |a, b| a.pairings().len() == 1 && b.pairings().len() == 1));
+        assert!(a.peers[&bi].ready() && b.peers[&ai].ready());
+        (a, b)
+    }
+
+    /// A session start from `from`'s lock for `to`, newer than any seen.
+    fn session_init(from: &UdpLink, to: &UdpLink, stamp: u64) -> Vec<u8> {
+        let (_, msg) = from.lock.session_start(from.id(), to.id(), &to.lock.public_key(), stamp).unwrap();
+        packet(from.id(), Kind::SessionInit, &msg)
+    }
+
+    /// A session start from somewhere else can't take over a session that
+    /// works (it would move the PC's address and cut the sound off). Once
+    /// the old address has gone quiet, a PC that really moved is taken.
+    #[test]
+    fn a_session_start_from_elsewhere_cant_take_over_a_working_session() {
+        let (mut a, mut b) = ready_pair();
+        let (ai, bi) = (a.id(), b.id());
+        let b_addr = a.peer_addr(bi).unwrap();
+        let elsewhere: SocketAddr = "127.0.0.1:9".parse().unwrap();
+        let pkt = session_init(&b, &a, a.peers[&bi].their_stamp + 1_000_000);
+        let before = a.totals().refused;
+        a.handle(elsewhere, &pkt);
+        assert_eq!(a.totals().refused, before + 1);
+        assert_eq!(a.peer_addr(bi), Some(b_addr), "the address didn't move");
+        assert_eq!(send_and_play(&mut b, &mut a, 20).len(), 20, "sound still flows");
+        // The old address went quiet: the start from the new one is taken.
+        a.peers.get_mut(&bi).unwrap().opened = a.clock() - MOVE_QUIET_US - 1;
+        a.handle(elsewhere, &pkt);
+        assert_eq!(a.peer_addr(bi), Some(elsewhere), "a PC that moved is followed");
+        let _ = ai;
+    }
+
+    /// A session that carries nothing for a while is dropped and started
+    /// again with the saved key, so a broken session can't leave the two
+    /// PCs stuck. The PC stays paired throughout.
+    #[test]
+    fn a_quiet_session_is_started_again() {
+        let (mut a, mut b) = ready_pair();
+        let (ai, bi) = (a.id(), b.id());
+        a.peers.get_mut(&bi).unwrap().opened = a.clock() - SESSION_QUIET_US;
+        a.keep_in_touch();
+        assert!(a.peers[&bi].session.is_none() && a.peers[&bi].handshake.is_some(), "a new start was sent");
+        assert_eq!(a.peer(bi).unwrap().state, PeerState::Paired);
+        assert!(settle_udp(&mut a, &mut b, |a, _| a.pairings().len() == 1));
+        b.peers.get_mut(&ai).unwrap().reset_sound();
+        assert_eq!(send_and_play(&mut a, &mut b, 20).len(), 20, "sound flows again");
+        // A working session isn't dropped: pings keep it fresh.
+        contract::pump(&mut a, &mut b, 400);
+        let stamp = a.peers[&bi].my_stamp;
+        contract::pump(&mut a, &mut b, 400);
+        assert_eq!(a.peers[&bi].my_stamp, stamp, "no new start while the session works");
+    }
+
+    /// Junk session starts that claim to be the paired PC (from anywhere)
+    /// are refused by the lock and don't hold up the real start after them.
+    #[test]
+    fn junk_session_starts_dont_hold_up_the_real_one() {
+        let (a, mut b) = ready_pair();
+        let ai = a.id();
+        let a_addr = b.peer_addr(ai).unwrap();
+        let p = b.peers.get_mut(&ai).unwrap();
+        p.session = None;
+        // Long after the last answer.
+        p.last_answer = 0;
+        let junk = packet(ai, Kind::SessionInit, &[0u8; 8 + KEY_LEN + 8]);
+        let elsewhere: SocketAddr = "127.0.0.1:9".parse().unwrap();
+        let stamp = b.peers[&ai].their_stamp + 1_000_000;
+        for from in [elsewhere, a_addr] {
+            let before = b.totals().refused;
+            b.handle(from, &junk);
+            assert_eq!(b.totals().refused, before + 1);
+        }
+        b.handle(a_addr, &session_init(&a, &b, stamp));
+        assert!(b.peers[&ai].session.is_some(), "the real start is answered at once");
+        assert_eq!(b.peers[&ai].their_stamp, stamp);
     }
 
     /// The switch for unlocked sound at home: sound only goes unlocked

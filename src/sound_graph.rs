@@ -21,6 +21,9 @@ use std::time::{Duration, Instant};
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Node {
     pub id: u32,
+    /// PipeWire's object.serial: unlike the id, never used again for a
+    /// later node (the id when an old PipeWire gives none).
+    pub serial: u64,
     pub name: String,
     pub description: String,
     pub class: String,
@@ -82,8 +85,14 @@ pub fn parse(dump: &str) -> Graph {
         let Some(id) = o.get("id").and_then(|v| v.as_u64()) else { continue };
         if kind.ends_with(":Node") {
             let p = info.get("props").unwrap_or(&Value::Null);
+            let serial = match p.get("object.serial") {
+                Some(Value::Number(v)) => v.as_u64(),
+                Some(Value::String(v)) => v.parse().ok(),
+                _ => None,
+            };
             let mut n = Node {
                 id: id as u32,
+                serial: serial.unwrap_or(id),
                 name: props_str(p, "node.name"),
                 description: props_str(p, "node.description"),
                 class: props_str(p, "media.class"),
@@ -368,15 +377,16 @@ pub fn plan(g: &Graph, m: &Mixer, mic: Option<&str>, listen: Option<&str>) -> Ve
 }
 
 /// Apps that should move to the channel they were put on before. `moved`
-/// holds the apps already handled, so a move made elsewhere (say in KDE's
-/// sound settings) is left alone afterwards.
-pub fn plan_apps(g: &Graph, apps: &BTreeMap<String, usize>, moved: &mut Vec<u32>) -> Vec<Change> {
+/// holds the apps already handled (by serial, as PipeWire hands a gone
+/// app's id to the next new node at once), so a move made elsewhere (say in
+/// KDE's sound settings) is left alone afterwards.
+pub fn plan_apps(g: &Graph, apps: &BTreeMap<String, usize>, moved: &mut Vec<u64>) -> Vec<Change> {
     let mut out = Vec::new();
     for a in g.apps() {
-        if moved.contains(&a.id) {
+        if moved.contains(&a.serial) {
             continue;
         }
-        moved.push(a.id);
+        moved.push(a.serial);
         if let Some(&ch) = apps.get(&a.app) {
             let to = pw_config::channel_node(ch);
             if a.sends_to != [to.clone()] {
@@ -384,7 +394,7 @@ pub fn plan_apps(g: &Graph, apps: &BTreeMap<String, usize>, moved: &mut Vec<u32>
             }
         }
     }
-    moved.retain(|id| g.nodes.iter().any(|n| n.id == *id));
+    moved.retain(|s| g.nodes.iter().any(|n| n.serial == *s));
     out
 }
 
@@ -491,7 +501,7 @@ impl Pretend {
 
     fn add(&mut self, name: &str, description: &str, class: &str, app: &str) -> u32 {
         self.next += 1;
-        self.graph.nodes.push(Node { id: self.next, name: name.into(), description: description.into(), class: class.into(), app: app.into(), ..Node::default() });
+        self.graph.nodes.push(Node { id: self.next, serial: self.next as u64, name: name.into(), description: description.into(), class: class.into(), app: app.into(), ..Node::default() });
         self.next
     }
 
@@ -536,7 +546,7 @@ impl Tools for Pretend {
         let mut objects = Vec::new();
         let ids: BTreeMap<String, u32> = self.graph.nodes.iter().map(|n| (n.name.clone(), n.id)).collect();
         for n in &self.graph.nodes {
-            let mut props = json!({ "node.name": n.name, "node.description": n.description, "media.class": n.class });
+            let mut props = json!({ "node.name": n.name, "node.description": n.description, "media.class": n.class, "object.serial": n.serial });
             if !n.app.is_empty() {
                 props["application.name"] = json!(n.app);
             }
@@ -789,6 +799,29 @@ mod tests {
         p.apply(&Change::Target { id: game.id, to: "alsa_output.pci-0000_00_1f.3.analog-stereo".into() }).unwrap();
         let g = parse(&p.dump().unwrap());
         assert!(plan_apps(&g, &apps, &mut moved).is_empty());
+    }
+
+    #[test]
+    fn a_new_app_that_gets_a_gone_apps_id_still_goes_to_its_channel() {
+        let app = |id: u32, serial: u64, name: &str| {
+            format!(
+                r#"{{"id":{id},"type":"PipeWire:Interface:Node","info":{{"props":{{"node.name":"x","media.class":"Stream/Output/Audio","application.name":"{name}","object.serial":{serial}}}}}}}"#
+            )
+        };
+        let mut apps = BTreeMap::new();
+        apps.insert("Music player".to_string(), 2usize);
+        let mut moved = Vec::new();
+        // A game plays, and is handled (it has no channel of its own).
+        let g = parse(&format!("[{}]", app(77, 1200, "Steam game")));
+        assert_eq!(g.nodes[0].serial, 1200);
+        assert!(plan_apps(&g, &apps, &mut moved).is_empty());
+        // It stops, and the music player at once gets the same id: it's a
+        // new app all the same, so it goes to its channel.
+        let g = parse(&format!("[{}]", app(77, 1201, "Music player")));
+        assert_eq!(plan_apps(&g, &apps, &mut moved), vec![Change::Target { id: 77, to: pw_config::channel_node(2) }]);
+        // A PipeWire without serials falls back to the id.
+        let g = parse(r#"[{"id":9,"type":"PipeWire:Interface:Node","info":{"props":{"node.name":"y"}}}]"#);
+        assert_eq!(g.nodes[0].serial, 9);
     }
 
     #[test]

@@ -33,6 +33,7 @@ void lantern_link_capture_free(void *handle);
 void *lantern_link_source_new(const char *node_name, const char *description);
 void lantern_link_source_push(void *handle, const std::int16_t *samples, std::size_t count);
 std::size_t lantern_link_source_queued(void *handle);
+int lantern_link_source_alive(void *handle);
 void lantern_link_source_free(void *handle);
 }
 
@@ -46,6 +47,7 @@ void lantern_link_capture_free(void *) {}
 void *lantern_link_source_new(const char *, const char *) { return nullptr; }
 void lantern_link_source_push(void *, const std::int16_t *, std::size_t) {}
 std::size_t lantern_link_source_queued(void *) { return 0; }
+int lantern_link_source_alive(void *) { return 0; }
 void lantern_link_source_free(void *) {}
 
 #else
@@ -62,6 +64,9 @@ constexpr std::uint32_t kRate = 48000;
 constexpr std::uint32_t kChannels = 2;
 // Half a second of stereo samples.
 constexpr std::size_t kMax = kRate * kChannels / 2;
+// How much sound a Link source keeps waiting beyond what PipeWire asks
+// for: about 40 ms, enough to ride out late network blocks.
+constexpr std::size_t kSourceSlack = kRate * kChannels / 25;
 
 // A first-in, first-out store of samples. The mutex is fine here: our
 // streams don't ask for a real-time thread, so the PipeWire side runs on
@@ -107,6 +112,16 @@ struct Store {
     std::size_t size() {
         std::lock_guard<std::mutex> g(m);
         return len;
+    }
+    // Drop the oldest samples until at most n are left (counted as dropped),
+    // so sound that piled up while nothing listened doesn't stay as a delay.
+    void keep_at_most(std::size_t n) {
+        std::lock_guard<std::mutex> g(m);
+        if (len <= n) return;
+        std::size_t extra = len - n;
+        head = (head + extra) % kMax;
+        len = n;
+        dropped += extra;
     }
 };
 
@@ -161,6 +176,9 @@ void source_process(void *data) {
         if (b->requested > 0 && b->requested < frames) frames = static_cast<std::uint32_t>(b->requested);
         auto *out = static_cast<std::int16_t *>(buf->datas[0].data);
         std::size_t want = static_cast<std::size_t>(frames) * kChannels;
+        // Sound pushed while nothing listened would otherwise stay as a
+        // lasting delay of up to half a second.
+        s->store.keep_at_most(want + kSourceSlack);
         std::size_t got = s->store.take_some(out, want);
         // Silence where sound hasn't arrived yet.
         if (got < want) std::memset(out + got, 0, (want - got) * sizeof(std::int16_t));
@@ -247,6 +265,10 @@ void *lantern_link_capture_new(const char *target, int capture_sink) {
         PW_KEY_MEDIA_CATEGORY, "Capture",
         PW_KEY_MEDIA_ROLE, "Production",
         PW_KEY_NODE_DONT_RECONNECT, "true",
+        // Never fall back to another device (WirePlumber 0.5 would pick the
+        // default output's sound when the mix is missing): Link must only
+        // ever send the mix that was chosen.
+        "node.dont-fallback", "true",
         PW_KEY_TARGET_OBJECT, target,
         PW_KEY_STREAM_CAPTURE_SINK, capture_sink ? "true" : "false",
         PW_KEY_APP_NAME, "Lantern Audio",
@@ -302,6 +324,11 @@ void lantern_link_source_push(void *handle, const std::int16_t *samples, std::si
 std::size_t lantern_link_source_queued(void *handle) {
     Stream *s = static_cast<Stream *>(handle);
     return s ? s->store.size() : 0;
+}
+
+int lantern_link_source_alive(void *handle) {
+    Stream *s = static_cast<Stream *>(handle);
+    return s && !s->dead.load() ? 1 : 0;
 }
 
 void lantern_link_source_free(void *handle) { free_stream(static_cast<Stream *>(handle)); }

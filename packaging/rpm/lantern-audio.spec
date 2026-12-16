@@ -1,6 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Fedora / openSUSE package. Not yet built on a real Fedora system; please
 # report problems.
+#
+# Untested. Fedora's own build system (Koji, mock) has no network while it
+# builds, so `cargo build` can't fetch crates there. A proper package needs
+# the crates copied in first (`cargo vendor`, shipped as a second source)
+# and the build run with --offline. As written, this spec only builds on a
+# machine with network access (for example a plain `rpmbuild`).
 Name:           lantern-audio
 Version:        0.1.0
 Release:        1%{?dist}
@@ -8,7 +14,7 @@ Summary:        Unofficial Linux app for Beacn audio gear
 License:        GPL-3.0-or-later
 URL:            https://github.com/Fett-Ohart/Lantern-Audio
 Source0:        %{url}/archive/refs/heads/main.tar.gz#/Lantern-Audio-main.tar.gz
-BuildRequires:  cargo, rust, clang, qt6-qtbase-devel, qt6-qtdeclarative-devel, systemd-rpm-macros
+BuildRequires:  cargo, rust, clang, gcc-c++, pkgconfig(libpipewire-0.3), qt6-qtbase-devel, qt6-qtdeclarative-devel, systemd-rpm-macros
 Requires:       qt6-qtbase, qt6-qtdeclarative, pipewire, wireplumber
 Recommends:     qt6-qtwayland, polkit
 

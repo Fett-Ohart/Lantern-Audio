@@ -32,7 +32,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Link between Lantern Audio copies at home. The test listener for the
 /// Lantern Link test app keeps `LINK_PORT` (47800), so both can be on.
@@ -47,6 +47,11 @@ const GONE_US: u64 = 15_000_000;
 
 /// Most PCs kept in the saved list.
 const MAX_SAVED: usize = 32;
+
+/// After a mix or a Link device couldn't be opened or stopped working (say
+/// PipeWire restarted), wait this long before trying again; the loop runs
+/// every millisecond.
+const REOPEN_AFTER: Duration = Duration::from_secs(2);
 
 /// Which way sound goes between this PC and a paired PC.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -105,11 +110,20 @@ fn mix_label(key: &str) -> &'static str {
 /// Reads one of this PC's mixes in Link's 5 ms blocks.
 pub trait MixIn: Send {
     fn take_block(&mut self) -> Option<Vec<i16>>;
+    /// False once it stopped for good (its mix went away, or PipeWire
+    /// restarted); it's then opened again.
+    fn alive(&self) -> bool {
+        true
+    }
 }
 
 /// Plays sound from a paired PC on this PC.
 pub trait SoundOut: Send {
     fn push(&mut self, samples: &[i16]);
+    /// False once it stopped for good; it's then opened again.
+    fn alive(&self) -> bool {
+        true
+    }
 }
 
 type OpenMix = Box<dyn FnMut(&str) -> Option<Box<dyn MixIn>> + Send>;
@@ -126,11 +140,17 @@ impl MixIn for crate::link_audio::Capture {
     fn take_block(&mut self) -> Option<Vec<i16>> {
         crate::link_audio::Capture::take_block(self)
     }
+    fn alive(&self) -> bool {
+        crate::link_audio::Capture::alive(self)
+    }
 }
 
 impl SoundOut for crate::link_audio::LinkSource {
     fn push(&mut self, samples: &[i16]) {
         crate::link_audio::LinkSource::push(self, samples)
+    }
+    fn alive(&self) -> bool {
+        crate::link_audio::LinkSource::alive(self)
     }
 }
 
@@ -270,6 +290,10 @@ struct LiveState {
     sent: HashMap<LinkId, u64>,
     /// A mix that couldn't be opened, so the page can say so.
     mix_trouble: Option<String>,
+    /// Mixes and Link devices that failed or stopped, and when to try
+    /// opening them again.
+    retry_mix: HashMap<String, Instant>,
+    retry_out: HashMap<LinkId, Instant>,
 }
 
 impl LiveState {
@@ -285,8 +309,13 @@ impl LiveState {
         }
     }
 
+    /// A PC this one is paired with. A PC that asks to pair again stays
+    /// paired (and keeps its sound) until the new pairing finishes, so a
+    /// faked ask can't cut the sound off.
     fn paired_here(&self, id: LinkId) -> bool {
-        self.link.peer(id).is_some_and(|p| p.state == PeerState::Paired)
+        self.link.peer(id).is_some_and(|p| {
+            p.state == PeerState::Paired || self.saved.iter().any(|s| s.id() == id)
+        })
     }
 
     fn around(&self, id: LinkId) -> bool {
@@ -381,17 +410,31 @@ impl LiveState {
             }
         }
         self.mixes.retain(|k, _| wanted.contains(k));
+        if self.mix_trouble.as_ref().is_some_and(|t| !wanted.contains(t)) {
+            self.mix_trouble = None;
+        }
+        // A mix that stopped (it's missing, or PipeWire restarted) is
+        // dropped, said on the page, and opened again in a moment.
+        let dead: Vec<String> = self.mixes.iter().filter(|(_, m)| !m.alive()).map(|(k, _)| k.clone()).collect();
+        let soon = Instant::now() + REOPEN_AFTER;
+        for key in dead {
+            self.mixes.remove(&key);
+            self.retry_mix.insert(key.clone(), soon);
+            self.mix_trouble = Some(key);
+        }
+        self.retry_mix.retain(|k, at| wanted.contains(k) && *at > Instant::now());
         for key in &wanted {
-            if !self.mixes.contains_key(key) {
+            if !self.mixes.contains_key(key) && !self.retry_mix.contains_key(key) {
                 let Some(node) = mix_node(key) else { continue };
                 match (self.sound.open_mix)(node) {
+                    // The trouble note goes once sound actually comes in.
                     Some(m) => {
                         self.mixes.insert(key.clone(), m);
-                        if self.mix_trouble.as_deref() == Some(key) {
-                            self.mix_trouble = None;
-                        }
                     }
-                    None => self.mix_trouble = Some(key.clone()),
+                    None => {
+                        self.retry_mix.insert(key.clone(), soon);
+                        self.mix_trouble = Some(key.clone());
+                    }
                 }
             }
         }
@@ -402,6 +445,9 @@ impl LiveState {
             while let Some(samples) = self.mixes.get_mut(&key).and_then(|m| m.take_block()) {
                 if samples.len() != BLOCK_SAMPLES {
                     continue;
+                }
+                if self.mix_trouble.as_deref() == Some(key.as_str()) {
+                    self.mix_trouble = None;
                 }
                 for (id, way, mix, _) in &plans {
                     if *mix != key || !way.sends() || !self.around(*id) {
@@ -419,6 +465,14 @@ impl LiveState {
         // Stop sending to PCs that are no longer set to get sound.
         self.out.retain(|id, _| plans.iter().any(|(p, w, _, _)| p == id && w.sends()));
         // Play what paired PCs send, if this PC is set to receive from them.
+        // A Link device that stopped (PipeWire restarted) is made again in a
+        // moment.
+        let dead: Vec<LinkId> = self.playing.iter().filter(|(_, o)| !o.alive()).map(|(id, _)| *id).collect();
+        for id in dead {
+            self.playing.remove(&id);
+            self.retry_out.insert(id, soon);
+        }
+        self.retry_out.retain(|_, at| *at > Instant::now());
         for (id, way, _, name) in &plans {
             if !way.receives() || !self.paired_here(*id) {
                 self.playing.remove(id);
@@ -427,13 +481,20 @@ impl LiveState {
             }
             while let Some(b) = self.link.play(*id, now) {
                 if !self.playing.contains_key(id) {
+                    if self.retry_out.contains_key(id) {
+                        // Nowhere to play it yet.
+                        continue;
+                    }
                     let node = format!("lantern_audio.link.from.{}", hex(&id.0[..4]));
                     let label = format!("Lantern Link: from {name}");
                     match (self.sound.open_out)(&node, &label) {
                         Some(o) => {
                             self.playing.insert(*id, o);
                         }
-                        None => break,
+                        None => {
+                            self.retry_out.insert(*id, soon);
+                            continue;
+                        }
                     }
                 }
                 if let Some(o) = self.playing.get_mut(id) {
@@ -562,6 +623,8 @@ impl LinkLive {
             lock_sound: true,
             sent: HashMap::new(),
             mix_trouble: None,
+            retry_mix: HashMap::new(),
+            retry_out: HashMap::new(),
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let (st, sp) = (state.clone(), stop.clone());
@@ -713,7 +776,9 @@ impl Drop for LinkLive {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
-        // Say goodbye so paired PCs stop at once instead of waiting.
+        // Close the mixes being read and the Link devices. Nothing is sent
+        // to paired PCs (a goodbye would unpair them); they see this PC
+        // gone after a short while.
         self.with(|s| {
             s.mixes.clear();
             s.playing.clear();
@@ -727,13 +792,21 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
     use std::time::Instant;
 
-    /// A pretend mix: a steady tone, one block every 5 ms.
+    /// A pretend mix: a steady tone, one block every 5 ms, until the
+    /// pretend PipeWire goes down.
     struct ToneMix {
         n: u32,
         start: Instant,
+        down: Arc<AtomicBool>,
     }
     impl MixIn for ToneMix {
+        fn alive(&self) -> bool {
+            !self.down.load(Ordering::Relaxed)
+        }
         fn take_block(&mut self) -> Option<Vec<i16>> {
+            if !self.alive() {
+                return None;
+            }
             let due = (self.start.elapsed().as_micros() as u64 / BLOCK_US) as u32;
             if self.n >= due {
                 return None;
@@ -748,25 +821,33 @@ mod tests {
         blocks: Arc<AtomicUsize>,
         opened: Arc<Mutex<Vec<(String, String)>>>,
         mixes: Arc<Mutex<Vec<String>>>,
+        /// The pretend PipeWire is down: everything opened stops at once.
+        down: Arc<AtomicBool>,
     }
-    struct Out(Arc<AtomicUsize>);
+    struct Out(Arc<AtomicUsize>, Arc<AtomicBool>);
     impl SoundOut for Out {
         fn push(&mut self, s: &[i16]) {
             assert_eq!(s.len(), BLOCK_SAMPLES);
-            self.0.fetch_add(1, Ordering::Relaxed);
+            if self.alive() {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        fn alive(&self) -> bool {
+            !self.1.load(Ordering::Relaxed)
         }
     }
 
     fn fake(h: &Heard) -> SoundSystem {
         let (m, o, b) = (h.mixes.clone(), h.opened.clone(), h.blocks.clone());
+        let (d1, d2) = (h.down.clone(), h.down.clone());
         SoundSystem {
             open_mix: Box::new(move |node| {
                 m.lock().unwrap().push(node.to_string());
-                Some(Box::new(ToneMix { n: 0, start: Instant::now() }) as Box<dyn MixIn>)
+                Some(Box::new(ToneMix { n: 0, start: Instant::now(), down: d1.clone() }) as Box<dyn MixIn>)
             }),
             open_out: Box::new(move |node, label| {
                 o.lock().unwrap().push((node.to_string(), label.to_string()));
-                Some(Box::new(Out(b.clone())) as Box<dyn SoundOut>)
+                Some(Box::new(Out(b.clone(), d2.clone())) as Box<dyn SoundOut>)
             }),
         }
     }
@@ -846,6 +927,33 @@ mod tests {
         assert_eq!(s["locked"], true, "the sound is locked");
         assert!(s["lost"].as_u64().unwrap() < 5, "{s}");
         let _ = b_id;
+    }
+
+    #[test]
+    fn sound_starts_again_after_pipewire_restarts() {
+        let (a, b) = two(None);
+        let (a_id, _) = pair(&a, &b);
+        b.live.set_way(&a_id, Way::Receive).unwrap();
+        assert!(wait(|| b.heard.blocks.load(Ordering::Relaxed) > 100), "b plays the stream mix from a");
+        // PipeWire goes down on both PCs: the mix and the Link device stop,
+        // and the page says the mix is in trouble.
+        a.heard.down.store(true, Ordering::Relaxed);
+        b.heard.down.store(true, Ordering::Relaxed);
+        assert!(wait(|| a.live.snapshot()["mixTrouble"] == "Stream mix"), "{}", a.live.snapshot());
+        // While it's down, opening is tried about every 2 s, not every tick.
+        let tries = a.heard.mixes.lock().unwrap().len();
+        std::thread::sleep(Duration::from_millis(3000));
+        let more = a.heard.mixes.lock().unwrap().len() - tries;
+        assert!(more <= 2, "{more} tries in 3 s");
+        let outs = b.heard.opened.lock().unwrap().len();
+        // PipeWire is back: both are opened again and the sound plays.
+        a.heard.down.store(false, Ordering::Relaxed);
+        b.heard.down.store(false, Ordering::Relaxed);
+        let heard = b.heard.blocks.load(Ordering::Relaxed);
+        assert!(wait(|| b.heard.blocks.load(Ordering::Relaxed) > heard + 100), "the sound plays again");
+        assert!(b.heard.opened.lock().unwrap().len() > outs, "b made its Link device again");
+        assert!(wait(|| a.live.snapshot()["mixTrouble"] == ""), "{}", a.live.snapshot());
+        assert!(a.heard.mixes.lock().unwrap().iter().all(|m| m == "lantern_audio.mix.stream"), "only the chosen mix is ever opened");
     }
 
     #[test]

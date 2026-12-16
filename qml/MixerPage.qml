@@ -5,6 +5,7 @@
 // without any hardware.
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Window
 import LanternAudio
 
 Flickable {
@@ -33,8 +34,13 @@ Flickable {
     property var demoLevels: [0, 0, 0, 0, 0, 0, 0, 0, 0]
     readonly property var levels: demo ? demoLevels : live
     property real clock: 0
+    // On screen for real: the window isn't hidden in the tray or minimized
+    // (the page itself stays visible then).
+    readonly property bool onScreen: page.visible && Window.window !== null && Window.window.visible
+                                     && Window.window.visibility !== Window.Minimized
+    readonly property bool animating: page.demo && page.onScreen
     FrameAnimation {
-        running: page.demo && page.visible
+        running: page.animating
         onTriggered: {
             page.clock += frameTime
             var out = []
@@ -130,6 +136,7 @@ Flickable {
                 spacing: 12
                 Txt { width: 300; text: arow.modelData.name; elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter }
                 Drop {
+                    id: appBox
                     objectName: "appchannel:" + arow.index
                     width: 240; implicitHeight: 28; size: 12; textColor: page.t.text
                     // Chat to Extra 2 by their names (the Mic channel takes
@@ -141,8 +148,18 @@ Flickable {
                         if (arow.modelData.channel < 2) out.push("Not a Lantern channel")
                         return out
                     }
-                    currentIndex: arow.modelData.channel >= 2 ? arow.modelData.channel - 2 : count - 1
-                    onActivated: (i) => { if (i < 7) SoundHub.move_app(arow.modelData.id, i + 2) }
+                    // Depends on the model too: renaming a channel makes a
+                    // new list, which puts the box back to the first entry.
+                    function shownIndex() {
+                        if (appBox.model === undefined) return -1
+                        return arow.modelData.channel >= 2 ? arow.modelData.channel - 2 : appBox.count - 1
+                    }
+                    currentIndex: shownIndex()
+                    // A move that's refused leaves the app where it was, so
+                    // show that again. (A move that works brings a new list.)
+                    onActivated: (i) => {
+                        if (!(i < 7 && SoundHub.move_app(arow.modelData.id, i + 2))) appBox.currentIndex = Qt.binding(appBox.shownIndex)
+                    }
                 }
             }
         }
