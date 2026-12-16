@@ -69,7 +69,10 @@ that will be checked at the end.
 For Lantern Audio users, Lantern Link takes the place of Beacn's Link. It's
 built from scratch with our own original code, and it's unofficial and not
 made by or affiliated with Beacn. It connects Lantern apps to each other.
-Details are in [docs/LINK.md](docs/LINK.md).
+Details are in [docs/LINK.md](docs/LINK.md). Lantern Link's shared core lives
+in its own repo, [Lantern-Link](https://github.com/Fett-Ohart/Lantern-Link);
+Lantern Audio keeps a copy of it (see
+[crates/LANTERN-LINK-UPSTREAM.md](crates/LANTERN-LINK-UPSTREAM.md)).
 
 ## Screenshots
 
