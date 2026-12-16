@@ -142,6 +142,13 @@ pub enum Change {
     Target { id: u32, to: String },
     Level { id: u32, level: f32 },
     Mute { id: u32, on: bool },
+    /// Mute or unmute a device's own node (the Beacn mic) in PipeWire's
+    /// software volume (the node's Props), never the device's hardware
+    /// mixer: nothing is sent to the device.
+    SourceMute { id: u32, on: bool },
+    /// Forget where a stream was sent (its target.object), so it goes back
+    /// to the desktop's default output.
+    Forget { id: u32 },
     /// The computer's default output: a node name, or back to the desktop's choice.
     Default(Option<String>),
 }
@@ -203,6 +210,19 @@ impl Default for Mixer {
     }
 }
 
+/// A channel name as typed, with zero-width and text-direction characters
+/// (and the stand-in for half an emoji) taken out; None if it has a line
+/// break or other control character, or is empty or over 24 letters after
+/// that.
+pub fn clean_name(s: &str) -> Option<String> {
+    if s.chars().any(char::is_control) {
+        return None;
+    }
+    let s: String = s.chars().filter(|c| !crate::app_settings::invisible_format(*c) && *c != '\u{FFFD}').collect();
+    let s = s.trim();
+    (!s.is_empty() && s.chars().count() <= 24).then(|| s.to_string())
+}
+
 impl Mixer {
     /// From the JSON the pages send. Anything missing or odd keeps the
     /// default, so a bad file or message never breaks the mixer.
@@ -210,8 +230,8 @@ impl Mixer {
         let mut m = Mixer::default();
         if let Some(a) = v.get("names").and_then(|v| v.as_array()) {
             for (i, n) in a.iter().take(9).enumerate() {
-                if let Some(s) = n.as_str().map(str::trim).filter(|s| !s.is_empty() && s.chars().count() <= 24 && !s.chars().any(char::is_control)) {
-                    m.names[i] = s.to_string();
+                if let Some(s) = n.as_str().and_then(clean_name) {
+                    m.names[i] = s;
                 }
             }
         }
@@ -296,6 +316,9 @@ pub struct SoundSaved {
     pub default_outputs: bool,
     /// The default output before that was turned on, to put it back.
     pub previous_default: Option<String>,
+    /// "Mute the mic" for a real Mic or Studio. The device has no mute of
+    /// its own, so the Beacn mic is muted in PipeWire.
+    pub mic_muted: bool,
 }
 
 pub fn sound_path() -> Option<PathBuf> {
@@ -322,6 +345,7 @@ pub fn load(path: &Path) -> SoundSaved {
         apps,
         default_outputs: v.get("default_outputs").and_then(|v| v.as_bool()).unwrap_or(false),
         previous_default: name("previous_default"),
+        mic_muted: v.get("mic_muted").and_then(|v| v.as_bool()).unwrap_or(false),
     }
 }
 
@@ -330,7 +354,8 @@ pub fn store(path: &Path, s: &SoundSaved) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     let v = json!({ "mixer": s.mixer.to_json(), "listen_on": s.listen_on, "apps": s.apps,
-                    "default_outputs": s.default_outputs, "previous_default": s.previous_default });
+                    "default_outputs": s.default_outputs, "previous_default": s.previous_default,
+                    "mic_muted": s.mic_muted });
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_string_pretty(&v)?)?;
     std::fs::rename(&tmp, path)
@@ -411,6 +436,23 @@ pub fn plan(g: &Graph, m: &Mixer, mic: Option<&str>, listen: Option<&str>) -> Ve
     out
 }
 
+/// Every Beacn mic in the graph (a Mic or a Studio's own mic input).
+fn beacn_mics(g: &Graph) -> impl Iterator<Item = &Node> {
+    g.nodes.iter().filter(|n| n.class == "Audio/Source" && n.name.starts_with("alsa_input.") && n.name.contains("Beacn") && pw_config::usable_node_name(&n.name))
+}
+
+/// "Mute the mic": every Beacn mic is kept muted in PipeWire while it's on
+/// (a mic plugged in again is muted again), so nothing of the voice reaches
+/// the computer, Lantern's own mic routes included. Turning it off unmutes
+/// them once (`unmute`), so a mute made elsewhere (say in the desktop's
+/// sound settings) is otherwise left alone.
+pub fn plan_mic_mute(g: &Graph, muted: bool, unmute: bool) -> Vec<Change> {
+    beacn_mics(g)
+        .filter(|n| if muted { n.muted != Some(true) } else { unmute && n.muted == Some(true) })
+        .map(|n| Change::SourceMute { id: n.id, on: muted })
+        .collect()
+}
+
 /// Apps that should move to the channel they were put on before. `moved`
 /// holds the apps already handled (by serial, as PipeWire hands a gone
 /// app's id to the next new node at once), so a move made elsewhere (say in
@@ -479,7 +521,10 @@ fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String, String
 
 impl Tools for Real {
     fn dump(&mut self) -> Result<String, String> {
-        run("pw-dump", &[], Duration::from_secs(5))
+        // While WirePlumber links everything up after a restart, pw-dump
+        // can take several seconds; give it time rather than say PipeWire
+        // isn't there.
+        run("pw-dump", &[], Duration::from_secs(15))
     }
     fn apply(&mut self, c: &Change) -> Result<(), String> {
         let t = Duration::from_secs(3);
@@ -487,6 +532,10 @@ impl Tools for Real {
             Change::Target { id, to } => run("pw-metadata", &[&id.to_string(), "target.object", to, "Spa:String"], t),
             Change::Level { id, level } => run("wpctl", &["set-volume", &id.to_string(), &format!("{:.3}", level.clamp(0.0, 1.0))], t),
             Change::Mute { id, on } => run("wpctl", &["set-mute", &id.to_string(), if *on { "1" } else { "0" }], t),
+            // Straight on the node, not through wpctl: for a device's node
+            // wpctl would set the device's own (hardware) mute.
+            Change::SourceMute { id, on } => run("pw-cli", &["set-param", &id.to_string(), "Props", if *on { "{ mute: true }" } else { "{ mute: false }" }], t),
+            Change::Forget { id } => run("pw-metadata", &["-d", &id.to_string(), "target.object"], t),
             Change::Default(Some(name)) => {
                 let v = json!({ "name": name }).to_string();
                 run("pw-metadata", &["-n", "default", "0", "default.configured.audio.sink", &v, "Spa:String:JSON"], t)
@@ -613,8 +662,13 @@ impl Tools for Pretend {
                 self.node_mut(*id)?.level = Some(level.clamp(0.0, 1.0));
                 Ok(())
             }
-            Change::Mute { id, on } => {
+            Change::Mute { id, on } | Change::SourceMute { id, on } => {
                 self.node_mut(*id)?.muted = Some(*on);
+                Ok(())
+            }
+            Change::Forget { id } => {
+                self.node_mut(*id)?.sends_to.clear();
+                self.settle();
                 Ok(())
             }
             Change::Default(d) => {
@@ -872,6 +926,7 @@ mod tests {
         s.apps.insert("Steam game".into(), 5);
         s.default_outputs = true;
         s.previous_default = Some("alsa_output.pci-0000_00_1f.3.analog-stereo".into());
+        s.mic_muted = true;
         store(&path, &s).unwrap();
         assert_eq!(load(&path), s);
         std::fs::write(&path, r#"{"mixer": {"names": ["", "x"], "routes": ["2", "11111111x"], "you": [9, -1, "a"]}, "listen_on": "a b", "apps": {"x": 0, "y": 99, "z": 3}, "default_outputs": "yes"}"#).unwrap();
@@ -925,6 +980,50 @@ mod tests {
     }
 
     #[test]
+    fn channel_names_lose_invisible_characters() {
+        assert_eq!(clean_name("  Game\u{200B}s  ").as_deref(), Some("Games"));
+        assert_eq!(clean_name("\u{202E}tahC").as_deref(), Some("tahC"), "no reversed text");
+        assert_eq!(clean_name("Music\u{FFFD}").as_deref(), Some("Music"), "half an emoji is dropped");
+        assert_eq!(clean_name("\u{200B}\u{2060} \u{FEFF}"), None, "nothing left is refused");
+        assert_eq!(clean_name("Two\nlines"), None);
+        assert_eq!(clean_name(&"x".repeat(25)), None);
+        assert_eq!(clean_name("🎮 Game").as_deref(), Some("🎮 Game"));
+        let m = Mixer::from_json(&serde_json::json!({ "names": ["Main Out", "\u{200B}", "Ch\u{202E}at"] }));
+        assert_eq!((m.names[1].as_str(), m.names[2].as_str()), ("Mic", "Chat"));
+    }
+
+    #[test]
+    fn mute_the_mic_mutes_every_beacn_mic_and_unmutes_once() {
+        let mut p = Pretend::new(None);
+        let g = parse(&p.dump().unwrap());
+        let mic = g.beacn_mic().unwrap().id;
+        assert!(plan_mic_mute(&g, false, false).is_empty(), "nothing to do while it's off");
+        let c = plan_mic_mute(&g, true, false);
+        assert_eq!(c, vec![Change::SourceMute { id: mic, on: true }], "only the Beacn mic, never another node");
+        apply_all(&mut p, &c);
+        let g = parse(&p.dump().unwrap());
+        assert_eq!(g.beacn_mic().unwrap().muted, Some(true));
+        assert!(plan_mic_mute(&g, true, false).is_empty(), "already muted");
+        // Muted elsewhere while ours is off: left alone, unless ours was
+        // just turned off.
+        assert!(plan_mic_mute(&g, false, false).is_empty());
+        assert_eq!(plan_mic_mute(&g, false, true), vec![Change::SourceMute { id: mic, on: false }]);
+    }
+
+    #[test]
+    fn forgetting_an_app_sends_it_back_to_the_default_output() {
+        let (mut p, _) = loaded("forget");
+        let g = parse(&p.dump().unwrap());
+        let game = g.apps().into_iter().find(|a| a.app == "Steam game").unwrap().id;
+        p.apply(&Change::Target { id: game, to: pw_config::channel_node(4) }).unwrap();
+        p.apply(&Change::Forget { id: game }).unwrap();
+        let g = parse(&p.dump().unwrap());
+        let a = g.nodes.iter().find(|n| n.id == game).unwrap();
+        assert_eq!(app_channel(a), None);
+        assert_eq!(a.sends_to, ["alsa_output.pci-0000_00_1f.3.analog-stereo"]);
+    }
+
+    #[test]
     fn a_tool_that_hangs_is_stopped() {
         let start = Instant::now();
         assert!(run("sleep", &["5"], Duration::from_millis(200)).is_err());
@@ -952,7 +1051,7 @@ mod tests {
                     t.apply(x).expect("change");
                 }
                 last = c.iter().map(|x| {
-                    let id = match x { Change::Target { id, .. } | Change::Level { id, .. } | Change::Mute { id, .. } => *id, Change::Default(_) => 0 };
+                    let id = match x { Change::Target { id, .. } | Change::Level { id, .. } | Change::Mute { id, .. } | Change::SourceMute { id, .. } | Change::Forget { id } => *id, Change::Default(_) => 0 };
                     let n = g.nodes.iter().find(|n| n.id == id);
                     format!("{x:?} on {:?} now {:?}", n.map(|n| &n.name), n.map(|n| (&n.sends_to, n.level, n.muted)))
                 }).collect();
@@ -1019,6 +1118,29 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(read(&mut t).configured_default, None);
         println!("LIVE ok   the System channel can be made the default output, and put back");
+        t.apply(&Change::Forget { id: app.id }).unwrap();
+        let mut ok = false;
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(200));
+            if read(&mut t).nodes.iter().find(|n| n.id == app.id).is_some_and(|n| !n.sends_to.is_empty() && app_channel(n).is_none()) {
+                ok = true;
+                break;
+            }
+        }
+        assert!(ok, "LIVE: the game didn't leave the Game channel once forgotten");
+        println!("LIVE ok   an app that's no longer in a channel goes back to the default output");
+        let mic = read(&mut t).by_name("pretend_mic").unwrap().id;
+        let muted = |t: &mut Real, want: bool| {
+            (0..20).any(|_| {
+                std::thread::sleep(Duration::from_millis(150));
+                read(t).by_name("pretend_mic").and_then(|n| n.muted) == Some(want)
+            })
+        };
+        t.apply(&Change::SourceMute { id: mic, on: true }).unwrap();
+        assert!(muted(&mut t, true), "LIVE: the mic didn't mute");
+        t.apply(&Change::SourceMute { id: mic, on: false }).unwrap();
+        assert!(muted(&mut t, false), "LIVE: the mic didn't unmute");
+        println!("LIVE ok   the mic can be muted and unmuted in PipeWire");
         println!("LIVE PASSED");
     }
 }

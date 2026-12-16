@@ -297,6 +297,19 @@ Item {
             var fl = findIn(st.pageItem(3), "knob:mic.gain"); while (fl && fl.contentY === undefined) fl = fl.parent
             check("the mouse wheel elsewhere still scrolls the page", fl.contentY > 0, fl.contentY)
             fl.contentY = 0
+            // Keyboard focus far down the page scrolls it into sight.
+            var far = findIn(st.pageItem(3), "knob:gate.threshold")
+            check("a control far down starts out of sight", far.mapToItem(fl, 0, 0).y > fl.height, far.mapToItem(fl, 0, 0).y)
+            far.forceActiveFocus(Qt.TabFocusReason)
+        })
+        wait()
+        step("keyboard focus scrolls into sight", function () {
+            var far = findIn(st.pageItem(3), "knob:gate.threshold")
+            var fl = far; while (fl && fl.contentY === undefined) fl = fl.parent
+            var y = far.mapToItem(fl, 0, 0).y
+            check("Tab to a control out of sight scrolls the page to it", y >= 0 && y + far.height <= fl.height, y)
+            far.focus = false
+            fl.contentY = 0
         })
         step("", function () { win.width = st.sizeBefore[0]; win.height = st.sizeBefore[1] })
         wait()
@@ -633,6 +646,15 @@ Item {
             i.focus = false
             check("and moving on closes it", !i.bubbleOpen)
         })
+        wait()
+        step("link help by mouse", function () {
+            var i = find("info:linknetlocksound")
+            var p = i.mapToItem(null, i.width / 2, i.height / 2)
+            diagnostics.drag(p.x, p.y, p.x, p.y, 1)
+            check("a click opens it with focus, so Escape closes it", i.bubbleOpen && i.bubble.activeFocus && !i.activeFocus)
+            i.bubble.close()
+            check("closed while the pointer is still on it, it stays closed", !i.bubbleOpen && !i.shown)
+        })
         shot("midnight-link-test-another-pc")
         step("link net off", function () {
             find("linknettoggle").flip()
@@ -784,7 +806,13 @@ Item {
             DeviceHub.set_value("eq.band3.on", 1)
             DeviceHub.set_value("eq.band3.type", 1)
             check("a cut has no gain of its own", Math.abs(eq.handleDb(eq.values[2])) < 1e-6 && eq.totalDb(18000) < -6, eq.totalDb(18000).toFixed(2))
+            check("the keys can't change a cut's gain", !eq.nudgeGain(1))
             DeviceHub.set_value("eq.band3.type", 4)
+            check("Tab reaches the EQ graph, and it's a slider to screen readers", eq.activeFocusOnTab && eq.Accessible.role === Accessible.Slider)
+            var g = v("eq.band3.gain")
+            check("the up key raises the picked band's gain a step", eq.nudgeGain(1) && v("eq.band3.gain") > g, g + " -> " + v("eq.band3.gain"))
+            eq.nudgeGain(-1)
+            check("and the down key lowers it again", near(v("eq.band3.gain"), g), v("eq.band3.gain"))
         })
         wait()
         step("mic EQ band controls", function () {
@@ -1072,11 +1100,21 @@ Item {
         shot("midnight-note-and-phantom-ask")
         step("", function () {
             DeviceHub.sim_ignore_changes(st.simStudio, false)
+            var x = find("devicenotice:close")
+            x.forceActiveFocus(Qt.TabFocusReason)
+            x.Keys.spacePressed(null)
+            var f = win.activeFocusItem
+            check("hiding the note from the keyboard hands focus on, not lost", DeviceHub.notice === "" && f !== null && f !== x && f.activeFocusOnTab && shown(f),
+                  f ? f.objectName : "none")
             DeviceHub.clear_notice()
         })
         step("phantom power answered", function () {
+            find("phantomask:on").forceActiveFocus(Qt.TabFocusReason)
             find("phantomask:on").clicked()
             check("saying yes turns it on and the question goes", near(v("studio.phantom"), 1) && !shown(find("phantomask")), v("studio.phantom"))
+            var f = win.activeFocusItem
+            check("answering from the keyboard hands focus on, not lost", f !== null && f.activeFocusOnTab && shown(f), f ? f.objectName : "none")
+            if (f) f.focus = false
             DeviceHub.refresh()
         })
         waitFor("a switched profile reaches the Studio itself", function () { return !DeviceHub.scanning && near(v("mic.gain"), 50) },
@@ -1236,11 +1274,18 @@ Item {
             m.close()
             check("closing it from the keyboard goes back to the gear", find("profilemenu:open").activeFocus)
             find("profilemenu:open").focus = false
+            var pick = find("profilepick")
+            pick.forceActiveFocus(Qt.TabFocusReason)
+            check("a dropdown shows keyboard focus", pick.background.border.width === 2)
+            pick.focus = false
+            check("and only keyboard focus", pick.background.border.width === 1)
             pm.openMenu(false)
         })
         wait()
         step("new profile", function () {
             var pm = find("profilemenu")
+            check("the menu opened with the mouse leaves no item focused", pm.menuPopup.contentItem.activeFocus
+                  && !findIn(pm.menuPopup.contentItem, "profilemenu:rename").activeFocus)
             pm.choose("new")
             check("New asks for a name", pm.namePopup.visible && !pm.menuPopup.visible)
             findIn(pm.namePopup.contentItem, "profilename:field").text = "Quiet work"
@@ -1260,6 +1305,11 @@ Item {
             var pm = find("profilemenu")
             pm.choose("rename")
             check("Rename starts with the current name", findIn(pm.namePopup.contentItem, "profilename:field").text === "Podcast")
+            // The 40-character limit can cut an emoji in two; the half is dropped.
+            findIn(pm.namePopup.contentItem, "profilename:field").text = "x".repeat(39) + "\uD83C\uDFA4"
+            findIn(pm.namePopup.contentItem, "profilename:ok").clicked()
+            check("a name cut inside an emoji loses the half", DeviceHub.active_profile === "x".repeat(39), DeviceHub.active_profile.length + " " + DeviceHub.active_profile.charCodeAt(DeviceHub.active_profile.length - 1))
+            pm.choose("rename")
             findIn(pm.namePopup.contentItem, "profilename:field").text = "Podcast night"
             findIn(pm.namePopup.contentItem, "profilename:ok").clicked()
             check("a profile can be renamed", !pm.namePopup.visible && DeviceHub.active_profile === "Podcast night"

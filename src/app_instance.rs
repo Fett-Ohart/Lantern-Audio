@@ -10,7 +10,7 @@
 //! The two copies talk over a small socket file in the user's runtime
 //! folder (`$XDG_RUNTIME_DIR/lantern-audio.sock`), readable only by them.
 //! Without a runtime folder it goes in a private folder of its own in /tmp
-//! (`/tmp/lantern-audio-$USER`, closed to everyone else).
+//! (`/tmp/lantern-audio-<uid>`, closed to everyone else).
 //!
 //! The socket is taken before Qt starts (`claim_early`), so two copies
 //! opened at nearly the same moment can't both get going; the window then
@@ -47,10 +47,17 @@ use std::time::Duration;
 /// `listen`.
 static CLAIMED: Mutex<Option<UnixListener>> = Mutex::new(None);
 
-/// The folder used when there's no runtime folder (rare).
+/// The folder used when there's no runtime folder (rare). It's named by
+/// the user's number (uid), not $USER, so two users never share it even
+/// when USER isn't set; a shared one would be refused to the second user
+/// (see `private_dir`), who'd then lose single-copy.
 fn fallback_dir() -> PathBuf {
-    let user = std::env::var("USER").unwrap_or_else(|_| "user".into());
-    std::env::temp_dir().join(format!("lantern-audio-{user}"))
+    use std::os::unix::fs::MetadataExt;
+    let who = match std::fs::metadata("/proc/self") {
+        Ok(m) => m.uid().to_string(),
+        Err(_) => std::env::var("USER").unwrap_or_else(|_| "user".into()),
+    };
+    std::env::temp_dir().join(format!("lantern-audio-{who}"))
 }
 
 /// Where the socket lives. LANTERN_INSTANCE_SOCKET overrides it (the tests
@@ -258,6 +265,14 @@ mod tests {
         let p = sock("perm");
         let _l = claim(&p).unwrap();
         assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn the_fallback_folder_is_named_by_uid() {
+        use std::os::unix::fs::MetadataExt;
+        // Two users without USER set must not share one folder.
+        let uid = std::fs::metadata("/proc/self").unwrap().uid();
+        assert_eq!(fallback_dir(), std::env::temp_dir().join(format!("lantern-audio-{uid}")));
     }
 
     #[test]

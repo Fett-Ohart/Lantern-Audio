@@ -27,6 +27,12 @@ Flickable {
         try { var a = JSON.parse(SoundHub.outputs_json); return Array.isArray(a) ? a : [] } catch (e) { return [] }
     }
     readonly property bool soundOn: SoundHub.state === "on"
+    // Main Out's top fader (how loud Your mix plays), for the listening
+    // volume slider. Read when the mixer changes.
+    property real mainYou: 0
+    function readMainYou() { mainYou = chans.count > 0 ? chans.get(0).you : 0 }
+    Connections { target: MixState.chans; function onDataChanged() { page.readMainYou() } }
+    Component.onCompleted: readMainYou()
 
     // Real levels from the window (Main Out, Mic, Chat..Extra 2, Stream).
     property var live: []
@@ -83,17 +89,24 @@ Flickable {
             currentIndex: page.demo ? 0 : Math.max(0, page.outputs.findIndex(o => o.name === SoundHub.listen_on))
             onActivated: (i) => { if (!page.demo && i < page.outputs.length) SoundHub.pick_listening(page.outputs[i].name) }
         }
-        Drop { x: 14; y: 58; width: 220; model: page.demo ? ["Speakers", "Desk headset"] : ["No device yet"] }
+        // Pretend only: a second device to listen on isn't made yet.
+        Drop { visible: page.demo; x: 14; y: 58; width: 220; model: ["Speakers", "Desk headset"] }
+        // How loud you hear Your mix: the same as Main Out's top fader.
         Slider {
-            id: listen; x: 250; y: 26; width: 200; from: 0; to: 1; value: 0.75
+            id: listen; objectName: "listeningvolume"
+            x: 250; y: 26; width: 200; from: 0; to: 1; value: page.mainYou
+            Accessible.name: "Listening volume"
+            onMoved: MixState.setLevel(0, "you", value)
             background: Rectangle { x: listen.leftPadding; y: listen.topPadding + listen.availableHeight / 2 - 2; width: listen.availableWidth; height: 4; radius: 2; color: page.t.track
+                border.color: listen.visualFocus ? page.t.accent : page.t.border; border.width: listen.visualFocus ? 2 : 1
                 Rectangle { width: listen.visualPosition * parent.width; height: 4; radius: 2; color: page.t.accent } }
             handle: Rectangle { x: listen.leftPadding + listen.visualPosition * (listen.availableWidth - 14); y: listen.topPadding + listen.availableHeight / 2 - 7
                 width: 14; height: 14; radius: 7; color: page.t.cap; border.color: page.t.border }
         }
         Meter { x: 352; y: -42; width: 4; height: 196; rotation: 90; level: page.levels[0] || 0 }
         Txt { text: "Stream output"; x: 520; y: 8; font.weight: Font.DemiBold }
-        Drop { x: 520; y: 34; width: 230; implicitHeight: 32; textColor: page.t.accent; size: 14; model: page.demo ? ["Stream mix", "Recording 2", "Recording 3"] : ["No device yet"] }
+        // Pretend only: picking the stream's output isn't made yet.
+        Drop { visible: page.demo; x: 520; y: 34; width: 230; implicitHeight: 32; textColor: page.t.accent; size: 14; model: ["Stream mix", "Recording 2", "Recording 3"] }
         Meter { x: 858; y: -40; width: 4; height: 180; rotation: 90; level: page.demo ? (page.levels[0] || 0) * 0.9 : (page.levels[9] || 0) }
         Icon { name: "stream"; color: page.t.dim; width: 26; height: 26; x: 966; y: 34 }
         Txt { text: "Profile"; x: 1100; y: 8; font.weight: Font.DemiBold }
@@ -154,12 +167,12 @@ Flickable {
                     objectName: "appchannel:" + arow.index
                     width: 240; implicitHeight: 28; size: 12; textColor: page.t.text
                     // Chat to Extra 2 by their names (the Mic channel takes
-                    // no apps), plus "somewhere else" for an app the person
-                    // sent elsewhere themselves.
+                    // no apps), plus "somewhere else": an app sent elsewhere,
+                    // or one to take out of Lantern's channels.
                     model: {
                         var out = []
                         for (var i = 2; i < page.chans.count; i++) out.push(page.chans.get(i).name)
-                        if (arow.modelData.channel < 2) out.push("Not a Lantern channel")
+                        out.push("Not a Lantern channel")
                         return out
                     }
                     // Depends on the model too: renaming a channel makes a
@@ -171,8 +184,12 @@ Flickable {
                     currentIndex: shownIndex()
                     // A move that's refused leaves the app where it was, so
                     // show that again. (A move that works brings a new list.)
+                    // "Not a Lantern channel" forgets the app's channel and
+                    // sends it back to the default output.
                     onActivated: (i) => {
-                        if (!(i < 7 && SoundHub.move_app(arow.modelData.id, i + 2))) appBox.currentIndex = Qt.binding(appBox.shownIndex)
+                        var ok = i < 7 ? SoundHub.move_app(arow.modelData.id, i + 2)
+                               : (arow.modelData.channel >= 2 && SoundHub.forget_app(arow.modelData.id))
+                        if (!ok) appBox.currentIndex = Qt.binding(appBox.shownIndex)
                     }
                 }
             }

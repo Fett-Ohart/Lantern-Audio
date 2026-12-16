@@ -89,7 +89,14 @@ Panel {
                 onAccepted: nameSave.clicked()
             }
             PillButton { id: nameSave; objectName: "livenamesave"; visible: home.renaming; text: "Save"; primary: true
-                onClicked: { home.renaming = false; home.pcNamePicked(nameField.text.trim()) } }
+                onClicked: {
+                    home.renaming = false
+                    // The length limit counts UTF-16 units, so it can cut an
+                    // emoji in half: drop the half that's left.
+                    var n = nameField.text
+                    if (/[\uD800-\uDBFF]$/.test(n)) n = n.slice(0, -1)
+                    home.pcNamePicked(n.trim())
+                } }
             PillButton { objectName: "livenamecancel"; visible: home.renaming; text: "Cancel"; onClicked: home.renaming = false }
         }
         Txt {
@@ -166,6 +173,8 @@ Panel {
                             placeholderText: "123 456"
                             placeholderTextColor: home.t.faint
                             inputMethodHints: Qt.ImhDigitsOnly
+                            // Digits only (a space or dash between them is fine).
+                            validator: RegularExpressionValidator { regularExpression: /[0-9 -]{0,7}/ }
                             font.pixelSize: 16; font.family: Theme.font; font.letterSpacing: 2
                             color: home.t.text
                             selectByMouse: true
@@ -248,6 +257,12 @@ Panel {
             text: home.on ? home.l.note : ""
         }
         ReportBox { visible: home.on && home.l.report !== ""; report: home.on ? home.l.report : "" }
+        Txt {
+            objectName: "liveotherversion"
+            visible: home.on && home.l.otherVersion === true
+            width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: home.t.danger
+            text: "Another PC at home runs a different version of Lantern Link, so this PC can't link with it. Update Lantern Audio on both PCs to the newest version."
+        }
         Txt {
             objectName: "livemixtrouble"
             visible: home.on && home.l.mixTrouble !== ""

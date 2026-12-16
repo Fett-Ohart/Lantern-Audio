@@ -95,10 +95,11 @@ pub fn no_mic_node() -> String {
 const MIX_CLASS: &str = "Audio/Sink/Internal";
 
 /// A quoted string for PipeWire's config format. Control characters become
-/// spaces, quotes and backslashes are escaped, and it's cut to 64 letters.
+/// spaces, zero-width and text-direction characters are left out, quotes
+/// and backslashes are escaped, and it's cut to 64 letters.
 pub fn quoted(s: &str) -> String {
     let mut out = String::from("\"");
-    for c in s.chars().take(64) {
+    for c in s.chars().filter(|c| !crate::app_settings::invisible_format(*c)).take(64) {
         match c {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
@@ -661,6 +662,11 @@ mod tests {
         assert!(render(&l).contains(silent));
         l.mic = Some("bad name with spaces".into());
         assert!(render(&l).contains(silent));
+    }
+
+    #[test]
+    fn invisible_characters_never_reach_a_description() {
+        assert_eq!(quoted("Ch\u{202E}at\u{200B}"), "\"Chat\"");
     }
 
     #[test]

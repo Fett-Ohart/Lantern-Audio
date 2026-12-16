@@ -86,7 +86,9 @@ QtObject {
     }
     function setLinked(i, on) { chans.setProperty(i, "linked", on) }
     function rename(i, name) {
-        name = String(name).trim()
+        // Zero-width and text-direction characters are taken out (as
+        // SoundHub does), and half an emoji left by the length limit.
+        name = String(name).replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\u061c\ufffd]/g, "").replace(/[\ud800-\udbff]$/, "").trim()
         if (name.length > 0 && name.length <= 24 && !/[\u0000-\u001f\u007f-\u009f]/.test(name)) chans.setProperty(i, "name", name)
         return chans.get(i).name
     }
@@ -136,5 +138,21 @@ QtObject {
     function changed() { if (ready) sender.restart() }
     property Connections chanWatch: Connections { target: mix.chans; function onDataChanged() { mix.changed() } }
     property Connections routeWatch: Connections { target: mix.routes; function onDataChanged() { mix.changed() } }
-    Component.onCompleted: { load(SoundHub.mixer_json); ready = true; sender.restart() }
+    // "Mute the mic" on a real Mic or Studio: the device has no mute of its
+    // own, so SoundHub mutes the Beacn mic in PipeWire. It follows
+    // DeviceHub.real_mic_mute, which covers every real Mic and Studio
+    // plugged in whichever device the pages show (by hand, by a profile,
+    // or when a device is read after being plugged in). -1 means none is
+    // plugged in, and then SoundHub keeps the last saved choice.
+    // Pretend devices only show it.
+    function pushMicMute() {
+        var m = DeviceHub.real_mic_mute
+        if (m < 0) return
+        SoundHub.set_mic_muted(m === 1)
+    }
+    property Connections muteWatch: Connections {
+        target: DeviceHub
+        function onReal_mic_muteChanged() { mix.pushMicMute() }
+    }
+    Component.onCompleted: { load(SoundHub.mixer_json); ready = true; sender.restart(); pushMicMute() }
 }

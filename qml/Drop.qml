@@ -32,7 +32,9 @@ ComboBox {
     background: Rectangle {
         radius: Math.min(box.t.radius, 8)
         color: box.t.panel2
-        border.color: box.hovered ? box.t.accent : box.t.border
+        // A thicker edge shows where keyboard focus is.
+        border.color: box.visualFocus || box.hovered ? box.t.accent : box.t.border
+        border.width: box.visualFocus ? 2 : 1
     }
     popup: Popup {
         y: box.height + 2; width: box.width; padding: 4

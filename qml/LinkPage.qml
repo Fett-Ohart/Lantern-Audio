@@ -87,6 +87,8 @@ Flickable {
                         placeholderText: "123 456"
                         placeholderTextColor: page.t.faint
                         inputMethodHints: Qt.ImhDigitsOnly
+                        // Digits only (a space or dash between them is fine).
+                        validator: RegularExpressionValidator { regularExpression: /[0-9 -]{0,7}/ }
                         font.pixelSize: 16; font.family: Theme.font; font.letterSpacing: 2
                         color: page.t.text
                         selectByMouse: true
@@ -359,6 +361,7 @@ Flickable {
                     width: 150; height: 36; maximumLength: 7
                     placeholderText: "123 456"; placeholderTextColor: page.t.faint
                     inputMethodHints: Qt.ImhDigitsOnly
+                    validator: RegularExpressionValidator { regularExpression: /[0-9 -]{0,7}/ }
                     font.pixelSize: 16; font.family: Theme.font; font.letterSpacing: 2
                     color: page.t.text; selectByMouse: true
                     background: Rectangle { radius: Math.min(page.t.radius, 8); color: page.t.panel; border.color: netCode.activeFocus ? page.t.accent : page.t.border }
@@ -369,6 +372,9 @@ Flickable {
             }
             Txt { objectName: "linknetnote"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim
                 visible: text !== ""; text: page.netOn ? (LinkHub.net_error !== "" ? LinkHub.net_error : page.n.note) : "" }
+            Txt { objectName: "linknetversion"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.danger
+                visible: page.netOn && !page.n.paired && (page.n.otherVersion || 0) > 0
+                text: "The other PC runs a different version of Lantern Link. Update both to the newest version." }
             ReportBox { visible: page.netOn && !page.n.paired && (page.n.report || "") !== ""; report: page.netOn ? (page.n.report || "") : "" }
             // For another copy of Lantern Audio, or when the test app can't reach this PC.
             Row {

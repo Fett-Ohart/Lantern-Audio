@@ -114,11 +114,23 @@ pub fn profiles_path() -> Option<PathBuf> {
     crate::app_settings::settings_path().map(|p| p.with_file_name("profiles.json"))
 }
 
-/// Make a name safe to show and keep: no control characters, single spaces,
+/// Make a name safe to show and keep: no control characters, no invisible
+/// zero-width or text-direction characters (which could make a blank-looking
+/// name, a look-alike of another profile, or text shown backwards), no "�"
+/// left at the end by the window cutting a character in half, single spaces,
 /// trimmed. Too long or empty names are refused by the caller.
 pub fn clean_name(raw: &str) -> String {
-    let no_ctrl: String = raw.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-    no_ctrl.split_whitespace().collect::<Vec<_>>().join(" ")
+    let mut kept: String = raw
+        .chars()
+        .filter(|c| !crate::app_settings::invisible_format(*c))
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    // The window's length limit counts UTF-16 units, so a cut can leave half
+    // of a character, which arrives here as U+FFFD.
+    if kept.ends_with('\u{FFFD}') {
+        kept.pop();
+    }
+    kept.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn kind_from_code(code: &str) -> Option<DeviceKind> {
@@ -257,7 +269,9 @@ impl ProfileStore {
     }
 
     fn position(&self, name: &str) -> Option<usize> {
-        let name = name.to_lowercase();
+        // Kept names are already clean; cleaning the asked-for name too means
+        // a look-alike with hidden characters counts as the same name.
+        let name = clean_name(name).to_lowercase();
         self.profiles.iter().position(|p| p.name.to_lowercase() == name)
     }
 
@@ -329,8 +343,9 @@ impl ProfileStore {
         }
     }
 
-    /// Remember a setting in the active profile. Settings that can't be
-    /// kept (mute, unknown keys) and invalid values are ignored.
+    /// Remember a setting in the active profile. Unknown settings and
+    /// invalid values are ignored; every known setting is kept, mute
+    /// included (see [`keepable`]).
     pub fn record(&mut self, kind: DeviceKind, key: &str, value: f64) {
         if !keepable(kind, key) {
             return;
@@ -639,6 +654,56 @@ mod tests {
         let s = ProfileStore::load(path);
         assert_eq!(s.names(), vec!["A", "B"]);
         assert_eq!(s.active_name(), "B");
+    }
+
+    #[test]
+    fn invisible_and_text_direction_characters_are_dropped_from_names() {
+        let mut s = ProfileStore::default();
+        // Names made only of invisible characters end up empty.
+        for raw in ["\u{200B}", "\u{202E}", "\u{FEFF}\u{2066}", " \u{061C} \u{200F} "] {
+            assert_eq!(s.create(raw), Err(msg::NAME_EMPTY), "{raw:?}");
+        }
+        assert_eq!(s.active_name(), FIRST_PROFILE, "a blank-looking profile never became active");
+        s.create("Stream").unwrap();
+        // A look-alike with a hidden character is the same name.
+        assert_eq!(s.create("Str\u{200B}eam"), Err(msg::NAME_TAKEN));
+        assert_eq!(s.rename(FIRST_PROFILE, "STREAM\u{2060}"), Err(msg::NAME_TAKEN));
+        // No right-to-left override to show the name backwards.
+        assert_eq!(s.create("a\u{202E}evil"), Ok("aevil".into()));
+        assert_eq!(clean_name("x\u{200C}y\u{200D}z"), "xyz");
+    }
+
+    #[test]
+    fn half_a_character_cut_by_the_window_is_dropped() {
+        // A name cut in the middle of an emoji arrives ending in U+FFFD.
+        assert_eq!(clean_name("Late show \u{FFFD}"), "Late show");
+        assert_eq!(clean_name("Late show\u{FFFD}"), "Late show");
+        assert_eq!(clean_name("\u{FFFD}"), "");
+        let mut s = ProfileStore::default();
+        assert_eq!(s.create("Mine\u{FFFD}"), Ok("Mine".into()));
+    }
+
+    #[test]
+    fn a_backup_cant_add_invisible_or_look_alike_names() {
+        let d = tmp();
+        let mut s = ProfileStore::in_memory(&["Stream"]);
+        let file = d.join("lookalikes.json");
+        std::fs::write(
+            &file,
+            serde_json::to_string(&json!({
+                "kind": BACKUP_KIND,
+                "profiles": [
+                    {"name": "\u{200B}"},
+                    {"name": "\u{202E}\u{202C}"},
+                    {"name": "Str\u{200B}eam"},
+                    {"name": "Ni\u{202E}ght"}
+                ]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(s.restore(&file), Ok(Restored { added: 2, left_out: 0 }));
+        assert_eq!(s.names(), vec!["Stream", "Stream (2)", "Night"]);
     }
 
     #[test]

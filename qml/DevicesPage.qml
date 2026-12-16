@@ -143,6 +143,12 @@ Flickable {
         }
 
         // Settings for a picked Mix or Mix Create
+        Txt {
+            objectName: "mixnotsent"
+            visible: page.mixPicked && DeviceHub.current_id.indexOf("demo:") !== 0
+            width: Math.min(parent.width, 760); wrapMode: Text.WordWrap; color: page.t.dim
+            text: "These settings show here but can't be sent to a real Mix yet."
+        }
         Flow {
             visible: page.mixPicked
             width: parent.width; spacing: 14

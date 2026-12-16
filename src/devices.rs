@@ -44,6 +44,15 @@ fn permission_hint() {
     );
 }
 
+/// Is this open error about access (so the udev hint helps), rather than,
+/// say, the device being busy in another program? beacn-lib shows USB
+/// errors as "USB error: PermissionDenied"; other errors (from the OS) say
+/// "Permission denied".
+fn is_permission_error(e: &str) -> bool {
+    let e = e.to_lowercase();
+    e.contains("permissiondenied") || e.contains("permission denied") || e.contains("access denied")
+}
+
 /// One connected device, as the window and the `list` command show it.
 pub struct FoundDevice {
     pub model: &'static str,
@@ -95,7 +104,9 @@ pub fn list() -> Result<()> {
             ),
             Err(e) => {
                 println!("{:<18} at {:<8} could not open: {e}", dev.model, dev.location);
-                permission_hint();
+                if is_permission_error(&e) {
+                    permission_hint();
+                }
             }
         }
     }
@@ -113,7 +124,9 @@ pub fn settings() -> Result<()> {
             Ok(d) => d,
             Err(e) => {
                 println!("{} at {loc}: could not open: {e}", friendly(t));
-                permission_hint();
+                if is_permission_error(&e.to_string()) {
+                    permission_hint();
+                }
                 continue;
             }
         };
@@ -191,4 +204,20 @@ pub fn watch() -> Result<()> {
     let _ = handle.join();
     println!("Stopped.");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_udev_hint_is_only_for_access_errors() {
+        // How beacn-lib shows its USB errors.
+        let denied = beacn_lib::BeacnError::Usb(beacn_lib::UsbError::PermissionDenied).to_string();
+        let busy = beacn_lib::BeacnError::Usb(beacn_lib::UsbError::Busy).to_string();
+        assert!(is_permission_error(&denied), "{denied}");
+        assert!(!is_permission_error(&busy), "{busy}");
+        assert!(!is_permission_error("USB error: Disconnected"));
+        assert!(is_permission_error("Permission denied (os error 13)"));
+    }
 }

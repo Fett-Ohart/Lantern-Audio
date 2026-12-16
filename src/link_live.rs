@@ -277,7 +277,8 @@ struct LiveState {
     last_find: u64,
     /// Mixes being read, by key.
     mixes: HashMap<String, Box<dyn MixIn>>,
-    /// Paired PCs this PC is sending to.
+    /// The block count for each paired PC, kept while this PC isn't
+    /// sending to it (Off or Receive) so it goes on from there.
     out: HashMap<LinkId, Outgoing>,
     /// Devices playing sound from paired PCs.
     playing: HashMap<LinkId, Box<dyn SoundOut>>,
@@ -294,7 +295,13 @@ struct LiveState {
     /// opening them again.
     retry_mix: HashMap<String, Instant>,
     retry_out: HashMap<LinkId, Instant>,
+    /// Packets from a copy of another version of Lantern Link so far, and
+    /// when the last new one came (the page says so for a while).
+    other_version: (u64, Option<Instant>),
 }
+
+/// How long the page says another version was heard from (30 s).
+const OTHER_VERSION_SHOWN: Duration = Duration::from_secs(30);
 
 impl LiveState {
     fn saved_mut(&mut self, id: LinkId) -> Option<&mut SavedPc> {
@@ -381,20 +388,38 @@ impl LiveState {
                 }
             }
         }
-        // Keep saved PCs' addresses up to date when they move.
+        // Keep saved PCs' addresses and names up to date when they move or
+        // the other PC is renamed. Only a paired PC at its known address
+        // can rename itself (see Hello in link_udp).
         let mut moved = false;
         for i in 0..self.saved.len() {
             let id = self.saved[i].id();
+            if !self.paired_here(id) {
+                continue;
+            }
             if let Some(a) = self.link.peer_addr(id).map(|a| a.to_string())
-                && self.paired_here(id)
                 && self.saved[i].address != a
             {
                 self.saved[i].address = a;
                 moved = true;
             }
+            if let Some(name) = self.link.peer(id).map(|p| clean_name(&p.name))
+                && !name.is_empty()
+                && self.saved[i].name != name
+            {
+                self.saved[i].name = name;
+                moved = true;
+                // Made again with the new name, so the Link device's label
+                // says the same as the page.
+                self.playing.remove(&id);
+            }
         }
         if moved {
             self.save();
+        }
+        let ov = self.link.totals().other_version;
+        if ov != self.other_version.0 {
+            self.other_version = (ov, Some(Instant::now()));
         }
         self.move_sound();
     }
@@ -463,8 +488,12 @@ impl LiveState {
                 }
             }
         }
-        // Stop sending to PCs that are no longer set to get sound.
-        self.out.retain(|id, _| plans.iter().any(|(p, w, _, _)| p == id && w.sends()));
+        // Forget the block count only for PCs no longer in the list. A PC
+        // switched to Off or Receive and back keeps counting from where it
+        // was: starting again at 0 in the same session would make the other
+        // PC drop the new blocks as late (nothing is sent meanwhile; the
+        // loop above sends only to PCs set to get sound).
+        self.out.retain(|id, _| plans.iter().any(|(p, _, _, _)| p == id));
         // Play what paired PCs send, if this PC is set to receive from them.
         // A Link device that stopped (PipeWire restarted) is made again in a
         // moment.
@@ -569,6 +598,8 @@ impl LiveState {
             "lockReal": self.link.lock_is_real(),
             "lockSound": self.lock_sound,
             "mixTrouble": self.mix_trouble.as_deref().map(mix_label).unwrap_or(""),
+            // A copy of another version of Lantern Link spoke lately.
+            "otherVersion": self.other_version.1.is_some_and(|t| t.elapsed() < OTHER_VERSION_SHOWN),
         })
     }
 }
@@ -626,6 +657,7 @@ impl LinkLive {
             mix_trouble: None,
             retry_mix: HashMap::new(),
             retry_out: HashMap::new(),
+            other_version: (0, None),
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let (st, sp) = (state.clone(), stop.clone());
@@ -1130,6 +1162,71 @@ mod tests {
         assert!(wait(|| hb.blocks.load(Ordering::Relaxed) > 100), "and the sound starts again as it was set");
         drop((a, b));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A PC that stops sending (Off or Receive) and starts again goes on
+    /// counting its blocks, so the other PC plays them at once instead of
+    /// dropping them as late.
+    #[test]
+    fn switching_sending_off_and_on_again_keeps_the_sound_playing() {
+        let (a, b) = two(None);
+        let (a_id, b_id) = pair(&a, &b);
+        b.live.set_way(&a_id, Way::Receive).unwrap();
+        assert!(wait(|| b.heard.blocks.load(Ordering::Relaxed) > 100));
+        a.live.set_way(&b_id, Way::Off).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        a.live.set_way(&b_id, Way::Send).unwrap();
+        let n = b.heard.blocks.load(Ordering::Relaxed);
+        assert!(wait(|| b.heard.blocks.load(Ordering::Relaxed) > n + 100), "the sound plays again");
+        let id = LinkId(unhex::<16>(&a_id).unwrap());
+        let late = b.live.state.lock().unwrap().link.stats(id).late;
+        assert!(late < 10, "{late} blocks dropped as late");
+    }
+
+    /// When the other PC is renamed, the saved list and the Link device's
+    /// label take the new name, as the page does.
+    #[test]
+    fn a_renamed_pc_gets_its_new_name_everywhere() {
+        let dir = std::env::temp_dir().join(format!("lantern-live-rename-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (pa, pb) = (free_port(), free_port());
+        let start = |name: &str, me: u16, other: u16, tag: &str, heard: &Heard| {
+            let lock = lantern_lock::key_file::load_or_make(&dir.join(format!("{tag}.key"))).unwrap();
+            LinkLive::start(name, &format!("127.0.0.1:{me}"), lock, vec![SocketAddr::from(([127, 0, 0, 1], other))], Some(dir.join(format!("{tag}.json"))), fake(heard)).unwrap()
+        };
+        let (ha, hb) = (Heard::default(), Heard::default());
+        let a = Pc { live: start("Gaming PC", pa, pb, "a", &ha), heard: ha.clone(), port: pa };
+        let b = Pc { live: start("Stream PC", pb, pa, "b", &hb), heard: hb, port: pb };
+        let (_, b_id) = pair(&a, &b);
+        a.live.set_way(&b_id, Way::Receive).unwrap();
+        let label = |h: &Heard| h.opened.lock().unwrap().last().map(|(_, l)| l.clone());
+        assert!(wait(|| label(&ha).as_deref() == Some("Lantern Link: from Stream PC")));
+        drop(b);
+        let hb2 = Heard::default();
+        let b2 = start("Studio PC", pb, pa, "b", &hb2);
+        assert!(wait(|| load_saved(&dir.join("a.json")).first().is_some_and(|s| s.name == "Studio PC")), "saved under the new name");
+        assert!(wait(|| label(&ha).as_deref() == Some("Lantern Link: from Studio PC")), "{:?}", ha.opened.lock().unwrap());
+        assert!(wait(|| pc(&a.live.snapshot(), "Studio PC").is_some_and(|p| p["playing"] == true)));
+        drop((a, b2));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A copy of another version of Lantern Link is said on the page.
+    #[test]
+    fn another_version_is_said_on_the_page() {
+        let (a, _b) = two(None);
+        assert_eq!(a.live.snapshot()["otherVersion"], false);
+        let other = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let mut hello = b"LLNK".to_vec();
+        hello.extend_from_slice(&[99, 1]);
+        hello.extend_from_slice(&[3u8; 16]);
+        hello.push(6);
+        hello.extend_from_slice(b"Old PC");
+        assert!(wait(|| {
+            let _ = other.send_to(&hello, ("127.0.0.1", a.port));
+            a.live.snapshot()["otherVersion"] == true
+        }));
     }
 
     #[test]

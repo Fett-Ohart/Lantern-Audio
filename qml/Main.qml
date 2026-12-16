@@ -202,6 +202,51 @@ ApplicationWindow {
     }
     Component.onCompleted: startUp()
 
+    // ---- Keyboard focus stays in sight ----------------------------------
+    // Tab (or arrows) can move focus to a control scrolled out of its page;
+    // scroll each page (Flickable) round it just enough to show it whole.
+    // Not after a click or tap: what was clicked is already in sight, and
+    // the page shouldn't jump under the pointer.
+    property real pointerAt: 0
+    onActiveFocusItemChanged: Qt.callLater(window.showFocus)
+    function showFocus() {
+        const it = window.activeFocusItem
+        if (!it || pointer.active || Date.now() - pointerAt < 250) return
+        const m = 8
+        for (let child = it, p = it.parent; p; child = p, p = p.parent) {
+            // A Flickable, and the focused item is inside what it scrolls.
+            if (p.contentItem !== child || p.flickableDirection === undefined) continue
+            const r = it.mapToItem(child, 0, 0)
+            if (p.contentHeight > p.height) {
+                let y = p.contentY
+                if (r.y + it.height + m > y + p.height) y = r.y + it.height + m - p.height
+                if (r.y - m < y) y = r.y - m
+                y = Math.max(p.originY, Math.min(p.originY + p.contentHeight - p.height, y))
+                if (y !== p.contentY) p.contentY = y
+            }
+            if (p.contentWidth > p.width) {
+                let x = p.contentX
+                if (r.x + it.width + m > x + p.width) x = r.x + it.width + m - p.width
+                if (r.x - m < x) x = r.x - m
+                x = Math.max(p.originX, Math.min(p.originX + p.contentWidth - p.width, x))
+                if (x !== p.contentX) p.contentX = x
+            }
+        }
+    }
+    // A box about to hide (a note, a question) with keyboard focus in it
+    // hands focus on to the next control, so it isn't lost.
+    function focusPast(box) {
+        const f = window.activeFocusItem
+        const inside = (it) => { for (let q = it; q; q = q.parent) if (q === box) return true; return false }
+        if (!f || !inside(f)) return
+        let n = f
+        for (let i = 0; i < 500; i++) {
+            n = n.nextItemInFocusChain(true)
+            if (!n || n === f) return
+            if (!inside(n)) { n.forceActiveFocus(Qt.TabFocusReason); return }
+        }
+    }
+
     // Frame meter for testing (LANTERN_FPS_METER=1). Prints once a second:
     // frames per second and the slowest single frame in milliseconds.
     FrameAnimation {
@@ -242,6 +287,8 @@ ApplicationWindow {
         objectName: "root"
         anchors.fill: parent
         anchors.margins: window.shadow
+        // Sees every press and release without taking it (see showFocus).
+        PointHandler { id: pointer; acceptedButtons: Qt.AllButtons; onActiveChanged: window.pointerAt = Date.now() }
         Rectangle {
             anchors.fill: parent
             gradient: Gradient { GradientStop { position: 0; color: window.t.bg } GradientStop { position: 1; color: window.t.bg2 } }
@@ -428,8 +475,8 @@ ApplicationWindow {
                     // Right-aligned, in reading order, so Tab goes left to right.
                     Row {
                         spacing: 8; x: parent.width - width
-                        PillButton { objectName: "phantomask:off"; text: "Leave it off"; onClicked: DeviceHub.answer_phantom(false) }
-                        PillButton { objectName: "phantomask:on"; text: "Turn it on"; primary: true; onClicked: DeviceHub.answer_phantom(true) }
+                        PillButton { objectName: "phantomask:off"; text: "Leave it off"; onClicked: { window.focusPast(phantomAsk); DeviceHub.answer_phantom(false) } }
+                        PillButton { objectName: "phantomask:on"; text: "Turn it on"; primary: true; onClicked: { window.focusPast(phantomAsk); DeviceHub.answer_phantom(true) } }
                     }
                 }
             }
@@ -460,14 +507,15 @@ ApplicationWindow {
                     objectName: "devicenotice:close"
                     anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
                     text: "\u00d7"; font.pixelSize: 18; color: window.t.dim
-                    MouseArea { anchors.fill: parent; anchors.margins: -8; cursorShape: Qt.PointingHandCursor; onClicked: DeviceHub.clear_notice() }
+                    function hide() { window.focusPast(notice); DeviceHub.clear_notice() }
+                    MouseArea { anchors.fill: parent; anchors.margins: -8; cursorShape: Qt.PointingHandCursor; onClicked: noticeClose.hide() }
                     activeFocusOnTab: true
                     Accessible.role: Accessible.Button
                     Accessible.name: "Hide this note"
-                    Accessible.onPressAction: DeviceHub.clear_notice()
-                    Keys.onSpacePressed: DeviceHub.clear_notice()
-                    Keys.onReturnPressed: DeviceHub.clear_notice()
-                    Keys.onEnterPressed: DeviceHub.clear_notice()
+                    Accessible.onPressAction: noticeClose.hide()
+                    Keys.onSpacePressed: noticeClose.hide()
+                    Keys.onReturnPressed: noticeClose.hide()
+                    Keys.onEnterPressed: noticeClose.hide()
                     Rectangle {
                         visible: noticeClose.activeFocus; anchors.fill: parent; anchors.margins: -4; radius: 4
                         color: "transparent"; border.width: 1; border.color: window.t.accent
@@ -475,7 +523,7 @@ ApplicationWindow {
                 }
                 Timer {
                     running: notice.visible; interval: 9000
-                    onTriggered: DeviceHub.clear_notice()
+                    onTriggered: noticeClose.hide()
                 }
             }
         }

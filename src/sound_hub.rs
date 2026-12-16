@@ -72,6 +72,17 @@ pub mod qobject {
         #[qinvokable]
         fn move_app(self: Pin<&mut SoundHub>, id: i32, channel: i32) -> bool;
 
+        /// Take an app out of Lantern's channels: forget the channel kept
+        /// for it, and send it back to the desktop's default output.
+        #[qinvokable]
+        fn forget_app(self: Pin<&mut SoundHub>, id: i32) -> bool;
+
+        /// "Mute the mic" on a real Mic or Studio. The device has no mute of
+        /// its own, so every Beacn mic is muted in PipeWire while this is on
+        /// (and when one is plugged in again); nothing is sent to the device.
+        #[qinvokable]
+        fn set_mic_muted(self: Pin<&mut SoundHub>, on: bool);
+
         /// Make the System channel the computer's default output, or put
         /// back the one there was before.
         #[qinvokable]
@@ -110,12 +121,12 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// What the background thread is asked to do.
 enum Job {
     /// Bring the running graph in line with this.
-    Sync { mixer: Box<Mixer>, listen: Option<String>, apps: std::collections::BTreeMap<String, usize> },
+    Sync { mixer: Box<Mixer>, listen: Option<String>, apps: std::collections::BTreeMap<String, usize>, mic_muted: bool },
     Change(Change),
     Restart,
 }
@@ -126,7 +137,13 @@ struct Report {
     problem: Option<String>,
     /// The computer's sound was just restarted (and that worked).
     restarted: bool,
+    /// The restart was moments ago: PipeWire may still be starting, so a
+    /// failed read or missing devices mean "still restarting".
+    settling: bool,
 }
+
+/// How long after a restart PipeWire is given to come back.
+const SETTLE: Duration = Duration::from_secs(15);
 
 /// How many meters: Main Out, Mic, the seven other channels, Stream mix.
 const METERS: usize = 10;
@@ -174,6 +191,9 @@ pub struct SoundHubRust {
     jobs: Option<mpsc::Sender<Job>>,
     meters: Option<Meters>,
     metering: bool,
+    /// PipeWire restarted or went away since the meters were made: their
+    /// listeners belong to the old one, so they're made again.
+    remeter: bool,
 }
 
 impl Default for SoundHubRust {
@@ -201,6 +221,7 @@ impl Default for SoundHubRust {
             jobs: None,
             meters: None,
             metering: false,
+            remeter: false,
         }
     }
 }
@@ -222,6 +243,10 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
     // isn't reported).
     let mut problem = None;
     let mut restarted = false;
+    let mut restarted_at: Option<Instant> = None;
+    // "Mute the mic", and whether it was just turned off (unmute once).
+    let mut mic_muted = false;
+    let mut unmute = false;
     loop {
         let job = match jobs.recv_timeout(every) {
             Ok(j) => Some(j),
@@ -229,7 +254,11 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
         };
         match job {
-            Some(Job::Sync { mixer, listen, apps }) => want = Some((*mixer, listen, apps)),
+            Some(Job::Sync { mixer, listen, apps, mic_muted: m }) => {
+                unmute |= mic_muted && !m;
+                mic_muted = m;
+                want = Some((*mixer, listen, apps));
+            }
             Some(Job::Change(c)) => {
                 if let Err(e) = tools.apply(&c) {
                     log::warn!("sound change {c:?}: {e}");
@@ -237,7 +266,10 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             }
             Some(Job::Restart) => {
                 match tools.restart() {
-                    Ok(()) => restarted = true,
+                    Ok(()) => {
+                        restarted = true;
+                        restarted_at = Some(Instant::now());
+                    }
                     Err(e) => {
                         log::warn!("restarting PipeWire: {e}");
                         problem = Some(RESTART_FAILED.to_string());
@@ -248,11 +280,16 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             }
             None => {}
         }
+        let settling = restarted_at.is_some_and(|t| t.elapsed() < SETTLE);
         let mut graph = match tools.dump() {
             Ok(text) => sg::parse(&text),
             Err(e) => {
                 log::debug!("reading PipeWire: {e}");
-                report(Report { graph: None, problem: problem.take(), restarted: std::mem::take(&mut restarted) });
+                if settling {
+                    // Still coming back from the restart: look again soon.
+                    every = Duration::from_secs(1);
+                }
+                report(Report { graph: None, problem: problem.take(), restarted: std::mem::take(&mut restarted), settling });
                 continue;
             }
         };
@@ -266,29 +303,39 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             every = Duration::from_secs(1);
             continue;
         }
-        every = Duration::from_secs(if graph.has_lantern() { 2 } else { 10 });
+        // A muted mic is looked at often too, so one plugged in again is
+        // muted again at once.
+        every = Duration::from_secs(if settling && !graph.has_lantern() {
+            1
+        } else if graph.has_lantern() || mic_muted {
+            2
+        } else {
+            10
+        });
+        // The mic's mute holds whether or not Lantern's devices are on.
+        let mut changes = sg::plan_mic_mute(&graph, mic_muted, std::mem::take(&mut unmute));
         if let Some((mixer, listen, apps)) = &want
             && graph.has_lantern()
         {
             let mic = graph.beacn_mic().map(|n| n.name.clone());
             let listen = sg::listening_device(&graph, listen.as_deref());
-            let mut changes = sg::plan(&graph, mixer, mic.as_deref(), listen.as_deref());
+            changes.extend(sg::plan(&graph, mixer, mic.as_deref(), listen.as_deref()));
             changes.extend(sg::plan_apps(&graph, apps, &mut moved));
-            for c in &changes {
-                if let Err(e) = tools.apply(c) {
-                    log::warn!("sound change {c:?}: {e}");
-                }
-            }
-            if !changes.is_empty()
-                && let Ok(text) = tools.dump()
-            {
-                let again = sg::parse(&text);
-                if !again.nodes.is_empty() {
-                    graph = again;
-                }
+        }
+        for c in &changes {
+            if let Err(e) = tools.apply(c) {
+                log::warn!("sound change {c:?}: {e}");
             }
         }
-        report(Report { graph: Some(graph), problem: problem.take(), restarted: std::mem::take(&mut restarted) });
+        if !changes.is_empty()
+            && let Ok(text) = tools.dump()
+        {
+            let again = sg::parse(&text);
+            if !again.nodes.is_empty() {
+                graph = again;
+            }
+        }
+        report(Report { graph: Some(graph), problem: problem.take(), restarted: std::mem::take(&mut restarted), settling });
     }
 }
 
@@ -323,7 +370,7 @@ impl qobject::SoundHub {
 
     fn sync_job(&self) -> Job {
         let s = &self.rust().saved;
-        Job::Sync { mixer: Box::new(s.mixer.clone()), listen: s.listen_on.clone(), apps: s.apps.clone() }
+        Job::Sync { mixer: Box::new(s.mixer.clone()), listen: s.listen_on.clone(), apps: s.apps.clone(), mic_muted: s.mic_muted }
     }
 
     fn save(&self) {
@@ -376,17 +423,28 @@ impl qobject::SoundHub {
         if r.restarted {
             // The restarted sound loaded the files as they are now.
             self.as_mut().set_update_pending(false);
+            self.as_mut().rs().remeter = true;
         }
         if let Some(p) = r.problem {
             self.as_mut().set_problem(QString::from(&p));
         }
+        // Still waiting on the restart the person asked for (nothing has
+        // been shown since), and it was moments ago.
+        let settling = r.settling && self.state().to_string() == "restarting";
         let Some(g) = r.graph else {
+            self.as_mut().rs().remeter = true;
+            if settling {
+                // PipeWire is still coming back from the restart.
+                self.as_mut().set_state(QString::from("restarting"));
+                return;
+            }
             self.as_mut().set_state(QString::from("missing"));
             self.as_mut().set_problem(QString::from(NOT_FOUND));
             return;
         };
         let mic_before = self.rust().graph.beacn_mic().map(|n| n.name.clone());
         let first = !self.rust().read;
+        let listen_before = sg::listening_device(&self.rust().graph, self.rust().saved.listen_on.as_deref());
         self.as_mut().rs().graph = g;
         self.as_mut().rs().read = true;
         let g = &self.rust().graph;
@@ -395,6 +453,8 @@ impl qobject::SoundHub {
         let state = match (enabled, loaded) {
             (true, true) => "on",
             (false, false) => "off",
+            // Moments after a restart the devices may not be there yet.
+            (true, false) if settling => "restarting",
             _ => "restart",
         };
         // Names in the running graph that differ from the mixer's. The
@@ -410,6 +470,7 @@ impl qobject::SoundHub {
         let listen = if loaded { g.by_name(&format!("{}listen.out", pw_config::PREFIX)).and_then(|n| n.sends_to.first().cloned()).filter(|t| !t.starts_with(pw_config::PREFIX)) } else { None };
         let apps: Vec<_> = g.apps().iter().map(|a| json!({ "id": a.id, "name": if a.app.is_empty() { &a.name } else { &a.app }, "channel": sg::app_channel(a).map_or(0, |c| c + 1) })).collect();
         let mic_after = g.beacn_mic().map(|n| n.name.clone());
+        let listen_after = sg::listening_device(g, self.rust().saved.listen_on.as_deref());
         if !loaded || !enabled {
             // Nothing of the update is running, or it's going away anyway.
             self.as_mut().set_update_pending(false);
@@ -422,11 +483,17 @@ impl qobject::SoundHub {
         if state != "missing" && self.problem().to_string() == NOT_FOUND {
             self.as_mut().set_problem(QString::default());
         }
+        if std::mem::take(&mut self.as_mut().rs().remeter) && self.rust().metering && !selftest() {
+            // The old listeners were on the PipeWire that went away.
+            self.as_mut().rs().meters = None;
+            self.as_mut().rs().meters = Meters::new();
+        }
         self.as_mut().aim_meters();
-        if first || mic_before != mic_after {
+        if first || mic_before != mic_after || listen_before != listen_after {
             // PipeWire was read for the first time (the file now gets the
-            // real mic and listening device), or the Beacn mic came or
-            // went: the file follows it for next time.
+            // real mic and listening device), or the Beacn mic or the
+            // listening device came or went: the file follows it for next
+            // time.
             self.as_mut().rewrite();
         }
         let r = *self.revision();
@@ -508,6 +575,30 @@ impl qobject::SoundHub {
         true
     }
 
+    pub fn forget_app(mut self: Pin<&mut Self>, id: i32) -> bool {
+        if !self.rust().graph.has_lantern() {
+            return false;
+        }
+        let Some(app) = self.rust().graph.apps().into_iter().find(|a| a.id as i32 == id).cloned() else { return false };
+        if self.as_mut().rs().saved.apps.remove(&app.app).is_some() {
+            self.save();
+        }
+        self.as_mut().send(Job::Change(Change::Forget { id: app.id }));
+        let job = self.sync_job();
+        self.send(job);
+        true
+    }
+
+    pub fn set_mic_muted(mut self: Pin<&mut Self>, on: bool) {
+        if on == self.rust().saved.mic_muted && self.rust().jobs.is_some() {
+            return;
+        }
+        self.as_mut().rs().saved.mic_muted = on;
+        self.save();
+        let job = self.sync_job();
+        self.send(job);
+    }
+
     pub fn set_default_outputs_by_user(mut self: Pin<&mut Self>, on: bool) {
         if on == self.rust().saved.default_outputs {
             self.as_mut().set_default_outputs(on);
@@ -542,6 +633,7 @@ impl qobject::SoundHub {
         self.as_mut().rs().metering = on;
         // The self-test's pretend PipeWire has no sound to measure.
         self.as_mut().rs().meters = if on && !selftest() { Meters::new() } else { None };
+        self.as_mut().rs().remeter = false;
         self.as_mut().aim_meters();
     }
 
@@ -575,6 +667,71 @@ mod tests {
         assert_eq!(t[1].node, "alsa_input.usb-Beacn_Studio_LA0001-00.mono-fallback");
         assert!(!t[1].sink);
         assert!(t.iter().enumerate().all(|(i, x)| i == 1 || x.node.is_empty()));
+    }
+
+    /// Runs the sound thread on these tools; its reports come back here.
+    fn run_worker(tools: Box<dyn Tools>) -> (std::sync::mpsc::Sender<super::Job>, std::sync::mpsc::Receiver<super::Report>) {
+        let (jobs, rx) = std::sync::mpsc::channel();
+        let (tx, reports) = std::sync::mpsc::channel();
+        std::thread::spawn(move || super::worker(tools, rx, move |r| drop(tx.send(r))));
+        (jobs, reports)
+    }
+
+    fn sync(mic_muted: bool) -> super::Job {
+        super::Job::Sync { mixer: Box::default(), listen: None, apps: Default::default(), mic_muted }
+    }
+
+    /// The first report whose graph passes `ok`, within a few seconds.
+    fn wait_for(reports: &std::sync::mpsc::Receiver<super::Report>, ok: impl Fn(&super::Report) -> bool) -> bool {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        while let Some(left) = end.checked_duration_since(std::time::Instant::now()) {
+            match reports.recv_timeout(left) {
+                Ok(r) if ok(&r) => return true,
+                Ok(_) => {}
+                Err(_) => return false,
+            }
+        }
+        false
+    }
+
+    #[test]
+    fn mute_the_mic_mutes_the_beacn_mic_in_pipewire_and_unmutes_it_again() {
+        let (jobs, reports) = run_worker(Box::new(Pretend::new(None)));
+        let mic = |r: &super::Report| r.graph.as_ref().and_then(|g| g.beacn_mic()).and_then(|n| n.muted);
+        jobs.send(sync(true)).unwrap();
+        assert!(wait_for(&reports, |r| mic(r) == Some(true)), "muted even with Lantern's devices off");
+        jobs.send(sync(false)).unwrap();
+        assert!(wait_for(&reports, |r| mic(r) == Some(false)), "unmuted when turned off");
+    }
+
+    /// A PipeWire that can't be read for a while after it restarts.
+    struct SlowRestart {
+        p: Pretend,
+        fails: u32,
+    }
+    impl Tools for SlowRestart {
+        fn dump(&mut self) -> Result<String, String> {
+            if self.fails > 0 {
+                self.fails -= 1;
+                return Err("pw-dump took too long".into());
+            }
+            self.p.dump()
+        }
+        fn apply(&mut self, c: &crate::sound_graph::Change) -> Result<(), String> {
+            self.p.apply(c)
+        }
+        fn restart(&mut self) -> Result<(), String> {
+            self.fails = 2;
+            self.p.restart()
+        }
+    }
+
+    #[test]
+    fn a_slow_read_just_after_a_restart_means_still_restarting() {
+        let (jobs, reports) = run_worker(Box::new(SlowRestart { p: Pretend::new(None), fails: 0 }));
+        jobs.send(super::Job::Restart).unwrap();
+        assert!(wait_for(&reports, |r| r.graph.is_none() && r.settling && r.restarted), "the first failed read says so");
+        assert!(wait_for(&reports, |r| r.graph.is_some() && r.settling), "and it's read again within seconds");
     }
 
     #[test]

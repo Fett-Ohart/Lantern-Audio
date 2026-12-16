@@ -75,13 +75,17 @@ Item {
                         spacing: 6
                         Knob { key: "mic.gain" }
                         Knob { key: "mic.output_gain"; label: "To computer" }
+                        // Voice presets aren't made yet: they only show
+                        // on pretend devices, where nothing is sent.
                         Column {
+                            visible: DeviceHub.current_id.indexOf("demo:") === 0
                             spacing: 8; anchors.verticalCenter: parent.verticalCenter
                             Txt { text: "Voice preset"; font.pixelSize: 11; color: page.t.dim }
                             KeyDrop { key: "mic.preset"; width: 170 }
                         }
                     }
-                    Toggle { key: "mic.mute"; label: "Mute the mic" }
+                    Toggle { key: "mic.mute"; label: "Mute the mic"; helpName: "mute"
+                        help: "While this is on, your computer gets only silence from the mic, so no app and none of Lantern's mixes can hear you." }
                     Toggle { visible: page.studio; key: "studio.phantom"; label: "Phantom power (48 V)"; helpName: "phantom"
                         help: "Power that some microphones need through their cable, mostly condenser mics. Only turn it on if your mic needs it." }
                 }

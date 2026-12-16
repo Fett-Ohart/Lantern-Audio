@@ -88,9 +88,9 @@ pub fn clean_pc_name(n: &str) -> String {
     n.trim().chars().take(PC_NAME_MAX).collect::<String>().trim().to_string()
 }
 
-/// Zero-width and text-direction characters.
-fn invisible_format(c: char) -> bool {
-    matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+/// Zero-width and text-direction characters (also used for profile names).
+pub(crate) fn invisible_format(c: char) -> bool {
+    matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}' | '\u{061C}')
 }
 
 /// The name Lantern Link shows other PCs: the person's own pick, or the
@@ -387,6 +387,8 @@ mod tests {
         assert_eq!(clean_pc_name("Café PC ünd 日本"), "Café PC ünd 日本", "ordinary letters stay");
         // A name made of nothing else ends up empty, so the default is used.
         assert_eq!(clean_pc_name("\u{202E}\u{200B}"), "");
+        // The Arabic letter mark and the rest of U+2060-U+2069 count too.
+        assert_eq!(clean_pc_name("A\u{061C}B\u{2065}C"), "ABC");
     }
 
     #[test]

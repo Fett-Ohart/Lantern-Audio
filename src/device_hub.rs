@@ -34,6 +34,7 @@ pub mod qobject {
         #[qproperty(QString, profile_message)]
         #[qproperty(bool, ramping)]
         #[qproperty(QString, phantom_question)]
+        #[qproperty(i32, real_mic_mute)]
         type DeviceHub = super::DeviceHubRust;
 
         /// One step of a profile raising headphone volume gently. The window
@@ -199,6 +200,11 @@ pub struct DeviceHubRust {
     profile_message: QString,
     ramping: bool,
     phantom_question: QString,
+    /// "Mute the mic" across the real Mics and Studios plugged in: -1 when
+    /// there are none, 1 when any of them is set to muted, else 0. SoundHub
+    /// follows it, so a profile change reaches PipeWire whichever device
+    /// the pages show.
+    real_mic_mute: i32,
     hub: Hub,
     usb: Option<UsbWatcher>,
 }
@@ -226,6 +232,7 @@ impl Default for DeviceHubRust {
             profile_message: QString::default(),
             ramping: false,
             phantom_question: QString::default(),
+            real_mic_mute: -1,
             hub: {
                 let mut hub = Hub::default();
                 if let Some(path) = crate::profiles::profiles_path() {
@@ -236,6 +243,23 @@ impl Default for DeviceHubRust {
             usb: None,
         }
     }
+}
+
+/// -1 with no real Mic or Studio, 1 when any real one is set to muted, else 0.
+fn real_mic_mute(hub: &Hub) -> i32 {
+    let mut out = -1;
+    for d in hub.devices() {
+        let code = d.kind.code();
+        if d.pretend || d.problem.is_some() || (code != "mic" && code != "studio") {
+            continue;
+        }
+        match hub.read(&d.id, "mic.mute") {
+            Ok(v) if v > 0.5 => return 1,
+            Ok(_) => out = 0,
+            Err(_) => {}
+        }
+    }
+    out
 }
 
 impl qobject::DeviceHub {
@@ -287,6 +311,8 @@ impl qobject::DeviceHub {
         self.as_mut().set_ramping(ramping);
         let ask = self.hub().phantom_question().unwrap_or("").to_string();
         self.as_mut().set_phantom_question(QString::from(&ask));
+        let mute = real_mic_mute(self.hub());
+        self.as_mut().set_real_mic_mute(mute);
         let r = *self.revision();
         self.as_mut().set_revision(r.wrapping_add(1));
     }
@@ -586,6 +612,24 @@ fn selftest() -> bool {
 mod tests {
     use super::*;
     use crate::profiles::Restored;
+
+    #[test]
+    fn mute_follows_every_real_mic_and_not_pretend_ones() {
+        use crate::device_api::{DeviceInfo, DeviceKind};
+        let real = |loc: &str, kind| DeviceInfo { id: format!("usb:{loc}"), kind, serial: "S".into(), firmware: "1".into(), pretend: false, writable: false, problem: None };
+        let settings = || crate::beacn_model::default_settings(DeviceKind::Mic, beacn_lib::version::VersionNumber(1, 3, 2, 40));
+        let mut h = Hub::default();
+        h.set_demo(true);
+        assert_eq!(real_mic_mute(&h), -1, "pretend devices don't count");
+        h.usb_found(real("1-1", DeviceKind::Mix), None);
+        assert_eq!(real_mic_mute(&h), -1, "a Mix has no mic");
+        h.usb_found(real("1-2", DeviceKind::Mic), Some(settings()));
+        assert_eq!(real_mic_mute(&h), 0);
+        h.write("usb:1-2", "mic.mute", 1.0).unwrap();
+        assert_eq!(real_mic_mute(&h), 1, "whichever device the pages show");
+        h.write("usb:1-2", "mic.mute", 0.0).unwrap();
+        assert_eq!(real_mic_mute(&h), 0);
+    }
 
     #[test]
     fn restore_says_how_many_were_left_out() {

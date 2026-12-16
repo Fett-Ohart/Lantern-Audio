@@ -378,6 +378,8 @@ impl NetState {
             "remote": self.paired.and_then(|id| self.link.remote_stats(id)).map(|s| stats_json(&s)),
             "roundTrip": self.paired.map(|id| (self.link.stats(id).round_trip_ms * 10.0).round() / 10.0).unwrap_or(0.0),
             "outside": self.link.totals().outside,
+            // Packets from a copy of another version of Lantern Link.
+            "otherVersion": self.link.totals().other_version,
             "note": self.note,
             "report": self.report,
             "lockReal": self.link.lock_is_real(),

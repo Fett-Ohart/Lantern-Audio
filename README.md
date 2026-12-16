@@ -119,7 +119,9 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
 - **Profiles:** your devices' settings are kept in profiles you can name,
   switch between, back up to one file and restore. When a device is plugged
   back in, it gets the active profile's settings again. Profiles also keep
-  mute, headphone volume and 48V phantom power, with two safeguards: a
+  the mic's mute (the Mic and Studio have no mute of their own to set, so
+  Lantern Audio mutes the mic in your computer's sound instead), headphone
+  volume and 48V phantom power, with two safeguards: a
   profile that makes your headphones louder raises them a little at a time,
   and one that would turn phantom power on asks first, because some older
   ribbon mics can be harmed by it.

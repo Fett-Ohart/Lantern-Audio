@@ -27,6 +27,34 @@ Item {
     objectName: "eqgraph:" + prefix
     implicitHeight: 230
 
+    // The keyboard way in: Tab reaches the graph, Left and Right pick a
+    // band (its controls below follow), Up and Down change its gain in the
+    // same steps as the gain knob.
+    activeFocusOnTab: true
+    Accessible.role: Accessible.Slider
+    Accessible.name: "EQ band " + picked
+    Accessible.description: (hasGain(values[picked - 1].type) ? values[picked - 1].gain.toFixed(1) + " dB. " : "")
+                            + "Left and right pick a band, up and down change its gain."
+    Accessible.onIncreaseAction: nudgeGain(1)
+    Accessible.onDecreaseAction: nudgeGain(-1)
+    Keys.onPressed: (e) => {
+        if (e.key === Qt.Key_Left) picked = Math.max(1, picked - 1)
+        else if (e.key === Qt.Key_Right) picked = Math.min(bands, picked + 1)
+        else if (e.key === Qt.Key_Up) nudgeGain(1)
+        else if (e.key === Qt.Key_Down) nudgeGain(-1)
+        else return
+        e.accepted = true
+    }
+    function nudgeGain(dir) {
+        var b = values[picked - 1]
+        if (!b || !hasGain(b.type)) return false
+        var s = JSON.parse(DeviceHub.spec(bandKey(picked) + "gain")) || {}
+        var lo = s.min !== undefined ? s.min : -12, hi = s.max !== undefined ? s.max : 12
+        var step = s.step > 0 ? s.step : 0.5
+        var v = Math.round((b.gain + dir * step - lo) / step) * step + lo
+        return put(".band" + picked + ".gain", Math.max(lo, Math.min(hi, v)))
+    }
+
     function bandKey(n) { return prefix + ".band" + n + "." }
     function hasGain(type) { return type >= 4 && type <= 6 }
 
@@ -147,6 +175,10 @@ Item {
                 border.color: eq.t.accent; border.width: 1.5
                 opacity: b.on && b.type !== 0 ? 1 : 0.4
                 Txt { anchors.centerIn: parent; text: h.index + 1; font.pixelSize: 11; font.weight: Font.Bold; color: h.isPicked ? eq.t.onAccent : eq.t.text }
+                Rectangle {
+                    visible: eq.activeFocus && h.isPicked; anchors.fill: parent; anchors.margins: -4; radius: width / 2
+                    color: "transparent"; border.width: 1.5; border.color: eq.t.text
+                }
                 MouseArea {
                     anchors.fill: parent; anchors.margins: -6
                     cursorShape: Qt.SizeAllCursor
@@ -160,6 +192,12 @@ Item {
                 }
             }
         }
+    }
+    // Keyboard focus ring
+    Rectangle {
+        visible: eq.activeFocus
+        x: plot.x - 3; y: plot.y - 3; width: plot.width + 6; height: plot.height + 6
+        radius: plot.radius + 3; color: "transparent"; border.width: 1; border.color: eq.t.accent
     }
     // Axis labels
     Repeater {

@@ -73,12 +73,22 @@ Item {
         objectName: "profilemenu:menu"
         property bool byKey: false
         focus: true
-        onOpened: if (byKey) root.moveInMenu(-1, 1)
+        // Opened with the mouse, the menu itself holds focus (Escape still
+        // closes it), so no item left focused from an earlier visit shows a
+        // ring or answers Enter. Down or Tab then reaches the first item.
+        onOpened: if (byKey) root.moveInMenu(-1, 1); else menu.contentItem.forceActiveFocus()
         onClosed: if (byKey) gear.forceActiveFocus(Qt.TabFocusReason)
         x: root.width - width; y: -height - 6; width: 260; padding: 6
         background: Rectangle { radius: Math.min(root.t.radius, 10); color: root.t.light ? root.t.panel : root.t.bg2; border.color: root.t.border }
         contentItem: Column {
             spacing: 2
+            Keys.onPressed: (e) => {
+                const back = e.key === Qt.Key_Up || e.key === Qt.Key_Backtab || (e.key === Qt.Key_Tab && (e.modifiers & Qt.ShiftModifier))
+                if (back) root.moveInMenu(0, -1)
+                else if (e.key === Qt.Key_Down || e.key === Qt.Key_Tab) root.moveInMenu(-1, 1)
+                else return
+                e.accepted = true
+            }
             Repeater {
                 id: menuItems
                 model: [
@@ -152,7 +162,11 @@ Item {
             open(); field.forceActiveFocus(); field.selectAll()
         }
         function done() {
-            const ok = mode === "new" ? DeviceHub.create_profile(field.text) : DeviceHub.rename_profile(root.active, field.text)
+            // The 40-character limit counts halves of an emoji, so the last
+            // one can be cut in two; drop a half left at the end.
+            var s = field.text
+            if (/[\uD800-\uDBFF]$/.test(s)) s = s.slice(0, -1)
+            const ok = mode === "new" ? DeviceHub.create_profile(s) : DeviceHub.rename_profile(root.active, s)
             if (ok) close(); else err.text = DeviceHub.profile_message
         }
         contentItem: Column {
