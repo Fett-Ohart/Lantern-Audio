@@ -1,0 +1,58 @@
+name: Bug report
+description: Something in Lantern Audio doesn't work the way it should
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping. Lantern Audio is an unofficial app and isn't made by Beacn,
+        so please report problems here and not to Beacn.
+        Please don't attach screenshots or files from Beacn's own apps.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we make it happen again?
+      placeholder: |
+        1. Open the Mixer page
+        2. Drag the first dial
+        3. ...
+  - type: input
+    id: version
+    attributes:
+      label: Lantern Audio version
+      description: Run `lantern-audio version`, or say where you got your copy.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Linux distribution and desktop
+      placeholder: e.g. Fedora 43, KDE Plasma 6 on Wayland
+    validations:
+      required: true
+  - type: input
+    id: devices
+    attributes:
+      label: Beacn devices plugged in
+      placeholder: e.g. Mic and Mix Create, or none
+  - type: dropdown
+    id: demo
+    attributes:
+      label: Was demo mode on?
+      options:
+        - "Yes"
+        - "No"
+        - "Not sure"
+  - type: textarea
+    id: log
+    attributes:
+      label: Text the app printed (if it crashed)
+      description: Start it from a terminal with `RUST_LOG=debug lantern-audio` and paste what it printed. Remove anything personal first.
+      render: text

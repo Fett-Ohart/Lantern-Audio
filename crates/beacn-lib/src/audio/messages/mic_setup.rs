@@ -1,0 +1,74 @@
+use crate::audio::messages::{BeacnSubMessage, DeviceMessageType, Message};
+use crate::manager::DeviceType;
+use crate::types::{BeacnValue, ReadBeacn, WriteBeacn, read_value, write_value};
+use crate::version::VersionNumber;
+use crate::{generate_range, message_group};
+use serde::{Deserialize, Serialize};
+
+message_group!(
+    pub enum MicSetup {
+        MicGain() -> MicGain,
+        StudioMicGain() -> StudioMicGain,
+        StudioPhantomPower() -> bool,
+    }
+);
+
+impl BeacnSubMessage for MicSetup {
+    fn get_device_message_type(&self) -> DeviceMessageType {
+        match self {
+            MicSetup::GetMicGain => DeviceMessageType::BeacnMic,
+            MicSetup::MicGain(_) => DeviceMessageType::BeacnMic,
+            MicSetup::GetStudioMicGain => DeviceMessageType::BeacnStudio,
+            MicSetup::StudioMicGain(_) => DeviceMessageType::BeacnStudio,
+            MicSetup::GetStudioPhantomPower => DeviceMessageType::BeacnStudio,
+            MicSetup::StudioPhantomPower(_) => DeviceMessageType::BeacnStudio,
+        }
+    }
+
+    fn is_device_message_set(&self) -> bool {
+        self.is_message_set()
+    }
+
+    fn to_beacn_key(&self, _: VersionNumber) -> [u8; 2] {
+        match self {
+            MicSetup::GetMicGain | MicSetup::MicGain(_) => [0x00, 0x00],
+            MicSetup::GetStudioMicGain | MicSetup::StudioMicGain(_) => [0x00, 0x00],
+            MicSetup::GetStudioPhantomPower | MicSetup::StudioPhantomPower(_) => [0x02, 0x00],
+        }
+    }
+
+    fn to_beacn_value(&self, _: VersionNumber) -> BeacnValue {
+        match self {
+            MicSetup::MicGain(v) => write_value(v),
+            MicSetup::StudioMicGain(v) => write_value(v),
+            MicSetup::StudioPhantomPower(v) => v.write_beacn(),
+            _ => panic!("Attempted to Set a Getter"),
+        }
+    }
+
+    fn from_beacn(key: [u8; 2], value: BeacnValue, dev: DeviceType, _: VersionNumber) -> Self {
+        match key[0] {
+            0x00 => match dev {
+                DeviceType::BeacnMic => Self::MicGain(read_value(&value)),
+                DeviceType::BeacnStudio => Self::StudioMicGain(read_value(&value)),
+                _ => panic!("This isn't an Audio Device!"),
+            },
+            0x02 => Self::StudioPhantomPower(bool::read_beacn(&value)),
+            _ => panic!("Unknown Key"),
+        }
+    }
+
+    fn generate_fetch_message(device_type: DeviceType, _: VersionNumber) -> Vec<Message> {
+        match device_type {
+            DeviceType::BeacnMic => vec![Message::MicSetup(MicSetup::GetMicGain)],
+            DeviceType::BeacnStudio => vec![
+                Message::MicSetup(MicSetup::GetStudioMicGain),
+                Message::MicSetup(MicSetup::GetStudioPhantomPower),
+            ],
+            _ => panic!("This isn't an Audio Device!"),
+        }
+    }
+}
+
+generate_range!(MicGain, u32, 3..=20, u8);
+generate_range!(StudioMicGain, u32, 0..=69, u8); // NICE.

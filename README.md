@@ -1,0 +1,170 @@
+<p align="center">
+  <img src="docs/images/banner.png" alt="Lantern Audio: unofficial native Linux app for Beacn audio gear" width="100%">
+</p>
+
+# Lantern Audio
+
+A free, native Linux app for Beacn audio gear: the **Beacn Mic**, **Beacn
+Studio**, **Beacn Mix** and **Beacn Mix Create**. It is built with Qt 6 and
+Rust, made for KDE Plasma and other Linux desktops on Wayland or X11, and its
+layout follows the official app so it feels familiar.
+
+> **Unofficial.** Lantern Audio is an independent project. It is not made by,
+> approved by or affiliated with Beacn. "Beacn" is only used to say which
+> hardware it works with. No code, artwork, icons, sounds or text from
+> Beacn's own apps are in this project, and the screenshots below are of
+> Lantern Audio itself.
+
+> **Early version, demo only.** Every screen is built and tested in demo mode,
+> with pretend devices. Support for real devices is being built and tested
+> against simulated Mic, Studio, Mix and Mix Create devices first; checks on
+> real hardware come after that. Until then Lantern Audio doesn't change
+> anything on your devices, and it never updates firmware.
+
+## Screenshots
+
+<p align="center">
+  <img src="docs/images/screenshots/mixer.png" alt="The Mixer page with nine channels, your mix and stream mix, and the routing grid" width="100%">
+</p>
+
+| Mic | Routing |
+| --- | --- |
+| <img src="docs/images/screenshots/mic.png" alt="Mic page with equaliser, noise gate, compressor and de-esser"> | <img src="docs/images/screenshots/routing.png" alt="Routing page: which channels go to which mix"> |
+| **Lantern Link** | **Devices** |
+| <img src="docs/images/screenshots/link-paired.png" alt="Lantern Link page with two paired PCs sending test sound"> | <img src="docs/images/screenshots/devices.png" alt="Devices page with pretend Mic, Studio and Mix Create"> |
+
+Four looks to pick from in Settings: Midnight (the default), Ember, Daylight
+and Console.
+
+<p align="center">
+  <img src="docs/images/screenshots/four-looks.png" alt="The Mixer page in the Midnight, Ember, Daylight and Console looks" width="100%">
+</p>
+
+All screenshots are taken in demo mode by `lantern-audio selftest`.
+
+## What it does today
+
+- **Mixer:** channels for your mic, chat, music, browser, game, system sounds
+  and two extras, with your mix, the stream mix and a routing grid.
+- **Mic:** voice settings (equaliser, noise gate, compressor, de-esser and
+  more) and lighting.
+- **Headphones:** volume, hearing your own mic, balance and a headphone EQ.
+- **Routing:** tick a box to send a channel to a mix.
+- **Lantern Link:** our own way to send sound from one of your PCs to another,
+  for example to a streaming PC. It pairs with a six-digit code. It is not
+  compatible with Beacn's own Link app.
+- **Devices:** lists connected gear with its serial number and firmware
+  version (read only).
+- **Tray icon** like on Windows: closing or minimizing hides the window to the
+  tray, and Quit is in the tray menu. Both can be changed in Settings.
+- **Demo mode** (on by default) fills every screen with pretend devices and
+  moving meters, so you can try everything without any hardware.
+
+## Plans
+
+Real-device support is being built in stages, each one tested on simulated
+devices for all four models:
+
+1. **Finding your gear:** plug and unplug, model, serial number and firmware
+   version, with a block that keeps anything from ever touching firmware.
+2. **Reading settings** from each device.
+3. **Changing settings**, with safe limits on every value.
+4. **Saving and restoring** profiles, plus a small background helper that keeps
+   your settings applied after a reboot or replug.
+5. **Sound through PipeWire:** Lantern's channels show up as ordinary sound
+   devices in your desktop's sound settings, even when the app is closed.
+6. **Meters** from the real sound.
+7. **Lantern Link with real sound** and proper encrypted pairing.
+8. **Packages** (.deb, .rpm, Arch and AppImage, then Flathub) that set up
+   device access for you, so nobody needs a terminal.
+
+Also planned: start at login in the tray, an optional mic mute hotkey (off by
+default), making Lantern's channels your default outputs, backup and restore
+of all profiles in one file, SteamOS Gaming Mode support, two of the same
+device at once, and translations.
+
+The app doesn't update firmware, and Beacn's firmware files are never shipped
+here.
+
+## Running it
+
+There are no ready-made packages yet. Packages (.deb, .rpm, Arch and an
+AppImage) are planned, so that nobody needs a terminal to install it. For now
+you build it from source:
+
+```
+cargo build --release
+./target/release/lantern-audio
+```
+
+You need Rust 1.85 or newer, a C++ compiler, and Qt 6 with QML:
+
+- Debian and Ubuntu: `qt6-base-dev qt6-declarative-dev`, the
+  `qml6-module-qtquick*` packages and `qml6-module-qt-labs-platform`
+- Fedora: `qt6-qtbase-devel qt6-qtdeclarative-devel`
+- Arch: `qt6-base qt6-declarative`
+
+If a device is found but can't be opened, see `packaging/udev/README.md`.
+
+Command-line tools for testing:
+
+- `lantern-audio list` shows connected devices with model, serial and firmware
+- `lantern-audio settings` reads every current setting on a Mic or Studio
+- `lantern-audio watch` shows plug and unplug events and Mix dial input
+- `lantern-audio demo` opens the window in demo mode
+- `lantern-audio selftest` opens the window off screen and clicks through every page
+- `lantern-audio version` shows which version you have
+
+## Reporting a bug
+
+Please open an issue on this repository and pick **Bug report**. The form asks
+for:
+
+- what you did, what you expected and what happened instead;
+- your Linux distribution and desktop (for example KDE Plasma on Wayland);
+- which Beacn devices you have, if any, and whether demo mode was on;
+- the version (`lantern-audio version`) and, if the app crashed, the text it
+  printed when started from a terminal.
+
+Please don't attach anything from Beacn's own apps, such as screenshots of
+the official app or its files.
+
+## Tests
+
+`cargo test` runs:
+
+- unit tests for the device interface, the setting list, the pretend
+  devices, saved settings, the single-copy check and Lantern Link (pairing,
+  strangers kept out, lost, swapped and doubled sound blocks, delay, clock
+  matching and the adaptive buffer);
+- two separate copies of the app pairing and sending sound to each other;
+- `lantern-audio selftest`, which opens the real window off screen and clicks
+  through every page in every look (over 240 checks);
+- `tests/tray_check.py`, which talks to the tray icon the same way KDE does
+  (needs `dbus-run-session`, `xvfb-run` and the Python `dbus-next` package;
+  skipped with a note if they're missing).
+
+## License
+
+Copyright (C) 2026 Lantern Audio contributors (listed in `AUTHORS`).
+
+Lantern Audio is free software: you can share and change it under the terms
+of the GNU General Public License, version 3 or (at your option) any later
+version. See `LICENSE`.
+
+Some parts come from other projects and keep their own licenses, all of which
+fit with the GPL. They are listed in `THIRD_PARTY_NOTICES.md`:
+
+- [beacn-lib](https://github.com/beacn-on-linux/beacn-lib) by Craig McLure
+  (MIT), the device protocol, in `crates/beacn-lib`
+- [CXX-Qt](https://github.com/KDAB/cxx-qt) by KDAB and
+  [CXX](https://github.com/dtolnay/cxx) by David Tolnay (MIT OR Apache-2.0),
+  in `crates/cxx-qt` and `crates/cxx`
+- Solar icons by 480 Design (CC BY 4.0); the credit line is at the bottom of
+  the Settings page
+- Manrope font (SIL Open Font License 1.1)
+- Qt 6 (LGPL-3.0) comes from your Linux distribution and is not copied here
+
+Outside libraries that do real work for the app are copied into `crates/`
+with their license and an `UPSTREAM.md` saying where they came from and what
+we changed, so we can fix and update them ourselves.

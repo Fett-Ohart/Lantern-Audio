@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Give the logged-in user access to Beacn devices (USB vendor 33ae).
+# Only needed on systems with systemd older than 257.7.
+SUBSYSTEM=="usb", ATTRS{idVendor}=="33ae", TAG+="uaccess"

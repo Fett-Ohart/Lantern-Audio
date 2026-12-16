@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lantern Audio contributors
+//! Lantern Audio.
+//!
+//! Run with no arguments to open the window. The command-line tools below are
+//! kept for testing. Everything so far is read-only: it never writes settings,
+//! never sends images to a display, and never touches firmware.
+
+mod app_instance;
+mod app_settings;
+mod demo_backend;
+mod device_api;
+mod device_hub;
+mod devices;
+mod diagnostics;
+mod hub;
+pub(crate) use lantern_link::link_api;
+mod link_demo;
+mod link_hub;
+mod link_net;
+pub(crate) use lantern_link::link_udp;
+mod schema;
+
+use anyhow::Result;
+
+const HELP: &str = "\
+lantern-audio - unofficial native Linux app for Beacn audio hardware (GPL-3.0-or-later)
+
+USAGE:
+    lantern-audio             Open the Lantern Audio window
+    lantern-audio demo        Open the window with pretend devices (no hardware needed)
+    lantern-audio list        Find connected Beacn devices and show model, serial and firmware
+    lantern-audio settings    Read and print every current setting on a Mic or Studio
+    lantern-audio watch       Show plug/unplug events and Mix / Mix Create dial and button input
+    lantern-audio selftest    Click through every screen in every style with pretend devices and
+                              report problems (add a folder name to also save screenshots there)
+    lantern-audio help        Show this text
+    lantern-audio version     Show which version this is
+
+Set RUST_LOG=debug for more detail.";
+
+/// Everything `lantern-audio` does, by command. `src/main.rs` just calls this.
+pub fn run() -> Result<()> {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+
+    let Some(cmd) = std::env::args().nth(1) else {
+        std::process::exit(open_window());
+    };
+    match cmd.as_str() {
+        "demo" => {
+            // SAFETY: called before Qt or any other thread starts.
+            unsafe { std::env::set_var("LANTERN_DEMO", "1") };
+            std::process::exit(open_window());
+        }
+        "selftest" => {
+            // A clean, throwaway settings folder, pretend devices only and no
+            // USB scan, so the test never touches the user's own setup.
+            let cfg = std::env::temp_dir().join(format!("lantern-selftest-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&cfg);
+            // SAFETY: called before Qt or any other thread starts.
+            unsafe {
+                std::env::set_var("XDG_CONFIG_HOME", &cfg);
+                std::env::set_var("LANTERN_SELFTEST", "1");
+                std::env::set_var("LANTERN_DEMO", "1");
+                std::env::set_var("LANTERN_NO_SCAN", "1");
+                std::env::set_var("LANTERN_INSTANCE_SOCKET", cfg.join("instance.sock"));
+                if let Some(dir) = std::env::args().nth(2) {
+                    let dir = std::path::absolute(&dir)?;
+                    std::fs::create_dir_all(&dir)?;
+                    std::env::set_var("LANTERN_SHOT_DIR", dir);
+                }
+            }
+            let code = open_window();
+            let _ = std::fs::remove_dir_all(&cfg);
+            std::process::exit(code);
+        }
+        // Used by the automatic tests: one pretend Lantern Link copy.
+        "link-pretend" => {
+            let role = std::env::args().nth(2).unwrap_or_default();
+            let dir = std::env::args().nth(3).unwrap_or_default();
+            link_demo::pretend_copy(&role, &dir)
+        }
+        // Used by the developers' tests: Lantern Audio's "Test with a PC
+        // somewhere else" without the window. Reads the pairing code from a
+        // file instead of a person typing it.
+        // link-listen <port> <tones|music|leftright> <code-file> <seconds>
+        "link-listen" => {
+            let a: Vec<String> = std::env::args().skip(2).collect();
+            let port = a.first().and_then(|p| p.parse().ok()).unwrap_or(lantern_link::net::LINK_PORT);
+            let sound = a.get(1).cloned().unwrap_or_else(|| "music".into());
+            let code_file = a.get(2).cloned().unwrap_or_default();
+            let secs: u64 = a.get(3).and_then(|s| s.parse().ok()).unwrap_or(30);
+            link_net::listen_for_tests(port, &sound, &code_file, secs)
+        }
+        "list" => devices::list(),
+        "settings" => devices::settings(),
+        "watch" => devices::watch(),
+        "version" | "-V" | "--version" => {
+            println!("Lantern Audio {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        "help" | "-h" | "--help" => {
+            println!("{HELP}");
+            Ok(())
+        }
+        other => {
+            eprintln!("Unknown command: {other}\n\n{HELP}");
+            std::process::exit(2);
+        }
+    }
+}
+
+/// Open the Qt window and return its exit code. Qt picks Wayland on a
+/// Wayland desktop and X11 otherwise.
+fn open_window() -> i32 {
+    use cxx_qt_lib::{QQmlApplicationEngine, QString, QUrl};
+
+    // The frame meter prints through Qt's QML log, which some distros silence.
+    if std::env::var("LANTERN_FPS_METER").is_ok_and(|v| v == "1")
+        && std::env::var_os("QT_LOGGING_RULES").is_none()
+    {
+        // SAFETY: called before Qt or any other thread starts.
+        unsafe { std::env::set_var("QT_LOGGING_RULES", "qml.info=true") };
+    }
+
+    // Only one copy at a time: if one is already running (perhaps hidden in
+    // the tray), ask it to show its window and stop here.
+    if std::env::var("LANTERN_SELFTEST").is_err() && app_instance::ask_running_copy_to_show(&app_instance::socket_path()) {
+        println!("Lantern Audio is already running, so its window was brought up.");
+        return 0;
+    }
+
+    // A Qt Widgets app object, because KDE's tray support needs Widgets (see
+    // cpp/widgets_app.cpp). The name is shown by the tray and the desktop.
+    let name = std::ffi::CString::new("Lantern Audio").expect("no zero bytes");
+    // SAFETY: made once, on the main thread, before any other Qt object.
+    let app = unsafe { lantern_app_new(name.as_ptr()) };
+    // Our own tray icon where the desktop has a tray service (cpp/tray.cpp).
+    // SAFETY: the app object exists; main thread.
+    unsafe { lantern_tray_prepare() };
+    let mut engine = QQmlApplicationEngine::new();
+    if let Some(mut engine) = engine.as_mut() {
+        // Qt 6.5 and later look here by default; Qt 6.4 needs telling, or the
+        // window's own parts (Theme, faders, meters) can't be found.
+        engine.as_mut().add_import_path(&QString::from("qrc:/qt/qml"));
+        engine.load(&QUrl::from("qrc:/qt/qml/LanternAudio/qml/Main.qml"));
+    }
+    // SAFETY: main thread, window made above (does nothing if it wasn't).
+    unsafe { lantern_tray_attach() };
+    // SAFETY: `app` is the live app object made above, on this thread.
+    let code = if app.is_null() { 1 } else { unsafe { lantern_app_exec(app) } };
+    // Close the window and its parts properly (settings are already saved),
+    // but leave Qt's own last clean-up to the system. Qt 6.4 can crash in
+    // that clean-up when fonts were loaded from inside the app, and there is
+    // nothing left to save by then.
+    // The app object itself is never deleted, for the same reason.
+    drop(engine);
+    code
+}
+
+unsafe extern "C" {
+    fn lantern_app_new(name_utf8: *const std::ffi::c_char) -> *mut std::ffi::c_void;
+    fn lantern_app_exec(app: *mut std::ffi::c_void) -> i32;
+    fn lantern_app_can_make_widget_menu() -> bool;
+    fn lantern_test_drag(x1: f64, y1: f64, x2: f64, y2: f64, steps: i32) -> bool;
+    fn lantern_test_wheel(x: f64, y: f64, dy: i32) -> bool;
+    fn lantern_tray_prepare() -> bool;
+    fn lantern_tray_attach();
+    fn lantern_tray_kind() -> *const std::ffi::c_char;
+    fn lantern_tray_host() -> bool;
+}
+
+/// "own" when the app draws its tray icon itself (cpp/tray.cpp), else "qt".
+pub(crate) fn tray_kind() -> &'static str {
+    // SAFETY: returns a pointer to a static C string.
+    let s = unsafe { std::ffi::CStr::from_ptr(lantern_tray_kind()) };
+    if s.to_bytes() == b"own" { "own" } else { "qt" }
+}
+
+/// Whether the desktop's tray service is there right now (own tray only).
+pub(crate) fn tray_host() -> bool {
+    // SAFETY: reads a plain flag, main thread.
+    unsafe { lantern_tray_host() }
+}
+
+/// Self-test: drag with the mouse in the app's window, like a real mouse.
+pub(crate) fn test_drag(x1: f64, y1: f64, x2: f64, y2: f64, steps: i32) -> bool {
+    // SAFETY: only sends ordinary mouse events to the app's own window.
+    unsafe { lantern_test_drag(x1, y1, x2, y2, steps) }
+}
+
+/// Self-test: one mouse-wheel step in the app's window.
+pub(crate) fn test_wheel(x: f64, y: f64, dy: i32) -> bool {
+    // SAFETY: only sends an ordinary wheel event to the app's own window.
+    unsafe { lantern_test_wheel(x, y, dy) }
+}
+
+/// True when the running app can build Qt Widgets menus, which KDE Plasma's
+/// tray support needs. Only call this while the app is running.
+pub(crate) fn app_can_make_widget_menu() -> bool {
+    // SAFETY: only checks the running app object and makes a throwaway menu.
+    unsafe { lantern_app_can_make_widget_menu() }
+}

@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lantern Audio contributors
+// The mixer: same layout and flow as the official app, with our own art and
+// words. In demo mode the meters move on their own so the screen can be tried
+// without any hardware.
+import QtQuick
+import QtQuick.Controls.Basic
+import LanternAudio
+
+Flickable {
+    id: page
+    property bool demo: false
+    readonly property var t: Theme.c
+    contentWidth: Math.max(width, 1386); contentHeight: Math.max(height, 830)
+    clip: true
+    boundsBehavior: Flickable.StopAtBounds
+    ScrollBar.horizontal: ScrollBar { policy: page.contentWidth > page.width ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
+    ScrollBar.vertical: ScrollBar { policy: page.contentHeight > page.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
+
+    signal openChannel(int i)
+    readonly property var chans: MixState.chans
+    // Apps sending sound to each channel (pretend ones in demo mode).
+    readonly property var apps: demo ? MixState.demoApps : MixState.noApps
+
+    // Pretend audio levels for demo mode, updated every frame.
+    property var levels: [0, 0, 0, 0, 0, 0, 0, 0, 0]
+    property real clock: 0
+    FrameAnimation {
+        running: page.demo && page.visible
+        onTriggered: {
+            page.clock += frameTime
+            var out = []
+            for (var i = 0; i < chans.count; i++) {
+                var a = chans.get(i).activity
+                var wobble = 0.5 + 0.25 * Math.sin(page.clock * (2.1 + i * 0.7)) + 0.25 * Math.sin(page.clock * (5.3 + i * 1.3) + i)
+                var target = a * (0.55 + 0.45 * wobble)
+                var prev = page.levels[i] || 0
+                out.push(target > prev ? target : prev + (target - prev) * Math.min(1, frameTime * 6))
+            }
+            page.levels = out
+        }
+    }
+    onDemoChanged: if (!demo) levels = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+    Row {
+        x: 8; y: 8; spacing: 6
+        Repeater {
+            model: chans
+            ChannelStrip {
+                required property int index
+                required property var model
+                idx: index
+                ch: ({ name: model.name, you: model.you, stream: model.stream, youMuted: model.youMuted, streamMuted: model.streamMuted,
+                       linked: model.linked, main: model.main, colorSlot: model.colorSlot, knob: model.knob, press: model.press, apps: page.apps[index] })
+                level: page.levels[index] || 0
+                onOpen: page.openChannel(index)
+            }
+        }
+    }
+
+    // Listening device, stream output and profile.
+    Panel {
+        x: 8; y: 470; width: 1370; height: 86; inset: page.t.metal
+        Txt { text: "Your listening device"; x: 14; y: 8; font.weight: Font.DemiBold }
+        Drop { x: 14; y: 30; width: 220; textColor: page.t.accent; size: 13; model: page.demo ? ["Desk headset", "Speakers"] : ["No device yet"] }
+        Drop { x: 14; y: 58; width: 220; model: page.demo ? ["Speakers", "Desk headset"] : ["No device yet"] }
+        Slider {
+            id: listen; x: 250; y: 26; width: 200; from: 0; to: 1; value: 0.75
+            background: Rectangle { x: listen.leftPadding; y: listen.topPadding + listen.availableHeight / 2 - 2; width: listen.availableWidth; height: 4; radius: 2; color: page.t.track
+                Rectangle { width: listen.visualPosition * parent.width; height: 4; radius: 2; color: page.t.accent } }
+            handle: Rectangle { x: listen.leftPadding + listen.visualPosition * (listen.availableWidth - 14); y: listen.topPadding + listen.availableHeight / 2 - 7
+                width: 14; height: 14; radius: 7; color: page.t.cap; border.color: page.t.border }
+        }
+        Meter { x: 352; y: -42; width: 4; height: 196; rotation: 90; level: page.levels[0] || 0 }
+        Txt { text: "Stream output"; x: 520; y: 8; font.weight: Font.DemiBold }
+        Drop { x: 520; y: 34; width: 230; implicitHeight: 32; textColor: page.t.accent; size: 14; model: page.demo ? ["Stream mix", "Recording 2", "Recording 3"] : ["No device yet"] }
+        Meter { x: 858; y: -40; width: 4; height: 180; rotation: 90; level: (page.levels[0] || 0) * 0.9 }
+        Icon { name: "stream"; color: page.t.dim; width: 26; height: 26; x: 966; y: 34 }
+        Txt { text: "Profile"; x: 1100; y: 8; font.weight: Font.DemiBold }
+        Drop { x: 1100; y: 34; width: 250; implicitHeight: 32; textColor: page.t.text; size: 13; model: ["Evening stream (live)", "Quiet work", "Game night"] }
+    }
+
+    // Apps and routing tabs.
+    property int tab: 1
+    Row {
+        x: 10; y: 566; spacing: 22
+        Repeater {
+            model: ["Apps", "Routing"]
+            Column {
+                required property var modelData; required property int index
+                spacing: 4
+                Txt { text: modelData; font.pixelSize: 14; font.weight: Font.DemiBold; caps: true; color: page.tab === index ? page.t.accent : page.t.dim
+                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: page.tab = index } }
+                Rectangle { width: parent.width; height: 2; color: page.tab === index ? page.t.accent : "transparent" }
+            }
+        }
+    }
+    Panel {
+        visible: page.tab === 0
+        x: 300; y: 600; width: 800; height: 180; inset: true
+        Txt { anchors.centerIn: parent; width: 600; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; color: page.t.dim
+            text: page.demo ? "Drag an app onto a channel to send its sound there. (Pretend apps in demo mode.)" : "Apps playing sound will show up here once Lantern Audio is connected to your mixer." }
+    }
+    Panel {
+        id: routing
+        objectName: "mixerrouting"
+        visible: page.tab === 1
+        x: 300; y: 600; width: 800; height: 214; inset: true
+        Row { x: 150; y: 10
+            Repeater { model: page.chans
+                Txt { required property int index; required property string name
+                    visible: index > 0; width: index > 0 ? 80 : 0; text: name
+                    horizontalAlignment: Text.AlignHCenter; font.pixelSize: 12; font.weight: Font.DemiBold; elide: Text.ElideRight } } }
+        Column {
+            x: 14; y: 40; spacing: 6
+            Repeater {
+                model: MixState.routes
+                Row {
+                    id: rrow
+                    required property int index; required property string name; required property string on
+                    Txt { text: rrow.name; width: 136; font.pixelSize: 12; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+                    Repeater {
+                        model: 8
+                        RouteCell {
+                            required property int index
+                            width: 80; height: 28
+                            route: rrow.index; chan: index + 1; active: rrow.on.charAt(index) === "1"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

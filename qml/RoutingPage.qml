@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lantern Audio contributors
+// The Routing page: the whole grid of which channel goes to which mix, and
+// where each mix plays. The same grid is under the mixer; both read
+// MixState, so a tick on one shows on the other at once.
+import QtQuick
+import QtQuick.Controls.Basic
+import LanternAudio
+
+Flickable {
+    id: page
+    property bool demo: false
+    readonly property var t: Theme.c
+    readonly property var outputs: demo ? ["Desk headset", "Speakers", "Stream software", "Voice chat app", "Recorder"] : ["No device yet"]
+    property var playsOn: [0, 2, 3, 4, 4]
+    contentWidth: Math.max(width, 1220); contentHeight: Math.max(height, 560)
+    clip: true; boundsBehavior: Flickable.StopAtBounds
+    ScrollBar.horizontal: ScrollBar { policy: page.contentWidth > page.width ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
+
+    Txt { x: 24; y: 18; text: "Routing"; font.pixelSize: 24; font.weight: Font.Bold }
+    Txt { x: 24; y: 52; text: "Tick a box to send a channel to a mix. Main Out is always the sum of what you tick."; color: page.t.dim }
+
+    Panel {
+        objectName: "routinggrid"
+        x: 24; y: 86; width: 1180; height: MixState.routes.count * 56 + 70
+        // Column titles: the channels after Main Out
+        Row {
+            x: 260; y: 16
+            Repeater {
+                model: MixState.chans
+                Item {
+                    required property int index; required property string name; required property int colorSlot
+                    visible: index > 0; width: index > 0 ? 80 : 0; height: 24
+                    Rectangle { anchors.horizontalCenter: parent.horizontalCenter; y: 0; width: 18; height: 3; radius: 2; color: page.t.chan[colorSlot % page.t.chan.length] }
+                    Txt { anchors.horizontalCenter: parent.horizontalCenter; y: 6; width: 76; text: name; horizontalAlignment: Text.AlignHCenter
+                        font.pixelSize: 12; font.weight: Font.DemiBold; elide: Text.ElideRight }
+                }
+            }
+        }
+        Txt { x: 920; y: 22; text: "Plays on"; font.pixelSize: 12; font.weight: Font.DemiBold; color: page.t.dim }
+        Column {
+            x: 16; y: 52; spacing: 8
+            Repeater {
+                model: MixState.routes
+                Rectangle {
+                    id: rr
+                    required property int index; required property string name; required property string about; required property string on
+                    width: 1148; height: 48; radius: Math.min(page.t.radius, 10)
+                    color: index % 2 ? "transparent" : Qt.rgba(page.t.text.r, page.t.text.g, page.t.text.b, 0.03)
+                    Column {
+                        x: 10; anchors.verticalCenter: parent.verticalCenter; width: 230
+                        Txt { text: rr.name; font.weight: Font.DemiBold }
+                        Txt { text: rr.about; font.pixelSize: 11; color: page.t.dim; width: 230; elide: Text.ElideRight }
+                    }
+                    Row {
+                        x: 244; anchors.verticalCenter: parent.verticalCenter
+                        Repeater { model: 8
+                            RouteCell { required property int index; route: rr.index; chan: index + 1; active: rr.on.charAt(index) === "1" } }
+                    }
+                    Drop {
+                        x: 904; anchors.verticalCenter: parent.verticalCenter; width: 230; implicitHeight: 30; size: 12; textColor: page.t.text
+                        model: page.outputs
+                        currentIndex: page.demo ? page.playsOn[rr.index] : 0
+                        onActivated: (i) => { var p = page.playsOn.slice(); p[rr.index] = i; page.playsOn = p }
+                    }
+                }
+            }
+        }
+    }
+    Txt {
+        x: 24; y: 86 + MixState.routes.count * 56 + 84; width: 1100; wrapMode: Text.WordWrap; color: page.t.faint; font.pixelSize: 12
+        text: page.demo ? "Demo mode: these are pretend outputs. Nothing is sent to your real sound system yet."
+                        : "Outputs show up here once Lantern Audio is connected to your computer's sound system (a later step)."
+    }
+}

@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lantern Audio contributors
+// A round knob tied to one device setting by its key. Drag up or down,
+// scroll, or use the arrow keys to change it; double-click puts it back to
+// its default. Range, steps and units come from the device interface.
+import QtQuick
+import LanternAudio
+
+Item {
+    id: k
+    property string key: ""
+    property string label: ""          // empty: use the setting's own label
+    property real size: 58
+    property bool active: true         // false: shown dimmed (still works), e.g. gain on a cut filter
+    readonly property var t: Theme.c
+    readonly property var spec: { DeviceHub.current_id; return JSON.parse(DeviceHub.spec(k.key)) }
+    readonly property real value: { DeviceHub.revision; return DeviceHub.value(k.key) }
+    readonly property real span: spec.max - spec.min
+    readonly property real pos: span > 0 ? (value - spec.min) / span : 0
+    readonly property bool enabledHere: { DeviceHub.revision; return DeviceHub.has(k.key) }
+    objectName: "knob:" + key
+    width: Math.max(size + 10, 92); height: size + 44
+    opacity: enabledHere && active ? 1 : 0.4
+
+    // Change the setting. The one place the knob writes, used by the mouse,
+    // the wheel, the keys and the self-test.
+    function setValue(v) {
+        if (!enabledHere) return false
+        var s = spec.step > 0 ? spec.step : span / 200
+        v = Math.round((v - spec.min) / s) * s + spec.min
+        v = Math.max(spec.min, Math.min(spec.max, v))
+        return DeviceHub.set_value(k.key, v)
+    }
+    function nudge(steps) { setValue(value + steps * (spec.step > 0 ? spec.step : span / 100)) }
+
+    function text(v) {
+        var u = spec.unit || ""
+        var d = spec.step >= 1 ? 0 : (spec.step >= 0.1 ? 1 : 2)
+        if (u === "Hz" && v >= 1000) return (v / 1000).toFixed(v >= 10000 ? 0 : 1) + " kHz"
+        if (u === ":1") return v.toFixed(1) + ":1"
+        if (k.key === "headphones.balance") return v === 0 ? "Centre" : (v < 0 ? "L " + (-v).toFixed(0) : "R " + v.toFixed(0))
+        return v.toFixed(d) + (u ? " " + u : "")
+    }
+
+    Txt {
+        id: title
+        anchors.horizontalCenter: parent.horizontalCenter
+        text: k.label || k.spec.label || ""
+        font.pixelSize: 11; color: k.t.dim
+        width: parent.width; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
+    }
+    Canvas {
+        id: dial
+        y: 16; anchors.horizontalCenter: parent.horizontalCenter
+        width: k.size; height: k.size
+        property real p: k.pos
+        property color accent: k.t.accent
+        property color track: k.t.track
+        property color cap: k.t.metal ? "#c9c5bc" : (k.t.light ? "#f4f6f9" : k.t.panel2)
+        onPChanged: requestPaint()
+        onAccentChanged: requestPaint()
+        onTrackChanged: requestPaint()
+        onCapChanged: requestPaint()
+        onPaint: {
+            var g = getContext("2d"); g.reset()
+            var cx = width / 2, cy = height / 2, r = width / 2 - 4
+            var a0 = Math.PI * 0.75, a1 = Math.PI * 2.25, a = a0 + (a1 - a0) * p
+            g.lineCap = "round"; g.lineWidth = 4
+            g.strokeStyle = track; g.beginPath(); g.arc(cx, cy, r, a0, a1); g.stroke()
+            g.strokeStyle = accent; g.beginPath(); g.arc(cx, cy, r, a0, a); g.stroke()
+            g.fillStyle = cap; g.beginPath(); g.arc(cx, cy, r - 8, 0, Math.PI * 2); g.fill()
+            g.strokeStyle = accent; g.lineWidth = 2.5
+            g.beginPath(); g.moveTo(cx + Math.cos(a) * (r - 18), cy + Math.sin(a) * (r - 18))
+            g.lineTo(cx + Math.cos(a) * (r - 10), cy + Math.sin(a) * (r - 10)); g.stroke()
+        }
+        MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.SizeVerCursor
+            // Keep the drag: without this the page around grabs it and scrolls.
+            preventStealing: true
+            property real wheelRest: 0
+            property real startY: 0
+            property real startV: 0
+            onPressed: (e) => { startY = e.y; startV = k.value; k.forceActiveFocus() }
+            onPositionChanged: (e) => { if (pressed) k.setValue(startV + (startY - e.y) / 150 * k.span) }
+            onWheel: (e) => { var n = Theme.wheelSteps(this, e); if (n !== 0) k.nudge(n) }
+            onDoubleClicked: k.setValue(k.spec.default)
+        }
+    }
+    Txt {
+        anchors.horizontalCenter: parent.horizontalCenter; anchors.top: dial.bottom; anchors.topMargin: 3
+        text: k.enabledHere ? k.text(k.value) : "–"
+        font.pixelSize: 12; font.weight: Font.DemiBold
+        color: k.activeFocus ? k.t.accent : k.t.text
+    }
+    Keys.onUpPressed: nudge(1)
+    Keys.onDownPressed: nudge(-1)
+    activeFocusOnTab: true
+}

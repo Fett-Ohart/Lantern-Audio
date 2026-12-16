@@ -1,0 +1,652 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lantern Audio contributors
+// The built-in self-test (`lantern-audio selftest`). It drives the real
+// window with pretend devices: every page in every style, the controls on
+// each page, devices coming and going, demo mode, the tray behaviour and
+// resizing. Each check prints one line; the app exits with 0 only if every
+// check passed. With a folder given, it also saves a screenshot of every
+// page in every style there.
+import QtQuick
+import QtQuick.Window
+import LanternAudio
+
+Item {
+    id: st
+    property var win
+    property var root
+    property var settings
+    property var diagnostics
+    property int passes: 0
+    property int failures: 0
+    property var steps: []
+    property int next: 0
+    property var sizeBefore: [0, 0]
+    readonly property var pageNames: ["mixer", "devices", "channel", "mic", "headphones", "routing", "settings", "link"]
+
+    // ---- helpers ------------------------------------------------------
+    function say(line) { diagnostics.report(line) }
+    function check(name, ok, detail) {
+        if (ok) { passes++; say("SELFTEST ok   " + name) }
+        else { failures++; say("SELFTEST FAIL " + name + (detail !== undefined ? "  (" + detail + ")" : "")) }
+        return ok
+    }
+    function near(a, b) { return Math.abs(a - b) < 1e-6 }
+    function findIn(item, name) {
+        if (!item) return null
+        if (item.objectName === name) return item
+        var kids = item.children || []
+        for (var i = 0; i < kids.length; i++) { var f = findIn(kids[i], name); if (f) return f }
+        return null
+    }
+    function find(name) { return findIn(root, name) }
+    // The page item currently shown (one of the area's children).
+    function pageItem(n) { return find("area").children[n] }
+    function shown(item) {
+        for (var p = item; p; p = p.parent) if (!p.visible) return false
+        return item !== null
+    }
+    function v(key) { return DeviceHub.value(key) }
+    function step(name, fn) { steps.push({ name: name, fn: fn }) }
+    // Wait (up to about 5 seconds) until cond() is true, then check it.
+    function waitFor(name, cond, detail) {
+        var tries = 70
+        step(name, function () {
+            var ok = false
+            try { ok = cond() } catch (e) { ok = false }
+            if (!ok && --tries > 0) { next--; return }
+            check(name, ok, detail ? detail() : undefined)
+        })
+    }
+    function link() { return LinkHub.state_json ? JSON.parse(LinkHub.state_json) : ({ running: false }) }
+    function wait() { step("", function () {}) }
+    function shot(file) {
+        step("screenshot " + file, function () {
+            if (diagnostics.shot_dir === "") return
+            root.grabToImage(function (r) {
+                var path = diagnostics.shot_dir + "/" + file + ".png"
+                check("screenshot " + file, r.saveToFile(path), path)
+                tick.start()
+            })
+            return "wait"
+        })
+    }
+
+    Timer { id: tick; interval: 70; onTriggered: st.runNext() }
+    Timer { interval: 180000; running: true; onTriggered: { st.check("finished in time", false, "the self-test took over 3 minutes"); st.finish() } }
+
+    function runNext() {
+        if (next >= steps.length) { finish(); return }
+        var s = steps[next++]
+        var r
+        try { r = s.fn() } catch (e) { check(s.name || "step", false, "error: " + e) }
+        if (r !== "wait") tick.start()
+    }
+    function finish() {
+        tick.stop()
+        if (failures === 0) say("SELFTEST PASSED " + passes + " checks")
+        else say("SELFTEST FAILED " + failures + " of " + (passes + failures) + " checks")
+        Qt.exit(failures === 0 ? 0 : 1)
+    }
+
+    // ---- the checks -----------------------------------------------------
+    function start() {
+        // Starting point
+        step("starts with pretend devices", function () {
+            var d = win.devices
+            check("starts in demo mode with three pretend devices", d.length === 3 && settings.demo, JSON.stringify(d.map((x) => x.kind)))
+            check("every pretend device is marked as pretend", d.every((x) => x.demo === true))
+            check("a Mic is picked first", DeviceHub.current_kind === "mic", DeviceHub.current_kind)
+            check("starts on the Mixer in Midnight", win.page === 0 && Theme.name === "midnight")
+            check("window is showing", win.visible)
+        })
+
+        // Every page in every style, with screenshots
+        for (var s = 0; s < Theme.order.length; s++) {
+            (function (style) {
+                for (var p = 0; p < 8; p++) {
+                    (function (pg) {
+                        step("", function () { Theme.name = style; win.page = pg })
+                        wait(); wait()
+                        step("page " + st.pageNames[pg] + " in " + style, function () {
+                            var it = st.pageItem(pg)
+                            check(style + ": " + st.pageNames[pg] + " page shows", it.visible && it.width > 500 && it.height > 300,
+                                  it.width + "x" + it.height)
+                        })
+                        shot(style + "-" + st.pageNames[pg])
+                        if (pg === 3) {
+                            step("", function () { st.pageItem(3).tab = 1 })
+                            wait(); wait()
+                            step("lighting tab in " + style, function () { check(style + ": light ring preview shows", shown(find("lightring"))) })
+                            shot(style + "-mic-lighting")
+                            step("", function () { st.pageItem(3).tab = 0 })
+                        }
+                        if (pg === 1) {
+                            step("", function () { DeviceHub.select(st.win.devices.find((d) => d.kind === "mixcreate").id) })
+                            wait(); wait()
+                            step("mix settings in " + style, function () { check(style + ": Mix Create settings show on Devices", shown(find("swatches:knob1.color"))) })
+                            shot(style + "-devices-mix")
+                        }
+                    })(p)
+                }
+            })(Theme.order[s])
+        }
+        step("styles are saved", function () {
+            Theme.name = "ember"
+        })
+        wait()
+        step("", function () {
+            var saved = diagnostics.saved_settings()
+            check("picked style is saved to the settings file", saved.indexOf("\"ember\"") >= 0, saved)
+            Theme.name = "midnight"
+        })
+
+        // Mixer: linked and unlinked faders
+        step("", function () { win.page = 0 })
+        wait()
+        step("mixer faders", function () {
+            var i = 3, c = MixState.chans.get(i)
+            check("Music starts linked", c.linked)
+            find("fader:3:you").moved(0.5)
+            check("moving a linked fader moves its partner by the same amount", near(c.you, 0.5) && near(c.stream, 0.5), c.you + " " + c.stream)
+            MixState.setLinked(i, false)
+            find("fader:3:you").moved(0.2)
+            check("an unlinked fader moves on its own", near(c.you, 0.2) && near(c.stream, 0.5), c.you + " " + c.stream)
+            MixState.setLinked(i, true)
+            find("fader:3:stream").moved(1.0)
+            check("linked faders never go past the top or bottom", c.you <= 1 && c.you >= 0 && near(c.stream, 1), c.you + " " + c.stream)
+            find("fader:3:you").moved(-4)
+            check("a fader can't go below zero", near(c.you, 0) && c.stream >= 0, c.you + " " + c.stream)
+            var m = c.youMuted
+            find("fader:3:you").muteToggled()
+            check("mute button toggles", c.youMuted === !m)
+            find("fader:3:you").muteToggled()
+        })
+
+        // Channel page: open from the mixer, rename, colour
+        step("open a channel from the mixer", function () {
+            find("strip:4").open()
+            check("the chevron opens that channel on the Channel page", win.page === 2 && MixState.selected === 4, win.page + " " + MixState.selected)
+        })
+        wait()
+        step("rename a channel", function () {
+            var got = MixState.rename(4, "  Browser games  ")
+            check("renaming trims spaces", got === "Browser games", got)
+            check("the Channel page shows the new name", find("channelname").text === "Browser games", find("channelname").text)
+            check("an empty name is refused", MixState.rename(4, "   ") === "Browser games")
+            check("a name over 24 letters is refused", MixState.rename(4, "x".repeat(25)) === "Browser games")
+            MixState.chans.setProperty(4, "colorSlot", 6)
+            check("colour choice is kept", MixState.chans.get(4).colorSlot === 6)
+            find("chfader:you").moved(0.3)
+            check("the Channel page's faders change the same channel as the mixer", near(MixState.chans.get(4).you, 0.3))
+            MixState.rename(4, "Browser")
+        })
+        // Typing a name, then picking another channel (the project owner's screen recording,
+        // Dec 15 2026): the name stays with the channel it was typed for.
+        step("rename by typing, then press Enter", function () {
+            var f = find("channelname")
+            MixState.selected = 0
+            f.forceActiveFocus(); f.selectAll(); f.remove(0, f.length); f.insert(0, "test")
+            f.editingFinished()
+            check("a typed name is saved", MixState.chans.get(0).name === "test", MixState.chans.get(0).name)
+        })
+        wait()
+        step("pick another channel after renaming", function () {
+            var f = find("channelname")
+            MixState.selected = 1
+        })
+        wait()
+        step("", function () {
+            var f = find("channelname")
+            check("the name box shows the newly picked channel", f.text === MixState.chans.get(1).name, f.text)
+            f.editingFinished()
+            check("leaving the name box doesn't rename the next channel", MixState.chans.get(1).name === "Mic", MixState.chans.get(1).name)
+            f.forceActiveFocus(); f.selectAll(); f.remove(0, f.length); f.insert(0, "Vocals")
+            MixState.selected = 2
+        })
+        wait()
+        step("", function () {
+            var f = find("channelname")
+            check("switching channels while typing saves the name to the old channel", MixState.chans.get(1).name === "Vocals", MixState.chans.get(1).name)
+            check("and leaves the new channel's name alone", MixState.chans.get(2).name === "Chat" && f.text === "Chat", f.text)
+            f.editingFinished()
+            check("Chat keeps its name after leaving the box", MixState.chans.get(2).name === "Chat", MixState.chans.get(2).name)
+            f.focus = false
+            MixState.rename(0, "Main Out"); MixState.rename(1, "Mic"); MixState.selected = 4
+        })
+        wait()
+
+        // Dials and sliders take the mouse, not the page (project owner, Dec 15 2026:
+        // "trying to move a dial scrolls the whole page"). Real mouse input.
+        step("", function () { st.sizeBefore = [win.width, win.height]; win.page = 3; st.pageItem(3).tab = 0; win.width = 1000; win.height = 600 })
+        wait(); wait()
+        step("dials turn instead of scrolling the page", function () {
+            var k = findIn(st.pageItem(3), "knob:mic.gain")
+            var fl = k; while (fl && fl.contentY === undefined) fl = fl.parent
+            check("the Mic page scrolls in a small window", fl && fl.contentHeight > fl.height)
+            fl.contentY = 0
+            var p = k.mapToItem(null, k.width / 2, 16 + k.size / 2)
+            var v = k.value
+            check("a mouse drag reaches the window", diagnostics.drag(p.x, p.y, p.x, p.y - 90, 12))
+            check("dragging a dial up turns it up", k.value > v, v + " -> " + k.value)
+            check("dragging a dial doesn't scroll the page", fl.contentY === 0, fl.contentY)
+            v = k.value
+            diagnostics.wheel(p.x, p.y, -120)
+            check("the mouse wheel on a dial turns it", k.value < v, v + " -> " + k.value)
+            check("the mouse wheel on a dial doesn't scroll the page", fl.contentY === 0, fl.contentY)
+            k.setValue(k.spec["default"])
+            var e = fl.mapToItem(null, 6, fl.height - 6)
+            for (var i = 0; i < 3; i++) diagnostics.wheel(e.x, e.y, -120)
+        })
+        wait(); wait(); wait(); wait()
+        step("", function () {
+            var fl = findIn(st.pageItem(3), "knob:mic.gain"); while (fl && fl.contentY === undefined) fl = fl.parent
+            check("the mouse wheel elsewhere still scrolls the page", fl.contentY > 0, fl.contentY)
+            fl.contentY = 0
+        })
+        step("", function () { win.width = st.sizeBefore[0]; win.height = st.sizeBefore[1] })
+        wait()
+
+        // Routing shared between the Routing page and the mixer
+        step("", function () { win.page = 5 })
+        wait()
+        step("routing", function () {
+            var before = MixState.routed(2, 3)
+            var cell = findIn(st.pageItem(5), "route:2:3")
+            cell.flip()
+            check("ticking a box on the Routing page changes the route", MixState.routed(2, 3) === !before)
+            var mixCell = findIn(find("mixerrouting"), "route:2:3")
+            check("the mixer's routing grid shows the same tick", mixCell.active === !before)
+            mixCell.flip()
+            check("unticking under the mixer shows on the Routing page", cell.active === before)
+            MixState.setRouted(0, 0, true)
+            check("Main Out can't be routed into a mix", MixState.routes.get(0).on.length === 8)
+        })
+
+        // Lantern Link (project owner, Dec 15 2026: "we need to test as best we can as
+        // we go"). Two pretend copies on this PC, real network packets.
+        step("", function () { win.page = 7 })
+        wait()
+        step("link page", function () {
+            var nav5 = find("nav:5"), nav7 = find("nav:7"), nav6 = find("nav:6")
+            check("Link sits in the side menu right after Routing", nav7 && nav5.y < nav7.y && nav7.y < nav6.y,
+                  nav5.y + " " + (nav7 ? nav7.y : "none") + " " + nav6.y)
+            check("the Link page shows", shown(st.pageItem(7)) && st.pageItem(7).width > 500)
+            check("demo mode starts the pretend copies", LinkHub.running)
+        })
+        waitFor("the pretend copies find each other", function () { LinkHub.refresh(); return st.link().other.state === "found" })
+        step("link not paired", function () {
+            check("sound can't be turned on before pairing", (find("linksend").flip(), !st.link().sending))
+            find("linkask").clicked()
+        })
+        waitFor("the other PC asks to pair and this PC asks for its code", function () { LinkHub.refresh(); return st.link().other.state === "waiting" && shown(find("linkcodefield")) })
+        step("link code", function () {
+            var code = st.link().other.code
+            check("the other PC shows a six-digit code", /^[0-9]{6}$/.test(code), code)
+            check("the code is shown as two groups of three", find("linkcode").text === code.substring(0, 3) + " " + code.substring(3), find("linkcode").text)
+        })
+        shot("midnight-link-code")
+        step("link wrong code", function () {
+            var code = st.link().other.code
+            find("linkcodefield").text = code === "000000" ? "111 111" : "000 000"
+            find("linkpair").clicked()
+        })
+        waitFor("a wrong code is refused and explained", function () { LinkHub.refresh(); return shown(find("linknote")) && find("linknote").text.indexOf("doesn't match") >= 0 },
+                function () { return find("linknote").text })
+        step("link right code", function () {
+            check("a wrong code pairs nothing", st.link().other.state !== "paired" && st.link().other.otherSide !== "paired")
+            var code = st.link().other.code
+            find("linkcodefield").text = code.substring(0, 3) + " " + code.substring(3)
+            find("linkpair").clicked()
+        })
+        waitFor("the right code pairs both PCs", function () { LinkHub.refresh(); var l = st.link(); return l.other.state === "paired" && l.other.otherSide === "paired" })
+        step("link send", function () {
+            check("the code box goes away once paired", !shown(find("linkcodefield")))
+            check("Unpair shows once paired", shown(find("linkforget")))
+            find("linksend").flip()
+            check("sending demo sound starts", st.link().sending)
+        })
+        waitFor("demo sound arrives both ways", function () {
+            LinkHub.refresh(); var l = st.link()
+            return l.toOther.heard.exact >= 60 && l.fromOther.heard.exact >= 60
+        }, function () { return LinkHub.state_json })
+        step("link sound", function () {
+            var l = st.link()
+            for (var d of ["toOther", "fromOther"]) {
+                var dn = d === "toOther" ? "to the other PC" : "from the other PC"
+                check("sound " + dn + ": no block changed on the way", l[d].heard.changed === 0, l[d].heard.changed)
+                check("sound " + dn + ": no block lost", l[d].stats.lost === 0, l[d].stats.lost)
+                check("sound " + dn + ": delay is under 30 ms", l[d].stats.delayAvg < 30, l[d].stats.delayAvg)
+                check("sound " + dn + ": the page shows the delay", find("linkdelay:" + d).text.indexOf(" ms") > 0, find("linkdelay:" + d).text)
+            }
+        })
+        shot("midnight-link-paired")
+        step("link stranger", function () { find("linkstranger").clicked() })
+        waitFor("a stranger's sound is refused", function () { LinkHub.refresh(); return st.link().stranger.refused >= 20 })
+        step("link stranger result", function () {
+            var l = st.link()
+            check("none of the stranger's sound is played", l.stranger.heard === 0 && l.fromOther.heard.changed === 0)
+            check("the page says what the stranger tried", find("linkstrangertext").text.indexOf("refused") >= 0, find("linkstrangertext").text)
+            check("the Stream mix is sent by default", MixState.linkSent(1) && !MixState.linkSent(0))
+            findIn(find("linksends"), "linkmix:0").flip()
+            check("ticking a mix adds it to what's sent", MixState.linkSent(0))
+            findIn(find("linksends"), "linkmix:0").flip()
+            check("unticking takes it off", !MixState.linkSent(0))
+            find("linkforget").clicked()
+        })
+        waitFor("unpairing reaches both PCs and stops the sound", function () {
+            LinkHub.refresh(); var l = st.link(); return l.other.state === "found" && l.other.otherSide === "found" && !l.sending })
+
+        // "Test with a PC somewhere else": listens for the Link test app.
+        function net() { return LinkHub.net_json ? JSON.parse(LinkHub.net_json) : ({ on: false }) }
+        step("link net", function () {
+            check("the test-with-another-PC panel shows in demo mode", shown(find("linknet")))
+            check("it starts switched off", !LinkHub.net_running)
+            find("linknettoggle").flip()
+            check("switching it on starts listening", LinkHub.net_running && net().on === true, LinkHub.net_error)
+            check("it listens on Link's port", net().port === 47800)
+        })
+        waitFor("it says it's waiting and shows an address or explains", function () {
+            LinkHub.net_refresh()
+            return shown(find("linknetstate")) && find("linknetstate").text.indexOf("Waiting") === 0 && find("linknetaddress").text !== ""
+        }, function () { return find("linknetstate").text + " | " + find("linknetaddress").text })
+        step("link net sound", function () {
+            check("music is picked at first", net().sound === "music")
+            find("linknetsound:leftright").clicked()
+            check("picking a sound changes it", net().sound === "leftright")
+            find("linknetsend").flip()
+            check("nothing is sent before pairing", !net().sending)
+            find("linknetconnectaddr").text = "8.8.8.8"
+            find("linknetconnect").clicked()
+            check("an internet address is refused in plain words", find("linknetnote").text.indexOf("isn't on the home network") >= 0, find("linknetnote").text)
+        })
+        shot("midnight-link-test-another-pc")
+        step("link net off", function () {
+            find("linknettoggle").flip()
+            check("switching it off stops listening", !LinkHub.net_running)
+        })
+
+        // Mic page controls
+        step("", function () { win.page = 3 })
+        wait(); wait()
+        step("mic knobs", function () {
+            check("Mic page is ready with a pretend Mic", !shown(findIn(st.pageItem(3), "emptystate")))
+            var k = find("knob:mic.gain")
+            check("gain knob writes the setting", k.setValue(40) && near(v("mic.gain"), 40), v("mic.gain"))
+            k.setValue(41.4)
+            check("knob values snap to the setting's steps", near(v("mic.gain"), 41), v("mic.gain"))
+            var ok = DeviceHub.set_value("mic.gain", 99)
+            check("a value out of range is refused", !ok && near(v("mic.gain"), 41) && DeviceHub.last_error !== "", DeviceHub.last_error)
+            check("an unknown setting is refused", !DeviceHub.set_value("mic.loudness", 1))
+            check("Studio-only controls are off for a Mic", !DeviceHub.has("studio.phantom"))
+        })
+        step("mic EQ", function () {
+            var eq = find("eqgraph")
+            check("EQ curve shows", shown(eq))
+            check("dragging a band moves it", eq.moveBand(3, 2000, 6) && near(v("eq.band3.freq"), 2000) && near(v("eq.band3.gain"), 6))
+            eq.picked = 3
+            check("EQ curve rises where the band is boosted", eq.totalDb(2000) > 4 && Math.abs(eq.totalDb(20000)) < 3, eq.totalDb(2000).toFixed(2))
+            DeviceHub.set_value("eq.on", 0)
+            check("turning the EQ off flattens the curve", near(eq.totalDb(2000), 0))
+            DeviceHub.set_value("eq.on", 1)
+        })
+        wait()
+        step("mic EQ band controls", function () {
+            var q = find("knob:eq.band3.q")
+            check("the picked band's controls follow the pick", q !== null && shown(q))
+            check("band width knob works", q.setValue(2.5) && near(v("eq.band3.q"), 2.5), v("eq.band3.q"))
+            find("choice:eq.band3.type").choose(5)
+            check("band shape can be changed", near(v("eq.band3.type"), 5))
+        })
+        step("reset a section", function () {
+            find("knob:gate.threshold").setValue(-20)
+            check("gate threshold changed", near(v("gate.threshold"), -20))
+            var n = DeviceHub.reset_group("gate")
+            check("Reset puts a section back to its defaults", near(v("gate.threshold"), -50) && n > 0, v("gate.threshold"))
+            find("toggle:compressor.on").flip()
+            check("a section's switch turns it off", near(v("compressor.on"), 0))
+            find("toggle:compressor.on").flip()
+        })
+        step("lighting", function () {
+            find("choice:light.mode").choose(3)
+            check("light style can be changed", near(v("light.mode"), 3) && find("lightring").s.mode === 3)
+            find("swatches:light.color1").pick(0xffb547)
+            check("light colour can be picked", near(v("light.color1"), 0xffb547))
+            check("an impossible colour is refused", !DeviceHub.set_value("light.color1", 0x1000000))
+        })
+
+        // Studio-only parts
+        step("studio", function () {
+            var s = win.devices.find((d) => d.kind === "studio")
+            check("picking the Studio works", DeviceHub.select(s.id) && DeviceHub.current_kind === "studio")
+            check("Studio has its own input and phantom power", DeviceHub.has("studio.input") && DeviceHub.has("studio.phantom"))
+            check("each device keeps its own settings", !near(v("mic.gain"), 41), v("mic.gain"))
+        })
+        step("", function () { win.page = 4 })
+        wait(); wait()
+        step("headphones", function () {
+            check("Studio line out shows on the Headphones page", shown(find("knob:studio.line_out")))
+            var hp = st.pageItem(4)
+            hp.setLinked(true)
+        })
+        wait()
+        step("headphone EQ linked", function () {
+            var b = find("band:headphones.eq.left.1000")
+            check("one EQ for both ears", b.setValue(4) && near(v("headphones.eq.left.1000"), 4) && near(v("headphones.eq.right.1000"), 4))
+            st.pageItem(4).setLinked(false)
+        })
+        wait()
+        step("headphone EQ unlinked", function () {
+            check("unlinking shows a row per ear", findIn(st.pageItem(4), "band:headphones.eq.right.63") !== null)
+            find("band:headphones.eq.left.63").setValue(-6)
+            check("each ear on its own once unlinked", near(v("headphones.eq.left.63"), -6) && !near(v("headphones.eq.right.63"), -6))
+            find("band:headphones.eq.left.63").setValue(99)
+            check("EQ bands stop at their limits", near(v("headphones.eq.left.63"), 12), v("headphones.eq.left.63"))
+            check("balance shows as words", find("knob:headphones.balance").text(0) === "Centre" && find("knob:headphones.balance").text(-20) === "L 20")
+        })
+
+        // Devices coming and going
+        step("hot-plug", function () {
+            var id = DeviceHub.demo_plug("mix")
+            check("a pretend Mix can be plugged in", id !== "" && win.devices.length === 4, win.devices.length)
+            check("plugging in doesn't change the picked device", DeviceHub.current_kind === "studio")
+            var cur = DeviceHub.current_id
+            check("unplugging the picked device works", DeviceHub.demo_unplug(cur))
+            check("another device is picked after an unplug", DeviceHub.current_id !== "" && DeviceHub.current_id !== cur, DeviceHub.current_id)
+            check("real devices can't be unplugged from the app", !DeviceHub.demo_unplug("usb:1-2"))
+        })
+        step("", function () { win.page = 3 })
+        wait()
+        step("no mic left", function () {
+            check("Mic page still works with the other device", !shown(findIn(st.pageItem(3), "emptystate")))
+            var mic = win.devices.find((d) => d.kind === "mic")
+            if (mic) DeviceHub.demo_unplug(mic.id)
+        })
+        wait(); wait()
+        step("empty mic page", function () {
+            check("with no Mic or Studio, the Mic page says so", shown(findIn(st.pageItem(3), "emptystate")))
+            DeviceHub.demo_plug("mic")
+        })
+        wait(); wait()
+        step("mic back", function () {
+            check("plugging a Mic back in brings the page back", !shown(findIn(st.pageItem(3), "emptystate")))
+        })
+
+        // Demo mode off and on
+        step("demo off", function () {
+            win.page = 1
+            win.setDemo(false)
+            check("demo off leaves no pretend devices", win.devices.length === 0, win.devices.length)
+            check("demo off stops the pretend Link copies", !LinkHub.running)
+        })
+        wait(); wait()
+        step("", function () {
+            check("Devices page explains how to start", shown(find("nodevices")))
+            check("demo mode choice is saved", diagnostics.saved_settings().indexOf("\"demo\": false") >= 0)
+        })
+        shot("midnight-no-devices")
+        step("demo on", function () {
+            win.setDemo(true)
+            check("demo on brings the pretend devices back", win.devices.length === 3)
+            check("demo on starts the pretend Link copies again", LinkHub.running)
+        })
+
+        // Tray and window buttons
+        step("", function () { win.page = 6; win.trayTestMode = 1 })
+        wait()
+        step("close to tray", function () {
+            // KDE Plasma's tray support builds its menu from Qt Widgets and
+            // stops the app at launch if it can't (a crash the project owner hit, Dec 15 2026).
+            check("KDE's tray support can build its menu", diagnostics.can_make_widget_menu())
+            check("close goes to the tray by default", settings.close_action === "tray" && win.closeDecision() === "hide")
+            check("minimize goes to the tray by default", settings.minimize_action === "tray" && win.minimizeDecision() === "hide")
+            check("our own title bar is on by default", settings.own_title_bar && shown(find("titlebar"))
+                  && (win.flags & Qt.FramelessWindowHint) !== 0)
+            check("the title bar has minimize, maximize and close", shown(find("tb:min")) && shown(find("tb:max")) && shown(find("tb:close")))
+            check("the window can be resized from its edges", shown(findIn(win.contentItem, "grips")))
+            check("with our title bar, the extra hide button isn't needed", !shown(find("hidebutton")))
+            find("tb:close").clicked()
+        })
+        wait()
+        step("", function () {
+            check("our close button hides the window instead of quitting", !win.visible && win.hiddenToTray)
+            win.showFromTray()
+        })
+        wait()
+        step("", function () {
+            check("the tray brings the window back", win.visible && !win.hiddenToTray)
+            find("tb:min").clicked()
+        })
+        wait()
+        step("", function () {
+            check("our minimize button hides the window to the tray", !win.visible && win.hiddenToTray)
+            win.showFromTray()
+        })
+        wait()
+        step("", function () {
+            win.showMinimized()
+        })
+        wait(); wait()
+        step("", function () {
+            check("minimizing hides the window to the tray", !win.visible && win.hiddenToTray, "visibility " + win.visibility)
+            win.showFromTray()
+        })
+        wait()
+        step("", function () {
+            check("shows again after minimize", win.visible)
+            win.toggleFromTray()
+            check("clicking the tray icon hides the window", !win.visible)
+            win.toggleFromTray()
+            check("clicking it again shows the window", win.visible)
+        })
+        wait()
+        step("tray options", function () {
+            find("closeaction").activated(1)
+            check("close can be set to quit", settings.close_action === "quit" && win.closeDecision() === "quit")
+            find("minimizeaction").activated(1)
+            check("minimize can be set to the taskbar", settings.minimize_action === "taskbar" && win.minimizeDecision() === "taskbar")
+            find("startaction").activated(1)
+            check("start hidden can be turned on", settings.start_in_tray)
+            var saved = diagnostics.saved_settings()
+            check("window button choices are saved", saved.indexOf("\"close_action\": \"quit\"") >= 0
+                  && saved.indexOf("\"minimize_action\": \"taskbar\"") >= 0 && saved.indexOf("\"start_in_tray\": true") >= 0, saved)
+            check("the Settings page shows the choices", find("closeaction").currentIndex === 1 && find("minimizeaction").currentIndex === 1)
+        })
+        shot("midnight-settings-tray-options")
+        step("maximize", function () { find("tb:max").clicked() })
+        wait(); wait()
+        step("", function () {
+            check("our maximize button maximizes", win.visibility === Window.Maximized, "visibility " + win.visibility)
+            check("maximized, the button turns into restore", find("tb:max").kind === "restore")
+            check("maximized, there's no edge to resize", !shown(findIn(win.contentItem, "grips")))
+            find("tb:max").clicked()
+        })
+        wait(); wait()
+        step("", function () {
+            check("the same button restores the window", win.visibility === Window.Windowed && find("tb:max").kind === "max", "visibility " + win.visibility)
+        })
+        step("desktop title bar", function () {
+            find("closeaction").activated(0); find("minimizeaction").activated(0); find("startaction").activated(0)
+            find("titlebaraction").activated(1)
+            check("the desktop's title bar can be picked", !settings.own_title_bar && (win.flags & Qt.FramelessWindowHint) === 0)
+            check("the title bar choice is saved", diagnostics.saved_settings().indexOf("\"own_title_bar\": false") >= 0)
+        })
+        wait()
+        step("", function () {
+            check("with the desktop's title bar, ours is hidden", !shown(find("titlebar")) && !shown(findIn(win.contentItem, "grips")))
+            check("with the desktop's title bar, the hide-to-tray button shows", shown(find("hidebutton")))
+            check("the pages take the title bar's room back", find("area").y === 0)
+            win.close()
+        })
+        wait()
+        step("", function () {
+            check("the desktop's close button still goes to the tray", !win.visible && win.hiddenToTray)
+            win.showFromTray()
+            find("titlebaraction").activated(0)
+        })
+        wait()
+        step("", function () {
+            check("our own title bar comes back", settings.own_title_bar && shown(find("titlebar")) && find("area").y === 34)
+            check("the Settings page shows the title bar choice", find("titlebaraction").currentIndex === 0)
+        })
+        step("no tray", function () {
+            find("closeaction").activated(0); find("minimizeaction").activated(0); find("startaction").activated(0)
+            win.trayTestMode = 0
+            check("with no tray, close quits so the app can't get lost", win.closeDecision() === "quit")
+            check("with no tray, minimize uses the taskbar", win.minimizeDecision() === "taskbar")
+            check("with no tray, nothing hides the window", win.hideToTray() === false && win.visible)
+        })
+        wait()
+        step("", function () {
+            check("with no tray, the hide button is gone", !shown(find("hidebutton")))
+            find("tb:min").clicked()
+        })
+        wait(); wait()
+        step("", function () {
+            check("with no tray, our minimize button uses the taskbar", !win.hiddenToTray)
+            win.showNormal()
+        })
+        wait(); wait()
+        step("", function () {
+            win.trayTestMode = 1
+            check("defaults are back", settings.close_action === "tray" && settings.minimize_action === "tray" && !settings.start_in_tray)
+        })
+
+        // Icons and font (Solar and Manrope, the project owner's picks)
+        step("icons and font", function () {
+            win.page = 6
+            check("every style uses Manrope", Theme.order.every(function (n) { return Theme.styles[n].font === "Manrope" }) && Theme.font === "Manrope")
+            check("Manrope is installed with the app", Qt.fontFamilies().indexOf("Manrope") >= 0)
+            var names = ["mixer", "device", "strip", "mic", "headphones", "route", "gear", "you", "you-off", "stream",
+                         "stream-off", "link", "unlink", "lock", "chev", "on", "off", "drag", "tray"]
+            var missing = names.filter(function (n) { return !IconPaths.solar.icons[n] })
+            check("every icon the app uses is in the Solar set", missing.length === 0, missing.join(", "))
+            var credit = find("credits")
+            check("Solar's credit line shows in Settings", credit && shown(credit) && credit.text.indexOf("Solar icons by 480 Design, CC BY 4.0") >= 0
+                  && credit.text.indexOf("creativecommons.org/licenses/by/4.0") >= 0)
+            check("the icon and font trial choices are gone from Settings", !find("iconset") && !find("fontchoice"))
+            win.page = 0
+        })
+
+        // Window sizes
+        step("small window", function () { win.width = win.minimumWidth; win.height = win.minimumHeight; win.page = 0 })
+        wait(); wait()
+        step("", function () {
+            check("smallest window size works", root.width === win.minimumWidth && root.height === win.minimumHeight, root.width + "x" + root.height)
+            win.page = 3
+        })
+        wait(); wait()
+        step("", function () {
+            check("Mic page fits the smallest window", st.pageItem(3).width === win.minimumWidth - 76)
+            win.width = 1920; win.height = 1080; win.page = 0
+        })
+        wait(); wait()
+        step("", function () {
+            check("large window works", root.width === 1920)
+            win.width = 1464; win.height = 840
+        })
+        wait()
+
+        // Let the window finish starting before the first step.
+        tick.start()
+    }
+}

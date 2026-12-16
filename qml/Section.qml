@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lantern Audio contributors
+// A titled panel for one part of a page, such as the compressor. When
+// `onKey` is set, the title has an on/off switch for that part, and the
+// controls inside dim when it's off. The reset button puts the part's
+// settings back to their defaults.
+import QtQuick
+import LanternAudio
+
+Panel {
+    id: sec
+    property string title: ""
+    property string onKey: ""
+    property string group: ""
+    property string hint: ""
+    default property alias content: body.data
+    readonly property bool partOn: onKey === "" ? true : ({ r: DeviceHub.revision, v: DeviceHub.value(onKey) }).v === 1
+    objectName: "section:" + (group || title)
+    implicitWidth: Math.max(body.childrenRect.width + 28, head.implicitWidth + 28 + (group !== "" ? resetText.implicitWidth + 20 : 0))
+    implicitHeight: body.childrenRect.height + 58
+
+    Row {
+        id: head
+        x: 14; y: 12; spacing: 10
+        Toggle { visible: sec.onKey !== ""; key: sec.onKey; anchors.verticalCenter: parent.verticalCenter }
+        Txt { text: sec.title; font.pixelSize: 14; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+    }
+    Txt {
+        id: resetText
+        visible: sec.group !== ""
+        objectName: "reset:" + sec.group
+        anchors.right: parent.right; anchors.rightMargin: 14; y: 14
+        text: "Reset"; font.pixelSize: 11; color: resetArea.containsMouse ? sec.t.accent : sec.t.faint
+        MouseArea { id: resetArea; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: DeviceHub.reset_group(sec.group) }
+    }
+    Item {
+        id: body
+        x: 14; y: 46
+        width: sec.width - 28; height: childrenRect.height
+        opacity: sec.partOn ? 1 : 0.45
+        Behavior on opacity { NumberAnimation { duration: 120 } }
+    }
+}

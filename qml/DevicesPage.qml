@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lantern Audio contributors
+// Connected devices, plus pretend ones in demo mode. Click a device to
+// pick it; a Mix or Mix Create shows its screen, button and knob settings
+// here. In demo mode you can plug and unplug pretend devices to see the app
+// cope with devices coming and going.
+import QtQuick
+import QtQuick.Controls.Basic
+import LanternAudio
+
+Flickable {
+    id: page
+    property var devices: []
+    property bool scanning: false
+    property bool demo: false
+    signal rescan()
+    signal tryDemo()
+    readonly property var t: Theme.c
+    readonly property bool mixPicked: DeviceHub.current_kind === "mix" || DeviceHub.current_kind === "mixcreate"
+    contentWidth: width; contentHeight: Math.max(height, content.height + 40)
+    clip: true; boundsBehavior: Flickable.StopAtBounds
+    ScrollBar.vertical: ScrollBar { policy: page.contentHeight > page.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
+
+    function icon(kind) { return kind === "mix" || kind === "mixcreate" ? "device" : (kind === "studio" ? "strip" : "mic") }
+
+    Column {
+        id: content
+        visible: page.devices.length > 0
+        x: 24; y: 20; spacing: 14; width: page.width - 48
+        Column {
+            spacing: 6
+            Txt { text: "Devices"; font.pixelSize: 24; font.weight: Font.Bold }
+            Txt { text: page.demo ? "Demo mode is on, so pretend devices are listed. Nothing is sent to real hardware." : "Beacn devices plugged into this computer. Click one to pick it."; color: page.t.dim }
+        }
+        Flow {
+            width: parent.width; spacing: 16
+            Repeater {
+                model: page.devices
+                Panel {
+                    id: card
+                    required property var modelData
+                    readonly property bool picked: modelData.id === DeviceHub.current_id
+                    objectName: "devicecard:" + modelData.id
+                    width: 300; height: 132
+                    border.color: picked ? page.t.accent : page.t.border
+                    border.width: picked ? 2 : 1
+                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: DeviceHub.select(card.modelData.id) }
+                    Icon { name: page.icon(card.modelData.kind); color: page.t.accent; width: 34; height: 34; x: 18; y: 18 }
+                    Column {
+                        x: 66; y: 16; spacing: 4; width: parent.width - 80
+                        Txt { text: card.modelData.model; font.pixelSize: 17; font.weight: Font.DemiBold; width: parent.width; elide: Text.ElideRight }
+                        Txt { visible: card.modelData.error === ""; text: "Serial " + card.modelData.serial; color: page.t.dim; font.pixelSize: 12 }
+                        Txt { visible: card.modelData.error === ""; text: "Firmware " + card.modelData.firmware; color: page.t.dim; font.pixelSize: 12 }
+                        Txt { visible: card.modelData.error !== ""; text: "Can't open: " + card.modelData.error; color: page.t.danger; font.pixelSize: 12; width: parent.width; wrapMode: Text.WordWrap }
+                        Txt { visible: card.modelData.error === "" && !card.modelData.writable; text: "Shown only for now"; color: page.t.faint; font.pixelSize: 11 }
+                    }
+                    Row {
+                        anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 12; spacing: 8
+                        Txt {
+                            visible: card.modelData.demo === true
+                            objectName: "unplug:" + card.modelData.id
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "Unplug"; font.pixelSize: 11; color: unplugArea.containsMouse ? page.t.accent : page.t.faint
+                            MouseArea { id: unplugArea; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                onClicked: DeviceHub.demo_unplug(card.modelData.id) }
+                        }
+                        Rectangle {
+                            visible: card.modelData.demo === true
+                            width: tag.width + 16; height: 22; radius: 11; color: Qt.rgba(page.t.accent2.r, page.t.accent2.g, page.t.accent2.b, 0.18)
+                            Txt { id: tag; anchors.centerIn: parent; text: "Pretend"; font.pixelSize: 11; color: page.t.accent2 }
+                        }
+                    }
+                }
+            }
+        }
+        Row {
+            visible: page.demo
+            spacing: 10
+            Txt { text: "Plug in a pretend"; color: page.t.dim; anchors.verticalCenter: parent.verticalCenter }
+            Repeater {
+                model: [["mic", "Mic"], ["studio", "Studio"], ["mix", "Mix"], ["mixcreate", "Mix Create"]]
+                PillButton { required property var modelData; objectName: "plug:" + modelData[0]; text: modelData[1]; onClicked: DeviceHub.demo_plug(modelData[0]) }
+            }
+        }
+
+        // Settings for a picked Mix or Mix Create
+        Flow {
+            visible: page.mixPicked
+            width: parent.width; spacing: 14
+            Section {
+                title: "Screen and buttons"; group: "display"; width: implicitWidth; height: implicitHeight
+                Column {
+                    spacing: 10
+                    Row {
+                        spacing: 10
+                        Knob { key: "display.brightness"; label: "Screen" }
+                        Knob { key: "buttons.brightness"; label: "Buttons" }
+                        Column { spacing: 6; anchors.verticalCenter: parent.verticalCenter
+                            Txt { text: "Dim the screen after"; font.pixelSize: 11; color: page.t.dim }
+                            KeyDrop { key: "display.dim_after"; width: 160 } }
+                    }
+                    Txt { text: "Button colour"; font.pixelSize: 11; color: page.t.dim }
+                    Swatches { key: "buttons.color" }
+                    Toggle { visible: DeviceHub.current_kind === "mixcreate"; key: "faders.touch"; label: "Touch-sensitive faders" }
+                }
+            }
+            Section {
+                title: "Knob colours"; group: "knobs"; width: implicitWidth; height: implicitHeight
+                Column {
+                    spacing: 8
+                    Txt { text: "Knob 1"; font.pixelSize: 11; color: page.t.dim }
+                    Swatches { key: "knob1.color" }
+                    Txt { text: "Knob 2"; font.pixelSize: 11; color: page.t.dim }
+                    Swatches { key: "knob2.color" }
+                    Txt { text: "Knob 3"; font.pixelSize: 11; color: page.t.dim }
+                    Swatches { key: "knob3.color" }
+                    Txt { text: "Knob 4"; font.pixelSize: 11; color: page.t.dim }
+                    Swatches { key: "knob4.color" }
+                }
+            }
+        }
+        Txt {
+            visible: !page.mixPicked && DeviceHub.current_kind !== ""
+            text: "Settings for a Mic or Studio are on the Mic and Headphones pages."; color: page.t.faint
+        }
+    }
+
+    Column {
+        visible: page.devices.length === 0
+        objectName: "nodevices"
+        anchors.centerIn: parent; spacing: 14; width: Math.min(page.width - 64, 520)
+        Txt { width: parent.width; horizontalAlignment: Text.AlignHCenter; font.pixelSize: 20
+            text: page.scanning ? "Looking for Beacn devices…" : "No Beacn devices found" }
+        Txt { visible: !page.scanning; width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; color: page.t.dim
+            text: "Plug in a Beacn Mic, Studio, Mix or Mix Create. To look around without any hardware, try demo mode." }
+        Row {
+            anchors.horizontalCenter: parent.horizontalCenter; spacing: 10; visible: !page.scanning
+            PillButton { text: "Look again"; onClicked: page.rescan() }
+            PillButton { text: "Try demo mode"; primary: true; onClicked: page.tryDemo() }
+        }
+    }
+}

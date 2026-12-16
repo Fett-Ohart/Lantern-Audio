@@ -1,0 +1,346 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lantern Audio contributors
+// The Link page: Lantern Link, our own way to send sound to another of your
+// PCs (for example a streaming PC). Pair the PCs with a code, pick which
+// mixes go across, and see that the sound arrives.
+//
+// For the foundation it runs between pretend copies on this PC (demo mode):
+// real packets, real pairing steps, every block checked. Real PCs come later.
+import QtQuick
+import QtQuick.Controls.Basic
+import LanternAudio
+
+Flickable {
+    id: page
+    property bool demo: false
+    signal tryDemo()
+    readonly property var t: Theme.c
+    readonly property var s: LinkHub.state_json ? JSON.parse(LinkHub.state_json) : ({ running: false })
+    readonly property bool on: LinkHub.running && s.running === true
+    readonly property string other: on ? s.other.state : "none"
+    readonly property string otherSide: on ? s.other.otherSide : "none"
+    readonly property bool paired: other === "paired" && otherSide === "paired"
+    readonly property var n: LinkHub.net_json ? JSON.parse(LinkHub.net_json) : ({ on: false })
+    readonly property bool netOn: LinkHub.net_running && n.on === true
+    contentWidth: Math.max(width, 1180); contentHeight: Math.max(height, 1000)
+    clip: true; boundsBehavior: Flickable.StopAtBounds
+    ScrollBar.vertical: ScrollBar { policy: page.contentHeight > page.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
+
+    // The pretend copies run while demo mode is on.
+    function sync() {
+        if (demo && !LinkHub.running) LinkHub.start_demo()
+        else if (!demo && LinkHub.running) LinkHub.stop_demo()
+        // The test listener only runs in demo mode, and stops when demo mode does.
+        if (!demo && LinkHub.net_running) LinkHub.net_stop()
+    }
+    onDemoChanged: sync()
+    Component.onCompleted: sync()
+    Timer { interval: 200; repeat: true; running: page.visible && LinkHub.running; onTriggered: LinkHub.refresh() }
+    Timer { interval: 250; repeat: true; running: page.visible && LinkHub.net_running; onTriggered: LinkHub.net_refresh() }
+
+    function pct(x) { return Math.round(x) }
+    function stateText(st) {
+        return st === "paired" ? "Paired" : st === "waiting" ? "Wants to pair: type its code below"
+             : st === "showing" ? "Showing a code" : st === "found" ? "Found, not paired" : "Not found yet"
+    }
+
+    Txt { x: 24; y: 18; text: "Link"; font.pixelSize: 24; font.weight: Font.Bold }
+    Txt { x: 24; y: 52; width: 1100; wrapMode: Text.WordWrap; color: page.t.dim
+        text: "Send your sound to another of your PCs on your home network, such as a streaming PC. Only PCs you pair with a code can send or receive." }
+
+    // ---- This PC and the other PC -----------------------------------------
+    Panel {
+        id: pcs
+        x: 24; y: 92; width: 740; height: 420
+
+        Txt { x: 20; y: 16; text: "Your PCs"; font.pixelSize: 16; font.weight: Font.DemiBold }
+        Row {
+            x: 20; y: 50; spacing: 16
+            // This PC
+            Panel {
+                inset: true; width: 340; height: 150
+                Icon { x: 16; y: 16; name: "device"; width: 26; height: 26; color: page.t.accent }
+                Txt { x: 52; y: 16; text: "This PC"; font.weight: Font.DemiBold }
+                Txt { objectName: "linkthispc"; x: 52; y: 36; width: 270; elide: Text.ElideRight; color: page.t.dim; font.pixelSize: 12
+                    text: page.on ? page.s.thisPc.name + "  ·  " + page.s.thisPc.id : LinkHub.pc_name() }
+                Txt { x: 16; y: 72; text: "Type the other PC's code here"; color: page.t.dim; font.pixelSize: 12; visible: page.other === "waiting" }
+                Row {
+                    x: 16; y: 92; spacing: 8; visible: page.other === "waiting"
+                    TextField {
+                        id: codeField
+                        objectName: "linkcodefield"
+                        width: 150; height: 36
+                        maximumLength: 7
+                        placeholderText: "123 456"
+                        placeholderTextColor: page.t.faint
+                        inputMethodHints: Qt.ImhDigitsOnly
+                        font.pixelSize: 16; font.family: Theme.font; font.letterSpacing: 2
+                        color: page.t.text
+                        selectByMouse: true
+                        background: Rectangle { radius: Math.min(page.t.radius, 8); color: page.t.panel; border.color: codeField.activeFocus ? page.t.accent : page.t.border }
+                        onAccepted: pairBtn.clicked()
+                    }
+                    PillButton { id: pairBtn; objectName: "linkpair"; text: "Pair"; primary: true
+                        onClicked: { LinkHub.enter_code(codeField.text); codeField.text = "" } }
+                }
+                Txt { visible: page.paired; x: 16; y: 66; width: 310; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim
+                    text: "Paired with " + (page.on ? page.s.other.name : "") + ". Sound goes only to PCs you pair." }
+                PillButton { objectName: "linkforget"; visible: page.paired; x: 16; y: 104; text: "Unpair"; onClicked: LinkHub.forget() }
+            }
+            // The other PC (pretend)
+            Panel {
+                inset: true; width: 340; height: 150
+                opacity: page.on ? 1 : 0.5
+                Icon { x: 16; y: 16; name: "stream"; width: 26; height: 26; color: page.paired ? page.t.accent : page.t.dim }
+                Txt { x: 52; y: 16; width: 270; elide: Text.ElideRight; font.weight: Font.DemiBold
+                    text: page.on ? page.s.other.name : "Streaming PC" }
+                Txt { objectName: "linkstate"; x: 52; y: 36; width: 270; elide: Text.ElideRight; color: page.paired ? page.t.accent : page.t.dim; font.pixelSize: 12
+                    text: page.on ? page.stateText(page.other) : "Not found yet" }
+                // The code the other PC shows, as it would on its own screen.
+                Column {
+                    x: 16; y: 66; spacing: 2; visible: page.on && page.s.other.code !== ""
+                    Txt { text: "Its screen shows"; color: page.t.dim; font.pixelSize: 12 }
+                    Txt { objectName: "linkcode"; text: page.on ? page.s.other.code.substring(0, 3) + " " + page.s.other.code.substring(3) : ""
+                        font.pixelSize: 30; font.weight: Font.Bold; font.letterSpacing: 4; color: page.t.accent }
+                }
+                PillButton {
+                    objectName: "linkask"; x: 16; y: 100
+                    visible: page.on && !page.paired && page.s.other.code === ""
+                    text: page.other === "found" ? "Press Pair on that PC" : "Press Pair again"
+                    onClicked: LinkHub.other_asks_to_pair()
+                }
+            }
+        }
+        Txt {
+            objectName: "linknote"
+            x: 20; y: 214; width: 700; wrapMode: Text.WordWrap; color: page.t.danger; font.pixelSize: 12
+            text: page.on ? page.s.note : LinkHub.last_error
+            visible: text !== ""
+        }
+
+        // Sound both ways
+        Row {
+            x: 20; y: 244; spacing: 12
+            Toggle {
+                objectName: "linksend"
+                label: "Send demo sound both ways"
+                checked: page.on && page.s.sending
+                opacity: page.paired ? 1 : 0.4
+                onToggled: (v) => { if (page.paired) LinkHub.set_sending(v) }
+            }
+        }
+        Row {
+            x: 20; y: 282; spacing: 16
+            Repeater {
+                model: [["toOther", "This PC to the other PC"], ["fromOther", "The other PC to this PC"]]
+                Panel {
+                    id: dirPanel
+                    required property var modelData
+                    readonly property var d: page.on ? page.s[modelData[0]] : null
+                    objectName: "link:" + modelData[0]
+                    inset: true; width: 340; height: 120
+                    Txt { x: 14; y: 10; text: dirPanel.modelData[1]; font.weight: Font.DemiBold; font.pixelSize: 12 }
+                    Row {
+                        x: 14; y: 34; spacing: 4; height: 72
+                        Meter { height: 72; width: 6; level: dirPanel.d ? dirPanel.d.heard.peakL * 2 : 0 }
+                        Meter { height: 72; width: 6; level: dirPanel.d ? dirPanel.d.heard.peakR * 2 : 0 }
+                    }
+                    Grid {
+                        x: 46; y: 34; columns: 2; columnSpacing: 14; rowSpacing: 3
+                        Txt { text: "Arrived exactly"; color: page.t.dim; font.pixelSize: 12 }
+                        Txt { objectName: "linkexact:" + dirPanel.modelData[0]; text: dirPanel.d ? dirPanel.d.heard.exact : 0; font.pixelSize: 12 }
+                        Txt { text: "Changed on the way"; color: page.t.dim; font.pixelSize: 12 }
+                        Txt { text: dirPanel.d ? dirPanel.d.heard.changed : 0; font.pixelSize: 12; color: dirPanel.d && dirPanel.d.heard.changed > 0 ? page.t.danger : page.t.text }
+                        Txt { text: "Lost"; color: page.t.dim; font.pixelSize: 12 }
+                        Txt { text: dirPanel.d ? dirPanel.d.stats.lost : 0; font.pixelSize: 12; color: dirPanel.d && dirPanel.d.stats.lost > 0 ? page.t.danger : page.t.text }
+                        Txt { text: "Delay"; color: page.t.dim; font.pixelSize: 12 }
+                        Txt { objectName: "linkdelay:" + dirPanel.modelData[0]; font.pixelSize: 12
+                            text: dirPanel.d && dirPanel.d.stats.played > 0 ? dirPanel.d.stats.delayAvg.toFixed(1) + " ms (worst " + dirPanel.d.stats.delayMax.toFixed(1) + ")" : "–" }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- What to send ------------------------------------------------------
+    Panel {
+        objectName: "linksends"
+        x: 780; y: 92; width: 376; height: 270
+        Txt { x: 20; y: 16; text: "What to send"; font.pixelSize: 16; font.weight: Font.DemiBold }
+        Txt { x: 20; y: 42; width: 336; wrapMode: Text.WordWrap; color: page.t.dim; font.pixelSize: 12
+            text: "Each mix you tick shows up on the paired PC as its own sound device." }
+        Column {
+            x: 20; y: 84; spacing: 12
+            Repeater {
+                model: MixState.routes
+                Toggle {
+                    required property int index; required property string name
+                    objectName: "linkmix:" + index
+                    label: name
+                    checked: MixState.linkSent(index) && MixState.linkSends !== ""
+                    onToggled: (v) => MixState.setLinkSent(index, v)
+                }
+            }
+        }
+    }
+
+    // ---- A stranger tries ----------------------------------------------------
+    Panel {
+        x: 780; y: 378; width: 376; height: 134
+        opacity: page.on ? 1 : 0.5
+        Txt { x: 20; y: 16; text: "Strangers stay out"; font.pixelSize: 16; font.weight: Font.DemiBold }
+        Txt { objectName: "linkstrangertext"; x: 20; y: 42; width: 336; wrapMode: Text.WordWrap; color: page.t.dim; font.pixelSize: 12
+            text: page.on && page.s.stranger.tries > 0
+                  ? "A pretend unknown PC sent " + page.s.stranger.tries + " bits of sound. This PC refused " + page.s.stranger.refused + " and played " + page.s.stranger.heard + "."
+                  : "See what happens when a PC that isn't paired tries to send sound here." }
+        PillButton { objectName: "linkstranger"; x: 20; y: 86; text: "Let a stranger try"; enabled: page.on; onClicked: LinkHub.stranger_tries() }
+    }
+
+    // ---- Test with a PC somewhere else ---------------------------------------
+    // Listens for the Lantern Link test app on another PC (home network or a
+    // private network like Tailscale) and sends it a test sound.
+    Panel {
+        id: netPanel
+        objectName: "linknet"
+        visible: page.demo
+        x: 24; y: 528; width: 1132; height: 330
+        readonly property var r: page.netOn && page.n.remote ? page.n.remote : null
+
+        Txt { x: 20; y: 16; text: "Test with a PC somewhere else"; font.pixelSize: 16; font.weight: Font.DemiBold }
+        Txt { x: 20; y: 42; width: 700; wrapMode: Text.WordWrap; color: page.t.dim; font.pixelSize: 12
+            text: "Send a test sound to the Lantern Link test app on another PC, at home or somewhere else over Tailscale. No Beacn gear needed. Only test sounds go out, never your real sound." }
+        Toggle {
+            objectName: "linknettoggle"
+            x: 20; y: 86
+            label: "Let the test app connect"
+            checked: page.netOn
+            onToggled: (v) => { if (v) LinkHub.net_start(); else LinkHub.net_stop() }
+        }
+        Txt {
+            objectName: "linknetaddress"
+            x: 20; y: 122; width: 520; wrapMode: Text.WordWrap; font.pixelSize: 13
+            visible: page.netOn
+            text: page.netOn ? (page.n.tailscale !== "" && page.n.home !== "" ? "A friend's test app finds this PC by itself through Tailscale. At home, the other PC types this address:  " + page.n.home
+                                : page.n.tailscale !== "" ? "A friend's test app finds this PC by itself through Tailscale (this PC's address there:  " + page.n.tailscale + ")."
+                                : page.n.home !== "" ? "Give the other person this address:  " + page.n.home + "  (home network). For a PC somewhere else, turn on Tailscale first."
+                                : "No network found. Check that this PC is online.") : ""
+        }
+        Txt {
+            objectName: "linkneterror"
+            x: 20; y: 122; width: 520; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.danger
+            visible: !page.netOn && LinkHub.net_error !== ""
+            text: LinkHub.net_error
+        }
+
+        // Pairing
+        Column {
+            x: 20; y: 168; width: 520; spacing: 8
+            visible: page.netOn
+            Txt { objectName: "linknetstate"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 13
+                color: page.netOn && page.n.paired ? page.t.accent : page.t.text
+                text: !page.netOn ? "" : page.n.asked ? (page.n.paired ? "Paired with " + page.n.pairedName + ". Another PC, " + page.n.askedName + " at " + page.n.askedFrom + "," : page.n.askedName + " at " + page.n.askedFrom) + " wants to pair. If that's the PC you expect, type the code it shows:"
+                     : page.n.paired ? "Paired with " + page.n.pairedName + " at " + page.n.pairedFrom + (page.n.overInternet ? ", over the internet" : "")
+                     : page.n.showing !== "" ? "Type this code on the other PC:  " + page.n.showing.substring(0, 3) + " " + page.n.showing.substring(3)
+                     : page.n.peers.length > 0 ? "Found " + page.n.peers[0].name + ". Waiting for it to ask to pair."
+                     : "Waiting for the test app to connect..." }
+            Row {
+                spacing: 8; visible: page.netOn && page.n.asked
+                TextField {
+                    id: netCode
+                    objectName: "linknetcode"
+                    width: 150; height: 36; maximumLength: 7
+                    placeholderText: "123 456"; placeholderTextColor: page.t.faint
+                    inputMethodHints: Qt.ImhDigitsOnly
+                    font.pixelSize: 16; font.family: Theme.font; font.letterSpacing: 2
+                    color: page.t.text; selectByMouse: true
+                    background: Rectangle { radius: Math.min(page.t.radius, 8); color: page.t.panel; border.color: netCode.activeFocus ? page.t.accent : page.t.border }
+                    onAccepted: netPair.clicked()
+                }
+                PillButton { id: netPair; objectName: "linknetpair"; text: "Pair"; primary: true
+                    onClicked: { LinkHub.net_enter_code(netCode.text); netCode.text = "" } }
+            }
+            Txt { objectName: "linknetnote"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim
+                visible: text !== ""; text: page.netOn ? (LinkHub.net_error !== "" ? LinkHub.net_error : page.n.note) : "" }
+            // For another copy of Lantern Audio, or when the test app can't reach this PC.
+            Row {
+                spacing: 8; visible: page.netOn && !page.n.paired
+                TextField {
+                    id: netAddr
+                    objectName: "linknetconnectaddr"
+                    width: 220; height: 32
+                    placeholderText: "Or connect to an address"; placeholderTextColor: page.t.faint
+                    font.pixelSize: 13; font.family: Theme.font; color: page.t.text; selectByMouse: true
+                    background: Rectangle { radius: Math.min(page.t.radius, 8); color: page.t.panel; border.color: netAddr.activeFocus ? page.t.accent : page.t.border }
+                    onAccepted: netConnect.clicked()
+                }
+                PillButton { id: netConnect; objectName: "linknetconnect"; text: "Connect"; onClicked: LinkHub.net_connect(netAddr.text) }
+            }
+        }
+
+        // What to send, and what the other PC hears
+        Column {
+            x: 580; y: 86; width: 530; spacing: 10
+            visible: page.netOn
+            Row {
+                spacing: 8
+                Repeater {
+                    model: [["tones", "Test tones"], ["music", "Music"], ["leftright", "Left, then right"]]
+                    PillButton {
+                        required property var modelData
+                        objectName: "linknetsound:" + modelData[0]
+                        text: modelData[1]
+                        primary: page.netOn && page.n.sound === modelData[0]
+                        onClicked: LinkHub.net_set_sound(modelData[0])
+                    }
+                }
+            }
+            Toggle {
+                objectName: "linknetsend"
+                label: "Send the test sound"
+                checked: page.netOn && page.n.sending
+                opacity: page.netOn && page.n.paired ? 1 : 0.4
+                onToggled: (v) => { if (page.netOn && page.n.paired) LinkHub.net_set_sending(v) }
+            }
+            Panel {
+                inset: true; width: 530; height: 128
+                Txt { x: 14; y: 10; text: "What the other PC hears"; font.weight: Font.DemiBold; font.pixelSize: 12 }
+                Grid {
+                    x: 14; y: 34; columns: 4; columnSpacing: 18; rowSpacing: 4
+                    Txt { text: "Arrived"; color: page.t.dim; font.pixelSize: 12 }
+                    Txt { objectName: "linknetreceived"; text: netPanel.r ? netPanel.r.received : "–"; font.pixelSize: 12 }
+                    Txt { text: "Delay"; color: page.t.dim; font.pixelSize: 12 }
+                    Txt { objectName: "linknetdelay"; font.pixelSize: 12
+                        text: netPanel.r && netPanel.r.played > 0 ? netPanel.r.delayAvg.toFixed(0) + " ms (worst " + netPanel.r.delayMax.toFixed(0) + ")" : "–" }
+                    Txt { text: "Lost"; color: page.t.dim; font.pixelSize: 12 }
+                    Txt { text: netPanel.r ? netPanel.r.lost : "–"; font.pixelSize: 12; color: netPanel.r && netPanel.r.lost > 0 ? page.t.danger : page.t.text }
+                    Txt { text: "Round trip"; color: page.t.dim; font.pixelSize: 12 }
+                    Txt { text: page.netOn && page.n.roundTrip > 0 ? page.n.roundTrip.toFixed(0) + " ms" : "–"; font.pixelSize: 12 }
+                    Txt { text: "Paused"; color: page.t.dim; font.pixelSize: 12 }
+                    Txt { text: netPanel.r ? netPanel.r.underruns + (netPanel.r.underruns === 1 ? " time" : " times") : "–"; font.pixelSize: 12 }
+                    Txt { text: "Holding back"; color: page.t.dim; font.pixelSize: 12 }
+                    Txt { text: netPanel.r ? netPanel.r.buffer.toFixed(0) + " ms" : "–"; font.pixelSize: 12 }
+                }
+                Txt { x: 14; y: 98; width: 500; wrapMode: Text.WordWrap; font.pixelSize: 11; color: page.t.faint
+                    visible: page.netOn && page.n.overInternet
+                    text: "Over the internet the delay is higher than it will be at home on one network." }
+            }
+        }
+    }
+
+    // ---- When it's not demo mode, and what's still to come ------------------
+    Column {
+        x: 24; y: page.demo ? 872 : 530; width: 1132; spacing: 10
+        Row {
+            visible: !page.demo; spacing: 12
+            Txt { anchors.verticalCenter: parent.verticalCenter; color: page.t.dim
+                text: "Lantern Link between real PCs comes in a later step. You can try how it works with pretend PCs now." }
+            PillButton { objectName: "linktrydemo"; text: "Try demo mode"; primary: true; onClicked: page.tryDemo() }
+        }
+        Txt {
+            width: parent.width; wrapMode: Text.WordWrap; color: page.t.faint; font.pixelSize: 12
+            text: "Lantern Link is Lantern Audio's own way to send sound between PCs. It does the same job as Beacn's Link but doesn't work with Beacn's Link app. "
+                + "In this early version it runs between pretend copies on this PC, or sends test sounds to the Lantern Link test app on another PC. "
+                + "Sound isn't played out loud here yet, and pairing isn't locked with keys yet. A small receiver for Windows PCs comes later."
+        }
+    }
+}

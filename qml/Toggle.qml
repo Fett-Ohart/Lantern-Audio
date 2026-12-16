@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lantern Audio contributors
+// An on/off switch. Tied to a device setting when `key` is set; otherwise
+// it just shows `checked` and sends `toggled`.
+import QtQuick
+import LanternAudio
+
+Item {
+    id: sw
+    property string key: ""
+    property string label: ""
+    property bool checked: false
+    signal toggled(bool on)
+    readonly property var t: Theme.c
+    readonly property bool bound: key !== ""
+    readonly property bool on: bound ? ({ r: DeviceHub.revision, v: DeviceHub.value(key) }).v === 1 : checked
+    readonly property bool enabledHere: bound ? ({ r: DeviceHub.revision, v: DeviceHub.has(key) }).v : true
+    objectName: bound ? "toggle:" + key : ""
+    implicitWidth: track.width + (label ? labelText.implicitWidth + 10 : 0)
+    implicitHeight: 24
+    opacity: enabledHere ? 1 : 0.4
+
+    function flip() {
+        if (!enabledHere) return false
+        if (bound) return DeviceHub.set_value(key, on ? 0 : 1)
+        toggled(!checked)
+        return true
+    }
+
+    Rectangle {
+        id: track
+        width: 40; height: 22; radius: 11; anchors.verticalCenter: parent.verticalCenter
+        color: sw.on ? sw.t.accent : sw.t.track
+        border.color: sw.t.border
+        Rectangle {
+            width: 16; height: 16; radius: 8; y: 3; x: sw.on ? 21 : 3
+            color: sw.on ? sw.t.onAccent : sw.t.cap
+            Behavior on x { NumberAnimation { duration: 110 } }
+        }
+    }
+    Txt { id: labelText; visible: sw.label !== ""; text: sw.label; x: track.width + 10; anchors.verticalCenter: parent.verticalCenter; color: sw.t.text }
+    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: sw.flip() }
+}

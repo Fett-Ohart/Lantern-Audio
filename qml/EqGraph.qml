@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lantern Audio contributors
+// The mic EQ: a curve of the six bands together, with a handle per band.
+// Drag a handle to move that band; click one to edit its shape and width
+// below. The curve is worked out the same way a standard digital EQ does it
+// (biquad filters at 48 kHz), so it shows the real shape, not a guess.
+import QtQuick
+import LanternAudio
+
+Item {
+    id: eq
+    readonly property var t: Theme.c
+    readonly property int bands: 6
+    property int picked: 1
+    readonly property real fmin: 20
+    readonly property real fmax: 20000
+    readonly property real dbRange: 15
+    objectName: "eqgraph"
+    implicitHeight: 230
+
+    // Current band values, refreshed whenever a setting changes.
+    readonly property var values: {
+        DeviceHub.revision
+        var out = []
+        for (var n = 1; n <= bands; n++) {
+            var p = "eq.band" + n + "."
+            out.push({ on: DeviceHub.value(p + "on") === 1, type: Math.round(DeviceHub.value(p + "type")),
+                       freq: DeviceHub.value(p + "freq"), gain: DeviceHub.value(p + "gain"), q: DeviceHub.value(p + "q") })
+        }
+        return out
+    }
+    readonly property bool eqOn: { DeviceHub.revision; return DeviceHub.value("eq.on") === 1 }
+
+    function xOf(f) { return plot.width * Math.log(f / fmin) / Math.log(fmax / fmin) }
+    function fOf(x) { return fmin * Math.pow(fmax / fmin, Math.max(0, Math.min(1, x / plot.width))) }
+    function yOf(db) { return plot.height / 2 - db / dbRange * plot.height / 2 }
+    function dbOf(y) { return (plot.height / 2 - y) / (plot.height / 2) * dbRange }
+
+    // One band's coefficients (Robert Bristow-Johnson's EQ cookbook).
+    function coeffs(b) {
+        var fs = 48000, w0 = 2 * Math.PI * Math.min(b.freq, fs / 2 - 1) / fs, cw = Math.cos(w0), sw = Math.sin(w0)
+        var q = Math.max(0.1, b.q), al = sw / (2 * q), A = Math.pow(10, b.gain / 40), sA = Math.sqrt(A)
+        switch (b.type) {
+        case 0: return [1 + al * A, -2 * cw, 1 - al * A, 1 + al / A, -2 * cw, 1 - al / A]
+        case 1: return [A * ((A + 1) - (A - 1) * cw + 2 * sA * al), 2 * A * ((A - 1) - (A + 1) * cw), A * ((A + 1) - (A - 1) * cw - 2 * sA * al),
+                        (A + 1) + (A - 1) * cw + 2 * sA * al, -2 * ((A - 1) + (A + 1) * cw), (A + 1) + (A - 1) * cw - 2 * sA * al]
+        case 2: return [A * ((A + 1) + (A - 1) * cw + 2 * sA * al), -2 * A * ((A - 1) + (A + 1) * cw), A * ((A + 1) + (A - 1) * cw - 2 * sA * al),
+                        (A + 1) - (A - 1) * cw + 2 * sA * al, 2 * ((A - 1) - (A + 1) * cw), (A + 1) - (A - 1) * cw - 2 * sA * al]
+        case 3: return [(1 + cw) / 2, -(1 + cw), (1 + cw) / 2, 1 + al, -2 * cw, 1 - al]
+        case 4: return [(1 - cw) / 2, 1 - cw, (1 - cw) / 2, 1 + al, -2 * cw, 1 - al]
+        default: return [1, -2 * cw, 1, 1 + al, -2 * cw, 1 - al]
+        }
+    }
+    function bandDb(c, f) {
+        var w = 2 * Math.PI * f / 48000, c1 = Math.cos(w), c2 = Math.cos(2 * w)
+        var num = c[0] * c[0] + c[1] * c[1] + c[2] * c[2] + 2 * (c[0] * c[1] + c[1] * c[2]) * c1 + 2 * c[0] * c[2] * c2
+        var den = c[3] * c[3] + c[4] * c[4] + c[5] * c[5] + 2 * (c[3] * c[4] + c[4] * c[5]) * c1 + 2 * c[3] * c[5] * c2
+        return 10 * Math.log(Math.max(num, 1e-12) / Math.max(den, 1e-12)) / Math.LN10
+    }
+    // The whole EQ's boost or cut at one frequency, in dB.
+    function totalDb(f) {
+        if (!eqOn) return 0
+        var sum = 0
+        for (var i = 0; i < values.length; i++) if (values[i].on) sum += bandDb(coeffs(values[i]), f)
+        return sum
+    }
+    // Where a band's handle sits: cuts and notches sit on the 0 dB line.
+    function handleDb(b) { return (b.type >= 3) ? 0 : b.gain }
+
+    // Move a band to a frequency and gain. Used by dragging and the self-test.
+    function moveBand(n, freq, gain) {
+        var p = "eq.band" + n + "."
+        var ok = DeviceHub.set_value(p + "freq", Math.round(Math.max(fmin, Math.min(fmax, freq))))
+        if (values[n - 1].type < 3) ok = DeviceHub.set_value(p + "gain", Math.round(Math.max(-12, Math.min(12, gain)) * 10) / 10) && ok
+        return ok
+    }
+
+    Rectangle {
+        id: plot
+        x: 34; y: 6; width: parent.width - 40; height: parent.height - 28
+        radius: Math.min(eq.t.radius, 10)
+        color: eq.t.well
+        border.color: eq.t.border
+        clip: true
+        Canvas {
+            id: curve
+            anchors.fill: parent
+            property var v: eq.values
+            property bool on: eq.eqOn
+            property color accent: eq.t.accent
+            property color grid: eq.t.faint
+            onVChanged: requestPaint()
+            onOnChanged: requestPaint()
+            onAccentChanged: requestPaint()
+            onWidthChanged: requestPaint()
+            onPaint: {
+                var g = getContext("2d"); g.reset()
+                g.globalAlpha = 0.25; g.strokeStyle = grid; g.lineWidth = 1
+                var marks = [50, 100, 200, 500, 1000, 2000, 5000, 10000]
+                for (var i = 0; i < marks.length; i++) { var x = eq.xOf(marks[i]); g.beginPath(); g.moveTo(x, 0); g.lineTo(x, height); g.stroke() }
+                for (var db = -12; db <= 12; db += 6) { var y = eq.yOf(db); g.beginPath(); g.moveTo(0, y); g.lineTo(width, y); g.stroke() }
+                g.globalAlpha = 1
+                g.beginPath()
+                for (var px = 0; px <= width; px += 3) {
+                    var yy = eq.yOf(Math.max(-eq.dbRange, Math.min(eq.dbRange, eq.totalDb(eq.fOf(px)))))
+                    if (px === 0) g.moveTo(px, yy); else g.lineTo(px, yy)
+                }
+                g.strokeStyle = on ? accent : grid; g.lineWidth = 2.5; g.stroke()
+                g.lineTo(width, height / 2); g.lineTo(0, height / 2); g.closePath()
+                g.globalAlpha = 0.12; g.fillStyle = on ? accent : grid; g.fill()
+            }
+        }
+        Repeater {
+            model: eq.bands
+            Rectangle {
+                id: h
+                required property int index
+                readonly property var b: eq.values[index]
+                readonly property bool isPicked: eq.picked === index + 1
+                objectName: "eqhandle:" + (index + 1)
+                width: 22; height: 22; radius: 11
+                x: eq.xOf(b.freq) - 11; y: eq.yOf(eq.handleDb(b)) - 11
+                color: isPicked ? eq.t.accent : Qt.rgba(eq.t.accent.r, eq.t.accent.g, eq.t.accent.b, 0.25)
+                border.color: eq.t.accent; border.width: 1.5
+                opacity: b.on ? 1 : 0.4
+                Txt { anchors.centerIn: parent; text: h.index + 1; font.pixelSize: 11; font.weight: Font.Bold; color: h.isPicked ? eq.t.onAccent : eq.t.text }
+                MouseArea {
+                    anchors.fill: parent; anchors.margins: -6
+                    cursorShape: Qt.SizeAllCursor
+                    preventStealing: true
+                    onPressed: eq.picked = h.index + 1
+                    onPositionChanged: (e) => {
+                        if (!pressed) return
+                        var p = mapToItem(plot, e.x, e.y)
+                        eq.moveBand(h.index + 1, eq.fOf(p.x), eq.dbOf(p.y))
+                    }
+                }
+            }
+        }
+    }
+    // Axis labels
+    Repeater {
+        model: [[100, "100"], [1000, "1k"], [10000, "10k"]]
+        Txt { required property var modelData; x: plot.x + eq.xOf(modelData[0]) - width / 2; y: plot.y + plot.height + 4; text: modelData[1]; font.pixelSize: 10; color: eq.t.faint }
+    }
+    Repeater {
+        model: [12, 0, -12]
+        Txt { required property var modelData; x: 0; width: 28; horizontalAlignment: Text.AlignRight; y: plot.y + eq.yOf(modelData) - 7
+            text: (modelData > 0 ? "+" : "") + modelData; font.pixelSize: 10; color: eq.t.faint }
+    }
+}

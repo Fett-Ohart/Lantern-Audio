@@ -1,0 +1,363 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lantern Audio contributors
+// Lantern Audio main window. Layout and workflow follow the official app;
+// every bit of art and wording is our own. Styles live in Theme.qml.
+//
+// The window works like most Windows apps: a tray icon, minimize and close
+// hide the window to the tray (both can be changed in Settings), and the
+// tray menu has a real Quit. By default it draws its own title bar (also a
+// Setting), so our minimize button can reach the tray on Wayland too.
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Window
+import QtQml.Models
+import Qt.labs.platform as Platform
+
+import LanternAudio
+
+ApplicationWindow {
+    font.family: Theme.font
+    // The font, shipped inside the app (assets/fonts), so it looks the same on every PC.
+    Item {
+        visible: false
+        Repeater {
+            model: ["assets/fonts/manrope/Manrope-Bold.ttf", "assets/fonts/manrope/Manrope-Medium.ttf", "assets/fonts/manrope/Manrope-Regular.ttf", "assets/fonts/manrope/Manrope-SemiBold.ttf"]
+            Item { FontLoader { source: "qrc:/qt/qml/LanternAudio/" + modelData } }
+        }
+    }
+    id: window
+    width: 1464
+    height: 840
+    minimumWidth: 900
+    minimumHeight: 560
+    visible: false               // shown once settings are read; see startUp()
+    title: "Lantern Audio"
+    // See-through, so our own title bar can draw a soft shadow round the
+    // window. Everything inside is painted by `root`.
+    color: "transparent"
+    flags: ownBar ? (Qt.Window | Qt.FramelessWindowHint) : Qt.Window
+
+    readonly property var t: Theme.c
+    property int page: 0
+    readonly property var devices: { DeviceHub.revision; return DeviceHub.devices_json ? JSON.parse(DeviceHub.devices_json) : [] }
+
+    AppSettings { id: settings }
+    Diagnostics { id: diagnostics }
+    AppInstance { id: instance; onShow_requested: window.showFromTray() }
+
+    Connections {
+        target: Theme
+        function onNameChanged() { if (settings.theme !== Theme.name) { settings.theme = Theme.name; settings.save() } }
+    }
+
+    function setDemo(on) {
+        settings.demo = on
+        settings.save()
+        DeviceHub.set_demo_mode(on)
+    }
+
+    // ---- Tray and window buttons -------------------------------------
+    // Is there a tray to hide into? Desktops without one (GNOME without its
+    // tray extension, for example) get normal minimize and close, so the
+    // window can never vanish with no way back. The self-test can pretend
+    // either way: -1 = ask the desktop, 0 = no tray, 1 = tray.
+    property int trayTestMode: -1
+    readonly property bool trayWorks: trayTestMode === -1 ? (trayKind === "own" ? ownTrayHost : (qtTray.object ? qtTray.object.available : false)) : trayTestMode === 1
+    // The tray icon. Where the desktop has a tray service, the app draws its
+    // own icon and the desktop draws its menu (cpp/tray.cpp sets these and
+    // calls the functions below). Elsewhere Qt's tray is used.
+    property string trayKind: diagnostics.tray_kind()
+    property bool ownTrayHost: diagnostics.tray_host()
+    readonly property string trayToggleText: (window.visible && window.visibility !== Window.Minimized) ? "Hide Lantern Audio" : "Show Lantern Audio"
+    readonly property bool trayDemoOn: settings.demo
+    function trayToggleDemo() { window.setDemo(!settings.demo) }
+    property bool quitting: false
+    property bool wasMaximized: false
+    property bool hiddenToTray: false
+
+    // ---- Our own title bar (Settings > Window and tray) -----------------
+    readonly property bool ownBar: settings.own_title_bar
+    readonly property bool edgeToEdge: visibility === Window.Maximized || visibility === Window.FullScreen
+    // A soft shadow round the window. Only on Wayland, where the desktop
+    // always blends windows; on X11 the blending can be switched off (KDE
+    // does it for games), which would turn the shadow into a black frame.
+    readonly property int shadow: ownBar && !edgeToEdge && Qt.platform.pluginName === "wayland" ? 12 : 0
+    readonly property int grip: 6       // how far in from the edge a resize can start
+    function minimizeButton() { if (minimizeDecision() === "hide") hideToTray(); else window.showMinimized() }
+    function maximizeButton() { if (visibility === Window.Maximized) window.showNormal(); else window.showMaximized() }
+
+    // What the close button does right now: "hide" or "quit".
+    function closeDecision() { return (settings.close_action === "tray" && trayWorks && !quitting) ? "hide" : "quit" }
+    function minimizeDecision() { return (settings.minimize_action === "tray" && trayWorks) ? "hide" : "taskbar" }
+
+    function hideToTray() {
+        if (!trayWorks) return false
+        hiddenToTray = true
+        window.hide()
+        return true
+    }
+    function showFromTray() {
+        hiddenToTray = false
+        if (wasMaximized) window.showMaximized(); else window.showNormal()
+        window.raise()
+        window.requestActivate()
+    }
+    function toggleFromTray() {
+        if (window.visible && window.visibility !== Window.Minimized) hideToTray(); else showFromTray()
+    }
+    function quitApp() {
+        quitting = true
+        settings.save()
+        Qt.quit()
+    }
+
+    onClosing: (close) => {
+        if (closeDecision() === "hide") { close.accepted = false; hideToTray() }
+        else quitting = true
+    }
+    onVisibilityChanged: (v) => {
+        if (v === Window.Maximized) wasMaximized = true
+        else if (v === Window.Windowed) wasMaximized = false
+        // Desktops on X11 tell the app when it's minimized. (On Wayland the
+        // desktop keeps that to itself; use the tray icon or the hide button.)
+        if (v === Window.Minimized && minimizeDecision() === "hide") hideToTray()
+    }
+
+    Instantiator {
+        id: qtTray
+        active: window.trayKind === "qt"
+        delegate: Platform.SystemTrayIcon {
+            visible: true
+            icon.source: "qrc:/qt/qml/LanternAudio/assets/lantern-64.png"
+            tooltip: "Lantern Audio"
+            onActivated: (reason) => {
+                if (reason === Platform.SystemTrayIcon.Trigger || reason === Platform.SystemTrayIcon.DoubleClick) window.toggleFromTray()
+            }
+            menu: Platform.Menu {
+                Platform.MenuItem {
+                    text: window.trayToggleText
+                    onTriggered: window.toggleFromTray()
+                }
+                Platform.MenuItem {
+                    text: "Demo mode"
+                    checkable: true
+                    checked: window.trayDemoOn
+                    onTriggered: window.trayToggleDemo()
+                }
+                Platform.MenuSeparator {}
+                Platform.MenuItem { text: "Quit Lantern Audio"; onTriggered: window.quitApp() }
+            }
+        }
+    }
+
+    function startUp() {
+        if (Theme.order.indexOf(settings.theme) >= 0) Theme.name = settings.theme
+        DeviceHub.set_demo_mode(settings.demo)
+        DeviceHub.refresh()
+        if (!diagnostics.selftest) instance.listen()
+        if (settings.start_in_tray && trayWorks && !diagnostics.selftest) hiddenToTray = true
+        else window.show()
+    }
+    Component.onCompleted: startUp()
+
+    // Frame meter for testing (LANTERN_FPS_METER=1). Prints once a second:
+    // frames per second and the slowest single frame in milliseconds.
+    FrameAnimation {
+        running: diagnostics.fps_meter
+        property real elapsed: 0
+        property int frames: 0
+        property real worst: 0
+        onTriggered: {
+            frames += 1
+            elapsed += frameTime
+            worst = Math.max(worst, frameTime)
+            if (elapsed >= 1.0) {
+                console.info("LANTERN_FPS " + (frames / elapsed).toFixed(1)
+                            + " worst_frame_ms " + (worst * 1000).toFixed(1))
+                frames = 0; elapsed = 0; worst = 0
+            }
+        }
+    }
+
+    // Everything drawn in the window, background included, so a screenshot
+    // of this item is a screenshot of the whole window.
+    // The shadow: rings of faint black, darker towards the window.
+    Repeater {
+        model: window.shadow
+        Rectangle {
+            required property int index
+            anchors.fill: parent
+            anchors.margins: index
+            radius: window.shadow - index + 4
+            color: "transparent"
+            border.width: 1
+            border.color: Qt.rgba(0, 0, 0, 0.18 * Math.pow((index + 1) / window.shadow, 2.2))
+        }
+    }
+
+    Item {
+        id: root
+        objectName: "root"
+        anchors.fill: parent
+        anchors.margins: window.shadow
+        Rectangle {
+            anchors.fill: parent
+            gradient: Gradient { GradientStop { position: 0; color: window.t.bg } GradientStop { position: 1; color: window.t.bg2 } }
+        }
+
+        // Left rail
+        Rectangle {
+            id: rail
+            width: 76; height: parent.height
+            color: window.t.rail
+            border.color: window.t.light ? window.t.border : "transparent"
+            Rectangle { visible: window.t.glow; anchors.right: parent.right; width: 1; height: parent.height; color: "#18ffffff" }
+            Icon { name: "lantern"; color: window.t.accent; width: 26; height: 26; anchors.horizontalCenter: parent.horizontalCenter; y: 14 }
+            // With our own title bar, the top of the rail moves the window too.
+            Item {
+                visible: window.ownBar
+                width: parent.width; height: 50
+                DragHandler { target: null; onActiveChanged: if (active) window.startSystemMove() }
+                TapHandler { onDoubleTapped: window.maximizeButton() }
+            }
+            Column {
+                anchors.horizontalCenter: parent.horizontalCenter; y: 56; spacing: 10
+                Repeater {
+                    // [icon, name, page number]. Link sits after Routing; its page
+                    // number comes after Settings so older page numbers stay put.
+                    model: [["mixer", "Mixer", 0], ["device", "Devices", 1], ["strip", "Channel", 2], ["mic", "Mic", 3], ["headphones", "Headphones", 4], ["route", "Routing", 5], ["link", "Link", 7], ["gear", "Settings", 6]]
+                    Rectangle {
+                        id: navItem
+                        required property var modelData
+                        required property int index
+                        readonly property int pageNo: modelData[2]
+                        readonly property bool on: pageNo === window.page
+                        objectName: "nav:" + pageNo
+                        width: 56; height: 56
+                        radius: window.t.metal ? 6 : (window.t.glow ? 18 : Math.min(window.t.radius + 6, 28))
+                        color: on ? (window.t.metal ? "#2d3a2b" : Qt.rgba(window.t.accent.r, window.t.accent.g, window.t.accent.b, 0.14))
+                                  : (navArea.containsMouse ? Qt.rgba(window.t.text.r, window.t.text.g, window.t.text.b, 0.06) : "transparent")
+                        border.color: on && window.t.metal ? window.t.accent : "transparent"
+                        border.width: on && window.t.metal ? 1 : 0
+                        Rectangle { visible: navItem.on && !window.t.metal; width: 3; height: 26; radius: 2; color: window.t.accent; anchors.verticalCenter: parent.verticalCenter; x: -10 }
+                        Icon { anchors.centerIn: parent; name: navItem.modelData[0]; width: 28; height: 28; lw: 1.8; color: navItem.on ? window.t.accent : window.t.dim }
+                        MouseArea { id: navArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: window.page = navItem.pageNo }
+                        ToolTip.visible: navArea.containsMouse; ToolTip.delay: 500; ToolTip.text: navItem.modelData[1]
+                    }
+                }
+            }
+            Column {
+                anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 14; spacing: 12
+                // Hide to the tray: the way to "minimize to tray" on desktops
+                // that don't tell apps about their own minimize button.
+                Rectangle {
+                    objectName: "hidebutton"
+                    visible: window.trayWorks && !window.ownBar
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: 40; height: 40; radius: 12
+                    color: hideArea.containsMouse ? Qt.rgba(window.t.text.r, window.t.text.g, window.t.text.b, 0.06) : "transparent"
+                    Icon { anchors.centerIn: parent; name: "tray"; width: 22; height: 22; lw: 1.8; color: hideArea.containsMouse ? window.t.accent : window.t.faint }
+                    MouseArea { id: hideArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: window.hideToTray() }
+                    ToolTip.visible: hideArea.containsMouse; ToolTip.delay: 500; ToolTip.text: "Hide to the tray"
+                }
+                Rectangle {
+                    visible: settings.demo
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: 60; height: 22; radius: 11; color: Qt.rgba(window.t.accent2.r, window.t.accent2.g, window.t.accent2.b, 0.2)
+                    Txt { anchors.centerIn: parent; text: "Demo"; font.pixelSize: 11; color: window.t.accent2 }
+                }
+            }
+        }
+
+        TitleBar {
+            id: titleBar
+            objectName: "titlebar"
+            visible: window.ownBar
+            win: window
+            anchors.left: rail.right; anchors.right: parent.right; anchors.top: parent.top
+            height: window.ownBar ? 34 : 0
+            onMinimizeClicked: window.minimizeButton()
+            onMaximizeClicked: window.maximizeButton()
+            onCloseClicked: window.close()
+        }
+
+        Item {
+            id: area
+            objectName: "area"
+            anchors.left: rail.right; anchors.right: parent.right; anchors.top: titleBar.bottom; anchors.bottom: parent.bottom
+            MixerPage {
+                anchors.fill: parent; visible: window.page === 0; demo: settings.demo
+                onOpenChannel: (i) => { MixState.selected = i; window.page = 2 }
+            }
+            DevicesPage {
+                anchors.fill: parent; visible: window.page === 1
+                devices: window.devices; scanning: DeviceHub.scanning; demo: settings.demo
+                onRescan: DeviceHub.refresh()
+                onTryDemo: window.setDemo(true)
+            }
+            ChannelPage { anchors.fill: parent; visible: window.page === 2; demo: settings.demo }
+            MicPage { anchors.fill: parent; visible: window.page === 3; devices: window.devices; onTryDemo: window.setDemo(true) }
+            HeadphonesPage { anchors.fill: parent; visible: window.page === 4; devices: window.devices; onTryDemo: window.setDemo(true) }
+            RoutingPage { anchors.fill: parent; visible: window.page === 5; demo: settings.demo }
+            SettingsPage {
+                anchors.fill: parent; visible: window.page === 6
+                demo: settings.demo
+                onDemoToggled: (on) => window.setDemo(on)
+                closeAction: settings.close_action
+                minimizeAction: settings.minimize_action
+                startInTray: settings.start_in_tray
+                trayWorks: window.trayWorks
+                onCloseActionPicked: (a) => { settings.close_action = a; settings.save() }
+                onMinimizeActionPicked: (a) => { settings.minimize_action = a; settings.save() }
+                onStartInTrayPicked: (on) => { settings.start_in_tray = on; settings.save() }
+                ownTitleBar: settings.own_title_bar
+                onOwnTitleBarPicked: (on) => { settings.own_title_bar = on; settings.save() }
+            }
+            LinkPage {
+                anchors.fill: parent; visible: window.page === 7
+                demo: settings.demo
+                onTryDemo: window.setDemo(true)
+            }
+        }
+    }
+
+    // A thin edge round the window when we draw our own title bar, so it
+    // stands apart from what's behind it (the desktop draws none for us).
+    Rectangle {
+        visible: window.ownBar && !window.edgeToEdge
+        anchors.fill: root
+        color: "transparent"
+        border.width: 1
+        border.color: window.t.light ? "#33000000" : "#2effffff"
+    }
+
+    // Resizing from the edges and corners, done by the desktop so it feels
+    // native. Only with our own title bar; otherwise the desktop's frame does it.
+    Item {
+        id: grips
+        objectName: "grips"
+        visible: window.ownBar && !window.edgeToEdge
+        anchors.fill: parent
+        readonly property int g: window.shadow + window.grip
+        component Grip: MouseArea {
+            property int edges
+            hoverEnabled: true
+            onPressed: window.startSystemResize(edges)
+        }
+        Grip { edges: Qt.LeftEdge; cursorShape: Qt.SizeHorCursor; x: 0; y: grips.g; width: grips.g; height: parent.height - 2 * grips.g }
+        Grip { edges: Qt.RightEdge; cursorShape: Qt.SizeHorCursor; x: parent.width - grips.g; y: grips.g; width: grips.g; height: parent.height - 2 * grips.g }
+        Grip { edges: Qt.TopEdge; cursorShape: Qt.SizeVerCursor; x: grips.g; y: 0; width: parent.width - 2 * grips.g; height: window.shadow + 4 }
+        Grip { edges: Qt.BottomEdge; cursorShape: Qt.SizeVerCursor; x: grips.g; y: parent.height - grips.g; width: parent.width - 2 * grips.g; height: grips.g }
+        Grip { edges: Qt.TopEdge | Qt.LeftEdge; cursorShape: Qt.SizeFDiagCursor; x: 0; y: 0; width: grips.g + 6; height: window.shadow + 4 }
+        Grip { edges: Qt.TopEdge | Qt.RightEdge; cursorShape: Qt.SizeBDiagCursor; x: parent.width - width; y: 0; width: grips.g + 6; height: window.shadow + 4 }
+        Grip { edges: Qt.BottomEdge | Qt.LeftEdge; cursorShape: Qt.SizeBDiagCursor; x: 0; y: parent.height - height; width: grips.g + 6; height: grips.g + 6 }
+        Grip { edges: Qt.BottomEdge | Qt.RightEdge; cursorShape: Qt.SizeFDiagCursor; x: parent.width - width; y: parent.height - height; width: grips.g + 6; height: grips.g + 6 }
+    }
+
+    // The self-test drives the real window (`lantern-audio selftest`).
+    Loader {
+        active: diagnostics.selftest
+        source: "SelfTest.qml"
+        onLoaded: { item.win = window; item.root = root; item.settings = settings; item.diagnostics = diagnostics; item.start() }
+    }
+}

@@ -1,0 +1,304 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lantern Audio contributors
+//! The bridge between Lantern Link and the Qt window.
+//!
+//! `LinkHub` is one shared Qt object (a QML singleton) used by the Link page.
+//! For the foundation it runs only the demo: pretend copies on this PC (see
+//! `link_demo.rs`). `state_json` holds the latest snapshot; the page calls
+//! `refresh()` on a timer while the demo runs.
+//!
+//! The `net_` calls run "Test with a PC somewhere else" (`link_net.rs`):
+//! this copy listens for the Lantern Link test app on another PC and sends
+//! it a test sound. `net_json` holds its snapshot.
+
+#[cxx_qt::bridge]
+pub mod qobject {
+    unsafe extern "C++" {
+        include!("cxx-qt-lib/qstring.h");
+        type QString = cxx_qt_lib::QString;
+    }
+
+    extern "RustQt" {
+        #[qobject]
+        #[qml_element]
+        #[qml_singleton]
+        #[qproperty(bool, running)]
+        #[qproperty(QString, state_json)]
+        #[qproperty(QString, last_error)]
+        #[qproperty(bool, net_running)]
+        #[qproperty(QString, net_json)]
+        #[qproperty(QString, net_error)]
+        type LinkHub = super::LinkHubRust;
+
+        /// Start the pretend copies (demo mode).
+        #[qinvokable]
+        fn start_demo(self: Pin<&mut LinkHub>) -> bool;
+
+        /// Stop them.
+        #[qinvokable]
+        fn stop_demo(self: Pin<&mut LinkHub>);
+
+        /// The pretend Streaming PC asks to pair. Returns the code it shows.
+        #[qinvokable]
+        fn other_asks_to_pair(self: Pin<&mut LinkHub>) -> QString;
+
+        /// Type the code shown on the other PC. False (and `last_error`) if
+        /// it can't even be tried, for example too short.
+        #[qinvokable]
+        fn enter_code(self: Pin<&mut LinkHub>, code: &QString) -> bool;
+
+        /// Start or stop sending the demo sound both ways.
+        #[qinvokable]
+        fn set_sending(self: Pin<&mut LinkHub>, on: bool);
+
+        /// The pretend stranger tries to send sound in without pairing.
+        #[qinvokable]
+        fn stranger_tries(self: Pin<&mut LinkHub>);
+
+        /// Unpair the pretend Streaming PC.
+        #[qinvokable]
+        fn forget(self: Pin<&mut LinkHub>);
+
+        /// Read the latest counts into `state_json`.
+        #[qinvokable]
+        fn refresh(self: Pin<&mut LinkHub>);
+
+        /// This PC's name, as other PCs will see it.
+        #[qinvokable]
+        fn pc_name(self: &LinkHub) -> QString;
+
+        /// Start listening for the test app on another PC.
+        #[qinvokable]
+        fn net_start(self: Pin<&mut LinkHub>) -> bool;
+
+        /// Stop (tells a paired test app the test is over).
+        #[qinvokable]
+        fn net_stop(self: Pin<&mut LinkHub>);
+
+        /// Say hello to a PC by the address typed.
+        #[qinvokable]
+        fn net_connect(self: Pin<&mut LinkHub>, address: &QString) -> bool;
+
+        /// Show a code here for the other PC to type.
+        #[qinvokable]
+        fn net_start_pairing(self: Pin<&mut LinkHub>) -> QString;
+
+        /// Type the code the other PC shows.
+        #[qinvokable]
+        fn net_enter_code(self: Pin<&mut LinkHub>, code: &QString) -> bool;
+
+        /// Pick the test sound: "tones", "music" or "leftright".
+        #[qinvokable]
+        fn net_set_sound(self: Pin<&mut LinkHub>, key: &QString);
+
+        /// Start or stop sending the test sound.
+        #[qinvokable]
+        fn net_set_sending(self: Pin<&mut LinkHub>, on: bool);
+
+        /// Read the latest counts into `net_json`.
+        #[qinvokable]
+        fn net_refresh(self: Pin<&mut LinkHub>);
+    }
+}
+
+use crate::link_demo::LinkDemo;
+use crate::link_net::LinkNet;
+use core::pin::Pin;
+use cxx_qt::CxxQtType;
+use cxx_qt_lib::QString;
+
+#[derive(Default)]
+pub struct LinkHubRust {
+    running: bool,
+    state_json: QString,
+    last_error: QString,
+    demo: Option<LinkDemo>,
+    net_running: bool,
+    net_json: QString,
+    net_error: QString,
+    net: Option<LinkNet>,
+    /// The last note shown, so an old typing mistake is cleared once
+    /// something new happens.
+    net_last_note: String,
+}
+
+impl qobject::LinkHub {
+    fn set_error(self: Pin<&mut Self>, e: impl ToString) {
+        self.set_last_error(QString::from(&e.to_string()));
+    }
+
+    fn start_demo(mut self: Pin<&mut Self>) -> bool {
+        if self.rust().demo.is_some() {
+            return true;
+        }
+        match LinkDemo::start() {
+            Ok(d) => {
+                self.as_mut().rust_mut().demo = Some(d);
+                self.as_mut().set_last_error(QString::default());
+                self.as_mut().set_running(true);
+                self.refresh();
+                true
+            }
+            Err(e) => {
+                self.set_error(e);
+                false
+            }
+        }
+    }
+
+    fn stop_demo(mut self: Pin<&mut Self>) {
+        self.as_mut().rust_mut().demo = None;
+        self.as_mut().set_running(false);
+        self.as_mut().set_last_error(QString::default());
+        self.set_state_json(QString::from("{\"running\":false}"));
+    }
+
+    fn other_asks_to_pair(mut self: Pin<&mut Self>) -> QString {
+        let r = self.rust().demo.as_ref().map(|d| d.other_asks_to_pair());
+        match r {
+            Some(Ok(code)) => {
+                self.as_mut().refresh();
+                QString::from(&code)
+            }
+            Some(Err(e)) => {
+                self.set_error(e);
+                QString::default()
+            }
+            None => QString::default(),
+        }
+    }
+
+    fn enter_code(mut self: Pin<&mut Self>, code: &QString) -> bool {
+        let r = self.rust().demo.as_ref().map(|d| d.enter_code(&code.to_string()));
+        let ok = matches!(r, Some(Ok(())));
+        self.as_mut().refresh();
+        ok
+    }
+
+    fn set_sending(mut self: Pin<&mut Self>, on: bool) {
+        if let Some(d) = &self.rust().demo {
+            d.set_sending(on);
+        }
+        self.as_mut().refresh();
+    }
+
+    fn stranger_tries(mut self: Pin<&mut Self>) {
+        if let Some(d) = &self.rust().demo {
+            d.stranger_tries();
+        }
+        self.as_mut().refresh();
+    }
+
+    fn forget(mut self: Pin<&mut Self>) {
+        let r = self.rust().demo.as_ref().map(|d| d.forget());
+        if let Some(Err(e)) = r {
+            self.as_mut().set_error(e);
+        }
+        self.as_mut().refresh();
+    }
+
+    fn refresh(self: Pin<&mut Self>) {
+        let snap = self.rust().demo.as_ref().map(|d| d.snapshot().to_string());
+        if let Some(s) = snap {
+            self.set_state_json(QString::from(&s));
+        }
+    }
+
+    fn pc_name(&self) -> QString {
+        QString::from(&crate::link_demo::this_pc_name())
+    }
+
+    fn net_start(mut self: Pin<&mut Self>) -> bool {
+        if self.rust().net.is_some() {
+            return true;
+        }
+        match LinkNet::start(lantern_link::net::LINK_PORT) {
+            Ok(n) => {
+                self.as_mut().rust_mut().net = Some(n);
+                self.as_mut().set_net_error(QString::default());
+                self.as_mut().set_net_running(true);
+                self.net_refresh();
+                true
+            }
+            Err(e) => {
+                self.set_net_error(QString::from(&e.to_string()));
+                false
+            }
+        }
+    }
+
+    fn net_stop(mut self: Pin<&mut Self>) {
+        self.as_mut().rust_mut().net = None;
+        self.as_mut().set_net_running(false);
+        self.as_mut().set_net_error(QString::default());
+        self.set_net_json(QString::from("{\"on\":false}"));
+    }
+
+    fn net_result(mut self: Pin<&mut Self>, r: Option<Result<(), crate::link_api::LinkError>>) -> bool {
+        // Refresh first, so the error set below isn't cleared as "old".
+        self.as_mut().net_refresh();
+        match r {
+            Some(Ok(())) => {
+                self.as_mut().set_net_error(QString::default());
+                true
+            }
+            Some(Err(e)) => {
+                // Show the plain reason, without the "network problem:" lead-in.
+                self.as_mut().set_net_error(QString::from(&e.plain()));
+                false
+            }
+            None => false,
+        }
+    }
+
+    fn net_connect(self: Pin<&mut Self>, address: &QString) -> bool {
+        let r = self.rust().net.as_ref().map(|n| n.connect(&address.to_string()));
+        self.net_result(r)
+    }
+
+    fn net_start_pairing(mut self: Pin<&mut Self>) -> QString {
+        let r = self.rust().net.as_ref().map(|n| n.start_pairing());
+        // Refresh first, so the error set below isn't cleared as "old".
+        self.as_mut().net_refresh();
+        match r {
+            Some(Ok(code)) => QString::from(&code),
+            Some(Err(e)) => {
+                // Show the plain reason, without the "network problem:" lead-in.
+                self.as_mut().set_net_error(QString::from(&e.plain()));
+                QString::default()
+            }
+            None => QString::default(),
+        }
+    }
+
+    fn net_enter_code(self: Pin<&mut Self>, code: &QString) -> bool {
+        let r = self.rust().net.as_ref().map(|n| n.enter_code(&code.to_string()));
+        self.net_result(r)
+    }
+
+    fn net_set_sound(mut self: Pin<&mut Self>, key: &QString) {
+        if let Some(n) = &self.rust().net {
+            n.set_sound(&key.to_string());
+        }
+        self.as_mut().net_refresh();
+    }
+
+    fn net_set_sending(mut self: Pin<&mut Self>, on: bool) {
+        if let Some(n) = &self.rust().net {
+            n.set_sending(on);
+        }
+        self.as_mut().net_refresh();
+    }
+
+    fn net_refresh(mut self: Pin<&mut Self>) {
+        let snap = self.rust().net.as_ref().map(|n| n.snapshot());
+        if let Some(s) = snap {
+            let note = s["note"].as_str().unwrap_or("").to_string();
+            if note != self.rust().net_last_note {
+                self.as_mut().rust_mut().net_last_note = note;
+                self.as_mut().set_net_error(QString::default());
+            }
+            self.set_net_json(QString::from(&s.to_string()));
+        }
+    }
+}

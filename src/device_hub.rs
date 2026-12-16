@@ -1,0 +1,259 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lantern Audio contributors
+//! The bridge between the device interface and the Qt window.
+//!
+//! `DeviceHub` is one shared Qt object (a QML singleton) that every page
+//! uses. Pages read settings with `value(key)` and change them with
+//! `set_value(key, v)`, always on the device picked with `select(id)`.
+//! `revision` goes up after every change, so QML bindings that mention it
+//! read fresh values. Real hardware is scanned on a background thread so the
+//! window never freezes.
+
+#[cxx_qt::bridge]
+pub mod qobject {
+    unsafe extern "C++" {
+        include!("cxx-qt-lib/qstring.h");
+        type QString = cxx_qt_lib::QString;
+    }
+
+    extern "RustQt" {
+        #[qobject]
+        #[qml_element]
+        #[qml_singleton]
+        #[qproperty(QString, devices_json)]
+        #[qproperty(QString, current_id)]
+        #[qproperty(QString, current_kind)]
+        #[qproperty(bool, current_writable)]
+        #[qproperty(bool, scanning)]
+        #[qproperty(bool, demo)]
+        #[qproperty(i32, revision)]
+        #[qproperty(QString, last_error)]
+        type DeviceHub = super::DeviceHubRust;
+
+        /// Look for connected devices again.
+        #[qinvokable]
+        fn refresh(self: Pin<&mut DeviceHub>);
+
+        /// Turn demo mode (pretend devices) on or off.
+        #[qinvokable]
+        fn set_demo_mode(self: Pin<&mut DeviceHub>, on: bool);
+
+        /// Show this device on the device pages.
+        #[qinvokable]
+        fn select(self: Pin<&mut DeviceHub>, id: &QString) -> bool;
+
+        /// Current value of a setting on the picked device (0 if it can't be read).
+        #[qinvokable]
+        fn value(self: &DeviceHub, key: &QString) -> f64;
+
+        /// True when the picked device has this setting and it can be read.
+        #[qinvokable]
+        fn has(self: &DeviceHub, key: &QString) -> bool;
+
+        /// Change a setting on the picked device. Returns false and sets
+        /// `last_error` if the device refused it.
+        #[qinvokable]
+        fn set_value(self: Pin<&mut DeviceHub>, key: &QString, value: f64) -> bool;
+
+        /// Put a group of settings back to their defaults.
+        #[qinvokable]
+        fn reset_group(self: Pin<&mut DeviceHub>, group: &QString) -> i32;
+
+        /// A setting's description (range, unit, options) as JSON.
+        #[qinvokable]
+        fn spec(self: &DeviceHub, key: &QString) -> QString;
+
+        /// Every setting of the picked device, with values, as JSON.
+        #[qinvokable]
+        fn settings_json(self: &DeviceHub) -> QString;
+
+        /// For tests in demo mode: plug in a pretend device ("mic", "studio",
+        /// "mix" or "mixcreate"). Returns its id.
+        #[qinvokable]
+        fn demo_plug(self: Pin<&mut DeviceHub>, kind: &QString) -> QString;
+
+        /// For tests in demo mode: unplug a pretend device.
+        #[qinvokable]
+        fn demo_unplug(self: Pin<&mut DeviceHub>, id: &QString) -> bool;
+    }
+
+    impl cxx_qt::Threading for DeviceHub {}
+}
+
+use crate::device_api::DeviceKind;
+use crate::hub::{Hub, info_from_scan};
+use core::pin::Pin;
+use cxx_qt::{CxxQtType, Threading};
+use cxx_qt_lib::QString;
+
+pub struct DeviceHubRust {
+    devices_json: QString,
+    current_id: QString,
+    current_kind: QString,
+    current_writable: bool,
+    scanning: bool,
+    demo: bool,
+    revision: i32,
+    last_error: QString,
+    hub: Hub,
+}
+
+impl Default for DeviceHubRust {
+    fn default() -> Self {
+        Self {
+            devices_json: QString::from("[]"),
+            current_id: QString::default(),
+            current_kind: QString::default(),
+            current_writable: false,
+            scanning: false,
+            demo: false,
+            revision: 0,
+            last_error: QString::default(),
+            hub: Hub::default(),
+        }
+    }
+}
+
+impl qobject::DeviceHub {
+    fn hub(&self) -> &Hub {
+        &self.rust().hub
+    }
+
+    fn hub_mut(self: Pin<&mut Self>) -> &mut Hub {
+        // SAFETY: Hub is Unpin; only the Qt side needs a stable address.
+        unsafe { &mut self.rust_mut().get_unchecked_mut().hub }
+    }
+
+    /// Copy the hub's state into the Qt properties and bump `revision`.
+    fn publish(mut self: Pin<&mut Self>) {
+        let _ = self.as_mut().hub_mut().poll();
+        let json = self.hub().devices_json();
+        let cur = self.hub().current();
+        let demo = self.hub().demo_on();
+        self.as_mut().set_devices_json(QString::from(&json));
+        self.as_mut().set_demo(demo);
+        self.as_mut().set_current_id(QString::from(cur.as_ref().map(|d| d.id.as_str()).unwrap_or("")));
+        self.as_mut().set_current_kind(QString::from(cur.as_ref().map(|d| d.kind.code()).unwrap_or("")));
+        self.as_mut().set_current_writable(cur.as_ref().is_some_and(|d| d.writable));
+        let r = *self.revision();
+        self.as_mut().set_revision(r.wrapping_add(1));
+    }
+
+    fn current(&self) -> Option<String> {
+        self.hub().current().map(|d| d.id)
+    }
+
+    pub fn refresh(mut self: Pin<&mut Self>) {
+        if *self.scanning() {
+            return;
+        }
+        self.as_mut().set_scanning(true);
+        // Tests and the sandbox can skip the USB scan entirely.
+        if std::env::var("LANTERN_NO_SCAN").is_ok_and(|v| v == "1") {
+            self.as_mut().set_scanning(false);
+            self.publish();
+            return;
+        }
+        let qt_thread = self.qt_thread();
+        std::thread::spawn(move || {
+            let found: Vec<_> = crate::devices::scan().iter().map(|d| info_from_scan(d.model, &d.location, &d.detail)).collect();
+            // If the window has closed in the meantime, there is nothing to update.
+            let _ = qt_thread.queue(move |mut hub| {
+                hub.as_mut().hub_mut().set_scanned(found);
+                hub.as_mut().set_scanning(false);
+                hub.publish();
+            });
+        });
+    }
+
+    pub fn set_demo_mode(mut self: Pin<&mut Self>, on: bool) {
+        self.as_mut().hub_mut().set_demo(on);
+        self.publish();
+    }
+
+    pub fn select(mut self: Pin<&mut Self>, id: &QString) -> bool {
+        let ok = self.as_mut().hub_mut().select(&id.to_string());
+        self.publish();
+        ok
+    }
+
+    pub fn value(&self, key: &QString) -> f64 {
+        let Some(id) = self.current() else { return 0.0 };
+        self.hub().read(&id, &key.to_string()).unwrap_or(0.0)
+    }
+
+    pub fn has(&self, key: &QString) -> bool {
+        let Some(id) = self.current() else { return false };
+        self.hub().read(&id, &key.to_string()).is_ok()
+    }
+
+    pub fn set_value(mut self: Pin<&mut Self>, key: &QString, value: f64) -> bool {
+        let Some(id) = self.current() else {
+            self.as_mut().set_last_error(QString::from("No device is picked"));
+            return false;
+        };
+        let key = key.to_string();
+        let result = self.as_mut().hub_mut().write(&id, &key, value);
+        match result {
+            Ok(_) => {
+                self.as_mut().set_last_error(QString::default());
+                self.publish();
+                true
+            }
+            Err(e) => {
+                log::warn!("setting {key} on {id}: {e}");
+                self.as_mut().set_last_error(QString::from(&e.to_string()));
+                false
+            }
+        }
+    }
+
+    pub fn reset_group(mut self: Pin<&mut Self>, group: &QString) -> i32 {
+        let Some(id) = self.current() else { return 0 };
+        let n = self.as_mut().hub_mut().reset_group(&id, &group.to_string()).unwrap_or(0);
+        self.publish();
+        n as i32
+    }
+
+    pub fn spec(&self, key: &QString) -> QString {
+        let key = key.to_string();
+        let kind = self.hub().current().map(|d| d.kind);
+        let s = match kind {
+            // A setting the picked device doesn't have (a Studio-only one on
+            // a Mic, say) still gets its shape, so its control can show as off.
+            Some(k) => crate::schema::spec_for(k, &key).or_else(|| crate::schema::spec(&key)),
+            None => crate::schema::spec(&key),
+        };
+        QString::from(&s.map(|s| s.to_json().to_string()).unwrap_or_else(|| "{}".into()))
+    }
+
+    pub fn settings_json(&self) -> QString {
+        let Some(id) = self.current() else { return QString::from("{}") };
+        QString::from(&self.hub().settings_json(&id))
+    }
+
+    pub fn demo_plug(mut self: Pin<&mut Self>, kind: &QString) -> QString {
+        let kind = match kind.to_string().as_str() {
+            "mic" => DeviceKind::Mic,
+            "studio" => DeviceKind::Studio,
+            "mix" => DeviceKind::Mix,
+            "mixcreate" => DeviceKind::MixCreate,
+            _ => return QString::default(),
+        };
+        let id = self.as_mut().hub_mut().demo_mut().map(|d| d.plug(kind));
+        self.as_mut().publish();
+        QString::from(id.as_deref().unwrap_or(""))
+    }
+
+    pub fn demo_unplug(mut self: Pin<&mut Self>, id: &QString) -> bool {
+        let id = id.to_string();
+        if !id.starts_with("demo:") {
+            return false; // never for real devices
+        }
+        let ok = self.as_mut().hub_mut().demo_mut().is_some_and(|d| d.unplug(&id));
+        // The hub moves the page to another device if this one was showing.
+        self.as_mut().hub_mut().set_demo(true);
+        self.publish();
+        ok
+    }
+}

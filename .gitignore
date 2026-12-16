@@ -1,0 +1,5 @@
+/target
+# Notes for the AI helper; kept outside the repo.
+/CLAUDE.md
+# Editor file the build writes (has local paths).
+.qmlls.ini

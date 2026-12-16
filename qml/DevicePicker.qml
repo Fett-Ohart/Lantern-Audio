@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lantern Audio contributors
+// The top of a device page: the page title and which device it's showing.
+// Only devices of the listed kinds are offered. If the picked device is the
+// wrong kind, the first suitable one is picked; if there is none, `ready` is
+// false and the page shows `EmptyState` instead.
+import QtQuick
+import LanternAudio
+
+Item {
+    id: dp
+    property string title: ""
+    property var kinds: ["mic", "studio"]
+    property var devices: []
+    readonly property var t: Theme.c
+    readonly property var suitable: devices.filter((d) => kinds.indexOf(d.kind) >= 0 && d.error === "")
+    readonly property bool ready: suitable.length > 0 && kinds.indexOf(DeviceHub.current_kind) >= 0
+    readonly property var current: suitable.find((d) => d.id === DeviceHub.current_id)
+    width: parent ? parent.width : 600; height: 58
+
+    function fix() {
+        if (!visible || suitable.length === 0) return
+        if (kinds.indexOf(DeviceHub.current_kind) < 0) DeviceHub.select(suitable[0].id)
+    }
+    // Picking changes the device list, so do it just after the current
+    // update has finished rather than in the middle of it.
+    onVisibleChanged: Qt.callLater(fix)
+    onSuitableChanged: Qt.callLater(fix)
+    Connections { target: DeviceHub; function onCurrent_kindChanged() { Qt.callLater(dp.fix) } }
+
+    Txt { x: 24; y: 18; text: dp.title; font.pixelSize: 24; font.weight: Font.Bold }
+    Row {
+        visible: dp.suitable.length > 0
+        anchors.right: parent.right; anchors.rightMargin: 24; y: 18; spacing: 10
+        Rectangle {
+            visible: dp.current !== undefined && dp.current.demo === true
+            anchors.verticalCenter: parent.verticalCenter
+            width: tag.width + 16; height: 22; radius: 11; color: Qt.rgba(dp.t.accent2.r, dp.t.accent2.g, dp.t.accent2.b, 0.18)
+            Txt { id: tag; anchors.centerIn: parent; text: "Pretend"; font.pixelSize: 11; color: dp.t.accent2 }
+        }
+        Drop {
+            objectName: "devicepicker"
+            width: 260; implicitHeight: 30; size: 12; textColor: dp.t.text
+            model: dp.suitable.map((d) => d.model + "  ·  " + d.serial)
+            currentIndex: dp.suitable.findIndex((d) => d.id === DeviceHub.current_id)
+            onActivated: (i) => DeviceHub.select(dp.suitable[i].id)
+        }
+    }
+}

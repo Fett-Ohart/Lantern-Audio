@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lantern Audio contributors
+//! Saved app settings: the art style, demo mode and what the window's
+//! minimize and close buttons do (go to the tray, by default), and whether
+//! the window uses our own title bar (on, by default).
+//!
+//! Kept as a small JSON file in the user's config folder
+//! (`$XDG_CONFIG_HOME/lantern-audio/settings.json`, usually
+//! `~/.config/lantern-audio/settings.json`). A missing or broken file just
+//! means the defaults: Midnight, demo mode off, minimize and close go to
+//! the tray, open the window on start, our own title bar.
+
+#[cxx_qt::bridge]
+pub mod qobject {
+    unsafe extern "C++" {
+        include!("cxx-qt-lib/qstring.h");
+        type QString = cxx_qt_lib::QString;
+    }
+
+    extern "RustQt" {
+        #[qobject]
+        #[qml_element]
+        #[qproperty(QString, theme)]
+        #[qproperty(bool, demo)]
+        #[qproperty(QString, close_action)]
+        #[qproperty(QString, minimize_action)]
+        #[qproperty(bool, start_in_tray)]
+        #[qproperty(bool, own_title_bar)]
+        type AppSettings = super::AppSettingsRust;
+
+        /// Write the current settings to disk.
+        #[qinvokable]
+        fn save(self: &AppSettings);
+    }
+}
+
+use cxx_qt_lib::QString;
+use std::path::{Path, PathBuf};
+
+/// The styles the app knows. Anything else in the file falls back to Midnight.
+pub const THEMES: [&str; 4] = ["midnight", "ember", "daylight", "console"];
+/// What the close button (X) can do: hide to the tray, or quit the app.
+pub const CLOSE_ACTIONS: [&str; 2] = ["tray", "quit"];
+/// What minimize can do: hide to the tray, or the usual taskbar button.
+pub const MINIMIZE_ACTIONS: [&str; 2] = ["tray", "taskbar"];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Saved {
+    pub theme: String,
+    pub demo: bool,
+    pub close_action: String,
+    pub minimize_action: String,
+    pub start_in_tray: bool,
+    /// Draw our own title bar instead of the desktop's. On Wayland this is
+    /// the only way our minimize button can hide the window to the tray.
+    pub own_title_bar: bool,
+}
+
+impl Default for Saved {
+    fn default() -> Self {
+        Self { theme: "midnight".into(), demo: false, close_action: "tray".into(), minimize_action: "tray".into(), start_in_tray: false, own_title_bar: true }
+    }
+}
+
+pub fn settings_path() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    Some(base.join("lantern-audio").join("settings.json"))
+}
+
+/// Read saved settings. Missing, unreadable or broken files give the defaults,
+/// and an unknown style name gives Midnight.
+pub fn load(path: &Path) -> Saved {
+    let saved: serde_json::Value = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or(serde_json::Value::Null);
+    let theme = saved.get("theme").and_then(|v| v.as_str()).filter(|t| THEMES.contains(t)).unwrap_or("midnight");
+    let demo = saved.get("demo").and_then(|v| v.as_bool()).unwrap_or(false);
+    let pick = |key: &str, allowed: &[&str]| -> String {
+        saved.get(key).and_then(|v| v.as_str()).filter(|v| allowed.contains(v)).unwrap_or(allowed[0]).to_string()
+    };
+    let start_in_tray = saved.get("start_in_tray").and_then(|v| v.as_bool()).unwrap_or(false);
+    let own_title_bar = saved.get("own_title_bar").and_then(|v| v.as_bool()).unwrap_or(true);
+    Saved {
+        theme: theme.into(),
+        demo,
+        close_action: pick("close_action", &CLOSE_ACTIONS),
+        minimize_action: pick("minimize_action", &MINIMIZE_ACTIONS),
+        start_in_tray,
+        own_title_bar,
+    }
+}
+
+/// Write settings. Goes through a temporary file, so a crash or power cut
+/// never leaves a half-written file.
+pub fn store(path: &Path, s: &Saved) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let json = serde_json::json!({
+        "theme": s.theme,
+        "demo": s.demo,
+        "close_action": s.close_action,
+        "minimize_action": s.minimize_action,
+        "start_in_tray": s.start_in_tray,
+        "own_title_bar": s.own_title_bar,
+    });
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_string_pretty(&json)?)?;
+    std::fs::rename(&tmp, path)
+}
+
+pub struct AppSettingsRust {
+    theme: QString,
+    demo: bool,
+    close_action: QString,
+    minimize_action: QString,
+    start_in_tray: bool,
+    own_title_bar: bool,
+}
+
+impl Default for AppSettingsRust {
+    fn default() -> Self {
+        let saved = settings_path().map(|p| load(&p)).unwrap_or_default();
+        // `lantern-audio demo` or LANTERN_DEMO=1 turns demo mode on for this run.
+        let demo_env = std::env::var("LANTERN_DEMO").is_ok_and(|v| v == "1");
+        Self {
+            theme: QString::from(&saved.theme),
+            demo: demo_env || saved.demo,
+            close_action: QString::from(&saved.close_action),
+            minimize_action: QString::from(&saved.minimize_action),
+            start_in_tray: saved.start_in_tray,
+            own_title_bar: saved.own_title_bar,
+        }
+    }
+}
+
+impl qobject::AppSettings {
+    pub fn save(&self) {
+        let Some(path) = settings_path() else { return };
+        let s = Saved {
+            theme: self.theme().to_string(),
+            demo: *self.demo(),
+            close_action: self.close_action().to_string(),
+            minimize_action: self.minimize_action().to_string(),
+            start_in_tray: *self.start_in_tray(),
+            own_title_bar: *self.own_title_bar(),
+        };
+        if let Err(e) = store(&path, &s) {
+            log::warn!("couldn't save settings to {}: {e}", path.display());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("lantern-test-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d.join("lantern-audio").join("settings.json")
+    }
+
+    #[test]
+    fn missing_file_gives_defaults() {
+        assert_eq!(load(&tmp("missing")), Saved::default());
+    }
+
+    #[test]
+    fn saves_and_loads_every_style() {
+        let p = tmp("roundtrip");
+        for t in THEMES {
+            for demo in [false, true] {
+                let s = Saved { theme: t.into(), demo, ..Saved::default() };
+                store(&p, &s).unwrap();
+                assert_eq!(load(&p), s);
+            }
+        }
+        assert!(!p.with_extension("json.tmp").exists(), "no temp file left behind");
+    }
+
+    #[test]
+    fn broken_or_odd_files_fall_back_safely() {
+        let p = tmp("broken");
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        for bad in ["", "{", "null", "[]", "{\"theme\": 5}", "{\"theme\": \"neon\", \"demo\": \"yes\"}"] {
+            std::fs::write(&p, bad).unwrap();
+            assert_eq!(load(&p), Saved::default(), "{bad}");
+        }
+        std::fs::write(&p, "{\"theme\": \"console\"}").unwrap();
+        assert_eq!(load(&p), Saved { theme: "console".into(), ..Saved::default() }, "missing demo means off");
+    }
+
+    #[test]
+    fn tray_is_the_default_for_minimize_and_close() {
+        let d = Saved::default();
+        assert_eq!((d.close_action.as_str(), d.minimize_action.as_str(), d.start_in_tray), ("tray", "tray", false));
+    }
+
+    #[test]
+    fn window_button_choices_save_and_load() {
+        let p = tmp("window-buttons");
+        for close in CLOSE_ACTIONS {
+            for min in MINIMIZE_ACTIONS {
+                for start in [false, true] {
+                    let s = Saved { close_action: close.into(), minimize_action: min.into(), start_in_tray: start, ..Saved::default() };
+                    store(&p, &s).unwrap();
+                    assert_eq!(load(&p), s);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_window_button_choices_fall_back_to_the_tray() {
+        let p = tmp("window-buttons-bad");
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, r#"{"close_action": "explode", "minimize_action": 3, "start_in_tray": "yes"}"#).unwrap();
+        assert_eq!(load(&p), Saved::default());
+        // Settings files from before these options existed keep working.
+        std::fs::write(&p, r#"{"theme": "ember", "demo": true}"#).unwrap();
+        assert_eq!(load(&p), Saved { theme: "ember".into(), demo: true, ..Saved::default() });
+    }
+
+    #[test]
+    fn own_title_bar_is_on_by_default_and_saves() {
+        assert!(Saved::default().own_title_bar);
+        let p = tmp("title-bar");
+        for on in [false, true] {
+            let s = Saved { own_title_bar: on, ..Saved::default() };
+            store(&p, &s).unwrap();
+            assert_eq!(load(&p), s);
+        }
+        // Older files without the option, or an odd value, mean on.
+        std::fs::write(&p, r#"{"own_title_bar": "no"}"#).unwrap();
+        assert!(load(&p).own_title_bar);
+    }
+
+    #[test]
+    fn files_from_the_icon_and_font_trial_still_load() {
+        // During the trial (Dec 15 2026) the file also held "icon_set" and
+        // "font". Those are ignored now; everything else still loads.
+        let p = tmp("trial");
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, r#"{"theme": "ember", "demo": true, "icon_set": "solar", "font": "Manrope"}"#).unwrap();
+        assert_eq!(load(&p), Saved { theme: "ember".into(), demo: true, ..Saved::default() });
+        store(&p, &load(&p)).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(!text.contains("icon_set") && !text.contains("\"font\""), "{text}");
+    }
+
+    #[test]
+    fn solar_icons_and_manrope_are_in_the_app() {
+        let icons = include_str!("../qml/style/IconPaths.qml");
+        assert!(icons.contains("readonly property var solar:"));
+        let build = include_str!("../build.rs");
+        for w in ["Regular", "Medium", "SemiBold", "Bold"] {
+            assert!(build.contains(&format!("assets/fonts/manrope/Manrope-{w}.ttf")), "Manrope {w} not shipped");
+        }
+        let settings = include_str!("../qml/SettingsPage.qml");
+        assert!(settings.contains("Solar icons by 480 Design, CC BY 4.0"), "Solar's credit line must show in Settings");
+    }
+}
