@@ -276,10 +276,13 @@ pub const GUARD_LOADER: &str = r##"-- Written by Lantern Audio, and removed when
 -- off (or delete it, with ../scripts/lantern-audio-guard.lua). It loads
 -- that script first of all, so the script hears that a device went away
 -- before WirePlumber's policy does.
-local others = components
+local others = components or {}
 components = { { "lantern-audio-guard.lua", type = "script/lua", optional = true } }
+for _, v in ipairs(others) do
+  table.insert(components, v)
+end
 for k, v in pairs(others) do
-  components[k] = v
+  if type(k) ~= "number" then components[k] = v end
 end
 "##;
 

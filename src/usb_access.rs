@@ -179,8 +179,10 @@ pub fn message(outcome: Outcome, removing: bool, steamos: bool) -> String {
     match outcome {
         Outcome::Done if removing => "Removed. On systems that need it, Lantern Audio can't open your Beacn gear again until you allow it.".into(),
         Outcome::Done => "Done. Lantern Audio can now use your Beacn gear. If it doesn't show up by itself, unplug it and plug it back in.".into(),
+        // SteamOS sets no password for you, so the box opens with nothing
+        // to type in it; most people then press Cancel.
+        Outcome::Cancelled | Outcome::NotAllowed if steamos => "Nothing was changed. SteamOS doesn't set a password for you, and the password box needs one. Open System Settings, go to Users, pick your user and choose Change Password. Then press the button again.".into(),
         Outcome::Cancelled => "Nothing was changed. Press the button again when you're ready.".into(),
-        Outcome::NotAllowed if steamos => "SteamOS doesn't set a password for you, so the password box can't open yet. Open System Settings, go to Users, pick your user and choose Change Password. Then press the button again.".into(),
         Outcome::NotAllowed => "The password box couldn't open, your password wasn't accepted, or this user isn't allowed to make changes. Nothing was changed. You can try again, or ask the person who looks after this computer.".into(),
         Outcome::NoPrompt if removing => "This system has no password prompt for apps (polkit), so Lantern Audio can't remove the rule itself.".into(),
         Outcome::NoPrompt => "This system has no password prompt for apps (polkit), so Lantern Audio can't add the rule itself. Installing Lantern Audio from your system's app store or a package adds it instead.".into(),
@@ -411,6 +413,9 @@ mod tests {
         assert!(message(Outcome::NotAllowed, false, true).contains("System Settings, go to Users"));
         assert!(!message(Outcome::NotAllowed, false, false).contains("SteamOS"));
         assert!(message(Outcome::Cancelled, false, false).starts_with("Nothing was changed"));
+        // On SteamOS most people press Cancel at a box they can't fill.
+        assert!(message(Outcome::Cancelled, false, true).contains("System Settings, go to Users"));
+        assert!(!message(Outcome::Cancelled, false, false).contains("SteamOS"));
     }
 
     #[test]

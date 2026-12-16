@@ -375,8 +375,11 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                     // PipeWire isn't answering: don't wait a few seconds on
                     // each of the rest. The mixer's changes are planned
                     // again next time; app moves are only planned once per
-                    // app, so the ones not made are let go of to try again.
-                    sg::retry_app_moves(&graph, &changes[i..], &mut moved);
+                    // app, so the ones not tried are let go of to try
+                    // again. The one that timed out isn't, so an app
+                    // PipeWire never answers for can't hold up the rest
+                    // every second.
+                    sg::retry_app_moves(&graph, &changes[i + 1..], &mut moved);
                     every = Duration::from_secs(1);
                     break;
                 }

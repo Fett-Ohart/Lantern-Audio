@@ -1474,9 +1474,12 @@ mod tests {
             for o in waiting.drain(..) {
                 h.usb_sent(&o.id, vec![answer(&o)]);
             }
-            if !h.step_ramp() && h.take_outbox().is_empty() {
+            let rising = h.step_ramp();
+            let more = h.take_outbox();
+            if !rising && more.is_empty() {
                 break;
             }
+            waiting.extend(more);
         }
         waiting.extend(h.take_outbox());
         for o in waiting.drain(..) {
@@ -1484,6 +1487,7 @@ mod tests {
         }
         assert!(!h.ramping(), "every rise finishes");
         assert_eq!(h.take_outbox().len(), 0);
+        assert_eq!(h.scan.in_flight(), 0, "every change sent got its answer");
     }
 
     fn studio_hub() -> Hub {

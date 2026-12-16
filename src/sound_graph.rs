@@ -1138,7 +1138,18 @@ mod tests {
     #[ignore]
     fn live_control_on_a_real_pipewire() {
         let mut t = Real;
-        let read = |t: &mut Real| parse(&t.dump().expect("pw-dump"));
+        // pw-dump now and then prints a list that doesn't read while things
+        // change (the app looks again, see sound_hub): so does the test.
+        let read = |t: &mut Real| {
+            for _ in 0..10 {
+                let g = parse(&t.dump().expect("pw-dump"));
+                if !g.nodes.is_empty() {
+                    return g;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            panic!("LIVE: pw-dump's list never read")
+        };
         let settle = |t: &mut Real, m: &Mixer| {
             let mut last = Vec::new();
             for _ in 0..30 {

@@ -22,7 +22,7 @@ Flickable {
     signal startAtLoginPicked(bool on)
     property bool ownTitleBar: true
     signal ownTitleBarPicked(bool on)
-    readonly property bool wayland: Qt.platform.pluginName === "wayland"
+    readonly property bool wayland: Qt.platform.pluginName.startsWith("wayland")
     readonly property var t: Theme.c
     contentHeight: col.height + 40; clip: true
 

@@ -123,7 +123,7 @@ ApplicationWindow {
     // A soft shadow round the window. Only on Wayland, where the desktop
     // always blends windows; on X11 the blending can be switched off (KDE
     // does it for games), which would turn the shadow into a black frame.
-    readonly property int shadow: ownBar && !edgeToEdge && Qt.platform.pluginName === "wayland" ? 12 : 0
+    readonly property int shadow: ownBar && !edgeToEdge && Qt.platform.pluginName.startsWith("wayland") ? 12 : 0
     readonly property int grip: 6       // how far in from the edge a resize can start
     function minimizeButton() { if (minimizeDecision() === "hide") hideToTray(); else window.showMinimized() }
     function maximizeButton() { if (visibility === Window.Maximized) window.showNormal(); else window.showMaximized() }

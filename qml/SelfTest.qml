@@ -324,6 +324,17 @@ Item {
             diagnostics.key(Qt.Key_PageDown)
             check("Page Down lowers it a tenth of the range", Math.abs(far.value - Math.max(far.spec.min, far.spec.min + 6 - far.span / 10)) <= far.spec.step + 1e-6, far.value)
             far.setValue(far.spec["default"])
+            // Added bass is loudness too, though it has no unit.
+            var bass = findIn(st.pageItem(3), "knob:bass.amount")
+            if (bass && bass.enabledHere) {
+                bass.forceActiveFocus(Qt.TabFocusReason)
+                diagnostics.key(Qt.Key_Home)
+                diagnostics.key(Qt.Key_End)
+                check("End adds only a little bass, not all of it", bass.value > bass.spec.min && bass.value <= bass.spec.min + bass.span / 10 + 1e-6, bass.value)
+                bass.setValue(bass.spec["default"])
+                bass.focus = false
+            }
+            far.forceActiveFocus(Qt.TabFocusReason)
         })
         wait()
         step("keyboard focus scrolls into sight", function () {
