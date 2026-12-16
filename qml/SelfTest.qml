@@ -1247,7 +1247,8 @@ Item {
             var pretend = JSON.parse(FirmwareBackup.readiness("demo:mic-1", "mic", "1.3.0.12"))
             check("a pretend device says it has no firmware to back up", pretend.state === "pretend" && pretend.text !== "", pretend.text)
             var real = JSON.parse(FirmwareBackup.readiness("usb:1.99", "studio", "1.3.0.12"))
-            check("real gear waits for the gear check", real.state === "waits" || real.state === "gone", real.state)
+            check("real gear that can't be read safely says why", real.state === "noread" && real.text.indexOf("Nothing was changed") >= 0, real.state + " " + real.text)
+            check("a simulated device isn't marked experimental", !shown(find("firmwareexperimental")) && !shown(find("firmwarewarning")) && !shown(find("firmwarereport")))
             FirmwareBackup.back_up_to(st.fwStudio.id, "studio", st.fwStudio.firmware, "firmware-backups")
         })
         waitFor("the backup is saved", function () { return !FirmwareBackup.busy && FirmwareBackup.outcome !== "" },
@@ -1273,6 +1274,24 @@ Item {
             check("a folder that isn't a backup is refused", FirmwareBackup.outcome === "badbackup", FirmwareBackup.note)
             FirmwareBackup.clear()
             check("the note can be hidden", FirmwareBackup.outcome === "" && !shown(find("firmwarenote")))
+            // How real gear looks (no real device here, so it can't be read).
+            var panel = find("firmwarepanel")
+            panel.device = { id: "usb:1.99", kind: "studio", model: "Beacn Studio", firmware: "1.3.0.12", error: "" }
+        })
+        wait()
+        step("real gear in the firmware panel", function () {
+            check("real gear is marked experimental", shown(find("firmwareexperimental")) && shown(find("firmwarewarning"))
+                  && find("firmwarewarning").text.indexOf("It only reads and never switches or changes your device") >= 0)
+            check("real gear that can't be read can't be backed up", !find("firmwarebackup").enabled && shown(find("firmwareready")))
+            var report = findIn(find("firmwarereport"), "reportdetails").text
+            check("real gear offers details for a bug report, without the serial", shown(find("firmwarereport"))
+                  && report.indexOf("Device: Beacn Studio, firmware 1.3.0.12") >= 0 && report.indexOf(st.simStudio) < 0, report)
+        })
+        shot("midnight-firmware-real-gear")
+        step("", function () {
+            var panel = find("firmwarepanel")
+            panel.device = Qt.binding(function () { return panel.picked })
+            check("the panel goes back to the picked device", panel.device !== null && panel.device.id === st.fwStudio.id)
         })
         wait()
 

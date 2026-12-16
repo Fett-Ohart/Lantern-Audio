@@ -30,7 +30,7 @@ pub mod qobject {
         type FirmwareBackup = super::FirmwareBackupRust;
 
         /// Where backup stands for a device, as JSON `{state, text}`:
-        /// state "ready", "pretend", "waits" or "gone".
+        /// state "ready", "experimental", "noread", "pretend" or "gone", and for real gear a bug-report line ("report").
         #[qinvokable]
         fn readiness(self: &FirmwareBackup, id: &QString, kind: &QString, firmware: &QString) -> QString;
 
@@ -79,7 +79,7 @@ fn selftest() -> bool {
     std::env::var_os("LANTERN_SELFTEST").is_some()
 }
 
-const SYS_USB: &str = "/sys/bus/usb/devices";
+use fw::SYS_USB;
 
 fn target(id: &QString, kind: &QString, firmware: &QString) -> Option<Target> {
     let code = kind.to_string();
@@ -111,9 +111,9 @@ impl qobject::FirmwareBackup {
     pub fn readiness(&self, id: &QString, kind: &QString, firmware: &QString) -> QString {
         let r = match target(id, kind, firmware) {
             Some(t) => fw::readiness(&t, Path::new(SYS_USB)),
-            None => fw::Readiness { state: "gone", text: BackupError::Unplugged.to_string() },
+            None => fw::Readiness { state: "gone", text: BackupError::Unplugged.to_string(), report: String::new() },
         };
-        QString::from(&serde_json::json!({ "state": r.state, "text": r.text }).to_string())
+        QString::from(&serde_json::json!({ "state": r.state, "text": r.text, "report": r.report }).to_string())
     }
 
     fn finish(mut self: Pin<&mut Self>, id: &str, outcome: &str, note: &str, folder: &str) {
@@ -156,14 +156,18 @@ impl qobject::FirmwareBackup {
             return;
         }
         // Say why it can't happen before asking for a folder, not after.
-        if let Route::Pretend | Route::Unknown | Route::Real { .. } = fw::route(&t.id) {
-            let why = match fw::route(&t.id) {
-                Route::Pretend => BackupError::Pretend,
-                Route::Real { .. } => BackupError::NotConfirmed,
-                _ => BackupError::Unplugged,
-            };
-            self.as_mut().finish(&t.id, "failed", &why.to_string(), "");
-            return;
+        match fw::route(&t.id) {
+            Route::Pretend => return self.as_mut().finish(&t.id, "failed", &BackupError::Pretend.to_string(), ""),
+            Route::Unknown => return self.as_mut().finish(&t.id, "failed", &BackupError::Unplugged.to_string(), ""),
+            // Real gear (experimental): only when its USB details say it can
+            // give its firmware back without being switched into anything.
+            Route::Real { .. } => {
+                let r = fw::readiness(&t, Path::new(SYS_USB));
+                if r.state != "experimental" {
+                    return self.as_mut().finish(&t.id, "failed", &r.text, "");
+                }
+            }
+            Route::Simulated(_) => {}
         }
         match crate::pick_folder(&format!("Where should the {} firmware backup go?", t.kind.label())) {
             Some(folder) => self.start(t, folder),

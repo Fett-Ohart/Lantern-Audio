@@ -13,6 +13,8 @@ Rectangle {
     width: label.width + 32; height: 36; radius: Math.min(t.radius, 18)
     color: primary ? t.accent : (area.containsMouse ? t.panel2 : t.panel)
     border.color: primary ? t.accent : t.border
+    // A button that can't be used now looks faded, as switches and knobs do.
+    opacity: enabled ? 1 : 0.4
     // Reachable with Tab and usable with Space or Enter; the ring shows only
     // then, since a click doesn't give the button focus.
     activeFocusOnTab: true

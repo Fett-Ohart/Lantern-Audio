@@ -9,12 +9,18 @@
 //! decision for the project owner, so this module has no way to write to a
 //! device at all, and nothing here sends a packet to one.
 //!
-//! How a real Beacn device gives its firmware back isn't known yet. The one
-//! place that would read it is [`read_from_real_device`], which today says
-//! "not confirmed yet" and touches nothing. The read-only check on real gear
-//! at the end decides what goes there. Until then backups work only with the
-//! simulated devices (`LANTERN_SIM`), whose made-up images come from
-//! `beacn_lib::sim`; demo (pretend) devices have no firmware to read.
+//! Real gear (EXPERIMENTAL, the project owner, Dec 16 2026: keep features in
+//! so testers can try them): [`read_from_real_device`] uses the standard USB
+//! firmware mode (DFU), and only its two reading requests, GETSTATUS and
+//! UPLOAD, through [`DfuPort`], which can't send anything else. It reads only
+//! from a device that already shows DFU mode and says it can give its
+//! firmware back. It never switches a device into firmware mode (DETACH):
+//! that could leave the device stuck until it's unplugged. Nobody upstream
+//! has documented how Beacn gear gives firmware back (checked Dec 16 2026:
+//! beacn-lib and beacn-utility have no firmware read), so this is untested
+//! on real gear and the window says so. Simulated devices (`LANTERN_SIM`)
+//! give made-up images from `beacn_lib::sim`; demo (pretend) devices have no
+//! firmware to read.
 //!
 //! What can be looked at safely on real gear already: the USB descriptors
 //! Linux keeps for every device in `/sys`. Reading that file doesn't talk to
@@ -98,8 +104,8 @@ pub fn route(id: &str) -> Route {
 pub enum BackupError {
     /// Pretend devices in demo mode have no firmware.
     Pretend,
-    /// Real gear: how to read firmware back isn't confirmed yet.
-    NotConfirmed,
+    /// Real gear that offers no safe way to read its firmware back.
+    NoRead(NoRead),
     /// The device isn't there any more.
     Unplugged,
     /// Another app has the device open.
@@ -126,7 +132,7 @@ impl fmt::Display for BackupError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             BackupError::Pretend => write!(f, "Pretend devices in demo mode have no firmware to back up. Plug in your Beacn gear to back up its firmware."),
-            BackupError::NotConfirmed => write!(f, "Firmware backup for real Beacn gear isn't switched on yet. It waits for a read-only check on real gear, so nothing was read from your device."),
+            BackupError::NoRead(why) => write!(f, "{why}"),
             BackupError::Unplugged => write!(f, "The device was unplugged, so no backup was made. Plug it back in and try again."),
             BackupError::Busy => write!(f, "Another app is using the device right now, for example Beacn Utility. Close that app and try again. No backup was made."),
             BackupError::NoPermission => write!(f, "Lantern Audio isn't allowed to open this device yet. Use \"Allow Lantern Audio to use your Beacn gear\" on the Devices page, then try again."),
@@ -142,6 +148,33 @@ impl fmt::Display for BackupError {
 }
 
 impl std::error::Error for BackupError {}
+
+/// Why real gear can't be read, in plain words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoRead {
+    /// The device shows no firmware mode at all.
+    NotShown,
+    /// It would have to be switched into firmware mode first.
+    NeedsSwitch,
+    /// It's in firmware mode but says it can't give its firmware back.
+    NoUpload,
+    /// It answered, but isn't ready to give its firmware back.
+    NotReady,
+    /// Lantern Audio couldn't look at its USB details.
+    CantLook,
+}
+
+impl fmt::Display for NoRead {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            NoRead::NotShown => "This device doesn't offer a way to read its firmware back while it's running, so it can't be backed up yet. Nothing was sent to it and nothing changed.",
+            NoRead::NeedsSwitch => "This device can only give its firmware back after switching into a special firmware mode. Lantern Audio doesn't switch it, because that could leave the device stuck until it's unplugged. Nothing was changed.",
+            NoRead::NoUpload => "This device is in firmware mode but says it can't give its firmware back. Nothing was changed.",
+            NoRead::NotReady => "The device isn't ready to give its firmware back right now. Unplug it, plug it back in, then try again. Nothing was changed.",
+            NoRead::CantLook => "Lantern Audio couldn't look at this device's USB details, so it didn't try to read anything. Nothing was changed.",
+        })
+    }
+}
 
 /// Something that can give a device's firmware image. Read-only by design:
 /// there is no write counterpart.
@@ -182,25 +215,157 @@ impl FirmwareReader for LiveReader {
     }
 }
 
-/// ==================== REAL-GEAR CHECK ====================
+/// Where Linux keeps every USB device's details.
+pub const SYS_USB: &str = "/sys/bus/usb/devices";
+
+/// The only requests Lantern Audio ever sends for a firmware backup. Both
+/// are standard USB firmware-mode (DFU) requests that read: there is no way
+/// to name a download, erase, detach, abort or vendor request here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DfuRead {
+    /// GETSTATUS (request 3): six bytes saying how the device is doing.
+    Status,
+    /// UPLOAD (request 2): the next piece of firmware, `length` bytes at most.
+    Upload { block: u16, length: u16 },
+}
+
+impl DfuRead {
+    /// bRequest for the SETUP packet.
+    pub fn request(self) -> u8 {
+        match self {
+            DfuRead::Status => 3,
+            DfuRead::Upload { .. } => 2,
+        }
+    }
+    /// wValue and wLength for the SETUP packet.
+    pub fn value_and_length(self) -> (u16, u16) {
+        match self {
+            DfuRead::Status => (0, 6),
+            DfuRead::Upload { block, length } => (block, length),
+        }
+    }
+}
+
+/// What went wrong talking to the device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PortError {
+    Gone,
+    /// The device refused the request.
+    Refused,
+    Other,
+}
+
+impl From<PortError> for BackupError {
+    fn from(e: PortError) -> Self {
+        match e {
+            PortError::Gone => BackupError::Unplugged,
+            PortError::Refused => BackupError::NoRead(NoRead::NotReady),
+            PortError::Other => BackupError::ReadFailed,
+        }
+    }
+}
+
+/// A firmware-mode interface that can only be asked to read: device-to-host
+/// class requests to one interface, nothing else.
+pub trait DfuPort {
+    fn read(&mut self, req: DfuRead) -> Result<Vec<u8>, PortError>;
+}
+
+/// Read the whole firmware through UPLOAD, piece by piece, until the device
+/// sends a short piece (the standard end of an upload). A device that isn't
+/// idle and error-free first is left alone. If the image would pass the size
+/// limit, reading stops; nothing is sent to wind the device back (that
+/// request writes), and unplugging it clears it.
+pub fn dfu_upload(port: &mut dyn DfuPort, transfer_size: u16) -> Result<Vec<u8>, BackupError> {
+    let status = port.read(DfuRead::Status)?;
+    // bStatus 0 is OK; bState 2 is dfuIDLE, 9 is dfuUPLOAD-IDLE.
+    if status.len() < 6 || status[0] != 0 || !matches!(status[4], 2 | 9) {
+        return Err(BackupError::NoRead(NoRead::NotReady));
+    }
+    let length = transfer_size.clamp(64, 4096);
+    let mut out = Vec::new();
+    let mut block: u16 = 0;
+    loop {
+        let piece = port.read(DfuRead::Upload { block, length })?;
+        if piece.len() > usize::from(length) {
+            return Err(BackupError::ReadFailed);
+        }
+        out.extend_from_slice(&piece);
+        if out.len() > MAX_IMAGE {
+            return Err(BackupError::BadSize(out.len()));
+        }
+        if piece.len() < usize::from(length) {
+            return Ok(out);
+        }
+        block = block.wrapping_add(1);
+    }
+}
+
+/// The real USB port: one claimed interface, and only `control_in`.
+struct UsbPort {
+    iface: beacn_lib::nusb::Interface,
+    number: u8,
+}
+
+impl DfuPort for UsbPort {
+    fn read(&mut self, req: DfuRead) -> Result<Vec<u8>, PortError> {
+        use beacn_lib::nusb::transfer::{ControlIn, ControlType, Recipient, TransferError};
+        use beacn_lib::nusb::MaybeFuture;
+        let (value, length) = req.value_and_length();
+        let ask = ControlIn { control_type: ControlType::Class, recipient: Recipient::Interface, request: req.request(), value, index: u16::from(self.number), length };
+        self.iface.control_in(ask, std::time::Duration::from_secs(2)).wait().map_err(|e| match e {
+            TransferError::Disconnected => PortError::Gone,
+            TransferError::Stall => PortError::Refused,
+            _ => PortError::Other,
+        })
+    }
+}
+
+/// EXPERIMENTAL: read firmware from real Beacn gear, read-only.
 ///
-/// The one place Lantern Audio would read firmware from real Beacn gear.
-///
-/// Today it reads nothing, sends nothing to the device and says the route
-/// isn't confirmed yet. How a Beacn device gives its firmware back is still
-/// unknown: the best guess is the standard USB firmware mode (DFU), whose
-/// UPLOAD request reads firmware without changing it, but whether Beacn
-/// gear has that, and whether getting there means switching the device into
-/// a firmware mode (a step that changes the device and needs the project
-/// owner's own yes), is what the read-only check on real gear at the end
-/// decides. [`dfu_caps`] already shows what the device's descriptors say.
-///
-/// Rules for whatever goes here later: only requests that read; never a
-/// download, erase, detach or vendor command that could change the device
-/// unless the project owner has said yes to that exact step; and the guard
-/// in beacn-lib stays in force for every other packet.
-pub fn read_from_real_device(_bus: u32, _address: u8, _kind: DeviceKind) -> Result<Vec<u8>, BackupError> {
-    Err(BackupError::NotConfirmed)
+/// Looks at the device's USB details in /sys first (that doesn't talk to
+/// the device). Only a device that already shows firmware mode (DFU) and
+/// says it can give its firmware back is opened; then only GETSTATUS and
+/// UPLOAD are sent, through [`DfuPort`]. Anything else ends cleanly with
+/// plain words and nothing sent. Never runs while simulated USB is on.
+pub fn read_from_real_device(bus: u32, address: u8, _kind: DeviceKind) -> Result<Vec<u8>, BackupError> {
+    if beacn_lib::sim::current().is_some() {
+        return Err(BackupError::Unplugged);
+    }
+    let caps = real_caps(Path::new(SYS_USB), bus, address)?;
+    let mut port = open_port(bus, address, caps.interface)?;
+    dfu_upload(&mut port, caps.transfer_size)
+}
+
+/// What the device's descriptors allow, or why it can't be read.
+fn real_caps(sys_root: &Path, bus: u32, address: u8) -> Result<DfuCaps, BackupError> {
+    let desc = read_descriptors(sys_root, bus, address).ok_or(BackupError::NoRead(NoRead::CantLook))?;
+    let caps = dfu_caps(&desc).ok_or(BackupError::NoRead(NoRead::NotShown))?;
+    if !caps.dfu_mode {
+        return Err(BackupError::NoRead(NoRead::NeedsSwitch));
+    }
+    if !caps.can_upload {
+        return Err(BackupError::NoRead(NoRead::NoUpload));
+    }
+    Ok(caps)
+}
+
+fn open_port(bus: u32, address: u8, interface: u8) -> Result<UsbPort, BackupError> {
+    use beacn_lib::nusb::{self as nusb, ErrorKind, MaybeFuture};
+    let kind = |e: nusb::Error| match e.kind() {
+        ErrorKind::Disconnected | ErrorKind::NotFound => BackupError::Unplugged,
+        ErrorKind::Busy => BackupError::Busy,
+        ErrorKind::PermissionDenied => BackupError::NoPermission,
+        _ => BackupError::ReadFailed,
+    };
+    let info = nusb::list_devices()
+        .wait()
+        .map_err(kind)?
+        .find(|d| u32::from(d.busnum()) == bus && d.device_address() == address)
+        .ok_or(BackupError::Unplugged)?;
+    let device = info.open().wait().map_err(kind)?;
+    let iface = device.claim_interface(interface).wait().map_err(kind)?;
+    Ok(UsbPort { iface, number: interface })
 }
 
 /// Read a simulated device's made-up image. Another part of the app may
@@ -524,6 +689,11 @@ pub struct DfuCaps {
     pub can_upload: bool,
     /// Largest piece it sends or takes at a time, if it said.
     pub transfer_size: u16,
+    /// The firmware-mode interface's number.
+    pub interface: u8,
+    /// True when the device is already in firmware mode (protocol 2), not
+    /// just able to switch into it (protocol 1).
+    pub dfu_mode: bool,
 }
 
 /// Look through raw USB descriptors (the `descriptors` file Linux keeps in
@@ -545,15 +715,18 @@ pub fn dfu_caps(desc: &[u8]) -> Option<DfuCaps> {
         match kind {
             // Interface: class, subclass at 5, 6.
             0x04 if len >= 9 => {
-                in_dfu = d[5] == 0xFE && d[6] == 0x01;
-                if in_dfu && found.is_none() {
-                    found = Some(DfuCaps::default());
+                in_dfu = d[5] == 0xFE && d[6] == 0x01 && found.is_none();
+                if in_dfu {
+                    found = Some(DfuCaps { interface: d[2], dfu_mode: d[7] == 2, ..DfuCaps::default() });
                 }
             }
             // DFU functional descriptor: attributes at 2, transfer size at 5..7.
             0x21 if in_dfu && len >= 7 => {
-                let caps = DfuCaps { can_download: d[2] & 0x01 != 0, can_upload: d[2] & 0x02 != 0, transfer_size: u16::from_le_bytes([d[5], d[6]]) };
-                found = Some(caps);
+                if let Some(c) = found.as_mut() {
+                    c.can_download = d[2] & 0x01 != 0;
+                    c.can_upload = d[2] & 0x02 != 0;
+                    c.transfer_size = u16::from_le_bytes([d[5], d[6]]);
+                }
             }
             _ => {}
         }
@@ -580,30 +753,53 @@ pub fn read_descriptors(root: &Path, bus: u32, address: u8) -> Option<Vec<u8>> {
 /// Where firmware backup stands for one device, for the window.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Readiness {
-    /// "ready", "pretend", "waits" or "gone".
+    /// "ready", "experimental" (real gear that can be tried), "noread"
+    /// (real gear that can't be read safely), "pretend" or "gone".
     pub state: &'static str,
     /// One or two plain sentences.
     pub text: String,
+    /// For real gear: what the device shows, for a bug report. Model,
+    /// firmware version and USB firmware-mode details only: never the
+    /// serial, a path or the PC's name.
+    pub report: String,
 }
 
 /// Can this device be backed up now? `sys_root` is where to look for real
 /// devices' descriptors (`/sys/bus/usb/devices`).
 pub fn readiness(target: &Target, sys_root: &Path) -> Readiness {
+    let plain = |state, text: String| Readiness { state, text, report: String::new() };
     match route(&target.id) {
-        Route::Pretend => Readiness { state: "pretend", text: BackupError::Pretend.to_string() },
-        Route::Unknown => Readiness { state: "gone", text: BackupError::Unplugged.to_string() },
-        Route::Simulated(_) => Readiness {
-            state: "ready",
-            text: "This is a simulated device, so a backup saves a made-up test image, clearly marked as not real.".into(),
-        },
+        Route::Pretend => plain("pretend", BackupError::Pretend.to_string()),
+        Route::Unknown => plain("gone", BackupError::Unplugged.to_string()),
+        Route::Simulated(_) => plain("ready", "This is a simulated device, so a backup saves a made-up test image, clearly marked as not real.".into()),
         Route::Real { bus, address } => {
-            let seen = match read_descriptors(sys_root, bus, address).map(|d| dfu_caps(&d)) {
-                Some(Some(c)) if c.can_upload => "Your device shows the standard firmware mode and says it can give its firmware back, which is a good sign.",
-                Some(Some(_)) => "Your device shows the standard firmware mode, but doesn't say it can give its firmware back.",
-                Some(None) => "Your device doesn't show the standard firmware mode, so it may use a way of its own.",
-                None => "Lantern Audio couldn't look at your device's USB details.",
+            let desc = read_descriptors(sys_root, bus, address);
+            let caps = desc.as_deref().and_then(dfu_caps);
+            let shows = match (&desc, caps) {
+                (None, _) => "couldn't be looked at".to_string(),
+                (Some(_), None) => "no firmware mode".to_string(),
+                (Some(_), Some(c)) => format!(
+                    "firmware mode {}, can give firmware back: {}, can take firmware: {}, piece size {}",
+                    if c.dfu_mode { "on now" } else { "available (needs a switch)" },
+                    if c.can_upload { "yes" } else { "no" },
+                    if c.can_download { "yes" } else { "no" },
+                    c.transfer_size
+                ),
             };
-            Readiness { state: "waits", text: format!("Backing up real gear waits for a read-only check at the end, so nothing is read from your device yet. {seen}") }
+            let report = format!(
+                "Lantern Audio {} firmware backup (experimental). Device: {}, firmware {}. USB details: {shows}.",
+                env!("CARGO_PKG_VERSION"),
+                target.kind.label(),
+                clean_version(&target.firmware)
+            );
+            match real_caps(sys_root, bus, address) {
+                Ok(_) => Readiness {
+                    state: "experimental",
+                    text: "Your device says it can give its firmware back. Backing up real gear is new and untested, but it only reads.".into(),
+                    report,
+                },
+                Err(e) => Readiness { state: "noread", text: e.to_string(), report },
+            }
         }
     }
 }
@@ -650,10 +846,76 @@ mod tests {
     }
 
     #[test]
-    fn real_gear_reads_nothing_until_the_gear_check() {
-        assert_eq!(read_from_real_device(1, 4, DeviceKind::Mic), Err(BackupError::NotConfirmed));
-        assert_eq!(LiveReader.read(&mic("usb:1.4")), Err(BackupError::NotConfirmed));
+    fn real_gear_is_never_touched_while_simulated_usb_is_on() {
+        let _turn = crate::usb_backend::tests::sim_turn();
+        beacn_lib::sim::install();
+        assert_eq!(read_from_real_device(1, 4, DeviceKind::Mic), Err(BackupError::Unplugged));
+        assert_eq!(LiveReader.read(&mic("usb:1.4")), Err(BackupError::Unplugged));
+        beacn_lib::sim::uninstall();
         assert_eq!(LiveReader.read(&mic("demo:mic-1")), Err(BackupError::Pretend));
+    }
+
+    /// A made-up device in firmware mode: records every request it gets.
+    struct FakeDfu {
+        image: Vec<u8>,
+        status: [u8; 6],
+        asked: Vec<DfuRead>,
+        fail_at: Option<u16>,
+    }
+    impl DfuPort for FakeDfu {
+        fn read(&mut self, req: DfuRead) -> Result<Vec<u8>, PortError> {
+            self.asked.push(req);
+            match req {
+                DfuRead::Status => Ok(self.status.to_vec()),
+                DfuRead::Upload { block, length } => {
+                    if self.fail_at == Some(block) {
+                        return Err(PortError::Gone);
+                    }
+                    let at = usize::from(block) * usize::from(length);
+                    Ok(self.image.get(at..).unwrap_or(&[]).iter().take(usize::from(length)).copied().collect())
+                }
+            }
+        }
+    }
+    fn fake(image: Vec<u8>) -> FakeDfu {
+        FakeDfu { image, status: [0, 0, 0, 0, 2, 0], asked: Vec::new(), fail_at: None }
+    }
+
+    #[test]
+    fn real_gear_reads_through_upload_only() {
+        // Only the two reading requests exist, and they're 3 and 2.
+        assert_eq!(DfuRead::Status.request(), 3);
+        assert_eq!(DfuRead::Upload { block: 0, length: 64 }.request(), 2);
+
+        let img = image(10_000);
+        let mut dev = fake(img.clone());
+        assert_eq!(dfu_upload(&mut dev, 4096), Ok(img.clone()));
+        assert_eq!(dev.asked[0], DfuRead::Status);
+        assert!(dev.asked[1..].iter().enumerate().all(|(n, r)| *r == DfuRead::Upload { block: n as u16, length: 4096 }));
+        assert_eq!(dev.asked.len(), 4);
+
+        // An exact multiple of the piece size ends with an empty piece.
+        let mut dev = fake(image(8192));
+        assert_eq!(dfu_upload(&mut dev, 4096).map(|v| v.len()), Ok(8192));
+        // A silly piece size is kept within sense.
+        let mut dev = fake(image(5000));
+        assert_eq!(dfu_upload(&mut dev, 0).map(|v| v.len()), Ok(5000));
+        assert!(dev.asked.iter().all(|r| !matches!(r, DfuRead::Upload { length, .. } if *length != 64)));
+
+        // Not idle, or in error: nothing but the status is asked.
+        for status in [[0, 0, 0, 0, 5, 0], [3, 0, 0, 0, 2, 0], [0, 0, 0, 0, 10, 0]] {
+            let mut dev = fake(image(5000));
+            dev.status = status;
+            assert_eq!(dfu_upload(&mut dev, 4096), Err(BackupError::NoRead(NoRead::NotReady)));
+            assert_eq!(dev.asked, vec![DfuRead::Status]);
+        }
+        // Unplugged part way.
+        let mut dev = fake(image(20_000));
+        dev.fail_at = Some(2);
+        assert_eq!(dfu_upload(&mut dev, 4096), Err(BackupError::Unplugged));
+        // Never ends: stops at the size limit.
+        let mut dev = fake(vec![7; MAX_IMAGE + 8192]);
+        assert!(matches!(dfu_upload(&mut dev, 4096), Err(BackupError::BadSize(_))));
     }
 
     #[test]
@@ -795,7 +1057,7 @@ mod tests {
         cfg.extend([9, 4, 0, 0, 0, 1, 1, 0, 0]);
         cfg.extend([7, 0x24, 1, 1, 0, 1, 0]); // a class-specific audio descriptor
         if let Some(a) = dfu_attrs {
-            cfg.extend([9, 4, 1, 0, 0, 0xFE, 1, 1, 0]);
+            cfg.extend([9, 4, 1, 0, 0, 0xFE, 1, if a & 0x80 != 0 { 2 } else { 1 }, 0]);
             cfg.extend([9, 0x21, a, 0xe8, 0x03, 0x00, 0x10, 0x10, 0x01]);
         }
         let total = cfg.len() as u16;
@@ -807,7 +1069,8 @@ mod tests {
     #[test]
     fn dfu_is_spotted_in_descriptors() {
         assert_eq!(dfu_caps(&descriptors(None)), None);
-        assert_eq!(dfu_caps(&descriptors(Some(0b0011))), Some(DfuCaps { can_download: true, can_upload: true, transfer_size: 4096 }));
+        assert_eq!(dfu_caps(&descriptors(Some(0b0011))), Some(DfuCaps { can_download: true, can_upload: true, transfer_size: 4096, interface: 1, dfu_mode: false }));
+        assert_eq!(dfu_caps(&descriptors(Some(0x82))).map(|c| (c.dfu_mode, c.can_upload, c.can_download)), Some((true, true, false)));
         assert_eq!(dfu_caps(&descriptors(Some(0b0001))).map(|c| c.can_upload), Some(false));
         // The 0x21 after a non-DFU interface (a HID descriptor, say) doesn't count.
         let mut hid = descriptors(None);
@@ -845,12 +1108,23 @@ mod tests {
         std::fs::write(dev.join("busnum"), "1\n").unwrap();
         std::fs::write(dev.join("devnum"), "14\n").unwrap();
         std::fs::write(dev.join("descriptors"), descriptors(Some(3))).unwrap();
+        // Can switch into firmware mode: not done, it could leave it stuck.
         let r = readiness(&mic("usb:1.14"), &root);
-        assert_eq!(r.state, "waits");
-        assert!(r.text.contains("good sign"), "{}", r.text);
+        assert_eq!(r.state, "noread");
+        assert!(r.text.contains("could leave the device stuck"), "{}", r.text);
+        assert!(r.report.contains("Beacn Mic, firmware 1.3.2.40") && r.report.contains("needs a switch"), "{}", r.report);
+        // Already in firmware mode and can give it back: can be tried.
+        std::fs::write(dev.join("descriptors"), descriptors(Some(0x82))).unwrap();
+        let r = readiness(&mic("usb:1.14"), &root);
+        assert_eq!(r.state, "experimental");
+        assert!(r.text.contains("untested") && r.report.contains("can give firmware back: yes"), "{} {}", r.text, r.report);
+        std::fs::write(dev.join("descriptors"), descriptors(Some(0x80))).unwrap();
+        assert!(readiness(&mic("usb:1.14"), &root).text.contains("says it can't give its firmware back"));
         std::fs::write(dev.join("descriptors"), descriptors(None)).unwrap();
-        assert!(readiness(&mic("usb:1.14"), &root).text.contains("way of its own"));
+        let r = readiness(&mic("usb:1.14"), &root);
+        assert!(r.state == "noread" && r.text.contains("doesn't offer a way") && r.report.contains("no firmware mode"), "{r:?}");
         assert!(readiness(&mic("usb:1.15"), &root).text.contains("couldn't look"));
+        assert!(!r.report.contains(&root.display().to_string()) && !r.report.contains("SIM"));
         assert_eq!(readiness(&mic("demo:mic-1"), &root).state, "pretend");
         assert_eq!(readiness(&mic("usb:sim.2"), &root).state, "ready");
         let _ = std::fs::remove_dir_all(&root);
@@ -896,7 +1170,11 @@ mod tests {
     fn every_message_is_plain_and_has_no_path() {
         for e in [
             BackupError::Pretend,
-            BackupError::NotConfirmed,
+            BackupError::NoRead(NoRead::NotShown),
+            BackupError::NoRead(NoRead::NeedsSwitch),
+            BackupError::NoRead(NoRead::NoUpload),
+            BackupError::NoRead(NoRead::NotReady),
+            BackupError::NoRead(NoRead::CantLook),
             BackupError::Unplugged,
             BackupError::Busy,
             BackupError::NoPermission,

@@ -15,6 +15,8 @@ pub mod version;
 
 pub use flume;
 use log::debug;
+// Lantern Audio: the whole nusb, for the read-only firmware backup.
+pub use nusb;
 pub use nusb::ErrorKind as UsbError;
 pub use nusb::transfer::TransferError as UsbTransferError;
 

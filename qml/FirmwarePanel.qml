@@ -15,7 +15,8 @@ Panel {
     readonly property var t: Theme.c
     readonly property var ready: device ? JSON.parse(FirmwareBackup.readiness(device.id, device.kind, device.firmware)) : ({ state: "gone", text: "" })
     readonly property bool mine: device !== null && FirmwareBackup.for_id === device.id
-    readonly property bool canBackUp: ready.state === "ready" && !FirmwareBackup.busy
+    readonly property bool real: device !== null && device.id.indexOf("usb:") === 0 && device.id.indexOf("usb:sim.") !== 0
+    readonly property bool canBackUp: (ready.state === "ready" || ready.state === "experimental") && !FirmwareBackup.busy
     objectName: "firmwarepanel"
     height: col.implicitHeight + 40
 
@@ -26,6 +27,13 @@ Panel {
         Row {
             spacing: 8
             Txt { objectName: "firmwarehead"; text: "Firmware backup"; font.pixelSize: 17; font.weight: Font.DemiBold }
+            Rectangle {
+                objectName: "firmwareexperimental"
+                visible: box.real
+                anchors.verticalCenter: parent.verticalCenter
+                width: expTag.width + 16; height: 22; radius: 11; color: Qt.alpha(box.t.accent2, 0.18)
+                Txt { id: expTag; anchors.centerIn: parent; text: "Experimental"; font.pixelSize: 11; color: box.t.accent2 }
+            }
             Info {
                 name: "firmware"
                 anchors.verticalCenter: parent.verticalCenter
@@ -45,6 +53,12 @@ Panel {
                 text: "•  Saved with a checksum and a small info file (model, version, date), never your serial number." }
             Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: box.t.dim
                 text: "•  It's a personal copy: Lantern Audio never uploads or shares it." }
+        }
+        Txt {
+            objectName: "firmwarewarning"
+            visible: box.real
+            width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: box.t.accent2
+            text: "Experimental: backing up real Beacn gear hasn't been tested on real devices yet. It only reads and never switches or changes your device. Whatever happens, please copy the details below into a bug report so we can make it work for everyone."
         }
         Txt {
             objectName: "firmwareready"
@@ -83,6 +97,12 @@ Panel {
             visible: box.mine && FirmwareBackup.folder_name !== "" && (FirmwareBackup.outcome === "saved" || FirmwareBackup.outcome === "checked")
             width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: box.t.faint
             text: "Folder: " + FirmwareBackup.folder_name
+        }
+        ReportBox {
+            objectName: "firmwarereport"
+            visible: box.real && (box.ready.report || "") !== ""
+            width: parent.width
+            report: (box.ready.report || "") + (box.mine && FirmwareBackup.note !== "" ? " Result: " + FirmwareBackup.note : "")
         }
     }
 }
