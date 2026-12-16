@@ -53,6 +53,7 @@ Item {
 
             Section {
                 title: "Mic"; group: "mic"
+                help: "Input gain is how much sound the mic picks up. To computer is how loud your voice goes to your computer."
                 width: implicitWidth; height: implicitHeight
                 Column {
                     spacing: 10
@@ -67,12 +68,14 @@ Item {
                         }
                     }
                     Toggle { key: "mic.mute"; label: "Mute the mic" }
-                    Toggle { visible: page.studio; key: "studio.phantom"; label: "Phantom power (48 V)" }
+                    Toggle { visible: page.studio; key: "studio.phantom"; label: "Phantom power (48 V)"; helpName: "phantom"
+                        help: "Power that some microphones need through their cable, mostly condenser mics. Only turn it on if your mic needs it." }
                 }
             }
 
             Section {
                 id: eqSec
+                help: "Turns parts of your voice up or down, from deep to bright."
                 title: "Equaliser"; group: "eq"
                 width: Math.min(voiceFlow.width, 760); height: implicitHeight
                 Column {
@@ -83,6 +86,7 @@ Item {
             }
 
             Section {
+                help: "Mutes your mic while you're not talking, so quiet background sounds like a fan or keyboard don't get through."
                 title: "Noise gate"; onKey: "gate.on"; group: "gate"; width: implicitWidth; height: implicitHeight
                 hint: "Closes the mic when you're not talking"
                 Column {
@@ -92,6 +96,7 @@ Item {
                 }
             }
             Section {
+                help: "Evens out your voice, so quiet words are easier to hear and loud ones don't get too loud."
                 title: "Compressor"; onKey: "compressor.on"; group: "compressor"; width: implicitWidth; height: implicitHeight
                 Column {
                     spacing: 8
@@ -101,14 +106,17 @@ Item {
                 }
             }
             Section {
+                help: "Softens sharp \"s\" and \"sh\" sounds in your voice."
                 title: "De-esser"; onKey: "deesser.on"; group: "deesser"; width: implicitWidth; height: implicitHeight
                 Row { Knob { key: "deesser.amount" } }
             }
             Section {
+                help: "Adds a little brightness and clarity to your voice."
                 title: "Sparkle"; onKey: "exciter.on"; group: "exciter"; width: implicitWidth; height: implicitHeight
                 Row { spacing: 4; Knob { key: "exciter.amount" } Knob { key: "exciter.freq" } }
             }
             Section {
+                help: "Adds warmth and fullness to the low part of your voice."
                 title: "Low boost"; onKey: "bass.on"; group: "bass"; width: implicitWidth; height: implicitHeight
                 Row {
                     spacing: 8
@@ -122,10 +130,12 @@ Item {
                 }
             }
             Section {
+                help: "Adds extra-deep bass under your voice for a fuller, radio-style sound."
                 title: "Deep bass"; onKey: "subwoofer.on"; group: "subwoofer"; width: implicitWidth; height: implicitHeight
                 Row { Knob { key: "subwoofer.amount" } }
             }
             Section {
+                help: "Cleans out steady background noise, like a fan or hum, while you talk."
                 title: "Noise removal"; onKey: "suppressor.on"; group: "suppressor"; width: implicitWidth; height: implicitHeight
                 Row {
                     spacing: 8

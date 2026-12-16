@@ -536,6 +536,26 @@ Item {
             check("turning it back on locks the sound again", find("linknetlocksound").checked && net().lockSound === true && settings.link_lock_sound)
             check("and that's saved too", diagnostics.saved_settings().indexOf("\"link_lock_sound\": true") >= 0)
         })
+        // A small (?) beside settings most people won't know (owner, Dec 16 2026).
+        step("link help", function () {
+            var i = find("info:linknetlocksound")
+            check("the sound lock has a (?) beside it", shown(i) && i.text.indexOf("Scrambles the sound so only the PC you paired with can hear it") === 0, i ? i.text : "")
+            check("its explanation is closed until asked for", !i.bubbleOpen)
+            i.toggle()
+            check("a click or tap opens it", i.bubbleOpen)
+            check("the test app switches explain themselves too", find("info:linknettoggle").text !== "" && find("info:linknetsend").text.indexOf("never your real sound") >= 0)
+        })
+        wait()
+        shot("midnight-link-help", true)
+        step("link help closes", function () {
+            var i = find("info:linknetlocksound")
+            i.toggle()
+            check("a second click closes it", !i.bubbleOpen)
+            i.forceActiveFocus()
+            check("reaching it with Tab opens it too", i.bubbleOpen)
+            i.focus = false
+            check("and moving on closes it", !i.bubbleOpen)
+        })
         shot("midnight-link-test-another-pc")
         step("link net off", function () {
             find("linknettoggle").flip()
@@ -669,6 +689,9 @@ Item {
             check("a value out of range is refused", !ok && near(v("mic.gain"), 15) && DeviceHub.last_error !== "", DeviceHub.last_error)
             check("an unknown setting is refused", !DeviceHub.set_value("mic.loudness", 1))
             check("Studio-only controls are off for a Mic", !DeviceHub.has("studio.phantom"))
+            var parts = ["mic", "eq", "gate", "compressor", "deesser", "exciter", "bass", "subwoofer", "suppressor"]
+            var missing = parts.filter(function (g) { var i = find("info:" + g); return !i || i.text === "" })
+            check("each part of the Mic page has a plain (?) explanation", missing.length === 0, missing.join(", "))
         })
         step("mic EQ", function () {
             var eq = find("eqgraph:eq")

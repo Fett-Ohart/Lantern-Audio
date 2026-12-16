@@ -69,6 +69,7 @@ Item {
                 id: eqSec
                 visible: page.earEq
                 title: "Headphone EQ"; group: "headphones.eq"
+                help: "Changes how things sound in your headphones only. It doesn't change what others hear."
                 width: Math.min(col.width, 900); height: implicitHeight
                 Column {
                     spacing: 12
@@ -98,6 +99,7 @@ Item {
             Section {
                 visible: page.oldEq
                 title: "Headphone EQ"; group: "headphones.eq"
+                help: "Changes how things sound in your headphones only. It doesn't change what others hear."
                 width: Math.min(col.width, 900); height: implicitHeight
                 Row {
                     spacing: 30

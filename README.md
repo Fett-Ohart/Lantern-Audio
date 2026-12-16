@@ -100,6 +100,9 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   more) and lighting.
 - **Headphones:** volume, hearing your own mic, balance and a headphone EQ.
 - **Routing:** tick a box to send a channel to a mix.
+- **Plain help:** settings most people won't know, like the noise gate or
+  "Lock the sound", have a small (?) beside them. Point at it, click or tap
+  it, or reach it with Tab to read a short explanation.
 - **Lantern Link:** send sound to your other PCs and back, as described
   above. It also has a demo with pretend PCs, and a test with the Lantern
   Link test app on a PC somewhere else.

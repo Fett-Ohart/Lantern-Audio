@@ -10,6 +10,8 @@ Item {
     property string key: ""
     property string alsoKey: ""        // gets the same value (one EQ for both ears)
     property string label: ""
+    property string help: ""           // a plain explanation behind a small (?)
+    property string helpName: ""
     property bool checked: false
     signal toggled(bool on)
     readonly property var t: Theme.c
@@ -17,7 +19,7 @@ Item {
     readonly property bool on: bound ? ({ r: DeviceHub.revision, v: DeviceHub.value(key) }).v === 1 : checked
     readonly property bool enabledHere: bound ? ({ r: DeviceHub.revision, v: DeviceHub.has(key) }).v : true
     objectName: bound ? "toggle:" + key : ""
-    implicitWidth: track.width + (label ? labelText.implicitWidth + 10 : 0)
+    implicitWidth: track.width + (label ? labelText.implicitWidth + 10 : 0) + (help ? helpIcon.width + 8 : 0)
     implicitHeight: 24
     opacity: enabledHere ? 1 : 0.4
 
@@ -46,4 +48,10 @@ Item {
     }
     Txt { id: labelText; visible: sw.label !== ""; text: sw.label; x: track.width + 10; anchors.verticalCenter: parent.verticalCenter; color: sw.t.text }
     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: sw.flip() }
+    Info {
+        id: helpIcon
+        text: sw.help; name: sw.helpName
+        x: (sw.label !== "" ? labelText.x + labelText.implicitWidth : track.width) + 8
+        anchors.verticalCenter: parent.verticalCenter
+    }
 }

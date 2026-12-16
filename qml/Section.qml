@@ -14,6 +14,7 @@ Panel {
     property string onKey: ""
     property string group: ""
     property string hint: ""
+    property string help: ""           // a plain explanation behind a small (?)
     default property alias content: body.data
     readonly property bool partOn: onKey === "" ? true : ({ r: DeviceHub.revision, v: DeviceHub.value(onKey) }).v === 1
     readonly property bool available: onKey === "" ? true : ({ r: DeviceHub.revision, v: DeviceHub.has(onKey) }).v
@@ -27,6 +28,7 @@ Panel {
         x: 14; y: 12; spacing: 10
         Toggle { visible: sec.onKey !== ""; key: sec.onKey; anchors.verticalCenter: parent.verticalCenter }
         Txt { text: sec.title; font.pixelSize: 14; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+        Info { text: sec.help; name: sec.group || sec.title; anchors.verticalCenter: parent.verticalCenter }
     }
     Txt {
         id: resetText

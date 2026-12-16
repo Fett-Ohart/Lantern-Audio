@@ -61,6 +61,8 @@ Panel {
                 id: liveToggle
                 objectName: "livetoggle"
                 label: "Link with my PCs at home"
+                help: "Lets this PC find your other PCs with Lantern Audio on your home network, so you can pair them and send sound between them."
+                helpName: "livetoggle"
                 checked: home.on
                 onToggled: (v) => { if (v) LinkHub.live_start(); else LinkHub.live_stop() }
             }
@@ -183,6 +185,8 @@ Panel {
                                 onClicked: LinkHub.live_set_way(card.p.id, modelData[0])
                             }
                         }
+                        Info { name: "liveway"; anchors.verticalCenter: parent.verticalCenter
+                            text: "Pick whether this PC sends its sound to the other PC, plays sound from it, or both." }
                     }
                     Row {
                         visible: card.p.saved && (card.p.way === "send" || card.p.way === "both")
@@ -198,6 +202,8 @@ Panel {
                                 onClicked: LinkHub.live_set_mix(card.p.id, modelData[0])
                             }
                         }
+                        Info { name: "livemix"; anchors.verticalCenter: parent.verticalCenter
+                            text: "Stream mix is what your stream hears. Your mix is what you hear in your headphones. Voice chat mix is what your voice chat app hears." }
                     }
                     Txt {
                         objectName: "livesound:" + card.p.name
@@ -247,6 +253,8 @@ Panel {
         Toggle {
             objectName: "livelocksound"
             label: "Lock the sound (recommended)"
+            help: "Scrambles the sound so only the PC you paired with can hear it. Keep this on."
+            helpName: "livelocksound"
             checked: home.lockSound
             onToggled: (v) => home.lockSoundPicked(v)
         }

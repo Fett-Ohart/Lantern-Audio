@@ -133,6 +133,8 @@ Flickable {
             Toggle {
                 objectName: "linksend"
                 label: "Send demo sound both ways"
+                help: "Demo mode only: plays pretend sound between two pretend PCs on this computer, so you can see how Lantern Link works."
+                helpName: "linksend"
                 checked: page.on && page.s.sending
                 opacity: page.paired ? 1 : 0.4
                 onToggled: (v) => { if (page.paired) LinkHub.set_sending(v) }
@@ -251,6 +253,8 @@ Flickable {
             id: netToggle
             x: 20; y: netDesc.y + netDesc.height + 12
             label: "Let the test app connect"
+            help: "Lets the Lantern Link test app on another PC pair with this one and get a test sound, to check that sound gets through. Turn it off when you're done."
+            helpName: "linknettoggle"
             checked: page.netOn
             onToggled: (v) => { if (v) LinkHub.net_start(); else LinkHub.net_stop() }
         }
@@ -382,6 +386,8 @@ Flickable {
             Toggle {
                 objectName: "linknetsend"
                 label: "Send the test sound"
+                help: "Plays a short test sound on the paired PC, so you can hear that Lantern Link works. Only test sounds go out, never your real sound."
+                helpName: "linknetsend"
                 checked: page.netOn && page.n.sending
                 opacity: page.netOn && page.n.paired ? 1 : 0.4
                 onToggled: (v) => { if (page.netOn && page.n.paired) LinkHub.net_set_sending(v) }
@@ -391,6 +397,8 @@ Flickable {
             Toggle {
                 objectName: "linknetlocksound"
                 label: "Lock the sound (recommended)"
+                help: "Scrambles the sound so only the PC you paired with can hear it. Keep this on."
+                helpName: "linknetlocksound"
                 checked: page.lockSound
                 onToggled: (v) => page.lockSoundPicked(v)
             }

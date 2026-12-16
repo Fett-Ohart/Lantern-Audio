@@ -45,6 +45,7 @@ fn main() {
                 "qml/RouteCell.qml",
                 "qml/Knob.qml",
                 "qml/Toggle.qml",
+                "qml/Info.qml",
                 "qml/Section.qml",
                 "qml/KeyDrop.qml",
                 "qml/Swatches.qml",
