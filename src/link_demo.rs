@@ -212,18 +212,18 @@ impl DemoState {
     }
 }
 
-/// This PC's name, as other PCs will see it.
+/// This PC's name, as other PCs will see it: "Lantern PC" unless the
+/// person picked one on the Lantern Link page.
 pub fn this_pc_name() -> String {
-    // The self-test's screenshots go on the project page, so they show a
-    // pretend name, never the name of the PC they were taken on.
-    if std::env::var_os("LANTERN_SELFTEST").is_some() {
+    // Never the PC's own name (its hostname): that can hold a person's
+    // name. A neutral default, or a name the person picked.
+    let name = crate::app_settings::link_pc_name();
+    // The self-test's screenshots go on the project page: there the default
+    // reads as a pretend PC.
+    if std::env::var_os("LANTERN_SELFTEST").is_some() && name == crate::app_settings::DEFAULT_PC_NAME {
         return "Gaming PC (pretend)".into();
     }
-    std::fs::read_to_string("/etc/hostname")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "This PC".into())
+    name
 }
 
 /// The Link demo in the window: the copies and the thread that runs them.

@@ -121,6 +121,10 @@ pub mod qobject {
         #[qinvokable]
         fn live_stop(self: Pin<&mut LinkHub>);
 
+        /// Start again if running, so a new name for this PC is used.
+        #[qinvokable]
+        fn live_restart(self: Pin<&mut LinkHub>);
+
         #[qinvokable]
         fn live_refresh(self: Pin<&mut LinkHub>);
 
@@ -475,6 +479,13 @@ impl qobject::LinkHub {
         self.as_mut().set_live_running(false);
         self.as_mut().set_live_error(QString::default());
         self.set_live_json(QString::from("{\"on\":false}"));
+    }
+
+    fn live_restart(mut self: Pin<&mut Self>) {
+        if self.rust().live.is_some() {
+            self.as_mut().live_stop();
+            self.as_mut().live_start();
+        }
     }
 
     fn live_refresh(mut self: Pin<&mut Self>) {

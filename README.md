@@ -45,7 +45,9 @@ PCs, for example a streaming PC, and can bring sound back the other way too.
   network, and Noise to swap and pin the two PCs' keys. The sound is
   encrypted too, unless you turn that off for your home network. Over the
   internet (the test with a PC somewhere else) it's always encrypted. Only PCs you paired with can send or
-  receive, and addresses stay hidden on screen until you press Show.
+  receive, and addresses stay hidden on screen until you press Show. Other
+  PCs see this one as "Lantern PC", or a name you pick, never your
+  computer's own name.
 - **Never falls back to unlocked:** if the lock can't start, Link stops and
   offers a bug report that leaves out addresses, keys, codes and PC names.
 

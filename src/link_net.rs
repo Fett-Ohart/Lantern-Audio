@@ -296,7 +296,11 @@ impl NetState {
                     self.paired = Some(id);
                     self.asked = None;
                     self.showing = None;
-                    self.note = String::new();
+                    // The test sound starts by itself once paired, so the
+                    // other PC hears something straight away (owner's test,
+                    // Dec 16 2026: an off switch read as "no sound").
+                    self.sending = true;
+                    self.note = "Paired. The test sound is going to the other PC now.".into();
                 }
                 LinkEvent::WrongCode(_) => self.note = "That code didn't match. Check the code on the other PC and type it again.".into(),
                 LinkEvent::PairingFailed(id) => {
@@ -665,16 +669,23 @@ mod tests {
         assert!(net.enter_code("000000").is_ok());
         wait(&net, &mut app, |s, _| s["note"].as_str().unwrap().contains("didn't match"));
         net.enter_code(&format!("{} {}", &code[..3], &code[3..])).unwrap();
-        wait(&net, &mut app, |s, _| s["paired"] == true);
+        let s = wait(&net, &mut app, |s, _| s["paired"] == true);
+        // The test sound starts by itself once paired (music at first).
+        assert_eq!(s["sending"], true);
+        assert!(s["note"].as_str().unwrap().contains("test sound is going"));
         net.set_sound("leftright");
-        net.set_sending(true);
-        // The app plays what arrives; every loud block is the chosen sound.
+        // The app plays what arrives: once the chosen sound comes, every
+        // loud block after it is that sound.
         let mut heard = 0;
         for _ in 0..600 {
             app.poll();
             while let Some(b) = app.play(lantern, app.clock()) {
                 if b.sent_us != 0 && b.peaks().0 + b.peaks().1 > 0.01 {
-                    assert_eq!(identify(&b), Some(Sound::LeftRight));
+                    let which = identify(&b);
+                    if heard == 0 && which == Some(Sound::Music) {
+                        continue;
+                    }
+                    assert_eq!(which, Some(Sound::LeftRight));
                     heard += 1;
                 }
             }

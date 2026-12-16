@@ -503,6 +503,12 @@ Item {
             check("the page says the other person sees this home's address", shown(find("linknetprivacy")) && find("linknetprivacy").text.indexOf("sees your home's internet address") >= 0)
             check("and that the way in closes again", find("linknetprivacy").text.indexOf("within an hour") >= 0, find("linknetprivacy").text)
             check("there's a button to copy the address", shown(find("linknetcopy")))
+            var homeAddr = net().home || ""
+            check("a PC at home gets this PC's home address first, in big type",
+                  homeAddr === "" ? shown(find("linknethomelabel")) : (shown(find("linknethome")) && find("linknethome").text === homeAddr
+                      && find("linknethome").font.pixelSize > find("linknetaddress").font.pixelSize
+                      && find("linknethome").mapToItem(null, 0, 0).y < find("linknetaddress").mapToItem(null, 0, 0).y), homeAddr)
+            check("the router only comes up under \"For a PC in another home\"", shown(find("linknetawayhead")) && find("linknetaddress").text.indexOf("A PC at home") < 0)
             find("linknetcopy").clicked()
             check("pressing it says it's copied", find("linknetcopy").text === "Copied")
             check("music is picked at first", net().sound === "music")
@@ -549,7 +555,7 @@ Item {
         waitFor("a router that won't open it gets the steps to do it by hand", function () {
             LinkHub.net_refresh()
             var t = find("linknetaddress").text
-            return t.indexOf("forward UDP port 47800 to this PC") >= 0 && t.indexOf("203.0.113.7") >= 0
+            return t.indexOf("forward UDP port 47800 to this PC") >= 0 && t.indexOf("203.0.113.7") >= 0 && t.indexOf("PCs at home aren't affected") > 0
         }, function () { return find("linknetaddress").text })
         shot("midnight-link-router-by-hand")
         step("link net router without a time limit", function () {
@@ -574,7 +580,9 @@ Item {
             check("outside demo mode the Link page shows your PCs at home", shown(find("linkhome")))
             check("and not the pretend copies or the test panel", !shown(find("linknet")) && !shown(find("linksends")))
             check("Link at home starts switched off", !LinkHub.live_running && shown(find("liveoff")))
-            check("its off note says the name is only shared while it's on", find("liveoff").text.indexOf("tells other PCs at home its name") > 0)
+            check("its off note says the name is only shared while it's on", find("liveoff").text.indexOf("tells other PCs at home the name above") > 0)
+            check("it says your computer's own name is never sent", find("livenamenote").text.indexOf("never sends your computer's own name") >= 0)
+            check("other PCs see a neutral name, not this computer's own", find("livethispc").text === "Gaming PC (pretend)", find("livethispc").text)
             find("livetoggle").flip()
             check("switching it on starts Link at home", LinkHub.live_running, LinkHub.live_error)
             check("it uses the real lock", JSON.parse(LinkHub.live_json).lockReal === true)
@@ -622,6 +630,23 @@ Item {
             LinkHub.live_refresh()
             check("Remove unpairs it", !shown(find("liveforget:Streaming PC (pretend)")))
         })
+        step("link home rename", function () {
+            find("liverename").clicked()
+            check("Rename opens a name field", shown(find("livenamefield")) && !shown(find("livethispc")))
+            find("livenamefield").text = "  Desk PC  "
+            find("livenamesave").clicked()
+            check("the name is saved", st.settings.link_pc_name === "Desk PC", st.settings.link_pc_name)
+            check("and Link starts again with it", LinkHub.live_running, LinkHub.live_error)
+        })
+        waitFor("other PCs now see the new name", function () { LinkHub.live_refresh(); return find("livethispc").text === "Desk PC" }, function () { return find("livethispc").text })
+        step("link home rename back", function () {
+            find("liverename").clicked()
+            check("the field starts with the current name", find("livenamefield").text === "Desk PC", find("livenamefield").text)
+            find("livenamefield").text = ""
+            find("livenamesave").clicked()
+            check("an empty name goes back to the neutral one", st.settings.link_pc_name === "")
+        })
+        waitFor("and other PCs see that again", function () { LinkHub.live_refresh(); return find("livethispc").text === "Gaming PC (pretend)" }, function () { return find("livethispc").text })
         step("link home off", function () {
             find("livetoggle").flip()
             check("switching it off stops Link at home", !LinkHub.live_running && shown(find("liveoff")))

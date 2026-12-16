@@ -17,6 +17,8 @@ Flickable {
     property bool lockSound: true
     signal tryDemo()
     signal lockSoundPicked(bool on)
+    property string pcName: ""
+    signal pcNamePicked(string name)
     onLockSoundChanged: LinkHub.net_set_lock_sound(lockSound)
     readonly property var t: Theme.c
     readonly property var s: LinkHub.state_json ? JSON.parse(LinkHub.state_json) : ({ running: false })
@@ -218,25 +220,27 @@ Flickable {
         // What the home router said about letting the test app in.
         readonly property var router: page.netOn && page.n.router ? page.n.router : ({ state: "looking", outside: "", why: "", noLimit: false })
         readonly property string home: page.netOn && page.n.home ? page.n.home : ""
-        readonly property string atHome: home !== "" ? "\nA PC at home uses  " + home + "  instead." : ""
         readonly property string findMine: "Your router didn't say your internet address: search \"what is my IP\" in a web browser on this PC and send them the number it shows."
+        // Only about a PC in another home. A PC at home always uses the
+        // home address shown above it, whatever the router said, so nothing
+        // here may read as "Link doesn't work" (owner's test, Dec 16 2026).
+        readonly property string atHomeFine: " PCs at home aren't affected."
         function addressText() {
             if (!page.netOn) return ""
             var r = router
-            if (r.state === "looking") return "Asking your router to let the test app in from the internet..."
+            if (r.state === "looking") return "Asking your router to let a PC in another home connect..."
             if (r.state === "open")
-                return (r.outside !== "" ? "Your router lets the test app in while this is on. Send the other person this address:\n" + r.outside
-                                         : "Your router lets the test app in while this is on. " + findMine) + atHome
+                return r.outside !== "" ? "Your router lets it in while this is on. Send the other person this address:\n" + r.outside
+                                        : "Your router lets it in while this is on. " + findMine
             if (r.state === "shared")
-                return "Your internet provider shares one internet address between several homes (or there's a second router in front of yours), so a PC in another home can't reach this one, and nothing was opened."
-                     + (home !== "" ? "\nTesting at home still works: the other PC types  " + home : "")
+                return "Your internet provider shares one internet address between several homes (or there's a second router in front of yours), so a PC in another home can't reach this one, and nothing was opened." + atHomeFine
             if (r.state === "taken")
-                return "Another PC at home already uses port " + page.n.port + " on your router, so it can't be opened for this one. Turn this off on the other PC first, or test at home." + atHome
+                return "Another PC at home already uses port " + page.n.port + " on your router for this, so a PC in another home can't reach this one right now. Turn this off on the other PC first." + atHomeFine
             if (r.state === "none")
-                return "Your router didn't open the way in by itself (its automatic setting, called UPnP, may be off). To do it by hand, open your router's settings and forward UDP port "
-                     + page.n.port + " to this PC" + (home !== "" ? ", " + home : "") + ". Then send the other person "
-                     + (r.outside !== "" ? "this address:\n" + r.outside : "your internet address: search \"what is my IP\" in a web browser on this PC.") + atHome
-            return home !== "" ? "Give the other person this address:  " + home + "  (home network)." : "No network found. Check that this PC is online."
+                return "Your router didn't let a PC in another home in by itself (its automatic setting, called UPnP, may be off)." + atHomeFine
+                     + " If you can change your router's settings, forward UDP port " + page.n.port + " to this PC" + (home !== "" ? ", " + home : "") + ", then send the other person "
+                     + (r.outside !== "" ? "this address:\n" + r.outside : "your internet address: search \"what is my IP\" in a web browser on this PC.")
+            return ""
         }
 
         Txt { x: 20; y: 16; text: "Test with a PC somewhere else"; font.pixelSize: 16; font.weight: Font.DemiBold }
@@ -269,9 +273,34 @@ Flickable {
             id: netLeft
             x: 20; y: netToggle.y + 36; width: 520; spacing: 8
             visible: page.netOn
+            // A PC at home: the address, first and big.
+            Txt {
+                objectName: "linknethomelabel"
+                width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 13
+                text: netPanel.home !== "" ? "On a PC at home, type this address in the test app:" : "No home network found. Check that this PC is online."
+            }
+            Row {
+                spacing: 12; visible: netPanel.home !== ""
+                Txt { objectName: "linknethome"; text: netPanel.home; font.pixelSize: 26; font.weight: Font.Bold; color: page.t.accent; anchors.verticalCenter: parent.verticalCenter }
+                PillButton {
+                    objectName: "linknethomecopy"; anchors.verticalCenter: parent.verticalCenter
+                    text: copied ? "Copied" : "Copy"
+                    property bool copied: false
+                    onClicked: { copyBox.text = netPanel.home; copyBox.selectAll(); copyBox.copy(); copied = true; homeCopiedTimer.restart() }
+                    Timer { id: homeCopiedTimer; interval: 2000; onTriggered: parent.copied = false }
+                }
+            }
+            Item { width: 1; height: 2 }
+            // A PC in another home: only here does the router come up.
+            Txt {
+                objectName: "linknetawayhead"
+                visible: netPanel.addressText() !== ""
+                text: "For a PC in another home"; font.pixelSize: 13; font.weight: Font.DemiBold; color: page.t.dim
+            }
             Txt {
                 objectName: "linknetaddress"
-                width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 13
+                visible: text !== ""
+                width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim
                 text: netPanel.addressText()
             }
             PillButton {
@@ -413,6 +442,8 @@ Flickable {
         x: 24; y: 92; width: 1132
         lockSound: page.lockSound
         onLockSoundPicked: (on) => page.lockSoundPicked(on)
+        pcName: page.pcName
+        onPcNamePicked: (n) => page.pcNamePicked(n)
         onTryDemo: page.tryDemo()
     }
 

@@ -357,6 +357,9 @@ ApplicationWindow {
                 lockSound: settings.link_lock_sound
                 onTryDemo: window.setDemo(true)
                 onLockSoundPicked: (on) => { settings.link_lock_sound = on; settings.save() }
+                pcName: settings.link_pc_name
+                // Saved first, so Link starts again with the new name.
+                onPcNamePicked: (n) => { settings.link_pc_name = n; settings.save(); LinkHub.live_restart() }
             }
 
             // A profile that uses phantom power asks before turning it on,

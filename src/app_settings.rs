@@ -27,6 +27,7 @@ pub mod qobject {
         #[qproperty(bool, start_in_tray)]
         #[qproperty(bool, own_title_bar)]
         #[qproperty(bool, link_lock_sound)]
+        #[qproperty(QString, link_pc_name)]
         #[qproperty(bool, start_at_login)]
         #[qproperty(bool, started_at_login)]
         type AppSettings = super::AppSettingsRust;
@@ -66,6 +67,28 @@ pub struct Saved {
     /// Lantern Link's home-network switch: lock the sound too. On unless
     /// the person turned it off.
     pub link_lock_sound: bool,
+    /// The name Lantern Link shows other PCs at home. Empty means the
+    /// neutral default ("Lantern PC"): the PC's own name is never sent.
+    pub link_pc_name: String,
+}
+
+/// The name other PCs see when this one has none of its own.
+pub const DEFAULT_PC_NAME: &str = "Lantern PC";
+/// Longest name kept for this PC.
+pub const PC_NAME_MAX: usize = 40;
+
+/// A name as it's kept and shown: no control characters, no spaces at
+/// either end, at most `PC_NAME_MAX` characters.
+pub fn clean_pc_name(n: &str) -> String {
+    let n: String = n.chars().filter(|c| !c.is_control()).collect();
+    n.trim().chars().take(PC_NAME_MAX).collect::<String>().trim().to_string()
+}
+
+/// The name Lantern Link shows other PCs: the person's own pick, or the
+/// neutral default.
+pub fn link_pc_name() -> String {
+    let picked = settings_path().map(|p| load(&p).link_pc_name).unwrap_or_default();
+    if picked.is_empty() { DEFAULT_PC_NAME.into() } else { picked }
 }
 
 impl Default for Saved {
@@ -78,6 +101,7 @@ impl Default for Saved {
             start_in_tray: false,
             own_title_bar: true,
             link_lock_sound: true,
+            link_pc_name: String::new(),
         }
     }
 }
@@ -105,6 +129,7 @@ pub fn load(path: &Path) -> Saved {
     let start_in_tray = saved.get("start_in_tray").and_then(|v| v.as_bool()).unwrap_or(false);
     let own_title_bar = saved.get("own_title_bar").and_then(|v| v.as_bool()).unwrap_or(true);
     let link_lock_sound = saved.get("link_lock_sound").and_then(|v| v.as_bool()).unwrap_or(true);
+    let link_pc_name = clean_pc_name(saved.get("link_pc_name").and_then(|v| v.as_str()).unwrap_or(""));
     Saved {
         theme: theme.into(),
         demo,
@@ -113,6 +138,7 @@ pub fn load(path: &Path) -> Saved {
         start_in_tray,
         own_title_bar,
         link_lock_sound,
+        link_pc_name,
     }
 }
 
@@ -130,6 +156,7 @@ pub fn store(path: &Path, s: &Saved) -> std::io::Result<()> {
         "start_in_tray": s.start_in_tray,
         "own_title_bar": s.own_title_bar,
         "link_lock_sound": s.link_lock_sound,
+        "link_pc_name": s.link_pc_name,
     });
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_string_pretty(&json)?)?;
@@ -144,6 +171,7 @@ pub struct AppSettingsRust {
     start_in_tray: bool,
     own_title_bar: bool,
     link_lock_sound: bool,
+    link_pc_name: QString,
     /// Whether the login entry is there (src/autostart.rs). Not kept in
     /// the settings file: the entry itself is the setting.
     start_at_login: bool,
@@ -164,6 +192,7 @@ impl Default for AppSettingsRust {
             start_in_tray: saved.start_in_tray,
             own_title_bar: saved.own_title_bar,
             link_lock_sound: saved.link_lock_sound,
+            link_pc_name: QString::from(&saved.link_pc_name),
             start_at_login: crate::autostart::is_on(),
             started_at_login: std::env::var("LANTERN_LOGIN").is_ok_and(|v| v == "1"),
         }
@@ -181,6 +210,7 @@ impl qobject::AppSettings {
             start_in_tray: *self.start_in_tray(),
             own_title_bar: *self.own_title_bar(),
             link_lock_sound: *self.link_lock_sound(),
+            link_pc_name: clean_pc_name(&self.link_pc_name().to_string()),
         };
         if let Err(e) = store(&path, &s) {
             log::warn!("couldn't save settings to {}: {e}", path.display());
@@ -296,6 +326,24 @@ mod tests {
         assert!(load(&p).link_lock_sound);
         std::fs::write(&p, "{}").unwrap();
         assert!(load(&p).link_lock_sound);
+    }
+
+    #[test]
+    fn this_pc_s_link_name_is_neutral_by_default_and_cleaned() {
+        assert_eq!(Saved::default().link_pc_name, "");
+        let p = tmp("pc-name");
+        let s = Saved { link_pc_name: "Desk PC".into(), ..Saved::default() };
+        store(&p, &s).unwrap();
+        assert_eq!(load(&p), s);
+        // Control characters go, spaces at the ends go, and it's kept short.
+        std::fs::write(&p, "{\"link_pc_name\": \"  Stream\\nPC\\u0007  \"}").unwrap();
+        assert_eq!(load(&p).link_pc_name, "StreamPC");
+        std::fs::write(&p, format!("{{\"link_pc_name\": \"{}\"}}", "x".repeat(200))).unwrap();
+        assert_eq!(load(&p).link_pc_name.chars().count(), PC_NAME_MAX);
+        // Not a text, or missing: the default.
+        std::fs::write(&p, r#"{"link_pc_name": 5}"#).unwrap();
+        assert_eq!(load(&p).link_pc_name, "");
+        assert_eq!(clean_pc_name("   "), "");
     }
 
     #[test]

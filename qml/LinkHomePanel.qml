@@ -13,6 +13,11 @@ Panel {
     objectName: "linkhome"
     property bool lockSound: true
     signal lockSoundPicked(bool on)
+    // The name other PCs at home see; empty means "Lantern PC". Never the
+    // PC's own (host) name, since that can hold a person's name.
+    property string pcName: ""
+    signal pcNamePicked(string name)
+    property bool renaming: false
     signal tryDemo()
     readonly property var t: Theme.c
     readonly property var l: LinkHub.live_json ? JSON.parse(LinkHub.live_json) : ({ on: false })
@@ -59,10 +64,36 @@ Panel {
                 checked: home.on
                 onToggled: (v) => { if (v) LinkHub.live_start(); else LinkHub.live_stop() }
             }
-            Txt { anchors.verticalCenter: liveToggle.verticalCenter; visible: home.on; color: home.t.dim; font.pixelSize: 12
-                objectName: "livethispc"
-                text: "This PC: " + (home.on ? home.l.me.name + "  ·  " + home.l.me.short : "") }
             PillButton { objectName: "livefind"; visible: home.on; text: "Look again"; onClicked: LinkHub.live_find_now() }
+        }
+
+        // The name other PCs see, and a way to change it.
+        Row {
+            spacing: 10
+            Txt { anchors.verticalCenter: parent.verticalCenter; color: home.t.dim; font.pixelSize: 12; text: "Other PCs see this PC as:" }
+            Txt { objectName: "livethispc"; visible: !home.renaming; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 13; font.weight: Font.DemiBold
+                text: home.on && home.l.me ? home.l.me.name : (home.pcName !== "" ? home.pcName : LinkHub.pc_name()) }
+            Txt { visible: !home.renaming && home.on; anchors.verticalCenter: parent.verticalCenter; color: home.t.faint; font.pixelSize: 12; text: home.on && home.l.me ? home.l.me.short : "" }
+            PillButton { objectName: "liverename"; visible: !home.renaming; text: "Rename"
+                onClicked: { nameField.text = home.pcName; home.renaming = true; nameField.forceActiveFocus() } }
+            TextField {
+                id: nameField
+                objectName: "livenamefield"
+                visible: home.renaming
+                width: 260; height: 36; maximumLength: 40
+                placeholderText: "Lantern PC"; placeholderTextColor: home.t.faint
+                font.pixelSize: 14; font.family: Theme.font; color: home.t.text; selectByMouse: true
+                background: Rectangle { radius: Math.min(home.t.radius, 8); color: home.t.panel; border.color: nameField.activeFocus ? home.t.accent : home.t.border }
+                onAccepted: nameSave.clicked()
+            }
+            PillButton { id: nameSave; objectName: "livenamesave"; visible: home.renaming; text: "Save"; primary: true
+                onClicked: { home.renaming = false; home.pcNamePicked(nameField.text.trim()) } }
+            PillButton { objectName: "livenamecancel"; visible: home.renaming; text: "Cancel"; onClicked: home.renaming = false }
+        }
+        Txt {
+            objectName: "livenamenote"
+            width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: home.t.faint
+            text: "Lantern Audio never sends your computer's own name. Other PCs at home see the name above, so they can tell your PCs apart. Leave it empty for \"Lantern PC\"."
         }
 
         Txt {
@@ -77,7 +108,7 @@ Panel {
             objectName: "liveoff"
             visible: !home.on
             width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: home.t.faint
-            text: "While this is off, this PC doesn't look for other PCs and nothing is sent or received. While it's on, this PC tells other PCs at home its name, so they can find it."
+            text: "While this is off, this PC doesn't look for other PCs and nothing is sent or received. While it's on, this PC tells other PCs at home the name above, so they can find it."
         }
 
         Txt {
