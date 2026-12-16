@@ -160,11 +160,16 @@ devices for all four models:
    (done).
 6. **Meters** from the real sound (done).
 7. **Lantern Link with real sound** and proper encrypted pairing (mostly
-   done: the lock, finding PCs at home, two-way sound and a real home test;
-   still to come: a clearer test screen, then trying two-way sound between
-   two real PCs).
-8. **Packages** (.deb, .rpm, Arch and AppImage, then Flathub) that set up
-   device access for you, so nobody needs a terminal.
+   done: the lock, finding PCs at home, two-way sound, a clearer test screen
+   and a real home test; still to come: trying two-way sound between two
+   real PCs).
+8. **Packages** that set up device access for you, so nobody needs a
+   terminal (mostly done: a .deb and a one-file AppImage with Qt inside both
+   build and check out, Arch and Fedora files are written, and when your
+   gear is locked the app offers one button, "Allow Lantern Audio to use
+   your Beacn gear", that asks for your password and adds the rule; still
+   to come: Flathub). See
+   [packaging/README.md](packaging/README.md).
 
 Also planned: an optional mic mute hotkey (off by default), a privacy-safe
 bug report button for the whole app, SteamOS Gaming Mode support, two of the
@@ -175,9 +180,10 @@ here.
 
 ## Running it
 
-There are no ready-made packages yet. Packages (.deb, .rpm, Arch and an
-AppImage) are planned, so that nobody needs a terminal to install it. For now
-you build it from source:
+There are no ready-made downloads yet. The scripts in
+[packaging/](packaging/README.md) build a .deb and an AppImage (the AppImage
+needs glibc 2.39 or newer: SteamOS 3.6+, Linux Mint 22+, Ubuntu 24.04+,
+Fedora 40+). To build it from source:
 
 ```
 cargo build --release

@@ -24,6 +24,7 @@ Item {
     property string simStudio: ""
     property string simMic: ""
     property string simOld: ""
+    property string simLocked: ""
     property real gainBefore: 0
     property string confBefore: ""
     readonly property var pageNames: ["mixer", "devices", "channel", "mic", "headphones", "routing", "settings", "link"]
@@ -954,6 +955,62 @@ Item {
             check("it can be unplugged", DeviceHub.sim_unplug(st.simOld))
         })
         waitFor("the older Studio goes away", function () { return !win.devices.some((d) => d.serial === st.simOld) })
+
+        // Gear the computer keeps locked: the allow button (stage 8).
+        step("gear without permission plugged in", function () {
+            check("nothing is allowed yet", UsbAccess.installed === "no" && UsbAccess.pretend_rule() === "", UsbAccess.installed)
+            st.simLocked = DeviceHub.sim_plug("mixcreate:noperm")
+        })
+        waitFor("a device without permission says so", function () {
+            return win.devices.some((d) => d.error === UsbAccess.permission_problem()) && !DeviceHub.scanning
+        }, function () { return JSON.stringify(win.devices) })
+        step("the allow button", function () {
+            check("the allow panel comes up by itself", shown(find("accesspanel")))
+            check("it says why, in plain words", find("accesswhy").text.indexOf("keeps USB devices locked until you let an app use them") >= 0
+                  && find("accesswhy").text.indexOf("without running as admin") >= 0)
+            check("the button says what it does", shown(find("accessallow")) && find("accessallow").text === "Allow Lantern Audio to use your Beacn gear")
+            check("the device points to the button", UsbAccess.permission_problem().indexOf("Allow Lantern Audio to use your Beacn gear") >= 0)
+        })
+        shot("midnight-devices-allow")
+        step("closing the password box", function () {
+            UsbAccess.pretend("cancel", false)
+            find("accessallow").clicked()
+        })
+        waitFor("closing the password box changes nothing", function () { return UsbAccess.outcome === "cancelled" })
+        step("SteamOS without a password", function () {
+            check("it says nothing was changed", find("accessnote").text.indexOf("Nothing was changed") === 0 && UsbAccess.installed === "no", find("accessnote").text)
+            UsbAccess.pretend("notallowed", true)
+            find("accessallow").clicked()
+        })
+        waitFor("SteamOS without a password gets plain steps", function () { return UsbAccess.outcome === "notallowed" })
+        step("allowing", function () {
+            check("SteamOS's steps need no terminal", find("accessnote").text.indexOf("Open System Settings, go to Users, pick your user and choose Change Password") >= 0, find("accessnote").text)
+            UsbAccess.pretend("ok", false)
+            find("accessallow").clicked()
+        })
+        waitFor("the rule goes in once the password is given", function () { return UsbAccess.outcome === "done" && UsbAccess.installed === "app" })
+        step("the rule", function () {
+            var r = UsbAccess.pretend_rule()
+            check("the rule file is the fixed Beacn-only rule", r.indexOf('SUBSYSTEM=="usb", ATTRS{idVendor}=="33ae", TAG+="uaccess"') >= 0, r)
+            check("it says it worked and what to do if the gear doesn't show", find("accessnote").text.indexOf("Done. Lantern Audio can now use your Beacn gear") === 0, find("accessnote").text)
+            DeviceHub.sim_fix(st.simLocked)
+            DeviceHub.refresh()
+        })
+        waitFor("the gear opens once it's allowed", function () {
+            return win.devices.some((d) => d.serial === st.simLocked && d.error === "") && !DeviceHub.scanning
+        }, function () { return JSON.stringify(win.devices) })
+        step("", function () { win.page = 6 })
+        wait()
+        step("the rule can be removed in Settings", function () {
+            check("Settings says the rule is there and can be removed", shown(find("accessremove")) && find("accesssettings").text.indexOf("one small rule file") >= 0)
+            find("accessremove").clicked()
+        })
+        waitFor("removing it asks for the password and takes it out", function () { return !UsbAccess.asking && UsbAccess.installed === "no" && UsbAccess.pretend_rule() === "" })
+        step("removed", function () {
+            check("Settings says nothing is added now", !shown(find("accessremove")) && find("accesssettings").text.indexOf("hasn't added anything") >= 0)
+            check("the locked device can be unplugged", DeviceHub.sim_unplug(st.simLocked))
+            win.page = 1
+        })
         step("other app closed", function () {
             DeviceHub.sim_fix(st.simMic)
             DeviceHub.refresh()

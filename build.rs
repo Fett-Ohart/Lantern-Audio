@@ -46,6 +46,7 @@ fn main() {
                 "qml/Knob.qml",
                 "qml/Toggle.qml",
                 "qml/Info.qml",
+                "qml/AccessPanel.qml",
                 "qml/Section.qml",
                 "qml/KeyDrop.qml",
                 "qml/Swatches.qml",
@@ -61,7 +62,7 @@ fn main() {
                 "qml/LinkPage.qml",
                 "qml/ProfileMenu.qml",
             ]))
-        .files(["src/app_instance.rs", "src/app_settings.rs", "src/device_hub.rs", "src/diagnostics.rs", "src/link_hub.rs", "src/sound_hub.rs"])
+        .files(["src/app_instance.rs", "src/app_settings.rs", "src/device_hub.rs", "src/diagnostics.rs", "src/link_hub.rs", "src/sound_hub.rs", "src/usb_access.rs"])
         // The tray icon (PNG, so it shows even where Qt's SVG support isn't
         // installed) and the app's font.
         .qrc_resources([

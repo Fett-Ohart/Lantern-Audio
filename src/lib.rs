@@ -29,6 +29,7 @@ mod pw_config;
 mod schema;
 mod sound_graph;
 mod sound_hub;
+mod usb_access;
 mod usb_backend;
 
 use anyhow::Result;

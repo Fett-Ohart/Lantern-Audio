@@ -1,0 +1,94 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Build a .deb for Debian, Ubuntu, Linux Mint and friends, using only the
+# system's own tools (cargo, dpkg-deb, dpkg-shlibdeps). The package uses the
+# system's Qt 6 (6.4 or newer) and PipeWire, and installs the udev rule, so
+# Beacn gear works without the in-app allow button.
+#
+#   sh packaging/deb/build-deb.sh [output folder]
+#
+# Built on Ubuntu 24.04 it suits Ubuntu 24.04, Linux Mint 22 and newer,
+# and Debian 13. Build it on the oldest system you want to support.
+set -eu
+here=$(cd "$(dirname "$0")/../.." && pwd)
+out=${1:-$here/target/packages}
+target=${CARGO_TARGET_DIR:-$here/target}
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$here/Cargo.toml" | head -n 1)
+arch=$(dpkg --print-architecture)
+id=io.github.fett_ohart.LanternAudio
+
+cargo build --release --locked -p lantern-audio --manifest-path "$here/Cargo.toml"
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+root=$work/lantern-audio
+install -Dm755 "$target/release/lantern-audio" "$root/usr/bin/lantern-audio"
+strip --strip-unneeded "$root/usr/bin/lantern-audio" 2>/dev/null || true
+install -Dm644 "$here/packaging/linux/$id.desktop" "$root/usr/share/applications/$id.desktop"
+install -Dm644 "$here/packaging/linux/$id.metainfo.xml" "$root/usr/share/metainfo/$id.metainfo.xml"
+for s in 32 64 256; do
+    install -Dm644 "$here/assets/lantern-$s.png" "$root/usr/share/icons/hicolor/${s}x$s/apps/$id.png"
+done
+install -Dm644 "$here/assets/lantern.svg" "$root/usr/share/icons/hicolor/scalable/apps/$id.svg"
+install -Dm644 "$here/packaging/udev/70-lantern-audio-beacn.rules" "$root/usr/lib/udev/rules.d/70-lantern-audio-beacn.rules"
+install -Dm644 "$here/LICENSE" "$root/usr/share/doc/lantern-audio/LICENSE"
+install -Dm644 "$here/THIRD_PARTY_NOTICES.md" "$root/usr/share/doc/lantern-audio/THIRD_PARTY_NOTICES.md"
+install -Dm644 "$here/AUTHORS" "$root/usr/share/doc/lantern-audio/AUTHORS"
+cat > "$root/usr/share/doc/lantern-audio/copyright" <<COPY
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Lantern Audio
+Source: https://github.com/Fett-Ohart/Lantern-Audio
+
+Files: *
+Copyright: 2026 Lantern Audio contributors (see AUTHORS)
+License: GPL-3.0-or-later
+ See /usr/share/common-licenses/GPL-3. Libraries copied into the program
+ keep their own licenses; see THIRD_PARTY_NOTICES.md.
+COPY
+
+# Libraries the program links to, worked out by the system's own tool.
+mkdir -p "$work/debian"
+printf 'Source: lantern-audio\n' > "$work/debian/control"
+shlibs=$(cd "$work" && dpkg-shlibdeps -O -e"$root/usr/bin/lantern-audio" 2>/dev/null | sed -n 's/^shlibs:Depends=//p')
+# QML modules the window uses, which the linker can't see.
+qml="qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-templates, qml6-module-qtquick-window, qml6-module-qtqml-workerscript, qml6-module-qt-labs-platform, qt6-qpa-plugins"
+
+mkdir -p "$root/DEBIAN"
+size=$(du -sk "$root/usr" | cut -f1)
+cat > "$root/DEBIAN/control" <<CTRL
+Package: lantern-audio
+Version: $version
+Architecture: $arch
+Maintainer: Joshua C <107557387+Fett-Ohart@users.noreply.github.com>
+Installed-Size: $size
+Depends: $shlibs, $qml
+Recommends: pipewire, pipewire-bin, wireplumber, qt6-wayland, pkexec | policykit-1
+Section: sound
+Priority: optional
+Homepage: https://github.com/Fett-Ohart/Lantern-Audio
+Description: Unofficial Linux app for Beacn audio gear
+ Lantern Audio is a free, unofficial native Linux app for Beacn Mic,
+ Studio, Mix and Mix Create: a mixer with your mix and a stream mix, mic
+ and headphone settings, lighting, profiles, and Lantern Link for sending
+ sound between your own PCs. It is not made by or affiliated with Beacn.
+CTRL
+cat > "$root/DEBIAN/postinst" <<'POST'
+#!/bin/sh
+set -e
+if [ "$1" = configure ] && command -v udevadm >/dev/null 2>&1; then
+    udevadm control --reload-rules || true
+    udevadm trigger --subsystem-match=usb --attr-match=idVendor=33ae || true
+fi
+POST
+cat > "$root/DEBIAN/postrm" <<'POST'
+#!/bin/sh
+set -e
+if [ "$1" = remove ] && command -v udevadm >/dev/null 2>&1; then
+    udevadm control --reload-rules || true
+fi
+POST
+chmod 755 "$root/DEBIAN/postinst" "$root/DEBIAN/postrm"
+
+mkdir -p "$out"
+dpkg-deb --root-owner-group --build "$root" "$out/lantern-audio_${version}_$arch.deb"
+echo "Built $out/lantern-audio_${version}_$arch.deb"

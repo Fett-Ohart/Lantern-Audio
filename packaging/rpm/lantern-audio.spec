@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Fedora / openSUSE package. Not yet built on a real Fedora system; please
+# report problems.
+Name:           lantern-audio
+Version:        0.1.0
+Release:        1%{?dist}
+Summary:        Unofficial Linux app for Beacn audio gear
+License:        GPL-3.0-or-later
+URL:            https://github.com/Fett-Ohart/Lantern-Audio
+Source0:        %{url}/archive/refs/heads/main.tar.gz#/Lantern-Audio-main.tar.gz
+BuildRequires:  cargo, rust, clang, qt6-qtbase-devel, qt6-qtdeclarative-devel, systemd-rpm-macros
+Requires:       qt6-qtbase, qt6-qtdeclarative, pipewire, wireplumber
+Recommends:     qt6-qtwayland, polkit
+
+%description
+Lantern Audio is a free, unofficial native Linux app for Beacn Mic, Studio,
+Mix and Mix Create, with Lantern Link for sending sound between your own
+PCs. It is not made by or affiliated with Beacn.
+
+%prep
+%autosetup -n Lantern-Audio-main
+
+%build
+cargo build --release --locked -p lantern-audio
+
+%install
+id=io.github.fett_ohart.LanternAudio
+install -Dm755 target/release/lantern-audio %{buildroot}%{_bindir}/lantern-audio
+install -Dm644 packaging/linux/$id.desktop %{buildroot}%{_datadir}/applications/$id.desktop
+install -Dm644 packaging/linux/$id.metainfo.xml %{buildroot}%{_metainfodir}/$id.metainfo.xml
+for s in 32 64 256; do
+    install -Dm644 assets/lantern-$s.png %{buildroot}%{_datadir}/icons/hicolor/${s}x$s/apps/$id.png
+done
+install -Dm644 assets/lantern.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/$id.svg
+install -Dm644 packaging/udev/70-lantern-audio-beacn.rules %{buildroot}%{_udevrulesdir}/70-lantern-audio-beacn.rules
+
+%post
+%udev_rules_update
+
+%postun
+%udev_rules_update
+
+%files
+%license LICENSE THIRD_PARTY_NOTICES.md
+%{_bindir}/lantern-audio
+%{_datadir}/applications/io.github.fett_ohart.LanternAudio.desktop
+%{_metainfodir}/io.github.fett_ohart.LanternAudio.metainfo.xml
+%{_datadir}/icons/hicolor/*/apps/io.github.fett_ohart.LanternAudio.*
+%{_udevrulesdir}/70-lantern-audio-beacn.rules
+
+%changelog
+* Wed Dec 16 2026 Joshua C <107557387+Fett-Ohart@users.noreply.github.com> - 0.1.0-1
+- First package.

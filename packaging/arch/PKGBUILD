@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Arch Linux package (not for SteamOS: there the AppImage is the way, since
+# SteamOS updates replace system packages). Not yet built on a real Arch
+# system; please report problems.
+pkgname=lantern-audio
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Unofficial Linux app for Beacn audio gear, with Lantern Link built in"
+arch=('x86_64')
+url="https://github.com/Fett-Ohart/Lantern-Audio"
+license=('GPL-3.0-or-later')
+depends=('qt6-base' 'qt6-declarative' 'pipewire' 'wireplumber' 'gcc-libs' 'glibc')
+optdepends=('qt6-wayland: Wayland desktops' 'polkit: the in-app allow button')
+makedepends=('cargo' 'git' 'clang')
+source=("git+https://github.com/Fett-Ohart/Lantern-Audio.git")
+sha256sums=('SKIP')
+
+build() {
+    cd Lantern-Audio
+    cargo build --release --locked -p lantern-audio
+}
+
+check() {
+    cd Lantern-Audio
+    cargo test --release --locked -p lantern-link -p lantern-lock
+}
+
+package() {
+    cd Lantern-Audio
+    local id=io.github.fett_ohart.LanternAudio
+    install -Dm755 target/release/lantern-audio "$pkgdir/usr/bin/lantern-audio"
+    install -Dm644 "packaging/linux/$id.desktop" "$pkgdir/usr/share/applications/$id.desktop"
+    install -Dm644 "packaging/linux/$id.metainfo.xml" "$pkgdir/usr/share/metainfo/$id.metainfo.xml"
+    for s in 32 64 256; do
+        install -Dm644 "assets/lantern-$s.png" "$pkgdir/usr/share/icons/hicolor/${s}x$s/apps/$id.png"
+    done
+    install -Dm644 assets/lantern.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/$id.svg"
+    install -Dm644 packaging/udev/70-lantern-audio-beacn.rules "$pkgdir/usr/lib/udev/rules.d/70-lantern-audio-beacn.rules"
+    install -Dm644 THIRD_PARTY_NOTICES.md "$pkgdir/usr/share/licenses/$pkgname/THIRD_PARTY_NOTICES.md"
+}

@@ -1,7 +1,12 @@
 # Device access (udev)
 
-Newer systems (systemd 257.7 and later) already let you use Beacn devices.
-On older systems, install the rule once:
+Newer systems (systemd 257.7 and later) already let you use Beacn devices,
+and Lantern Audio's packages install this rule themselves. With the
+AppImage, Lantern Audio offers a button on the Devices page, "Allow Lantern
+Audio to use your Beacn gear", which adds the rule after asking for your
+password, with no terminal. Settings can remove it again.
+
+To add it by hand instead:
 
 ```
 sudo cp packaging/udev/70-lantern-audio-beacn.rules /etc/udev/rules.d/

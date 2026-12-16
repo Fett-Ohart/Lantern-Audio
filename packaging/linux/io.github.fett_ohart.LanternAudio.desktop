@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Lantern Audio
+GenericName=Audio mixer for Beacn gear
+Comment=Mixer, mic settings and Lantern Link for Beacn Mic, Studio, Mix and Mix Create
+Exec=lantern-audio
+Icon=io.github.fett_ohart.LanternAudio
+Terminal=false
+Categories=AudioVideo;Audio;Mixer;
+Keywords=Beacn;mixer;microphone;audio;stream;PipeWire;
+StartupWMClass=lantern-audio
+SingleMainWindow=true

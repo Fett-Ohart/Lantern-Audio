@@ -147,6 +147,31 @@ Flickable {
             text: "With your desktop's title bar on Wayland, its minimize button uses the taskbar, because the desktop doesn't tell apps when it's pressed. To hide to the tray, click the tray icon or the tray button at the bottom left, or switch back to Lantern Audio's own title bar."
         }
         Item { width: 1; height: 14 }
+        Txt { text: "Beacn gear access"; font.pixelSize: 16; font.weight: Font.DemiBold }
+        Txt {
+            objectName: "accesssettings"
+            width: parent.width; wrapMode: Text.WordWrap; color: page.t.dim
+            text: UsbAccess.installed === "package"
+                ? "Your Lantern Audio package lets this app use your Beacn gear. Removing the package removes that too."
+                : UsbAccess.installed === "app"
+                ? "You allowed Lantern Audio to use your Beacn gear, with one small rule file. Removing it locks your Beacn gear again until you allow it."
+                : "Lantern Audio hasn't added anything. On many systems your Beacn gear works as it is; if it can't be opened, the Devices page offers a button to allow it."
+        }
+        PillButton {
+            objectName: "accessremove"
+            visible: UsbAccess.installed === "app"
+            enabled: !UsbAccess.asking
+            text: UsbAccess.asking ? "Waiting for your password…" : "Remove the rule"
+            onClicked: UsbAccess.remove()
+        }
+        Txt {
+            objectName: "accesssettingsnote"
+            visible: text !== "" && !UsbAccess.asking
+            width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12
+            color: UsbAccess.outcome === "done" || UsbAccess.outcome === "cancelled" ? page.t.dim : page.t.danger
+            text: UsbAccess.note
+        }
+        Item { width: 1; height: 14 }
         Txt { text: "Sound devices"; font.pixelSize: 16; font.weight: Font.DemiBold }
         Txt { width: parent.width; wrapMode: Text.WordWrap; color: page.t.dim
             text: "Lantern Audio can add its channels to your computer's sound settings, so any app can play into Chat, Music, Game and the others, and its mixes show up as microphones for voice chat and recording. It adds one small file in your home folder and changes nothing else. Turning it off removes the file." }

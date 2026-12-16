@@ -37,7 +37,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// The device is there but this user isn't allowed to open it.
-pub const PROBLEM_PERMISSION: &str = "Lantern Audio isn't allowed to open this device yet. The installer adds the rule that allows it. After installing, unplug the device and plug it back in.";
+pub const PROBLEM_PERMISSION: &str = "Lantern Audio isn't allowed to open this device yet. Press \"Allow Lantern Audio to use your Beacn gear\" on the Devices page, then press Look again.";
 /// Another program holds the device.
 pub const PROBLEM_BUSY: &str = "Another app is using this device right now, for example Beacn Utility. Close that app, then press Look again.";
 /// Unplugged while it was being read.

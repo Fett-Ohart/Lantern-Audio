@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+<component type="desktop-application">
+  <id>io.github.fett_ohart.LanternAudio</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Lantern Audio</name>
+  <summary>Unofficial Linux app for Beacn audio gear</summary>
+  <developer id="io.github.fett_ohart">
+    <name>Joshua C</name>
+  </developer>
+  <description>
+    <p>
+      Lantern Audio is a free, unofficial native Linux app for Beacn Mic,
+      Studio, Mix and Mix Create. It has a mixer with your mix and a stream
+      mix, mic and headphone settings, lighting, profiles, and Lantern Link
+      for sending sound between your own PCs.
+    </p>
+    <p>
+      Lantern Audio is an independent project. It is not made by, approved
+      by or affiliated with Beacn.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.fett_ohart.LanternAudio.desktop</launchable>
+  <url type="homepage">https://github.com/Fett-Ohart/Lantern-Audio</url>
+  <url type="bugtracker">https://github.com/Fett-Ohart/Lantern-Audio/issues</url>
+  <content_rating type="oars-1.1"/>
+  <provides>
+    <binary>lantern-audio</binary>
+    <modalias>usb:v33AEp*</modalias>
+  </provides>
+  <releases>
+    <release version="0.1.0" date="2026-12-16" type="development"/>
+  </releases>
+</component>
