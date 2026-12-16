@@ -8,11 +8,13 @@ Rectangle {
     id: b
     property string text: ""
     property bool primary: false
+    // A step that can't be taken back (putting firmware on a device).
+    property bool danger: false
     signal clicked()
     readonly property var t: Theme.c
     width: label.width + 32; height: 36; radius: Math.min(t.radius, 18)
-    color: primary ? t.accent : (area.containsMouse ? t.panel2 : t.panel)
-    border.color: primary ? t.accent : t.border
+    color: primary ? t.accent : danger ? Qt.alpha(t.danger, area.containsMouse ? 0.26 : 0.16) : (area.containsMouse ? t.panel2 : t.panel)
+    border.color: primary ? t.accent : danger ? t.danger : t.border
     // A button that can't be used now looks faded, as switches and knobs do.
     opacity: enabled ? 1 : 0.4
     // Reachable with Tab and usable with Space or Enter; the ring shows only
@@ -29,6 +31,6 @@ Rectangle {
         visible: b.activeFocus; anchors.fill: parent; anchors.margins: -3; radius: b.radius + 3
         color: "transparent"; border.width: 1; border.color: b.t.accent
     }
-    Txt { id: label; anchors.centerIn: parent; text: b.text; font.weight: Font.DemiBold; color: b.primary ? b.t.onAccent : b.t.text }
+    Txt { id: label; anchors.centerIn: parent; text: b.text; font.weight: Font.DemiBold; color: b.primary ? b.t.onAccent : b.danger ? b.t.danger : b.t.text }
     MouseArea { id: area; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: b.clicked() }
 }

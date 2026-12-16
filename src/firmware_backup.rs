@@ -1,20 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Lantern Audio contributors
 //! Firmware backup: read a device's firmware and save a copy where the
-//! person picks. Read-only.
+//! person picks. Making a backup is read-only.
 //!
 //! The owner's plan (Dec 16 2026): Lantern reads the device's firmware and
 //! saves it, with a checksum and a small info file, to a folder the person
-//! picks. Putting firmware back (writing it to a device) is a separate
-//! decision for the project owner, so this module has no way to write to a
-//! device at all, and nothing here sends a packet to one.
+//! picks. Later that day the project owner asked for putting a backup back
+//! too (`firmware_restore.rs`, very experimental). The writing pieces here
+//! are [`DfuWrite`] and [`dfu_download`], used only by that module; on real
+//! gear the port refuses them until [`unlock_real_writes`] is turned on
+//! (through the window's three warnings, until Lantern Audio closes).
 //!
 //! Real gear (EXPERIMENTAL, the project owner, Dec 16 2026: keep features in
 //! so testers can try them, and "Add the switch"): the standard USB
 //! firmware mode (DFU). Its two reading requests, GETSTATUS and UPLOAD, go
 //! through [`DfuPort`], which can't send anything else. Switching a device
 //! into firmware mode and back (DETACH, a USB reset) is in
-//! `firmware_switch.rs`. Nothing here or there can write firmware. Nobody
+//! `firmware_switch.rs`. A backup never sends DNLOAD, CLRSTATUS or ABORT. Nobody
 //! upstream has documented how Beacn gear gives firmware back (checked Dec
 //! 16 2026: beacn-lib and beacn-utility have no firmware read), so this is
 //! untested on real gear and the window says so. Simulated devices
@@ -127,6 +129,18 @@ pub enum BackupError {
     WrongModel { backup: String, device: String },
     /// The person pressed Stop.
     Cancelled,
+    /// The device says it can't take firmware back.
+    NoDownload,
+    /// Putting firmware back on real gear hasn't been unlocked.
+    RealWriteLocked,
+    /// The device refused the new firmware before anything was written.
+    WriteRefused,
+    /// Putting firmware back stopped part way.
+    WriteFailed,
+    /// After putting it back, what's on the device isn't the backup.
+    WriteMismatch,
+    /// A backup from a simulated device for real gear, or the other way.
+    WrongKindOfBackup { simulated: bool },
 }
 
 impl fmt::Display for BackupError {
@@ -145,6 +159,17 @@ impl fmt::Display for BackupError {
             BackupError::BadBackup(why) => write!(f, "This isn't a good firmware backup: {why}."),
             BackupError::WrongModel { backup, device } => write!(f, "This backup is from a {backup}, not a {device}."),
             BackupError::Cancelled => write!(f, "Stopped, so no backup was made."),
+            BackupError::NoDownload => write!(f, "This device says it can't take firmware back. Nothing was changed."),
+            BackupError::RealWriteLocked => write!(f, "Putting firmware back on real gear is switched off. Nothing was changed."),
+            BackupError::WriteRefused => write!(f, "The device said no to taking the firmware, so nothing was written."),
+            BackupError::WriteFailed => write!(f, "Putting the firmware back stopped part way."),
+            BackupError::WriteMismatch => write!(f, "After putting the firmware back, what's on the device doesn't match the backup."),
+            BackupError::WrongKindOfBackup { simulated: true } => {
+                write!(f, "This backup is a made-up test image from a simulated device, so it can't go on real gear. Nothing was changed.")
+            }
+            BackupError::WrongKindOfBackup { simulated: false } => {
+                write!(f, "This backup is from real gear, so it can't go on a simulated device. Nothing was changed.")
+            }
         }
     }
 }
@@ -212,6 +237,31 @@ impl DfuRead {
     }
 }
 
+/// The requests that put firmware back (standard USB firmware mode, DFU
+/// 1.1). Only `dfu_download` sends them, and only after every check in
+/// `firmware_restore.rs` has passed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DfuWrite<'a> {
+    /// DNLOAD (request 1): the next piece of firmware. An empty piece says
+    /// the firmware is all there.
+    Download { block: u16, data: &'a [u8] },
+    /// CLRSTATUS (request 4): clear an error so the device is idle again.
+    ClearStatus,
+    /// ABORT (request 6): drop an unfinished download and go back to idle.
+    Abort,
+}
+
+impl DfuWrite<'_> {
+    /// bRequest for the SETUP packet.
+    pub fn request(self) -> u8 {
+        match self {
+            DfuWrite::Download { .. } => 1,
+            DfuWrite::ClearStatus => 4,
+            DfuWrite::Abort => 6,
+        }
+    }
+}
+
 /// What went wrong talking to the device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PortError {
@@ -231,10 +281,107 @@ impl From<PortError> for BackupError {
     }
 }
 
-/// A firmware-mode interface that can only be asked to read: device-to-host
-/// class requests to one interface, nothing else.
+/// A firmware-mode interface: class requests to one interface, nothing
+/// else. Reads are always allowed; a port that can't put firmware back
+/// refuses every write.
 pub trait DfuPort {
     fn read(&mut self, req: DfuRead) -> Result<Vec<u8>, PortError>;
+    fn write(&mut self, req: DfuWrite) -> Result<(), PortError> {
+        let _ = req;
+        Err(PortError::Refused)
+    }
+}
+
+/// How the device is doing, from GETSTATUS.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DfuStatus {
+    /// bStatus: 0 is OK.
+    pub status: u8,
+    /// How long to wait before asking again, in ms.
+    pub poll_ms: u32,
+    /// bState: 2 idle, 4 busy taking a piece, 5 ready for the next piece,
+    /// 6/7 finishing, 8 waiting for a reset, 10 error.
+    pub state: u8,
+}
+
+fn get_status(port: &mut dyn DfuPort) -> Result<DfuStatus, BackupError> {
+    let b = port.read(DfuRead::Status).map_err(write_error)?;
+    if b.len() < 6 {
+        return Err(BackupError::WriteFailed);
+    }
+    Ok(DfuStatus { status: b[0], poll_ms: u32::from_le_bytes([b[1], b[2], b[3], 0]), state: b[4] })
+}
+
+fn write_error(e: PortError) -> BackupError {
+    match e {
+        PortError::Gone => BackupError::Unplugged,
+        _ => BackupError::WriteFailed,
+    }
+}
+
+/// The longest a device may ask to be left alone between pieces.
+const MAX_POLL_MS: u32 = 5_000;
+/// How many times to ask while one piece or the finish is under way.
+const MAX_POLLS: u32 = 200;
+
+/// Put a firmware image on a device in firmware mode, piece by piece
+/// (DFU 1.1 download). The device must be idle (an old error is cleared
+/// first). `wrote` hears how many bytes are on the device so far.
+/// `wait` waits as long as the device asks between pieces.
+///
+/// Errors: `WriteRefused` if the device said no before the first piece was
+/// taken (nothing changed); `WriteFailed` or `Unplugged` after that (the
+/// device may now hold only part of it).
+pub fn dfu_download(port: &mut dyn DfuPort, image: &[u8], transfer_size: u16, wrote: &mut dyn FnMut(usize), wait: &mut dyn FnMut(u64)) -> Result<(), BackupError> {
+    check_size(image.len())?;
+    let mut st = get_status(port)?;
+    if st.state == 10 || st.status != 0 {
+        port.write(DfuWrite::ClearStatus).map_err(write_error)?;
+        st = get_status(port)?;
+    }
+    if st.state != 2 {
+        let _ = port.write(DfuWrite::Abort);
+        st = get_status(port)?;
+    }
+    if st.state != 2 || st.status != 0 {
+        return Err(BackupError::WriteRefused);
+    }
+    let length = usize::from(transfer_size.clamp(64, 4096));
+    let mut block: u16 = 0;
+    let mut sent = 0;
+    for piece in image.chunks(length) {
+        let first = sent == 0;
+        let refused = |e: BackupError| if first && e != BackupError::Unplugged { BackupError::WriteRefused } else { e };
+        port.write(DfuWrite::Download { block, data: piece }).map_err(|e| refused(write_error(e)))?;
+        settle_piece(port, wait, &[5]).map_err(refused)?;
+        sent += piece.len();
+        wrote(sent);
+        block = block.wrapping_add(1);
+    }
+    // The empty piece: the firmware is all there. The device then checks
+    // and keeps it, and is idle again or waits for a reset.
+    port.write(DfuWrite::Download { block, data: &[] }).map_err(write_error)?;
+    settle_piece(port, wait, &[2, 8])
+}
+
+/// Ask how the device is doing until it reaches one of `done`, waiting as
+/// long as it asks in between.
+fn settle_piece(port: &mut dyn DfuPort, wait: &mut dyn FnMut(u64), done: &[u8]) -> Result<(), BackupError> {
+    for _ in 0..MAX_POLLS {
+        let st = get_status(port)?;
+        if st.status != 0 || st.state == 10 {
+            return Err(BackupError::WriteFailed);
+        }
+        if done.contains(&st.state) {
+            return Ok(());
+        }
+        // 4: busy with a piece; 6, 7: finishing.
+        if !matches!(st.state, 4 | 6 | 7) {
+            return Err(BackupError::WriteFailed);
+        }
+        wait(u64::from(st.poll_ms.clamp(1, MAX_POLL_MS)));
+    }
+    Err(BackupError::WriteFailed)
 }
 
 /// Read the whole firmware through UPLOAD, piece by piece, until the device
@@ -276,6 +423,26 @@ pub(crate) struct UsbPort {
 }
 
 impl DfuPort for UsbPort {
+    /// Writes reach real gear only while they're unlocked (see
+    /// [`unlock_real_writes`]); otherwise every write is refused here too.
+    fn write(&mut self, req: DfuWrite) -> Result<(), PortError> {
+        use beacn_lib::nusb::transfer::{ControlOut, ControlType, Recipient, TransferError};
+        use beacn_lib::nusb::MaybeFuture;
+        if !real_writes_unlocked() {
+            return Err(PortError::Refused);
+        }
+        let (value, data): (u16, &[u8]) = match req {
+            DfuWrite::Download { block, data } => (block, data),
+            DfuWrite::ClearStatus | DfuWrite::Abort => (0, &[]),
+        };
+        let ask = ControlOut { control_type: ControlType::Class, recipient: Recipient::Interface, request: req.request(), value, index: u16::from(self.number), data };
+        self.iface.control_out(ask, std::time::Duration::from_secs(5)).wait().map_err(|e| match e {
+            TransferError::Disconnected => PortError::Gone,
+            TransferError::Stall => PortError::Refused,
+            _ => PortError::Other,
+        })
+    }
+
     fn read(&mut self, req: DfuRead) -> Result<Vec<u8>, PortError> {
         use beacn_lib::nusb::transfer::{ControlIn, ControlType, Recipient, TransferError};
         use beacn_lib::nusb::MaybeFuture;
@@ -287,6 +454,25 @@ impl DfuPort for UsbPort {
             _ => PortError::Other,
         })
     }
+}
+
+/// EXPERIMENTAL: putting firmware back on real gear. Off every time
+/// Lantern Audio starts; turned on only by the three warnings on the
+/// Devices page (the project owner's decision, Dec 16 2026: greyed out with
+/// a warning button, several steps to turn on, so nobody does it by
+/// accident). Never saved anywhere.
+static REAL_WRITES_UNLOCKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Turn putting firmware back on real gear on or off, until Lantern Audio
+/// closes.
+pub fn unlock_real_writes(on: bool) {
+    REAL_WRITES_UNLOCKED.store(on, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// True once the warnings have been gone through since Lantern Audio
+/// started.
+pub fn real_writes_unlocked() -> bool {
+    REAL_WRITES_UNLOCKED.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 /// Where a device is, for the switch, or why it can't be backed up.
@@ -570,6 +756,20 @@ fn read_plain(path: &Path, limit: u64, what: &str) -> Result<Vec<u8>, BackupErro
 /// give. Nothing is written. A backup that passes is safe to trust as the
 /// copy that was read; it says nothing about whether a device would take it.
 pub fn verify(folder: &Path) -> Result<BackupInfo, BackupError> {
+    verify_with_image(folder).map(|(info, _)| info)
+}
+
+/// A saved backup made for this model, checked as `verify` does, with its
+/// firmware image, for putting it back.
+pub fn load_for(folder: &Path, kind: DeviceKind) -> Result<(BackupInfo, Vec<u8>), BackupError> {
+    let (info, image) = verify_with_image(folder)?;
+    if info.kind != kind {
+        return Err(BackupError::WrongModel { backup: info.kind.label().into(), device: kind.label().into() });
+    }
+    Ok((info, image))
+}
+
+fn verify_with_image(folder: &Path) -> Result<(BackupInfo, Vec<u8>), BackupError> {
     let meta = std::fs::symlink_metadata(folder).map_err(|_| BackupError::BadBackup("the folder isn't there".into()))?;
     if !meta.is_dir() {
         return Err(BackupError::BadBackup("it isn't a backup folder".into()));
@@ -589,7 +789,7 @@ pub fn verify(folder: &Path) -> Result<BackupInfo, BackupError> {
     if listed != sum {
         return Err(BackupError::BadBackup("its checksum file doesn't match the firmware file".into()));
     }
-    Ok(info)
+    Ok((info, image))
 }
 
 /// [`verify`], and refuse a backup made for another model.

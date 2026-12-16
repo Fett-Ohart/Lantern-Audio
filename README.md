@@ -25,7 +25,8 @@ Linux.
 > profiles, sound devices and meters) is built and tested against simulated
 > Mic, Studio, Mix and Mix Create devices; checks on real Beacn hardware come
 > at the end. Lantern Link has already worked between two real Linux PCs
-> (see below). Lantern Audio never updates firmware. See
+> (see below). Lantern Audio doesn't update firmware; it can only back it up
+> and (very experimental) put your own backup back. See
 > [Known issues](#known-issues) for what's still open, and
 > [How to help](#how-to-help) if you'd like to pitch in.
 
@@ -141,6 +142,17 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   can give its firmware back. If a device doesn't come back by itself, unplug
   it, wait a few seconds and plug it back in. If it can't read, it says why
   and changes nothing. Please send what happens through the bug report button.
+- **Put a backup back** (very experimental, on the Devices page): writes a
+  backup made by Lantern Audio back onto the same model, for example to undo
+  an update. It only takes a Lantern Audio backup that still matches its
+  checksum and info file, for the same model; it asks before writing; it
+  saves what's on the device first; and after writing it reads the device
+  back and checks it matches the backup byte for byte. If writing stops part
+  way, the device waits in its firmware mode and "Try again" finishes it.
+  This has **only been tested on simulated devices**, with made-up firmware.
+  On real Beacn gear the button is greyed out until you turn it on through
+  three warnings, and it switches off again when Lantern Audio closes. If it
+  goes wrong on real gear, your device could stop working.
 - **Profiles:** your devices' settings are kept in profiles you can name,
   switch between, back up to one file and restore. When a device is plugged
   back in, it gets the active profile's settings again. Profiles also keep
@@ -207,7 +219,7 @@ bug report button for the whole app (Lantern Link has one already), SteamOS Gami
 same device at once, Flathub updates and translations.
 
 The app doesn't update firmware, and Beacn's firmware files are never shipped
-here.
+here. Backups are yours: Lantern Audio never uploads or shares them.
 
 ## Known issues
 

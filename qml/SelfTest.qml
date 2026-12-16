@@ -30,6 +30,12 @@ Item {
     property var fwSeen: []
     property string fwStopAt: ""
     property string fwStuck: ""
+    // Putting a backup back: checksums of what was on the device.
+    property string fwSum0: ""
+    property string fwSum1: ""
+    property string fwMic: ""
+    property string fwMicFolder: ""
+    property string fwKept: ""
     property string simLocked: ""
     property real gainBefore: 0
     property real micLightBefore: 0
@@ -1323,6 +1329,193 @@ Item {
             FirmwareBackup.clear()
             check("the note can be hidden", FirmwareBackup.outcome === "" && !shown(find("firmwarenote")))
         })
+        // Putting a backup back (simulated): the round trip the project owner
+        // asked for. Made-up firmware only, never Beacn's.
+        step("firmware restore ready", function () {
+            st.fwSum0 = FirmwareBackup.sim_firmware_sum(st.fwStudio.serial)
+            check("a checksum of what's on the simulated Studio can be taken", st.fwSum0.length === 64, st.fwSum0)
+            check("the panel offers to put a backup back", shown(find("firmwarerestorehead")) && shown(find("firmwarerestore")) && find("firmwarerestore").enabled)
+            check("it says what putting a backup back does", find("info:firmwarerestore") !== null
+                  && find("info:firmwarerestore").text.indexOf("What's on the device now is saved first") >= 0
+                  && find("firmwarerestorewhy").text.indexOf("made-up test image, so it's safe to try") >= 0)
+            check("a simulated device needs no turning on", !shown(find("firmwareunlock")) && !shown(find("firmwareunlockbox")))
+            check("simulated, pretend and real gear say where putting back stands",
+                  JSON.parse(FirmwareBackup.readiness(st.fwStudio.id, "studio", st.fwStudio.firmware)).restore === "ready"
+                  && JSON.parse(FirmwareBackup.readiness("demo:mic-1", "mic", "1.3.0.12")).restore === "no"
+                  && !FirmwareBackup.real_restore_on)
+            // A pretend update: other made-up firmware goes on the Studio.
+            check("other made-up firmware goes on the Studio", FirmwareBackup.sim_load_firmware(st.fwStudio.serial, 77))
+        })
+        waitFor("the Studio comes back with the other firmware", function () {
+            var s = studioNow()
+            return s !== null && s.firmware === "1.4.77.1" && (DeviceHub.current_id === s.id || DeviceHub.select(s.id))
+        }, function () { return JSON.stringify(studioNow()) })
+        step("firmware restore asks first", function () {
+            st.fwStudio = studioNow()
+            st.fwSum1 = FirmwareBackup.sim_firmware_sum(st.fwStudio.serial)
+            check("the Studio now holds different firmware", st.fwSum1.length === 64 && st.fwSum1 !== st.fwSum0)
+            FirmwareBackup.choose_restore_at(st.fwStudio.id, "studio", st.fwStudio.firmware, st.fwFolder)
+            check("it asks before writing, in plain words", FirmwareBackup.outcome === "confirm"
+                  && FirmwareBackup.note.indexOf("Put firmware 1.3.0.12 (made-up test firmware) from Beacn Studio firmware 1.3.0.12") === 0
+                  && FirmwareBackup.note.indexOf("back on your Beacn Studio? It has firmware 1.4.77.1 now. What's on it now is saved first") > 0
+                  && FirmwareBackup.note.indexOf("Don't unplug it") > 0, FirmwareBackup.note)
+            check("it shows Put it back and Cancel", shown(find("firmwareconfirm")) && shown(find("firmwareconfirmyes")) && shown(find("firmwareconfirmno")))
+            check("the question isn't shown as an error", Qt.colorEqual(find("firmwarenote").color, Theme.c.text))
+            check("it can't be asked twice", !find("firmwarerestore").enabled)
+            check("nothing was written yet", FirmwareBackup.sim_firmware_sum(st.fwStudio.serial) === st.fwSum1)
+        })
+        shot("midnight-firmware-restore-confirm")
+        step("firmware restore cancel", function () {
+            find("firmwareconfirmno").clicked()
+            check("Cancel writes nothing", FirmwareBackup.outcome === "cancelled" && FirmwareBackup.note === "Nothing was put on your Beacn Studio."
+                  && FirmwareBackup.sim_firmware_sum(st.fwStudio.serial) === st.fwSum1 && !FirmwareBackup.busy, FirmwareBackup.note)
+            check("the question goes away", !shown(find("firmwareconfirm")))
+            check("a confirm can't happen after Cancel", (FirmwareBackup.confirm_restore(), !FirmwareBackup.busy))
+            // Refused before anything happens.
+            FirmwareBackup.choose_restore_at(st.fwStudio.id, "mic", st.fwStudio.firmware, st.fwFolder)
+            check("a backup from another model is refused", FirmwareBackup.outcome === "restorefailed"
+                  && FirmwareBackup.note === "This backup is from a Beacn Studio, not a Beacn Mic. Nothing on your Beacn Mic was changed.", FirmwareBackup.note)
+            FirmwareBackup.choose_restore_at(st.fwStudio.id, "studio", st.fwStudio.firmware, "firmware-backups/not-there")
+            check("a folder that isn't a backup is refused", FirmwareBackup.outcome === "restorefailed"
+                  && FirmwareBackup.note.indexOf("This isn't a good firmware backup") === 0, FirmwareBackup.note)
+            FirmwareBackup.choose_restore("demo:mic-1", "mic", "1.3.0.12")
+            check("a pretend device has nothing to put back", FirmwareBackup.outcome === "restorefailed"
+                  && FirmwareBackup.note.indexOf("Pretend devices in demo mode have no firmware to put back") === 0, FirmwareBackup.note)
+            FirmwareBackup.choose_restore("usb:1.99", "studio", "1.3.0.12")
+            check("real gear is switched off until it's turned on", FirmwareBackup.outcome === "restorefailed"
+                  && FirmwareBackup.note === "Putting firmware back on real gear is switched off. Nothing was changed.", FirmwareBackup.note)
+            check("none of that wrote anything", FirmwareBackup.sim_firmware_sum(st.fwStudio.serial) === st.fwSum1)
+        })
+        step("firmware restore go", function () {
+            FirmwareBackup.choose_restore_at(st.fwStudio.id, "studio", st.fwStudio.firmware, st.fwFolder)
+            st.fwSeen = []
+            find("firmwareconfirmyes").clicked()
+            check("Put it back starts it", FirmwareBackup.busy && FirmwareBackup.restoring)
+        })
+        waitFor("the backup is put back", function () { return !FirmwareBackup.busy && FirmwareBackup.outcome !== "" },
+                function () { return FirmwareBackup.outcome + " " + FirmwareBackup.note }, 200)
+        step("firmware restored", function () {
+            check("it says it was put back and matches byte for byte", FirmwareBackup.outcome === "restored"
+                  && FirmwareBackup.note.indexOf("Put firmware 1.3.0.12 back on your Beacn Studio and checked it: it matches the backup byte for byte.") === 0,
+                  FirmwareBackup.outcome + " " + FirmwareBackup.note)
+            var m = /saved as (Beacn Studio firmware 1\.4\.77\.1, .*\(simulated\))\./.exec(FirmwareBackup.note)
+            st.fwKept = m ? m[1] : ""
+            check("it says what was on it before was saved first", st.fwKept !== "", FirmwareBackup.note)
+            check("it says the Studio is back to normal", FirmwareBackup.note.indexOf("Your Beacn Studio is back to normal.") > 0, FirmwareBackup.note)
+            check("the Studio holds exactly the backup again", FirmwareBackup.sim_firmware_sum(st.fwStudio.serial) === st.fwSum0)
+            check("it switched, read what was there twice, wrote, came back and checked", fwStages() === "switching,reading1,reading2,writing,returning,checking", fwStages())
+            var said = { switching: "Switching your Beacn Studio into its firmware mode…", reading1: "Reading what's on it now (copy 1 of 2)…",
+                         reading2: "Reading what's on it now (copy 2 of 2)…", returning: "Putting your Beacn Studio back to normal…",
+                         checking: "Reading it back to check it matches the backup…" }
+            check("each step was said in plain words", st.fwSeen.every((x) => x.text === "(moved on)" || x.text === said[x.stage]
+                  || (x.stage === "writing" && /^Putting the firmware back… \d+%\. Don't unplug your Beacn Studio\.$/.test(x.text)))
+                  && st.fwSeen.filter((x) => x.text !== "(moved on)").length >= 2, JSON.stringify(st.fwSeen))
+            check("Stop shows before writing and not once writing starts", fwAt("switching").stop && !fwAt("writing").stop && !fwAt("checking").stop, JSON.stringify(st.fwSeen))
+            check("no Try again when it worked", !shown(find("firmwaretryagain")))
+        })
+        waitFor("the Studio comes back on its old firmware", function () {
+            var s = studioNow()
+            return s !== null && s.firmware === "1.3.0.12" && (DeviceHub.current_id === s.id || DeviceHub.select(s.id))
+        }, function () { return JSON.stringify(studioNow()) })
+        shot("midnight-firmware-restored")
+        step("firmware restore kept", function () {
+            st.fwStudio = studioNow()
+            FirmwareBackup.check_backup_at(st.fwStudio.id, "studio", "firmware-backups/" + st.fwKept)
+            check("the copy saved before writing is a good backup", FirmwareBackup.outcome === "checked"
+                  && FirmwareBackup.note.indexOf("on firmware 1.4.77.1") > 0, FirmwareBackup.note)
+            // Putting back what's already there writes nothing.
+            FirmwareBackup.choose_restore_at(st.fwStudio.id, "studio", st.fwStudio.firmware, st.fwFolder)
+            FirmwareBackup.confirm_restore()
+        })
+        waitFor("putting back the same firmware ends", function () { return !FirmwareBackup.busy && FirmwareBackup.outcome !== "" },
+                function () { return FirmwareBackup.outcome + " " + FirmwareBackup.note }, 200)
+        step("firmware restore same", function () {
+            check("it says the Studio already has it and writes nothing", FirmwareBackup.outcome === "already"
+                  && FirmwareBackup.note.indexOf("Your Beacn Studio already has exactly this firmware, so nothing was written.") === 0
+                  && FirmwareBackup.sim_firmware_sum(st.fwStudio.serial) === st.fwSum0, FirmwareBackup.note)
+        })
+        waitFor("the Studio is back again", function () {
+            var s = studioNow()
+            return s !== null && s.id !== st.fwStudio.id && (DeviceHub.current_id === s.id || DeviceHub.select(s.id))
+        })
+        step("", function () {
+            st.fwStudio = studioNow()
+            FirmwareBackup.clear()
+            // A Mic that loses power while the backup goes back on.
+            st.fwMic = DeviceHub.sim_plug("mic:fwpower")
+            check("a Mic that loses power part way is plugged in", st.fwMic !== "")
+        })
+        waitFor("the Mic is listed and picked", function () {
+            var m = win.devices.find((d) => d.serial === st.fwMic && d.error === "")
+            return m !== undefined && (DeviceHub.current_id === m.id || DeviceHub.select(m.id))
+        })
+        step("", function () {
+            var m = win.devices.find((d) => d.serial === st.fwMic)
+            st.fwSum0 = FirmwareBackup.sim_firmware_sum(st.fwMic)
+            FirmwareBackup.back_up_to(m.id, "mic", m.firmware, "firmware-backups")
+        })
+        waitFor("the Mic is backed up", function () { return !FirmwareBackup.busy && FirmwareBackup.outcome !== "" },
+                function () { return FirmwareBackup.outcome + " " + FirmwareBackup.note }, 200)
+        step("", function () {
+            check("the Mic's backup is saved", FirmwareBackup.outcome === "saved", FirmwareBackup.note)
+            st.fwMicFolder = "firmware-backups/" + FirmwareBackup.folder_name
+        })
+        waitFor("the Mic is back and picked", function () {
+            var m = win.devices.find((d) => d.serial === st.fwMic && d.error === "")
+            return m !== undefined && (DeviceHub.current_id === m.id || DeviceHub.select(m.id)) && !find("firmwarepanel").holding
+        })
+        step("", function () {
+            check("other made-up firmware goes on the Mic", FirmwareBackup.sim_load_firmware(st.fwMic, 55))
+        })
+        waitFor("the Mic comes back with the other firmware", function () {
+            var m = win.devices.find((d) => d.serial === st.fwMic && d.error === "")
+            return m !== undefined && m.firmware === "1.4.55.1" && (DeviceHub.current_id === m.id || DeviceHub.select(m.id))
+        })
+        step("firmware restore power lost", function () {
+            var m = win.devices.find((d) => d.serial === st.fwMic)
+            FirmwareBackup.choose_restore_at(m.id, "mic", m.firmware, st.fwMicFolder)
+            check("it asks first", FirmwareBackup.outcome === "confirm", FirmwareBackup.note)
+            find("firmwareconfirmyes").clicked()
+        })
+        waitFor("the power-lost put-back ends", function () { return !FirmwareBackup.busy && FirmwareBackup.outcome !== "" },
+                function () { return FirmwareBackup.outcome + " " + FirmwareBackup.note }, 200)
+        step("firmware restore left in firmware mode", function () {
+            check("it says plainly not to unplug and to try again", FirmwareBackup.outcome === "leftinmode"
+                  && FirmwareBackup.note.indexOf("Putting the backup back stopped part way. Your Beacn Mic is waiting in its firmware mode. Don't unplug it; press Try again to finish.") === 0,
+                  FirmwareBackup.outcome + " " + FirmwareBackup.note)
+            check("it offers Try again", FirmwareBackup.can_try_again && shown(find("firmwaretryagain")))
+            check("the panel stays for the Mic while it's away", find("firmwarepanel").holding && !win.devices.some((d) => d.serial === st.fwMic && d.error === ""))
+            check("the note isn't shown as an error", Qt.colorEqual(find("firmwarenote").color, Theme.c.accent2))
+            check("nothing else can start meanwhile", !find("firmwarebackup").enabled && !find("firmwarerestore").enabled)
+        })
+        shot("midnight-firmware-restore-try-again")
+        step("firmware restore try again", function () {
+            check("the power problem is gone", FirmwareBackup.sim_clear_faults(st.fwMic))
+            find("firmwaretryagain").clicked()
+            check("Try again starts it", FirmwareBackup.busy)
+        })
+        waitFor("trying again ends", function () { return !FirmwareBackup.busy && FirmwareBackup.outcome !== "" },
+                function () { return FirmwareBackup.outcome + " " + FirmwareBackup.note }, 200)
+        step("firmware restore tried again", function () {
+            check("the second try puts it back and checks it", FirmwareBackup.outcome === "restored"
+                  && FirmwareBackup.note.indexOf("matches the backup byte for byte") > 0, FirmwareBackup.outcome + " " + FirmwareBackup.note)
+            check("the Mic holds exactly its backup again", FirmwareBackup.sim_firmware_sum(st.fwMic) === st.fwSum0)
+            check("Try again goes away", !FirmwareBackup.can_try_again && !shown(find("firmwaretryagain")))
+        })
+        waitFor("the Mic comes back and is picked", function () {
+            var m = win.devices.find((d) => d.serial === st.fwMic && d.error === "")
+            return m !== undefined && DeviceHub.current_id === m.id && !find("firmwarepanel").holding
+        })
+        step("", function () {
+            FirmwareBackup.clear()
+            check("the Mic can be unplugged", DeviceHub.sim_unplug(st.fwMic))
+        })
+        waitFor("the Studio is picked once more", function () {
+            var s = studioNow()
+            return s !== null && (DeviceHub.current_id === s.id || DeviceHub.select(s.id))
+        })
+        step("", function () { st.fwStudio = studioNow() })
+
         // Stop part way: it still comes back.
         step("firmware stop", function () {
             st.fwSeen = []
@@ -1400,6 +1593,40 @@ Item {
                   && report.indexOf("Device: Beacn Studio, firmware 1.3.0.12") >= 0 && report.indexOf(st.simStudio) < 0, report)
         })
         shot("midnight-firmware-real-gear")
+        step("real gear restore is greyed out", function () {
+            check("putting a backup back on real gear is greyed out", !find("firmwarerestore").enabled)
+            check("a warning button sits beside it", shown(find("firmwareunlock")) && find("firmwareunlock").danger)
+            check("it's marked very experimental", find("firmwarerestorewhy").text.indexOf("only been tested on simulated devices, never on real Beacn gear") > 0)
+            find("firmwareunlock").clicked()
+            check("the first warning shows", shown(find("firmwareunlockbox")) && find("firmwareunlockstep").text === "Warning 1 of 3"
+                  && find("firmwareunlocktext").text.indexOf("very experimental") > 0 && find("firmwareunlocktext").text.indexOf("only been tested on simulated devices") > 0)
+            find("firmwareunlockcancel").clicked()
+            check("Keep it off backs out", !shown(find("firmwareunlockbox")) && !FirmwareBackup.real_restore_on)
+            find("firmwareunlock").clicked()
+            find("firmwareunlocknext").clicked()
+            check("the second warning shows", find("firmwareunlockstep").text === "Warning 2 of 3"
+                  && find("firmwareunlocktext").text.indexOf("could stop working") > 0)
+            find("firmwareunlocknext").clicked()
+            check("the third warning needs the box ticked", find("firmwareunlockstep").text === "Warning 3 of 3"
+                  && shown(find("firmwareunderstand")) && !find("firmwareunlocknext").enabled && find("firmwareunlocknext").text === "Turn it on"
+                  && find("firmwareunlocktext").text.indexOf("only until you close Lantern Audio") > 0)
+            check("it isn't on yet", !FirmwareBackup.real_restore_on)
+        })
+        shot("midnight-firmware-restore-unlock")
+        step("real gear restore turned on", function () {
+            find("firmwareunderstand").flip()
+            check("ticking the box lets it be turned on", find("firmwareunlocknext").enabled)
+            find("firmwareunlocknext").clicked()
+            check("after three steps it's on, until Lantern closes", FirmwareBackup.real_restore_on && !shown(find("firmwareunlockbox"))
+                  && shown(find("firmwareunlockedtext")) && shown(find("firmwarelock")) && !shown(find("firmwareunlock")))
+            FirmwareBackup.choose_restore("usb:1.99", "studio", "1.3.0.12")
+            check("real gear that can't be read still can't take a backup", FirmwareBackup.outcome === "restorefailed" && FirmwareBackup.note !== ""
+                  && FirmwareBackup.note.indexOf("switched off") < 0, FirmwareBackup.note)
+            find("firmwarelock").clicked()
+            check("it can be turned off again", !FirmwareBackup.real_restore_on && shown(find("firmwareunlock")))
+            FirmwareBackup.clear()
+        })
+
         step("", function () {
             var panel = find("firmwarepanel")
             panel.device = Qt.binding(function () { return panel.picked })

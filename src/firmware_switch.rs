@@ -5,9 +5,9 @@
 //!
 //! The project owner said yes to the switch on Dec 16 2026 ("Add the
 //! switch"), marked Experimental, with a plain warning that a device may
-//! need unplugging if it gets stuck. Writing firmware is NOT part of this:
-//! nothing here can send a download, erase, clear-status, abort or vendor
-//! request.
+//! need unplugging if it gets stuck. Putting firmware back (download,
+//! clear-status, abort) is in `firmware_restore.rs`, which uses the same
+//! switch; nothing here sends those, or any vendor request.
 //!
 //! What can reach a device, all of it here and in `firmware_backup.rs`:
 //! - GETSTATUS and UPLOAD, the two DFU reads ([`DfuRead`]);
@@ -94,7 +94,11 @@ pub enum Stage {
     Switching,
     /// Copy 1 or 2.
     Reading(u8),
+    /// Putting firmware back: how far, 0 to 100.
+    Writing(u8),
     Returning,
+    /// Reading it back after putting firmware back, to compare.
+    Checking,
 }
 
 /// Where the device ended up.
@@ -109,6 +113,10 @@ pub enum Back {
     AsFound,
     /// It didn't come back by itself (or was unplugged and not put back).
     Stuck,
+    /// Putting firmware back stopped part way, so it was left in firmware
+    /// mode for another try (unplugging it now could leave it with no
+    /// working firmware).
+    LeftInFirmwareMode,
 }
 
 /// Both copies (when the reads worked) and where the device ended up.
@@ -129,9 +137,9 @@ pub fn device_in_firmware_mode() -> bool {
     IN_FIRMWARE_MODE.load(Ordering::SeqCst)
 }
 
-struct ModeFlag;
+pub(crate) struct ModeFlag;
 impl ModeFlag {
-    fn take() -> Option<ModeFlag> {
+    pub(crate) fn take() -> Option<ModeFlag> {
         IN_FIRMWARE_MODE.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).ok().map(|_| ModeFlag)
     }
 }
@@ -143,7 +151,7 @@ impl Drop for ModeFlag {
 
 /// Wait up to `ms` until `done` says yes about what's on the port. Gives
 /// the last look either way.
-fn wait_for(usb: &mut dyn Usb, spot: &Spot, ms: u64, done: impl Fn(&Look) -> bool) -> Look {
+pub(crate) fn wait_for(usb: &mut dyn Usb, spot: &Spot, ms: u64, done: impl Fn(&Look) -> bool) -> Look {
     let mut waited = 0;
     loop {
         let now = usb.look(spot);
@@ -162,7 +170,7 @@ fn is_normal(l: &Look) -> bool {
 /// Bring a device back from firmware mode: DETACH first, then a USB reset
 /// if it's still there in firmware mode. A device that's gone (restarting,
 /// or unplugged) is waited for first.
-fn go_back(usb: &mut dyn Usb, spot: &Spot) -> Back {
+pub(crate) fn go_back(usb: &mut dyn Usb, spot: &Spot) -> Back {
     let mut now = usb.look(spot);
     if now == Look::Gone {
         now = wait_for(usb, spot, RETURN_WAIT_MS, |l| *l != Look::Gone);
@@ -192,37 +200,44 @@ fn detach_timeout(c: &DfuCaps) -> u16 {
     if c.detach_timeout_ms == 0 { 1000 } else { c.detach_timeout_ms.clamp(500, 5000) }
 }
 
-/// Read the firmware twice through firmware mode. A device in normal mode
-/// that says it can give its firmware back is switched into firmware mode
-/// first and always brought back after, even when a read fails or `stop`
-/// says to stop. `progress` hears each stage.
-pub fn read_twice(usb: &mut dyn Usb, spot: &Spot, stop: &dyn Fn() -> bool, progress: &mut dyn FnMut(Stage)) -> Outcome {
-    let fail = |e: BackupError, back| Outcome { reads: Err(e), back };
-    let Some(_flag) = ModeFlag::take() else {
-        return fail(BackupError::Busy, Back::Untouched);
-    };
+/// How a device got into firmware mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Entered {
+    /// Lantern Audio switched it; it must be brought back.
+    Switched,
+    /// It was already there; leave it as found.
+    Found,
+}
+
+/// Get a device into firmware mode. `fits` checks what it says it can do
+/// (read back, take firmware) before anything is sent. On failure, says
+/// why and where the device ended up.
+pub(crate) fn enter(
+    usb: &mut dyn Usb,
+    spot: &Spot,
+    stop: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(Stage),
+    fits: &dyn Fn(&DfuCaps) -> Result<(), BackupError>,
+) -> Result<(DfuCaps, Entered), (BackupError, Back)> {
     let caps = match usb.look(spot) {
-        Look::Gone => return fail(BackupError::Unplugged, Back::Untouched),
-        Look::Normal(None) => return fail(BackupError::NoRead(NoRead::NotShown), Back::Untouched),
-        Look::Normal(Some(c)) | Look::FirmwareMode(c) if !c.can_upload => return fail(BackupError::NoRead(NoRead::NoUpload), Back::Untouched),
-        Look::FirmwareMode(c) => {
-            // Found in firmware mode: read, and leave it as it was found.
-            return Outcome { reads: read_in_firmware_mode(usb, spot, &c, stop, progress), back: Back::AsFound };
-        }
+        Look::Gone => return Err((BackupError::Unplugged, Back::Untouched)),
+        Look::Normal(None) => return Err((BackupError::NoRead(NoRead::NotShown), Back::Untouched)),
+        Look::Normal(Some(c)) | Look::FirmwareMode(c) if fits(&c).is_err() => return Err((fits(&c).unwrap_err(), Back::Untouched)),
+        Look::FirmwareMode(c) => return Ok((c, Entered::Found)),
         Look::Normal(Some(c)) => c,
     };
     if stop() {
-        return fail(BackupError::Cancelled, Back::Untouched);
+        return Err((BackupError::Cancelled, Back::Untouched));
     }
     progress(Stage::Switching);
     match usb.nudge(spot, Nudge::Detach { interface: caps.interface, timeout_ms: detach_timeout(&caps) }) {
         // It said no; it never left normal mode.
-        Err(e @ (BackupError::NoPermission | BackupError::Busy)) => return fail(e, Back::Untouched),
+        Err(e @ (BackupError::NoPermission | BackupError::Busy)) => return Err((e, Back::Untouched)),
         Err(BackupError::Unplugged) => {}
         Err(_) => {
             if is_normal(&usb.look(spot)) {
                 let back = settle(usb, spot, &caps);
-                return fail(BackupError::NoRead(NoRead::SwitchRefused), back);
+                return Err((BackupError::NoRead(NoRead::SwitchRefused), back));
             }
         }
         Ok(()) => {}
@@ -233,24 +248,53 @@ pub fn read_twice(usb: &mut dyn Usb, spot: &Spot, stop: &dyn Fn() -> bool, progr
         let _ = usb.nudge(spot, Nudge::Reset);
     }
     let now = wait_for(usb, spot, SWITCH_WAIT_MS, |l| matches!(l, Look::FirmwareMode(_)) || stop());
-    let reads = match now {
-        Look::FirmwareMode(_) if stop() => Err(BackupError::Cancelled),
-        Look::FirmwareMode(c) if !c.can_upload => Err(BackupError::NoRead(NoRead::NoUpload)),
-        Look::FirmwareMode(c) => read_in_firmware_mode(usb, spot, &c, stop, progress),
+    let mut leave = |usb: &mut dyn Usb, e: BackupError| {
+        progress(Stage::Returning);
+        Err((e, go_back(usb, spot)))
+    };
+    match now {
+        Look::FirmwareMode(_) if stop() => leave(usb, BackupError::Cancelled),
+        Look::FirmwareMode(c) => match fits(&c) {
+            Ok(()) => Ok((c, Entered::Switched)),
+            Err(e) => leave(usb, e),
+        },
         // Still in normal mode: it didn't switch, and nothing changed.
         Look::Normal(_) => {
             let why = if stop() { BackupError::Cancelled } else { BackupError::NoRead(NoRead::DidntSwitch) };
-            let back = settle(usb, spot, &caps);
-            return fail(why, back);
+            Err((why, settle(usb, spot, &caps)))
         }
-        Look::Gone => Err(if stop() { BackupError::Cancelled } else { BackupError::NoRead(NoRead::DidntSwitch) }),
-    };
-    progress(Stage::Returning);
-    let back = go_back(usb, spot);
-    Outcome { reads, back }
+        Look::Gone => leave(usb, if stop() { BackupError::Cancelled } else { BackupError::NoRead(NoRead::DidntSwitch) }),
+    }
 }
 
-fn read_in_firmware_mode(usb: &mut dyn Usb, spot: &Spot, caps: &DfuCaps, stop: &dyn Fn() -> bool, progress: &mut dyn FnMut(Stage)) -> Result<(Vec<u8>, Vec<u8>), BackupError> {
+/// Read the firmware twice through firmware mode. A device in normal mode
+/// that says it can give its firmware back is switched into firmware mode
+/// first and always brought back after, even when a read fails or `stop`
+/// says to stop. `progress` hears each stage.
+pub fn read_twice(usb: &mut dyn Usb, spot: &Spot, stop: &dyn Fn() -> bool, progress: &mut dyn FnMut(Stage)) -> Outcome {
+    let Some(_flag) = ModeFlag::take() else {
+        return Outcome { reads: Err(BackupError::Busy), back: Back::Untouched };
+    };
+    read_twice_held(usb, spot, stop, progress)
+}
+
+/// `read_twice` for a caller that already holds the one-job-at-a-time flag.
+pub(crate) fn read_twice_held(usb: &mut dyn Usb, spot: &Spot, stop: &dyn Fn() -> bool, progress: &mut dyn FnMut(Stage)) -> Outcome {
+    let fits = |c: &DfuCaps| if c.can_upload { Ok(()) } else { Err(BackupError::NoRead(NoRead::NoUpload)) };
+    let (caps, how) = match enter(usb, spot, stop, progress, &fits) {
+        Ok(x) => x,
+        Err((e, back)) => return Outcome { reads: Err(e), back },
+    };
+    let reads = read_in_firmware_mode(usb, spot, &caps, stop, progress);
+    if how == Entered::Found {
+        // Found in firmware mode: leave it as it was found.
+        return Outcome { reads, back: Back::AsFound };
+    }
+    progress(Stage::Returning);
+    Outcome { reads, back: go_back(usb, spot) }
+}
+
+pub(crate) fn read_in_firmware_mode(usb: &mut dyn Usb, spot: &Spot, caps: &DfuCaps, stop: &dyn Fn() -> bool, progress: &mut dyn FnMut(Stage)) -> Result<(Vec<u8>, Vec<u8>), BackupError> {
     let mut port = usb.open(spot, caps)?;
     progress(Stage::Reading(1));
     let first = fw::dfu_upload(port.as_mut(), caps.transfer_size, stop)?;
@@ -372,9 +416,9 @@ impl Usb for SysUsb {
 // ----------------------------------------------------------- simulated USB
 
 /// What simulated devices say about firmware mode: they can switch, give
-/// their firmware back and restart by themselves.
+/// their firmware back, take firmware and restart by themselves.
 pub const SIM_CAPS: DfuCaps = DfuCaps {
-    can_download: false,
+    can_download: true,
     can_upload: true,
     transfer_size: 1024,
     interface: 5,
@@ -395,6 +439,24 @@ struct Parked {
     /// False while restarting into firmware mode, true once there.
     leaving: bool,
     in_mode: bool,
+    /// Pulled out part way through a firmware write: gone until plugged in
+    /// again.
+    unplugged: bool,
+}
+
+impl Parked {
+    fn new(device: beacn_lib::sim::SimDevice) -> Parked {
+        Parked { device, since: std::time::Instant::now(), leaving: false, in_mode: false, unplugged: false }
+    }
+}
+
+/// Plug a parked device back into the simulated bus in normal mode, with
+/// its settings and the firmware it holds now.
+fn replug(device: &beacn_lib::sim::SimDevice) {
+    if let Some(bus) = beacn_lib::sim::current() {
+        let again = bus.plug(device.spec());
+        again.keep_firmware(device.stored_firmware(), false);
+    }
 }
 
 static PARKED: std::sync::Mutex<Vec<(String, Parked)>> = std::sync::Mutex::new(Vec::new());
@@ -416,16 +478,43 @@ impl SimUsb {
     }
 
     /// Self-test and tests: unplug a stuck simulated device and plug it back
-    /// in, which brings it back in normal mode. True if one was parked.
+    /// in, which brings it back in normal mode, or, if a firmware write
+    /// didn't finish, in firmware mode. True if one was parked.
     pub fn power_cycle(serial: &str) -> bool {
         let key = format!("sim-{serial}");
         let mut list = parked();
         let Some(i) = list.iter().position(|(k, _)| *k == key) else { return false };
+        if list[i].1.device.firmware_broken() {
+            let device = list[i].1.device.clone();
+            list[i].1 = Parked::new(device);
+            return true;
+        }
         let (_, p) = list.remove(i);
         drop(list);
-        if let Some(bus) = beacn_lib::sim::current() {
-            bus.plug(p.device.spec());
+        replug(&p.device);
+        true
+    }
+
+    /// Tests and self-test: the simulated device with this serial, plugged
+    /// in or away in firmware mode.
+    pub fn device(serial: &str) -> Option<beacn_lib::sim::SimDevice> {
+        let key = format!("sim-{serial}");
+        if let Some((_, p)) = parked().iter().find(|(k, _)| *k == key) {
+            return Some(p.device.clone());
         }
+        beacn_lib::sim::current()?.devices().into_iter().find(|d| d.is_plugged() && d.serial() == serial)
+    }
+
+    /// Self-test: put made-up firmware (never real) on a plugged-in
+    /// simulated device, as if it had been updated, and plug it in again so
+    /// the app sees its new version.
+    pub fn update_made_up(serial: &str, seed: u64, version: beacn_lib::version::VersionNumber) -> bool {
+        let Some(dev) = beacn_lib::sim::current().and_then(|b| b.devices().into_iter().find(|d| d.is_plugged() && d.serial() == serial)) else {
+            return false;
+        };
+        dev.load_made_up_firmware(seed, version);
+        dev.unplug();
+        replug(&dev);
         true
     }
 
@@ -446,7 +535,16 @@ impl Usb for SimUsb {
         let mut list = parked();
         if let Some(i) = list.iter().position(|(k, _)| *k == spot.0) {
             let p = &mut list[i].1;
+            if p.unplugged {
+                return Look::Gone;
+            }
             let ready = p.since.elapsed().as_millis() as u64 >= SIM_RESTART_MS;
+            // An unfinished firmware write: it can only start in firmware
+            // mode.
+            if p.leaving && ready && p.device.firmware_broken() {
+                p.leaving = false;
+                p.in_mode = true;
+            }
             if !p.leaving {
                 if ready {
                     p.in_mode = true;
@@ -458,8 +556,10 @@ impl Usb for SimUsb {
             }
             let (_, p) = list.remove(i);
             drop(list);
-            let Some(bus) = beacn_lib::sim::current() else { return Look::Gone };
-            bus.plug(p.device.spec());
+            if beacn_lib::sim::current().is_none() {
+                return Look::Gone;
+            }
+            replug(&p.device);
             return Look::Normal(Some(SIM_CAPS));
         }
         drop(list);
@@ -474,7 +574,7 @@ impl Usb for SimUsb {
         if let Some((_, p)) = list.iter_mut().find(|(k, _)| *k == spot.0) {
             // In firmware mode: DETACH or a reset restarts it into normal
             // mode, unless it's stuck.
-            if p.in_mode && !p.leaving && !p.device.spec().faults.firmware_mode_stuck {
+            if p.in_mode && !p.leaving && !p.unplugged && !p.device.spec().faults.firmware_mode_stuck {
                 p.leaving = true;
                 p.since = std::time::Instant::now();
             }
@@ -495,7 +595,7 @@ impl Usb for SimUsb {
             Nudge::Detach { .. } if f.firmware_switch_ignored => Ok(()),
             Nudge::Detach { .. } => {
                 dev.unplug();
-                parked().push((spot.0.clone(), Parked { device: dev, since: std::time::Instant::now(), leaving: false, in_mode: false }));
+                parked().push((spot.0.clone(), Parked::new(dev)));
                 Ok(())
             }
         }
@@ -503,8 +603,18 @@ impl Usb for SimUsb {
 
     fn open(&mut self, spot: &Spot, _caps: &DfuCaps) -> Result<Box<dyn DfuPort>, BackupError> {
         let list = parked();
-        match list.iter().find(|(k, p)| *k == spot.0 && p.in_mode && !p.leaving) {
-            Some((_, p)) => Ok(Box::new(SimPort { spot: spot.clone(), device: p.device.clone(), image: None, blocks: 0 })),
+        match list.iter().find(|(k, p)| *k == spot.0 && p.in_mode && !p.leaving && !p.unplugged) {
+            Some((_, p)) => Ok(Box::new(SimPort {
+                spot: spot.clone(),
+                device: p.device.clone(),
+                image: None,
+                blocks: 0,
+                state: 2,
+                error: 0,
+                incoming: Vec::new(),
+                next_block: 0,
+                pieces: 0,
+            })),
             None => Err(BackupError::Unplugged),
         }
     }
@@ -524,18 +634,121 @@ struct SimPort {
     /// The copy being read out, piece by piece.
     image: Option<Vec<u8>>,
     blocks: usize,
+    /// DFU state: 2 idle, 4 busy, 5 ready for more, 6 finishing, 10 error.
+    state: u8,
+    /// DFU status: 0 OK, 3 a write error, 0x0e unknown.
+    error: u8,
+    /// Firmware taken so far.
+    incoming: Vec<u8>,
+    next_block: u16,
+    pieces: usize,
 }
 
+impl SimPort {
+    fn here(&self) -> bool {
+        parked().iter().any(|(k, p)| *k == self.spot.0 && p.in_mode && !p.leaving && !p.unplugged)
+    }
+
+    fn fail(&mut self, error: u8) {
+        self.state = 10;
+        self.error = error;
+    }
+}
+
+/// How long a simulated device asks to be left alone while it takes a
+/// piece of firmware.
+const SIM_POLL_MS: u8 = 5;
+
 impl DfuPort for SimPort {
+    fn write(&mut self, req: fw::DfuWrite) -> Result<(), PortError> {
+        if !self.here() {
+            return Err(PortError::Gone);
+        }
+        let faults = self.device.spec().faults;
+        match req {
+            fw::DfuWrite::ClearStatus => {
+                if self.state == 10 {
+                    self.state = 2;
+                    self.error = 0;
+                }
+                Ok(())
+            }
+            fw::DfuWrite::Abort => {
+                self.state = 2;
+                self.incoming.clear();
+                self.next_block = 0;
+                Ok(())
+            }
+            fw::DfuWrite::Download { block, data } => {
+                if !matches!(self.state, 2 | 5) || block != self.next_block {
+                    self.fail(0x0e);
+                    return Err(PortError::Refused);
+                }
+                if data.is_empty() {
+                    // All there: keep it, then idle again.
+                    return match self.device.write_firmware_in_firmware_mode(&self.incoming) {
+                        Ok(()) => {
+                            self.state = 6;
+                            Ok(())
+                        }
+                        Err(_) => {
+                            self.fail(0x03);
+                            Ok(())
+                        }
+                    };
+                }
+                if faults.firmware_write_refused {
+                    self.fail(0x03);
+                    return Err(PortError::Refused);
+                }
+                if self.incoming.is_empty() {
+                    // The old firmware is erased as the new one starts.
+                    self.device.firmware_write_started(&[]);
+                }
+                self.incoming.extend_from_slice(data);
+                self.next_block = self.next_block.wrapping_add(1);
+                self.pieces += 1;
+                if self.pieces == 3 && (faults.firmware_vanish_mid_write || faults.firmware_power_loss_mid_write) {
+                    self.device.firmware_write_started(&self.incoming);
+                    if let Some((_, p)) = parked().iter_mut().find(|(k, _)| *k == self.spot.0) {
+                        if faults.firmware_vanish_mid_write {
+                            // The cable was pulled; it's gone until
+                            // plugged in again.
+                            p.unplugged = true;
+                        } else {
+                            // The power went; it restarts by itself, and
+                            // with half a firmware it can only start in
+                            // firmware mode.
+                            p.in_mode = false;
+                            p.leaving = false;
+                            p.since = std::time::Instant::now();
+                        }
+                    }
+                    return Err(PortError::Gone);
+                }
+                self.device.firmware_write_started(&self.incoming);
+                self.state = 4;
+                Ok(())
+            }
+        }
+    }
+
     fn read(&mut self, req: fw::DfuRead) -> Result<Vec<u8>, PortError> {
         // Still there, in firmware mode?
-        if !parked().iter().any(|(k, p)| *k == self.spot.0 && p.in_mode && !p.leaving) {
+        if !self.here() {
             return Err(PortError::Gone);
         }
         match req {
             fw::DfuRead::Status => {
                 self.image = None;
-                Ok(vec![0, 0, 0, 0, 2, 0])
+                let reply = vec![self.error, SIM_POLL_MS, 0, 0, self.state, 0];
+                // Busy and finishing last one status each.
+                self.state = match self.state {
+                    4 => 5,
+                    6 => 2,
+                    s => s,
+                };
+                Ok(reply)
             }
             fw::DfuRead::Upload { block, length } => {
                 if block == 0 {

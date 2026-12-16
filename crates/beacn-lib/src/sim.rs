@@ -232,6 +232,17 @@ pub struct Faults {
     /// firmware read in firmware mode, as if the cable were pulled and put
     /// back.
     pub firmware_vanish_mid_read: bool,
+    /// Lantern Audio change: the device refuses to take new firmware.
+    pub firmware_write_refused: bool,
+    /// Lantern Audio change: the cable is pulled part way through putting
+    /// firmware back; it stays unplugged until plugged in again.
+    pub firmware_vanish_mid_write: bool,
+    /// Lantern Audio change: the power goes part way through putting
+    /// firmware back; the device restarts by itself, in firmware mode.
+    pub firmware_power_loss_mid_write: bool,
+    /// Lantern Audio change: the device stores one byte wrong when it takes
+    /// new firmware, so checking it afterwards finds a difference.
+    pub firmware_write_garbled: bool,
 }
 
 /// One simulated device, as a test sees it.
@@ -303,8 +314,11 @@ impl SimDevice {
     /// How big the device says its firmware is, as a real device would
     /// report its flash size. A cut-short read gives fewer bytes than this.
     pub fn firmware_size(&self) -> usize {
-        let firmware = lock(&self.0.state).firmware;
-        simulated_firmware_image(self.0.kind, firmware).len()
+        let s = lock(&self.0.state);
+        match &s.flash {
+            Some(f) => f.len(),
+            None => simulated_firmware_image(self.0.kind, s.firmware).len(),
+        }
     }
     pub fn read_firmware_image(&self) -> Result<Vec<u8>, UsbError> {
         self.firmware_image(false)
@@ -336,8 +350,69 @@ impl SimDevice {
         }
     }
 
+    /// Lantern Audio change: the firmware the device holds now, to carry
+    /// over when the same device is plugged in again (None: the made-up
+    /// image for its model and version).
+    pub fn stored_firmware(&self) -> Option<Vec<u8>> {
+        lock(&self.0.state).flash.clone()
+    }
+
+    /// Lantern Audio change: put firmware held by an earlier plug-in of the
+    /// same device back on it.
+    pub fn keep_firmware(&self, flash: Option<Vec<u8>>, broken: bool) {
+        let mut s = lock(&self.0.state);
+        s.flash = flash;
+        s.flash_broken = broken;
+    }
+
+    /// Lantern Audio change: take new firmware, as a device in firmware
+    /// mode does when a download finishes. A simulated image's version (in
+    /// its header) becomes the version the device reports.
+    pub fn write_firmware_in_firmware_mode(&self, image: &[u8]) -> Result<(), UsbError> {
+        let mut s = lock(&self.0.state);
+        if s.faults.firmware_write_refused {
+            return Err(UsbError::Sim(ErrorKind::Other, "the device refused new firmware (simulated)"));
+        }
+        let mut stored = image.to_vec();
+        if s.faults.firmware_write_garbled && !stored.is_empty() {
+            let at = stored.len() / 2;
+            stored[at] ^= 0xa5;
+        }
+        if let Some(v) = version_in_simulated_image(image) {
+            s.firmware = v;
+        }
+        s.flash = Some(stored);
+        s.flash_broken = false;
+        Ok(())
+    }
+
+    /// Lantern Audio change: a firmware write has started (the old firmware
+    /// is erased) or stopped part way with only `part` written.
+    pub fn firmware_write_started(&self, part: &[u8]) {
+        let mut s = lock(&self.0.state);
+        s.flash = Some(part.to_vec());
+        s.flash_broken = true;
+    }
+
+    /// Lantern Audio change: true while a firmware write is unfinished, so
+    /// the device can only start in firmware mode.
+    pub fn firmware_broken(&self) -> bool {
+        lock(&self.0.state).flash_broken
+    }
+
+    /// Lantern Audio change, for tests: put a made-up firmware file on the
+    /// device (random bytes worked out from `seed`, with a header saying
+    /// it's simulated and naming `version`), as if it had been updated.
+    /// Never real firmware.
+    pub fn load_made_up_firmware(&self, seed: u64, version: VersionNumber) {
+        let mut s = lock(&self.0.state);
+        s.flash = Some(made_up_firmware(self.0.kind, version, seed));
+        s.firmware = version;
+        s.flash_broken = false;
+    }
+
     fn firmware_image(&self, firmware_mode: bool) -> Result<Vec<u8>, UsbError> {
-        let (kind, firmware, faults, n) = {
+        let (kind, firmware, faults, n, flash) = {
             let mut s = lock(&self.0.state);
             if !firmware_mode && !s.plugged {
                 return Err(UsbError::Sim(ErrorKind::Disconnected, "the simulated device was unplugged"));
@@ -346,7 +421,7 @@ impl SimDevice {
                 return Err(UsbError::Sim(ErrorKind::Busy, "the device is in use by another program (simulated)"));
             }
             s.firmware_reads += 1;
-            (self.0.kind, s.firmware, s.faults.clone(), s.firmware_reads)
+            (self.0.kind, s.firmware, s.faults.clone(), s.firmware_reads, s.flash.clone())
         };
         if faults.no_permission {
             return Err(UsbError::Sim(ErrorKind::PermissionDenied, "permission denied (simulated)"));
@@ -357,7 +432,10 @@ impl SimDevice {
         if faults.firmware_read_fails {
             return Err(UsbError::Sim(ErrorKind::Other, "the firmware read stopped part way (simulated)"));
         }
-        let mut image = simulated_firmware_image(kind, firmware);
+        let mut image = flash.unwrap_or_else(|| simulated_firmware_image(kind, firmware));
+        if image.is_empty() {
+            return Ok(image);
+        }
         if faults.firmware_read_short {
             image.truncate(image.len() / 3);
         }
@@ -397,6 +475,48 @@ pub fn simulated_firmware_image(kind: DeviceType, firmware: VersionNumber) -> Ve
     out
 }
 
+/// Lantern Audio change: a made-up firmware file for tests: a header like
+/// [`simulated_firmware_image`]'s, then random bytes from `seed`, of a size
+/// that also depends on `seed`. Never real firmware.
+pub fn made_up_firmware(kind: DeviceType, firmware: VersionNumber, seed: u64) -> Vec<u8> {
+    let model: u8 = match kind {
+        DeviceType::BeacnMic => 1,
+        DeviceType::BeacnStudio => 2,
+        DeviceType::BeacnMix => 3,
+        DeviceType::BeacnMixCreate => 4,
+    };
+    let VersionNumber(a, b, c, d) = firmware;
+    let mut out = format!("LANTERN SIMULATED FIRMWARE, NOT REAL. model {model} version {a}.{b}.{c}.{d}\n").into_bytes();
+    let mut x = seed ^ 0x2545_f491_4f6c_dd1d;
+    let mut next = || {
+        // xorshift64
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x
+    };
+    let len = 48 * 1024 + (next() % (32 * 1024)) as usize;
+    while out.len() < len {
+        out.push((next() >> 24) as u8);
+    }
+    out
+}
+
+/// Lantern Audio change: the version named in a simulated image's header,
+/// if it has one.
+pub fn version_in_simulated_image(image: &[u8]) -> Option<VersionNumber> {
+    let head = image.get(..image.len().min(120))?;
+    let line = head.split(|b| *b == b'\n').next()?;
+    let text = std::str::from_utf8(line).ok()?;
+    let rest = text.strip_prefix("LANTERN SIMULATED FIRMWARE, NOT REAL. model ")?;
+    let v = rest.split(" version ").nth(1)?;
+    let n: Vec<u32> = v.split('.').map(|p| p.parse().ok()).collect::<Option<_>>()?;
+    match n[..] {
+        [a, b, c, d] => Some(VersionNumber(a, b, c, d)),
+        _ => None,
+    }
+}
+
 /// Public part of a simulated device's bus entry.
 #[derive(Debug, Clone)]
 pub struct SimInfo {
@@ -426,6 +546,12 @@ struct DevState {
     registers: HashMap<[u8; 3], [u8; 4]>,
     reads: usize,
     firmware_reads: usize,
+    /// Lantern Audio change: firmware put on the device (None: the made-up
+    /// image worked out from model and version).
+    flash: Option<Vec<u8>>,
+    /// Lantern Audio change: a firmware write started and didn't finish,
+    /// so the device can only start in firmware mode.
+    flash_broken: bool,
 }
 
 impl Dev {
