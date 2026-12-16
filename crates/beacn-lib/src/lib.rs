@@ -5,9 +5,11 @@ pub mod guard;
 pub mod controller;
 pub mod manager;
 mod setup;
+pub mod sim;
 mod sync;
 mod timers;
 mod transfer;
+pub mod usb;
 pub mod types;
 pub mod version;
 
@@ -79,6 +81,13 @@ pub enum BeacnError {
 impl From<nusb::Error> for BeacnError {
     fn from(err: nusb::Error) -> Self {
         debug!("Received nusb Error: {}", err);
+        BeacnError::Usb(err.kind())
+    }
+}
+
+impl From<usb::UsbError> for BeacnError {
+    fn from(err: usb::UsbError) -> Self {
+        debug!("Received USB Error: {}", err);
         BeacnError::Usb(err.kind())
     }
 }

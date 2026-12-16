@@ -1,0 +1,447 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lantern Audio contributors
+//! Real devices, found live as they are plugged in and out (stage 1).
+//!
+//! A [`UsbWatcher`] runs beacn-lib's plug-in watcher on its own threads. For
+//! each Beacn device it opens the device once, reads its serial and firmware
+//! version, and closes it again. Nothing else is sent: beacn-lib's guard
+//! (`crates/beacn-lib/src/guard.rs`) checks every packet, and in this stage
+//! only the opening handshake gets through. Nothing here can change settings
+//! or firmware.
+//!
+//! When something goes wrong, the device still shows up, with a short note in
+//! plain words saying what the person can do about it.
+//!
+//! With `LANTERN_SIM` set, the watcher sees simulated devices instead of real
+//! USB (see [`install_sim_from_env`]). That is how the tests and the self-test
+//! check all four models without hardware.
+
+use crate::device_api::{DeviceInfo, DeviceKind};
+use beacn_lib::manager::{DeviceLocation, DeviceType, HotPlugMessage, HotPlugThreadManagement, spawn_hotplug_handler};
+use beacn_lib::{BeacnError, MaybeFuture, UsbError};
+use std::collections::HashMap;
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+/// The device is there but this user isn't allowed to open it.
+pub const PROBLEM_PERMISSION: &str = "Lantern Audio isn't allowed to open this device yet. The installer adds the rule that allows it. After installing, unplug the device and plug it back in.";
+/// Another program holds the device.
+pub const PROBLEM_BUSY: &str = "Another app is using this device right now, for example Beacn Utility. Close that app, then press Look again.";
+/// Unplugged while it was being read.
+pub const PROBLEM_GONE: &str = "The device was unplugged while Lantern Audio was reading it. Plug it back in.";
+/// Anything else: no answer, a cut-short answer, a USB fault.
+pub const PROBLEM_NO_ANSWER: &str = "The device didn't answer. Unplug it, wait a few seconds, plug it back in, then press Look again.";
+
+/// The app's name for a beacn-lib device type.
+pub fn kind_of(t: DeviceType) -> DeviceKind {
+    match t {
+        DeviceType::BeacnMic => DeviceKind::Mic,
+        DeviceType::BeacnStudio => DeviceKind::Studio,
+        DeviceType::BeacnMix => DeviceKind::Mix,
+        DeviceType::BeacnMixCreate => DeviceKind::MixCreate,
+    }
+}
+
+/// The id a device keeps while it stays plugged into the same port.
+pub fn device_id(loc: &DeviceLocation) -> String {
+    format!("usb:{loc}")
+}
+
+/// What went wrong, in words the person can act on.
+pub fn plain_problem(e: &BeacnError) -> &'static str {
+    match e {
+        BeacnError::Usb(UsbError::PermissionDenied) => PROBLEM_PERMISSION,
+        BeacnError::Usb(UsbError::Busy) => PROBLEM_BUSY,
+        BeacnError::Usb(UsbError::Disconnected | UsbError::NotFound) => PROBLEM_GONE,
+        _ => PROBLEM_NO_ANSWER,
+    }
+}
+
+/// Open the device once, read who it is, and close it again.
+pub fn identify(loc: &DeviceLocation, t: DeviceType) -> DeviceInfo {
+    let read = match t {
+        DeviceType::BeacnMic | DeviceType::BeacnStudio => beacn_lib::audio::open_audio_device(loc.clone())
+            .wait()
+            .map(|d| (d.get_serial(), d.get_version().to_string())),
+        DeviceType::BeacnMix | DeviceType::BeacnMixCreate => {
+            // No dial or button input wanted here, and a health channel of
+            // our own so closing the device doesn't look like a fault.
+            let (health_tx, _health_rx) = beacn_lib::flume::unbounded();
+            beacn_lib::controller::open_control_device(loc.clone(), None, health_tx)
+                .wait()
+                .map(|d| (d.get_serial(), d.get_version().to_string()))
+        }
+    };
+    let (serial, firmware, problem) = match read {
+        Ok((s, f)) => (s, f, None),
+        Err(e) => {
+            log::warn!("couldn't open the {} at {loc}: {e}", kind_of(t).label());
+            (String::new(), String::new(), Some(plain_problem(&e).to_string()))
+        }
+    };
+    DeviceInfo { id: device_id(loc), kind: kind_of(t), serial, firmware, pretend: false, writable: false, problem }
+}
+
+/// What the watcher tells the window.
+#[derive(Debug, Clone, PartialEq)]
+pub enum UsbEvent {
+    /// A device was found, or read again. Replaces any earlier entry with
+    /// the same id.
+    Found(DeviceInfo),
+    /// A device was unplugged.
+    Gone(String),
+    /// The devices plugged in at the start (or at a "Look again") have all
+    /// been read.
+    Settled,
+    /// The watcher couldn't start or has stopped. "Look again" starts a new one.
+    Stopped,
+}
+
+/// Watches for Beacn devices until dropped.
+pub struct UsbWatcher {
+    mgmt: beacn_lib::flume::Sender<HotPlugThreadManagement>,
+    recheck: beacn_lib::flume::Sender<()>,
+    hotplug: Option<JoinHandle<()>>,
+}
+
+/// How long the plug-in watcher must be quiet before the first round of
+/// devices counts as read.
+const SETTLE: Duration = Duration::from_millis(300);
+
+impl UsbWatcher {
+    /// Start watching. `on_event` is called on the watcher's own thread.
+    pub fn start(mut on_event: impl FnMut(UsbEvent) + Send + 'static) -> UsbWatcher {
+        let (hotplug_tx, hotplug_rx) = beacn_lib::flume::unbounded();
+        let (mgmt_tx, mgmt_rx) = beacn_lib::flume::unbounded();
+        let (recheck_tx, recheck_rx) = beacn_lib::flume::unbounded::<()>();
+        let hotplug = spawn_hotplug_handler(hotplug_tx, mgmt_rx);
+
+        std::thread::Builder::new()
+            .name("lantern-usb".into())
+            .spawn(move || {
+                let mut known: HashMap<DeviceLocation, DeviceType> = HashMap::new();
+                let mut settled = false;
+                loop {
+                    if recheck_rx.try_recv().is_ok() {
+                        while recheck_rx.try_recv().is_ok() {}
+                        for (loc, t) in &known {
+                            on_event(UsbEvent::Found(identify(loc, *t)));
+                        }
+                        on_event(UsbEvent::Settled);
+                    }
+                    match hotplug_rx.recv_timeout(SETTLE) {
+                        Ok(HotPlugMessage::DeviceAttached(loc, t, _health)) => {
+                            let info = identify(&loc, t);
+                            known.insert(loc, t);
+                            on_event(UsbEvent::Found(info));
+                        }
+                        Ok(HotPlugMessage::DeviceRemoved(loc)) => {
+                            known.remove(&loc);
+                            on_event(UsbEvent::Gone(device_id(&loc)));
+                        }
+                        Ok(HotPlugMessage::ThreadStopped) | Err(beacn_lib::flume::RecvTimeoutError::Disconnected) => {
+                            on_event(UsbEvent::Stopped);
+                            return;
+                        }
+                        Err(beacn_lib::flume::RecvTimeoutError::Timeout) => {
+                            if !settled {
+                                settled = true;
+                                on_event(UsbEvent::Settled);
+                            }
+                        }
+                    }
+                }
+            })
+            .expect("start the USB thread");
+
+        UsbWatcher { mgmt: mgmt_tx, recheck: recheck_tx, hotplug: Some(hotplug) }
+    }
+
+    /// Read every known device again (after the person closed another app,
+    /// say). Ends with a `Settled` event.
+    pub fn recheck(&self) {
+        let _ = self.recheck.send(());
+    }
+
+    /// False once the watcher has stopped.
+    pub fn running(&self) -> bool {
+        self.hotplug.as_ref().is_some_and(|h| !h.is_finished())
+    }
+}
+
+impl Drop for UsbWatcher {
+    fn drop(&mut self) {
+        let _ = self.mgmt.send(HotPlugThreadManagement::Quit);
+        if let Some(h) = self.hotplug.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+/// Simulated devices for tests, the self-test and screenshots.
+///
+/// `LANTERN_SIM` lists them, separated by commas: `mic`, `studio`, `mix`,
+/// `mixcreate`, or `all` for one of each. A model can carry a fault after a
+/// colon, for example `mic:busy` or `studio:noperm` (also `silent`, `short`,
+/// `garbled`, `stall`). Returns false when the variable isn't set.
+///
+/// Once installed, the app sees only these devices and never touches real
+/// USB, so it is safe to use on a PC that has Beacn gear plugged in.
+pub fn install_sim_from_env() -> bool {
+    let Ok(list) = std::env::var("LANTERN_SIM") else { return false };
+    let bus = beacn_lib::sim::install();
+    for spec in parse_sim_list(&list) {
+        bus.plug(spec);
+    }
+    log::info!("Simulated devices are on (LANTERN_SIM={list}); real USB devices are ignored.");
+    true
+}
+
+pub(crate) fn parse_sim_list(list: &str) -> Vec<beacn_lib::sim::SimSpec> {
+    use beacn_lib::sim::{Faults, SimSpec};
+    let mut out = vec![];
+    for item in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        let (model, fault) = item.split_once(':').unwrap_or((item, ""));
+        let kinds: &[DeviceType] = match model.to_ascii_lowercase().as_str() {
+            "all" => &[DeviceType::BeacnMic, DeviceType::BeacnStudio, DeviceType::BeacnMix, DeviceType::BeacnMixCreate],
+            "mic" => &[DeviceType::BeacnMic],
+            "studio" => &[DeviceType::BeacnStudio],
+            "mix" => &[DeviceType::BeacnMix],
+            "mixcreate" => &[DeviceType::BeacnMixCreate],
+            other => {
+                log::warn!("LANTERN_SIM: unknown model {other:?}");
+                continue;
+            }
+        };
+        let mut f = Faults::default();
+        match fault.to_ascii_lowercase().as_str() {
+            "" => {}
+            "busy" => f.busy = true,
+            "noperm" => f.no_permission = true,
+            "silent" => f.silent = true,
+            "short" => f.short_info = true,
+            "garbled" => f.garbled_serial = true,
+            "stall" => f.stall_first_read = true,
+            other => log::warn!("LANTERN_SIM: unknown fault {other:?}"),
+        }
+        for &k in kinds {
+            // Each simulated device gets its own serial, so two of the same
+            // model can be told apart.
+            let n = out.iter().filter(|s: &&SimSpec| s.kind == k).count() + 1;
+            let base = SimSpec::new(k);
+            let serial = format!("{}{n:04}", base.serial.trim_end_matches(char::is_numeric));
+            out.push(base.serial(&serial).faults(f.clone()));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use beacn_lib::sim::{self, Faults, SimSpec};
+    use std::sync::{Mutex, MutexGuard, mpsc};
+
+    /// The simulated bus is shared by the whole test program, so tests that
+    /// use it take turns.
+    pub(crate) fn sim_turn() -> MutexGuard<'static, ()> {
+        static TURN: Mutex<()> = Mutex::new(());
+        TURN.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn watch() -> (UsbWatcher, mpsc::Receiver<UsbEvent>) {
+        let (tx, rx) = mpsc::channel();
+        let w = UsbWatcher::start(move |e| {
+            let _ = tx.send(e);
+        });
+        (w, rx)
+    }
+
+    /// Collect events until `Settled` (or give up after a while).
+    fn until_settled(rx: &mpsc::Receiver<UsbEvent>) -> Vec<UsbEvent> {
+        let mut out = vec![];
+        while let Ok(e) = rx.recv_timeout(Duration::from_secs(10)) {
+            if e == UsbEvent::Settled {
+                return out;
+            }
+            out.push(e);
+        }
+        panic!("never settled; got {out:?}");
+    }
+
+    fn next_event(rx: &mpsc::Receiver<UsbEvent>) -> UsbEvent {
+        loop {
+            match rx.recv_timeout(Duration::from_secs(10)).expect("an event") {
+                UsbEvent::Settled => continue,
+                e => return e,
+            }
+        }
+    }
+
+    fn found(ev: &[UsbEvent]) -> Vec<DeviceInfo> {
+        ev.iter()
+            .filter_map(|e| match e {
+                UsbEvent::Found(d) => Some(d.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn all_four_models_are_found_with_serial_and_firmware() {
+        let _t = sim_turn();
+        let bus = sim::install();
+        for spec in parse_sim_list("all") {
+            bus.plug(spec);
+        }
+        let (_w, rx) = watch();
+        let mut devs = found(&until_settled(&rx));
+        devs.sort_by_key(|d| d.kind.code());
+        let got: Vec<_> = devs.iter().map(|d| (d.kind, d.serial.as_str(), d.firmware.as_str())).collect();
+        assert_eq!(
+            got,
+            vec![
+                (DeviceKind::Mic, "SIMMIC0001", "1.3.2.40"),
+                (DeviceKind::Mix, "SIMMIX0001", "1.1.4.7"),
+                (DeviceKind::MixCreate, "SIMMIXCREATE0001", "1.1.4.7"),
+                (DeviceKind::Studio, "SIMSTUDIO0001", "1.3.0.12"),
+            ]
+        );
+        for d in &devs {
+            assert!(d.id.starts_with("usb:sim."), "{}", d.id);
+            assert!(!d.writable && !d.pretend && d.problem.is_none());
+        }
+        // Identifying leaves every device free for other programs.
+        for d in bus.devices() {
+            assert!(!d.is_claimed());
+        }
+        sim::uninstall();
+    }
+
+    #[test]
+    fn plugging_and_unplugging_is_seen_live() {
+        let _t = sim_turn();
+        let bus = sim::install();
+        let (_w, rx) = watch();
+        assert!(found(&until_settled(&rx)).is_empty());
+
+        let mix = bus.plug(SimSpec::new(DeviceType::BeacnMix));
+        let UsbEvent::Found(d) = next_event(&rx) else { panic!("expected a device") };
+        assert_eq!((d.kind, d.serial.as_str()), (DeviceKind::Mix, "SIMMIX0001"));
+
+        mix.unplug();
+        assert_eq!(next_event(&rx), UsbEvent::Gone(d.id.clone()));
+        sim::uninstall();
+    }
+
+    #[test]
+    fn problems_are_shown_in_plain_words() {
+        let _t = sim_turn();
+        let bus = sim::install();
+        let cases = [
+            (Faults { no_permission: true, ..Faults::default() }, PROBLEM_PERMISSION),
+            (Faults { busy: true, ..Faults::default() }, PROBLEM_BUSY),
+            (Faults { silent: true, ..Faults::default() }, PROBLEM_NO_ANSWER),
+            (Faults { short_info: true, ..Faults::default() }, PROBLEM_NO_ANSWER),
+        ];
+        for (f, _) in &cases {
+            bus.plug(SimSpec::new(DeviceType::BeacnStudio).faults(f.clone()));
+        }
+        let (_w, rx) = watch();
+        let devs = found(&until_settled(&rx));
+        assert_eq!(devs.len(), cases.len());
+        let mut problems: Vec<_> = devs.iter().map(|d| d.problem.clone().expect("a problem")).collect();
+        let mut want: Vec<_> = cases.iter().map(|(_, w)| w.to_string()).collect();
+        problems.sort();
+        want.sort();
+        assert_eq!(problems, want);
+        for d in &devs {
+            assert_eq!(d.kind, DeviceKind::Studio, "the model is still known");
+        }
+        sim::uninstall();
+    }
+
+    #[test]
+    fn looking_again_clears_a_fixed_problem() {
+        let _t = sim_turn();
+        let bus = sim::install();
+        let mic = bus.plug(SimSpec::new(DeviceType::BeacnMic).faults(Faults { busy: true, ..Faults::default() }));
+        let (w, rx) = watch();
+        let first = found(&until_settled(&rx));
+        assert_eq!(first[0].problem.as_deref(), Some(PROBLEM_BUSY));
+
+        // The person closes the other app and presses Look again.
+        mic.set_faults(Faults::default());
+        w.recheck();
+        let again = found(&until_settled(&rx));
+        assert_eq!(again.len(), 1);
+        assert_eq!((again[0].id.as_str(), again[0].problem.as_ref()), (first[0].id.as_str(), None));
+        assert_eq!(again[0].serial, "SIMMIC0001");
+        sim::uninstall();
+    }
+
+    #[test]
+    fn an_unreadable_serial_still_shows_the_device() {
+        let _t = sim_turn();
+        let bus = sim::install();
+        bus.plug(SimSpec::new(DeviceType::BeacnMic).faults(Faults { garbled_serial: true, ..Faults::default() }));
+        let (_w, rx) = watch();
+        let devs = found(&until_settled(&rx));
+        assert_eq!(devs.len(), 1);
+        assert!(devs[0].problem.is_none());
+        assert_eq!(devs[0].firmware, "1.3.2.40");
+        sim::uninstall();
+    }
+
+    #[test]
+    fn only_opening_packets_are_ever_sent() {
+        let _t = sim_turn();
+        let bus = sim::install();
+        for spec in parse_sim_list("all,mic:stall,mix:short") {
+            bus.plug(spec);
+        }
+        let (w, rx) = watch();
+        until_settled(&rx);
+        w.recheck();
+        until_settled(&rx);
+        for d in bus.devices() {
+            assert!(!d.sent().is_empty());
+            for p in d.sent() {
+                let class = beacn_lib::guard::classify(&p);
+                assert!(
+                    matches!(class, beacn_lib::guard::PacketClass::Read | beacn_lib::guard::PacketClass::Keepalive),
+                    "{:?} got {class:?} {p:02x?}",
+                    d.kind()
+                );
+            }
+        }
+        sim::uninstall();
+    }
+
+    #[test]
+    fn stopping_the_watcher_is_quick_and_clean() {
+        let _t = sim_turn();
+        let bus = sim::install();
+        bus.plug(SimSpec::new(DeviceType::BeacnMix));
+        let (w, rx) = watch();
+        until_settled(&rx);
+        assert!(w.running());
+        let started = std::time::Instant::now();
+        drop(w);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(UsbEvent::Stopped));
+        sim::uninstall();
+    }
+
+    #[test]
+    fn the_sim_list_is_read_carefully() {
+        let specs = parse_sim_list(" mic , studio:busy,mic,nonsense, mixcreate:what,all");
+        let kinds: Vec<_> = specs.iter().map(|s| (s.kind, s.serial.clone())).collect();
+        assert_eq!(kinds.len(), 8);
+        assert_eq!(kinds[0], (DeviceType::BeacnMic, "SIMMIC0001".into()));
+        assert_eq!(kinds[2], (DeviceType::BeacnMic, "SIMMIC0002".into()), "two of the same model get different serials");
+        assert!(specs[1].faults.busy);
+        assert_eq!(specs[3].faults, Faults::default(), "an unknown fault is ignored");
+        assert!(parse_sim_list("").is_empty());
+    }
+}

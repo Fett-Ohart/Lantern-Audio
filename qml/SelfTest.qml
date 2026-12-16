@@ -21,6 +21,8 @@ Item {
     property var steps: []
     property int next: 0
     property var sizeBefore: [0, 0]
+    property string simStudio: ""
+    property string simMic: ""
     readonly property var pageNames: ["mixer", "devices", "channel", "mic", "headphones", "routing", "settings", "link"]
 
     // ---- helpers ------------------------------------------------------
@@ -484,6 +486,40 @@ Item {
             check("demo mode choice is saved", diagnostics.saved_settings().indexOf("\"demo\": false") >= 0)
         })
         shot("midnight-no-devices")
+
+        // Real devices, through the real USB code with simulated hardware
+        step("simulated devices plugged in", function () {
+            st.simStudio = DeviceHub.sim_plug("studio")
+            st.simMic = DeviceHub.sim_plug("mic:busy")
+            check("simulated USB is on in the self-test", st.simStudio !== "" && st.simMic !== "", st.simStudio + " " + st.simMic)
+        })
+        waitFor("plugged-in devices show up by themselves", function () { return win.devices.length === 2 && !DeviceHub.scanning },
+                function () { return JSON.stringify(win.devices) })
+        wait(); wait()
+        step("devices read", function () {
+            var studio = win.devices.find((d) => d.kind === "studio")
+            var mic = win.devices.find((d) => d.kind === "mic")
+            check("the Studio shows its serial and firmware", studio && studio.serial === st.simStudio && studio.firmware === "1.3.0.12" && studio.error === "",
+                  JSON.stringify(studio))
+            check("simulated devices are marked as simulated", studio && shown(find("simtag:" + studio.id)))
+            check("a device in use by another app says so in plain words", mic && mic.error.indexOf("Another app is using this device") === 0 && shown(find("problem:" + mic.id)),
+                  JSON.stringify(mic))
+            check("the device that works is picked", DeviceHub.current_kind === "studio", DeviceHub.current_kind)
+            check("real devices are shown only, not changed, for now", !DeviceHub.current_writable && !DeviceHub.set_value("mic.gain", 20))
+            check("Look again is offered", shown(find("lookagain")))
+            check("real devices can't be unplugged from the app", !DeviceHub.demo_unplug(studio.id))
+        })
+        shot("midnight-devices-real")
+        step("other app closed", function () {
+            DeviceHub.sim_fix(st.simMic)
+            DeviceHub.refresh()
+        })
+        waitFor("Look again clears the problem once the other app is closed", function () {
+            var mic = win.devices.find((d) => d.kind === "mic"); return mic && mic.error === "" && mic.serial === st.simMic && !DeviceHub.scanning })
+        step("simulated devices unplugged", function () {
+            check("simulated devices can be unplugged", DeviceHub.sim_unplug(st.simStudio) && DeviceHub.sim_unplug(st.simMic))
+        })
+        waitFor("unplugged devices go away by themselves", function () { return win.devices.length === 0 })
         step("demo on", function () {
             win.setDemo(true)
             check("demo on brings the pretend devices back", win.devices.length === 3)

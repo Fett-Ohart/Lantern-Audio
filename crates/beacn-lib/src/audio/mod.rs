@@ -56,6 +56,15 @@ pub async fn open_audio_device(location: DeviceLocation) -> BResult<Box<dyn Beac
     }
 }
 
+/// Lantern Audio test helper: push one raw packet at a device through the
+/// normal send path (and so through the packet guard).
+#[cfg(test)]
+pub(crate) async fn send_raw_for_tests(device: &dyn BeacnAudioDevice, packet: Vec<u8>) -> BResult<()> {
+    let mut ep = device.get_endpoints().lock().await;
+    crate::transfer::transfer(&mut ep.out_ep, packet, web_time::Duration::from_millis(50)).await?;
+    Ok(())
+}
+
 #[derive(Debug, Clone)]
 pub struct LinkedApp {
     pub channel: LinkChannel,

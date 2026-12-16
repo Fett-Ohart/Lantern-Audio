@@ -7,7 +7,7 @@
 //! no Qt in it, so all of it is covered by `cargo test`.
 
 use crate::demo_backend::DemoBackend;
-use crate::device_api::{DeviceBackend, DeviceError, DeviceEvent, DeviceInfo, DeviceKind};
+use crate::device_api::{DeviceBackend, DeviceError, DeviceEvent, DeviceInfo};
 
 /// Real devices from the last scan. Read-only for now: reading or changing
 /// settings on real hardware is the driver work that comes after the
@@ -18,7 +18,7 @@ pub struct ScanBackend {
     events: Vec<DeviceEvent>,
 }
 
-pub const NOT_YET: &str = "Changing settings on real hardware comes after the foundation is finished";
+pub const NOT_YET: &str = "Lantern Audio can see this device, but reading and changing its settings isn't ready yet";
 
 impl ScanBackend {
     /// Replace the list with a new scan, sending plug and unplug events for
@@ -35,6 +35,26 @@ impl ScanBackend {
             }
         }
         self.devices = fresh;
+    }
+
+    /// Add a device the watcher found, or replace it after it was read again.
+    pub fn upsert(&mut self, info: DeviceInfo) {
+        match self.devices.iter_mut().find(|d| d.id == info.id) {
+            Some(old) => *old = info,
+            None => {
+                self.events.push(DeviceEvent::Attached(info.clone()));
+                self.devices.push(info);
+            }
+        }
+    }
+
+    /// Forget an unplugged device.
+    pub fn remove(&mut self, id: &str) {
+        let before = self.devices.len();
+        self.devices.retain(|d| d.id != id);
+        if self.devices.len() != before {
+            self.events.push(DeviceEvent::Removed(id.to_string()));
+        }
     }
 }
 
@@ -64,6 +84,9 @@ pub struct Hub {
     demo: Option<DemoBackend>,
     /// The device the device pages are showing.
     current: Option<String>,
+    /// True once the person picked a device themselves; until then a better
+    /// one (a working Mic or Studio) that shows up later is picked instead.
+    picked_by_hand: bool,
 }
 
 
@@ -91,6 +114,18 @@ impl Hub {
         self.fix_current();
     }
 
+    /// A device the live watcher found or read again.
+    pub fn usb_found(&mut self, info: DeviceInfo) {
+        self.scan.upsert(info);
+        self.fix_current();
+    }
+
+    /// A device the live watcher saw unplugged.
+    pub fn usb_gone(&mut self, id: &str) {
+        self.scan.remove(id);
+        self.fix_current();
+    }
+
     /// Every device, real ones first.
     pub fn devices(&self) -> Vec<DeviceInfo> {
         let mut all = self.scan.devices();
@@ -109,6 +144,7 @@ impl Hub {
     pub fn select(&mut self, id: &str) -> bool {
         if self.devices().iter().any(|d| d.id == id) {
             self.current = Some(id.to_string());
+            self.picked_by_hand = true;
             true
         } else {
             false
@@ -119,12 +155,17 @@ impl Hub {
     /// or Studio, since most pages are about them.
     fn fix_current(&mut self) {
         let devs = self.devices();
-        if self.current.as_ref().is_some_and(|c| devs.iter().any(|d| &d.id == c)) {
-            return;
+        let best = |d: &&DeviceInfo| d.kind.has_audio() && d.problem.is_none();
+        match self.current.as_ref().and_then(|c| devs.iter().find(|d| &d.id == c)) {
+            // The person's own pick stays while it's plugged in.
+            Some(_) if self.picked_by_hand => return,
+            Some(cur) if best(&cur) || !devs.iter().any(|d| best(&d)) => return,
+            Some(_) => {}
+            None => self.picked_by_hand = false,
         }
         self.current = devs
             .iter()
-            .find(|d| d.kind.has_audio() && d.problem.is_none())
+            .find(best)
             .or_else(|| devs.first())
             .map(|d| d.id.clone());
     }
@@ -211,25 +252,10 @@ impl Hub {
     }
 }
 
-/// The scanned device as the interface describes it.
-pub fn info_from_scan(model: &str, location: &str, detail: &Result<(String, String), String>) -> DeviceInfo {
-    let kind = match model {
-        m if m.ends_with("Mix Create") => DeviceKind::MixCreate,
-        m if m.ends_with("Mix") => DeviceKind::Mix,
-        m if m.ends_with("Studio") => DeviceKind::Studio,
-        _ => DeviceKind::Mic,
-    };
-    let (serial, firmware, problem) = match detail {
-        Ok((s, f)) => (s.clone(), f.clone(), None),
-        Err(e) => (String::new(), String::new(), Some(e.clone())),
-    };
-    DeviceInfo { id: format!("usb:{location}"), kind, serial, firmware, pretend: false, writable: false, problem }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::device_api::contract;
+    use crate::device_api::{DeviceKind, contract};
 
     fn real(loc: &str, kind: DeviceKind) -> DeviceInfo {
         DeviceInfo { id: format!("usb:{loc}"), kind, serial: "S".into(), firmware: "1".into(), pretend: false, writable: false, problem: None }
@@ -353,12 +379,21 @@ mod tests {
     }
 
     #[test]
-    fn scan_results_become_devices() {
-        let ok = info_from_scan("Beacn Mix Create", "3-2", &Ok(("ABC".into(), "1.0".into())));
-        assert_eq!((ok.kind, ok.id.as_str(), ok.writable), (DeviceKind::MixCreate, "usb:3-2", false));
-        let bad = info_from_scan("Beacn Studio", "3-3", &Err("no permission".into()));
-        assert_eq!(bad.kind, DeviceKind::Studio);
-        assert_eq!(bad.problem.as_deref(), Some("no permission"));
-        assert_eq!(info_from_scan("Beacn Mix", "1", &Ok(Default::default())).kind, DeviceKind::Mix);
+    fn live_plug_and_unplug_keep_the_list_right() {
+        let mut h = Hub::default();
+        h.usb_found(real("sim.1", DeviceKind::Mix));
+        h.usb_found(real("sim.2", DeviceKind::Mic));
+        assert_eq!(h.current().unwrap().id, "usb:sim.2", "a Mic is picked over a Mix");
+        let mut again = real("sim.2", DeviceKind::Mic);
+        again.serial = "NEW".into();
+        h.usb_found(again);
+        assert_eq!(h.devices().len(), 2, "reading a device again doesn't add it twice");
+        assert_eq!(h.current().unwrap().serial, "NEW");
+        let ev = h.poll();
+        assert_eq!(ev.iter().filter(|e| matches!(e, DeviceEvent::Attached(_))).count(), 2);
+        h.usb_gone("usb:sim.2");
+        h.usb_gone("usb:sim.9");
+        assert_eq!(h.poll(), vec![DeviceEvent::Removed("usb:sim.2".into())]);
+        assert_eq!(h.current().unwrap().id, "usb:sim.1");
     }
 }

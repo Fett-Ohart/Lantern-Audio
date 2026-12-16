@@ -1,6 +1,6 @@
 use crate::transfer::{EndpointHandle, transfer};
 use anyhow::{Result, bail};
-use nusb::Interface;
+use crate::usb::Interface;
 use nusb::transfer::{Interrupt, Out, TransferError};
 use web_time::Duration;
 

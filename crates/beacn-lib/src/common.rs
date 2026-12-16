@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use byteorder::{LittleEndian, ReadBytesExt};
 use log::debug;
 use nusb::transfer::{BulkOrInterrupt, EndpointType, In, Out};
-use nusb::{Device, DeviceInfo, Interface};
+use crate::usb::{Device, DeviceInfo, Interface};
 use std::io::{Cursor, Read, Seek};
 use web_time::Duration;
 
@@ -67,7 +67,7 @@ where
     let mut in_ep = EndpointHandle::<T, In>::new(interface.clone(), 0x83)?;
 
     let setup_timeout = Duration::from_millis(2000);
-    let read_len = in_ep.get_mut()?.max_packet_size().max(64);
+    let read_len = in_ep.max_packet_size()?.max(64);
 
     for byte in firmware_bytes {
         transfer(&mut out_ep, [0, 0, 0, *byte].into(), setup_timeout).await?;

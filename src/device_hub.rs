@@ -75,13 +75,30 @@ pub mod qobject {
         /// For tests in demo mode: unplug a pretend device.
         #[qinvokable]
         fn demo_unplug(self: Pin<&mut DeviceHub>, id: &QString) -> bool;
+
+        /// Self-test only, with simulated USB on (`LANTERN_SIM`): plug in a
+        /// simulated device ("mic", "studio", "mix" or "mixcreate", with an
+        /// optional fault such as "mic:busy"). Returns its serial, or "" when
+        /// simulated USB is off.
+        #[qinvokable]
+        fn sim_plug(self: Pin<&mut DeviceHub>, spec: &QString) -> QString;
+
+        /// Self-test only: unplug a simulated device by serial.
+        #[qinvokable]
+        fn sim_unplug(self: Pin<&mut DeviceHub>, serial: &QString) -> bool;
+
+        /// Self-test only: clear a simulated device's faults (as if the
+        /// person closed the other app).
+        #[qinvokable]
+        fn sim_fix(self: Pin<&mut DeviceHub>, serial: &QString) -> bool;
     }
 
     impl cxx_qt::Threading for DeviceHub {}
 }
 
 use crate::device_api::DeviceKind;
-use crate::hub::{Hub, info_from_scan};
+use crate::hub::Hub;
+use crate::usb_backend::{UsbEvent, UsbWatcher};
 use core::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
@@ -96,6 +113,7 @@ pub struct DeviceHubRust {
     revision: i32,
     last_error: QString,
     hub: Hub,
+    usb: Option<UsbWatcher>,
 }
 
 impl Default for DeviceHubRust {
@@ -110,6 +128,7 @@ impl Default for DeviceHubRust {
             revision: 0,
             last_error: QString::default(),
             hub: Hub::default(),
+            usb: None,
         }
     }
 }
@@ -144,26 +163,44 @@ impl qobject::DeviceHub {
     }
 
     pub fn refresh(mut self: Pin<&mut Self>) {
-        if *self.scanning() {
-            return;
-        }
-        self.as_mut().set_scanning(true);
-        // Tests and the sandbox can skip the USB scan entirely.
+        // Tests and the sandbox can skip USB entirely.
         if std::env::var("LANTERN_NO_SCAN").is_ok_and(|v| v == "1") {
-            self.as_mut().set_scanning(false);
             self.publish();
             return;
         }
+        self.as_mut().set_scanning(true);
+        // Already watching: read every device again (for "Look again" after
+        // closing another app). Plugging and unplugging show up by themselves.
+        if let Some(w) = &self.rust().usb
+            && w.running()
+        {
+            w.recheck();
+            return;
+        }
+        // Start (or restart) the live watcher. A stopped watcher's list may
+        // be out of date, so it starts from empty.
+        // SAFETY: the watcher field is Unpin; only the Qt side needs a stable address.
+        unsafe { self.as_mut().rust_mut().get_unchecked_mut().usb = None };
+        self.as_mut().hub_mut().set_scanned(vec![]);
         let qt_thread = self.qt_thread();
-        std::thread::spawn(move || {
-            let found: Vec<_> = crate::devices::scan().iter().map(|d| info_from_scan(d.model, &d.location, &d.detail)).collect();
+        let watcher = UsbWatcher::start(move |ev| {
             // If the window has closed in the meantime, there is nothing to update.
             let _ = qt_thread.queue(move |mut hub| {
-                hub.as_mut().hub_mut().set_scanned(found);
-                hub.as_mut().set_scanning(false);
+                match ev {
+                    UsbEvent::Found(info) => hub.as_mut().hub_mut().usb_found(info),
+                    UsbEvent::Gone(id) => hub.as_mut().hub_mut().usb_gone(&id),
+                    UsbEvent::Settled => hub.as_mut().set_scanning(false),
+                    UsbEvent::Stopped => {
+                        log::warn!("Stopped watching for devices; Look again starts again");
+                        hub.as_mut().set_scanning(false);
+                    }
+                }
                 hub.publish();
             });
         });
+        // SAFETY: as above.
+        unsafe { self.as_mut().rust_mut().get_unchecked_mut().usb = Some(watcher) };
+        self.publish();
     }
 
     pub fn set_demo_mode(mut self: Pin<&mut Self>, on: bool) {
@@ -255,5 +292,30 @@ impl qobject::DeviceHub {
         self.as_mut().hub_mut().set_demo(true);
         self.publish();
         ok
+    }
+
+    pub fn sim_plug(self: Pin<&mut Self>, spec: &QString) -> QString {
+        let Some(bus) = beacn_lib::sim::current() else { return QString::default() };
+        let Some(spec) = crate::usb_backend::parse_sim_list(&spec.to_string()).into_iter().next() else {
+            return QString::default();
+        };
+        // Serials must differ, so number past the ones already plugged in.
+        let taken: Vec<String> = bus.devices().iter().map(|d| d.serial()).collect();
+        let base = spec.serial.trim_end_matches(char::is_numeric).to_string();
+        let serial = (1..).map(|n| format!("{base}{n:04}")).find(|s| !taken.contains(s)).expect("a free serial");
+        let dev = bus.plug(spec.serial(&serial));
+        QString::from(&dev.serial())
+    }
+
+    pub fn sim_unplug(self: Pin<&mut Self>, serial: &QString) -> bool {
+        let serial = serial.to_string();
+        let Some(bus) = beacn_lib::sim::current() else { return false };
+        bus.devices().iter().filter(|d| d.serial() == serial && d.is_plugged()).map(|d| d.unplug()).count() > 0
+    }
+
+    pub fn sim_fix(self: Pin<&mut Self>, serial: &QString) -> bool {
+        let serial = serial.to_string();
+        let Some(bus) = beacn_lib::sim::current() else { return false };
+        bus.devices().iter().filter(|d| d.serial() == serial).map(|d| d.set_faults(Default::default())).count() > 0
     }
 }

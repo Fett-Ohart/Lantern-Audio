@@ -151,7 +151,7 @@ pub(crate) trait BeacnAudioMessageLocal:
         transfer(&mut ep.out_ep, request.into(), timeout).await?;
 
         // Grab the response into a buffer
-        let max_packet_size = ep.in_ep.get_mut()?.max_packet_size();
+        let max_packet_size = ep.in_ep.max_packet_size()?;
         let buffer = Vec::with_capacity(max_packet_size);
         let completion = transfer(&mut ep.in_ep, buffer, timeout).await?;
 
@@ -222,7 +222,7 @@ pub(crate) trait BeacnAudioMessageLocal:
         transfer(&mut ep.out_ep, request.into(), timeout).await?;
 
         // Grab the response into a buffer
-        let max_packet_size = ep.in_ep.get_mut()?.max_packet_size();
+        let max_packet_size = ep.in_ep.max_packet_size()?;
         let buffer = Vec::with_capacity(max_packet_size);
         let completion = transfer(&mut ep.in_ep, buffer, timeout).await?;
 

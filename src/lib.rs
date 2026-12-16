@@ -20,6 +20,7 @@ mod link_hub;
 mod link_net;
 pub(crate) use lantern_link::link_udp;
 mod schema;
+mod usb_backend;
 
 use anyhow::Result;
 
@@ -42,6 +43,8 @@ Set RUST_LOG=debug for more detail.";
 /// Everything `lantern-audio` does, by command. `src/main.rs` just calls this.
 pub fn run() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    // Simulated devices instead of real USB, for tests and screenshots.
+    usb_backend::install_sim_from_env();
 
     let Some(cmd) = std::env::args().nth(1) else {
         std::process::exit(open_window());
@@ -62,7 +65,9 @@ pub fn run() -> Result<()> {
                 std::env::set_var("XDG_CONFIG_HOME", &cfg);
                 std::env::set_var("LANTERN_SELFTEST", "1");
                 std::env::set_var("LANTERN_DEMO", "1");
-                std::env::set_var("LANTERN_NO_SCAN", "1");
+                // An empty simulated USB bus: the self-test plugs its own
+                // simulated devices in and never touches real ones.
+                std::env::set_var("LANTERN_SIM", "");
                 std::env::set_var("LANTERN_INSTANCE_SOCKET", cfg.join("instance.sock"));
                 if let Some(dir) = std::env::args().nth(2) {
                     let dir = std::path::absolute(&dir)?;
@@ -70,6 +75,7 @@ pub fn run() -> Result<()> {
                     std::env::set_var("LANTERN_SHOT_DIR", dir);
                 }
             }
+            usb_backend::install_sim_from_env();
             let code = open_window();
             let _ = std::fs::remove_dir_all(&cfg);
             std::process::exit(code);

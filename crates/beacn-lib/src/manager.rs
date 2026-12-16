@@ -1,11 +1,9 @@
 use crate::timers::{Ticker, sleep};
 use anyhow::Result;
 use flume::{Receiver, Sender, bounded};
-use futures_lite::StreamExt;
 use futures_lite::future::or;
 use log::{debug, error, warn};
-use nusb::hotplug::HotplugEvent;
-use nusb::{DeviceId, DeviceInfo};
+use crate::usb::{DeviceId, DeviceInfo, Hotplug, Watch};
 use std::cmp::PartialEq;
 use std::collections::HashMap;
 use std::fmt::{Display, Formatter};
@@ -185,7 +183,7 @@ fn identify_beacn_device(info: &DeviceInfo) -> Option<DeviceType> {
 #[allow(clippy::large_enum_variant)]
 enum HotplugLoopEvent {
     Management(Result<HotPlugThreadManagement, flume::RecvError>),
-    Hotplug(Option<HotplugEvent>),
+    Hotplug(Option<Hotplug>),
     HealthCheck,
 }
 
@@ -241,7 +239,7 @@ pub async fn watch_hotplug_devices(
     // Create the nusb watcher, and start looking for device events. Unlike list_devices,
     // open, etc., watch_devices() itself doesn't need a blocking syscall to set up, so we
     // can call it directly without going through `crate::setup`.
-    let mut watch = match nusb::watch_devices() {
+    let mut watch = match Watch::start() {
         Ok(watch) => watch,
         Err(e) => {
             error!("Unable to start USB hotplug watch: {}", e);
@@ -290,13 +288,13 @@ pub async fn watch_hotplug_devices(
                 error!("Receiver has Disconnected, terminating hot plug watcher");
                 break;
             }
-            HotplugLoopEvent::Hotplug(Some(HotplugEvent::Connected(info))) => {
+            HotplugLoopEvent::Hotplug(Some(Hotplug::Connected(info))) => {
                 if let Some(device_type) = identify_beacn_device(&info) {
                     debug!("Found Beacn Device (type {:?})", device_type);
                     inner.device_connected(&info, device_type, false).await;
                 }
             }
-            HotplugLoopEvent::Hotplug(Some(HotplugEvent::Disconnected(info))) => {
+            HotplugLoopEvent::Hotplug(Some(Hotplug::Disconnected(info))) => {
                 inner.device_removed(info).await;
             }
             HotplugLoopEvent::Hotplug(None) => {

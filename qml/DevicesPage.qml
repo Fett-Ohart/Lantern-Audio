@@ -32,6 +32,13 @@ Flickable {
             Txt { text: "Devices"; font.pixelSize: 24; font.weight: Font.Bold }
             Txt { text: page.demo ? "Demo mode is on, so pretend devices are listed. Nothing is sent to real hardware." : "Beacn devices plugged into this computer. Click one to pick it."; color: page.t.dim }
         }
+        Row {
+            visible: page.devices.some((d) => !d.demo)
+            spacing: 12
+            PillButton { objectName: "lookagain"; text: page.scanning ? "Looking…" : "Look again"; enabled: !page.scanning; onClicked: page.rescan() }
+            Txt { anchors.verticalCenter: parent.verticalCenter; color: page.t.faint; font.pixelSize: 12
+                text: "Devices show up here by themselves when you plug them in." }
+        }
         Flow {
             width: parent.width; spacing: 16
             Repeater {
@@ -41,18 +48,20 @@ Flickable {
                     required property var modelData
                     readonly property bool picked: modelData.id === DeviceHub.current_id
                     objectName: "devicecard:" + modelData.id
-                    width: 300; height: 132
+                    readonly property bool sim: modelData.id.indexOf("usb:sim.") === 0
+                    width: 300; height: Math.max(132, info.implicitHeight + 52)
                     border.color: picked ? page.t.accent : page.t.border
                     border.width: picked ? 2 : 1
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: DeviceHub.select(card.modelData.id) }
                     Icon { name: page.icon(card.modelData.kind); color: page.t.accent; width: 34; height: 34; x: 18; y: 18 }
                     Column {
+                        id: info
                         x: 66; y: 16; spacing: 4; width: parent.width - 80
                         Txt { text: card.modelData.model; font.pixelSize: 17; font.weight: Font.DemiBold; width: parent.width; elide: Text.ElideRight }
-                        Txt { visible: card.modelData.error === ""; text: "Serial " + card.modelData.serial; color: page.t.dim; font.pixelSize: 12 }
+                        Txt { visible: card.modelData.error === ""; text: "Serial " + (card.modelData.serial !== "" ? card.modelData.serial : "unreadable"); color: page.t.dim; font.pixelSize: 12 }
                         Txt { visible: card.modelData.error === ""; text: "Firmware " + card.modelData.firmware; color: page.t.dim; font.pixelSize: 12 }
-                        Txt { visible: card.modelData.error !== ""; text: "Can't open: " + card.modelData.error; color: page.t.danger; font.pixelSize: 12; width: parent.width; wrapMode: Text.WordWrap }
-                        Txt { visible: card.modelData.error === "" && !card.modelData.writable; text: "Shown only for now"; color: page.t.faint; font.pixelSize: 11 }
+                        Txt { visible: card.modelData.error !== ""; objectName: "problem:" + card.modelData.id; text: card.modelData.error; color: page.t.danger; font.pixelSize: 12; width: parent.width; wrapMode: Text.WordWrap }
+                        Txt { visible: card.modelData.error === "" && !card.modelData.writable; text: "Settings come in a later update"; color: page.t.faint; font.pixelSize: 11 }
                     }
                     Row {
                         anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 12; spacing: 8
@@ -63,6 +72,12 @@ Flickable {
                             text: "Unplug"; font.pixelSize: 11; color: unplugArea.containsMouse ? page.t.accent : page.t.faint
                             MouseArea { id: unplugArea; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                                 onClicked: DeviceHub.demo_unplug(card.modelData.id) }
+                        }
+                        Rectangle {
+                            visible: card.sim
+                            objectName: "simtag:" + card.modelData.id
+                            width: simTag.width + 16; height: 22; radius: 11; color: Qt.rgba(page.t.accent2.r, page.t.accent2.g, page.t.accent2.b, 0.18)
+                            Txt { id: simTag; anchors.centerIn: parent; text: "Simulated"; font.pixelSize: 11; color: page.t.accent2 }
                         }
                         Rectangle {
                             visible: card.modelData.demo === true

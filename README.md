@@ -53,8 +53,10 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
 - **Lantern Link:** our own way to send sound from one of your PCs to another,
   for example to a streaming PC. It pairs with a six-digit code. It is not
   compatible with Beacn's own Link app.
-- **Devices:** lists connected gear with its serial number and firmware
-  version (read only).
+- **Devices:** connected gear shows up by itself when you plug it in, with
+  its serial number and firmware version (read only). If a device can't be
+  opened, it says why in plain words. So far this is tested on simulated
+  devices only.
 - **Tray icon** like on Windows: closing or minimizing hides the window to the
   tray, and Quit is in the tray menu. Both can be changed in Settings.
 - **Demo mode** (on by default) fills every screen with pretend devices and

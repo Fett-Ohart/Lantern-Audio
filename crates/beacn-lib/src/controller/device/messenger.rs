@@ -3,7 +3,7 @@ use crate::timers::sleep;
 use crate::types::RGBA;
 use anyhow::Result;
 use byteorder::{ByteOrder, LittleEndian};
-use nusb::Interface;
+use crate::usb::Interface;
 use nusb::transfer::TransferError;
 use web_time::{Duration, Instant};
 
