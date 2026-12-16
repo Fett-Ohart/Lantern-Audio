@@ -100,9 +100,38 @@ pub fn entry(program: &Path) -> Option<String> {
     ))
 }
 
-/// Whether the entry is there.
+/// Whether the entry is there and the desktop hasn't turned it off.
 pub fn is_on_at(path: &Path) -> bool {
-    path.is_file()
+    path.is_file() && !std::fs::read_to_string(path).is_ok_and(|t| disabled(&t))
+}
+
+/// Whether a desktop's own login settings turned the entry off. Xfce, LXQt
+/// and KDE write `Hidden=true`; GNOME and Cinnamon write
+/// `X-GNOME-Autostart-enabled=false`. Either one is the person's choice.
+pub fn disabled(text: &str) -> bool {
+    text.lines().filter_map(|l| l.split_once('=')).any(|(k, v)| {
+        let (k, v) = (k.trim(), v.trim());
+        (k == "Hidden" && v.eq_ignore_ascii_case("true"))
+            || (k == "X-GNOME-Autostart-enabled" && v.eq_ignore_ascii_case("false"))
+    })
+}
+
+/// The program an entry of ours starts: the reverse of `exec_quote`.
+fn exec_target(text: &str) -> Option<PathBuf> {
+    let line = text.lines().find_map(|l| l.strip_prefix("Exec="))?;
+    let quoted = line.strip_suffix(" login")?.strip_prefix('"')?.strip_suffix('"')?;
+    // The file's own escapes first (`\\` is one backslash), then the
+    // Exec quoting (`\` before a character keeps it), then `%%`.
+    let unescape = |s: &str| {
+        let mut out = String::new();
+        let mut it = s.chars();
+        while let Some(c) = it.next() {
+            out.push(if c == '\\' { it.next()? } else { c });
+        }
+        Some(out)
+    };
+    let path = unescape(&unescape(quoted)?)?.replace("%%", "%");
+    Some(PathBuf::from(path))
 }
 
 /// Add or remove the entry.
@@ -118,15 +147,18 @@ pub fn set_at(path: &Path, on: bool, program: Option<&Path>) -> Result<(), &'sta
     write_whole(path, &text).map_err(|_| msg::NOT_WRITTEN)
 }
 
-/// If the entry is on but points at an old place (an AppImage that was
-/// moved, say), point it at this copy. Entries that aren't ours are left
-/// alone.
+/// Keep the entry up to date. If the program it starts is gone (an
+/// AppImage that was moved, say), point it at this copy; otherwise it keeps
+/// starting the copy it starts now, and only the rest of the entry (its
+/// icon, say) is brought up to date. Entries that aren't ours, and entries
+/// the desktop turned off, are left alone.
 pub fn refresh_at(path: &Path, program: Option<&Path>) {
     let Ok(old) = std::fs::read_to_string(path) else { return };
-    if !old.contains(MARK) {
+    if !old.contains(MARK) || disabled(&old) {
         return;
     }
-    let Some(new) = program.and_then(entry) else { return };
+    let target = exec_target(&old).filter(|t| t.is_absolute() && t.is_file());
+    let Some(new) = target.as_deref().or(program).and_then(entry) else { return };
     if old != new && write_whole(path, &new).is_err() {
         log::warn!("couldn't update the login entry");
     }
@@ -235,6 +267,49 @@ mod tests {
         assert_eq!(program_from(Some(PathBuf::from("lantern-audio")), os(&image), os(Path::new("."))), None);
         assert_eq!(program_from(Some(inner.clone()), Some("Lantern.AppImage".into()), os(mount)), Some(inner));
         assert_eq!(program_from(None, os(&image), os(mount)), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_entry_the_desktop_turned_off_stays_off() {
+        for off in ["Hidden=true\n", "X-GNOME-Autostart-enabled=false\n", "Hidden = True\n"] {
+            let p = tmp("desktop-off");
+            set_at(&p, true, Some(Path::new("/usr/bin/lantern-audio"))).unwrap();
+            let text = std::fs::read_to_string(&p).unwrap().replace("X-GNOME-Autostart-enabled=true\n", "") + off;
+            std::fs::write(&p, &text).unwrap();
+            assert!(!is_on_at(&p), "{off}");
+            refresh_at(&p, Some(Path::new("/new/lantern-audio")));
+            assert_eq!(std::fs::read_to_string(&p).unwrap(), text, "{off}");
+            // Turning the switch on here turns it back on.
+            set_at(&p, true, Some(Path::new("/usr/bin/lantern-audio"))).unwrap();
+            assert!(is_on_at(&p));
+        }
+        assert!(!disabled(&entry(Path::new("/usr/bin/lantern-audio")).unwrap()));
+    }
+
+    #[test]
+    fn the_entry_keeps_starting_a_copy_that_is_still_there() {
+        let dir = std::env::temp_dir().join(format!("lantern-autostart-{}-keep", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = dir.join("odd $name \"q\" 100% back\\slash.AppImage");
+        std::fs::write(&first, "").unwrap();
+        let p = dir.join("autostart").join(FILE_NAME);
+        set_at(&p, true, Some(&first)).unwrap();
+        assert_eq!(exec_target(&std::fs::read_to_string(&p).unwrap()).as_deref(), Some(first.as_path()));
+        // Another copy starts: the entry still starts the first one.
+        refresh_at(&p, Some(Path::new("/usr/bin/lantern-audio")));
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), entry(&first).unwrap());
+        // An older entry of ours with an old icon is brought up to date,
+        // still starting the first copy.
+        let old_icon = entry(&first).unwrap().replace("Icon=io.github.fett_ohart.LanternAudio", "Icon=lantern-audio");
+        std::fs::write(&p, &old_icon).unwrap();
+        refresh_at(&p, Some(Path::new("/usr/bin/lantern-audio")));
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), entry(&first).unwrap());
+        // Once the first copy is gone, it follows the one that ran.
+        std::fs::remove_file(&first).unwrap();
+        refresh_at(&p, Some(Path::new("/usr/bin/lantern-audio")));
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), entry(Path::new("/usr/bin/lantern-audio")).unwrap());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

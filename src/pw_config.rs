@@ -208,7 +208,8 @@ pub fn render(l: &Layout) -> String {
     format!(
         "# Written by Lantern Audio. It makes Lantern Audio's channels and mixes\n\
          # show up as sound devices. To take them away, turn \"Sound devices\" off in\n\
-         # Lantern Audio's Settings, or delete this file and log out and back in.\n\
+         # Lantern Audio's Settings: that removes this file and the small\n\
+         # WirePlumber files that go with it.\n\
          # Changes made here by hand are replaced the next time Lantern Audio saves.\n\
          context.objects = [\n{objects}]\n\
          context.modules = [\n{modules}]\n"
@@ -477,25 +478,116 @@ fn remove_if_there(path: &Path) -> std::io::Result<bool> {
     }
 }
 
-/// Write the file (and the WirePlumber 0.4 guard next to it) if it changed.
-/// True when something changed (PipeWire and WirePlumber then need a
-/// restart to pick it up).
-pub fn write_at(path: &Path, l: &Layout) -> std::io::Result<bool> {
-    let mut changed = false;
-    if let Some([loader, script]) = guard_paths(path) {
-        changed |= write_if_changed(&script, GUARD_SCRIPT)?;
-        changed |= write_if_changed(&loader, GUARD_LOADER)?;
+/// What [`write_at`] changed on disk (PipeWire and WirePlumber need a
+/// restart to pick up a change).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Wrote {
+    /// The device file.
+    pub device: bool,
+    /// The WirePlumber 0.4 guard's files.
+    pub guard: bool,
+}
+
+/// Lantern Audio's note, in `<config>/wireplumber/`, of the folders it made
+/// there for the guard (one per line, "." for that folder itself), so
+/// turning sound devices off takes away only folders it made, and only
+/// once they're empty. WirePlumber reads no such file.
+const MADE_NOTE: &str = ".lantern-audio-folders";
+
+/// The folders the guard's files go in, as the note names them, deepest
+/// first.
+const GUARD_DIRS: [&str; 3] = ["policy.lua.d", "scripts", "."];
+
+fn guard_dir(wp: &Path, name: &str) -> PathBuf {
+    if name == "." { wp.to_path_buf() } else { wp.join(name) }
+}
+
+/// Write the guard's two files under `wp` (`<config>/wireplumber/`),
+/// noting any folder made for them. True when a file changed.
+fn write_guard(wp: &Path, loader: &Path, script: &Path) -> std::io::Result<bool> {
+    let mut made = Vec::new();
+    let mut failed = None;
+    for name in GUARD_DIRS.iter().rev() {
+        let dir = guard_dir(wp, name);
+        if dir.is_dir() {
+            continue;
+        }
+        match std::fs::create_dir(&dir) {
+            Ok(()) => made.push(*name),
+            Err(e) => {
+                failed = Some(e);
+                break;
+            }
+        }
     }
-    changed |= write_if_changed(path, &render(l))?;
+    if !made.is_empty() {
+        let note = wp.join(MADE_NOTE);
+        let mut text = std::fs::read_to_string(&note).unwrap_or_default();
+        for name in made {
+            if !text.lines().any(|l| l == name) {
+                text.push_str(name);
+                text.push('\n');
+            }
+        }
+        if let Err(e) = std::fs::write(&note, text) {
+            log::warn!("couldn't write {}: {e}", note.display());
+        }
+    }
+    if let Some(e) = failed {
+        return Err(e);
+    }
+    let mut changed = write_if_changed(script, GUARD_SCRIPT)?;
+    changed |= write_if_changed(loader, GUARD_LOADER)?;
     Ok(changed)
+}
+
+/// Take the guard's files away, and the folders made for them if nothing
+/// else is in them. Trouble here is only logged: the device file is what
+/// matters, and the guard does nothing without it.
+fn remove_guard(wp: &Path, loader: &Path, script: &Path) {
+    for f in [loader, script] {
+        if let Err(e) = remove_if_there(f) {
+            log::warn!("couldn't remove {}: {e}", f.display());
+        }
+    }
+    let note = wp.join(MADE_NOTE);
+    let Ok(made) = std::fs::read_to_string(&note) else { return };
+    if let Err(e) = remove_if_there(&note) {
+        log::warn!("couldn't remove {}: {e}", note.display());
+        return;
+    }
+    for name in GUARD_DIRS {
+        if made.lines().any(|l| l == name) {
+            // Fails, and is left, if something else is in it.
+            let _ = std::fs::remove_dir(guard_dir(wp, name));
+        }
+    }
+}
+
+/// Write the file (and the WirePlumber 0.4 guard next to it) where it
+/// changed. The device file comes first: a guard that can't be written is
+/// logged, and doesn't stop the devices.
+pub fn write_at(path: &Path, l: &Layout) -> std::io::Result<Wrote> {
+    let device = write_if_changed(path, &render(l))?;
+    let mut guard = false;
+    if let Some([loader, script]) = guard_paths(path)
+        && let Some(wp) = loader.parent().and_then(Path::parent)
+    {
+        match write_guard(wp, &loader, &script) {
+            Ok(changed) => guard = changed,
+            Err(e) => log::warn!("couldn't write Lantern Audio's WirePlumber files in {}: {e}", wp.display()),
+        }
+    }
+    Ok(Wrote { device, guard })
 }
 
 /// Take the file (and the guard) away. True if there was a file.
 pub fn remove_at(path: &Path) -> std::io::Result<bool> {
     let was = remove_if_there(path)?;
-    if let Some([loader, script]) = guard_paths(path) {
-        remove_if_there(&loader)?;
-        remove_if_there(&script)?;
+    if let Some([loader, script]) = guard_paths(path)
+        && let Some(wp) = loader.parent().and_then(Path::parent)
+    {
+        remove_guard(wp, &loader, &script);
     }
     Ok(was)
 }
@@ -528,6 +620,9 @@ mod tests {
         assert_eq!(count(&t, "media.class = Audio/Source\n"), 4, "four mixes show up as mics");
         assert!(!t.contains("lantern_audio.mic.you"), "Your mix is heard, not recorded");
         assert!(t.contains("node.description = \"Game (Lantern Audio)\""));
+        // Deleting the file by hand would leave the WirePlumber files: the
+        // header points to the switch instead.
+        assert!(t.contains("turn \"Sound devices\" off") && !t.contains("delete this file"));
         assert!(t.contains("node.name = \"lantern_audio.mic.stream\"\n        node.description = \"Stream mix (Lantern Audio)\""));
     }
 
@@ -594,11 +689,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lantern-pwconf-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let p = dir.join("pipewire.conf.d").join(FILE_NAME);
-        assert!(write_at(&p, &layout()).unwrap());
-        assert!(!write_at(&p, &layout()).unwrap(), "same layout, no change");
+        assert_eq!(write_at(&p, &layout()).unwrap(), Wrote { device: true, guard: false }, "no guard outside pipewire/pipewire.conf.d");
+        assert_eq!(write_at(&p, &layout()).unwrap(), Wrote::default(), "same layout, no change");
         let mut l = layout();
         l.sends[0][4] = false;
-        assert!(write_at(&p, &l).unwrap());
+        assert!(write_at(&p, &l).unwrap().device);
         assert!(!p.with_extension("conf.tmp").exists());
         assert!(remove_at(&p).unwrap());
         assert!(!remove_at(&p).unwrap());
@@ -613,19 +708,84 @@ mod tests {
         let [loader, script] = guard_paths(&p).unwrap();
         assert_eq!(loader, dir.join("wireplumber/policy.lua.d/60-lantern-audio.lua"));
         assert_eq!(script, dir.join("wireplumber/scripts/lantern-audio-guard.lua"));
-        assert!(write_at(&p, &layout()).unwrap());
+        assert_eq!(write_at(&p, &layout()).unwrap(), Wrote { device: true, guard: true });
         assert_eq!(std::fs::read_to_string(&loader).unwrap(), GUARD_LOADER);
         assert_eq!(std::fs::read_to_string(&script).unwrap(), GUARD_SCRIPT);
-        assert!(!write_at(&p, &layout()).unwrap(), "nothing changed");
-        // A guard deleted by hand comes back, and counts as a change.
+        assert_eq!(write_at(&p, &layout()).unwrap(), Wrote::default(), "nothing changed");
+        // A guard deleted by hand comes back, and counts as a change of
+        // the guard alone (an older Lantern Audio wrote no guard).
         std::fs::remove_file(&script).unwrap();
-        assert!(write_at(&p, &layout()).unwrap());
+        assert_eq!(write_at(&p, &layout()).unwrap(), Wrote { device: false, guard: true });
         assert!(script.exists());
         assert!(remove_at(&p).unwrap());
         assert!(!p.exists() && !loader.exists() && !script.exists());
+        // The folders it made go too, as nothing else is in them.
+        assert!(!dir.join("wireplumber").exists());
         assert!(!remove_at(&p).unwrap());
         // A device file kept anywhere else gets no guard.
         assert!(guard_paths(&dir.join("x").join(FILE_NAME)).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn folders_the_person_made_or_filled_are_left_alone() {
+        let dir = std::env::temp_dir().join(format!("lantern-pwfolders-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let p = dir.join("pipewire").join("pipewire.conf.d").join(FILE_NAME);
+        let wp = dir.join("wireplumber");
+        // Their own (empty) scripts folder, and their own file in main.lua.d.
+        std::fs::create_dir_all(wp.join("scripts")).unwrap();
+        std::fs::create_dir_all(wp.join("main.lua.d")).unwrap();
+        std::fs::write(wp.join("main.lua.d").join("50-mine.lua"), "-- mine").unwrap();
+        assert!(write_at(&p, &layout()).unwrap().guard);
+        assert_eq!(std::fs::read_to_string(wp.join(MADE_NOTE)).unwrap(), "policy.lua.d\n");
+        // Writing again notes nothing new.
+        std::fs::remove_file(wp.join("scripts").join("lantern-audio-guard.lua")).unwrap();
+        assert!(write_at(&p, &layout()).unwrap().guard);
+        assert_eq!(std::fs::read_to_string(wp.join(MADE_NOTE)).unwrap(), "policy.lua.d\n");
+        assert!(remove_at(&p).unwrap());
+        assert!(wp.join("scripts").is_dir(), "their empty folder stays");
+        assert!(!wp.join("policy.lua.d").exists(), "the empty folder Lantern Audio made goes");
+        assert!(wp.join("main.lua.d").join("50-mine.lua").exists());
+        assert!(!wp.join(MADE_NOTE).exists());
+        // A folder Lantern Audio made, with something of theirs in it, stays.
+        assert!(write_at(&p, &layout()).unwrap().guard);
+        std::fs::write(wp.join("policy.lua.d").join("70-mine.lua"), "-- mine").unwrap();
+        assert!(remove_at(&p).unwrap());
+        assert!(wp.join("policy.lua.d").join("70-mine.lua").exists());
+        assert!(!wp.join("policy.lua.d").join("60-lantern-audio.lua").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unwritable_wireplumber_folder_still_lets_the_devices_on() {
+        let dir = std::env::temp_dir().join(format!("lantern-pwlocked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let p = dir.join("pipewire").join("pipewire.conf.d").join(FILE_NAME);
+        let wp = dir.join("wireplumber");
+        let on_and_off = |why: &str| {
+            assert_eq!(write_at(&p, &layout()).unwrap(), Wrote { device: true, guard: false }, "{why}");
+            assert!(p.exists(), "the device file is written ({why})");
+            assert!(remove_at(&p).unwrap(), "and taken away again ({why})");
+            assert!(!p.exists());
+        };
+        // Its scripts folder can't be made (a file is in the way: this
+        // works even for root).
+        std::fs::create_dir_all(&wp).unwrap();
+        std::fs::write(wp.join("scripts"), "").unwrap();
+        on_and_off("scripts can't be made");
+        assert!(!wp.join("policy.lua.d").exists() && !wp.join(MADE_NOTE).exists());
+        // The folder is read-only (root can write to it anyway).
+        std::fs::remove_file(wp.join("scripts")).unwrap();
+        let locked = |mode| {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&wp, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        locked(0o555);
+        if std::fs::create_dir(wp.join("probe")).is_err() {
+            on_and_off("read-only folder");
+        }
+        locked(0o755);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -117,7 +117,7 @@ Panel {
             objectName: "livenone"
             visible: home.on && home.pcs.length === 0
             width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 13
-            text: "Looking for your other PCs... Turn on \"Link with my PCs at home\" in Lantern Audio on the other PC too. Both PCs need to be on the same home network."
+            text: "Looking for your other PCs. Turn on \"Link with my PCs at home\" in Lantern Audio on the other PC too. Both PCs need to be on the same home network."
         }
 
         // A count, not the list itself: the cards stay put while the list
@@ -198,7 +198,7 @@ Panel {
                         spacing: 8
                         Txt { text: "Send:"; color: home.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; width: 80 }
                         Repeater {
-                            model: [["stream", "Stream mix"], ["you", "Your mix"], ["voicechat", "Voice chat mix"]]
+                            model: [["stream", "Stream mix"], ["you", "Your mix"], ["voicechat", "Voice chat mic"]]
                             PillButton {
                                 required property var modelData
                                 objectName: "livemix:" + card.p.name + ":" + modelData[0]
@@ -208,7 +208,7 @@ Panel {
                             }
                         }
                         Info { name: "livemix"; anchors.verticalCenter: parent.verticalCenter
-                            text: "Stream mix is what your stream hears. Your mix is what you hear in your headphones. Voice chat mix is what your voice chat app hears." }
+                            text: "Stream mix is what your stream hears. Your mix is what you hear in your headphones. Voice chat mic is what your voice chat app hears." }
                     }
                     Txt {
                         objectName: "livesound:" + card.p.name
@@ -252,7 +252,11 @@ Panel {
             objectName: "livemixtrouble"
             visible: home.on && home.l.mixTrouble !== ""
             width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: home.t.danger
-            text: home.on ? "Link couldn't read the " + home.l.mixTrouble + ". In Settings, turn on \"Add Lantern Audio's channels to my sound settings\", then try again." : ""
+            text: !home.on ? ""
+                : "Link couldn't read the " + home.l.mixTrouble + ". "
+                    + (!SoundHub.enabled ? "In Settings, turn on \"Add Lantern Audio's channels to my sound settings\", then try again."
+                    : SoundHub.state === "restart" ? "Restart your computer's sound in Settings so Link can read it."
+                    : "Link will try again in a moment.")
         }
 
         Toggle {

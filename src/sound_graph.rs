@@ -155,7 +155,8 @@ pub trait Tools: Send {
     fn restart(&mut self) -> Result<(), String>;
 }
 
-/// The mixer as the pages show it: names, routing ticks, faders and mutes.
+/// The mixer as the pages show it: names, routing ticks, faders, mutes,
+/// colours, fader links and the knob and press choices.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Mixer {
     /// Channel names, Main Out first (9).
@@ -166,7 +167,21 @@ pub struct Mixer {
     pub stream: Vec<f32>,
     pub you_muted: Vec<bool>,
     pub stream_muted: Vec<bool>,
+    /// Each channel's colour, a place in the style's list of colours.
+    pub colors: Vec<u8>,
+    /// Each channel's two faders move together.
+    pub linked: Vec<bool>,
+    /// What each channel's knob press and button press do, a place in the
+    /// lists the pages show (Main Out has its own, shorter lists).
+    pub knob: Vec<u8>,
+    pub press: Vec<u8>,
 }
+
+/// How many colours a style has for the channels.
+const COLORS: u8 = 9;
+/// How many knob and press choices a channel has (Main Out: 3 and 2).
+const KNOB_CHOICES: [u8; 2] = [3, 3];
+const PRESS_CHOICES: [u8; 2] = [2, 3];
 
 const DEFAULT_NAMES: [&str; 9] = ["Main Out", "Mic", "Chat", "Music", "Browser", "Game", "System", "Extra 1", "Extra 2"];
 const DEFAULT_ROUTES: [&str; 5] = ["01111111", "11111111", "10000000", "11011100", "00010000"];
@@ -180,6 +195,10 @@ impl Default for Mixer {
             stream: vec![0.80, 0.82, 0.55, 0.66, 0.40, 0.55, 0.55, 0.55, 0.55],
             you_muted: vec![false, true, false, false, false, false, false, false, false],
             stream_muted: vec![false; 9],
+            colors: (0..9).collect(),
+            linked: vec![true; 9],
+            knob: vec![0, 0, 0, 1, 0, 0, 0, 0, 0],
+            press: vec![0, 0, 0, 0, 0, 1, 0, 0, 0],
         }
     }
 }
@@ -225,12 +244,28 @@ impl Mixer {
         };
         flag("youMuted", &mut m.you_muted);
         flag("streamMuted", &mut m.stream_muted);
+        flag("linked", &mut m.linked);
+        // A choice from a list: a whole number below the list's length
+        // (`limit` gives it for Main Out, then for the other channels).
+        let pick = |key: &str, limit: [u8; 2], into: &mut Vec<u8>| {
+            if let Some(a) = v.get(key).and_then(|v| v.as_array()) {
+                for (i, x) in a.iter().take(9).enumerate() {
+                    if let Some(n) = x.as_u64().filter(|n| *n < u64::from(limit[usize::from(i > 0)])) {
+                        into[i] = n as u8;
+                    }
+                }
+            }
+        };
+        pick("colors", [COLORS, COLORS], &mut m.colors);
+        pick("knob", KNOB_CHOICES, &mut m.knob);
+        pick("press", PRESS_CHOICES, &mut m.press);
         m
     }
 
     pub fn to_json(&self) -> Value {
         json!({ "names": self.names, "routes": self.routes, "you": self.you, "stream": self.stream,
-                "youMuted": self.you_muted, "streamMuted": self.stream_muted })
+                "youMuted": self.you_muted, "streamMuted": self.stream_muted,
+                "colors": self.colors, "linked": self.linked, "knob": self.knob, "press": self.press })
     }
 
     pub fn routed(&self, mix: usize, ch: usize) -> bool {
@@ -848,6 +883,45 @@ mod tests {
         assert_eq!(l.listen_on, None);
         assert_eq!(l.apps.len(), 1);
         assert!(!l.default_outputs);
+    }
+
+    #[test]
+    fn channel_colours_links_and_knob_and_press_choices_are_kept() {
+        // An older file has none of them: today's defaults.
+        let old = serde_json::json!({ "names": ["Main Out", "Mic", "Chat"], "routes": ["01111111"], "you": [0.5] });
+        let m = Mixer::from_json(&old);
+        let d = Mixer::default();
+        assert_eq!((&m.colors, &m.linked, &m.knob, &m.press), (&d.colors, &d.linked, &d.knob, &d.press));
+        assert_eq!(d.colors, (0..9).collect::<Vec<u8>>());
+        assert!(d.linked.iter().all(|l| *l));
+        assert_eq!((d.knob[3], d.press[5]), (1, 1));
+        // A newer one keeps them, and they come back as they went.
+        let mut n = Mixer::default();
+        n.colors[4] = 6;
+        n.linked[2] = false;
+        n.knob[0] = 2;
+        n.press[7] = 2;
+        let back = Mixer::from_json(&n.to_json());
+        assert_eq!(back, n);
+        let j = n.to_json();
+        assert_eq!((j["colors"][4].as_u64(), j["linked"][2].as_bool(), j["knob"][0].as_u64(), j["press"][7].as_u64()), (Some(6), Some(false), Some(2), Some(2)));
+    }
+
+    #[test]
+    fn colour_and_choice_numbers_out_of_range_keep_the_default() {
+        let v = serde_json::json!({
+            "colors": [9, 8, -1, 2.5, "3", null, 255, 0, 100000, 4],
+            "linked": [false, 1, "no", null, true],
+            "knob": [3, 2, 3, 1, -1, 0],
+            // Main Out has two press choices, the others three.
+            "press": [2, 2, 3, 1, 1.0, 0],
+        });
+        let m = Mixer::from_json(&v);
+        let d = Mixer::default();
+        assert_eq!(m.colors, vec![d.colors[0], 8, d.colors[2], d.colors[3], d.colors[4], d.colors[5], d.colors[6], 0, d.colors[8]], "ten given, nine read");
+        assert_eq!(m.linked, vec![false, true, true, true, true, true, true, true, true]);
+        assert_eq!(m.knob, vec![d.knob[0], 2, d.knob[2], 1, d.knob[4], 0, 0, 0, 0]);
+        assert_eq!(m.press, vec![d.press[0], 2, d.press[2], 1, d.press[4], 0, 0, 0, 0]);
     }
 
     #[test]

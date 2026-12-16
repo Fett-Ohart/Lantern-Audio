@@ -19,13 +19,15 @@ Panel {
         visible: s.t.scribble
         x: 10; y: 9; width: parent.width - 20; height: 26; radius: 1
         color: "#ece6d4"; rotation: s.idx % 2 ? 0.6 : -0.5
-        Text { anchors.centerIn: parent; text: s.ch.name; font.pixelSize: 15; font.italic: true; font.bold: true; color: "#20283a"; textFormat: Text.PlainText }
+        Text { anchors.centerIn: parent; width: parent.width - 8; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; text: s.ch.name; font.pixelSize: 15; font.italic: true; font.bold: true; color: "#20283a"; textFormat: Text.PlainText }
     }
     Item {
         visible: !s.t.scribble
         width: parent.width; height: 42
         Icon { name: "drag"; color: s.t.faint; width: 14; height: 14; x: 8; anchors.verticalCenter: parent.verticalCenter }
-        Txt { text: s.ch.name; anchors.centerIn: parent; font.pixelSize: 15; font.weight: Font.DemiBold }
+        // Between the drag handle and the chevron; a long name ends in "…".
+        Txt { text: s.ch.name; anchors.centerIn: parent; width: parent.width - 60; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
+            font.pixelSize: 15; font.weight: Font.DemiBold }
         Icon { id: chev; name: "chev"; color: chevArea.containsMouse ? s.t.accent : s.t.dim; width: 15; height: 15; anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
             rotation: -90
             MouseArea { id: chevArea; anchors.fill: parent; anchors.margins: -8; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: s.open() }

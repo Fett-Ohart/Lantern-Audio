@@ -40,17 +40,30 @@ Item {
         color: gearArea.containsMouse ? root.t.panel2 : "transparent"
         border.color: gearArea.containsMouse || menu.visible ? root.t.accent : root.t.border
         Icon { name: "gear"; color: root.t.dim; width: 18; height: 18; anchors.centerIn: parent }
-        MouseArea { id: gearArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: menu.open() }
+        MouseArea { id: gearArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.openMenu(false) }
         activeFocusOnTab: true
         Accessible.role: Accessible.Button
         Accessible.name: "Manage profiles"
-        Accessible.onPressAction: menu.open()
-        Keys.onSpacePressed: menu.open()
-        Keys.onReturnPressed: menu.open()
-        Keys.onEnterPressed: menu.open()
+        Accessible.onPressAction: root.openMenu(true)
+        Keys.onSpacePressed: root.openMenu(true)
+        Keys.onReturnPressed: root.openMenu(true)
+        Keys.onEnterPressed: root.openMenu(true)
         Rectangle {
             visible: gear.activeFocus; anchors.fill: parent; anchors.margins: -3; radius: gear.radius + 3
             color: "transparent"; border.width: 1; border.color: root.t.accent
+        }
+    }
+
+    // Opened from the keyboard, the menu puts focus on its first item:
+    // arrow keys or Tab move, Space or Enter picks, Escape closes and goes
+    // back to the gear. Opened with the mouse, no item takes focus, so no
+    // ring shows.
+    function openMenu(byKey) { menu.byKey = byKey; menu.open() }
+    function moveInMenu(from, step) {
+        var n = menuItems.count
+        for (var i = 1; i <= n; i++) {
+            var it = menuItems.itemAt(((from + step * i) % n + n) % n)
+            if (it && it.enabled) { it.forceActiveFocus(Qt.TabFocusReason); return }
         }
     }
 
@@ -58,11 +71,16 @@ Item {
     Popup {
         id: menu
         objectName: "profilemenu:menu"
+        property bool byKey: false
+        focus: true
+        onOpened: if (byKey) root.moveInMenu(-1, 1)
+        onClosed: if (byKey) gear.forceActiveFocus(Qt.TabFocusReason)
         x: root.width - width; y: -height - 6; width: 260; padding: 6
         background: Rectangle { radius: Math.min(root.t.radius, 10); color: root.t.light ? root.t.panel : root.t.bg2; border.color: root.t.border }
         contentItem: Column {
             spacing: 2
             Repeater {
+                id: menuItems
                 model: [
                     { id: "new", text: "New profile…" },
                     { id: "rename", text: "Rename “" + root.active + "”…" },
@@ -71,10 +89,28 @@ Item {
                     { id: "restore", text: "Restore from a backup…", off: DeviceHub.demo }
                 ]
                 Rectangle {
+                    id: menuItem
                     required property var modelData
+                    required property int index
                     objectName: "profilemenu:" + modelData.id
                     width: 248; height: 30; radius: 6
-                    color: item.containsMouse && !modelData.off ? Qt.rgba(root.t.accent.r, root.t.accent.g, root.t.accent.b, 0.15) : "transparent"
+                    enabled: !modelData.off
+                    color: (item.containsMouse || activeFocus) && !modelData.off ? Qt.rgba(root.t.accent.r, root.t.accent.g, root.t.accent.b, 0.15) : "transparent"
+                    Accessible.role: Accessible.MenuItem
+                    Accessible.name: modelData.text
+                    Accessible.onPressAction: root.choose(modelData.id)
+                    Keys.onPressed: (e) => {
+                        if (e.key === Qt.Key_Down || (e.key === Qt.Key_Tab && !(e.modifiers & Qt.ShiftModifier))) root.moveInMenu(menuItem.index, 1)
+                        else if (e.key === Qt.Key_Up || e.key === Qt.Key_Backtab) root.moveInMenu(menuItem.index, -1)
+                        else if (e.key === Qt.Key_Space || e.key === Qt.Key_Return || e.key === Qt.Key_Enter) root.choose(modelData.id)
+                        else if (e.key === Qt.Key_Escape) menu.close()
+                        else return
+                        e.accepted = true
+                    }
+                    Rectangle {
+                        visible: menuItem.activeFocus; anchors.fill: parent; radius: parent.radius
+                        color: "transparent"; border.width: 1; border.color: root.t.accent
+                    }
                     Txt { x: 10; anchors.verticalCenter: parent.verticalCenter; width: 230; elide: Text.ElideRight
                         text: modelData.text; color: modelData.off ? root.t.faint : root.t.text }
                     MouseArea {
@@ -133,10 +169,11 @@ Item {
                 onAccepted: nameBox.done()
             }
             Txt { id: err; objectName: "profilename:error"; visible: text !== ""; color: root.t.danger; width: 290; wrapMode: Text.WordWrap; font.pixelSize: 12 }
+            // Right-aligned, in reading order, so Tab goes left to right.
             Row {
-                spacing: 8; layoutDirection: Qt.RightToLeft; width: 290
-                PillButton { objectName: "profilename:ok"; text: nameBox.mode === "new" ? "Create" : "Rename"; primary: true; onClicked: nameBox.done() }
+                spacing: 8; x: 290 - width
                 PillButton { text: "Cancel"; onClicked: nameBox.close() }
+                PillButton { objectName: "profilename:ok"; text: nameBox.mode === "new" ? "Create" : "Rename"; primary: true; onClicked: nameBox.done() }
             }
         }
     }
@@ -146,17 +183,17 @@ Item {
         id: confirmDelete
         objectName: "profiledelete"
         x: root.width - width; y: -height - 6; width: 320; padding: 14
-        modal: true
+        modal: true; focus: true
         background: Rectangle { radius: Math.min(root.t.radius, 10); color: root.t.light ? root.t.panel : root.t.bg2; border.color: root.t.border }
         contentItem: Column {
             spacing: 10
             Txt { text: "Delete “" + root.active + "”?"; font.weight: Font.DemiBold; font.pixelSize: 14; width: 290; elide: Text.ElideRight }
             Txt { text: "Its settings are gone for good, and your devices switch to “" + (root.names.find(n => n !== root.active) || "") + "”."; color: root.t.dim; width: 290; wrapMode: Text.WordWrap; font.pixelSize: 12 }
             Row {
-                spacing: 8; layoutDirection: Qt.RightToLeft; width: 290
+                spacing: 8; x: 290 - width
+                PillButton { objectName: "profiledelete:keep"; text: "Keep it"; onClicked: confirmDelete.close() }
                 PillButton { objectName: "profiledelete:ok"; text: "Delete"; primary: true
                     onClicked: { confirmDelete.close(); if (!DeviceHub.delete_profile(root.active)) root.say(DeviceHub.profile_message) } }
-                PillButton { text: "Keep it"; onClicked: confirmDelete.close() }
             }
         }
     }

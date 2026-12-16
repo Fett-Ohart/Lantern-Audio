@@ -108,13 +108,13 @@ Item {
         width: 44; height: 44
         radius: f.t.metal ? 22 : f.t.radius
         color: f.muted ? Qt.rgba(1, 0.25, 0.2, f.t.light ? 0.12 : 0.18) : f.t.panel2
-        border.color: f.muted ? f.t.danger : (btnArea.containsMouse ? f.t.accent : f.t.border)
+        border.color: f.muted ? f.t.mute : (btnArea.containsMouse ? f.t.accent : f.t.border)
         border.width: f.muted ? 1.5 : 1
         gradient: f.t.metal && !f.muted ? btnGrad : null
         Gradient { id: btnGrad; GradientStop { position: 0; color: "#55595f" } GradientStop { position: 1; color: "#2b2d31" } }
-        Icon { anchors.centerIn: parent; width: 26; height: 26; name: f.muted ? f.icon + "-off" : f.icon; color: f.muted ? f.t.danger : (f.selected ? f.t.text : f.t.dim) }
+        Icon { anchors.centerIn: parent; width: 26; height: 26; name: f.muted ? f.icon + "-off" : f.icon; color: f.muted ? f.t.mute : (f.selected ? f.t.text : f.t.dim) }
         Rectangle { visible: f.t.metal; width: 6; height: 6; radius: 3; anchors.top: parent.top; anchors.right: parent.right; anchors.margins: 4
-            color: f.muted ? f.t.danger : f.t.accent }
+            color: f.muted ? f.t.mute : f.t.accent }
         MouseArea { id: btnArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: f.muteToggled() }
         activeFocusOnTab: true
         Accessible.role: Accessible.CheckBox

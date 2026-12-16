@@ -96,7 +96,7 @@ impl Way {
 pub const MIXES: [(&str, &str, &str); 3] = [
     ("stream", "Stream mix", "lantern_audio.mix.stream"),
     ("you", "Your mix", "lantern_audio.mix.you"),
-    ("voicechat", "Voice chat mix", "lantern_audio.mix.voicechat"),
+    ("voicechat", "Voice chat mic", "lantern_audio.mix.voicechat"),
 ];
 
 fn mix_node(key: &str) -> Option<&'static str> {
@@ -196,7 +196,7 @@ fn unhex<const N: usize>(s: &str) -> Option<[u8; N]> {
 }
 
 fn clean_name(n: &str) -> String {
-    n.chars().filter(|c| !c.is_control()).take(60).collect()
+    lantern_link::link_api::clean_name(n)
 }
 
 /// Read the saved list. A damaged or missing file is an empty list; a

@@ -24,12 +24,46 @@
   <launchable type="desktop-id">io.github.fett_ohart.LanternAudio.desktop</launchable>
   <url type="homepage">https://github.com/Fett-Ohart/Lantern-Audio</url>
   <url type="bugtracker">https://github.com/Fett-Ohart/Lantern-Audio/issues</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>The mixer, with your mix and the stream mix</caption>
+      <image>https://raw.githubusercontent.com/Fett-Ohart/Lantern-Audio/main/docs/images/screenshots/mixer.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Mic settings</caption>
+      <image>https://raw.githubusercontent.com/Fett-Ohart/Lantern-Audio/main/docs/images/screenshots/mic.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Headphone settings</caption>
+      <image>https://raw.githubusercontent.com/Fett-Ohart/Lantern-Audio/main/docs/images/screenshots/headphones.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Choosing where each app's sound goes</caption>
+      <image>https://raw.githubusercontent.com/Fett-Ohart/Lantern-Audio/main/docs/images/screenshots/routing.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Lantern Link, for sending sound between your own PCs</caption>
+      <image>https://raw.githubusercontent.com/Fett-Ohart/Lantern-Audio/main/docs/images/screenshots/link-home.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Your Beacn gear on the Devices page</caption>
+      <image>https://raw.githubusercontent.com/Fett-Ohart/Lantern-Audio/main/docs/images/screenshots/devices.png</image>
+    </screenshot>
+  </screenshots>
   <content_rating type="oars-1.1"/>
   <provides>
     <binary>lantern-audio</binary>
     <modalias>usb:v33AEp*</modalias>
   </provides>
   <releases>
-    <release version="0.1.0" date="2026-12-16" type="development"/>
+    <release version="0.1.0" date="2026-12-16" type="development">
+      <description>
+        <p>
+          First test release. It works with Beacn Mic, Studio, Mix and Mix
+          Create, and includes the mixer, mic and headphone settings,
+          lighting, profiles and Lantern Link. Some things may still change.
+        </p>
+      </description>
+    </release>
   </releases>
 </component>

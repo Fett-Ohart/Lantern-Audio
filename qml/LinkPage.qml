@@ -28,8 +28,12 @@ Flickable {
     readonly property bool paired: other === "paired" && otherSide === "paired"
     readonly property var n: LinkHub.net_json ? JSON.parse(LinkHub.net_json) : ({ on: false })
     readonly property bool netOn: LinkHub.net_running && n.on === true
+    // The test panel shows the other PC's address only after "Show address".
+    property bool netAddressShown: false
+    onNetOnChanged: if (!netOn) netAddressShown = false
     contentWidth: Math.max(width, 1180); contentHeight: Math.max(height, page.demo ? netPanel.y + netPanel.height + 150 : homePanel.y + homePanel.height + 120)
     clip: true; boundsBehavior: Flickable.StopAtBounds
+    ScrollBar.horizontal: ScrollBar { objectName: "linkpage:hscroll"; policy: page.contentWidth > page.width ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
     ScrollBar.vertical: ScrollBar { policy: page.contentHeight > page.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
 
     // The pretend copies run while demo mode is on.
@@ -230,7 +234,7 @@ Flickable {
         function addressText() {
             if (!page.netOn) return ""
             var r = router
-            if (r.state === "looking") return "Asking your router to let a PC in another home connect..."
+            if (r.state === "looking") return "Asking your router to let a PC in another home connect…"
             if (r.state === "open")
                 return r.outside !== "" ? "Your router lets it in while this is on. Send the other person this address:\n" + r.outside
                                         : "Your router lets it in while this is on. " + findMine
@@ -247,7 +251,7 @@ Flickable {
 
         Txt { x: 20; y: 16; text: "Test with a PC somewhere else"; font.pixelSize: 16; font.weight: Font.DemiBold }
         Txt { id: netDesc; objectName: "linknetdesc"; x: 20; y: 42; width: 1090; wrapMode: Text.WordWrap; color: page.t.dim; font.pixelSize: 12
-            text: "Send a test sound to the Lantern Link test app on another PC, at home or in another home over the internet. No Beacn gear needed. Only test sounds go out, never your real sound. The pairing and the sound are locked with keys, so only the PC you pair with can hear it." }
+            text: "Send a test sound to the Lantern Link test app on another PC, at home or in another home over the internet. No Beacn gear needed. Only test sounds go out, never your real sound. The pairing is always locked with keys, and so is the sound unless you turn off Lock the sound below, so only the PC you pair with can hear it." }
         Toggle {
             objectName: "linknettoggle"
             id: netToggle
@@ -325,11 +329,28 @@ Flickable {
             Item { width: 1; height: 4 }
             Txt { objectName: "linknetstate"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 13
                 color: page.netOn && page.n.paired ? page.t.accent : page.t.text
-                text: !page.netOn ? "" : page.n.asked ? (page.n.paired ? "Paired with " + page.n.pairedName + ". Another PC, " + page.n.askedName + " at " + page.n.askedFrom + "," : page.n.askedName + " at " + page.n.askedFrom) + " wants to pair. If that's the PC you expect, type the code it shows:"
-                     : page.n.paired ? "Paired with " + page.n.pairedName + " at " + page.n.pairedFrom + (page.n.overInternet ? ", over the internet" : "")
+                text: !page.netOn ? "" : page.n.asked ? (page.n.paired ? "Paired with " + page.n.pairedName + ". Another PC, " + page.n.askedName + "," : page.n.askedName) + " wants to pair. If that's the PC you expect, type the code it shows:"
+                     : page.n.paired ? "Paired with " + page.n.pairedName + (page.n.overInternet ? ", over the internet" : "")
                      : page.n.showing !== "" ? "Type this code on the other PC:  " + page.n.showing.substring(0, 3) + " " + page.n.showing.substring(3)
                      : page.n.peers.length > 0 ? "Found " + page.n.peers[0].name + ". Waiting for it to ask to pair."
-                     : "Waiting for the test app to connect..." }
+                     : "Waiting for the test app to connect…" }
+            // The other PC's address stays hidden until asked for: over the
+            // internet it's someone's home address, and this page may be on a stream.
+            Row {
+                spacing: 8; visible: page.netOn && (page.n.asked || page.n.paired)
+                PillButton {
+                    objectName: "linknetshowaddress"
+                    text: page.netAddressShown ? "Hide address" : "Show address"
+                    onClicked: page.netAddressShown = !page.netAddressShown
+                }
+                Txt {
+                    objectName: "linknetotheraddress"
+                    visible: page.netAddressShown
+                    anchors.verticalCenter: parent.verticalCenter
+                    font.pixelSize: 12; color: page.t.dim
+                    text: page.netOn ? (page.n.asked ? page.n.askedFrom : page.n.paired ? page.n.pairedFrom : "") : ""
+                }
+            }
             Row {
                 spacing: 8; visible: page.netOn && page.n.asked
                 TextField {

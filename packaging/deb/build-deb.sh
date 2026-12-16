@@ -31,9 +31,8 @@ for s in 32 64 256; do
 done
 install -Dm644 "$here/assets/lantern.svg" "$root/usr/share/icons/hicolor/scalable/apps/$id.svg"
 install -Dm644 "$here/packaging/udev/70-lantern-audio-beacn.rules" "$root/usr/lib/udev/rules.d/70-lantern-audio-beacn.rules"
-install -Dm644 "$here/LICENSE" "$root/usr/share/doc/lantern-audio/LICENSE"
-install -Dm644 "$here/THIRD_PARTY_NOTICES.md" "$root/usr/share/doc/lantern-audio/THIRD_PARTY_NOTICES.md"
-install -Dm644 "$here/AUTHORS" "$root/usr/share/doc/lantern-audio/AUTHORS"
+# Our license, the notices and every license text of what's copied in.
+sh "$here/packaging/licenses/install.sh" "$root/usr/share/doc/lantern-audio"
 cat > "$root/usr/share/doc/lantern-audio/copyright" <<COPY
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: Lantern Audio
@@ -43,7 +42,8 @@ Files: *
 Copyright: 2026 Lantern Audio contributors (see AUTHORS)
 License: GPL-3.0-or-later
  See /usr/share/common-licenses/GPL-3. Libraries copied into the program
- keep their own licenses; see THIRD_PARTY_NOTICES.md.
+ keep their own licenses; see THIRD_PARTY_NOTICES.md, with their license
+ texts in the licenses folder next to it.
 COPY
 
 # Libraries the program links to, worked out by the system's own tool.

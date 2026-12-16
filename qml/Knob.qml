@@ -106,4 +106,9 @@ Item {
     Keys.onUpPressed: nudge(1)
     Keys.onDownPressed: nudge(-1)
     activeFocusOnTab: true
+    Accessible.role: Accessible.Slider
+    Accessible.name: k.label || k.spec.label || k.key
+    Accessible.description: k.enabledHere ? k.text(k.value) : "Not on this device"
+    Accessible.onIncreaseAction: nudge(1)
+    Accessible.onDecreaseAction: nudge(-1)
 }

@@ -36,5 +36,7 @@ package() {
     done
     install -Dm644 assets/lantern.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/$id.svg"
     install -Dm644 packaging/udev/70-lantern-audio-beacn.rules "$pkgdir/usr/lib/udev/rules.d/70-lantern-audio-beacn.rules"
-    install -Dm644 THIRD_PARTY_NOTICES.md "$pkgdir/usr/share/licenses/$pkgname/THIRD_PARTY_NOTICES.md"
+    # Our license, the notices and every license text of what's copied in
+    # (Arch keeps license files in /usr/share/licenses).
+    sh packaging/licenses/install.sh "$pkgdir/usr/share/licenses/$pkgname"
 }

@@ -177,7 +177,7 @@ pub fn is_steamos(os_release: &str) -> bool {
 /// What to tell the person after asking, in plain words.
 pub fn message(outcome: Outcome, removing: bool, steamos: bool) -> String {
     match outcome {
-        Outcome::Done if removing => "Removed. Lantern Audio can't open your Beacn gear again until you allow it.".into(),
+        Outcome::Done if removing => "Removed. On systems that need it, Lantern Audio can't open your Beacn gear again until you allow it.".into(),
         Outcome::Done => "Done. Lantern Audio can now use your Beacn gear. If it doesn't show up by itself, unplug it and plug it back in.".into(),
         Outcome::Cancelled => "Nothing was changed. Press the button again when you're ready.".into(),
         Outcome::NotAllowed if steamos => "SteamOS doesn't set a password for you, so the password box can't open yet. Open System Settings, go to Users, pick your user and choose Change Password. Then press the button again.".into(),

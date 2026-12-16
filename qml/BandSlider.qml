@@ -25,7 +25,23 @@ Item {
         return ok
     }
 
-    Txt { anchors.horizontalCenter: parent.horizontalCenter; text: (bs.value > 0 ? "+" : "") + bs.value.toFixed(1); font.pixelSize: 10; color: bs.t.dim }
+    // Tab reaches it; Up and Down move it half a dB, like a wheel notch.
+    function nudge(steps) { setValue(value + steps * 0.5) }
+    activeFocusOnTab: true
+    Accessible.role: Accessible.Slider
+    Accessible.name: bs.label !== "" ? bs.label : (bs.spec.label || "EQ band")
+    Accessible.description: (bs.value > 0 ? "+" : "") + bs.value.toFixed(1) + " dB"
+    Accessible.onIncreaseAction: nudge(1)
+    Accessible.onDecreaseAction: nudge(-1)
+    Keys.onUpPressed: nudge(1)
+    Keys.onDownPressed: nudge(-1)
+    Rectangle {
+        objectName: "focusring"
+        visible: bs.activeFocus; anchors.fill: parent; anchors.margins: -2; radius: 6
+        color: "transparent"; border.width: 1; border.color: bs.t.accent
+    }
+
+    Txt { anchors.horizontalCenter: parent.horizontalCenter; text: (bs.value > 0 ? "+" : "") + bs.value.toFixed(1); font.pixelSize: 10; color: bs.activeFocus ? bs.t.accent : bs.t.dim }
     Rectangle {
         id: slot
         y: 18; height: 104; width: 4; radius: 2; anchors.horizontalCenter: parent.horizontalCenter; color: bs.t.track

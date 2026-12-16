@@ -56,6 +56,33 @@ Item {
         return item !== null
     }
     function v(key) { return DeviceHub.value(key) }
+    // Contrast as WCAG counts it, for text colours on the surfaces they're
+    // drawn on. Colours may be "#aarrggbb"; see-through ones are laid over `under`.
+    function col(c) { return Qt.lighter(c, 1.0) }
+    function over(fg, under) {
+        var f = col(fg), u = col(under)
+        return Qt.rgba(f.r * f.a + u.r * (1 - f.a), f.g * f.a + u.g * (1 - f.a), f.b * f.a + u.b * (1 - f.a), 1)
+    }
+    function lum(c) {
+        var k = col(c)
+        function ch(x) { return x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4) }
+        return 0.2126 * ch(k.r) + 0.7152 * ch(k.g) + 0.0722 * ch(k.b)
+    }
+    function contrast(a, b) { var x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) }
+    // Every surface text sits on in a style: window, rail, cards (Console's
+    // metal ones too), insets and wells in cards, popups.
+    function surfaces(c) {
+        var out = { bg: c.bg, bg2: c.bg2, rail: c.rail }
+        var cards = c.metal ? ["#44484e", "#3a3d42", "#2e3034", "#26282b", c.panel] : [over(c.panel, c.bg), over(c.panel, c.bg2)]
+        for (var i = 0; i < cards.length; i++) {
+            out["card" + i] = cards[i]
+            out["inset in card" + i] = over(c.panel2, cards[i])
+            out["well in card" + i] = over(c.well, cards[i])
+        }
+        out["inset on bg"] = over(c.panel2, c.bg); out["inset on bg2"] = over(c.panel2, c.bg2)
+        out.popup = c.light ? over(c.panel, c.bg) : (c.glow ? "#1a1f45" : c.bg2)
+        return out
+    }
     property string pairCode: ""
     function step(name, fn) { steps.push({ name: name, fn: fn }) }
     // Wait (up to about 5 seconds) until cond() is true, then check it.
@@ -111,6 +138,20 @@ Item {
             check("a Mic is picked first", DeviceHub.current_kind === "mic", DeviceHub.current_kind)
             check("starts on the Mixer in Midnight", win.page === 0 && Theme.name === "midnight")
             check("window is showing", win.visible)
+        })
+
+        // Text is easy to read in every style: 4.5:1 or more on every surface.
+        step("text contrast", function () {
+            for (var i = 0; i < Theme.order.length; i++) {
+                var name = Theme.order[i], c = Theme.styles[name], surf = st.surfaces(c)
+                for (var role of ["text", "dim", "faint", "accent", "accent2", "danger"]) {
+                    var worst = 99, where = ""
+                    for (var k in surf) { var r = st.contrast(c[role], surf[k]); if (r < worst) { worst = r; where = k } }
+                    check(name + ": " + role + " text reaches 4.5:1 everywhere", worst >= 4.5, worst.toFixed(2) + " on " + where)
+                }
+                check(name + ": text on an accent button reaches 4.5:1", st.contrast(c.onAccent, c.accent) >= 4.5)
+            }
+            check("Daylight's dim text is the darker grey", Theme.styles.daylight.dim === "#4a5767", Theme.styles.daylight.dim)
         })
 
         // Every page in every style, with screenshots
@@ -516,6 +557,19 @@ Item {
             find("linknettoggle").flip()
             check("switching it on starts listening", LinkHub.net_running && net().on === true, LinkHub.net_error)
             check("it listens on Link's port", net().port === 47800)
+            // Over the internet, the other PC's address is someone's home: hidden
+            // until asked for, since this page may be on a stream.
+            // (Its row only shows once a PC asks or pairs, so these read the
+            // address's own switch rather than whether it's on screen.)
+            var lp = st.pageItem(7), show = find("linknetshowaddress")
+            check("the other PC's address is hidden at first", !lp.netAddressShown && show.text === "Show address")
+            check("and the pairing line doesn't give it either", find("linknetstate").text.indexOf(" at ") < 0, find("linknetstate").text)
+            show.clicked()
+            check("Show address shows it", lp.netAddressShown && show.text === "Hide address")
+            show.clicked()
+            check("Hide address hides it again", !lp.netAddressShown && show.text === "Show address")
+            check("the description doesn't promise a locked sound when it can be unlocked",
+                  find("linknetdesc").text.indexOf("unless you turn off Lock the sound") > 0, find("linknetdesc").text)
         })
         waitFor("the router lets the test app in and the page gives the address to send", function () {
             LinkHub.net_refresh()
@@ -656,7 +710,7 @@ Item {
         waitFor("sound from the other PC plays here", function () { LinkHub.live_refresh(); return find("livesound:Streaming PC (pretend)").text.indexOf("Playing its sound") > 0 }, function () { return find("livesound:Streaming PC (pretend)").text })
         step("link home mix", function () {
             find("livemix:Streaming PC (pretend):voicechat").clicked()
-            check("the mix to send can be changed", find("livemix:Streaming PC (pretend):voicechat").primary && find("livesound:Streaming PC (pretend)").text.indexOf("Sending Voice chat mix") === 0, find("livesound:Streaming PC (pretend)").text)
+            check("the mix to send can be changed", find("livemix:Streaming PC (pretend):voicechat").primary && find("livesound:Streaming PC (pretend)").text.indexOf("Sending Voice chat mic") === 0, find("livesound:Streaming PC (pretend)").text)
             find("liveway:Streaming PC (pretend):receive").clicked()
             check("Receive only hides the mix choice", !shown(find("livemix:Streaming PC (pretend):stream")))
             find("liveway:Streaming PC (pretend):both").clicked()
@@ -1164,6 +1218,27 @@ Item {
             check("the menu has new, rename, delete, back up and restore", all)
         })
         shot("midnight-profile-menu", true)
+        step("profile menu by keyboard", function () {
+            var pm = find("profilemenu"), m = pm.menuPopup
+            m.close()
+            var gear = find("profilemenu:open")
+            gear.forceActiveFocus(Qt.TabFocusReason)
+            gear.Keys.spacePressed(null)
+        })
+        wait()
+        step("", function () {
+            var pm = find("profilemenu"), m = pm.menuPopup
+            var first = findIn(m.contentItem, "profilemenu:new"), second = findIn(m.contentItem, "profilemenu:rename")
+            check("the gear opened from the keyboard puts focus on the menu's first item", m.visible && first.activeFocus)
+            check("menu items are menu items to screen readers", first.Accessible.role === Accessible.MenuItem && first.Accessible.name === "New profile…")
+            pm.moveInMenu(0, 1)
+            check("the arrow keys move down the menu", second.activeFocus)
+            m.close()
+            check("closing it from the keyboard goes back to the gear", find("profilemenu:open").activeFocus)
+            find("profilemenu:open").focus = false
+            pm.openMenu(false)
+        })
+        wait()
         step("new profile", function () {
             var pm = find("profilemenu")
             pm.choose("new")
@@ -1413,11 +1488,47 @@ Item {
             win.page = 0
         })
 
+        // Device cards are buttons that Tab reaches (the only way to pick a Mix).
+        step("", function () { win.page = 1 })
+        wait(); wait()
+        step("device cards by keyboard", function () {
+            var it = win.contentItem, n = 0
+            do { it = it.nextItemInFocusChain(true); n++ } while (it && String(it.objectName).indexOf("devicecard:") !== 0 && n < 500)
+            check("Tab reaches a device card", it && String(it.objectName).indexOf("devicecard:") === 0, n + " steps")
+            if (!it) return
+            check("a device card is a button to screen readers", it.Accessible.role === Accessible.Button && it.Accessible.name.indexOf(it.modelData.model) === 0, it.Accessible.name)
+            check("no ring on a card before it has keyboard focus", !findIn(it, "focusring").visible)
+            it.forceActiveFocus(Qt.TabFocusReason)
+            check("a card reached with Tab shows a ring", findIn(it, "focusring").visible)
+            it.Keys.spacePressed(null)
+            check("Space picks the card's device", DeviceHub.current_id === it.modelData.id, DeviceHub.current_id)
+            it.focus = false
+            var sc = find("stylecard:daylight")
+            check("style cards are reachable by keyboard and say which is picked", sc.activeFocusOnTab && sc.Accessible.role === Accessible.RadioButton && sc.Accessible.checked === false)
+            win.page = 0
+        })
+
         // Window sizes
         step("small window", function () { win.width = win.minimumWidth; win.height = win.minimumHeight; win.page = 0 })
         wait(); wait()
         step("", function () {
             check("smallest window size works", root.width === win.minimumWidth && root.height === win.minimumHeight, root.width + "x" + root.height)
+            var gear = find("nav:6"), badge = find("demobadge")
+            var bottom = gear.mapToItem(root, 0, gear.height).y
+            check("the Settings button fits the side rail in the smallest window", bottom <= root.height
+                  && (!badge.visible || bottom + 4 <= badge.mapToItem(root, 0, 0).y), bottom + " / " + badge.mapToItem(root, 0, 0).y)
+            win.page = 2
+        })
+        wait(); wait()
+        step("", function () {
+            var sb = find("channelpage:hscroll")
+            check("the Channel page scrolls sideways in a narrow window", sb && shown(sb) && sb.size < 1, sb ? sb.size : "none")
+            win.page = 7
+        })
+        wait(); wait()
+        step("", function () {
+            var sb = find("linkpage:hscroll")
+            check("the Link page scrolls sideways in a narrow window", sb && shown(sb) && sb.size < 1, sb ? sb.size : "none")
             win.page = 3
         })
         wait(); wait()
@@ -1428,6 +1539,7 @@ Item {
         wait(); wait()
         step("", function () {
             check("large window works", root.width === 1920)
+            check("a tall window keeps the side rail's full size", find("nav:6").height === 56)
             win.width = 1464; win.height = 840
         })
         wait()

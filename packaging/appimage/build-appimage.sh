@@ -38,8 +38,9 @@ install -Dm644 "$here/assets/lantern-256.png" "$app/usr/share/icons/hicolor/256x
 # The rule ships inside too, for reference; the app's allow button writes
 # its own copy, since an AppImage can't install system files.
 install -Dm644 "$here/packaging/udev/70-lantern-audio-beacn.rules" "$app/usr/share/lantern-audio/70-lantern-audio-beacn.rules"
-install -Dm644 "$here/THIRD_PARTY_NOTICES.md" "$app/usr/share/doc/lantern-audio/THIRD_PARTY_NOTICES.md"
-install -Dm644 "$here/LICENSE" "$app/usr/share/doc/lantern-audio/LICENSE"
+# Our license, the notices and every license text of what's copied in.
+doc=$app/usr/share/doc/lantern-audio
+sh "$here/packaging/licenses/install.sh" "$doc"
 
 # The plugin bundles the Qt libraries, the QML modules the window imports
 # (found by reading qml/), and the X11 and Wayland platform plugins.
@@ -61,8 +62,10 @@ PATH="$plugindir:$PATH" "$LINUXDEPLOY" --appdir "$app" \
 # Wayland session and can't draw the window. The xdg-shell plugin (the
 # window protocol every Wayland desktop speaks) and the bradient title bar
 # (for desktops that don't draw one) are added too if they're missing.
-qtplugins=$(qtpaths6 --query QT_INSTALL_PLUGINS 2>/dev/null || "${QMAKE:-qmake6}" -query QT_INSTALL_PLUGINS)
-[ -d "$qtplugins" ] || { echo "Couldn't find Qt's plugin folder (tried qtpaths6 and ${QMAKE:-qmake6})" >&2; exit 1; }
+# Asked of $QMAKE first, so it's the same Qt the plugin bundles.
+qt_query() { "${QMAKE:-qmake6}" -query "$1" 2>/dev/null || qtpaths6 --query "$1" 2>/dev/null || true; }
+qtplugins=$(qt_query QT_INSTALL_PLUGINS)
+[ -d "$qtplugins" ] || { echo "Couldn't find Qt's plugin folder (tried ${QMAKE:-qmake6} and qtpaths6)" >&2; exit 1; }
 added=
 for p in wayland-graphics-integration-client/libqt-plugin-wayland-egl.so \
     wayland-shell-integration/libxdg-shell.so \
@@ -73,9 +76,48 @@ for p in wayland-graphics-integration-client/libqt-plugin-wayland-egl.so \
     fi
 done
 # A second pass bundles what the added plugins need (libwayland-egl and
-# the like) and packs the AppImage.
+# the like).
 deps=
 for f in $added; do deps="$deps --deploy-deps-only=$f"; done
-# shellcheck disable=SC2086
-"$LINUXDEPLOY" --appdir "$app" $deps --output appimage
+if [ -n "$deps" ]; then
+    # shellcheck disable=SC2086
+    "$LINUXDEPLOY" --appdir "$app" $deps
+fi
+
+# Qt is bundled, under the LGPL-3.0: ship its text (which adds to the
+# GPL-3.0, so that too), where to get Qt's source, and how to swap Qt out.
+qtversion=$(qt_query QT_VERSION)
+qtversion=${qtversion:-6}
+install -Dm644 "$here/packaging/licenses/LGPL-3.0.txt" "$doc/licenses/qt/LGPL-3.0.txt"
+install -Dm644 "$here/LICENSE" "$doc/licenses/qt/GPL-3.0.txt"
+from=
+# The other libraries bundled from the build system keep their own
+# licenses: on Debian and Ubuntu, linuxdeploy copies each package's
+# copyright file to usr/share/doc/<package>/copyright.
+if command -v dpkg >/dev/null 2>&1; then
+    # Only when the Qt that was bundled is the system's own.
+    qtpkg=$(dpkg -S "$(qt_query QT_INSTALL_LIBS)/libQt6Core.so.6" 2>/dev/null | head -n 1 | sed 's/[:,].*//' || true)
+    if [ -n "$qtpkg" ]; then
+        src=$(dpkg-query -W -f='${source:Package} ${source:Version}' "$qtpkg" 2>/dev/null || true)
+        os=$(sed -n 's/^PRETTY_NAME="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' /etc/os-release 2>/dev/null || true)
+        [ -n "$src" ] && from="
+The Qt libraries in this AppImage were taken from the packages of
+${os:-the system it was built on}: $src, and the other
+Qt packages whose copyright files are in usr/share/doc. That system offers
+the exact source of those packages."
+    fi
+fi
+cat > "$doc/licenses/qt/README.txt" <<NOTE
+This AppImage includes Qt 6 under the LGPL-3.0 (LGPL-3.0.txt, which adds to
+the GPL-3.0 in GPL-3.0.txt). Qt is made by The Qt Company and others.
+
+Its source is at https://download.qt.io/archive/qt/ (version $qtversion).$from
+
+You can replace the bundled Qt libraries in usr/lib (with Qt's plugins in
+usr/plugins and its QML modules in usr/qml) with your own: run the AppImage
+with --appimage-extract, swap the files in the squashfs-root folder it
+makes, and start squashfs-root/AppRun.
+NOTE
+
+"$LINUXDEPLOY" --appdir "$app" --output appimage
 echo "Built $LDAI_OUTPUT"

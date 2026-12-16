@@ -650,22 +650,41 @@ impl Hub {
     }
 
     /// Add the profiles from a backup file to the person's own.
-    pub fn restore_profiles(&mut self, from: &std::path::Path) -> Result<usize, &'static str> {
+    pub fn restore_profiles(&mut self, from: &std::path::Path) -> Result<crate::profiles::Restored, &'static str> {
         self.profiles.restore(from)
     }
 
     /// Put every setting in one group (for example "compressor") back to its
     /// default on a device. Returns how many settings changed.
+    ///
+    /// The mute is left as it is, so a reset never opens a muted mic. A
+    /// headphone volume that the default makes louder rises a few dB at a
+    /// time, as it does for a profile; one the default makes quieter changes
+    /// at once and stops any rise.
     pub fn reset_group(&mut self, id: &str, group: &str) -> Result<usize, DeviceError> {
         let backend = self.backend_for(id)?;
         let kind = backend.device(id).map(|d| d.kind).ok_or_else(|| DeviceError::UnknownDevice(id.into()))?;
         let keys = backend.keys(id)?;
         let mut changed = 0;
         for s in specs_for(kind).iter().filter(|s| s.group == group && keys.contains(&s.key)) {
-            if self.read(id, s.key)? != s.default {
-                self.write(id, s.key, s.default)?;
-                changed += 1;
+            if s.key == "mic.mute" {
+                continue;
             }
+            let cur = self.read(id, s.key)?;
+            if cur == s.default {
+                continue;
+            }
+            if s.key == "headphones.level" {
+                self.ramp.retain(|(d, _)| d != id);
+                if s.default > cur + RAMP_STEP_DB {
+                    self.ramp.push((id.into(), s.default));
+                    self.step_one(id);
+                    changed += 1;
+                    continue;
+                }
+            }
+            self.write(id, s.key, s.default)?;
+            changed += 1;
         }
         Ok(changed)
     }
@@ -1044,6 +1063,53 @@ mod tests {
         assert_eq!(h.reset_group(&id, "compressor").unwrap(), 2);
         assert_eq!(h.read(&id, "compressor.ratio").unwrap(), 3.0);
         assert_eq!(h.read(&id, "gate.ratio").unwrap(), 5.0, "other groups untouched");
+    }
+
+    #[test]
+    fn reset_keeps_a_muted_mic_muted() {
+        let mut h = studio_hub();
+        h.write("usb:1-1", "mic.mute", 1.0).unwrap();
+        let mic_group = specs_for(DeviceKind::Studio).iter().find(|s| s.key == "mic.mute").unwrap().group;
+        h.reset_group("usb:1-1", mic_group).unwrap();
+        assert_eq!(h.read("usb:1-1", "mic.mute"), Ok(1.0));
+    }
+
+    #[test]
+    fn reset_raises_headphones_a_few_db_at_a_time() {
+        let mut h = studio_hub();
+        let spec = specs_for(DeviceKind::Studio).iter().find(|s| s.key == "headphones.level").unwrap();
+        h.write("usb:1-1", "headphones.level", spec.default - 40.0).unwrap();
+        h.reset_group("usb:1-1", spec.group).unwrap();
+        let first = h.read("usb:1-1", "headphones.level").unwrap();
+        assert!(first <= spec.default - 40.0 + RAMP_STEP_DB + 1e-9, "no jump: {first}");
+        assert!(h.ramping());
+        let mut steps = 0;
+        while h.step_ramp() {
+            steps += 1;
+            assert!(steps < 100);
+        }
+        assert_eq!(h.read("usb:1-1", "headphones.level"), Ok(spec.default));
+    }
+
+    #[test]
+    fn reset_that_lowers_headphones_is_at_once_and_stops_a_rise() {
+        let mut h = studio_hub();
+        let spec = specs_for(DeviceKind::Studio).iter().find(|s| s.key == "headphones.level").unwrap();
+        // A profile starts a rise well past the default...
+        h.write("usb:1-1", "headphones.level", spec.default + 15.0).unwrap();
+        h.create_profile("Loud").unwrap();
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        h.write("usb:1-1", "headphones.level", spec.default - 1.0).unwrap();
+        h.switch_profile("Loud").unwrap();
+        assert!(h.ramping());
+        let mid = h.read("usb:1-1", "headphones.level").unwrap();
+        assert!(mid > spec.default);
+        // ...and Reset brings it down at once and the rise ends.
+        h.reset_group("usb:1-1", spec.group).unwrap();
+        assert_eq!(h.read("usb:1-1", "headphones.level"), Ok(spec.default));
+        assert!(!h.ramping());
+        assert!(!h.step_ramp());
+        assert_eq!(h.read("usb:1-1", "headphones.level"), Ok(spec.default));
     }
 
     #[test]

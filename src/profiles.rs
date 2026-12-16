@@ -71,14 +71,25 @@ impl Profile {
 pub mod msg {
     pub const NAME_EMPTY: &str = "Give the profile a name.";
     pub const NAME_TAKEN: &str = "There's already a profile with that name.";
-    pub const NAME_LONG: &str = "That name is too long. Keep it under 40 letters.";
+    pub const NAME_LONG: &str = "That name is too long. Keep it to 40 characters or fewer.";
     pub const NO_SUCH: &str = "That profile isn't there any more.";
     pub const LAST_ONE: &str = "This is your only profile, so it can't be deleted.";
     pub const TOO_MANY: &str = "You have as many profiles as Lantern Audio keeps (100). Delete one first.";
+    pub const FULL_FOR_RESTORE: &str =
+        "You already have 100 profiles, the most Lantern Audio keeps. Delete some, then restore again.";
     pub const NOT_A_BACKUP: &str = "That file isn't a Lantern Audio profile backup.";
     pub const UNREADABLE: &str = "Lantern Audio couldn't open that file.";
     pub const TOO_BIG: &str = "That file is too big to be a Lantern Audio profile backup.";
     pub const NOT_WRITTEN: &str = "Lantern Audio couldn't save the file there. Try another folder.";
+}
+
+/// What a restore did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Restored {
+    /// Profiles added from the backup.
+    pub added: usize,
+    /// Profiles in the backup that didn't fit, because the list was full.
+    pub left_out: usize,
 }
 
 /// All profiles and which one is active.
@@ -369,23 +380,28 @@ impl ProfileStore {
 
     /// Add the profiles from a backup file. Nothing is replaced: a profile
     /// whose name is taken comes back as "Name (2)". The active profile
-    /// stays the same. Returns how many were added.
-    pub fn restore(&mut self, from: &Path) -> Result<usize, &'static str> {
+    /// stays the same. Returns how many were added, and how many were left
+    /// out because the list was full.
+    pub fn restore(&mut self, from: &Path) -> Result<Restored, &'static str> {
         let v = read_json(from)?;
         if v.get("kind").and_then(Value::as_str) != Some(BACKUP_KIND) {
             return Err(msg::NOT_A_BACKUP);
         }
         let list = v.get("profiles").and_then(Value::as_array).ok_or(msg::NOT_A_BACKUP)?;
-        let mut added = 0;
+        let (mut added, mut left_out) = (0, 0);
         for mut p in list.iter().filter_map(profile_from_json) {
             if self.profiles.len() >= MAX_PROFILES {
-                break;
+                left_out += 1;
+                continue;
             }
             if self.position(&p.name).is_some() {
                 let base: String = p.name.chars().take(MAX_NAME - 5).collect();
                 match (2..=MAX_PROFILES + 1).map(|n| format!("{base} ({n})")).find(|n| self.position(n).is_none()) {
                     Some(n) => p.name = n,
-                    None => continue,
+                    None => {
+                        left_out += 1;
+                        continue;
+                    }
                 }
             }
             self.profiles.push(p);
@@ -394,8 +410,11 @@ impl ProfileStore {
         if added == 0 && list.is_empty() {
             return Err(msg::NOT_A_BACKUP);
         }
+        if added == 0 && left_out > 0 {
+            return Err(msg::FULL_FOR_RESTORE);
+        }
         self.dirty |= added > 0;
-        Ok(added)
+        Ok(Restored { added, left_out })
     }
 }
 
@@ -514,6 +533,30 @@ mod tests {
     }
 
     #[test]
+    fn restore_says_when_the_list_is_full() {
+        let d = tmp();
+        let file = d.join("backup.json");
+        ProfileStore::in_memory(&["Other", "Two", "Three"]).backup(&file).unwrap();
+        let mut s = ProfileStore::default();
+        for n in 1..MAX_PROFILES {
+            s.create(&format!("P{n}")).unwrap();
+        }
+        assert_eq!(s.restore(&file), Err(msg::FULL_FOR_RESTORE));
+        assert_eq!(s.names().len(), MAX_PROFILES);
+        // Room for one: one added, two left out.
+        s.delete("P5").unwrap();
+        assert_eq!(s.restore(&file), Ok(Restored { added: 1, left_out: 2 }));
+        assert_eq!(s.names().len(), MAX_PROFILES);
+    }
+
+    #[test]
+    fn a_name_of_exactly_the_limit_is_fine() {
+        let mut s = ProfileStore::default();
+        assert!(s.create(&"x".repeat(MAX_NAME)).is_ok());
+        assert!(msg::NAME_LONG.contains(&MAX_NAME.to_string()));
+    }
+
+    #[test]
     fn backup_and_restore_bring_every_profile_back_without_replacing_any() {
         let d = tmp();
         let mut a = ProfileStore::default();
@@ -526,7 +569,7 @@ mod tests {
         assert!(!text.contains("serial"), "backups hold no serial numbers");
 
         let mut b = ProfileStore::in_memory(&["Stream"]);
-        assert_eq!(b.restore(&file), Ok(2));
+        assert_eq!(b.restore(&file), Ok(Restored { added: 2, left_out: 0 }));
         assert_eq!(b.names(), vec!["Stream", FIRST_PROFILE, "Stream (2)"]);
         assert_eq!(b.active_name(), "Stream", "restoring doesn't switch profiles");
         b.switch("Stream (2)").unwrap();
@@ -571,7 +614,7 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(s.restore(&hostile), Ok(1));
+        assert_eq!(s.restore(&hostile), Ok(Restored { added: 1, left_out: 0 }));
         s.switch("Fine").unwrap();
         assert_eq!(s.active().values(DeviceKind::Mic), vec![("mic.gain".into(), 10.0), ("mic.mute".into(), 1.0)]);
         assert_eq!(s.active().kinds.len(), 1);

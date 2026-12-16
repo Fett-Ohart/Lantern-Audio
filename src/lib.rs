@@ -180,8 +180,9 @@ fn open_window() -> i32 {
         }
     }
 
-    // If this copy was moved (an AppImage in a new folder, say), point the
-    // login entry at it.
+    // Keep the login entry up to date. It only moves to this copy when the
+    // program it starts is gone (an AppImage moved to a new folder, say);
+    // turning the switch on in Settings points it at this copy.
     if !selftest {
         autostart::refresh();
     }
@@ -284,4 +285,43 @@ pub(crate) fn test_wheel(x: f64, y: f64, dy: i32) -> bool {
 pub(crate) fn app_can_make_widget_menu() -> bool {
     // SAFETY: only checks the running app object and makes a throwaway menu.
     unsafe { lantern_app_can_make_widget_menu() }
+}
+
+#[cfg(test)]
+mod license_tests {
+    /// Every library in the notices table has its license texts in the file
+    /// the packages ship (run packaging/licenses/gather.py after changing
+    /// dependencies).
+    #[test]
+    fn every_library_in_the_notices_has_its_license_texts() {
+        let notices = include_str!("../THIRD_PARTY_NOTICES.md");
+        let texts = include_str!("../packaging/licenses/rust-crates.txt");
+        let mut rows = 0;
+        for line in notices.lines() {
+            let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+            if cells.len() < 4 || !cells[2].starts_with(|c: char| c.is_ascii_digit()) {
+                continue;
+            }
+            rows += 1;
+            let heading = format!("== {} {} ==", cells[1], cells[2]);
+            assert!(texts.lines().any(|l| l == heading), "{heading} is missing from rust-crates.txt");
+        }
+        assert!(rows > 100, "the table was read ({rows} rows)");
+    }
+
+    /// Every file the packages' license step copies is in the repo.
+    #[test]
+    fn the_license_files_the_packages_copy_are_there() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let script = include_str!("../packaging/licenses/install.sh");
+        let mut n = 0;
+        for line in script.lines().filter_map(|l| l.strip_prefix("put ")) {
+            let src = line.split_whitespace().next().unwrap();
+            assert!(root.join(src).is_file(), "{src}");
+            n += 1;
+        }
+        assert!(n >= 10, "{n}");
+        assert!(root.join("crates/cxx-qt/LICENSES").read_dir().unwrap().count() >= 2);
+        assert!(root.join("packaging/licenses/LGPL-3.0.txt").is_file());
+    }
 }

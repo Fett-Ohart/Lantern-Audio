@@ -70,6 +70,21 @@ Flickable {
                     border.color: picked ? page.t.accent : page.t.border
                     border.width: picked ? 2 : 1
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: DeviceHub.select(card.modelData.id) }
+                    // Tab reaches each card, Space or Enter picks it. The ring shows
+                    // only with keyboard focus (a click doesn't focus the card).
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.Button
+                    Accessible.name: card.modelData.model + (card.picked ? ", picked" : "")
+                    Accessible.description: card.modelData.error !== "" ? card.modelData.error : "Serial " + card.modelData.serial
+                    Accessible.onPressAction: DeviceHub.select(card.modelData.id)
+                    Keys.onSpacePressed: DeviceHub.select(card.modelData.id)
+                    Keys.onReturnPressed: DeviceHub.select(card.modelData.id)
+                    Keys.onEnterPressed: DeviceHub.select(card.modelData.id)
+                    Rectangle {
+                        objectName: "focusring"
+                        visible: card.activeFocus; anchors.fill: parent; anchors.margins: -4; radius: card.radius + 4
+                        color: "transparent"; border.width: 1; border.color: page.t.accent
+                    }
                     Icon { name: page.icon(card.modelData.kind); color: page.t.accent; width: 34; height: 34; x: 18; y: 18 }
                     Column {
                         id: info
@@ -83,12 +98,24 @@ Flickable {
                     Row {
                         anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 12; spacing: 8
                         Txt {
+                            id: unplug
                             visible: card.modelData.demo === true
                             objectName: "unplug:" + card.modelData.id
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "Unplug"; font.pixelSize: 11; color: unplugArea.containsMouse ? page.t.accent : page.t.faint
+                            text: "Unplug"; font.pixelSize: 11; color: unplugArea.containsMouse || unplug.activeFocus ? page.t.accent : page.t.faint
                             MouseArea { id: unplugArea; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                                 onClicked: DeviceHub.demo_unplug(card.modelData.id) }
+                            activeFocusOnTab: true
+                            Accessible.role: Accessible.Button
+                            Accessible.name: "Unplug the pretend " + card.modelData.model
+                            Accessible.onPressAction: DeviceHub.demo_unplug(card.modelData.id)
+                            Keys.onSpacePressed: DeviceHub.demo_unplug(card.modelData.id)
+                            Keys.onReturnPressed: DeviceHub.demo_unplug(card.modelData.id)
+                            Keys.onEnterPressed: DeviceHub.demo_unplug(card.modelData.id)
+                            Rectangle {
+                                visible: unplug.activeFocus; anchors.fill: parent; anchors.margins: -4; radius: 4
+                                color: "transparent"; border.width: 1; border.color: page.t.accent
+                            }
                         }
                         Rectangle {
                             visible: card.sim

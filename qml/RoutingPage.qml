@@ -69,7 +69,7 @@ Flickable {
     }
     Txt {
         x: 24; y: 86 + MixState.routes.count * 56 + 84; width: 1100; wrapMode: Text.WordWrap; color: page.t.faint; font.pixelSize: 12
-        text: page.demo ? "Demo mode: these are pretend outputs. Nothing is sent to your real sound system yet."
-                        : "Outputs show up here once Lantern Audio is connected to your computer's sound system (a later step)."
+        text: page.demo ? "Demo mode: the outputs under Plays on are pretend. Your ticks still change your real sound when Lantern Audio's channels are on in Settings."
+                        : "Your mix plays on the listening device you pick on the Mixer page. The other mixes can't be sent to an output from here yet."
     }
 }

@@ -15,7 +15,8 @@ License:        GPL-3.0-or-later
 URL:            https://github.com/Fett-Ohart/Lantern-Audio
 Source0:        %{url}/archive/refs/heads/main.tar.gz#/Lantern-Audio-main.tar.gz
 BuildRequires:  cargo, rust, clang, gcc-c++, pkgconfig(libpipewire-0.3), qt6-qtbase-devel, qt6-qtdeclarative-devel, systemd-rpm-macros
-Requires:       qt6-qtbase, qt6-qtdeclarative, pipewire, wireplumber
+# pw-dump and pw-metadata: pipewire-utils on Fedora, pipewire-tools on openSUSE.
+Requires:       qt6-qtbase, qt6-qtdeclarative, pipewire, wireplumber, (pipewire-utils or pipewire-tools)
 Recommends:     qt6-qtwayland, polkit
 
 %description
@@ -39,6 +40,8 @@ for s in 32 64 256; do
 done
 install -Dm644 assets/lantern.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/$id.svg
 install -Dm644 packaging/udev/70-lantern-audio-beacn.rules %{buildroot}%{_udevrulesdir}/70-lantern-audio-beacn.rules
+# Our license, the notices and every license text of what's copied in.
+sh packaging/licenses/install.sh %{buildroot}%{_docdir}/%{name}
 
 %post
 %udev_rules_update
@@ -48,6 +51,7 @@ install -Dm644 packaging/udev/70-lantern-audio-beacn.rules %{buildroot}%{_udevru
 
 %files
 %license LICENSE THIRD_PARTY_NOTICES.md
+%doc %{_docdir}/%{name}
 %{_bindir}/lantern-audio
 %{_datadir}/applications/io.github.fett_ohart.LanternAudio.desktop
 %{_metainfodir}/io.github.fett_ohart.LanternAudio.metainfo.xml

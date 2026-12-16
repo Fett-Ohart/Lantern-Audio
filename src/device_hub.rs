@@ -162,6 +162,21 @@ use std::path::{Path, PathBuf};
 /// Plain answers about profile backups.
 const DEMO_BACKUP: &str = "Turn off demo mode to back up or restore your own profiles.";
 
+/// What the window says after a restore.
+fn restore_message(r: crate::profiles::Restored) -> String {
+    let mut text = match r.added {
+        0 => "That backup had no profiles to add.".to_string(),
+        1 => "Added 1 profile. Pick it from the Profile list to use it.".to_string(),
+        n => format!("Added {n} profiles. Pick one from the Profile list to use it."),
+    };
+    match r.left_out {
+        0 => {}
+        1 => text.push_str(" 1 more didn't fit, because you have 100 profiles now, the most Lantern Audio keeps."),
+        n => text.push_str(&format!(" {n} more didn't fit, because you have 100 profiles now, the most Lantern Audio keeps.")),
+    }
+    text
+}
+
 /// Why a change wasn't sent when the device watcher isn't running.
 const NOT_WATCHING: &str = "Lantern Audio isn't watching for devices right now. Press Look again on the Devices page.";
 use crate::usb_backend::{UsbEvent, UsbWatcher};
@@ -518,11 +533,7 @@ impl qobject::DeviceHub {
         let r = if self.hub().demo_on() {
             Err(DEMO_BACKUP)
         } else {
-            self.as_mut().hub_mut().restore_profiles(path).map(|n| match n {
-                0 => "That backup had no profiles to add.".to_string(),
-                1 => "Added 1 profile. Pick it from the Profile list to use it.".to_string(),
-                n => format!("Added {n} profiles. Pick one from the Profile list to use it."),
-            })
+            self.as_mut().hub_mut().restore_profiles(path).map(restore_message)
         };
         let ok = self.as_mut().profile_done(r);
         self.as_mut().hub_mut().save_profiles();
@@ -569,4 +580,19 @@ impl qobject::DeviceHub {
 
 fn selftest() -> bool {
     std::env::var("LANTERN_SELFTEST").is_ok_and(|v| v == "1")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::profiles::Restored;
+
+    #[test]
+    fn restore_says_how_many_were_left_out() {
+        assert_eq!(restore_message(Restored { added: 2, left_out: 0 }), "Added 2 profiles. Pick one from the Profile list to use it.");
+        let partial = restore_message(Restored { added: 1, left_out: 3 });
+        assert!(partial.starts_with("Added 1 profile."), "{partial}");
+        assert!(partial.contains("3 more didn't fit"), "{partial}");
+        assert!(restore_message(Restored { added: 4, left_out: 1 }).contains(" 1 more didn't fit"));
+    }
 }

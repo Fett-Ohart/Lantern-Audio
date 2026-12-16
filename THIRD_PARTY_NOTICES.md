@@ -12,7 +12,7 @@ GPL-3.0-or-later program (checked 2026-12-15):
 | CXX-Qt and CXX (`crates/cxx-qt`, `crates/cxx`) | MIT OR Apache-2.0 | Yes (either one) |
 | Solar icons (`assets/vendor/solar`, `qml/style/IconPaths.qml`) | CC BY 4.0 | Yes, with the credit line kept |
 | Manrope font (`assets/fonts/manrope`) | SIL OFL 1.1 | Yes (the font keeps its own license) |
-| Qt 6 (system library, not in this repo) | LGPL-3.0 | Yes |
+| Qt 6 (system library, not in this repo; bundled only in the AppImage) | LGPL-3.0 | Yes |
 | snow and spake2 (`crates/snow`, `crates/spake2`), Lantern Link's lock | MIT OR Apache-2.0 | Yes (either one) |
 | Every Rust library below | MIT, Apache-2.0, Unlicense, Zlib, Unicode-3.0, BSD-3-Clause | Yes (Apache-2.0 fits GPL version 3, not version 2; BSD-3-Clause keeps its notice) |
 
@@ -29,9 +29,16 @@ Klarälvdalens Datakonsult AB (KDAB), with both license texts in
 crates/cxx-qt/LICENSES, and CXX (crates/cxx), MIT OR Apache-2.0, David Tolnay,
 with license files in each crate.
 
-Lantern Audio uses Qt 6 (LGPL-3.0, The Qt Company) as a shared system library.
-Qt isn't part of this repo, and people can update or replace it on their own
-system, which is what the LGPL asks.
+Lantern Audio uses Qt 6 (LGPL-3.0, The Qt Company) as a shared library. Qt
+isn't part of this repo. The .deb, Arch and Fedora packages use the system's
+own Qt, which people can update or replace on their own system, as the LGPL
+asks. The AppImage bundles Qt's shared libraries (and the other system
+libraries it needs) inside it. It ships the LGPL-3.0 and GPL-3.0 texts, says
+which Qt version it holds and where its source is
+(https://download.qt.io/archive/qt/), and explains how to replace the bundled
+Qt libraries with your own, in `usr/share/doc/lantern-audio/licenses/qt`.
+On Debian and Ubuntu build systems, linuxdeploy also copies the copyright
+file of every bundled system library's package to `usr/share/doc/<package>`.
 
 ## Icons and fonts shipped inside the app
 
@@ -83,8 +90,11 @@ Checked on 2026-12-15 with `cargo metadata` for x86_64 Linux, and again on
 2026-12-16 when Lantern Link's lock was added. All of them are permissive
 (MIT, Apache-2.0, Unlicense, Zlib, Unicode-3.0 or BSD-3-Clause). None is GPL or
 any other copyleft license. When we hand out built copies, the license text
-of each library must ship with them; release packaging will gather those
-texts automatically.
+of each library must ship with them. They are gathered in
+`packaging/licenses/rust-crates.txt` (made by `packaging/licenses/gather.py`;
+a test checks that every library below is in it), and every package installs
+that file, the texts above and this file with Lantern Audio's own license
+(`packaging/licenses/install.sh`).
 
 | Library | Version | License | Source |
 |---|---|---|---|

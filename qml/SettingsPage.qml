@@ -71,7 +71,7 @@ Flickable {
                         Row { spacing: 8
                             Txt { text: card.s.label; font.pixelSize: 15; font.weight: Font.DemiBold }
                             Txt { visible: card.modelData === "midnight"; text: "default"; font.pixelSize: 11; color: page.t.faint; anchors.baseline: parent.children[0].baseline } }
-                        Txt { text: card.s.about; font.pixelSize: 11; color: page.t.dim; width: 222; elide: Text.ElideRight }
+                        Txt { text: card.s.about; font.pixelSize: 11; color: page.t.dim; width: 222; wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight }
                     }
                     Rectangle {
                         visible: card.chosen; width: 22; height: 22; radius: 11; color: page.t.accent
@@ -79,6 +79,22 @@ Flickable {
                         Icon { anchors.centerIn: parent; width: 14; height: 14; lw: 2.6; name: "on"; color: page.t.onAccent }
                     }
                     MouseArea { id: cardArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: Theme.name = card.modelData }
+                    objectName: "stylecard:" + card.modelData
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.RadioButton
+                    Accessible.name: card.s.label + " style"
+                    Accessible.description: card.s.about
+                    Accessible.checkable: true
+                    Accessible.checked: card.chosen
+                    Accessible.onPressAction: Theme.name = card.modelData
+                    Keys.onSpacePressed: Theme.name = card.modelData
+                    Keys.onReturnPressed: Theme.name = card.modelData
+                    Keys.onEnterPressed: Theme.name = card.modelData
+                    Rectangle {
+                        objectName: "focusring"
+                        visible: card.activeFocus; anchors.fill: parent; anchors.margins: -4; radius: card.radius + 4
+                        color: "transparent"; border.width: 1; border.color: page.t.accent
+                    }
                 }
             }
         }
@@ -176,7 +192,7 @@ Flickable {
         Item { width: 1; height: 14 }
         Txt { text: "Sound devices"; font.pixelSize: 16; font.weight: Font.DemiBold }
         Txt { width: parent.width; wrapMode: Text.WordWrap; color: page.t.dim
-            text: "Lantern Audio can add its channels to your computer's sound settings, so any app can play into Chat, Music, Game and the others, and its mixes show up as microphones for voice chat and recording. It adds one small file in your home folder and changes nothing else. Turning it off removes the file." }
+            text: "Lantern Audio can add its channels to your computer's sound settings, so any app can play into Chat, Music, Game and the others, and its mixes show up as microphones for voice chat and recording. It adds its own small files to your sound settings folders and changes nothing else. Turning it off removes them." }
         Toggle {
             objectName: "soundswitch"
             label: "Add Lantern Audio's channels to my sound settings"
@@ -185,14 +201,15 @@ Flickable {
         }
         Rectangle {
             objectName: "soundrestart"
-            visible: SoundHub.state === "restart" || SoundHub.state === "restarting" || SoundHub.rename_pending
+            visible: SoundHub.state === "restart" || SoundHub.state === "restarting" || SoundHub.rename_pending || SoundHub.update_pending
             width: parent.width; height: restartCol.height + 24; radius: Math.min(page.t.radius, 10)
             color: page.t.panel2; border.color: page.t.accent
             Column {
                 id: restartCol
                 x: 14; y: 12; width: parent.width - 28; spacing: 10
                 Txt { width: parent.width; wrapMode: Text.WordWrap
-                    text: SoundHub.state === "restarting" ? "Restarting your computer's sound..."
+                    text: SoundHub.state === "restarting" ? "Restarting your computer's sound…"
+                        : SoundHub.update_pending && SoundHub.state === "on" ? "Lantern Audio updated its sound devices. Restart your computer's sound to start using the update."
                         : SoundHub.rename_pending && SoundHub.state === "on" ? "Your new channel names show in your sound settings after a quick restart of your computer's sound. Sound stops for a second or two. Or wait, and they show next time you log in."
                         : SoundHub.enabled ? "Your computer's sound needs a quick restart to add the channels. Sound stops for a second or two. Or wait, and they appear next time you log in."
                         : "Your computer's sound needs a quick restart to remove the channels. Sound stops for a second or two. Or wait, and they go next time you log in." }
@@ -229,6 +246,21 @@ Flickable {
                 Rectangle { width: 20; height: 20; radius: 10; y: 3; x: page.demo ? 23 : 3; color: page.demo ? page.t.onAccent : page.t.cap
                     Behavior on x { NumberAnimation { duration: 120 } } }
                 MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: page.demoToggled(!page.demo) }
+                activeFocusOnTab: true
+                Accessible.role: Accessible.CheckBox
+                Accessible.name: "Demo mode"
+                Accessible.checkable: true
+                Accessible.checked: page.demo
+                Accessible.onPressAction: page.demoToggled(!page.demo)
+                Accessible.onToggleAction: page.demoToggled(!page.demo)
+                Keys.onSpacePressed: page.demoToggled(!page.demo)
+                Keys.onReturnPressed: page.demoToggled(!page.demo)
+                Keys.onEnterPressed: page.demoToggled(!page.demo)
+                Rectangle {
+                    objectName: "focusring"
+                    visible: sw.activeFocus; anchors.fill: parent; anchors.margins: -3; radius: sw.radius + 3
+                    color: "transparent"; border.width: 1; border.color: page.t.accent
+                }
             }
             Txt { anchors.verticalCenter: sw.verticalCenter; width: col.width - 70; wrapMode: Text.WordWrap; color: page.t.dim
                 text: "Shows pretend devices and moving meters, so you can try every screen without hardware. Nothing is sent to real devices." }

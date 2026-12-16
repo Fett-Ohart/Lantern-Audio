@@ -78,11 +78,19 @@ pub const DEFAULT_PC_NAME: &str = "Lantern PC";
 /// Longest name kept for this PC.
 pub const PC_NAME_MAX: usize = 40;
 
-/// A name as it's kept and shown: no control characters, no spaces at
-/// either end, at most `PC_NAME_MAX` characters.
+/// A name as it's kept and shown: no control characters, no invisible
+/// characters that change how text around them reads (zero-width spaces,
+/// right-to-left overrides and the like, which could make one PC's name
+/// look like another's), no spaces at either end, at most `PC_NAME_MAX`
+/// characters.
 pub fn clean_pc_name(n: &str) -> String {
-    let n: String = n.chars().filter(|c| !c.is_control()).collect();
+    let n: String = n.chars().filter(|c| !c.is_control() && !invisible_format(*c)).collect();
     n.trim().chars().take(PC_NAME_MAX).collect::<String>().trim().to_string()
+}
+
+/// Zero-width and text-direction characters.
+fn invisible_format(c: char) -> bool {
+    matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
 }
 
 /// The name Lantern Link shows other PCs: the person's own pick, or the
@@ -370,6 +378,15 @@ mod tests {
         std::fs::write(&p, r#"{"link_pc_name": 5}"#).unwrap();
         assert_eq!(load(&p).link_pc_name, "");
         assert_eq!(clean_pc_name("   "), "");
+    }
+
+    #[test]
+    fn pc_names_lose_invisible_direction_characters() {
+        assert_eq!(clean_pc_name("Desk\u{202E}CP"), "DeskCP");
+        assert_eq!(clean_pc_name("\u{FEFF}A\u{200B}\u{200F}\u{2066}B\u{2069}\u{2060}\u{202A} "), "AB");
+        assert_eq!(clean_pc_name("Café PC ünd 日本"), "Café PC ünd 日本", "ordinary letters stay");
+        // A name made of nothing else ends up empty, so the default is used.
+        assert_eq!(clean_pc_name("\u{202E}\u{200B}"), "");
     }
 
     #[test]

@@ -3,8 +3,9 @@
 //! The bridge between the mixer pages and PipeWire (stage 5).
 //!
 //! `SoundHub` is one shared Qt object (a QML singleton). It keeps the
-//! mixer's names, routing, faders and mutes in sound.json, writes Lantern
-//! Audio's sound-device file (src/pw_config.rs) when they change, and keeps
+//! mixer (names, routing, faders, mutes, colours and the like) in
+//! sound.json, writes Lantern Audio's sound-device file (src/pw_config.rs)
+//! when the sound part of it changes, and keeps
 //! the running graph in step (src/sound_graph.rs) on a background thread,
 //! so a slow or stuck PipeWire never freezes the window.
 //!
@@ -32,6 +33,9 @@ pub mod qobject {
         #[qproperty(bool, enabled)]
         /// A channel was renamed; the new names show after a restart.
         #[qproperty(bool, rename_pending)]
+        /// Lantern Audio updated its sound devices' files while they were
+        /// loaded; the update is used after a restart.
+        #[qproperty(bool, update_pending)]
         #[qproperty(bool, default_outputs)]
         /// Real outputs: [{name, label}].
         #[qproperty(QString, outputs_json)]
@@ -111,7 +115,7 @@ use std::time::Duration;
 /// What the background thread is asked to do.
 enum Job {
     /// Bring the running graph in line with this.
-    Sync { mixer: Mixer, listen: Option<String>, apps: std::collections::BTreeMap<String, usize> },
+    Sync { mixer: Box<Mixer>, listen: Option<String>, apps: std::collections::BTreeMap<String, usize> },
     Change(Change),
     Restart,
 }
@@ -120,6 +124,8 @@ enum Job {
 struct Report {
     graph: Option<Graph>,
     problem: Option<String>,
+    /// The computer's sound was just restarted (and that worked).
+    restarted: bool,
 }
 
 /// How many meters: Main Out, Mic, the seven other channels, Stream mix.
@@ -151,6 +157,7 @@ pub struct SoundHubRust {
     problem: QString,
     enabled: bool,
     rename_pending: bool,
+    update_pending: bool,
     default_outputs: bool,
     outputs_json: QString,
     listen_on: QString,
@@ -161,6 +168,9 @@ pub struct SoundHubRust {
     sound_path: Option<PathBuf>,
     config: Option<PathBuf>,
     graph: Graph,
+    /// PipeWire has been read at least once, so the Beacn mic and the
+    /// listening device in `graph` are real.
+    read: bool,
     jobs: Option<mpsc::Sender<Job>>,
     meters: Option<Meters>,
     metering: bool,
@@ -176,6 +186,7 @@ impl Default for SoundHubRust {
             problem: QString::default(),
             enabled: config.as_ref().is_some_and(|c| c.exists()),
             rename_pending: false,
+            update_pending: false,
             default_outputs: saved.default_outputs,
             outputs_json: QString::from("[]"),
             listen_on: QString::default(),
@@ -186,6 +197,7 @@ impl Default for SoundHubRust {
             sound_path,
             config,
             graph: Graph::default(),
+            read: false,
             jobs: None,
             meters: None,
             metering: false,
@@ -206,39 +218,54 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
     // Look often while Lantern Audio's devices are loaded (apps come and
     // go), and only now and then while they aren't.
     let mut every = Duration::from_secs(2);
+    // Kept until a report carries them (a read that came back garbled
+    // isn't reported).
+    let mut problem = None;
+    let mut restarted = false;
     loop {
         let job = match jobs.recv_timeout(every) {
             Ok(j) => Some(j),
             Err(mpsc::RecvTimeoutError::Timeout) => None,
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
         };
-        let mut problem = None;
         match job {
-            Some(Job::Sync { mixer, listen, apps }) => want = Some((mixer, listen, apps)),
+            Some(Job::Sync { mixer, listen, apps }) => want = Some((*mixer, listen, apps)),
             Some(Job::Change(c)) => {
                 if let Err(e) = tools.apply(&c) {
                     log::warn!("sound change {c:?}: {e}");
                 }
             }
             Some(Job::Restart) => {
-                if let Err(e) = tools.restart() {
-                    log::warn!("restarting PipeWire: {e}");
-                    problem = Some(RESTART_FAILED.to_string());
+                match tools.restart() {
+                    Ok(()) => restarted = true,
+                    Err(e) => {
+                        log::warn!("restarting PipeWire: {e}");
+                        problem = Some(RESTART_FAILED.to_string());
+                    }
                 }
                 std::thread::sleep(Duration::from_millis(if selftest() { 50 } else { 1500 }));
                 moved.clear();
             }
             None => {}
         }
-        let graph = match tools.dump() {
+        let mut graph = match tools.dump() {
             Ok(text) => sg::parse(&text),
             Err(e) => {
                 log::debug!("reading PipeWire: {e}");
-                report(Report { graph: None, problem });
+                report(Report { graph: None, problem: problem.take(), restarted: std::mem::take(&mut restarted) });
                 continue;
             }
         };
-        let mut graph = graph;
+        // pw-dump can print a list that doesn't read (seen while things
+        // change). A running PipeWire always lists some nodes, so an empty
+        // graph is a bad read, not an empty PipeWire: look again soon,
+        // rather than tell the window (and the device file) that nothing
+        // is there.
+        if graph.nodes.is_empty() {
+            log::debug!("PipeWire's list didn't read; looking again");
+            every = Duration::from_secs(1);
+            continue;
+        }
         every = Duration::from_secs(if graph.has_lantern() { 2 } else { 10 });
         if let Some((mixer, listen, apps)) = &want
             && graph.has_lantern()
@@ -255,10 +282,13 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             if !changes.is_empty()
                 && let Ok(text) = tools.dump()
             {
-                graph = sg::parse(&text);
+                let again = sg::parse(&text);
+                if !again.nodes.is_empty() {
+                    graph = again;
+                }
             }
         }
-        report(Report { graph: Some(graph), problem });
+        report(Report { graph: Some(graph), problem: problem.take(), restarted: std::mem::take(&mut restarted) });
     }
 }
 
@@ -293,7 +323,7 @@ impl qobject::SoundHub {
 
     fn sync_job(&self) -> Job {
         let s = &self.rust().saved;
-        Job::Sync { mixer: s.mixer.clone(), listen: s.listen_on.clone(), apps: s.apps.clone() }
+        Job::Sync { mixer: Box::new(s.mixer.clone()), listen: s.listen_on.clone(), apps: s.apps.clone() }
     }
 
     fn save(&self) {
@@ -311,17 +341,42 @@ impl qobject::SoundHub {
             return;
         }
         let Some(path) = self.rust().config.clone() else { return };
+        let existed = path.exists();
+        // Until PipeWire has been read the mic and the listening device
+        // aren't known, and the file there names them: it waits for the
+        // first read (take_report).
+        if !self.rust().read && existed {
+            return;
+        }
         let g = &self.rust().graph;
         let mic = g.beacn_mic().map(|n| n.name.clone());
         let listen = sg::listening_device(g, self.rust().saved.listen_on.as_deref());
         let layout = self.rust().saved.mixer.layout(mic, listen);
-        if let Err(e) = pw_config::write_at(&path, &layout) {
-            log::warn!("couldn't write {}: {e}", path.display());
-            self.as_mut().set_problem(QString::from(NOT_WRITTEN));
+        match pw_config::write_at(&path, &layout) {
+            // New guard files (say, after an update of Lantern Audio) for
+            // devices that are loaded now: the running sound uses the old
+            // ones until it restarts.
+            Ok(w) => {
+                if w.device || w.guard {
+                    log::debug!("sound-device files updated (device file: {}, WirePlumber files: {})", w.device, w.guard);
+                }
+                if w.guard && existed && self.rust().graph.has_lantern() && !*self.update_pending() {
+                    log::info!("Lantern Audio's WirePlumber files changed while its sound devices are loaded; asking for a sound restart");
+                    self.as_mut().set_update_pending(true);
+                }
+            }
+            Err(e) => {
+                log::warn!("couldn't write {}: {e}", path.display());
+                self.as_mut().set_problem(QString::from(NOT_WRITTEN));
+            }
         }
     }
 
     fn take_report(mut self: Pin<&mut Self>, r: Report) {
+        if r.restarted {
+            // The restarted sound loaded the files as they are now.
+            self.as_mut().set_update_pending(false);
+        }
         if let Some(p) = r.problem {
             self.as_mut().set_problem(QString::from(&p));
         }
@@ -331,7 +386,9 @@ impl qobject::SoundHub {
             return;
         };
         let mic_before = self.rust().graph.beacn_mic().map(|n| n.name.clone());
+        let first = !self.rust().read;
         self.as_mut().rs().graph = g;
+        self.as_mut().rs().read = true;
         let g = &self.rust().graph;
         let loaded = g.has_lantern();
         let enabled = *self.enabled();
@@ -353,6 +410,10 @@ impl qobject::SoundHub {
         let listen = if loaded { g.by_name(&format!("{}listen.out", pw_config::PREFIX)).and_then(|n| n.sends_to.first().cloned()).filter(|t| !t.starts_with(pw_config::PREFIX)) } else { None };
         let apps: Vec<_> = g.apps().iter().map(|a| json!({ "id": a.id, "name": if a.app.is_empty() { &a.name } else { &a.app }, "channel": sg::app_channel(a).map_or(0, |c| c + 1) })).collect();
         let mic_after = g.beacn_mic().map(|n| n.name.clone());
+        if !loaded || !enabled {
+            // Nothing of the update is running, or it's going away anyway.
+            self.as_mut().set_update_pending(false);
+        }
         self.as_mut().set_state(QString::from(state));
         self.as_mut().set_rename_pending(renamed);
         self.as_mut().set_outputs_json(QString::from(&serde_json::Value::Array(outputs).to_string()));
@@ -362,8 +423,10 @@ impl qobject::SoundHub {
             self.as_mut().set_problem(QString::default());
         }
         self.as_mut().aim_meters();
-        if mic_before != mic_after {
-            // The Beacn mic came or went: the file follows it for next time.
+        if first || mic_before != mic_after {
+            // PipeWire was read for the first time (the file now gets the
+            // real mic and listening device), or the Beacn mic came or
+            // went: the file follows it for next time.
             self.as_mut().rewrite();
         }
         let r = *self.revision();

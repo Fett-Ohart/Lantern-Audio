@@ -263,8 +263,17 @@ ApplicationWindow {
                 TapHandler { onDoubleTapped: window.maximizeButton() }
             }
             Column {
-                anchors.horizontalCenter: parent.horizontalCenter; y: 56; spacing: 10
+                id: navCol
+                // The page buttons sit between the Lantern mark and the buttons at
+                // the foot of the rail. In a short window they get a little smaller
+                // and closer together, so Settings is never cut off or covered.
+                readonly property int count: navRep.model.length
+                readonly property real room: rail.height - y - railFoot.height - railFoot.anchors.bottomMargin - 10
+                readonly property bool squeezed: room < count * 56 + (count - 1) * 10
+                readonly property int itemSize: squeezed ? Math.max(36, Math.min(56, Math.floor((room - (count - 1) * 4) / count))) : 56
+                anchors.horizontalCenter: parent.horizontalCenter; y: 56; spacing: squeezed ? 4 : 10
                 Repeater {
+                    id: navRep
                     // [icon, name, page number]. Link sits after Routing; its page
                     // number comes after Settings so older page numbers stay put.
                     model: [["mixer", "Mixer", 0], ["device", "Devices", 1], ["strip", "Channel", 2], ["mic", "Mic", 3], ["headphones", "Headphones", 4], ["route", "Routing", 5], ["link", "Lantern Link", 7], ["gear", "Settings", 6]]
@@ -275,14 +284,14 @@ ApplicationWindow {
                         readonly property int pageNo: modelData[2]
                         readonly property bool on: pageNo === window.page
                         objectName: "nav:" + pageNo
-                        width: 56; height: 56
-                        radius: window.t.metal ? 6 : (window.t.glow ? 18 : Math.min(window.t.radius + 6, 28))
+                        width: 56; height: navCol.itemSize
+                        radius: window.t.metal ? 6 : (window.t.glow ? Math.min(18, height / 2 - 4) : Math.min(window.t.radius + 6, 28, height / 2))
                         color: on ? (window.t.metal ? "#2d3a2b" : Qt.rgba(window.t.accent.r, window.t.accent.g, window.t.accent.b, 0.14))
                                   : (navArea.containsMouse ? Qt.rgba(window.t.text.r, window.t.text.g, window.t.text.b, 0.06) : "transparent")
                         border.color: on && window.t.metal ? window.t.accent : "transparent"
                         border.width: on && window.t.metal ? 1 : 0
                         Rectangle { visible: navItem.on && !window.t.metal; width: 3; height: 26; radius: 2; color: window.t.accent; anchors.verticalCenter: parent.verticalCenter; x: -10 }
-                        Icon { anchors.centerIn: parent; name: navItem.modelData[0]; width: 28; height: 28; lw: 1.8; color: navItem.on ? window.t.accent : window.t.dim }
+                        Icon { anchors.centerIn: parent; name: navItem.modelData[0]; width: Math.min(28, navItem.height - 16); height: width; lw: 1.8; color: navItem.on ? window.t.accent : window.t.dim }
                         MouseArea { id: navArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: window.page = navItem.pageNo }
                         ToolTip.visible: navArea.containsMouse || navItem.activeFocus; ToolTip.delay: 500; ToolTip.text: navItem.modelData[1]
                         // Tab reaches each page button, Space or Enter opens it. The
@@ -303,6 +312,7 @@ ApplicationWindow {
                 }
             }
             Column {
+                id: railFoot
                 anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 14; spacing: 12
                 // Hide to the tray: the way to "minimize to tray" on desktops
                 // that don't tell apps about their own minimize button.
@@ -329,6 +339,7 @@ ApplicationWindow {
                     }
                 }
                 Rectangle {
+                    objectName: "demobadge"
                     visible: settings.demo
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: 60; height: 22; radius: 11; color: Qt.rgba(window.t.accent2.r, window.t.accent2.g, window.t.accent2.b, 0.2)
@@ -414,10 +425,11 @@ ApplicationWindow {
                         text: "Turn on phantom power (48 V)?" }
                     Txt { objectName: "phantomask:text"; width: parent.width; wrapMode: Text.WordWrap; color: window.t.dim; font.pixelSize: 12
                         text: "The profile “" + DeviceHub.phantom_question + "” uses it. Condenser mics need it, but some older ribbon mics can be harmed by it. If you're not sure which mic is plugged in, leave it off." }
+                    // Right-aligned, in reading order, so Tab goes left to right.
                     Row {
-                        spacing: 8; layoutDirection: Qt.RightToLeft; width: parent.width
-                        PillButton { objectName: "phantomask:on"; text: "Turn it on"; primary: true; onClicked: DeviceHub.answer_phantom(true) }
+                        spacing: 8; x: parent.width - width
                         PillButton { objectName: "phantomask:off"; text: "Leave it off"; onClicked: DeviceHub.answer_phantom(false) }
+                        PillButton { objectName: "phantomask:on"; text: "Turn it on"; primary: true; onClicked: DeviceHub.answer_phantom(true) }
                     }
                 }
             }
@@ -444,11 +456,22 @@ ApplicationWindow {
                     text: DeviceHub.notice
                 }
                 Txt {
+                    id: noticeClose
                     objectName: "devicenotice:close"
                     anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
                     text: "\u00d7"; font.pixelSize: 18; color: window.t.dim
-                    Accessible.name: "Hide this note"
                     MouseArea { anchors.fill: parent; anchors.margins: -8; cursorShape: Qt.PointingHandCursor; onClicked: DeviceHub.clear_notice() }
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Hide this note"
+                    Accessible.onPressAction: DeviceHub.clear_notice()
+                    Keys.onSpacePressed: DeviceHub.clear_notice()
+                    Keys.onReturnPressed: DeviceHub.clear_notice()
+                    Keys.onEnterPressed: DeviceHub.clear_notice()
+                    Rectangle {
+                        visible: noticeClose.activeFocus; anchors.fill: parent; anchors.margins: -4; radius: 4
+                        color: "transparent"; border.width: 1; border.color: window.t.accent
+                    }
                 }
                 Timer {
                     running: notice.visible; interval: 9000

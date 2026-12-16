@@ -18,6 +18,7 @@ Flickable {
     contentWidth: Math.max(width, 1100); contentHeight: Math.max(height, 700)
     clip: true
     boundsBehavior: Flickable.StopAtBounds
+    ScrollBar.horizontal: ScrollBar { objectName: "channelpage:hscroll"; policy: page.contentWidth > page.width ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
     ScrollBar.vertical: ScrollBar { policy: page.contentHeight > page.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
 
     Txt { x: 24; y: 18; text: "Channel"; font.pixelSize: 24; font.weight: Font.Bold }
@@ -44,6 +45,19 @@ Flickable {
                     Txt { x: 32; anchors.verticalCenter: parent.verticalCenter; text: row.name; width: 160; elide: Text.ElideRight
                         font.weight: row.on ? Font.DemiBold : Font.Normal; color: row.on ? page.t.accent : page.t.text }
                     MouseArea { id: rowArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: MixState.selected = row.index }
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.RadioButton
+                    Accessible.name: row.name
+                    Accessible.checkable: true
+                    Accessible.checked: row.on
+                    Accessible.onPressAction: MixState.selected = row.index
+                    Keys.onSpacePressed: MixState.selected = row.index
+                    Keys.onReturnPressed: MixState.selected = row.index
+                    Keys.onEnterPressed: MixState.selected = row.index
+                    Rectangle {
+                        visible: row.activeFocus; anchors.fill: parent; anchors.margins: -2; radius: row.radius + 2
+                        color: "transparent"; border.width: 1; border.color: page.t.accent
+                    }
                 }
             }
         }
@@ -97,11 +111,26 @@ Flickable {
             Repeater {
                 model: page.t.chan.length
                 Rectangle {
+                    id: dot
                     required property int index
                     readonly property bool chosen: page.c.colorSlot === index
+                    objectName: "channelcolour:" + index
                     width: 26; height: 26; radius: 13; color: page.t.chan[index]
                     border.width: chosen ? 3 : 1; border.color: chosen ? page.t.text : page.t.border
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: MixState.chans.setProperty(page.sel, "colorSlot", parent.index) }
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.RadioButton
+                    Accessible.name: "Colour " + (dot.index + 1) + " of " + page.t.chan.length
+                    Accessible.checkable: true
+                    Accessible.checked: dot.chosen
+                    Accessible.onPressAction: MixState.chans.setProperty(page.sel, "colorSlot", dot.index)
+                    Keys.onSpacePressed: MixState.chans.setProperty(page.sel, "colorSlot", dot.index)
+                    Keys.onReturnPressed: MixState.chans.setProperty(page.sel, "colorSlot", dot.index)
+                    Keys.onEnterPressed: MixState.chans.setProperty(page.sel, "colorSlot", dot.index)
+                    Rectangle {
+                        visible: dot.activeFocus; anchors.fill: parent; anchors.margins: -4; radius: width / 2
+                        color: "transparent"; border.width: 1; border.color: page.t.accent
+                    }
                 }
             }
         }
@@ -208,7 +237,7 @@ Flickable {
             x: 610; y: 176; spacing: 6; width: detail.width - 630
             Txt { text: "Goes to"; color: page.t.dim; font.pixelSize: 12 }
             Txt { visible: page.c.main; width: parent.width; wrapMode: Text.WordWrap; color: page.t.faint; font.pixelSize: 12
-                text: "Main Out isn't sent anywhere itself. Pick where it plays on the Routing page." }
+                text: "Main Out isn't sent to a mix itself: it's the sum of what you tick on the Routing page. You hear Your mix on the listening device you pick on the Mixer page." }
             Repeater {
                 model: page.c.main ? 0 : MixState.routes
                 Row {

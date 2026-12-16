@@ -41,7 +41,7 @@ Lantern Link app is planned (not released yet).
   themselves. Pair them once with a six-digit code, and after that they find
   each other again on their own.
 - **Your pick for each PC:** send to it, receive from it, both, or off, and
-  which mix to send (Stream mix, Your mix or Voice chat mix; sending a mix
+  which mix to send (Stream mix, Your mix or Voice chat mic; sending a mix
   needs Lantern's sound devices turned on in Settings). Sound you receive
   shows up as its own sound device, so OBS or your voice chat app can use it
   like a mic.
@@ -84,7 +84,7 @@ Lantern Audio keeps a copy of it (see
 | --- | --- |
 | <img src="docs/images/screenshots/mic.png" alt="Mic page with equaliser, noise gate, compressor and de-esser"> | <img src="docs/images/screenshots/routing.png" alt="Routing page: which channels go to which mix"> |
 | **Lantern Link** | **Devices** |
-| <img src="docs/images/screenshots/link-home.png" alt="Lantern Link page with a paired streaming PC, set to send the Voice chat mix and play its sound back"> | <img src="docs/images/screenshots/devices.png" alt="Devices page with pretend Mic, Studio and Mix Create"> |
+| <img src="docs/images/screenshots/link-home.png" alt="Lantern Link page with a paired streaming PC, set to send the Voice chat mic and play its sound back"> | <img src="docs/images/screenshots/devices.png" alt="Devices page with pretend Mic, Studio and Mix Create"> |
 
 Four looks to pick from in Settings: Midnight (the default), Ember, Daylight
 and Console.
@@ -142,8 +142,9 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   tray, and Quit is in the tray menu. Both can be changed in Settings, and
   Lantern Audio can start in the tray when you log in (off unless you turn it
   on), so your settings are put back whenever a device is plugged in.
-- **Demo mode** (on by default) fills every screen with pretend devices and
-  moving meters, so you can try everything without any hardware.
+- **Demo mode** (off unless you turn it on in Settings, or start with
+  `lantern-audio demo`) fills every screen with pretend devices and moving
+  meters, so you can try everything without any hardware.
 
 ## Plans
 
@@ -181,12 +182,30 @@ same device at once, Flathub updates and translations.
 The app doesn't update firmware, and Beacn's firmware files are never shipped
 here.
 
+## Installing
+
+There are no ready-made downloads yet, unless a test release is listed
+here:
+
+<!-- DOWNLOAD LINKS: put the .deb and AppImage links of a test release here. -->
+- .deb: *(no download yet)*
+- AppImage: *(no download yet)*
+
+**The .deb** (Ubuntu 24.04, Linux Mint 22, Debian 13 or newer): double-click
+the file. Your software centre opens; press Install and type your password.
+It sets up access to your Beacn gear for you.
+
+**The AppImage** (SteamOS and most other desktops): download the file, then
+right-click it and choose Properties. Under Permissions, tick "Allow
+executing file as program" (in KDE and on SteamOS it's called "Is
+executable"). Close the window and double-click the file to start Lantern
+Audio. The AppImage needs glibc 2.39 or newer: SteamOS 3.6+, Linux Mint 22+,
+Ubuntu 24.04+ or Fedora 40+.
+
 ## Running it
 
-There are no ready-made downloads yet. The scripts in
-[packaging/](packaging/README.md) build a .deb and an AppImage (the AppImage
-needs glibc 2.39 or newer: SteamOS 3.6+, Linux Mint 22+, Ubuntu 24.04+,
-Fedora 40+). To build it from source:
+The scripts in [packaging/](packaging/README.md) build a .deb and an
+AppImage yourself. To build it from source:
 
 ```
 cargo build --release
@@ -195,8 +214,10 @@ cargo build --release
 
 You need Rust 1.88 or newer, a C++ compiler, and Qt 6 with QML:
 
-- Debian and Ubuntu: `qt6-base-dev qt6-declarative-dev`, the
-  `qml6-module-qtquick*` packages and `qml6-module-qt-labs-platform`
+- Debian and Ubuntu: `qt6-base-dev qt6-declarative-dev`,
+  `qml6-module-qtqml`, `qml6-module-qtqml-models`,
+  `qml6-module-qtqml-workerscript`, the `qml6-module-qtquick*` packages,
+  `qml6-module-qt-labs-platform` and `qt6-qpa-plugins`
 - Fedora: `qt6-qtbase-devel qt6-qtdeclarative-devel`
 - Arch: `qt6-base qt6-declarative`
 
@@ -214,7 +235,9 @@ Command-line tools for testing:
 - `lantern-audio settings` reads every current setting on a Mic or Studio
 - `lantern-audio watch` shows plug and unplug events and Mix dial input
 - `lantern-audio demo` opens the window in demo mode
-- `lantern-audio selftest` opens the window off screen and clicks through every page
+- `lantern-audio selftest` opens the window with pretend devices, clicks
+  through every page by itself and reports any problems (the automatic tests
+  run it off screen)
 - `lantern-link-tester` (in `crates/lantern-link-tester`) is the Lantern Link
   test app; see [docs/LINK-TEST.md](docs/LINK-TEST.md)
 - `lantern-audio version` shows which version you have
@@ -280,7 +303,14 @@ fit with the GPL. They are listed in `THIRD_PARTY_NOTICES.md`:
 - Solar icons by 480 Design (CC BY 4.0); the credit line is at the bottom of
   the Settings page
 - Manrope font (SIL Open Font License 1.1)
-- Qt 6 (LGPL-3.0) comes from your Linux distribution and is not copied here
+- Qt 6 (LGPL-3.0) comes from your Linux distribution and is not copied into
+  this repo or the .deb, Arch and Fedora packages; the AppImage includes it,
+  with the LGPL-3.0 text, where to get Qt's source, and how to swap in your
+  own Qt (see `usr/share/doc/lantern-audio/licenses/qt` inside it)
+
+Every package ships these license texts in its documentation folder
+(`/usr/share/doc/lantern-audio`, or `/usr/share/licenses/lantern-audio` on
+Arch), including every Rust library's in `licenses/rust-crates.txt`.
 
 Outside libraries that do real work for the app are copied into `crates/`
 with their license and an `UPSTREAM.md` saying where they came from and what

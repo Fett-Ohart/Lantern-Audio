@@ -3,7 +3,8 @@
 // The mixer's channels and routing, shared by the Mixer, Channel and Routing
 // pages so a change on one shows on the others at once.
 //
-// The names, routing, faders and mutes are saved (sound.json) and, when
+// The names, routing, faders, mutes, colours, fader links and knob and
+// press choices are saved (sound.json); the sound ones, when
 // sound devices are on in Settings, drive PipeWire through SoundHub. The
 // meters' "activity" and the demo apps are pretend data for demo mode.
 pragma Singleton
@@ -98,11 +99,12 @@ QtObject {
 
     // What SoundHub keeps: the same keys as sound.json's "mixer".
     function snapshot() {
-        var o = { names: [], you: [], stream: [], youMuted: [], streamMuted: [], routes: [] }
+        var o = { names: [], you: [], stream: [], youMuted: [], streamMuted: [], routes: [], colors: [], linked: [], knob: [], press: [] }
         for (var i = 0; i < chans.count; i++) {
             var c = chans.get(i)
             o.names.push(c.name); o.you.push(c.you); o.stream.push(c.stream)
             o.youMuted.push(c.youMuted); o.streamMuted.push(c.streamMuted)
+            o.colors.push(c.colorSlot); o.linked.push(c.linked); o.knob.push(c.knob); o.press.push(c.press)
         }
         for (var r = 0; r < routes.count; r++) o.routes.push(routes.get(r).on)
         return o
@@ -118,6 +120,10 @@ QtObject {
             if (o.stream && typeof o.stream[i] === "number") chans.setProperty(i, "stream", o.stream[i])
             if (o.youMuted && typeof o.youMuted[i] === "boolean") chans.setProperty(i, "youMuted", o.youMuted[i])
             if (o.streamMuted && typeof o.streamMuted[i] === "boolean") chans.setProperty(i, "streamMuted", o.streamMuted[i])
+            if (o.colors && typeof o.colors[i] === "number") chans.setProperty(i, "colorSlot", o.colors[i])
+            if (o.linked && typeof o.linked[i] === "boolean") chans.setProperty(i, "linked", o.linked[i])
+            if (o.knob && typeof o.knob[i] === "number") chans.setProperty(i, "knob", o.knob[i])
+            if (o.press && typeof o.press[i] === "number") chans.setProperty(i, "press", o.press[i])
         }
         for (var r = 0; r < routes.count; r++)
             if (o.routes && typeof o.routes[r] === "string") routes.setProperty(r, "on", o.routes[r])

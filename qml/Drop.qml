@@ -13,9 +13,20 @@ ComboBox {
     implicitHeight: 26
     font.pixelSize: size
     contentItem: Txt {
-        leftPadding: 8; rightPadding: 20
+        // Console's spaced capitals are set closer only when the choice
+        // wouldn't fit otherwise ("Press: mute stream" on a mixer strip).
+        readonly property bool tight: box.t.upper && spaced.width > width - 16
+        leftPadding: tight ? 6 : 8; rightPadding: 8   // the arrow has its own room already
         text: box.displayText; color: box.textColor; font.pixelSize: box.size
+        font.letterSpacing: tight ? -0.1 : (box.t.upper ? 0.6 : 0)
+        font.weight: Font.Normal
         verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight
+        TextMetrics {
+            id: spaced
+            text: box.displayText
+            font.family: Theme.font; font.pixelSize: box.size
+            font.capitalization: Font.AllUppercase; font.letterSpacing: 0.6
+        }
     }
     indicator: Icon { name: "chev"; color: box.t.faint; width: 14; height: 14; x: box.width - width - 7; y: (box.height - height) / 2 }
     background: Rectangle {
