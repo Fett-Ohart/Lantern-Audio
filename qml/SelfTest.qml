@@ -552,6 +552,13 @@ Item {
             check("with nothing playing every meter reads silent", got.every((x) => x === 0), JSON.stringify(got))
             check("the mixer shows the real levels, not pretend ones", st.pageItem(0).levels === win.levels && win.levels.every((x) => x === 0))
         })
+        // Minimized on Wayland, the window still reads as visible: the
+        // meters stop (and let go of the mic) once it isn't drawn.
+        step("", function () { win.pretendNotDrawn = true })
+        waitFor("meters stop while the window isn't drawn (minimized on Wayland)", function () { return !win.metering && win.levels.every((x) => x === 0) },
+                function () { return win.drawn + " " + win.metering })
+        step("", function () { win.pretendNotDrawn = false })
+        waitFor("and start again once it's drawn again", function () { return win.metering }, function () { return win.drawn })
         step("", function () { win.page = 3 })
         wait()
         step("", function () {

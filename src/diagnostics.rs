@@ -68,6 +68,12 @@ pub mod qobject {
         #[qinvokable]
         fn key(self: &Diagnostics, key: i32) -> bool;
 
+        /// Whether the desktop is drawing the window right now. Not only
+        /// for the self-test: the meters stop while it isn't (a minimized
+        /// window on Wayland still reads as visible).
+        #[qinvokable]
+        fn window_exposed(self: &Diagnostics) -> bool;
+
         /// Which tray icon the app uses: "own" (cpp/tray.cpp) or "qt".
         #[qinvokable]
         fn tray_kind(self: &Diagnostics) -> QString;
@@ -153,6 +159,10 @@ impl qobject::Diagnostics {
 
     pub fn key(&self, key: i32) -> bool {
         self.selftest && crate::test_key(key)
+    }
+
+    pub fn window_exposed(&self) -> bool {
+        crate::window_exposed()
     }
 
     pub fn tray_kind(&self) -> QString {

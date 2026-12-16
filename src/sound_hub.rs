@@ -268,6 +268,8 @@ fn selftest() -> bool {
 fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(Report) + Send + 'static) {
     let mut want: Option<(Mixer, Option<String>, std::collections::BTreeMap<String, usize>)> = None;
     let mut moved = Vec::new();
+    // How often each app's move timed out (by serial).
+    let mut timed_out: std::collections::HashMap<u64, u8> = std::collections::HashMap::new();
     // Look often while Lantern Audio's devices are loaded (apps come and
     // go), and only now and then while they aren't.
     let mut every = Duration::from_secs(2);
@@ -312,6 +314,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                 }
                 std::thread::sleep(Duration::from_millis(if selftest() { 50 } else { 1500 }));
                 moved.clear();
+                timed_out.clear();
             }
             None => {}
         }
@@ -346,6 +349,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             if cookie.is_some() && cookie != graph.cookie {
                 log::debug!("PipeWire restarted; looking at every app again");
                 moved.clear();
+                timed_out.clear();
             }
             cookie = graph.cookie;
         }
@@ -368,6 +372,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             changes.extend(sg::plan(&graph, mixer, mic.as_deref(), listen.as_deref()));
             changes.extend(sg::plan_apps(&graph, apps, &mut moved));
         }
+        let mut stalled = false;
         for (i, c) in changes.iter().enumerate() {
             if let Err(e) = tools.apply(c) {
                 log::warn!("sound change ({}): {e}", c.kind());
@@ -376,16 +381,29 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                     // each of the rest. The mixer's changes are planned
                     // again next time; app moves are only planned once per
                     // app, so the ones not tried are let go of to try
-                    // again. The one that timed out isn't, so an app
-                    // PipeWire never answers for can't hold up the rest
-                    // every second.
-                    sg::retry_app_moves(&graph, &changes[i + 1..], &mut moved);
+                    // again. The one that timed out is tried twice more,
+                    // then let be, so an app PipeWire never answers for
+                    // can't hold up the rest every second.
+                    let mut again = i + 1;
+                    if let sg::Change::Target { id, .. } = c
+                        && let Some(serial) = graph.nodes.iter().find(|n| n.id == *id).map(|n| n.serial)
+                    {
+                        let n = timed_out.entry(serial).or_insert(0);
+                        *n += 1;
+                        if *n <= 2 {
+                            again = i;
+                        }
+                    }
+                    sg::retry_app_moves(&graph, &changes[again..], &mut moved);
                     every = Duration::from_secs(1);
+                    stalled = true;
                     break;
                 }
             }
         }
+        // After a timeout, don't wait on PipeWire again to read it back.
         if !changes.is_empty()
+            && !stalled
             && let Ok(text) = tools.dump()
         {
             let again = sg::parse(&text);
@@ -811,6 +829,8 @@ mod tests {
     struct Scripted {
         cookie: std::sync::Arc<std::sync::Mutex<u64>>,
         moves: std::sync::Arc<std::sync::Mutex<Vec<u32>>>,
+        /// This many app moves time out before one goes through.
+        stall: u32,
     }
     impl Tools for Scripted {
         fn dump(&mut self) -> Result<String, String> {
@@ -829,6 +849,10 @@ mod tests {
         fn apply(&mut self, c: &crate::sound_graph::Change) -> Result<(), String> {
             if let crate::sound_graph::Change::Target { id, .. } = c {
                 self.moves.lock().unwrap().push(*id);
+                if self.stall > 0 {
+                    self.stall -= 1;
+                    return Err("pw-metadata took too long".into());
+                }
             }
             Ok(())
         }
@@ -843,7 +867,7 @@ mod tests {
     fn apps_are_looked_at_again_after_pipewire_restarts_from_outside() {
         let cookie = std::sync::Arc::new(std::sync::Mutex::new(1u64));
         let moves = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let (jobs, reports) = run_worker(Box::new(Scripted { cookie: cookie.clone(), moves: moves.clone() }));
+        let (jobs, reports) = run_worker(Box::new(Scripted { cookie: cookie.clone(), moves: moves.clone(), stall: 0 }));
         let job = || super::Job::Sync { mixer: Box::default(), listen: None, apps: [("Music player".to_string(), 2usize)].into(), mic_muted: false };
         let next = || reports.recv_timeout(std::time::Duration::from_secs(8)).expect("a report");
         jobs.send(job()).unwrap();
@@ -864,6 +888,23 @@ mod tests {
             }
         }
         assert_eq!(*moves.lock().unwrap(), [40, 40], "the new app with an old serial still goes to its channel");
+    }
+
+    /// PipeWire too slow once: the app's move is tried again and made. An
+    /// app whose move always times out is tried three times, then let be.
+    #[test]
+    fn an_app_move_that_timed_out_is_tried_again_a_few_times() {
+        for (stall, tries) in [(1u32, 2usize), (100, 3)] {
+            let cookie = std::sync::Arc::new(std::sync::Mutex::new(1u64));
+            let moves = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let (jobs, reports) = run_worker(Box::new(Scripted { cookie, moves: moves.clone(), stall }));
+            let job = || super::Job::Sync { mixer: Box::default(), listen: None, apps: [("Music player".to_string(), 2usize)].into(), mic_muted: false };
+            for _ in 0..6 {
+                jobs.send(job()).unwrap();
+                reports.recv_timeout(std::time::Duration::from_secs(8)).expect("a report");
+            }
+            assert_eq!(moves.lock().unwrap().len(), tries, "{stall} timeouts");
+        }
     }
 
     /// Devices turned off, Restart clicked (nothing to load), then turned on

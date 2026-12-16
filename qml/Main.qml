@@ -50,10 +50,26 @@ ApplicationWindow {
     // ---- Live sound levels ----------------------------------------------
     // Real meters listen to Lantern's channels only while a page that shows
     // them is on screen, outside demo mode. Hidden to the tray or minimized,
-    // nothing listens. Order: Main Out, Mic, Chat..Extra 2, Stream.
+    // nothing listens, so the mic isn't held open. Order: Main Out, Mic,
+    // Chat..Extra 2, Stream.
     property var levels: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     readonly property bool metering: !settings.demo && window.visible && window.visibility !== Window.Minimized
-                                     && (window.page === 0 || window.page === 3)
+                                     && window.drawn && (window.page === 0 || window.page === 3)
+    // On Wayland a minimized window still reads as visible and not
+    // minimized; it only stops being drawn, once the desktop stops asking
+    // for frames it's offered. Looked at twice a second; while the meters
+    // run, a frame is offered each time, so silent meters (nothing to
+    // redraw) still find out.
+    property bool drawn: true
+    property bool pretendNotDrawn: false     // self-test only
+    Timer {
+        interval: 500; repeat: true; running: window.visible
+        onTriggered: {
+            window.drawn = !window.pretendNotDrawn && diagnostics.window_exposed()
+            if (window.metering) window.update()
+        }
+    }
+    onVisibleChanged: if (visible) drawn = !pretendNotDrawn
     onMeteringChanged: {
         SoundHub.set_metering(metering)
         if (!metering) levels = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]

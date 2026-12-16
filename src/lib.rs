@@ -241,6 +241,7 @@ unsafe extern "C" {
     fn lantern_test_drag(x1: f64, y1: f64, x2: f64, y2: f64, steps: i32) -> bool;
     fn lantern_test_wheel(x: f64, y: f64, dy: i32) -> bool;
     fn lantern_test_key(key: i32) -> bool;
+    fn lantern_window_exposed() -> bool;
     fn lantern_test_grab(path_utf8: *const std::ffi::c_char) -> bool;
     fn lantern_tray_prepare() -> bool;
     fn lantern_tray_attach();
@@ -298,6 +299,13 @@ pub(crate) fn test_grab(path: &str) -> bool {
 pub(crate) fn test_wheel(x: f64, y: f64, dy: i32) -> bool {
     // SAFETY: only sends an ordinary wheel event to the app's own window.
     unsafe { lantern_test_wheel(x, y, dy) }
+}
+
+/// Whether the desktop is drawing the app's window (false while it's
+/// minimized on Wayland, where it still reads as visible).
+pub(crate) fn window_exposed() -> bool {
+    // SAFETY: only reads the window's state on the GUI thread.
+    unsafe { lantern_window_exposed() }
 }
 
 /// Self-test: press and release one key in the app's window.

@@ -44,6 +44,7 @@ Flickable {
     // (the page itself stays visible then).
     readonly property bool onScreen: page.visible && Window.window !== null && Window.window.visible
                                      && Window.window.visibility !== Window.Minimized
+                                     && Window.window.drawn !== false   // minimized on Wayland
     readonly property bool animating: page.demo && page.onScreen
     FrameAnimation {
         running: page.animating
