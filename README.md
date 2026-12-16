@@ -43,6 +43,12 @@ Lantern Link app is being built in its own repo,
 - **Pair once with a code:** PCs on your home network find each other by
   themselves. Pair them once with a six-digit code, and after that they find
   each other again on their own.
+- **A PC in another home:** turn on "Link with a PC in another home" and type
+  the other home's internet address (or they type yours). While that's on,
+  Lantern Audio asks your router to let Lantern Link in (UPnP), and says so
+  if you need to open port 47801 (UDP) by hand. It links with Lantern Audio
+  or the Lantern Link app there. While it's off, nothing from the internet is
+  read, and PCs you paired over the internet stay saved for next time.
 - **Your pick for each PC:** send to it, receive from it, both, or off, and
   which mix to send (Stream mix, Your mix or Voice chat mic; sending a mix
   needs Lantern's sound devices turned on in Settings). Sound you receive
@@ -51,7 +57,7 @@ Lantern Link app is being built in its own repo,
 - **Locked:** pairing uses SPAKE2, so the code itself never goes over the
   network, and Noise to swap and pin the two PCs' keys. The sound is
   encrypted too, unless you turn that off for your home network. Over the
-  internet (the test with a PC somewhere else) it's always encrypted. Only PCs you paired with can send or
+  internet it's always encrypted. Only PCs you paired with can send or
   receive, and addresses stay hidden on screen until you press Show. Other
   PCs see this one as "Lantern PC", or a name you pick, never your
   computer's own name.
@@ -199,8 +205,6 @@ here.
 - **Two-way Link between two real PCs isn't tried yet.** It's tested between
   two copies of Lantern Audio on one PC, and one-way sound has worked between
   two real PCs.
-- **Turning off linking over the internet also removes that pairing,** so you
-  need the code again to pair with that PC later.
 - **"Your mix" sent over Link is taken before the Main Out fader and mute,**
   so turning down or muting Main Out doesn't change what the other PC hears.
   This is on purpose for now, but it may surprise you.

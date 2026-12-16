@@ -25,13 +25,23 @@ Panel {
     readonly property var pcs: on && l.pcs ? l.pcs : []
     // Which PC's address is showing (by id); hidden until Show.
     property string shownAddress: ""
+    // This home's internet address shows only after Show.
+    property bool showPublic: false
+    readonly property bool awayOn: on && l.awayOn === true
+    function routerText(st) {
+        if (st === "open") return "Your router lets Lantern Link in while this is on. Give the other person this home's internet address, or type theirs below."
+        if (st === "refused") return "Your router didn't let Lantern Link in by itself (UPnP is off, or it said no). You can still type the other home's address below if their router lets Lantern Link in. Or open port " + home.l.port + " (UDP) to this PC in your router's settings."
+        if (st === "taken") return "Another PC in this home already has Lantern Link's way in through the router. Turn \"Link with a PC in another home\" off on that PC, or link from that PC instead."
+        if (st === "shared") return "Your internet provider shares one internet address between many homes, so PCs outside can't reach this one. Type the other home's address below instead: their router has to let Lantern Link in."
+        return "Asking your router to let Lantern Link in..."
+    }
     height: Math.max(260, body.y + body.height + 24)
 
     Timer { interval: 250; repeat: true; running: home.visible && LinkHub.live_running; onTriggered: LinkHub.live_refresh() }
 
     function wayText(w) { return w === "send" ? "Send" : w === "receive" ? "Receive" : w === "both" ? "Both" : "Off" }
     function stateText(p) {
-        if (p.state === "paired") return p.here ? "Paired and connected" : "Paired, not connected right now"
+        if (p.state === "paired") return p.here ? (p.inAnotherHome ? "Paired over the internet and connected" : "Paired and connected") : "Paired, not connected right now"
         if (p.state === "away") return "Paired, not connected right now"
         if (p.state === "showing") return "Type this code on that PC:"
         if (p.state === "waiting") return "Wants to pair: type the code it shows"
@@ -162,14 +172,16 @@ Panel {
                         objectName: "liveawayhint:" + card.p.name
                         visible: card.p.state === "away"
                         width: cardCol.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: home.t.dim
-                        text: "If it's on, it may have removed this PC: press Pair to pair again."
+                        text: card.p.inAnotherHome && !home.awayOn
+                            ? "This PC is in another home. Turn on \"Link with a PC in another home\" below to connect to it."
+                            : "If it's on, it may have removed this PC: press Pair to pair again."
                     }
                     // Not paired yet
                     PillButton {
                         objectName: "livepair:" + card.p.name
                         // Also on a saved PC that isn't connected: if it's on,
                         // it may have removed this PC while this one was off.
-                        visible: card.p.state === "found" || card.p.state === "away"
+                        visible: card.p.state === "found" || (card.p.state === "away" && (!card.p.inAnotherHome || home.awayOn))
                         text: "Pair"; primary: true
                         onClicked: LinkHub.live_pair(card.p.id)
                     }
@@ -285,6 +297,77 @@ Panel {
                     : "Link will try again in a moment.")
         }
 
+        // A PC in another home, over the internet.
+        Column {
+            objectName: "liveawaysection"
+            visible: home.on
+            width: parent.width; spacing: 10
+            Toggle {
+                objectName: "liveaway"
+                label: "Link with a PC in another home"
+                help: "Lets this PC link with a PC somewhere else (a friend's, or your own in another home) over the internet. While it's on, Lantern Audio asks your router to let Lantern Link in. Over the internet the sound is always locked."
+                helpName: "liveaway"
+                checked: home.awayOn
+                onToggled: (v) => { home.showPublic = false; LinkHub.live_set_away(v) }
+            }
+            Txt {
+                objectName: "liveawayoff"
+                visible: !home.awayOn
+                width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: home.t.faint
+                text: "While this is off, nothing from the internet is read and your router isn't asked to let anything in. PCs you paired over the internet stay in your list for when it's on."
+            }
+            Txt {
+                objectName: "liverouter"
+                visible: home.awayOn
+                width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12
+                color: home.awayOn && (home.l.routerState === "refused" || home.l.routerState === "taken" || home.l.routerState === "shared") ? home.t.dim : home.t.text
+                text: home.awayOn ? home.routerText(home.l.routerState) : ""
+            }
+            Row {
+                visible: home.awayOn && home.l.publicAddress !== ""
+                spacing: 10
+                Txt { anchors.verticalCenter: parent.verticalCenter; color: home.t.dim; font.pixelSize: 12; text: "This home's internet address:" }
+                PillButton { objectName: "livepublicshow"; text: home.showPublic ? "Hide" : "Show"; onClicked: home.showPublic = !home.showPublic }
+                Txt { objectName: "livepublic"; visible: home.showPublic; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 13; font.weight: Font.DemiBold
+                    text: home.awayOn ? home.l.publicAddress : "" }
+                Info { name: "livepublic"; anchors.verticalCenter: parent.verticalCenter
+                    text: "Only give this to people you want to link with. It tells them roughly where you are, like any internet address." }
+            }
+            Row {
+                visible: home.awayOn
+                spacing: 8
+                TextField {
+                    id: awayAddr
+                    objectName: "liveawayaddress"
+                    width: 280; height: 36; maximumLength: 255
+                    placeholderText: "Their internet address, like 203.0.113.7"
+                    placeholderTextColor: home.t.faint
+                    font.pixelSize: 14; font.family: Theme.font; color: home.t.text; selectByMouse: true
+                    enabled: !home.l.reaching
+                    background: Rectangle { radius: Math.min(home.t.radius, 8); color: home.t.panel; border.color: awayAddr.activeFocus ? home.t.accent : home.t.border }
+                    onAccepted: awayGo.clicked()
+                }
+                PillButton { id: awayGo; objectName: "liveawayconnect"; visible: !home.l.reaching; text: "Connect"; primary: true
+                    onClicked: LinkHub.live_connect_to(awayAddr.text) }
+                PillButton { objectName: "liveawaystop"; visible: home.awayOn && home.l.reaching === true; text: "Stop"
+                    onClicked: LinkHub.live_stop_reaching() }
+                Info { name: "liveawayaddress"; anchors.verticalCenter: parent.verticalCenter
+                    text: "Ask the other person for the internet address their Lantern Link or Lantern Audio shows. Once their PC answers, this PC shows a code for them to type." }
+            }
+            Txt {
+                objectName: "liveawayreaching"
+                visible: home.awayOn && home.l.reaching === true
+                width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: home.t.dim
+                text: "Reaching that PC..."
+            }
+            Txt {
+                objectName: "liveawayerror"
+                visible: home.awayOn && home.l.reachError !== ""
+                width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: home.t.danger
+                text: home.awayOn ? home.l.reachError : ""
+            }
+        }
+
         Toggle {
             objectName: "livelocksound"
             label: "Lock the sound (recommended)"
@@ -299,7 +382,7 @@ Panel {
             color: home.lockSound ? home.t.faint : home.t.dim
             text: home.lockSound
                 ? "Only the PCs you paired with can hear the sound. Pairing and the keys are always locked."
-                : "At home, locking the sound is an extra safety step we recommend, so we suggest leaving it on. With it off, the sound goes across unlocked only while both PCs are on your home network and both have this switch off. Pairing and the keys always stay locked."
+                : "Over the internet the sound is always locked. At home, locking the sound is an extra safety step we recommend, so we suggest leaving it on. With it off, the sound goes across unlocked only while both PCs are on your home network and both have this switch off. Pairing and the keys always stay locked."
         }
         Row {
             spacing: 12

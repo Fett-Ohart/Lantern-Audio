@@ -877,6 +877,37 @@ Item {
             check("an empty name goes back to the neutral one", st.settings.link_pc_name === "")
         })
         waitFor("and other PCs see that again", function () { LinkHub.live_refresh(); return find("livethispc").text === "Gaming PC (pretend)" }, function () { return find("livethispc").text })
+        // A PC in another home, with a pretend router that lets Link in.
+        step("link away", function () {
+            check("\"Link with a PC in another home\" is there and off", shown(find("liveaway")) && !find("liveaway").checked && shown(find("liveawayoff")))
+            check("while it's off nothing can be typed", !shown(find("liveawayaddress")))
+            check("a pretend router", LinkHub.net_test_router("open"))
+            find("liveaway").flip()
+            LinkHub.live_refresh()
+            check("switching it on reaches Link", JSON.parse(LinkHub.live_json).awayOn === true && find("liveaway").checked)
+            check("an address can be typed then", shown(find("liveawayaddress")) && shown(find("liveawayconnect")))
+        })
+        waitFor("the router lets Link in", function () { LinkHub.live_refresh(); return find("liverouter").text.indexOf("Your router lets Lantern Link in") === 0 }, function () { return find("liverouter").text })
+        step("", function () { find("livepublicshow").clicked(); find("liveaway").forceActiveFocus() })
+        shot("midnight-link-away")
+        step("link away address", function () {
+            find("livepublicshow").clicked()
+            check("this home's internet address is hidden until Show", shown(find("livepublicshow")) && !shown(find("livepublic")))
+            find("livepublicshow").clicked()
+            check("Show shows it, with Link's port", shown(find("livepublic")) && find("livepublic").text.indexOf("203.0.113.7:") === 0, find("livepublic").text)
+            find("livepublicshow").clicked()
+            check("Hide hides it", !shown(find("livepublic")))
+            find("liveawayaddress").text = "192.168.1.20"
+            find("liveawayconnect").clicked()
+            check("an address at home is turned down, with why", shown(find("liveerror")) && find("liveerror").text.indexOf("address at home") > 0, find("liveerror").text)
+            find("liveawayaddress").text = "81.2.69.1600"
+            find("liveawayconnect").clicked()
+            check("a typo is turned down too", shown(find("liveerror")) && !JSON.parse(LinkHub.live_json).reaching, find("liveerror").text)
+            find("liveawayaddress").text = ""
+            find("liveaway").flip()
+            LinkHub.live_refresh()
+            check("switching it off stops it", JSON.parse(LinkHub.live_json).awayOn === false && shown(find("liveawayoff")) && !shown(find("liverouter")))
+        })
         step("link home off", function () {
             find("livetoggle").flip()
             check("switching it off stops Link at home", !LinkHub.live_running && shown(find("liveoff")))

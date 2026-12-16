@@ -150,6 +150,20 @@ pub mod qobject {
         #[qinvokable]
         fn live_set_mix(self: Pin<&mut LinkHub>, id: &QString, mix: &QString) -> bool;
 
+        /// "Link with a PC in another home" on or off (the home router is
+        /// asked to let Link in while it's on).
+        #[qinvokable]
+        fn live_set_away(self: Pin<&mut LinkHub>, on: bool);
+
+        /// Reach a PC in another home by the internet address typed; false
+        /// (with the reason in live_error) when the address won't do.
+        #[qinvokable]
+        fn live_connect_to(self: Pin<&mut LinkHub>, address: &QString) -> bool;
+
+        /// Stop reaching that PC.
+        #[qinvokable]
+        fn live_stop_reaching(self: Pin<&mut LinkHub>);
+
         /// Self-test only: a pretend second PC on this PC, with pretend
         /// sound, for the home Link panel to find and pair with.
         #[qinvokable]
@@ -488,9 +502,13 @@ impl qobject::LinkHub {
     }
 
     fn live_restart(mut self: Pin<&mut Self>) {
-        if self.rust().live.is_some() {
+        if let Some(l) = &self.rust().live {
+            // "Link with a PC in another home" stays as it was.
+            let away = l.snapshot()["awayOn"] == true;
             self.as_mut().live_stop();
-            self.as_mut().live_start();
+            if self.as_mut().live_start() && away {
+                self.as_mut().live_set_away(true);
+            }
         }
     }
 
@@ -559,6 +577,42 @@ impl qobject::LinkHub {
     fn live_set_mix(self: Pin<&mut Self>, id: &QString, mix: &QString) -> bool {
         let r = self.rust().live.as_ref().map(|l| l.set_mix(&id.to_string(), &mix.to_string()));
         self.live_result(r)
+    }
+
+    fn live_set_away(mut self: Pin<&mut Self>, on: bool) {
+        // The self-test never asks a real router: a pretend one that lets
+        // Link in, unless the test picked another.
+        if on && std::env::var("LANTERN_SELFTEST").is_ok() && self.rust().test_router.is_none() {
+            self.as_mut().rust_mut().test_router = Some(fake::start(fake::Setup::default()));
+        }
+        let look = self.rust().router_look();
+        if let Some(l) = &self.rust().live {
+            l.set_away(on, look);
+        }
+        self.live_refresh();
+    }
+
+    fn live_connect_to(mut self: Pin<&mut Self>, address: &QString) -> bool {
+        let r = self.rust().live.as_ref().map(|l| l.connect_to(&address.to_string()));
+        self.as_mut().live_refresh();
+        match r {
+            Some(Ok(())) => {
+                self.as_mut().set_live_error(QString::default());
+                true
+            }
+            Some(Err(why)) => {
+                self.as_mut().set_live_error(QString::from(&why));
+                false
+            }
+            None => false,
+        }
+    }
+
+    fn live_stop_reaching(mut self: Pin<&mut Self>) {
+        if let Some(l) = &self.rust().live {
+            l.stop_reaching();
+        }
+        self.as_mut().live_refresh();
     }
 
     fn live_test_partner(mut self: Pin<&mut Self>, on: bool) -> bool {

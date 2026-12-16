@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Lantern Audio contributors
-//! Lantern Link between two copies of Lantern Audio on the home network
-//! (stage 7): find the other PCs, pair with a code, remember paired PCs for
-//! next time, and for each paired PC Send, Receive or Both, with the mix to
-//! send.
+//! Lantern Link between this copy of Lantern Audio and other PCs with
+//! Lantern Link (Lantern Audio or the Lantern Link app): find them, pair
+//! with a code, remember paired PCs for next time, and for each paired PC
+//! Send, Receive or Both, with the mix to send.
 //!
-//! - Only the home network: PCs are found by a hello to the network's
-//!   broadcast address, and packets from the internet are never read here.
-//!   (The test panel's "PC somewhere else" listener is separate.)
+//! - At home, PCs are found by a hello to each home network's broadcast
+//!   address.
+//! - A PC in another home is reached by its internet address, only while
+//!   "Link with a PC in another home" is on. Then packets from the internet
+//!   are read, and the home router is asked (UPnP) to let Link's port in
+//!   until the switch goes off (`link_router`). While it's off, nothing from
+//!   the internet is read and PCs paired over the internet are left alone
+//!   (still saved for next time). Over the internet the sound is always
+//!   locked. (The test panel's "PC somewhere else" listener is separate.)
 //! - Everything goes through the real lock (`link_net::app_lock`), with the
 //!   install's own key. Sound is locked unless both PCs turned the sound
 //!   lock off and the other PC is on the home network.
@@ -23,6 +29,7 @@
 //! PipeWire; `SoundSystem::pipewire` is the real one.
 
 use crate::link_api::*;
+use crate::link_router::{RouterInfo, RouterLook, RouterRun};
 use crate::link_udp::UdpLink;
 use lantern_link::lock::KEY_LEN;
 use lantern_lock::NoiseLock;
@@ -47,6 +54,13 @@ const GONE_US: u64 = 15_000_000;
 
 /// Most PCs kept in the saved list.
 const MAX_SAVED: usize = 32;
+
+/// How long to keep trying a PC typed by its internet address before
+/// saying it couldn't be reached.
+const REACH_US: u64 = 20_000_000;
+
+/// How often to say hello to that PC meanwhile.
+const HELLO_EVERY_US: u64 = 1_000_000;
 
 /// A saved PC's new name is only taken once it has said the same name for
 /// this long while proven in a live session...
@@ -226,6 +240,16 @@ impl SavedPc {
     pub fn id(&self) -> LinkId {
         LinkId::from_key(&self.key)
     }
+
+    /// Paired over the internet: in another home.
+    pub fn away(&self) -> bool {
+        in_another_home(&self.address)
+    }
+}
+
+/// An address on the open internet (not at home or on a private network).
+fn in_another_home(address: &str) -> bool {
+    address.parse::<SocketAddr>().is_ok_and(|a| !lantern_link::net::allowed(a.ip()))
 }
 
 fn hex(b: &[u8]) -> String {
@@ -256,9 +280,10 @@ pub fn load_saved(path: &Path) -> Vec<SavedPc> {
     for it in items.iter().take(MAX_SAVED) {
         let Some(key) = it["key"].as_str().and_then(unhex::<KEY_LEN>) else { continue };
         let address = it["address"].as_str().unwrap_or("").to_string();
-        // Only home and private networks are ever saved or used here.
+        // Home and private networks, and ordinary internet addresses (a PC
+        // in another home, only used while that switch is on).
         let Ok(addr) = address.parse::<SocketAddr>() else { continue };
-        if !lantern_link::net::allowed(addr.ip()) {
+        if !lantern_link::net::allowed(addr.ip()) && !lantern_link::net::public_v4(addr.ip()) {
             continue;
         }
         let mix = it["mix"].as_str().filter(|m| mix_node(m).is_some()).unwrap_or("stream").to_string();
@@ -348,6 +373,46 @@ struct LiveState {
     other_version: (u64, Option<Instant>),
     /// New names heard from saved PCs, taken only once they're steady.
     names: HashMap<LinkId, NameWatch>,
+    /// "Link with a PC in another home" is on.
+    away_on: bool,
+    /// The home router, asked to let Link in while that switch is on.
+    router: Option<RouterRun>,
+    /// A PC in another home being reached by the address typed.
+    reach: Option<Reach>,
+    /// Why the last PC typed couldn't be reached (for the page).
+    reach_error: String,
+}
+
+/// Reaching a PC in another home by its address: a hello every second
+/// until it answers, then pairing starts with this PC showing the code.
+struct Reach {
+    /// The address, once known (a name is looked up in the background).
+    target: Option<SocketAddr>,
+    lookup: Option<std::sync::mpsc::Receiver<Result<SocketAddr, String>>>,
+    last_hello: u64,
+    deadline: u64,
+    /// When it started, and the PCs already known then.
+    started: u64,
+    before: Vec<LinkId>,
+}
+
+/// With no answer from the exact address this long after starting, a PC
+/// answering from the same internet address on another port will do.
+const NEAR_AFTER_US: u64 = 2_000_000;
+
+/// Over the internet a router may change the port on the way, so the same
+/// internet address will do when nothing matches exactly.
+fn same_place(a: SocketAddr, b: SocketAddr) -> bool {
+    a == b || a.ip() == b.ip()
+}
+
+/// The text has a port at its end ("203.0.113.7:47801").
+fn has_port(t: &str) -> bool {
+    let t = t.trim();
+    if let Some(rest) = t.strip_prefix('[') {
+        return rest.contains("]:");
+    }
+    t.rsplit_once(':').is_some_and(|(host, _)| !host.contains(':'))
 }
 
 /// How long the page says another version was heard from (30 s).
@@ -444,6 +509,7 @@ impl LiveState {
                 }
             }
         }
+        self.tick_reach();
         // Keep saved PCs' addresses and names up to date when they move or
         // the other PC is renamed. Only a paired PC at its known address
         // can rename itself (see Hello in link_udp), but a hello isn't
@@ -485,6 +551,120 @@ impl LiveState {
         }
         self.tell_wants();
         self.move_sound();
+    }
+
+    /// Keep reaching the PC typed by its internet address: say hello every
+    /// second, and once it answers, start pairing (this PC shows the code).
+    fn tick_reach(&mut self) {
+        let Some(r) = self.reach.as_mut() else { return };
+        let now = self.link.clock();
+        if let Some(rx) = &r.lookup {
+            match rx.try_recv() {
+                Ok(Ok(a)) => {
+                    r.target = Some(a);
+                    r.lookup = None;
+                }
+                Ok(Err(why)) => return self.stop_reach(why),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    return self.stop_reach("Lantern Audio couldn't look that name up. Try the address in numbers.".into());
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        let Some(target) = r.target else {
+            if now >= r.deadline {
+                self.stop_reach("Lantern Audio couldn't look that name up. Try the address in numbers.".into());
+            }
+            return;
+        };
+        if !lantern_link::net::public_v4(target.ip()) {
+            return self.stop_reach(if lantern_link::net::allowed(target.ip()) {
+                "That's an address at home. PCs at home find each other by themselves, so you don't need to type it.".into()
+            } else {
+                "That address can't be reached over the internet. Check it and type it again.".into()
+            });
+        }
+        if now.saturating_sub(r.last_hello) >= HELLO_EVERY_US {
+            r.last_hello = now.max(1);
+            let _ = self.link.introduce(&target.to_string());
+        }
+        let (deadline, started, before) = (r.deadline, r.started, r.before.clone());
+        // The PC at that address answered? The exact address first. Over the
+        // internet a router may change the port, so after a moment the same
+        // address will do when nothing matches exactly, but only a PC that
+        // showed up since: another PC in that home (or anyone there) that
+        // was already talking to this one isn't taken for it.
+        let fresh: Vec<(PeerInfo, SocketAddr)> = self
+            .link
+            .peers()
+            .into_iter()
+            .filter(|p| self.link.quiet_us(p.id).is_some_and(|q| q < 3_000_000))
+            .filter_map(|p| self.link.peer_addr(p.id).map(|a| (p, a)))
+            .collect();
+        let near = || {
+            (now.saturating_sub(started) >= NEAR_AFTER_US)
+                .then(|| fresh.iter().position(|(p, a)| same_place(*a, target) && !before.contains(&p.id)))
+                .flatten()
+        };
+        let hit = fresh.iter().position(|(_, a)| *a == target).or_else(near);
+        if let Some(i) = hit {
+            let p = fresh[i].0.clone();
+            if p.state == PeerState::Paired || self.saved.iter().any(|s| s.id() == p.id) {
+                return self.stop_reach("That PC is already paired with this one. You'll find it in the list above.".into());
+            }
+            self.reach = None;
+            self.reach_error.clear();
+            match self.link.start_pairing(p.id) {
+                Ok(_) => {
+                    self.note = "Found it. Tell the person at the other PC the code shown on its card, by phone or message. They type it on their PC.".into();
+                }
+                Err(_) => self.reach_error = "Lantern Audio couldn't start pairing with that PC. Try again.".into(),
+            }
+            return;
+        }
+        if now >= deadline {
+            self.stop_reach(
+                "Lantern Audio couldn't reach that PC. Check the address, and that Lantern Link (or Lantern Audio with \"Link with a PC in another home\" on) is open on it. Their router also has to let Lantern Link in (with UPnP on, or the port opened by hand), or yours does."
+                    .into(),
+            );
+        }
+    }
+
+    fn stop_reach(&mut self, why: String) {
+        self.reach = None;
+        self.reach_error = why;
+    }
+
+    /// Turn "Link with a PC in another home" on or off.
+    fn set_away(&mut self, on: bool, look: RouterLook) {
+        if on == self.away_on {
+            return;
+        }
+        self.away_on = on;
+        self.link.set_allow_internet(on);
+        if on {
+            for p in self.saved.iter().filter(|p| p.away()) {
+                let _ = self.link.remember(p.id(), p.key, &p.name, &p.address);
+                self.link.set_wants_sound(p.id(), p.way.receives());
+            }
+            let port = self.link.address().parse::<SocketAddr>().map(|a| a.port()).unwrap_or(LIVE_PORT);
+            self.router = Some(RouterRun::start(look, port));
+        } else {
+            // The core lets go of every PC on the internet (they stay saved
+            // here); nothing more goes to them or is played from them.
+            self.reach = None;
+            self.reach_error.clear();
+            let away: Vec<LinkId> = self.saved.iter().filter(|p| p.away()).map(|p| p.id()).collect();
+            for id in away {
+                self.out.remove(&id);
+                self.playing.remove(&id);
+            }
+            if self.asked.is_some_and(|a| self.link.peer(a).is_none()) {
+                self.asked = None;
+            }
+            // Closes the way in through the router by itself.
+            self.router = None;
+        }
     }
 
     /// Tell each paired PC whether this PC plays its sound (Receive or
@@ -616,9 +796,14 @@ impl LiveState {
             .peers()
             .into_iter()
             // A saved PC always shows (as away until it proves its key); a
-            // PC that isn't saved shows while it's heard from.
+            // PC that isn't saved shows while it's heard from. An unpaired
+            // PC on the internet only shows while it pairs: anyone can say
+            // hello from there.
             .filter(|p| {
-                self.saved.iter().any(|s| s.id() == p.id) || p.state != PeerState::Found || self.link.quiet_us(p.id).is_some_and(|q| q < GONE_US)
+                let from_internet = self.link.peer_addr(p.id).is_some_and(|a| !lantern_link::net::allowed(a.ip()));
+                self.saved.iter().any(|s| s.id() == p.id)
+                    || p.state != PeerState::Found
+                    || (!from_internet && self.link.quiet_us(p.id).is_some_and(|q| q < GONE_US))
             })
             .map(|p| {
                 let saved = self.saved.iter().find(|s| s.id() == p.id);
@@ -657,6 +842,7 @@ impl LiveState {
                     // That PC plays this one's sound (it's set to Receive or
                     // Both there), so sound goes to it.
                     "theyPlay": self.link.peer_wants_sound(p.id),
+                    "inAnotherHome": self.link.peer_addr(p.id).is_some_and(|a| !lantern_link::net::allowed(a.ip())),
                 })
             })
             .collect();
@@ -667,10 +853,17 @@ impl LiveState {
             .filter(|s| self.link.peer(s.id()).is_none())
             .map(|s| json!({ "id": hex(&s.id().0), "short": s.id().short(), "name": s.name, "address": s.address, "state": "away", "code": "",
                              "here": false, "saved": true, "way": s.way.key(), "mix": s.mix, "mixName": mix_label(&s.mix),
-                             "sent": 0, "received": 0, "played": 0, "lost": 0, "delayMs": 0.0, "locked": true, "playing": false, "theyPlay": false }))
+                             "sent": 0, "received": 0, "played": 0, "lost": 0, "delayMs": 0.0, "locked": true, "playing": false, "theyPlay": false,
+                             "inAnotherHome": s.away() }))
             .collect();
         let mut all = pcs;
         all.extend(away);
+        let router = match (&self.router, self.away_on) {
+            (Some(r), true) => r.info(),
+            _ => RouterInfo { state: "off", outside: String::new() },
+        };
+        let port = self.link.address().parse::<SocketAddr>().map(|a| a.port()).unwrap_or(LIVE_PORT);
+        let public = if router.state == "open" && !router.outside.is_empty() { format!("{}:{}", router.outside, port) } else { String::new() };
         json!({
             "on": true,
             "me": { "short": self.link.id().short(), "name": self.link.pc_name() },
@@ -683,6 +876,15 @@ impl LiveState {
             "mixTrouble": self.mix_trouble.as_deref().map(mix_label).unwrap_or(""),
             // A copy of another version of Lantern Link spoke lately.
             "otherVersion": self.other_version.1.is_some_and(|t| t.elapsed() < OTHER_VERSION_SHOWN),
+            "awayOn": self.away_on,
+            // checking, open, refused, taken or shared (see link_router).
+            "routerState": router.state,
+            // This home's internet address with Link's port, once the router
+            // said it and let Link in. Shown only when the person presses Show.
+            "publicAddress": public,
+            "port": port,
+            "reaching": self.reach.is_some(),
+            "reachError": self.reach_error,
         })
     }
 }
@@ -722,7 +924,8 @@ impl LinkLive {
         // Privacy first: paired PCs send this PC nothing until it says it
         // plays their sound (before any PC pairs or comes back).
         link.only_wanted_sound();
-        for p in &saved {
+        // PCs in another home wait until that switch is on.
+        for p in saved.iter().filter(|p| !p.away()) {
             let _ = link.remember(p.id(), p.key, &p.name, &p.address);
             link.set_wants_sound(p.id(), p.way.receives());
         }
@@ -746,6 +949,10 @@ impl LinkLive {
             retry_out: HashMap::new(),
             other_version: (0, None),
             names: HashMap::new(),
+            away_on: false,
+            router: None,
+            reach: None,
+            reach_error: String::new(),
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let (st, sp) = (state.clone(), stop.clone());
@@ -832,6 +1039,71 @@ impl LinkLive {
         self.with(|s| {
             s.lock_sound = on;
             s.link.set_lock_sound(on);
+        })
+    }
+
+    /// Turn "Link with a PC in another home" on or off. While on, the
+    /// router (`look`) is asked to let Link in.
+    pub fn set_away(&self, on: bool, look: RouterLook) {
+        self.with(|s| s.set_away(on, look))
+    }
+
+    /// Reach a PC in another home by its internet address (a port after a
+    /// colon is optional; Link's own port otherwise). Pairing starts once it
+    /// answers; the snapshot says how it went.
+    pub fn connect_to(&self, text: &str) -> Result<(), String> {
+        let t = text.trim().to_string();
+        if t.is_empty() {
+            return Err("Type the other home's internet address first.".into());
+        }
+        self.with(|s| {
+            if !s.away_on {
+                return Err("Turn on \"Link with a PC in another home\" first.".into());
+            }
+            let default_port = (!has_port(&t)).then_some(LIVE_PORT);
+            let parse = move |t: &str| {
+                let mut a = lantern_link::net::parse_address_any(t)?;
+                if let Some(p) = default_port {
+                    a.set_port(p);
+                }
+                Ok::<_, String>(a)
+            };
+            // An address made of numbers is checked now; a name is looked up
+            // in the background, so a slow lookup never holds up the window.
+            let numeric = t.bytes().all(|b| b.is_ascii_digit() || b == b'.' || b == b':' || b == b'[' || b == b']') || t.parse::<std::net::IpAddr>().is_ok();
+            let (target, lookup) = if numeric {
+                let a = parse(&t)?;
+                if lantern_link::net::allowed(a.ip()) {
+                    return Err("That's an address at home. PCs at home find each other by themselves, so you don't need to type it.".into());
+                }
+                if !lantern_link::net::public_v4(a.ip()) {
+                    return Err("That address can't be reached over the internet. Check it and type it again.".into());
+                }
+                (Some(a), None)
+            } else {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let name = t.clone();
+                std::thread::Builder::new()
+                    .name("lantern-live-lookup".into())
+                    .spawn(move || {
+                        let _ = tx.send(parse(&name));
+                    })
+                    .map_err(|_| "Lantern Audio couldn't look that name up. Try the address in numbers.".to_string())?;
+                (None, Some(rx))
+            };
+            let now = s.link.clock();
+            s.reach_error.clear();
+            let before = s.link.peers().into_iter().map(|p| p.id).collect();
+            s.reach = Some(Reach { target, lookup, last_hello: 0, deadline: now + REACH_US, started: now, before });
+            Ok(())
+        })
+    }
+
+    /// Stop reaching the PC typed.
+    pub fn stop_reaching(&self) {
+        self.with(|s| {
+            s.reach = None;
+            s.reach_error.clear();
         })
     }
 
@@ -1369,8 +1641,241 @@ mod tests {
         }));
     }
 
+    fn one(name: &str, dir: Option<&Path>, file: &str) -> Pc {
+        let heard = Heard::default();
+        let port = free_port();
+        let live = LinkLive::start(name, &format!("127.0.0.1:{port}"), NoiseLock::generate().unwrap(), vec![], dir.map(|d| d.join(file)), fake(&heard)).unwrap();
+        Pc { live, heard, port }
+    }
+
     #[test]
-    fn the_saved_list_skips_damaged_and_internet_entries() {
+    fn a_pc_in_another_home_is_only_reached_while_that_switch_is_on() {
+        let a = one("Gaming PC", None, "a.json");
+        let snap = a.live.snapshot();
+        assert_eq!((snap["awayOn"].as_bool(), snap["routerState"].as_str()), (Some(false), Some("off")));
+        assert!(a.live.connect_to("81.2.69.160").unwrap_err().contains("Turn on"), "nothing is reached while it's off");
+        a.live.set_away(true, RouterLook::Off);
+        assert!(wait(|| a.live.snapshot()["routerState"] == "refused"), "no router: the port has to be opened by hand");
+        assert!(a.live.connect_to("  ").unwrap_err().contains("Type"));
+        assert!(a.live.connect_to("192.168.1.20").unwrap_err().contains("at home"));
+        assert!(a.live.connect_to("203.0.113.7").is_err(), "an example address isn't on the internet");
+        assert!(a.live.connect_to("81.2.69.1600").is_err());
+        assert!(a.live.connect_to("81.2.69.160:0").is_err());
+        assert!(a.live.connect_to("81.2.69.160").is_ok());
+        assert_eq!(a.live.snapshot()["reaching"], true);
+        // The port goes to Link's own when none is typed.
+        assert_eq!(a.live.with(|s| s.reach.as_ref().and_then(|r| r.target)), Some(SocketAddr::from(([81, 2, 69, 160], LIVE_PORT))));
+        a.live.stop_reaching();
+        assert_eq!(a.live.snapshot()["reaching"], false);
+        assert!(a.live.connect_to("81.2.69.160:47900").is_ok());
+        assert_eq!(a.live.with(|s| s.reach.as_ref().and_then(|r| r.target)), Some(SocketAddr::from(([81, 2, 69, 160], 47900))));
+        // Turning it off stops reaching and reads nothing from the internet.
+        a.live.set_away(false, RouterLook::Off);
+        let snap = a.live.snapshot();
+        assert_eq!((snap["awayOn"].as_bool(), snap["reaching"].as_bool(), snap["routerState"].as_str()), (Some(false), Some(false), Some("off")));
+        assert!(!a.live.with(|s| s.link.accepts("81.2.69.160".parse().unwrap())));
+    }
+
+    #[test]
+    fn a_pc_that_never_answers_is_given_up_on_with_a_reason() {
+        let a = one("Gaming PC", None, "a.json");
+        a.live.set_away(true, RouterLook::Off);
+        a.live.connect_to("81.2.69.160").unwrap();
+        // As if the 20 seconds were up.
+        a.live.with(|s| s.reach.as_mut().unwrap().deadline = 0);
+        assert!(wait(|| a.live.snapshot()["reaching"] == false));
+        let why = a.live.snapshot()["reachError"].as_str().unwrap().to_string();
+        assert!(why.contains("couldn't reach that PC") && why.contains("router"), "{why}");
+    }
+
+    #[test]
+    fn the_router_lets_link_in_only_while_the_switch_is_on() {
+        let router = lantern_link::upnp::fake::start(Default::default());
+        let a = one("Gaming PC", None, "a.json");
+        a.live.set_away(true, RouterLook::At(router.ssdp));
+        assert!(wait(|| a.live.snapshot()["routerState"] == "open"), "{}", a.live.snapshot());
+        assert_eq!(a.live.snapshot()["publicAddress"], format!("203.0.113.7:{}", a.port), "this home's address, with Link's port");
+        assert!(router.state.lock().unwrap().mappings.iter().any(|m| m.0 == a.port));
+        a.live.set_away(false, RouterLook::At(router.ssdp));
+        assert_eq!(a.live.snapshot()["publicAddress"], "");
+        assert!(wait(|| !router.state.lock().unwrap().mappings.iter().any(|m| m.0 == a.port)), "closed again once it's off");
+    }
+
+    #[test]
+    fn a_provider_that_shares_its_address_is_spotted() {
+        let router = lantern_link::upnp::fake::start(lantern_link::upnp::fake::Setup { external_ip: "100.72.1.9".into(), ..Default::default() });
+        let a = one("Gaming PC", None, "a.json");
+        a.live.set_away(true, RouterLook::At(router.ssdp));
+        assert!(wait(|| a.live.snapshot()["routerState"] == "shared"));
+        assert_eq!(a.live.snapshot()["publicAddress"], "");
+        assert!(router.state.lock().unwrap().mappings.is_empty(), "nothing is opened that nobody can reach");
+    }
+
+    #[test]
+    fn a_pc_paired_over_the_internet_waits_for_the_switch() {
+        let dir = std::env::temp_dir().join(format!("lantern-live-awaysaved-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let key = {
+            use lantern_link::lock::Lock;
+            NoiseLock::generate().unwrap().public_key()
+        };
+        let friend = SavedPc { key, name: "Friend's PC".into(), address: "81.2.69.160:47801".into(), way: Way::Receive, mix: "stream".into() };
+        store_saved(&dir.join("a.json"), &[friend]).unwrap();
+        let a = one("Gaming PC", Some(&dir), "a.json");
+        let id = LinkId::from_key(&key);
+        assert!(a.live.with(|s| s.link.peer(id).is_none()), "not used while the switch is off");
+        let p = pc(&a.live.snapshot(), "Friend's PC").cloned().unwrap();
+        assert_eq!((p["state"].as_str(), p["inAnotherHome"].as_bool(), p["saved"].as_bool()), (Some("away"), Some(true), Some(true)), "still listed, so it can be removed");
+        a.live.set_away(true, RouterLook::Off);
+        assert!(a.live.with(|s| s.link.peer(id).is_some()), "used once it's on");
+        assert_eq!(pc(&a.live.snapshot(), "Friend's PC").unwrap()["inAnotherHome"], true);
+        a.live.set_away(false, RouterLook::Off);
+        assert!(a.live.with(|s| s.link.peer(id).is_none()), "let go of again once it's off");
+        assert_eq!(load_saved(&dir.join("a.json")).len(), 1, "and still saved");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The two PCs on the internet need public addresses, so this one runs
+    /// only from tests/internet_link_check.sh, which gives this PC two of
+    /// them in a network of its own (LANTERN_TEST_PUBLIC="ip1,ip2"). One
+    /// side is Lantern Audio's Link, the other the core the Lantern Link app
+    /// runs, set up the way that app is with "Link with a PC in another
+    /// home" on (port 47801 by default, the internet allowed).
+    #[test]
+    #[ignore]
+    fn lantern_audio_and_the_link_app_link_over_the_internet() {
+        let ips = std::env::var("LANTERN_TEST_PUBLIC").expect("run from tests/internet_link_check.sh");
+        let (ip_a, ip_b) = ips.split_once(',').unwrap();
+        let dir = std::env::temp_dir().join(format!("lantern-live-internet-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let heard = Heard::default();
+        let secret = *NoiseLock::generate().unwrap().secret();
+        let start_a = || LinkLive::start("Gaming PC", &format!("{ip_a}:{LIVE_PORT}"), NoiseLock::from_secret(&secret).unwrap(), vec![], Some(dir.join("a.json")), fake(&heard)).unwrap();
+        let a = start_a();
+        let mut b = UdpLink::with_lock("Friend's PC", &format!("{ip_b}:{LIVE_PORT}"), Box::new(NoiseLock::generate().unwrap())).unwrap();
+        b.set_allow_internet(true);
+        b.only_wanted_sound();
+        // Nothing from the internet is read while the switch is off.
+        a.set_away(false, RouterLook::Off);
+        a.connect_to(ip_b).unwrap_err();
+        a.set_away(true, RouterLook::Off);
+        // A stranger on the internet says hello: it's heard, but an unpaired
+        // PC there isn't listed (anyone can say hello from there).
+        let mut stranger = UdpLink::with_lock("Pair with me", &format!("{ip_b}:0"), Box::new(NoiseLock::generate().unwrap())).unwrap();
+        stranger.set_allow_internet(true);
+        let stranger_id = stranger.id();
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(3) && a.with(|s| s.link.peer(stranger_id).is_none()) {
+            let _ = stranger.introduce(&format!("{ip_a}:{LIVE_PORT}"));
+            stranger.poll();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(a.with(|s| s.link.peer(stranger_id).is_some()), "the stranger's hello came in");
+        assert!(pc(&a.snapshot(), "Pair with me").is_none(), "but it isn't listed: {}", a.snapshot());
+        drop(stranger);
+        a.connect_to(ip_b).unwrap();
+        let mut code_on_a = String::new();
+        let mut asked = false;
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(15) {
+            for ev in b.poll() {
+                if matches!(ev, LinkEvent::PairingAsked(_)) {
+                    asked = true;
+                }
+            }
+            let snap = a.snapshot();
+            if let Some(p) = pc(&snap, "Friend's PC")
+                && p["state"] == "showing"
+            {
+                code_on_a = p["code"].as_str().unwrap().to_string();
+            }
+            if asked && !code_on_a.is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(asked && !code_on_a.is_empty(), "the Link app's PC answered, and Lantern Audio shows the code: {}", a.snapshot());
+        let a_id = a.with(|s| s.link.id());
+        b.enter_code(a_id, &code_on_a).unwrap();
+        let paired = |a: &LinkLive, b: &mut UdpLink| {
+            let t = Instant::now();
+            while t.elapsed() < Duration::from_secs(15) {
+                b.poll();
+                if pc(&a.snapshot(), "Friend's PC").is_some_and(|p| p["state"] == "paired" && p["here"] == true) && b.pairings().len() == 1 && b.peer(a_id).is_some_and(|p| p.state == PeerState::Paired) {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            false
+        };
+        assert!(paired(&a, &mut b), "paired over the internet: {}", a.snapshot());
+        let p = pc(&a.snapshot(), "Friend's PC").cloned().unwrap();
+        assert_eq!((p["inAnotherHome"].as_bool(), p["saved"].as_bool()), (Some(true), Some(true)));
+        // Over the internet the sound is locked even with both switches off.
+        a.set_lock_sound(false);
+        b.set_lock_sound(false);
+        let b_id = b.id();
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(2) {
+            b.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(a.with(|s| s.link.sound_locked(b_id)), Some(true));
+        assert_eq!(b.sound_locked(a_id), Some(true));
+        // Sound from the Link app's PC plays here once this PC receives.
+        a.set_way(&hex(&b_id.0), Way::Receive).unwrap();
+        let mut n = 0u32;
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(10) && heard.blocks.load(Ordering::Relaxed) < 20 {
+            b.poll();
+            n += 1;
+            let _ = b.send(a_id, &demo_block(n, 0));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(heard.blocks.load(Ordering::Relaxed) >= 20, "sound came across: {}", heard.blocks.load(Ordering::Relaxed));
+        // The other way round: the Link app's PC types this home's address
+        // and shows the code; it's typed here.
+        let mut c = UdpLink::with_lock("Second home PC", &format!("{ip_b}:47802"), Box::new(NoiseLock::generate().unwrap())).unwrap();
+        c.set_allow_internet(true);
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(5) && c.peer(a_id).is_none() {
+            let _ = c.introduce(&format!("{ip_a}:{LIVE_PORT}"));
+            c.poll();
+            b.poll();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let code_on_c = c.start_pairing(a_id).unwrap();
+        let c_id = hex(&c.id().0);
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(5) && a.snapshot()["asked"] != c_id.as_str() {
+            c.poll();
+            b.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(pc(&a.snapshot(), "Second home PC").map(|p| p["state"].clone()), Some(json!("waiting")), "{}", a.snapshot());
+        a.enter_code(&c_id, &code_on_c).unwrap();
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(10) && !pc(&a.snapshot(), "Second home PC").is_some_and(|p| p["state"] == "paired" && p["saved"] == true) {
+            c.poll();
+            b.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(pc(&a.snapshot(), "Second home PC").is_some_and(|p| p["state"] == "paired" && p["inAnotherHome"] == true), "{}", a.snapshot());
+        drop(c);
+        // Saved, and found again after Lantern Audio restarts, once the
+        // switch is on.
+        assert!(load_saved(&dir.join("a.json")).iter().any(|s| s.away() && s.id() == b_id));
+        drop(a);
+        let a = start_a();
+        a.set_away(true, RouterLook::Off);
+        assert!(paired(&a, &mut b), "connected again after a restart: {}", a.snapshot());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_saved_list_skips_damaged_entries_and_keeps_pcs_in_another_home() {
         let dir = std::env::temp_dir().join(format!("lantern-live-load-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let f = dir.join("pcs.json");
@@ -1382,17 +1887,22 @@ mod tests {
                     {{"key":"{key}","name":"dup","address":"192.168.1.21:47801"}},
                     {{"key":"zz","name":"bad key","address":"192.168.1.22:47801"}},
                     {{"key":"{k2}","name":"internet","address":"81.2.69.160:47801"}},
+                    {{"key":"{k4}","name":"multicast","address":"224.0.0.5:47801"}},
                     {{"key":"{k3}","name":"odd mix","address":"10.0.0.5:47801","way":"sideways","mix":"../etc"}}]"#,
                 k2 = hex(&[8u8; KEY_LEN]),
-                k3 = hex(&[9u8; KEY_LEN])
+                k3 = hex(&[9u8; KEY_LEN]),
+                k4 = hex(&[10u8; KEY_LEN])
             ),
         )
         .unwrap();
         let v = load_saved(&f);
-        assert_eq!(v.len(), 2, "{v:?}");
+        assert_eq!(v.len(), 3, "{v:?}");
         assert_eq!(v[0].name, "Home PC");
+        assert!(!v[0].away());
         assert_eq!((v[0].way, v[0].mix.as_str()), (Way::Both, "you"));
-        assert_eq!((v[1].way, v[1].mix.as_str()), (Way::Send, "stream"), "unknown choices fall back to the defaults");
+        assert_eq!(v[1].name, "internet");
+        assert!(v[1].away(), "a PC paired over the internet is kept, as a PC in another home");
+        assert_eq!((v[2].way, v[2].mix.as_str()), (Way::Send, "stream"), "unknown choices fall back to the defaults");
         std::fs::write(&f, "not json").unwrap();
         assert!(load_saved(&f).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
