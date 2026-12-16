@@ -36,6 +36,8 @@ Item {
     property string fwMic: ""
     property string fwMicFolder: ""
     property string fwKept: ""
+    property string simFw: ""
+    property var fwDev: null
     property string simLocked: ""
     property real gainBefore: 0
     property real micLightBefore: 0
@@ -1719,6 +1721,60 @@ Item {
             DeviceHub.delete_profile("My settings (2)")
             DeviceHub.save_profiles()
             check("the restored profiles are saved", diagnostics.saved_profiles().indexOf("\"Loud\"") >= 0)
+        })
+        // Firmware Update button, with a pretend helper and pretend downloads
+        // (no network, nothing sent to the device).
+        step("firmware update: plug in a Mic", function () {
+            st.simFw = DeviceHub.sim_plug("mic")
+            win.page = 1
+        })
+        waitFor("a Mic for the firmware update shows up", function () {
+            return win.devices.some((d) => d.serial === st.simFw && d.error === "") && !DeviceHub.scanning
+        }, function () { return JSON.stringify(win.devices) })
+        wait()
+        step("firmware update: press Update", function () {
+            st.fwDev = win.devices.find((d) => d.serial === st.simFw)
+            check("each real device has an Update firmware button", shown(find("fwupdate:" + st.fwDev.id)))
+            FirmwareUpdate.pretend("9.9.9.9", "")
+            find("fwupdate:" + st.fwDev.id).clicked()
+        })
+        waitFor("pressing it shows a bar and plain words, not a window", function () {
+            return FirmwareUpdate.busy && shown(find("fwbar:" + st.fwDev.id)) && find("fwtext:" + st.fwDev.id).text !== "" && !shown(find("fwupdate:" + st.fwDev.id))
+        }, function () { return FirmwareUpdate.text })
+        waitFor("the pretend update finishes and the new firmware is checked", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome !== "" },
+                function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
+        step("firmware update: done", function () {
+            check("it says the new firmware in plain words", FirmwareUpdate.outcome === "updated" && find("fwmessage:" + st.fwDev.id).text === "Done. Your Beacn Mic now has firmware 9.9.9.9.", FirmwareUpdate.message)
+            FirmwareUpdate.dismiss()
+        })
+        wait()
+        step("firmware update: offline", function () {
+            check("after OK the button is back", shown(find("fwupdate:" + st.fwDev.id)) && !shown(find("fwmessage:" + st.fwDev.id)))
+            FirmwareUpdate.pretend("9.9.9.9", "offline")
+            find("fwupdate:" + st.fwDev.id).clicked()
+        })
+        waitFor("with no internet it stops and says so", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome === "failed" },
+                function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
+        step("firmware update: up to date", function () {
+            check("the offline words are plain and say nothing changed", FirmwareUpdate.message.indexOf("internet") >= 0 && FirmwareUpdate.message.indexOf("Nothing was changed") >= 0, FirmwareUpdate.message)
+            FirmwareUpdate.dismiss()
+            FirmwareUpdate.pretend("", "")
+            find("fwupdate:" + st.fwDev.id).clicked()
+        })
+        waitFor("with nothing newer it says it's up to date", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome === "uptodate" },
+                function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
+        step("firmware update: stop", function () {
+            FirmwareUpdate.dismiss()
+            FirmwareUpdate.pretend("9.9.9.9", "")
+            find("fwupdate:" + st.fwDev.id).clicked()
+        })
+        waitFor("Stop shows while stopping is safe", function () { return FirmwareUpdate.can_cancel && shown(find("fwstop:" + st.fwDev.id)) })
+        step("", function () { FirmwareUpdate.cancel() })
+        waitFor("Stop stops it and nothing changes", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome === "cancelled" },
+                function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
+        step("firmware update: finished", function () {
+            FirmwareUpdate.dismiss()
+            check("the Mic can be unplugged", DeviceHub.sim_unplug(st.simFw))
         })
         step("older firmware plugged in", function () {
             st.simOld = DeviceHub.sim_plug("studio:old")

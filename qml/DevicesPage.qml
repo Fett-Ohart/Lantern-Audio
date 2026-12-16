@@ -15,6 +15,9 @@ Flickable {
     property bool demo: false
     signal rescan()
     signal tryDemo()
+    // Lantern checks a device's firmware itself after an update, from what
+    // this page sees.
+    onDevicesChanged: { for (const d of devices) if (d.demo !== true) FirmwareUpdate.seen(d.serial, d.firmware) }
     readonly property var t: Theme.c
     // A device that can't be opened for lack of permission brings up the
     // allow button; it stays up afterwards to show how it went, until the
@@ -92,6 +95,10 @@ Flickable {
                         Txt { text: card.modelData.model; font.pixelSize: 17; font.weight: Font.DemiBold; width: parent.width; elide: Text.ElideRight }
                         Txt { visible: card.modelData.error === ""; text: "Serial " + (card.modelData.serial !== "" ? card.modelData.serial : "unreadable"); color: page.t.dim; font.pixelSize: 12 }
                         Txt { visible: card.modelData.error === ""; text: "Firmware " + card.modelData.firmware; color: page.t.dim; font.pixelSize: 12 }
+                        FirmwareUpdatePanel {
+                            visible: card.modelData.error === "" && card.modelData.demo !== true && card.modelData.serial !== ""
+                            device: card.modelData
+                        }
                         Txt { visible: card.modelData.error !== ""; objectName: "problem:" + card.modelData.id; text: card.modelData.error; color: page.t.danger; font.pixelSize: 12; width: parent.width; wrapMode: Text.WordWrap }
                         Txt { visible: card.modelData.error === "" && !card.modelData.writable; text: "Press Look again to read its settings"; color: page.t.faint; font.pixelSize: 11 }
                     }

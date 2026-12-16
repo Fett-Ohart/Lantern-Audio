@@ -1629,6 +1629,7 @@ dependencies = [
  "cxx-qt-build",
  "cxx-qt-lib",
  "env_logger",
+ "flate2",
  "lantern-link",
  "lantern-lock",
  "log",
