@@ -28,6 +28,7 @@ pub mod qobject {
         #[qproperty(bool, demo)]
         #[qproperty(i32, revision)]
         #[qproperty(QString, last_error)]
+        #[qproperty(QString, notice)]
         type DeviceHub = super::DeviceHubRust;
 
         /// Look for connected devices again.
@@ -91,6 +92,14 @@ pub mod qobject {
         /// person closed the other app).
         #[qinvokable]
         fn sim_fix(self: Pin<&mut DeviceHub>, serial: &QString) -> bool;
+
+        /// Self-test only: make a simulated device ignore setting changes.
+        #[qinvokable]
+        fn sim_ignore_changes(self: Pin<&mut DeviceHub>, serial: &QString, on: bool) -> bool;
+
+        /// Hide the note about a change a device didn't take.
+        #[qinvokable]
+        fn clear_notice(self: Pin<&mut DeviceHub>);
     }
 
     impl cxx_qt::Threading for DeviceHub {}
@@ -98,6 +107,9 @@ pub mod qobject {
 
 use crate::device_api::DeviceKind;
 use crate::hub::Hub;
+
+/// Why a change wasn't sent when the device watcher isn't running.
+const NOT_WATCHING: &str = "Lantern Audio isn't watching for devices right now. Press Look again on the Devices page.";
 use crate::usb_backend::{UsbEvent, UsbWatcher};
 use core::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
@@ -112,6 +124,7 @@ pub struct DeviceHubRust {
     demo: bool,
     revision: i32,
     last_error: QString,
+    notice: QString,
     hub: Hub,
     usb: Option<UsbWatcher>,
 }
@@ -127,6 +140,7 @@ impl Default for DeviceHubRust {
             demo: false,
             revision: 0,
             last_error: QString::default(),
+            notice: QString::default(),
             hub: Hub::default(),
             usb: None,
         }
@@ -144,8 +158,27 @@ impl qobject::DeviceHub {
     }
 
     /// Copy the hub's state into the Qt properties and bump `revision`.
+    /// Changes waiting for a real device go to the USB thread here.
     fn publish(mut self: Pin<&mut Self>) {
         let _ = self.as_mut().hub_mut().poll();
+        let out = self.as_mut().hub_mut().take_outbox();
+        if !out.is_empty() {
+            match self.rust().usb.as_ref().filter(|w| w.running()) {
+                Some(w) => w.write(out),
+                None => {
+                    // Nothing can send them, so they're put back at once.
+                    for o in out {
+                        let sent = crate::hub::Sent { seq: o.seq, path: o.change.path.clone(), result: Err(NOT_WATCHING.into()) };
+                        self.as_mut().hub_mut().usb_sent(&o.id, vec![sent]);
+                    }
+                }
+            }
+        }
+        if let Some(note) = self.as_mut().hub_mut().take_notice() {
+            // Cleared first so the same note shows again if it happens again.
+            self.as_mut().set_notice(QString::default());
+            self.as_mut().set_notice(QString::from(&note));
+        }
         let json = self.hub().devices_json();
         let cur = self.hub().current();
         let demo = self.hub().demo_on();
@@ -189,6 +222,7 @@ impl qobject::DeviceHub {
                 match ev {
                     UsbEvent::Found(info, settings) => hub.as_mut().hub_mut().usb_found(info, settings),
                     UsbEvent::Gone(id) => hub.as_mut().hub_mut().usb_gone(&id),
+                    UsbEvent::Sent(id, answers) => hub.as_mut().hub_mut().usb_sent(&id, answers),
                     UsbEvent::Settled => hub.as_mut().set_scanning(false),
                     UsbEvent::Stopped => {
                         log::warn!("Stopped watching for devices; Look again starts again");
@@ -317,5 +351,20 @@ impl qobject::DeviceHub {
         let serial = serial.to_string();
         let Some(bus) = beacn_lib::sim::current() else { return false };
         bus.devices().iter().filter(|d| d.serial() == serial).map(|d| d.set_faults(Default::default())).count() > 0
+    }
+
+    pub fn sim_ignore_changes(self: Pin<&mut Self>, serial: &QString, on: bool) -> bool {
+        let serial = serial.to_string();
+        let Some(bus) = beacn_lib::sim::current() else { return false };
+        bus.devices()
+            .iter()
+            .filter(|d| d.serial() == serial)
+            .map(|d| d.set_faults(beacn_lib::sim::Faults { ignore_changes: on, ..Default::default() }))
+            .count()
+            > 0
+    }
+
+    pub fn clear_notice(mut self: Pin<&mut Self>) {
+        self.as_mut().set_notice(QString::default());
     }
 }

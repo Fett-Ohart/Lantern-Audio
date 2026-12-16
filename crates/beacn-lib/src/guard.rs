@@ -69,9 +69,31 @@ pub fn set_mode(mode: WriteMode) {
 }
 
 pub fn mode() -> WriteMode {
-    match MODE.load(Ordering::SeqCst) {
-        1 => WriteMode::Settings,
-        _ => WriteMode::ReadOnly,
+    if MODE.load(Ordering::SeqCst) == WriteMode::Settings as u8 || SCOPES.load(Ordering::SeqCst) > 0 {
+        WriteMode::Settings
+    } else {
+        WriteMode::ReadOnly
+    }
+}
+
+static SCOPES: AtomicU64 = AtomicU64::new(0);
+
+/// Allows setting changes only while it's held. The app holds one just for
+/// the moment it sends a change the person made, so setting changes are
+/// refused at every other time, even if a bug tried to send one.
+#[must_use = "setting changes are allowed only while this is held"]
+pub struct SettingsScope(());
+
+/// Allow setting changes until the returned scope is dropped. Firmware,
+/// pictures and unknown packets stay refused either way.
+pub fn allow_settings() -> SettingsScope {
+    SCOPES.fetch_add(1, Ordering::SeqCst);
+    SettingsScope(())
+}
+
+impl Drop for SettingsScope {
+    fn drop(&mut self) {
+        SCOPES.fetch_sub(1, Ordering::SeqCst);
     }
 }
 

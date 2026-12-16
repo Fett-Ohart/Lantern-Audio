@@ -572,14 +572,41 @@ Item {
             check("the device that works is picked", DeviceHub.current_kind === "studio", DeviceHub.current_kind)
             check("the Studio's settings are read from it", near(v("mic.gain"), 30) && near(v("light.mode"), 0) && DeviceHub.has("eq.band9.freq"),
                   v("mic.gain"))
-            check("real devices are shown only, not changed, for now", !DeviceHub.current_writable && !DeviceHub.set_value("mic.gain", 20)
-                  && DeviceHub.last_error.indexOf("changing them isn't ready yet") >= 0, DeviceHub.last_error)
+            check("a Studio that was read can be changed", DeviceHub.current_writable)
+            check("a change shows at once", DeviceHub.set_value("mic.gain", 20) && near(v("mic.gain"), 20), v("mic.gain"))
+            check("a change outside the Studio's range is refused", !DeviceHub.set_value("mic.gain", 70) && near(v("mic.gain"), 20)
+                  && DeviceHub.last_error !== "", DeviceHub.last_error)
+            check("a choice and a colour can be changed", DeviceHub.set_value("light.mode", 1) && DeviceHub.set_value("light.color1", 0x3fe0ff)
+                  && near(v("light.mode"), 1), v("light.mode"))
             check("a busy device shows no settings", !mic || DeviceHub.select(mic.id) && !DeviceHub.has("mic.gain"))
             DeviceHub.select(studio.id)
             check("Look again is offered", shown(find("lookagain")))
             check("real devices can't be unplugged from the app", !DeviceHub.demo_unplug(studio.id))
         })
         shot("midnight-devices-real")
+        step("read again after changes", function () { DeviceHub.refresh() })
+        waitFor("Look again reads the Studio afresh", function () { return !DeviceHub.scanning && DeviceHub.current_kind === "studio" })
+        step("changes reached the Studio", function () {
+            check("the changes are on the Studio itself", near(v("mic.gain"), 20) && near(v("light.mode"), 1) && near(v("light.color1"), 0x3fe0ff),
+                  v("mic.gain") + " " + v("light.mode") + " " + v("light.color1"))
+            check("no note while changes go through", DeviceHub.notice === "", DeviceHub.notice)
+            DeviceHub.sim_ignore_changes(st.simStudio, true)
+            check("a change shows at once even before the device answers", DeviceHub.set_value("mic.gain", 40) && near(v("mic.gain"), 40))
+        })
+        waitFor("a change the device didn't take is put back", function () { return DeviceHub.notice !== "" && near(v("mic.gain"), 20) },
+                function () { return v("mic.gain") + " " + DeviceHub.notice })
+        step("note about the change", function () {
+            check("the note says so in plain words", DeviceHub.notice.indexOf("The Beacn Studio didn't take that change") === 0, DeviceHub.notice)
+            check("the note is shown", shown(find("devicenotice")))
+        })
+        shot("midnight-change-not-taken")
+        step("note hidden", function () {
+            DeviceHub.sim_ignore_changes(st.simStudio, false)
+            DeviceHub.clear_notice()
+            check("the note can be hidden", !shown(find("devicenotice")))
+            check("the Studio takes changes again", DeviceHub.set_value("mic.gain", 30))
+        })
+        wait(); wait()
         step("older firmware plugged in", function () {
             st.simOld = DeviceHub.sim_plug("studio:old")
         })

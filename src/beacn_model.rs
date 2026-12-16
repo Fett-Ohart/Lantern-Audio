@@ -402,12 +402,74 @@ pub fn fetch_list(kind: DeviceKind, v: VersionNumber) -> Vec<Message> {
 }
 
 /// The "set" message that puts a key to a value, in the view the device is
-/// in now. Used to fill simulated devices, and by stage 3 to change
-/// settings.
-#[cfg_attr(not(test), allow(dead_code))] // stage 3 changes settings with it
+/// in now. Has no safety checks of its own: changes for a real device go
+/// through [`checked_change`]. For tests.
+#[cfg(test)]
 pub fn set_message(s: &DeviceSettings, key: &str, x: f64) -> Option<Message> {
     let en = entries(s.kind, s.firmware).into_iter().find(|en| en.key == key)?;
     setter(&s.current_path(&en)?, to_device(en.conv, x)?)
+}
+
+/// One change, checked and ready to send to a Mic or Studio.
+#[derive(Debug, Clone)]
+pub struct Change {
+    /// The app's key, for example `"mic.gain"`.
+    pub key: String,
+    /// The device path it changes (the key in the current view).
+    pub path: String,
+    /// The "set" message to send.
+    pub message: Message,
+}
+
+impl PartialEq for Change {
+    fn eq(&self, o: &Self) -> bool {
+        self.key == o.key && self.path == o.path && same_message(&self.message, &o.message)
+    }
+}
+
+/// beacn-lib messages can't be compared directly; compare what they say.
+pub fn same_message(a: &Message, b: &Message) -> bool {
+    serde_json::to_value(a).ok() == serde_json::to_value(b).ok()
+}
+
+/// Why a change wasn't made. Each is a plain sentence for the window.
+pub const CHANGE_REFUSED: &str = "Lantern Audio didn't send this change, because it couldn't check that it's safe for this device.";
+
+/// Build the message for a change and check it every way we can before it
+/// may be sent:
+///
+/// - the value is inside the app's own range for this device;
+/// - the setting is one the device keeps (not one the app keeps) and its
+///   firmware has it;
+/// - beacn-lib agrees the message is valid for this model and firmware;
+/// - the message, read back, sets the same setting to the same value;
+/// - the device address it writes to is one of the settings we read from
+///   it, never anything else.
+///
+/// The packet guard in beacn-lib checks the packet's shape again on the way
+/// out, and refuses anything to do with firmware whatever happens here.
+pub fn checked_change(s: &DeviceSettings, key: &str, x: f64) -> Result<Change, &'static str> {
+    let spec = spec_for(s.kind, key).ok_or(CHANGE_REFUSED)?;
+    let x = spec.validate(x).map_err(|_| CHANGE_REFUSED)?;
+    if APP_KEPT.contains(&key) || !s.kind.has_audio() {
+        return Err(CHANGE_REFUSED);
+    }
+    let en = entries(s.kind, s.firmware).into_iter().find(|en| en.key == key).ok_or(NOT_ON_FIRMWARE)?;
+    let path = s.current_path(&en).ok_or(CHANGE_REFUSED)?;
+    let message = setter(&path, to_device(en.conv, x).ok_or(CHANGE_REFUSED)?).ok_or(CHANGE_REFUSED)?;
+    if !message.is_device_message_set() || !message.is_valid_for(device_type(s.kind), s.firmware) {
+        return Err(CHANGE_REFUSED);
+    }
+    let (back_path, back) = path_and_value(&message).ok_or(CHANGE_REFUSED)?;
+    let back = to_app(en.conv, &back).ok_or(CHANGE_REFUSED)?;
+    if back_path != path || (back - x).abs() > 1e-3 || spec.validate(back).is_err() {
+        return Err(CHANGE_REFUSED);
+    }
+    let addr = message.to_beacn_key(s.firmware);
+    if !fetch_list(s.kind, s.firmware).iter().any(|m| m.to_beacn_key(s.firmware) == addr) {
+        return Err(CHANGE_REFUSED);
+    }
+    Ok(Change { key: key.to_string(), path, message })
 }
 
 /// What a simulated device holds when it's plugged in: every setting at its
@@ -636,6 +698,51 @@ mod tests {
         assert_eq!(parse_version("1.2"), None);
         assert_eq!(parse_version(""), None);
         assert_eq!(parse_version("1.x.0.0"), None);
+    }
+
+    #[test]
+    fn changes_are_checked_before_they_can_be_sent() {
+        for kind in [DeviceKind::Mic, DeviceKind::Studio] {
+            for v in [NEW, OLD] {
+                let s = default_settings(kind, v);
+                for spec in specs_for(kind) {
+                    if !has_key(kind, v, spec.key) || APP_KEPT.contains(&spec.key) {
+                        assert!(checked_change(&s, spec.key, spec.default).is_err(), "{} {}", kind.label(), spec.key);
+                        continue;
+                    }
+                    let good = match spec.kind {
+                        SpecKind::Float { min, max, .. } => vec![min, max, spec.validate((min + max) / 2.0).unwrap()],
+                        SpecKind::Bool => vec![0.0, 1.0],
+                        SpecKind::Choice(o) => (0..o.len()).map(|i| i as f64).collect(),
+                        SpecKind::Color => vec![0.0, 16_777_215.0, 0x3fe0ff as f64],
+                    };
+                    for x in good {
+                        let c = checked_change(&s, spec.key, x).unwrap_or_else(|e| panic!("{} {} = {x}: {e}", kind.label(), spec.key));
+                        assert!(c.message.is_device_message_set());
+                        assert_eq!(c.key, spec.key);
+                    }
+                    let bad = match spec.kind {
+                        SpecKind::Float { min, max, .. } => vec![min - 1.0, max + 1.0, f64::NAN, f64::INFINITY],
+                        SpecKind::Bool => vec![2.0, -1.0, 0.5],
+                        SpecKind::Choice(o) => vec![o.len() as f64, -1.0, 0.5],
+                        SpecKind::Color => vec![-1.0, 16_777_216.0, 1.5],
+                    };
+                    for x in bad {
+                        assert!(checked_change(&s, spec.key, x).is_err(), "{} {} accepted {x}", kind.label(), spec.key);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_change_needs_the_view_to_be_known() {
+        let mut s = default_settings(DeviceKind::Mic, NEW);
+        s.values.remove("EQMicrophone.Mode");
+        assert!(checked_change(&s, "eq.band1.gain", 1.0).is_err());
+        s.values.insert("EQMicrophone.Mode".into(), json!("Sideways"));
+        assert!(checked_change(&s, "eq.band1.gain", 1.0).is_err());
+        assert!(checked_change(&s, "mic.gain", 10.0).is_ok(), "settings without views still work");
     }
 
     #[test]

@@ -61,7 +61,7 @@ Flickable {
                         Txt { visible: card.modelData.error === ""; text: "Serial " + (card.modelData.serial !== "" ? card.modelData.serial : "unreadable"); color: page.t.dim; font.pixelSize: 12 }
                         Txt { visible: card.modelData.error === ""; text: "Firmware " + card.modelData.firmware; color: page.t.dim; font.pixelSize: 12 }
                         Txt { visible: card.modelData.error !== ""; objectName: "problem:" + card.modelData.id; text: card.modelData.error; color: page.t.danger; font.pixelSize: 12; width: parent.width; wrapMode: Text.WordWrap }
-                        Txt { visible: card.modelData.error === "" && !card.modelData.writable; text: "Settings come in a later update"; color: page.t.faint; font.pixelSize: 11 }
+                        Txt { visible: card.modelData.error === "" && !card.modelData.writable; text: "Press Look again to read its settings"; color: page.t.faint; font.pixelSize: 11 }
                     }
                     Row {
                         anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 12; spacing: 8

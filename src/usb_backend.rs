@@ -1,14 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Lantern Audio contributors
-//! Real devices, found live as they are plugged in and out (stage 1).
+//! Real devices, found live as they are plugged in and out (stage 1), read
+//! (stage 2) and changed (stage 3).
 //!
 //! A [`UsbWatcher`] runs beacn-lib's plug-in watcher on its own threads. For
 //! each Beacn device it opens the device once, reads its serial and firmware
-//! version, reads every setting of a Mic or Studio (stage 2), and closes it
-//! again. Only reads are sent: beacn-lib's guard
-//! (`crates/beacn-lib/src/guard.rs`) checks every packet, and in these
-//! stages only the opening handshake and setting reads get through. Nothing
-//! here can change settings or firmware.
+//! version, reads every setting of a Mic or Studio, and closes it again.
+//!
+//! Changes the person makes arrive already checked (see
+//! [`crate::beacn_model::checked_change`]) and are sent on the same thread,
+//! one device at a time, newest value per setting only. The device is kept
+//! open for a moment while changes keep coming (turning a dial sends many)
+//! and closed again soon after, so other apps can use it. beacn-lib reads
+//! every change back to confirm it, and that answer goes back to the window.
+//!
+//! beacn-lib's guard (`crates/beacn-lib/src/guard.rs`) checks every packet.
+//! Setting changes pass only while a change is being sent; firmware commands
+//! and anything else it doesn't know never pass.
 //!
 //! When something goes wrong, the device still shows up, with a short note in
 //! plain words saying what the person can do about it.
@@ -19,12 +27,14 @@
 
 use crate::beacn_model::{self, DeviceSettings};
 use crate::device_api::{DeviceInfo, DeviceKind};
+use crate::hub::{Outgoing, Sent};
 use beacn_lib::audio::BeacnAudioDevice;
 use beacn_lib::manager::{DeviceLocation, DeviceType, HotPlugMessage, HotPlugThreadManagement, spawn_hotplug_handler};
 use beacn_lib::{BeacnError, MaybeFuture, UsbError};
 use std::collections::HashMap;
+use std::collections::VecDeque;
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The device is there but this user isn't allowed to open it.
 pub const PROBLEM_PERMISSION: &str = "Lantern Audio isn't allowed to open this device yet. The installer adds the rule that allows it. After installing, unplug the device and plug it back in.";
@@ -149,56 +159,120 @@ pub enum UsbEvent {
     Settled,
     /// The watcher couldn't start or has stopped. "Look again" starts a new one.
     Stopped,
+    /// Changes were sent to a device: what it said about each.
+    Sent(String, Vec<Sent>),
 }
 
 /// Watches for Beacn devices until dropped.
 pub struct UsbWatcher {
     mgmt: beacn_lib::flume::Sender<HotPlugThreadManagement>,
-    recheck: beacn_lib::flume::Sender<()>,
+    work: beacn_lib::flume::Sender<Work>,
     hotplug: Option<JoinHandle<()>>,
+}
+
+/// Jobs for the USB thread, in the order they came.
+enum Work {
+    Hot(HotPlugMessage),
+    Recheck,
+    Write(Vec<Outgoing>),
 }
 
 /// How long the plug-in watcher must be quiet before the first round of
 /// devices counts as read.
 const SETTLE: Duration = Duration::from_millis(300);
 
+/// How long a device stays open after the last change sent to it.
+const KEEP_OPEN: Duration = Duration::from_secs(2);
+
+/// Why a change didn't reach a device that was unplugged or vanished.
+pub const NOT_SENT_GONE: &str = "It was unplugged before the change reached it.";
+/// The device answered but kept its old value.
+pub const NOT_KEPT: &str = "Try again, and if it keeps happening, unplug it and plug it back in.";
+
+/// A device kept open for changes.
+struct Open {
+    dev: Box<dyn BeacnAudioDevice>,
+    used: Instant,
+}
+
 impl UsbWatcher {
     /// Start watching. `on_event` is called on the watcher's own thread.
     pub fn start(mut on_event: impl FnMut(UsbEvent) + Send + 'static) -> UsbWatcher {
         let (hotplug_tx, hotplug_rx) = beacn_lib::flume::unbounded();
         let (mgmt_tx, mgmt_rx) = beacn_lib::flume::unbounded();
-        let (recheck_tx, recheck_rx) = beacn_lib::flume::unbounded::<()>();
+        let (work_tx, work_rx) = beacn_lib::flume::unbounded::<Work>();
         let hotplug = spawn_hotplug_handler(hotplug_tx, mgmt_rx);
+
+        // Plug-in news joins the same queue as changes and "Look again".
+        let forward = work_tx.clone();
+        std::thread::Builder::new()
+            .name("lantern-usb-plug".into())
+            .spawn(move || {
+                while let Ok(m) = hotplug_rx.recv() {
+                    let stop = matches!(m, HotPlugMessage::ThreadStopped);
+                    if forward.send(Work::Hot(m)).is_err() || stop {
+                        return;
+                    }
+                }
+                let _ = forward.send(Work::Hot(HotPlugMessage::ThreadStopped));
+            })
+            .expect("start the USB plug thread");
 
         std::thread::Builder::new()
             .name("lantern-usb".into())
             .spawn(move || {
                 let mut known: HashMap<DeviceLocation, DeviceType> = HashMap::new();
+                let mut open: HashMap<DeviceLocation, Open> = HashMap::new();
+                let mut queued: VecDeque<Work> = VecDeque::new();
                 let mut settled = false;
                 loop {
-                    if recheck_rx.try_recv().is_ok() {
-                        while recheck_rx.try_recv().is_ok() {}
-                        for (loc, t) in &known {
-                            let (info, settings) = identify(loc, *t);
-                            on_event(UsbEvent::Found(info, settings));
+                    let next = match queued.pop_front() {
+                        Some(w) => Ok(w),
+                        None => work_rx.recv_timeout(if open.is_empty() { SETTLE } else { KEEP_OPEN / 4 }),
+                    };
+                    match next {
+                        Ok(Work::Recheck) => {
+                            // Several presses of Look again count as one.
+                            let rest: Vec<Work> = work_rx.try_iter().collect();
+                            queued.extend(rest.into_iter().filter(|w| !matches!(w, Work::Recheck)));
+                            open.clear();
+                            for (loc, t) in &known {
+                                let (info, settings) = identify(loc, *t);
+                                on_event(UsbEvent::Found(info, settings));
+                            }
+                            on_event(UsbEvent::Settled);
                         }
-                        on_event(UsbEvent::Settled);
-                    }
-                    match hotplug_rx.recv_timeout(SETTLE) {
-                        Ok(HotPlugMessage::DeviceAttached(loc, t, _health)) => {
+                        Ok(Work::Hot(HotPlugMessage::DeviceAttached(loc, t, _health))) => {
+                            open.remove(&loc);
                             let (info, settings) = identify(&loc, t);
                             known.insert(loc, t);
                             on_event(UsbEvent::Found(info, settings));
                         }
-                        Ok(HotPlugMessage::DeviceRemoved(loc)) => {
+                        Ok(Work::Hot(HotPlugMessage::DeviceRemoved(loc))) => {
+                            open.remove(&loc);
                             known.remove(&loc);
                             on_event(UsbEvent::Gone(device_id(&loc)));
                         }
-                        Ok(HotPlugMessage::ThreadStopped) | Err(beacn_lib::flume::RecvTimeoutError::Disconnected) => {
+                        Ok(Work::Hot(HotPlugMessage::ThreadStopped)) | Err(beacn_lib::flume::RecvTimeoutError::Disconnected) => {
                             on_event(UsbEvent::Stopped);
                             return;
                         }
+                        Ok(Work::Write(first)) => {
+                            // Take every change already waiting, so a dial
+                            // turned quickly sends only where it ended up.
+                            let mut batch = first;
+                            for w in work_rx.try_iter() {
+                                match w {
+                                    Work::Write(more) => batch.extend(more),
+                                    other => queued.push_back(other),
+                                }
+                            }
+                            for (id, answers) in send_changes(&known, &mut open, batch) {
+                                on_event(UsbEvent::Sent(id, answers));
+                            }
+                        }
                         Err(beacn_lib::flume::RecvTimeoutError::Timeout) => {
+                            open.retain(|_, o| o.used.elapsed() < KEEP_OPEN);
                             if !settled {
                                 settled = true;
                                 on_event(UsbEvent::Settled);
@@ -209,19 +283,106 @@ impl UsbWatcher {
             })
             .expect("start the USB thread");
 
-        UsbWatcher { mgmt: mgmt_tx, recheck: recheck_tx, hotplug: Some(hotplug) }
+        UsbWatcher { mgmt: mgmt_tx, work: work_tx, hotplug: Some(hotplug) }
     }
 
     /// Read every known device again (after the person closed another app,
     /// say). Ends with a `Settled` event.
     pub fn recheck(&self) {
-        let _ = self.recheck.send(());
+        let _ = self.work.send(Work::Recheck);
+    }
+
+    /// Send checked changes. Answers come back as `Sent` events.
+    pub fn write(&self, changes: Vec<Outgoing>) {
+        if !changes.is_empty() {
+            let _ = self.work.send(Work::Write(changes));
+        }
     }
 
     /// False once the watcher has stopped.
     pub fn running(&self) -> bool {
         self.hotplug.as_ref().is_some_and(|h| !h.is_finished())
     }
+}
+
+/// Keep only the newest change to each setting of each device, in the order
+/// the settings were first changed.
+fn newest_only(batch: Vec<Outgoing>) -> Vec<Outgoing> {
+    let mut out: Vec<Outgoing> = vec![];
+    for o in batch {
+        match out.iter_mut().find(|x| x.id == o.id && x.change.path == o.change.path) {
+            Some(x) if x.seq < o.seq => *x = o,
+            Some(_) => {}
+            None => out.push(o),
+        }
+    }
+    out
+}
+
+/// Send a batch of changes, device by device. Every change gets an answer,
+/// even when the device can't be reached, so the window never waits.
+fn send_changes(
+    known: &HashMap<DeviceLocation, DeviceType>,
+    open: &mut HashMap<DeviceLocation, Open>,
+    batch: Vec<Outgoing>,
+) -> Vec<(String, Vec<Sent>)> {
+    let batch = newest_only(batch);
+    let mut ids: Vec<String> = vec![];
+    for o in &batch {
+        if !ids.contains(&o.id) {
+            ids.push(o.id.clone());
+        }
+    }
+    let mut out = vec![];
+    for id in ids {
+        let changes: Vec<&Outgoing> = batch.iter().filter(|o| o.id == id).collect();
+        let fail_all = |why: &str| changes.iter().map(|o| Sent { seq: o.seq, path: o.change.path.clone(), result: Err(why.to_string()) }).collect();
+        let target = known.iter().find(|(loc, t)| device_id(loc) == id && matches!(t, DeviceType::BeacnMic | DeviceType::BeacnStudio));
+        let Some((loc, _)) = target else {
+            out.push((id, fail_all(NOT_SENT_GONE)));
+            continue;
+        };
+        if !open.contains_key(loc) {
+            match beacn_lib::audio::open_audio_device(loc.clone()).wait() {
+                Ok(dev) => {
+                    open.insert(loc.clone(), Open { dev, used: Instant::now() });
+                }
+                Err(e) => {
+                    log::warn!("couldn't open {id} to change a setting: {e}");
+                    out.push((id, fail_all(plain_problem(&e))));
+                    continue;
+                }
+            }
+        }
+        let Some(o) = open.get_mut(loc) else { continue };
+        let mut answers = vec![];
+        let mut gone = false;
+        {
+            // Setting changes are allowed only while this is held.
+            let _scope = beacn_lib::guard::allow_settings();
+            for c in &changes {
+                let result = if gone {
+                    Err(NOT_SENT_GONE.to_string())
+                } else {
+                    match o.dev.handle_message(c.change.message).wait() {
+                        Ok(reply) => Ok(reply),
+                        Err(e) => {
+                            log::warn!("{id} didn't take {}: {e}", c.change.key);
+                            gone = matches!(e, BeacnError::Usb(UsbError::Disconnected | UsbError::NotFound));
+                            Err(if gone { NOT_SENT_GONE } else { NOT_KEPT }.to_string())
+                        }
+                    }
+                };
+                answers.push(Sent { seq: c.seq, path: c.change.path.clone(), result });
+            }
+        }
+        o.used = Instant::now();
+        if gone {
+            open.remove(loc);
+        }
+        out.push((id, answers));
+    }
+    out
 }
 
 impl Drop for UsbWatcher {
@@ -238,7 +399,7 @@ impl Drop for UsbWatcher {
 /// `LANTERN_SIM` lists them, separated by commas: `mic`, `studio`, `mix`,
 /// `mixcreate`, or `all` for one of each. A model can carry a fault after a
 /// colon, for example `mic:busy` or `studio:noperm` (also `silent`, `short`,
-/// `garbled`, `stall`, `badvalues`, `noreads`), or `old` for older firmware
+/// `garbled`, `stall`, `badvalues`, `noreads`, `nochange`), or `old` for older firmware
 /// (before the headphone EQ for each ear). Simulated Mics and Studios hold
 /// every setting at its default. Returns false when the variable isn't set.
 ///
@@ -286,6 +447,7 @@ pub(crate) fn parse_sim_list(list: &str) -> Vec<beacn_lib::sim::SimSpec> {
             "stall" => f.stall_first_read = true,
             "badvalues" => f.bad_values = true,
             "noreads" => f.ignore_reads = true,
+            "nochange" => f.ignore_changes = true,
             "old" => old = true,
             other => log::warn!("LANTERN_SIM: unknown fault {other:?}"),
         }
@@ -605,6 +767,165 @@ pub(crate) mod tests {
         assert_eq!(d.serial, "SIMMIC0001", "who it is was still read");
         assert!(mic.reads() == 0, "nothing was answered");
         assert!(!mic.is_claimed());
+        sim::uninstall();
+    }
+
+    /// A checked change, as the window would queue it.
+    fn change(st: &DeviceSettings, id: &str, key: &str, x: f64, seq: u64) -> Outgoing {
+        Outgoing { id: id.to_string(), change: beacn_model::checked_change(st, key, x).unwrap(), seq }
+    }
+
+    fn next_sent(rx: &mpsc::Receiver<UsbEvent>) -> (String, Vec<Sent>) {
+        loop {
+            if let UsbEvent::Sent(id, a) = next_event(rx) {
+                return (id, a);
+            }
+        }
+    }
+
+    #[test]
+    fn changes_reach_the_device_and_are_confirmed() {
+        let _t = sim_turn();
+        let bus = sim::install();
+        for spec in parse_sim_list("mic,studio") {
+            bus.plug(spec);
+        }
+        let (w, rx) = watch();
+        let devs = found_with_settings(&until_settled(&rx));
+        let (mic, mic_st) = devs.iter().find(|(d, _)| d.kind == DeviceKind::Mic).cloned().unwrap();
+        let (studio, studio_st) = devs.iter().find(|(d, _)| d.kind == DeviceKind::Studio).cloned().unwrap();
+        let (mic_st, studio_st) = (mic_st.unwrap(), studio_st.unwrap());
+        w.write(vec![
+            change(&mic_st, &mic.id, "mic.gain", 12.0, 1),
+            change(&studio_st, &studio.id, "mic.gain", 40.0, 2),
+            change(&mic_st, &mic.id, "light.color1", 0x3fe0ff as f64, 3),
+            change(&mic_st, &mic.id, "headphones.balance", -20.0, 4),
+        ]);
+        let mut answers = HashMap::new();
+        while answers.len() < 2 {
+            let (id, a) = next_sent(&rx);
+            answers.insert(id, a);
+        }
+        assert_eq!(answers[&mic.id].len(), 3);
+        assert!(answers[&mic.id].iter().all(|a| a.result.is_ok()), "{:?}", answers[&mic.id]);
+        assert!(answers[&studio.id][0].result.is_ok());
+        assert_eq!(beacn_lib::guard::mode(), beacn_lib::guard::WriteMode::ReadOnly, "changes are allowed only while sending");
+
+        // Read everything again: the devices really hold the new values.
+        w.recheck();
+        let again = found_with_settings(&until_settled(&rx));
+        let read = |id: &str, key: &str| again.iter().find(|(d, _)| d.id == id).unwrap().1.as_ref().unwrap().read(key);
+        assert_eq!(read(&mic.id, "mic.gain"), Some(12.0));
+        assert_eq!(read(&mic.id, "light.color1"), Some(0x3fe0ff as f64));
+        assert_eq!(read(&mic.id, "headphones.balance"), Some(-20.0));
+        assert_eq!(read(&studio.id, "mic.gain"), Some(40.0));
+
+        // Only reads, and changes to settings that were read, were ever sent.
+        for d in bus.devices() {
+            let st = if d.kind() == DeviceType::BeacnMic { &mic_st } else { &studio_st };
+            let known: Vec<[u8; 3]> = beacn_model::fetch_list(st.kind, st.firmware).iter().map(|m| m.to_beacn_key(st.firmware)).collect();
+            for p in d.sent() {
+                match beacn_lib::guard::classify(&p) {
+                    beacn_lib::guard::PacketClass::Read => {}
+                    beacn_lib::guard::PacketClass::Setting => assert!(known.contains(&[p[0], p[1], p[2]]), "{p:02x?}"),
+                    other => panic!("{other:?} {p:02x?}"),
+                }
+            }
+        }
+        sim::uninstall();
+    }
+
+    #[test]
+    fn a_dial_turned_quickly_sends_only_where_it_ended() {
+        let _t = sim_turn();
+        let bus = sim::install();
+        let dev = bus.plug(parse_sim_list("mic").remove(0));
+        let (w, rx) = watch();
+        let (d, st) = found_with_settings(&until_settled(&rx)).remove(0);
+        let st = st.unwrap();
+        let before = dev.sent().len();
+        let batch: Vec<Outgoing> = (0..60).map(|i| change(&st, &d.id, "mic.gain", 3.0 + (i % 17) as f64, i + 1)).collect();
+        let last = 3.0 + (59 % 17) as f64;
+        w.write(batch);
+        let (_, a) = next_sent(&rx);
+        assert_eq!(a.len(), 1, "one answer for the newest value");
+        assert_eq!(a[0].seq, 60);
+        let sets = dev.sent()[before..].iter().filter(|p| p.len() == 8 && p[3] == 0xa4).count();
+        assert_eq!(sets, 1);
+        let key = beacn_model::checked_change(&st, "mic.gain", last).unwrap().message.to_beacn_key(st.firmware);
+        let held = dev.register(key).unwrap();
+        assert_eq!(held, beacn_model::read_bytes(&beacn_model::checked_change(&st, "mic.gain", last).unwrap().message, st.firmware));
+        sim::uninstall();
+    }
+
+    #[test]
+    fn a_device_that_keeps_its_old_value_says_so() {
+        let _t = sim_turn();
+        let bus = sim::install();
+        let dev = bus.plug(parse_sim_list("studio").remove(0));
+        let (w, rx) = watch();
+        let (d, st) = found_with_settings(&until_settled(&rx)).remove(0);
+        let st = st.unwrap();
+        dev.set_faults(Faults { ignore_changes: true, ..Faults::default() });
+        w.write(vec![change(&st, &d.id, "mic.gain", 50.0, 1), change(&st, &d.id, "deesser.amount", 30.0, 2)]);
+        let (id, a) = next_sent(&rx);
+        assert_eq!(id, d.id);
+        assert_eq!(a.len(), 2);
+        assert!(a.iter().all(|x| x.result.as_ref().err().map(String::as_str) == Some(NOT_KEPT)), "{a:?}");
+        sim::uninstall();
+    }
+
+    #[test]
+    fn changes_for_an_unplugged_or_busy_device_are_answered() {
+        let _t = sim_turn();
+        let bus = sim::install();
+        let dev = bus.plug(parse_sim_list("mic").remove(0));
+        let (w, rx) = watch();
+        let (d, st) = found_with_settings(&until_settled(&rx)).remove(0);
+        let st = st.unwrap();
+        // Busy: another app opened it since it was read.
+        dev.set_faults(Faults { busy: true, ..Faults::default() });
+        w.write(vec![change(&st, &d.id, "mic.gain", 10.0, 1)]);
+        let (_, a) = next_sent(&rx);
+        assert_eq!(a[0].result.as_ref().err().map(String::as_str), Some(PROBLEM_BUSY));
+        dev.set_faults(Faults::default());
+        // Unplugged: the answer comes even though there's no device.
+        dev.unplug();
+        assert_eq!(next_event(&rx), UsbEvent::Gone(d.id.clone()));
+        w.write(vec![change(&st, &d.id, "mic.gain", 11.0, 2)]);
+        let (_, a) = next_sent(&rx);
+        assert_eq!(a[0].result.as_ref().err().map(String::as_str), Some(NOT_SENT_GONE));
+        // A device id that was never seen.
+        w.write(vec![change(&st, "usb:9-9", "mic.gain", 11.0, 3)]);
+        let (id, a) = next_sent(&rx);
+        assert_eq!((id.as_str(), a[0].result.as_ref().err().map(String::as_str)), ("usb:9-9", Some(NOT_SENT_GONE)));
+        sim::uninstall();
+    }
+
+    #[test]
+    fn the_device_is_let_go_soon_after_the_last_change() {
+        let _t = sim_turn();
+        let bus = sim::install();
+        let dev = bus.plug(parse_sim_list("mic").remove(0));
+        let (w, rx) = watch();
+        let (d, st) = found_with_settings(&until_settled(&rx)).remove(0);
+        let st = st.unwrap();
+        let opens = dev.opens();
+        for i in 0..3 {
+            w.write(vec![change(&st, &d.id, "mic.gain", 10.0 + i as f64, i + 1)]);
+            next_sent(&rx);
+        }
+        assert_eq!(dev.opens(), opens + 1, "kept open while changes keep coming");
+        assert!(dev.is_claimed());
+        std::thread::sleep(KEEP_OPEN + Duration::from_secs(1));
+        assert!(!dev.is_claimed(), "let go so other apps can use it");
+        // Look again closes it first, then reads it fresh.
+        w.write(vec![change(&st, &d.id, "mic.gain", 15.0, 9)]);
+        next_sent(&rx);
+        w.recheck();
+        let again = found_with_settings(&until_settled(&rx));
+        assert_eq!(again[0].1.as_ref().unwrap().read("mic.gain"), Some(15.0));
+        assert!(again[0].0.problem.is_none(), "not busy with itself");
         sim::uninstall();
     }
 

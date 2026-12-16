@@ -209,6 +209,9 @@ pub struct Faults {
     pub bad_values: bool,
     /// Setting reads are never answered.
     pub ignore_reads: bool,
+    /// Setting changes arrive but are never kept, so reading back shows the
+    /// old value (beacn-lib then reports the change failed).
+    pub ignore_changes: bool,
 }
 
 /// One simulated device, as a test sees it.
@@ -361,7 +364,7 @@ impl Dev {
         }
         // Changing a setting: key, 0xa4, value. Only reaches here when the
         // packet guard let it through (the app switched to changing settings).
-        if data.len() == 8 && data[3] == 0xa4 {
+        if data.len() == 8 && data[3] == 0xa4 && !s.faults.ignore_changes {
             let key = [data[0], data[1], data[2]];
             let mut value = [data[4], data[5], data[6], data[7]];
             // Headphone balance is sent as a decimal number and read back as
@@ -816,5 +819,26 @@ mod tests {
         set_mode(WriteMode::ReadOnly);
         drop(d);
         uninstall();
+    }
+
+    #[test]
+    fn a_settings_scope_allows_changes_only_while_held() {
+        use crate::guard::{Refusal, WriteMode, allow_settings, check, set_mode};
+        let _t = turn();
+        let _after = ReadOnlyAfter;
+        set_mode(WriteMode::ReadOnly);
+        let set = [0x12, 0x34, 0x56, 0xa4, 1, 2, 3, 4];
+        assert_eq!(check(&set), Err(Refusal::ReadOnly));
+        {
+            let _a = allow_settings();
+            let b = allow_settings();
+            assert_eq!(check(&set), Ok(()));
+            drop(b);
+            assert_eq!(check(&set), Ok(()), "still held by the first scope");
+            let mut fw = vec![0u8; 64];
+            fw[3] = 0x7f;
+            assert_eq!(check(&fw), Err(Refusal::Unknown), "a scope never lets unknown packets through");
+        }
+        assert_eq!(check(&set), Err(Refusal::ReadOnly));
     }
 }

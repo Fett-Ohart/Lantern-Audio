@@ -18,8 +18,8 @@ layout follows the official app so it feels familiar.
 > **Early version, demo only.** Every screen is built and tested in demo mode,
 > with pretend devices. Support for real devices is being built and tested
 > against simulated Mic, Studio, Mix and Mix Create devices first; checks on
-> real hardware come after that. Until then Lantern Audio doesn't change
-> anything on your devices, and it never updates firmware.
+> real hardware come after that. Settings changes have only been
+> tried on simulated devices so far, and Lantern Audio never updates firmware.
 
 ## Screenshots
 
@@ -55,7 +55,9 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   compatible with Beacn's own Link app.
 - **Devices:** connected gear shows up by itself when you plug it in, with
   its serial number and firmware version. Each Mic and Studio's settings are
-  read from it and shown on the Mic and Headphones pages (read only for now).
+  read from it and shown on the Mic and Headphones pages, and changes you make
+  are sent to it, each one checked against the device's safe range first. If
+  a device doesn't take a change, its old value is put back with a note.
   If a device can't be opened or read, it says why in plain words. So far
   this is tested on simulated devices only.
 - **Tray icon** like on Windows: closing or minimizing hides the window to the
@@ -72,7 +74,8 @@ devices for all four models:
    version, with a block that keeps anything from ever touching firmware.
 2. **Reading settings** from each device (done; Mix settings are kept by
    the app, since the Mix keeps few of its own).
-3. **Changing settings**, with safe limits on every value.
+3. **Changing settings**, with safe limits on every value (done for the Mic
+   and Studio; the Mix's settings are kept by the app).
 4. **Saving and restoring** profiles, plus a small background helper that keeps
    your settings applied after a reboot or replug.
 5. **Sound through PipeWire:** Lantern's channels show up as ordinary sound

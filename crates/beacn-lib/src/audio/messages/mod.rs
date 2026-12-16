@@ -58,7 +58,7 @@ pub enum Message {
 }
 
 impl Message {
-    pub(crate) fn is_device_message_set(&self) -> bool {
+    pub fn is_device_message_set(&self) -> bool {
         match self {
             Message::BassEnhancement(v) => v.is_device_message_set(),
             Message::Compressor(v) => v.is_device_message_set(),

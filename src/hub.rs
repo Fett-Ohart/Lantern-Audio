@@ -6,27 +6,76 @@
 //! It also remembers which device each page is showing. It's plain Rust with
 //! no Qt in it, so all of it is covered by `cargo test`.
 
-use crate::beacn_model::{APP_KEPT, DeviceSettings, NOT_ON_FIRMWARE, has_key};
+use crate::beacn_model::{self, APP_KEPT, Change, DeviceSettings, NOT_ON_FIRMWARE, has_key, path_and_value};
 use crate::demo_backend::DemoBackend;
 use crate::device_api::{DeviceBackend, DeviceError, DeviceEvent, DeviceInfo};
 use crate::schema::{spec_for, specs_for};
+use beacn_lib::audio::messages::Message;
+use serde_json::Value;
 use std::collections::HashMap;
 
 /// Real devices found by the live watcher, with the settings read from
-/// each Mic and Studio (stage 2). Read-only for now: changing settings on
-/// real hardware is stage 3, so every write says so plainly.
+/// each Mic and Studio.
+///
+/// A change to a Mic or Studio is checked (see
+/// [`beacn_model::checked_change`]), shown at once, and queued for the USB
+/// thread to send. When the device answers, its own answer is kept; when it
+/// doesn't take the change, the last value it confirmed comes back and a
+/// plain note says so. Mix settings, and the few a Mic or Studio doesn't
+/// keep itself, are kept by the app (saving them comes with profiles).
 #[derive(Default)]
 pub struct ScanBackend {
     devices: Vec<DeviceInfo>,
     settings: HashMap<String, DeviceSettings>,
+    /// Settings the app keeps itself, by device and key.
+    kept: HashMap<(String, String), f64>,
+    /// For each device path with a change on its way: the value the device
+    /// last confirmed, and the number of the newest change sent.
+    in_flight: HashMap<(String, String), (Option<Value>, u64)>,
+    next_seq: u64,
+    outbox: Vec<Outgoing>,
+    notice: Option<String>,
     events: Vec<DeviceEvent>,
 }
 
-/// Shown for every change to a real device until stage 3.
-pub const CHANGE_NOT_YET: &str = "Lantern Audio can read this device's settings, but changing them isn't ready yet";
+/// A checked change waiting for the USB thread.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Outgoing {
+    pub id: String,
+    pub change: Change,
+    /// Numbers changes so an answer to an older one is never mistaken for
+    /// the newest.
+    pub seq: u64,
+}
+
+/// What the USB thread says about one change it sent.
+#[derive(Debug, Clone)]
+pub struct Sent {
+    pub seq: u64,
+    pub path: String,
+    /// The device's own answer, or the plain reason it didn't take it.
+    pub result: Result<Message, String>,
+}
+
+impl PartialEq for Sent {
+    fn eq(&self, o: &Self) -> bool {
+        self.seq == o.seq
+            && self.path == o.path
+            && match (&self.result, &o.result) {
+                (Ok(a), Ok(b)) => beacn_model::same_message(a, b),
+                (Err(a), Err(b)) => a == b,
+                _ => false,
+            }
+    }
+}
 
 /// Shown for a setting the device didn't give when it was read.
 pub const NOT_READ: &str = "This device didn't give this setting when it was read. Press Look again to read it again.";
+
+/// Shown when a device didn't take a change, after the old value is back.
+pub fn not_taken(kind_label: &str, why: &str) -> String {
+    format!("The {kind_label} didn't take that change, so its setting was put back. {why}")
+}
 
 impl ScanBackend {
     /// Replace the list with a new scan, sending plug and unplug events for
@@ -49,6 +98,9 @@ impl ScanBackend {
     /// Add a device the watcher found, or replace it after it was read again.
     /// Settings read before are dropped when the new read brings none.
     pub fn upsert(&mut self, info: DeviceInfo, settings: Option<DeviceSettings>) {
+        // A fresh read replaces what was shown, changes on their way included.
+        self.in_flight.retain(|(id, _), _| id != &info.id);
+        let mut info = info;
         match settings {
             Some(st) if info.problem.is_none() && st.kind == info.kind => {
                 self.settings.insert(info.id.clone(), st);
@@ -57,6 +109,9 @@ impl ScanBackend {
                 self.settings.remove(&info.id);
             }
         }
+        // Changes are possible once a Mic or Studio was read, and always on a
+        // Mix (whose settings the app keeps).
+        info.writable = info.problem.is_none() && (!info.kind.has_audio() || self.settings.contains_key(&info.id));
         match self.devices.iter_mut().find(|d| d.id == info.id) {
             Some(old) => *old = info,
             None => {
@@ -71,6 +126,9 @@ impl ScanBackend {
         let before = self.devices.len();
         self.devices.retain(|d| d.id != id);
         self.settings.remove(id);
+        self.kept.retain(|(d, _), _| d != id);
+        self.in_flight.retain(|(d, _), _| d != id);
+        self.outbox.retain(|o| o.id != id);
         if self.devices.len() != before {
             self.events.push(DeviceEvent::Removed(id.to_string()));
         }
@@ -86,7 +144,7 @@ impl ScanBackend {
         }
         if !dev.kind.has_audio() || APP_KEPT.contains(&key) {
             // Kept by the app; saving them comes with profiles (stage 4).
-            return Ok(spec.default);
+            return Ok(self.kept.get(&(dev.id.clone(), key.to_string())).copied().unwrap_or(spec.default));
         }
         let st = self.settings.get(&dev.id).ok_or_else(|| DeviceError::Unsupported(NOT_READ.into()))?;
         if !has_key(dev.kind, st.firmware, key) {
@@ -95,6 +153,62 @@ impl ScanBackend {
         // A value the app's own range can't hold is treated as unread rather
         // than shown wrong.
         st.read(key).and_then(|v| spec.validate(v).ok()).ok_or_else(|| DeviceError::Unsupported(NOT_READ.into()))
+    }
+
+    /// Checked changes waiting to be sent, oldest first.
+    pub fn take_outbox(&mut self) -> Vec<Outgoing> {
+        std::mem::take(&mut self.outbox)
+    }
+
+    /// A plain note about a change a device didn't take, once.
+    pub fn take_notice(&mut self) -> Option<String> {
+        self.notice.take()
+    }
+
+    /// Changes sent and not yet answered.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn in_flight(&self) -> usize {
+        self.in_flight.len()
+    }
+
+    /// The USB thread's answers for one device. Only the newest change to a
+    /// setting counts: an answer to an older one is ignored, because a
+    /// newer value is already on its way.
+    pub fn sent(&mut self, id: &str, answers: Vec<Sent>) {
+        let Some(label) = self.device(id).map(|d| d.kind.label()) else { return };
+        let mut failed: Option<String> = None;
+        for a in answers {
+            let slot = (id.to_string(), a.path.clone());
+            let Some((confirmed, newest)) = self.in_flight.get(&slot).cloned() else { continue };
+            if a.seq != newest {
+                continue;
+            }
+            self.in_flight.remove(&slot);
+            let Some(st) = self.settings.get_mut(id) else { continue };
+            match a.result {
+                // Keep what the device itself says it holds now.
+                Ok(reply) => match path_and_value(&reply) {
+                    Some((p, v)) if p == a.path => {
+                        st.values.insert(p, v);
+                    }
+                    _ => {
+                        if let Some(c) = confirmed {
+                            st.values.insert(a.path, c);
+                        }
+                    }
+                },
+                Err(why) => {
+                    match confirmed {
+                        Some(c) => st.values.insert(a.path, c),
+                        None => st.values.remove(&a.path),
+                    };
+                    failed.get_or_insert(why);
+                }
+            }
+        }
+        if let Some(why) = failed {
+            self.notice = Some(not_taken(label, &why));
+        }
     }
 }
 
@@ -113,10 +227,30 @@ impl DeviceBackend for ScanBackend {
         let dev = self.device(id).ok_or_else(|| DeviceError::UnknownDevice(id.to_string()))?;
         self.value(&dev, key)
     }
-    fn write(&mut self, id: &str, key: &str, _value: f64) -> Result<f64, DeviceError> {
+    fn write(&mut self, id: &str, key: &str, value: f64) -> Result<f64, DeviceError> {
         let dev = self.device(id).ok_or_else(|| DeviceError::UnknownDevice(id.to_string()))?;
-        spec_for(dev.kind, key).ok_or_else(|| DeviceError::UnknownSetting(key.to_string()))?;
-        Err(DeviceError::Unsupported(CHANGE_NOT_YET.into()))
+        let spec = spec_for(dev.kind, key).ok_or_else(|| DeviceError::UnknownSetting(key.to_string()))?;
+        // Only a setting the device showed can be changed (this also refuses
+        // devices with a problem, and settings the firmware lacks).
+        self.value(&dev, key)?;
+        let value = spec.validate(value)?;
+        if !dev.kind.has_audio() || APP_KEPT.contains(&key) {
+            self.kept.insert((id.to_string(), key.to_string()), value);
+            return Ok(value);
+        }
+        let st = self.settings.get_mut(id).ok_or_else(|| DeviceError::Unsupported(NOT_READ.into()))?;
+        let change = beacn_model::checked_change(st, key, value).map_err(|why| DeviceError::Unsupported(why.into()))?;
+        let slot = (id.to_string(), change.path.clone());
+        let confirmed = match self.in_flight.get(&slot) {
+            Some((c, _)) => c.clone(),
+            None => st.values.get(&change.path).cloned(),
+        };
+        st.record(&change.message);
+        self.next_seq += 1;
+        let seq = self.next_seq;
+        self.in_flight.insert(slot, (confirmed, seq));
+        self.outbox.push(Outgoing { id: id.to_string(), change, seq });
+        Ok(value)
     }
     fn poll(&mut self) -> Vec<DeviceEvent> {
         std::mem::take(&mut self.events)
@@ -166,6 +300,21 @@ impl Hub {
     }
 
     /// A device the live watcher saw unplugged.
+    /// Checked changes for real devices, for the USB thread to send.
+    pub fn take_outbox(&mut self) -> Vec<Outgoing> {
+        self.scan.take_outbox()
+    }
+
+    /// The USB thread's answers about changes it sent to one device.
+    pub fn usb_sent(&mut self, id: &str, answers: Vec<Sent>) {
+        self.scan.sent(id, answers);
+    }
+
+    /// A plain note about a change a device didn't take, once.
+    pub fn take_notice(&mut self) -> Option<String> {
+        self.scan.take_notice()
+    }
+
     pub fn usb_gone(&mut self, id: &str) {
         self.scan.remove(id);
         self.fix_current();
@@ -331,19 +480,144 @@ mod tests {
     }
 
     #[test]
-    fn settings_read_from_a_device_are_shown_and_changes_wait() {
+    fn settings_read_from_a_device_are_shown() {
         let mut s = ScanBackend::default();
         let mut st = mic_settings();
         // The device holds a different gain than the default.
         let m = crate::beacn_model::set_message(&st, "mic.gain", 17.0).unwrap();
         st.record(&m);
         s.upsert(real("1-1", DeviceKind::Mic), Some(st));
+        assert!(s.device("usb:1-1").unwrap().writable);
         assert_eq!(s.read("usb:1-1", "mic.gain"), Ok(17.0));
         assert_eq!(s.read("usb:1-1", "mic.preset"), Ok(0.0), "kept by the app");
-        assert_eq!(s.write("usb:1-1", "mic.gain", 12.0), Err(DeviceError::Unsupported(CHANGE_NOT_YET.into())));
-        assert_eq!(s.read("usb:1-1", "mic.gain"), Ok(17.0), "a refused change changes nothing");
         assert_eq!(s.read("usb:1-1", "headphones.eq.bass.amount"), Err(DeviceError::Unsupported(NOT_ON_FIRMWARE.into())));
         assert!(matches!(s.read("usb:1-1", "studio.phantom"), Err(DeviceError::UnknownSetting(_))));
+    }
+
+    /// The device's own answer to a change, as the USB thread would give it.
+    fn answer(o: &Outgoing) -> Sent {
+        Sent { seq: o.seq, path: o.change.path.clone(), result: Ok(o.change.message) }
+    }
+
+    #[test]
+    fn a_change_shows_at_once_and_waits_to_be_sent() {
+        let mut s = ScanBackend::default();
+        s.upsert(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        assert_eq!(s.write("usb:1-1", "mic.gain", 12.0), Ok(12.0));
+        assert_eq!(s.read("usb:1-1", "mic.gain"), Ok(12.0), "shown at once");
+        let out = s.take_outbox();
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].id, "usb:1-1");
+        assert_eq!(out[0].change.key, "mic.gain");
+        assert!(s.take_outbox().is_empty(), "taken once");
+        s.sent("usb:1-1", vec![answer(&out[0])]);
+        assert_eq!(s.read("usb:1-1", "mic.gain"), Ok(12.0));
+        assert_eq!(s.in_flight(), 0);
+        assert_eq!(s.take_notice(), None);
+    }
+
+    #[test]
+    fn the_device_answer_is_what_shows() {
+        let mut s = ScanBackend::default();
+        s.upsert(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        s.write("usb:1-1", "mic.gain", 12.0).unwrap();
+        let out = s.take_outbox();
+        // The device settled on 11 dB instead.
+        let st = mic_settings();
+        let said = crate::beacn_model::set_message(&st, "mic.gain", 11.0).unwrap();
+        s.sent("usb:1-1", vec![Sent { seq: out[0].seq, path: out[0].change.path.clone(), result: Ok(said) }]);
+        assert_eq!(s.read("usb:1-1", "mic.gain"), Ok(11.0));
+        // An answer about some other setting is never stored under this one.
+        s.write("usb:1-1", "mic.gain", 15.0).unwrap();
+        let out = s.take_outbox();
+        let other = crate::beacn_model::set_message(&st, "deesser.amount", 20.0).unwrap();
+        s.sent("usb:1-1", vec![Sent { seq: out[0].seq, path: out[0].change.path.clone(), result: Ok(other) }]);
+        assert_eq!(s.read("usb:1-1", "mic.gain"), Ok(11.0), "back to what the device last confirmed");
+        assert_ne!(s.read("usb:1-1", "deesser.amount"), Ok(20.0));
+    }
+
+    #[test]
+    fn a_change_the_device_refuses_is_put_back_with_a_note() {
+        let mut s = ScanBackend::default();
+        s.upsert(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        let before = s.read("usb:1-1", "mic.gain").unwrap();
+        s.write("usb:1-1", "mic.gain", 12.0).unwrap();
+        s.write("usb:1-1", "mic.gain", 13.0).unwrap();
+        let out = s.take_outbox();
+        assert_eq!(out.len(), 2);
+        // The older answer is ignored; the newest decides.
+        s.sent("usb:1-1", vec![Sent { seq: out[0].seq, path: out[0].change.path.clone(), result: Err("gone".into()) }]);
+        assert_eq!(s.read("usb:1-1", "mic.gain"), Ok(13.0));
+        assert_eq!(s.take_notice(), None);
+        s.sent("usb:1-1", vec![Sent { seq: out[1].seq, path: out[1].change.path.clone(), result: Err("It was unplugged.".into()) }]);
+        assert_eq!(s.read("usb:1-1", "mic.gain"), Ok(before), "the value the device last confirmed is back");
+        let note = s.take_notice().unwrap();
+        assert!(note.contains("Beacn Mic") && note.contains("put back") && note.contains("It was unplugged."), "{note}");
+        assert_eq!(s.take_notice(), None, "said once");
+    }
+
+    #[test]
+    fn changes_that_cant_be_checked_are_never_queued() {
+        let mut s = ScanBackend::default();
+        let mut st = mic_settings();
+        st.values.remove("EQMicrophone.Mode");
+        s.upsert(real("1-1", DeviceKind::Mic), Some(st));
+        assert!(s.write("usb:1-1", "eq.band1.gain", 2.0).is_err(), "view unknown, so not shown and not changed");
+        assert!(matches!(s.write("usb:1-1", "mic.gain", 99.0), Err(DeviceError::OutOfRange { .. })));
+        assert!(matches!(s.write("usb:1-1", "headphones.eq.bass.amount", 1.0), Err(DeviceError::Unsupported(_))));
+        assert!(s.take_outbox().is_empty());
+        let mut busy = real("1-2", DeviceKind::Studio);
+        busy.problem = Some("busy".into());
+        s.upsert(busy, None);
+        assert!(!s.device("usb:1-2").unwrap().writable);
+        assert_eq!(s.write("usb:1-2", "mic.gain", 20.0), Err(DeviceError::Unsupported("busy".into())));
+        assert!(s.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn app_kept_settings_change_without_being_sent() {
+        let mut s = ScanBackend::default();
+        s.upsert(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        s.upsert(real("1-2", DeviceKind::Mix), None);
+        assert!(s.device("usb:1-2").unwrap().writable);
+        assert_eq!(s.write("usb:1-1", "mic.preset", 2.0), Ok(2.0));
+        assert_eq!(s.write("usb:1-2", "display.brightness", 40.0), Ok(40.0));
+        assert_eq!(s.read("usb:1-1", "mic.preset"), Ok(2.0));
+        assert_eq!(s.read("usb:1-2", "display.brightness"), Ok(40.0));
+        assert!(s.take_outbox().is_empty(), "nothing goes to a device");
+        s.remove("usb:1-2");
+        s.upsert(real("1-2", DeviceKind::Mix), None);
+        let b = crate::schema::spec_for(DeviceKind::Mix, "display.brightness").unwrap();
+        assert_eq!(s.read("usb:1-2", "display.brightness"), Ok(b.default), "forgotten once unplugged");
+    }
+
+    #[test]
+    fn a_fresh_read_replaces_changes_on_their_way() {
+        let mut s = ScanBackend::default();
+        s.upsert(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        s.write("usb:1-1", "mic.gain", 12.0).unwrap();
+        let out = s.take_outbox();
+        s.upsert(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        assert_eq!(s.in_flight(), 0);
+        let fresh = s.read("usb:1-1", "mic.gain").unwrap();
+        s.sent("usb:1-1", vec![Sent { seq: out[0].seq, path: out[0].change.path.clone(), result: Err("late".into()) }]);
+        assert_eq!(s.read("usb:1-1", "mic.gain"), Ok(fresh), "a late answer can't undo a fresh read");
+        assert_eq!(s.take_notice(), None);
+    }
+
+    #[test]
+    fn switching_view_shows_that_view_and_changes_go_there() {
+        let mut s = ScanBackend::default();
+        s.upsert(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        s.write("usb:1-1", "eq.band1.gain", 3.0).unwrap();
+        let simple = s.take_outbox();
+        assert!(simple[0].change.path.contains("Simple"));
+        s.write("usb:1-1", "eq.mode", 1.0).unwrap();
+        assert_ne!(s.read("usb:1-1", "eq.band1.gain"), Ok(3.0), "the Advanced view has its own values");
+        s.write("usb:1-1", "eq.band1.gain", -2.0).unwrap();
+        let out = s.take_outbox();
+        assert_eq!(out.len(), 2);
+        assert!(out[1].change.path.contains("Advanced"), "{}", out[1].change.path);
     }
 
     #[test]

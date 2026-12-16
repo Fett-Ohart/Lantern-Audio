@@ -318,6 +318,37 @@ ApplicationWindow {
                 demo: settings.demo
                 onTryDemo: window.setDemo(true)
             }
+
+            // A short note when a device didn't take a change. The setting
+            // has already gone back to what the device holds.
+            Rectangle {
+                id: notice
+                objectName: "devicenotice"
+                visible: DeviceHub.notice !== ""
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom; anchors.bottomMargin: 20
+                width: Math.min(parent.width - 48, noticeText.implicitWidth + 64)
+                height: noticeText.height + 24
+                radius: Math.min(window.t.radius, 12)
+                color: window.t.bg; border.color: window.t.danger
+                Txt {
+                    id: noticeText
+                    x: 16; anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width - 56; wrapMode: Text.WordWrap
+                    text: DeviceHub.notice
+                }
+                Txt {
+                    objectName: "devicenotice:close"
+                    anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
+                    text: "\u00d7"; font.pixelSize: 18; color: window.t.dim
+                    Accessible.name: "Hide this note"
+                    MouseArea { anchors.fill: parent; anchors.margins: -8; cursorShape: Qt.PointingHandCursor; onClicked: DeviceHub.clear_notice() }
+                }
+                Timer {
+                    running: notice.visible; interval: 9000
+                    onTriggered: DeviceHub.clear_notice()
+                }
+            }
         }
     }
 
