@@ -10,8 +10,9 @@ Rust, made for KDE Plasma and other Linux desktops on Wayland or X11 (SteamOS
 desktop mode included), and its layout follows the official app so it feels
 familiar.
 
-It comes with **Lantern Link**, its own way to send sound between your PCs,
-built right into the app with nothing extra to install on Linux.
+It comes with **Lantern Link**, our own product for sending sound privately
+between your PCs, built right into the app with nothing extra to install on
+Linux.
 
 > **Unofficial.** Lantern Audio is an independent project. It is not made by,
 > approved by or affiliated with Beacn. "Beacn" is only used to say which
@@ -28,8 +29,11 @@ built right into the app with nothing extra to install on Linux.
 
 ## Lantern Link
 
-Lantern Link sends sound from the PC with your Beacn gear to another of your
-PCs, for example a streaming PC, and can bring sound back the other way too.
+Lantern Link is its own product: a private, locked way to send sound between
+your PCs, for example from the PC with your Beacn gear to a streaming PC, and
+back the other way too. It's made for Lantern Audio and comes built into it.
+It's also designed to work on its own for other uses, and a standalone
+Lantern Link app is planned (not released yet).
 
 - **Built in:** it's part of Lantern Audio, on its own page. There is no
   separate program to install on Linux.
@@ -62,9 +66,10 @@ next step is trying them between two real PCs.
 It has been tested under Wine only so far, and should work on real Windows;
 that will be checked at the end.
 
-Lantern Link is Lantern Audio's own design. It does the same kind of job as
-Beacn's Link, but it shares no code with it and doesn't work with Beacn's
-Link app. Details are in [docs/LINK.md](docs/LINK.md).
+For Lantern Audio users, Lantern Link takes the place of Beacn's Link. It's
+built from scratch with our own original code, and it's unofficial and not
+made by or affiliated with Beacn. It connects Lantern apps to each other.
+Details are in [docs/LINK.md](docs/LINK.md).
 
 ## Screenshots
 
