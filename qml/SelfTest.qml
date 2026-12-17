@@ -136,6 +136,14 @@ Item {
     }
     function link() { return LinkHub.state_json ? JSON.parse(LinkHub.state_json) : ({ running: false }) }
     function wait() { step("", function () {}) }
+    // Press a device's Update firmware button, tick I understand in the
+    // consent window and press Continue.
+    function fwConsentAndGo(id) {
+        find("fwupdate:" + id).clicked()
+        var c = find("firmware:" + id).consent
+        c.understood = true
+        findIn(c.contentItem, "fwconsent:continue").clicked()
+    }
     // withPopups: grab the whole window, so open popups show too.
     function shot(file, withPopups) {
         step("screenshot " + file, function () {
@@ -1743,6 +1751,51 @@ Item {
             FirmwareUpdate.pretend("9.9.9.9", "")
             find("fwupdate:" + st.fwDev.id).clicked()
         })
+        wait()
+        shot("midnight-firmware-consent", true)
+        step("firmware update: the consent window", function () {
+            var c = find("firmware:" + st.fwDev.id).consent
+            check("pressing Update first opens Lantern's own small window", c.opened, c.visible)
+            check("nothing starts before Continue", !FirmwareUpdate.busy)
+            check("it says the app is downloaded and deleted afterwards", findIn(c.contentItem, "fwconsent:text").text.indexOf("deletes it") >= 0)
+            var l = findIn(c.contentItem, "fwconsent:link")
+            check("it links to Beacn's own download page", shown(l) && find("firmware:" + st.fwDev.id).beacnPage === "https://beacn.com/pages/downloads")
+            l.forceActiveFocus(Qt.TabFocusReason)
+            diagnostics.key(Qt.Key_Return)
+            check("the link opens Beacn's page (not in the self-test's browser)", find("firmware:" + st.fwDev.id).openedLink === "https://beacn.com/pages/downloads")
+            var go = findIn(c.contentItem, "fwconsent:continue")
+            check("Continue is greyed out until I understand is ticked", !go.enabled)
+            go.clicked()
+            check("pressing it greyed out does nothing", c.opened && !FirmwareUpdate.busy)
+            findIn(c.contentItem, "fwconsent:cancel").clicked()
+        })
+        wait()
+        step("", function () {
+            var c = find("firmware:" + st.fwDev.id).consent
+            check("Not now closes it and nothing starts", !c.visible && !FirmwareUpdate.busy && FirmwareUpdate.outcome === "")
+            find("fwupdate:" + st.fwDev.id).clicked()
+        })
+        wait()
+        step("", function () {
+            var c = find("firmware:" + st.fwDev.id).consent
+            check("it opens unticked again", c.opened && !c.understood)
+            diagnostics.key(Qt.Key_Escape)
+        })
+        wait()
+        step("", function () {
+            var c = find("firmware:" + st.fwDev.id).consent
+            check("Escape closes it and nothing starts", !c.visible && !FirmwareUpdate.busy)
+            find("fwupdate:" + st.fwDev.id).clicked()
+        })
+        wait()
+        step("", function () {
+            var c = find("firmware:" + st.fwDev.id).consent
+            var u = findIn(c.contentItem, "fwconsent:understand")
+            check("I understand can be ticked", u.flip() && c.understood)
+            var go = findIn(c.contentItem, "fwconsent:continue")
+            check("ticking it makes Continue pressable", go.enabled)
+            go.clicked()
+        })
         waitFor("pressing it shows a bar and plain words, not a window", function () {
             return FirmwareUpdate.busy && shown(find("fwbar:" + st.fwDev.id)) && find("fwtext:" + st.fwDev.id).text !== "" && !shown(find("fwupdate:" + st.fwDev.id))
         }, function () { return FirmwareUpdate.text })
@@ -1756,7 +1809,7 @@ Item {
         step("firmware update: offline", function () {
             check("after OK the button is back", shown(find("fwupdate:" + st.fwDev.id)) && !shown(find("fwmessage:" + st.fwDev.id)))
             FirmwareUpdate.pretend("9.9.9.9", "offline")
-            find("fwupdate:" + st.fwDev.id).clicked()
+            st.fwConsentAndGo(st.fwDev.id)
         })
         waitFor("with no internet it stops and says so", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome === "failed" },
                 function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
@@ -1764,14 +1817,14 @@ Item {
             check("the offline words are plain and say nothing changed", FirmwareUpdate.message.indexOf("internet") >= 0 && FirmwareUpdate.message.indexOf("Nothing was changed") >= 0, FirmwareUpdate.message)
             FirmwareUpdate.dismiss()
             FirmwareUpdate.pretend("", "")
-            find("fwupdate:" + st.fwDev.id).clicked()
+            st.fwConsentAndGo(st.fwDev.id)
         })
         waitFor("with nothing newer it says it's up to date", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome === "uptodate" },
                 function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
         step("firmware update: stop", function () {
             FirmwareUpdate.dismiss()
             FirmwareUpdate.pretend("9.9.9.9", "")
-            find("fwupdate:" + st.fwDev.id).clicked()
+            st.fwConsentAndGo(st.fwDev.id)
         })
         waitFor("Stop shows while stopping is safe", function () { return FirmwareUpdate.can_cancel && shown(find("fwstop:" + st.fwDev.id)) })
         step("", function () { FirmwareUpdate.cancel() })

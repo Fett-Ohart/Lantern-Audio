@@ -220,6 +220,15 @@ impl qobject::FirmwareUpdate {
             return;
         }
         let device = kind.to_string();
+        // A firmware backup or restore may have a device in firmware mode.
+        // Hold the same flag for the whole update, so neither starts while
+        // Beacn's app is working either.
+        let Some(mode) = crate::firmware_switch::ModeFlag::take() else {
+            self.as_mut().set_device_id(device_id.clone());
+            self.as_mut().set_outcome(QString::from("failed"));
+            self.as_mut().set_message(QString::from(&Fail::Busy.message(&device)));
+            return;
+        };
         let target = fw_update::Target { device_id: device_id.to_string(), kind: kind_from(&device), serial: serial.to_string(), firmware: firmware.to_string() };
         self.rust().cancel.store(false, Ordering::SeqCst);
         self.as_mut().set_busy(true);
@@ -268,6 +277,7 @@ impl qobject::FirmwareUpdate {
         let label = device.clone();
         let spawned = std::thread::Builder::new().name("lantern-firmware-update".into()).spawn(move || {
             let outcome = fw_update::run(job, &ui);
+            drop(mode);
             match &outcome {
                 Outcome::Failed(f) => log::warn!("firmware update didn't finish: {}", f.detail()),
                 other => log::info!("firmware update ended: {}", other.key()),

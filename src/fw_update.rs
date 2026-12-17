@@ -149,6 +149,8 @@ pub enum Fail {
     /// The device came back with the same firmware as before.
     Unchanged(String),
     Io(String),
+    /// A firmware backup or restore is using a device right now.
+    Busy,
 }
 
 impl Fail {
@@ -166,6 +168,7 @@ impl Fail {
             Fail::NotBack => format!("Your {device} hasn't come back after the update. Leave it plugged in for a minute. If it still doesn't show up, unplug it and plug it back in."),
             Fail::Unchanged(v) => format!("The update didn't take: your {device} still has firmware {v}."),
             Fail::Io(_) => "Lantern Audio couldn't write the update files. Nothing was changed.".into(),
+            Fail::Busy => "Another firmware job is running. Wait for it to finish, then try again. Nothing was changed.".into(),
         }
     }
 
