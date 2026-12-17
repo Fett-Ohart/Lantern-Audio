@@ -333,3 +333,86 @@ impl qobject::FirmwareUpdate {
         unsafe { self.as_mut().rust_mut().get_unchecked_mut() }.pretend = Some((firmware.to_string(), fail.to_string()));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    /// Copies local files instead of downloading (end-to-end test only).
+    struct LocalFiles {
+        kit: PathBuf,
+        installer: PathBuf,
+    }
+
+    impl fw_update::Fetcher for LocalFiles {
+        fn fetch(&self, what: &fw_update::Download, to: &Path, progress: &dyn Fn(f64), _: &dyn Fn() -> bool) -> Result<(), Option<Fail>> {
+            let from = if what.url == fw_update::BEACN_MAC_INSTALLER.url { &self.installer } else { &self.kit };
+            std::fs::copy(from, to).map_err(|e| Some(Fail::from_io(&e)))?;
+            progress(1.0);
+            Ok(())
+        }
+    }
+
+    struct Steps(Mutex<Vec<Step>>);
+    impl fw_update::Progress for Steps {
+        fn step(&self, s: Step) {
+            self.0.lock().unwrap().push(s);
+        }
+        fn progress(&self, _: Option<f64>) {}
+        fn cancelled(&self) -> bool {
+            false
+        }
+    }
+
+    struct NeverBack;
+    impl fw_update::SeenAfter for NeverBack {
+        fn wait_for(&self, _: &str, _: &str, _: Duration, _: &dyn Fn() -> bool) -> Option<String> {
+            None
+        }
+    }
+
+    /// The whole update as Lantern runs it after Continue, with the real
+    /// unpacking and the real hidden Darling run of Beacn's app, against
+    /// the pretend Mic. Needs LANTERN_TEST_KIT_CPIO (our Darling, packed
+    /// the way the published kit will be, built with the pretend Mic) and
+    /// LANTERN_TEST_BEACN_PKG (Beacn's Mac installer, downloaded for the
+    /// test and deleted after), so it is not part of the normal run. Until
+    /// the step inside Beacn's app is written (it needs the real Mic) the
+    /// run ends with "not ready", having changed nothing.
+    #[test]
+    #[ignore]
+    fn the_whole_update_runs_hidden_and_leaves_nothing() {
+        let kit = PathBuf::from(std::env::var("LANTERN_TEST_KIT_CPIO").unwrap());
+        let installer = PathBuf::from(std::env::var("LANTERN_TEST_BEACN_PKG").unwrap());
+        let cache = std::env::temp_dir().join(format!("lantern-e2e-{}", std::process::id()));
+        std::fs::create_dir_all(&cache).unwrap();
+        let fake_kit = fw_update::Download { url: "https://github.com/kit", min_size: 0, max_size: 1 << 31, sha256: None };
+        let job = fw_update::Job {
+            target: fw_update::Target { device_id: "mic".into(), kind: kind_from("Beacn Mic"), serial: "PRETEND0001".into(), firmware: "1.2.0.81".into() },
+            cache: cache.clone(),
+            kit: Some(fake_kit),
+            installer: fw_update::BEACN_MAC_INSTALLER,
+            fetcher: Box::new(LocalFiles { kit, installer }),
+            driver: Box::new(DarlingDriver),
+            seen: Box::new(NeverBack),
+            backup: None,
+            back_within: Duration::from_secs(1),
+        };
+        let steps = Steps(Mutex::new(Vec::new()));
+        let started = Instant::now();
+        let outcome = fw_update::run(job, &steps);
+        eprintln!("took {:?}, steps {:?}, outcome {:?}", started.elapsed(), steps.0.lock().unwrap(), outcome);
+        assert_eq!(outcome, Outcome::Failed(Fail::HelperNotReady));
+        assert_eq!(
+            *steps.0.lock().unwrap(),
+            vec![Step::Ready, Step::Helper, Step::Download, Step::Unpack, Step::Start, Step::Clean],
+            "every step up to starting Beacn's app"
+        );
+        assert!(started.elapsed() >= APP_START, "Beacn's app kept running hidden for the whole wait");
+        assert!(!fw_update::updating());
+        let left = cache.join("lantern-audio").join("firmware-update");
+        assert!(!left.exists() || std::fs::read_dir(&left).unwrap().next().is_none(), "the work folder is gone");
+        std::fs::remove_dir_all(&cache).unwrap();
+    }
+}

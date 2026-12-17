@@ -64,13 +64,18 @@ impl std::fmt::Display for UnpackError {
 pub struct Limits {
     pub max_bytes: u64,
     pub max_files: usize,
+    /// Links that start with "/" are kept. Only for our own helper kit,
+    /// whose checksum is built in: Darling's guest system has links such as
+    /// dev -> /Volumes/SystemRoot/dev that only mean something inside
+    /// Darling. Nothing is ever written through a link either way.
+    pub guest_links: bool,
 }
 
 impl Limits {
     /// Beacn's app is about 92 MB in a few dozen files today.
-    pub const BEACN_APP: Limits = Limits { max_bytes: 512 << 20, max_files: 5_000 };
+    pub const BEACN_APP: Limits = Limits { max_bytes: 512 << 20, max_files: 5_000, guest_links: false };
     /// The helper kit.
-    pub const KIT: Limits = Limits { max_bytes: 2 << 30, max_files: 200_000 };
+    pub const KIT: Limits = Limits { max_bytes: 2 << 30, max_files: 200_000, guest_links: true };
 }
 
 // ---------------------------------------------------------------- xar ------
@@ -415,7 +420,7 @@ pub fn extract_cpio_gz<R: Read>(packed: R, keep: &str, dest: &Path, limits: Limi
                 let mut t = vec![0u8; h.size as usize];
                 r.read_exact(&mut t).map_err(|_| UnpackError::NotExpected("archive cut short".into()))?;
                 let t = String::from_utf8(t).map_err(|_| UnpackError::NotExpected("archive link isn't text".into()))?;
-                if !link_stays_inside(&rel, &t) {
+                if !link_stays_inside(&rel, &t) && !(limits.guest_links && t.starts_with('/') && !t.contains("/../") && !t.ends_with("/..")) {
                     return Err(UnpackError::NotExpected(format!("archive link points outside: {}", h.name)));
                 }
                 if let Some(p) = out.parent() {
@@ -673,9 +678,25 @@ mod tests {
         let d = tmp("links");
         for target in ["../../../etc", "/etc", "../.."] {
             let gz = cpio_gz(&[("./A/app/l", 0o120777, target.as_bytes())]);
+            let r = extract_cpio_gz(&gz[..], "A/app", &d, Limits::BEACN_APP, &never);
+            assert!(matches!(r, Err(UnpackError::NotExpected(_))), "{target}: {r:?}");
+        }
+        // Our own kit keeps Darling's guest links, but still no climbing
+        // out with "..", and still nothing written through them.
+        for target in ["../../../etc", "../..", "/x/../../etc"] {
+            let gz = cpio_gz(&[("./A/app/l", 0o120777, target.as_bytes())]);
             let r = extract_cpio_gz(&gz[..], "A/app", &d, Limits::KIT, &never);
             assert!(matches!(r, Err(UnpackError::NotExpected(_))), "{target}: {r:?}");
         }
+        let g = tmp("guest");
+        let gz = cpio_gz(&[("./A/app/dev", 0o120777, b"/Volumes/SystemRoot/dev")]);
+        extract_cpio_gz(&gz[..], "A/app", &g, Limits::KIT, &never).unwrap();
+        assert_eq!(fs::read_link(g.join("app/dev")).unwrap(), Path::new("/Volumes/SystemRoot/dev"));
+        let g2 = tmp("guest2");
+        let gz = cpio_gz(&[("./A/app/d", 0o120777, b"/tmp"), ("./A/app/d/f", 0o100644, b"x")]);
+        assert!(matches!(extract_cpio_gz(&gz[..], "A/app", &g2, Limits::KIT, &never), Err(UnpackError::NotExpected(_))));
+        fs::remove_dir_all(&g).unwrap();
+        fs::remove_dir_all(&g2).unwrap();
         assert!(link_stays_inside(Path::new("app/x/l"), "../y"));
         assert!(!link_stays_inside(Path::new("app/l"), "../y"));
         fs::remove_dir_all(&d).unwrap();
@@ -694,11 +715,11 @@ mod tests {
     fn size_and_count_caps_hold() {
         let d = tmp("caps");
         let gz = cpio_gz(&[("./A/app/f", 0o100644, &[0u8; 2000])]);
-        let r = extract_cpio_gz(&gz[..], "A/app", &d, Limits { max_bytes: 1000, max_files: 10 }, &never);
+        let r = extract_cpio_gz(&gz[..], "A/app", &d, Limits { max_bytes: 1000, max_files: 10, guest_links: false }, &never);
         assert_eq!(r, Err(UnpackError::TooBig));
         let d2 = tmp("caps2");
         let gz = cpio_gz(&[("./A/app/a", 0o100644, b""), ("./A/app/b", 0o100644, b"")]);
-        let r = extract_cpio_gz(&gz[..], "A/app", &d2, Limits { max_bytes: 1000, max_files: 1 }, &never);
+        let r = extract_cpio_gz(&gz[..], "A/app", &d2, Limits { max_bytes: 1000, max_files: 1, guest_links: false }, &never);
         assert_eq!(r, Err(UnpackError::TooBig));
         fs::remove_dir_all(&d).unwrap();
         fs::remove_dir_all(&d2).unwrap();
