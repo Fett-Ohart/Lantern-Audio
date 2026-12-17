@@ -188,6 +188,12 @@ fn voice_specs(studio: bool) -> Vec<SettingSpec> {
     ];
     if studio {
         v.push(b("studio.phantom", "Phantom power (48 V)", "mic", false));
+        // The Studio's second USB port (Beacn calls it "Link"): a second
+        // computer, console or phone. Experimental until a real Studio has
+        // been tried. Driverless on is what a console or phone needs.
+        v.push(b("studio.driverless", "Driverless mode on the second port", "link", true));
+        v.push(b("studio.link_monitor", "Hear the second port in your headphones", "link", true));
+        v.push(f("studio.link_monitor_volume", "Its volume in your headphones", "link", 0.0, 100.0, 1.0, "%", 100.0));
     }
     v.push(c("eq.mode", "EQ view", "eq", SIMPLE_ADVANCED, 0));
     v.extend(eq_bands("eq", "eq"));

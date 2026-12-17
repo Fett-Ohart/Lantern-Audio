@@ -35,6 +35,7 @@ pub mod qobject {
         #[qproperty(bool, ramping)]
         #[qproperty(QString, phantom_question)]
         #[qproperty(i32, real_mic_mute)]
+        #[qproperty(QString, second_port_json)]
         type DeviceHub = super::DeviceHubRust;
 
         /// One step of a profile raising headphone volume gently. The window
@@ -49,6 +50,11 @@ pub mod qobject {
         /// Look for connected devices again.
         #[qinvokable]
         fn refresh(self: Pin<&mut DeviceHub>);
+
+        /// Ask the picked Studio again which apps on the computer on its
+        /// second port are playing. The answer updates `second_port_json`.
+        #[qinvokable]
+        fn check_second_port(self: Pin<&mut DeviceHub>);
 
         /// Turn demo mode (pretend devices) on or off.
         #[qinvokable]
@@ -205,6 +211,7 @@ pub struct DeviceHubRust {
     /// follows it, so a profile change reaches PipeWire whichever device
     /// the pages show.
     real_mic_mute: i32,
+    second_port_json: QString,
     hub: Hub,
     usb: Option<UsbWatcher>,
 }
@@ -233,6 +240,7 @@ impl Default for DeviceHubRust {
             ramping: false,
             phantom_question: QString::default(),
             real_mic_mute: -1,
+            second_port_json: QString::from("{\"known\":false,\"connected\":false,\"apps\":[],\"problem\":\"\"}"),
             hub: {
                 let mut hub = Hub::default();
                 if let Some(path) = crate::profiles::profiles_path() {
@@ -318,6 +326,10 @@ impl qobject::DeviceHub {
         self.as_mut().set_phantom_question(QString::from(&ask));
         let mute = real_mic_mute(self.hub());
         self.as_mut().set_real_mic_mute(mute);
+        let port = cur.as_ref().map(|d| self.hub().second_port_json(&d.id)).unwrap_or_else(|| crate::second_port::unknown_json().to_string());
+        if *self.second_port_json() != QString::from(&port) {
+            self.as_mut().set_second_port_json(QString::from(&port));
+        }
         let r = *self.revision();
         self.as_mut().set_revision(r.wrapping_add(1));
     }
@@ -354,6 +366,7 @@ impl qobject::DeviceHub {
                     UsbEvent::Found(info, settings) => hub.as_mut().hub_mut().usb_found(info, settings),
                     UsbEvent::Gone(id) => hub.as_mut().hub_mut().usb_gone(&id),
                     UsbEvent::Sent(id, answers) => hub.as_mut().hub_mut().usb_sent(&id, answers),
+                    UsbEvent::SecondPort(id, port) => hub.as_mut().hub_mut().usb_second_port(&id, port),
                     UsbEvent::Settled => hub.as_mut().set_scanning(false),
                     UsbEvent::Stopped => {
                         log::warn!("Stopped watching for devices; Look again starts again");
@@ -365,6 +378,16 @@ impl qobject::DeviceHub {
         });
         // SAFETY: as above.
         unsafe { self.as_mut().rust_mut().get_unchecked_mut().usb = Some(watcher) };
+        self.publish();
+    }
+
+    pub fn check_second_port(self: Pin<&mut Self>) {
+        let Some(id) = self.current() else { return };
+        if let Some(w) = &self.rust().usb
+            && w.running()
+        {
+            w.check_second_port(&id);
+        }
         self.publish();
     }
 

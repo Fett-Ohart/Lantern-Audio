@@ -77,6 +77,10 @@ impl DemoBackend {
             ("headphones.eq.left.band8.gain", -1.5),
             ("headphones.eq.right.band2.gain", 2.0),
             ("headphones.eq.right.band8.gain", -1.5),
+            // A pretend second computer is on the Studio's second port
+            // (`crate::second_port::demo`), which needs driverless mode off.
+            ("studio.driverless", 0.0),
+            ("studio.link_monitor_volume", 80.0),
         ] {
             let key = (id.clone(), k);
             if let Some(slot) = self.values.get_mut(&key) {
@@ -132,6 +136,9 @@ impl DeviceBackend for DemoBackend {
             return Err(DeviceError::Unsupported(NOT_ON_FIRMWARE.into()));
         }
         let stored = s.validate(value)?;
+        if crate::beacn_model::SHOW_ONLY.contains(&s.key) {
+            return Err(DeviceError::Unsupported(crate::beacn_model::NOT_CHANGEABLE_YET.into()));
+        }
         let old = self.values.insert((id.to_string(), s.key), stored);
         if old != Some(stored) {
             self.events.push(DeviceEvent::Changed { id: id.to_string(), key: s.key.to_string(), value: stored });

@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Lantern Audio contributors
 // The Headphones page: volume, hearing your own mic, balance, headphone
 // type and the headphone EQ. Newer firmware has a nine-band EQ for each ear
-// (or one for both); older firmware has bass, mids and treble.
+// (or one for both); older firmware has bass, mids and treble. A Studio
+// also shows its second USB port here.
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Window
@@ -17,6 +18,11 @@ Item {
     readonly property bool earEq: ({ r: DeviceHub.revision, v: DeviceHub.has("headphones.eq.left.band1.on") }).v
     readonly property bool oldEq: ({ r: DeviceHub.revision, v: DeviceHub.has("headphones.eq.bass.on") }).v
     readonly property var parts: ["on", "type", "freq", "gain", "q"]
+    // The Studio's second USB port (Beacn calls it "Link"). Shown only, not
+    // changed yet; experimental until a real Studio has been tried.
+    readonly property bool hasPort: ({ r: DeviceHub.revision, v: DeviceHub.has("studio.driverless") }).v
+    readonly property var port: JSON.parse(DeviceHub.second_port_json || "{}")
+    function onOff(key) { return ({ r: DeviceHub.revision, v: DeviceHub.value(key) }).v === 1 ? "On" : "Off" }
 
     // Turning "same EQ for both ears" on copies the left ear to the right,
     // so what you see is what both ears get.
@@ -65,6 +71,73 @@ Item {
                             KeyDrop { key: "headphones.type"; width: 180 } }
                         Toggle { key: "headphones.mono"; label: "Mono (same sound in both ears)" }
                         Toggle { key: "headphones.fx"; label: "Hear your mic with its effects" }
+                    }
+                }
+            }
+
+            Section {
+                id: portSec
+                objectName: "section:secondport"
+                visible: page.hasPort
+                title: "Second port"
+                help: "The Studio's second USB port takes a second computer, a console or a phone. Its sound can play in your headphones, and a second computer can show which of its apps are playing."
+                width: Math.min(col.width, 900); height: implicitHeight
+                Column {
+                    spacing: 10
+                    width: portSec.width - 28
+                    Row {
+                        spacing: 8
+                        Rectangle {
+                            objectName: "portexperimental"
+                            width: portTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18)
+                            Txt { id: portTag; anchors.centerIn: parent; text: "Experimental"; font.pixelSize: 11; color: page.t.accent2 }
+                        }
+                        Txt {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "Lantern Audio shows these for now and can't change them yet."
+                            font.pixelSize: 12; color: page.t.dim
+                        }
+                    }
+                    Row {
+                        spacing: 6
+                        Txt { objectName: "port:driverless"; text: "Driverless mode: " + page.onOff("studio.driverless") }
+                        Info {
+                            name: "driverless"
+                            text: "On: a console, phone or computer on the second port works without installing anything. Off: a second computer running a Link helper app can show its apps here and send each one to its own channel."
+                        }
+                    }
+                    Txt {
+                        objectName: "port:monitor"
+                        text: "Hear the second port in your headphones: " + page.onOff("studio.link_monitor")
+                              + (page.onOff("studio.link_monitor") === "On"
+                                 ? " (" + Math.round(({ r: DeviceHub.revision, v: DeviceHub.value("studio.link_monitor_volume") }).v) + "%)" : "")
+                    }
+                    Txt {
+                        objectName: "port:status"
+                        font.weight: Font.DemiBold
+                        text: page.port.problem ? page.port.problem
+                              : !page.port.known ? "Lantern Audio hasn't asked the Studio about a second computer yet."
+                              : page.port.connected ? (page.port.apps.length === 0 ? "A second computer is connected. Nothing is playing on it right now."
+                                                       : "A second computer is connected. Playing on it:")
+                              : "No second computer is sending app names. A console or phone won't, and that's fine."
+                        wrapMode: Text.Wrap; width: parent.width
+                    }
+                    Repeater {
+                        objectName: "port:apps"
+                        model: page.port.connected ? page.port.apps : []
+                        Row {
+                            id: portApp
+                            required property var modelData
+                            spacing: 10
+                            Txt { width: 260; elide: Text.ElideRight; text: portApp.modelData.name }
+                            Txt { text: portApp.modelData.channelName; color: page.t.dim }
+                        }
+                    }
+                    PillButton {
+                        objectName: "port:check"
+                        text: "Check again"
+                        visible: !({ r: DeviceHub.revision, v: DeviceHub.current_id.startsWith("demo:") }).v
+                        onClicked: DeviceHub.check_second_port()
                     }
                 }
             }

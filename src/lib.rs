@@ -34,6 +34,7 @@ pub(crate) use lantern_link::link_udp;
 mod profiles;
 mod pw_config;
 mod schema;
+mod second_port;
 mod sound_graph;
 mod sound_hub;
 mod usb_access;

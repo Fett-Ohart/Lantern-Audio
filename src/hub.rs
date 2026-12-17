@@ -14,6 +14,7 @@ use crate::demo_backend::DemoBackend;
 use crate::device_api::{DeviceBackend, DeviceError, DeviceEvent, DeviceInfo, DeviceKind};
 use crate::profiles::{Profile, ProfileStore, keepable};
 use crate::schema::{spec_for, specs_for};
+use crate::second_port::{self, SecondPort};
 use beacn_lib::audio::messages::Message;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -313,6 +314,8 @@ pub struct Hub {
     /// name. They wait for the person to say yes in the window. One entry
     /// per device, so a profile put on two Studios asks for both.
     phantom_ask: Vec<(String, String)>,
+    /// What each real Studio last said about its second port, by device id.
+    ports: HashMap<String, SecondPort>,
 }
 
 /// How much louder headphones get per step when a profile raises them.
@@ -345,6 +348,7 @@ impl Hub {
     }
 
     pub fn set_scanned(&mut self, devices: Vec<DeviceInfo>) {
+        self.ports.retain(|id, _| devices.iter().any(|d| &d.id == id));
         self.scan.set_devices(devices);
         self.fix_current();
     }
@@ -403,7 +407,30 @@ impl Hub {
         self.scan.take_notice()
     }
 
+    /// What a real Studio said about its second port.
+    pub fn usb_second_port(&mut self, id: &str, port: SecondPort) {
+        if self.scan.device(id).is_some_and(|d| d.kind == DeviceKind::Studio) {
+            self.ports.insert(id.to_string(), port);
+        }
+    }
+
+    /// The second port of a device as JSON for the window. Only a Studio
+    /// has one; a pretend Studio shows a pretend second computer.
+    pub fn second_port_json(&self, id: &str) -> String {
+        let Some(dev) = self.devices().into_iter().find(|d| d.id == id && d.kind == DeviceKind::Studio) else {
+            return second_port::unknown_json().to_string();
+        };
+        if dev.pretend {
+            return second_port::demo().to_json().to_string();
+        }
+        match self.ports.get(id) {
+            Some(p) if dev.problem.is_none() => p.to_json().to_string(),
+            _ => second_port::unknown_json().to_string(),
+        }
+    }
+
     pub fn usb_gone(&mut self, id: &str) {
+        self.ports.remove(id);
         self.scan.remove(id);
         self.fix_current();
     }
@@ -1202,6 +1229,37 @@ mod tests {
         assert!(!h.ramping());
         assert!(!h.step_ramp());
         assert_eq!(h.read("usb:1-1", "headphones.level"), Ok(spec.default));
+    }
+
+    #[test]
+    fn a_studios_second_port_shows_only_for_that_studio() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Studio), None);
+        h.usb_found(real("1-2", DeviceKind::Mic), None);
+        let unknown: Value = serde_json::from_str(&h.second_port_json("usb:1-1")).unwrap();
+        assert_eq!(unknown["known"], false);
+        let p = SecondPort::from_links(Some(vec![beacn_lib::audio::LinkedApp {
+            channel: beacn_lib::audio::LinkChannel::Link2,
+            name: "Game".into(),
+        }]));
+        h.usb_second_port("usb:1-1", p.clone());
+        h.usb_second_port("usb:1-2", p.clone()); // a Mic has none
+        let j: Value = serde_json::from_str(&h.second_port_json("usb:1-1")).unwrap();
+        assert_eq!((j["known"].clone(), j["connected"].clone(), j["apps"][0]["channelName"].clone()), (true.into(), true.into(), "Link 2".into()));
+        let mic: Value = serde_json::from_str(&h.second_port_json("usb:1-2")).unwrap();
+        assert_eq!(mic["known"], false);
+        // Unplugged: forgotten, and a new Studio at the same place starts
+        // with nothing known.
+        h.usb_gone("usb:1-1");
+        h.usb_found(real("1-1", DeviceKind::Studio), None);
+        let again: Value = serde_json::from_str(&h.second_port_json("usb:1-1")).unwrap();
+        assert_eq!(again["known"], false);
+        // A pretend Studio shows a pretend second computer.
+        h.set_demo(true);
+        let id = h.demo_mut().unwrap().plug(DeviceKind::Studio);
+        let demo: Value = serde_json::from_str(&h.second_port_json(&id)).unwrap();
+        assert_eq!(demo["connected"], true);
+        assert_eq!(demo["apps"].as_array().unwrap().len(), 3);
     }
 
     #[test]

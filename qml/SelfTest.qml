@@ -1092,6 +1092,18 @@ Item {
             check("hearing your mic with its effects can be switched", shown(find("toggle:headphones.fx")))
             check("newer firmware shows an EQ for each ear, not bass, mids and treble",
                   shown(find("eqgraph:headphones.eq.left")) && find("band:headphones.eq.bass.amount") !== null && !shown(find("band:headphones.eq.bass.amount")))
+            var port = JSON.parse(DeviceHub.second_port_json)
+            check("a Studio shows its second port, marked Experimental", shown(find("section:secondport")) && shown(find("portexperimental")))
+            check("the pretend second computer's apps show with their channels", port.connected && port.apps.length === 3
+                  && find("port:status").text.indexOf("Playing on it") >= 0, DeviceHub.second_port_json)
+            check("the second port's settings show as words", find("port:driverless").text === "Driverless mode: Off"
+                  && find("port:monitor").text.indexOf("(80%)") > 0, find("port:driverless").text + " / " + find("port:monitor").text)
+            check("the second port's settings can't be changed yet", !DeviceHub.set_value("studio.driverless", 1) && v("studio.driverless") === 0
+                  && DeviceHub.last_error.indexOf("can't change it yet") > 0, DeviceHub.last_error)
+            check("pretend gear has no Check again button", !shown(find("port:check")))
+        })
+        shot("midnight-second-port")
+        step("", function () {
             var hp = st.pageItem(4)
             hp.setLinked(true)
         })
@@ -1201,7 +1213,7 @@ Item {
 
         // Real devices, through the real USB code with simulated hardware
         step("simulated devices plugged in", function () {
-            st.simStudio = DeviceHub.sim_plug("studio")
+            st.simStudio = DeviceHub.sim_plug("studio:pc2")
             st.simMic = DeviceHub.sim_plug("mic:busy")
             check("simulated USB is on in the self-test", st.simStudio !== "" && st.simMic !== "", st.simStudio + " " + st.simMic)
         })
@@ -1220,6 +1232,10 @@ Item {
             check("the Studio's settings are read from it", near(v("mic.gain"), 30) && near(v("light.mode"), 0) && DeviceHub.has("eq.band9.freq"),
                   v("mic.gain"))
             check("a Studio that was read can be changed", DeviceHub.current_writable)
+            var sp = JSON.parse(DeviceHub.second_port_json)
+            check("the Studio says which apps on its second computer are playing", sp.known && sp.connected && sp.apps.length === 3
+                  && sp.apps[0].name === "Game" && sp.apps[0].channelName === "Link 1", DeviceHub.second_port_json)
+            check("the Studio's second-port settings are read from it", DeviceHub.has("studio.driverless") && v("studio.driverless") === 1)
             check("a change shows at once", DeviceHub.set_value("mic.gain", 20) && near(v("mic.gain"), 20), v("mic.gain"))
             check("a change outside the Studio's range is refused", !DeviceHub.set_value("mic.gain", 70) && near(v("mic.gain"), 20)
                   && DeviceHub.last_error !== "", DeviceHub.last_error)
