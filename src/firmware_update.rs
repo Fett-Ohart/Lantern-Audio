@@ -399,6 +399,12 @@ mod tests {
             backup: None,
             back_within: Duration::from_secs(1),
         };
+        // The pretend Mic's own log (counts and sizes only): when given,
+        // Beacn's app must have got as far as it can without the real Mic.
+        let pretend_log = std::env::var_os("LANTERN_TEST_PRETEND_LOG").map(PathBuf::from);
+        if let Some(l) = &pretend_log {
+            std::fs::write(l, "").unwrap();
+        }
         let steps = Steps(Mutex::new(Vec::new()));
         let started = Instant::now();
         let outcome = fw_update::run(job, &steps);
@@ -411,6 +417,10 @@ mod tests {
         );
         assert!(started.elapsed() >= APP_START, "Beacn's app kept running hidden for the whole wait");
         assert!(!fw_update::updating());
+        if let Some(l) = &pretend_log {
+            let seen = std::fs::read_to_string(l).unwrap();
+            assert!(seen.contains("command 80"), "Beacn's app didn't reach the pretend Mic:\n{seen}");
+        }
         let left = cache.join("lantern-audio").join("firmware-update");
         assert!(!left.exists() || std::fs::read_dir(&left).unwrap().next().is_none(), "the work folder is gone");
         std::fs::remove_dir_all(&cache).unwrap();
