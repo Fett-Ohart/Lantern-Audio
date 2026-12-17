@@ -17,7 +17,9 @@ Flickable {
     signal tryDemo()
     // Lantern checks a device's firmware itself after an update, from what
     // this page sees.
-    onDevicesChanged: { for (const d of devices) if (d.demo !== true) FirmwareUpdate.seen(d.serial, d.firmware) }
+    // The whole list goes at once, so a device missing from it reads as
+    // unplugged.
+    onDevicesChanged: FirmwareUpdate.seen_all(devices.filter((d) => d.demo !== true && d.serial).map((d) => d.serial + "\t" + (d.firmware || "")).join("\n"))
     readonly property var t: Theme.c
     // A device that can't be opened for lack of permission brings up the
     // allow button; it stays up afterwards to show how it went, until the

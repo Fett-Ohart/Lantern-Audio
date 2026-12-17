@@ -93,6 +93,9 @@ impl Drop for HiddenScreen {
     }
 }
 
+/// How long Darling gets to shut down by itself.
+const SHUTDOWN_WITHIN: Duration = Duration::from_secs(15);
+
 /// Darling running Beacn's app on a hidden screen. Dropping it stops
 /// everything it started.
 pub struct HiddenSession {
@@ -170,13 +173,17 @@ impl HiddenSession {
     /// process of this session is left. Returns how many leftovers had to
     /// be stopped by force (0 when Darling shut down cleanly).
     pub fn stop(&mut self) -> usize {
-        let _ = self
-            .command()
-            .arg("shutdown")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        // Darling's own shutdown, with a time limit: if Darling itself is
+        // frozen it would wait forever, and the leftovers are stopped below
+        // anyway.
+        if let Ok(mut c) = self.command().arg("shutdown").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+            let deadline = Instant::now() + SHUTDOWN_WITHIN;
+            while matches!(c.try_wait(), Ok(None)) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            let _ = c.kill();
+            let _ = c.wait();
+        }
         if let Some(mut c) = self.app.take() {
             let deadline = Instant::now() + Duration::from_secs(10);
             while matches!(c.try_wait(), Ok(None)) && Instant::now() < deadline {

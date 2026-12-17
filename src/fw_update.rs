@@ -151,6 +151,10 @@ pub enum Fail {
     Io(String),
     /// A firmware backup or restore is using a device right now.
     Busy,
+    /// The device was unplugged before Beacn's app reached it.
+    Unplugged,
+    /// Not a device this updater knows (it only takes the four Beacn models).
+    WrongModel,
 }
 
 impl Fail {
@@ -169,6 +173,8 @@ impl Fail {
             Fail::Unchanged(v) => format!("The update didn't take: your {device} still has firmware {v}."),
             Fail::Io(_) => "Lantern Audio couldn't write the update files. Nothing was changed.".into(),
             Fail::Busy => "Another firmware job is running. Wait for it to finish, then try again. Nothing was changed.".into(),
+            Fail::Unplugged => format!("Your {device} was unplugged, so the update stopped. Nothing was changed. Plug it back in and try again."),
+            Fail::WrongModel => "Lantern Audio can't update this device, so it didn't start. Nothing was changed.".into(),
         }
     }
 
@@ -417,6 +423,8 @@ pub struct DriverEnv<'a> {
     /// Beacn's app (`BEACN.app`), unpacked.
     pub app: &'a Path,
     pub target: &'a Target,
+    /// Lantern's own view of the devices plugged in.
+    pub seen: &'a dyn SeenAfter,
 }
 
 /// How the driver's part ended.
@@ -459,6 +467,9 @@ impl Driver for PretendDriver {
             if ui.cancelled() {
                 return Err(None);
             }
+            if !env.seen.present(&env.target.serial) {
+                return Err(Some(Fail::Unplugged));
+            }
             ui.progress(Some(i as f64 / 5.0));
             std::thread::sleep(self.step_time);
         }
@@ -480,6 +491,12 @@ impl Driver for PretendDriver {
 /// with this serial to show up and returns its firmware version.
 pub trait SeenAfter: Send {
     fn wait_for(&self, serial: &str, before: &str, timeout: Duration, cancelled: &dyn Fn() -> bool) -> Option<String>;
+
+    /// False once Lantern's own device list no longer has this serial (the
+    /// device was unplugged). Only asked before the device is updated.
+    fn present(&self, _serial: &str) -> bool {
+        true
+    }
 }
 
 /// The private work folder, removed when dropped.
@@ -544,6 +561,27 @@ pub struct Job {
     pub backup: Option<Box<dyn FnOnce(&Target) -> Result<(), String> + Send>>,
     /// How long to wait for the device to come back.
     pub back_within: Duration,
+    /// Free space needed in the cache folder at the start (bytes); 0 skips
+    /// the check.
+    pub need_space: u64,
+}
+
+/// Free space the real update needs for a moment: our helper (about 430 MB
+/// unpacked), Beacn's installer and app (about 340 MB) and the copy Darling
+/// makes of itself (about 410 MB) don't all exist at once; the most at one
+/// time is about 930 MB.
+pub const NEED_SPACE: u64 = 1 << 30;
+
+/// Free bytes where `path` lives, from `df` (on every Linux, busybox too).
+/// None when it can't tell, and then the update just goes ahead.
+pub fn free_bytes(path: &Path) -> Option<u64> {
+    let out = Command::new("df").arg("-Pk").arg(path).env_clear().env("PATH", "/usr/bin:/bin").env("LC_ALL", "C").stderr(Stdio::null()).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let kb: u64 = text.lines().nth(1)?.split_whitespace().nth(3)?.parse().ok()?;
+    Some(kb * 1024)
 }
 
 /// Clears [`UPDATING`] however the update ends.
@@ -589,6 +627,9 @@ fn run_in(mut job: Job, work: &Path, ui: &dyn Progress) -> Outcome {
         };
     }
     let Some(kit_download) = job.kit.clone() else { return Outcome::Failed(Fail::HelperNotReady) };
+    if job.need_space > 0 && free_bytes(work).is_some_and(|free| free < job.need_space) {
+        return Outcome::Failed(Fail::NoSpace);
+    }
     if let Some(backup) = job.backup.take() {
         ui.step(Step::Backup);
         ui.progress(None);
@@ -623,9 +664,23 @@ fn run_in(mut job: Job, work: &Path, ui: &dyn Progress) -> Outcome {
         return Outcome::Cancelled;
     }
 
+    if !job.seen.present(&job.target.serial) {
+        return Outcome::Failed(Fail::Unplugged);
+    }
+
     let _holding = Holding::take();
-    let env = DriverEnv { work, kit: &kit, app: &app, target: &job.target };
-    let end = stop!(job.driver.run(&env, ui));
+    let env = DriverEnv { work, kit: &kit, app: &app, target: &job.target, seen: job.seen.as_ref() };
+    let end = match job.driver.run(&env, ui) {
+        Ok(end) => end,
+        Err(None) => return Outcome::Cancelled,
+        // A full disk inside Darling shows up as the app not starting;
+        // say what really happened.
+        Err(Some(Fail::Helper(why))) if free_bytes(work).is_some_and(|free| free < 64 << 20) => {
+            log::warn!("the helper stopped with the disk nearly full: {why}");
+            return Outcome::Failed(Fail::NoSpace);
+        }
+        Err(Some(f)) => return Outcome::Failed(f),
+    };
     if end == DriverEnd::UpToDate {
         return Outcome::UpToDate;
     }
@@ -731,6 +786,7 @@ mod tests {
             seen: Box::new(PretendSeen { seen }),
             backup: None,
             back_within: Duration::from_millis(300),
+            need_space: 0,
         }
     }
 
@@ -870,5 +926,136 @@ mod tests {
             assert!(!t.is_empty() && t.len() < 90, "{t}");
             assert!(!t.to_lowercase().contains("darling"), "{t}");
         }
+    }
+
+    /// What every failed run must leave: the device never reached, the work
+    /// folder gone, and plain words that say nothing was changed.
+    fn failed_safely(cache: &Path, ui: &Recorder, out: &Outcome, want: Fail) {
+        assert_eq!(*out, Outcome::Failed(want.clone()));
+        let steps = ui.steps.lock().unwrap().clone();
+        assert!(!steps.contains(&Step::Update) && !steps.contains(&Step::Check), "{want:?}: {steps:?}");
+        assert_eq!(steps.last(), Some(&Step::Clean), "{want:?}");
+        assert!(!cache.join("lantern-audio/firmware-update").exists(), "{want:?}: work folder left");
+        let words = out.message("Mic");
+        assert!(words.contains("Nothing was changed"), "{words}");
+        for jargon in ["Darling", "curl", "cpio", "pkg", "errno", "os error"] {
+            assert!(!words.contains(jargon), "{words}");
+        }
+        assert!(!updating());
+    }
+
+    /// Writes part of the file, then the connection drops.
+    struct BreaksOff;
+    impl Fetcher for BreaksOff {
+        fn fetch(&self, _: &Download, to: &Path, progress: &dyn Fn(f64), _: &dyn Fn() -> bool) -> Result<(), Option<Fail>> {
+            fs::write(to, vec![7u8; 4096]).unwrap();
+            progress(0.4);
+            Err(Some(Fail::Download("curl ended with Some(18)".into())))
+        }
+    }
+
+    /// The disk fills up while downloading.
+    struct DiskFull;
+    impl Fetcher for DiskFull {
+        fn fetch(&self, _: &Download, _: &Path, _: &dyn Fn(f64), _: &dyn Fn() -> bool) -> Result<(), Option<Fail>> {
+            Err(Some(Fail::from_io(&io::Error::from_raw_os_error(28))))
+        }
+    }
+
+    #[test]
+    fn broken_and_damaged_downloads_stop_before_beacns_app_runs() {
+        let cache = tmp("broken");
+        // The connection drops part way.
+        let ui = Recorder::default();
+        let mut j = job(&cache, Some("2"), None);
+        j.fetcher = Box::new(BreaksOff);
+        let out = run(j, &ui);
+        failed_safely(&cache, &ui, &out, Fail::Download("curl ended with Some(18)".into()));
+
+        // Beacn's installer arrives cut short, or as something else of the
+        // same size: unpacking refuses it and the app never starts.
+        let (_, _, good) = pretend::downloads();
+        let pkg = good.files[1].1.clone();
+        let mut garbage = pkg.clone();
+        for (i, b) in garbage.iter_mut().enumerate() {
+            *b = (i * 31 % 251) as u8;
+        }
+        for (name, bad) in [("cut short", pkg[..pkg.len() / 2].to_vec()), ("garbage", garbage)] {
+            let ui = Recorder::default();
+            let mut j = job(&cache, Some("2"), None);
+            let (_, _, mut f) = pretend::downloads();
+            f.files[1].1 = bad;
+            j.fetcher = Box::new(f);
+            let out = run(j, &ui);
+            assert!(matches!(out, Outcome::Failed(Fail::NotExpected(_))), "{name}: {out:?}");
+            let steps = ui.steps.lock().unwrap().clone();
+            assert!(!steps.contains(&Step::Start), "{name}: {steps:?}");
+            failed_safely(&cache, &ui, &out, match out.clone() { Outcome::Failed(f) => f, _ => unreachable!() });
+        }
+        fs::remove_dir_all(&cache).unwrap();
+    }
+
+    #[test]
+    fn a_full_disk_stops_with_plain_words() {
+        let cache = tmp("full");
+        // Too little room to start: nothing is downloaded at all.
+        let ui = Recorder::default();
+        let mut j = job(&cache, Some("2"), None);
+        j.need_space = u64::MAX;
+        let out = run(j, &ui);
+        failed_safely(&cache, &ui, &out, Fail::NoSpace);
+        assert_eq!(*ui.steps.lock().unwrap(), vec![Step::Ready, Step::Clean]);
+        assert!(out.message("Mic").contains("disk space"));
+        // Room at the start, but the disk fills up on the way.
+        let ui = Recorder::default();
+        let mut j = job(&cache, Some("2"), None);
+        j.need_space = 1;
+        j.fetcher = Box::new(DiskFull);
+        let out = run(j, &ui);
+        failed_safely(&cache, &ui, &out, Fail::NoSpace);
+        assert!(free_bytes(&cache).is_some_and(|b| b > 0), "df answers on this system");
+        fs::remove_dir_all(&cache).unwrap();
+    }
+
+    /// Lantern's device list loses the device after `after` looks.
+    struct GoneAfter {
+        looks: std::sync::atomic::AtomicUsize,
+        after: usize,
+        inner: PretendSeen,
+    }
+    impl SeenAfter for GoneAfter {
+        fn wait_for(&self, serial: &str, before: &str, timeout: Duration, cancelled: &dyn Fn() -> bool) -> Option<String> {
+            self.inner.wait_for(serial, before, timeout, cancelled)
+        }
+        fn present(&self, _: &str) -> bool {
+            self.looks.fetch_add(1, Ordering::SeqCst) < self.after
+        }
+    }
+
+    #[test]
+    fn unplugging_before_the_device_is_reached_stops_safely() {
+        let cache = tmp("unplug");
+        for after in [0, 2] {
+            let ui = Recorder::default();
+            let mut j = job(&cache, Some("2"), None);
+            let seen = Arc::new(Mutex::new(None));
+            j.driver = Box::new(PretendDriver { new_firmware: Some("2".into()), fail: None, seen: seen.clone(), step_time: Duration::ZERO });
+            j.seen = Box::new(GoneAfter { looks: Default::default(), after, inner: PretendSeen { seen: seen.clone() } });
+            let out = run(j, &ui);
+            failed_safely(&cache, &ui, &out, Fail::Unplugged);
+            assert!(seen.lock().unwrap().is_none(), "the pretend device was never updated");
+            assert_eq!(ui.steps.lock().unwrap().contains(&Step::Start), after > 0, "unplugged {} Beacn's app started", if after > 0 { "after" } else { "before" });
+        }
+        assert_eq!(
+            Fail::Unplugged.message("Mic"),
+            "Your Mic was unplugged, so the update stopped. Nothing was changed. Plug it back in and try again."
+        );
+        fs::remove_dir_all(&cache).unwrap();
+    }
+
+    #[test]
+    fn a_model_the_updater_doesnt_know_gets_plain_words() {
+        let words = Fail::WrongModel.message("Beacn Something");
+        assert_eq!(words, "Lantern Audio can't update this device, so it didn't start. Nothing was changed.");
     }
 }

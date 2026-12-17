@@ -48,9 +48,11 @@ pub mod qobject {
         #[qinvokable]
         fn cancel(self: Pin<&mut FirmwareUpdate>);
 
-        /// The window reports each device it sees.
+        /// The window reports every device it sees, all at once, whenever
+        /// its list changes: one "serial<tab>firmware" line each. A device
+        /// missing from the list has been unplugged.
         #[qinvokable]
-        fn seen(self: &FirmwareUpdate, serial: &QString, firmware: &QString);
+        fn seen_all(self: &FirmwareUpdate, list: &QString);
 
         /// Clear the last outcome (the window's Close button).
         #[qinvokable]
@@ -75,8 +77,36 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// Devices the window has reported: serial, firmware, when.
-type SeenList = Arc<Mutex<Vec<(String, String, Instant)>>>;
+/// Devices the window has reported.
+#[derive(Default)]
+struct Seen {
+    /// Serial, firmware, when.
+    reports: Vec<(String, String, Instant)>,
+    /// The serials in the window's newest list, or None before its first.
+    now: Option<Vec<String>>,
+}
+
+type SeenList = Arc<Mutex<Seen>>;
+
+impl Seen {
+    fn take_list(&mut self, list: &str) {
+        let mut now = Vec::new();
+        self.reports.retain(|(_, _, at)| at.elapsed() < Duration::from_secs(600));
+        for line in list.lines().take(32) {
+            let (serial, firmware) = line.split_once('\t').unwrap_or((line, ""));
+            if serial.is_empty() {
+                continue;
+            }
+            now.push(serial.to_string());
+            self.reports.push((serial.to_string(), firmware.to_string(), Instant::now()));
+        }
+        if self.reports.len() > 200 {
+            let extra = self.reports.len() - 200;
+            self.reports.drain(..extra);
+        }
+        self.now = Some(now);
+    }
+}
 
 pub struct FirmwareUpdateRust {
     busy: bool,
@@ -114,8 +144,10 @@ impl Default for FirmwareUpdateRust {
     }
 }
 
-fn kind_from(label: &str) -> DeviceKind {
-    DeviceKind::ALL.into_iter().find(|k| k.label() == label).unwrap_or(DeviceKind::Mic)
+/// The model from the window's label ("Beacn Mic", ...); None for anything
+/// else, which the updater refuses rather than guess.
+fn kind_from(label: &str) -> Option<DeviceKind> {
+    DeviceKind::ALL.into_iter().find(|k| k.label() == label)
 }
 
 /// Sends progress to the window from the worker thread.
@@ -161,7 +193,7 @@ impl SeenAfter for FromWindow {
         let from = Instant::now();
         let mut same = None;
         while from.elapsed() < timeout && !cancelled() {
-            for (s, v, at) in self.seen.lock().unwrap().iter() {
+            for (s, v, at) in self.seen.lock().unwrap().reports.iter() {
                 if s == serial && *at >= from && !v.is_empty() {
                     if v != before {
                         return Some(v.clone());
@@ -172,6 +204,13 @@ impl SeenAfter for FromWindow {
             std::thread::sleep(Duration::from_millis(250));
         }
         same
+    }
+
+    fn present(&self, serial: &str) -> bool {
+        match &self.seen.lock().unwrap().now {
+            Some(now) => now.iter().any(|s| s == serial),
+            None => true,
+        }
     }
 }
 
@@ -203,6 +242,10 @@ impl fw_update::Driver for DarlingDriver {
                 session.stop();
                 return Err(Some(Fail::Helper("Beacn's app closed while starting".into())));
             }
+            if !env.seen.present(&env.target.serial) {
+                session.stop();
+                return Err(Some(Fail::Unplugged));
+            }
             std::thread::sleep(Duration::from_millis(250));
         }
         // Pressing Update inside Beacn's app and following its progress
@@ -220,6 +263,12 @@ impl qobject::FirmwareUpdate {
             return;
         }
         let device = kind.to_string();
+        let Some(model) = kind_from(&device) else {
+            self.as_mut().set_device_id(device_id.clone());
+            self.as_mut().set_outcome(QString::from("failed"));
+            self.as_mut().set_message(QString::from(&Fail::WrongModel.message(&device)));
+            return;
+        };
         // A firmware backup or restore may have a device in firmware mode.
         // Hold the same flag for the whole update, so neither starts while
         // Beacn's app is working either.
@@ -229,7 +278,7 @@ impl qobject::FirmwareUpdate {
             self.as_mut().set_message(QString::from(&Fail::Busy.message(&device)));
             return;
         };
-        let target = fw_update::Target { device_id: device_id.to_string(), kind: kind_from(&device), serial: serial.to_string(), firmware: firmware.to_string() };
+        let target = fw_update::Target { device_id: device_id.to_string(), kind: model, serial: serial.to_string(), firmware: firmware.to_string() };
         self.rust().cancel.store(false, Ordering::SeqCst);
         self.as_mut().set_busy(true);
         self.as_mut().set_device_id(device_id.clone());
@@ -258,6 +307,7 @@ impl qobject::FirmwareUpdate {
                     seen: Box::new(fw_update::PretendSeen { seen }),
                     backup: None,
                     back_within: Duration::from_secs(5),
+                    need_space: 0,
                 }
             }
             None => Job {
@@ -270,6 +320,7 @@ impl qobject::FirmwareUpdate {
                 seen: Box::new(FromWindow { seen: self.rust().seen.clone() }),
                 backup: None,
                 back_within: Duration::from_secs(120),
+                need_space: fw_update::NEED_SPACE,
             },
         };
         let ui = ToWindow { qt: self.qt_thread(), cancel: self.rust().cancel.clone(), device: device.clone(), current: Mutex::new(Step::Ready) };
@@ -308,13 +359,8 @@ impl qobject::FirmwareUpdate {
         }
     }
 
-    pub fn seen(&self, serial: &QString, firmware: &QString) {
-        let mut list = self.rust().seen.lock().unwrap();
-        list.retain(|(_, _, at)| at.elapsed() < Duration::from_secs(600));
-        list.push((serial.to_string(), firmware.to_string(), Instant::now()));
-        if list.len() > 200 {
-            list.remove(0);
-        }
+    pub fn seen_all(&self, list: &QString) {
+        self.rust().seen.lock().unwrap().take_list(&list.to_string());
     }
 
     pub fn dismiss(mut self: Pin<&mut Self>) {
@@ -338,6 +384,7 @@ impl qobject::FirmwareUpdate {
 mod tests {
     use super::*;
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::AtomicBool;
 
     /// Copies local files instead of downloading (end-to-end test only).
     struct LocalFiles {
@@ -354,21 +401,68 @@ mod tests {
         }
     }
 
-    struct Steps(Mutex<Vec<Step>>);
+    /// Records the steps; can be told to stop.
+    #[derive(Default)]
+    struct Steps {
+        seen: Mutex<Vec<(Step, Instant)>>,
+        stop: AtomicBool,
+    }
+    impl Steps {
+        fn list(&self) -> Vec<Step> {
+            self.seen.lock().unwrap().iter().map(|(s, _)| *s).collect()
+        }
+        fn since(&self, step: Step) -> Option<Duration> {
+            self.seen.lock().unwrap().iter().find(|(s, _)| *s == step).map(|(_, at)| at.elapsed())
+        }
+    }
     impl fw_update::Progress for Steps {
         fn step(&self, s: Step) {
-            self.0.lock().unwrap().push(s);
+            self.seen.lock().unwrap().push((s, Instant::now()));
         }
         fn progress(&self, _: Option<f64>) {}
         fn cancelled(&self) -> bool {
-            false
+            self.stop.load(Ordering::SeqCst)
         }
     }
 
-    struct NeverBack;
-    impl fw_update::SeenAfter for NeverBack {
+    /// The device never comes back; `gone` says it was unplugged.
+    #[derive(Default)]
+    struct TestSeen {
+        gone: Arc<AtomicBool>,
+    }
+    impl fw_update::SeenAfter for TestSeen {
         fn wait_for(&self, _: &str, _: &str, _: Duration, _: &dyn Fn() -> bool) -> Option<String> {
             None
+        }
+        fn present(&self, _: &str) -> bool {
+            !self.gone.load(Ordering::SeqCst)
+        }
+    }
+
+    /// What goes wrong part way in the end-to-end runs.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Trouble {
+        None,
+        /// Beacn's app is killed while it runs.
+        Crash,
+        /// Every process of the hidden run freezes (Darling too).
+        Freeze,
+        /// The Mic is unplugged.
+        Unplug,
+        /// The person presses Stop.
+        Stop,
+        /// Beacn's installer arrives cut short.
+        CutShort,
+    }
+
+    /// Our processes that belong to a hidden run under `cache`.
+    fn run_processes(cache: &Path) -> Vec<u32> {
+        crate::fw_darling::session_processes(&cache.join("lantern-audio/firmware-update/darling-prefix"))
+    }
+
+    fn signal_all(pids: &[u32], sig: &str) {
+        for p in pids {
+            let _ = std::process::Command::new("kill").args([sig, &p.to_string()]).status();
         }
     }
 
@@ -377,52 +471,213 @@ mod tests {
     /// the pretend Mic. Needs LANTERN_TEST_KIT_CPIO (our Darling, packed
     /// the way the published kit will be, built with the pretend Mic) and
     /// LANTERN_TEST_BEACN_PKG (Beacn's Mac installer, downloaded for the
-    /// test and deleted after), so it is not part of the normal run. Until
-    /// the step inside Beacn's app is written (it needs the real Mic) the
-    /// run ends with "not ready", having changed nothing.
-    #[test]
-    #[ignore]
-    fn the_whole_update_runs_hidden_and_leaves_nothing() {
+    /// test and deleted after), so these tests are not part of the normal
+    /// run. LANTERN_TEST_PRETEND_LOG is the pretend Mic's log (counts and
+    /// sizes only); LANTERN_TEST_CACHE puts the work folder somewhere else
+    /// (a small disk, to fill it). Until the step inside Beacn's app is
+    /// written (it needs the real Mic) a run without trouble ends with
+    /// "not ready", having changed nothing.
+    fn end_to_end(trouble: Trouble) -> (Outcome, Vec<Step>, Duration) {
         let kit = PathBuf::from(std::env::var("LANTERN_TEST_KIT_CPIO").unwrap());
-        let installer = PathBuf::from(std::env::var("LANTERN_TEST_BEACN_PKG").unwrap());
-        let cache = std::env::temp_dir().join(format!("lantern-e2e-{}", std::process::id()));
+        let mut installer = PathBuf::from(std::env::var("LANTERN_TEST_BEACN_PKG").unwrap());
+        let base = std::env::var_os("LANTERN_TEST_CACHE").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+        let cache = base.join(format!("lantern-e2e-{}-{trouble:?}", std::process::id()));
         std::fs::create_dir_all(&cache).unwrap();
+        let mut cut = None;
+        if trouble == Trouble::CutShort {
+            let c = std::env::temp_dir().join(format!("lantern-e2e-cut-{}.pkg", std::process::id()));
+            let len = std::fs::metadata(&installer).unwrap().len();
+            let mut from = std::fs::File::open(&installer).unwrap();
+            std::io::copy(&mut std::io::Read::take(&mut from, len * 2 / 3), &mut std::fs::File::create(&c).unwrap()).unwrap();
+            installer = c.clone();
+            cut = Some(c);
+        }
         let fake_kit = fw_update::Download { url: "https://github.com/kit", min_size: 0, max_size: 1 << 31, sha256: None };
+        let gone = Arc::new(AtomicBool::new(false));
         let job = fw_update::Job {
-            target: fw_update::Target { device_id: "mic".into(), kind: kind_from("Beacn Mic"), serial: "PRETEND0001".into(), firmware: "1.2.0.81".into() },
+            target: fw_update::Target { device_id: "mic".into(), kind: kind_from("Beacn Mic").unwrap(), serial: "PRETEND0001".into(), firmware: "1.2.0.81".into() },
             cache: cache.clone(),
             kit: Some(fake_kit),
             installer: fw_update::BEACN_MAC_INSTALLER,
             fetcher: Box::new(LocalFiles { kit, installer }),
             driver: Box::new(DarlingDriver),
-            seen: Box::new(NeverBack),
+            seen: Box::new(TestSeen { gone: gone.clone() }),
             backup: None,
             back_within: Duration::from_secs(1),
+            need_space: 0,
         };
-        // The pretend Mic's own log (counts and sizes only): when given,
-        // Beacn's app must have got as far as it can without the real Mic.
         let pretend_log = std::env::var_os("LANTERN_TEST_PRETEND_LOG").map(PathBuf::from);
         if let Some(l) = &pretend_log {
             std::fs::write(l, "").unwrap();
         }
-        let steps = Steps(Mutex::new(Vec::new()));
+        let pretend_stopped = pretend_log.as_ref().map(|l| l.with_file_name("STOPPED"));
+        if let Some(s) = &pretend_stopped {
+            let _ = std::fs::remove_file(s);
+        }
+        let steps = Arc::new(Steps::default());
+        // Makes the trouble happen 12 s after Beacn's app starts, once it
+        // is talking to the pretend Mic.
+        let done = Arc::new(AtomicBool::new(false));
+        let meddler = {
+            let (steps, done, cache, gone, stopped) = (steps.clone(), done.clone(), cache.clone(), gone.clone(), pretend_stopped.clone());
+            std::thread::spawn(move || {
+                while !done.load(Ordering::SeqCst) && steps.since(Step::Start).is_none_or(|t| t < Duration::from_secs(12)) {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                if done.load(Ordering::SeqCst) {
+                    return;
+                }
+                let pids = run_processes(&cache);
+                match trouble {
+                    Trouble::Crash => {
+                        let app: Vec<u32> = pids
+                            .iter()
+                            .copied()
+                            .filter(|p| std::fs::read(format!("/proc/{p}/cmdline")).is_ok_and(|c| String::from_utf8_lossy(&c).contains("BEACN.app")))
+                            .collect();
+                        assert!(!app.is_empty(), "Beacn's app is running");
+                        signal_all(&app, "-KILL");
+                    }
+                    Trouble::Freeze => signal_all(&pids, "-STOP"),
+                    Trouble::Unplug => {
+                        if let Some(s) = &stopped {
+                            std::fs::write(s, "unplugged by the test\n").unwrap();
+                        }
+                        gone.store(true, Ordering::SeqCst);
+                    }
+                    Trouble::Stop => steps.stop.store(true, Ordering::SeqCst),
+                    Trouble::None | Trouble::CutShort => {}
+                }
+            })
+        };
         let started = Instant::now();
-        let outcome = fw_update::run(job, &steps);
-        eprintln!("took {:?}, steps {:?}, outcome {:?}", started.elapsed(), steps.0.lock().unwrap(), outcome);
-        assert_eq!(outcome, Outcome::Failed(Fail::HelperNotReady));
-        assert_eq!(
-            *steps.0.lock().unwrap(),
-            vec![Step::Ready, Step::Helper, Step::Download, Step::Unpack, Step::Start, Step::Clean],
-            "every step up to starting Beacn's app"
-        );
-        assert!(started.elapsed() >= APP_START, "Beacn's app kept running hidden for the whole wait");
+        let outcome = fw_update::run(job, steps.as_ref());
+        let took = started.elapsed();
+        done.store(true, Ordering::SeqCst);
+        meddler.join().unwrap();
+        let list = steps.list();
+        eprintln!("{trouble:?}: took {took:?}, steps {list:?}, outcome {outcome:?}");
+
+        // However it ended: nothing of the hidden run is left running,
+        // the work folder is gone, Lantern isn't stuck "updating", and the
+        // pretend Mic got nothing that looks like firmware.
+        std::thread::sleep(Duration::from_secs(2));
+        assert!(run_processes(&cache).is_empty(), "{trouble:?}: processes left: {:?}", run_processes(&cache));
         assert!(!fw_update::updating());
+        let left = cache.join("lantern-audio").join("firmware-update");
+        assert!(!left.exists(), "{trouble:?}: the work folder is left");
+        assert_eq!(list.last(), Some(&Step::Clean));
+        assert!(!list.contains(&Step::Update));
         if let Some(l) = &pretend_log {
             let seen = std::fs::read_to_string(l).unwrap();
-            assert!(seen.contains("command 80"), "Beacn's app didn't reach the pretend Mic:\n{seen}");
+            for sign in ["possible firmware data", "dense", "UNANSWERED message"] {
+                assert!(!seen.contains(sign), "{trouble:?}: the pretend Mic saw {sign}");
+            }
+            if list.contains(&Step::Start) && outcome != Outcome::Failed(Fail::NoSpace) {
+                assert!(seen.contains("command 80"), "{trouble:?}: Beacn's app didn't reach the pretend Mic:\n{seen}");
+            }
         }
-        let left = cache.join("lantern-audio").join("firmware-update");
-        assert!(!left.exists() || std::fs::read_dir(&left).unwrap().next().is_none(), "the work folder is gone");
+        if let Some(s) = &pretend_stopped {
+            let _ = std::fs::remove_file(s);
+        }
+        if let Some(c) = cut {
+            std::fs::remove_file(c).unwrap();
+        }
+        let message = outcome.message("Beacn Mic");
+        if !matches!(outcome, Outcome::Failed(Fail::HelperNotReady)) {
+            assert!(message.contains("Nothing was changed"), "{message}");
+        }
         std::fs::remove_dir_all(&cache).unwrap();
+        (outcome, list, took)
+    }
+
+    const UP_TO_START: [Step; 5] = [Step::Ready, Step::Helper, Step::Download, Step::Unpack, Step::Start];
+
+    #[test]
+    #[ignore]
+    fn the_whole_update_runs_hidden_and_leaves_nothing() {
+        let (outcome, steps, took) = end_to_end(Trouble::None);
+        assert_eq!(outcome, Outcome::Failed(Fail::HelperNotReady));
+        assert_eq!(steps, [&UP_TO_START[..], &[Step::Clean]].concat(), "every step up to starting Beacn's app");
+        assert!(took >= APP_START, "Beacn's app kept running hidden for the whole wait");
+    }
+
+    #[test]
+    #[ignore]
+    fn hidden_run_beacns_app_crashing_fails_safely() {
+        let (outcome, steps, _) = end_to_end(Trouble::Crash);
+        assert!(matches!(outcome, Outcome::Failed(Fail::Helper(_))), "{outcome:?}");
+        assert_eq!(steps, [&UP_TO_START[..], &[Step::Clean]].concat());
+    }
+
+    #[test]
+    #[ignore]
+    fn hidden_run_freezing_doesnt_hang_lantern() {
+        let (outcome, _, took) = end_to_end(Trouble::Freeze);
+        // The app looks alive while frozen, so the wait runs out as usual;
+        // stopping the frozen run must not hang.
+        assert_eq!(outcome, Outcome::Failed(Fail::HelperNotReady));
+        assert!(took < Duration::from_secs(120), "{took:?}");
+    }
+
+    #[test]
+    #[ignore]
+    fn hidden_run_unplugging_the_mic_fails_safely() {
+        let (outcome, _, took) = end_to_end(Trouble::Unplug);
+        assert_eq!(outcome, Outcome::Failed(Fail::Unplugged));
+        assert!(took < Duration::from_secs(100), "{took:?}");
+    }
+
+    #[test]
+    #[ignore]
+    fn hidden_run_stop_button_stops_everything() {
+        let (outcome, _, _) = end_to_end(Trouble::Stop);
+        assert_eq!(outcome, Outcome::Cancelled);
+    }
+
+    #[test]
+    #[ignore]
+    fn hidden_run_cut_short_installer_never_starts_beacns_app() {
+        let (outcome, steps, _) = end_to_end(Trouble::CutShort);
+        assert!(matches!(outcome, Outcome::Failed(Fail::NotExpected(_))), "{outcome:?}");
+        assert!(!steps.contains(&Step::Start), "{steps:?}");
+    }
+
+    /// Run with LANTERN_TEST_CACHE on a small disk (see the test notes).
+    #[test]
+    #[ignore]
+    fn hidden_run_full_disk_fails_safely() {
+        let (outcome, _, _) = end_to_end(Trouble::None);
+        assert_eq!(outcome, Outcome::Failed(Fail::NoSpace));
+    }
+
+    #[test]
+    fn only_the_four_beacn_models_are_taken() {
+        for k in DeviceKind::ALL {
+            assert_eq!(kind_from(k.label()), Some(k));
+        }
+        for other in ["", "Mic", "beacn mic", "Beacn Mic ", "Beacn Mix Create 2", "Some Other Mic"] {
+            assert_eq!(kind_from(other), None, "{other:?}");
+        }
+    }
+
+    #[test]
+    fn a_device_missing_from_the_newest_list_counts_as_unplugged() {
+        let seen: SeenList = Arc::default();
+        let from = FromWindow { seen: seen.clone() };
+        assert!(from.present("A1"), "before the window's first list, assume it's there");
+        seen.lock().unwrap().take_list("A1\t1.2.0.81\nB2\t1.3.0.0");
+        assert!(from.present("A1") && from.present("B2"));
+        seen.lock().unwrap().take_list("B2\t1.3.0.0");
+        assert!(!from.present("A1"));
+        seen.lock().unwrap().take_list("");
+        assert!(!from.present("B2"));
+        seen.lock().unwrap().take_list("A1\t1.4.0.0");
+        assert!(from.present("A1"));
+        // A long list or a flood of lists stays small.
+        for _ in 0..50 {
+            seen.lock().unwrap().take_list(&"X\t1\n".repeat(100));
+        }
+        assert!(seen.lock().unwrap().reports.len() <= 200);
     }
 }

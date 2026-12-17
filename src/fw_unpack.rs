@@ -43,7 +43,14 @@ pub enum UnpackError {
 
 impl From<io::Error> for UnpackError {
     fn from(e: io::Error) -> Self {
-        UnpackError::Io(e.to_string())
+        // A file that ends early or doesn't decompress is a damaged
+        // download, not a problem writing to the disk.
+        match e.kind() {
+            io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput | io::ErrorKind::UnexpectedEof => {
+                UnpackError::NotExpected(format!("damaged: {e}"))
+            }
+            _ => UnpackError::Io(e.to_string()),
+        }
     }
 }
 
