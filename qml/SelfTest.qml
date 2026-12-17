@@ -348,6 +348,11 @@ Item {
             // Keyboard focus far down the page scrolls it into sight.
             var far = findIn(st.pageItem(3), "knob:gate.threshold")
             check("a control far down starts out of sight", far.mapToItem(fl, 0, 0).y > fl.height, far.mapToItem(fl, 0, 0).y)
+            // The drag and wheel steps above used the real mouse. On a slow
+            // run the page can still count this as just after a click and not
+            // scroll (it fails now and then on main too), so start afresh.
+            win.pointerAt = 0
+            win.lastShown = null
             far.forceActiveFocus(Qt.TabFocusReason)
             // Wide ranges: Home goes to the bottom; a level in dB never jumps
             // up more than 3 dB on one key, so End can't blast the sound.
