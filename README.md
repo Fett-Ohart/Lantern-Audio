@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- Copyright (C) 2026 Lantern Audio contributors -->
-# Temporary USB test kit (delete this branch after the test)
+# Temporary USB test kit (kept for review; never merge)
 
-This branch exists only for one read-only USB test on a real Linux PC. It is not part of Lantern Audio and will be deleted when the test is done. Never merge it.
+This branch holds a read-only USB test for a real Linux PC. It is not part of Lantern Audio. It is kept for now so the test can be reviewed, and should never be merged.
 
 What it holds: our own build of [Darling](https://github.com/darlinghq/darling) (open source) with Lantern Audio's USB support patches, and a small test program that lists the USB devices Darling can see. It contains no Beacn software and no Beacn files.
 
@@ -22,7 +22,7 @@ sh lantern-usb-test/run-usb-test.sh
 
 The download is about 155 MB, and the folder grows to about 850 MB while the test runs. The result is printed at the end and saved in `~/lantern-usb-test-temp/lantern-usb-test/result.txt`.
 
-## Remove it afterwards
+## Remove it from your PC afterwards
 
 ```
 rm -rf ~/lantern-usb-test-temp
