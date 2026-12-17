@@ -38,27 +38,48 @@ struct HiddenScreen {
     display: String,
 }
 
+/// Where the hidden screen program is.
+#[derive(Debug, PartialEq)]
+struct ScreenProgram {
+    program: PathBuf,
+    /// The kit's own copy brings its libraries and keyboard data (most
+    /// desktops don't have Xvfb installed).
+    libs: Option<PathBuf>,
+    xkb: Option<PathBuf>,
+}
+
 impl HiddenScreen {
-    fn find(kit: &Path) -> Option<PathBuf> {
-        let ours = kit.join("bin/Xvfb");
-        if ours.is_file() {
-            return Some(ours);
+    fn find(kit: &Path) -> Option<ScreenProgram> {
+        let ours = kit.join("xvfb");
+        if ours.join("bin/Xvfb").is_file() {
+            return Some(ScreenProgram {
+                program: ours.join("bin/Xvfb"),
+                libs: Some(ours.join("lib")).filter(|d| d.is_dir()),
+                xkb: Some(ours.join("share/xkb")).filter(|d| d.is_dir()),
+            });
         }
         for dir in ["/usr/bin", "/usr/local/bin", "/bin"] {
             let p = Path::new(dir).join("Xvfb");
             if p.is_file() {
-                return Some(p);
+                return Some(ScreenProgram { program: p, libs: None, xkb: None });
             }
         }
         None
     }
 
-    fn start(program: &Path, work: &Path) -> Result<HiddenScreen, StartError> {
+    fn start(screen: &ScreenProgram, work: &Path) -> Result<HiddenScreen, StartError> {
         // -displayfd 1: Xvfb picks a free display number and writes it on
         // its standard output once it is ready.
-        let mut child = Command::new(program)
-            .args(["-displayfd", "1", "-screen", "0", "1280x800x24", "-nolisten", "tcp", "-noreset"])
-            .env_clear()
+        let mut cmd = Command::new(&screen.program);
+        cmd.args(["-displayfd", "1", "-screen", "0", "1280x800x24", "-nolisten", "tcp", "-noreset"]);
+        if let Some(xkb) = &screen.xkb {
+            cmd.arg("-xkbdir").arg(xkb);
+        }
+        cmd.env_clear();
+        if let Some(libs) = &screen.libs {
+            cmd.env("LD_LIBRARY_PATH", libs);
+        }
+        let mut child = cmd
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", work.join("darling-home"))
             .stdin(Stdio::null())
@@ -256,6 +277,20 @@ mod tests {
         let r = HiddenSession::start(&kit, &work, Path::new("/nothing"));
         assert!(matches!(r, Err(StartError::NoDarling)));
         fs::remove_dir_all(&work).unwrap();
+    }
+
+    #[test]
+    fn the_kits_own_hidden_screen_comes_first_with_its_libraries() {
+        let kit = std::env::temp_dir().join(format!("lantern-fw-screen-{}", std::process::id()));
+        fs::create_dir_all(kit.join("xvfb/bin")).unwrap();
+        fs::create_dir_all(kit.join("xvfb/lib")).unwrap();
+        fs::create_dir_all(kit.join("xvfb/share/xkb")).unwrap();
+        fs::write(kit.join("xvfb/bin/Xvfb"), b"").unwrap();
+        let found = HiddenScreen::find(&kit).unwrap();
+        assert_eq!(found.program, kit.join("xvfb/bin/Xvfb"));
+        assert_eq!(found.libs, Some(kit.join("xvfb/lib")));
+        assert_eq!(found.xkb, Some(kit.join("xvfb/share/xkb")));
+        fs::remove_dir_all(&kit).unwrap();
     }
 
     #[test]
