@@ -174,7 +174,7 @@ impl Fail {
         format!("{self:?}")
     }
 
-    fn from_unpack(e: UnpackError) -> Option<Fail> {
+    pub(crate) fn from_unpack(e: UnpackError) -> Option<Fail> {
         match e {
             UnpackError::Cancelled => None,
             UnpackError::Io(s) if s.contains("No space left") => Some(Fail::NoSpace),
@@ -184,7 +184,7 @@ impl Fail {
         }
     }
 
-    fn from_io(e: &io::Error) -> Fail {
+    pub(crate) fn from_io(e: &io::Error) -> Fail {
         if e.raw_os_error() == Some(28) { Fail::NoSpace } else { Fail::Io(e.to_string()) }
     }
 }

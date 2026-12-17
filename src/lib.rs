@@ -22,6 +22,7 @@ mod firmware_hub;
 mod firmware_restore;
 mod firmware_switch;
 mod firmware_update;
+mod fw_darling;
 mod fw_unpack;
 mod fw_update;
 mod hub;

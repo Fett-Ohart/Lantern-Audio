@@ -186,6 +186,8 @@ const KEEP_OPEN: Duration = Duration::from_secs(2);
 
 /// Why a change didn't reach a device that was unplugged or vanished.
 pub const NOT_SENT_GONE: &str = "It was unplugged before the change reached it.";
+/// A firmware update is running, so Lantern leaves every device alone.
+pub const NOT_SENT_UPDATING: &str = "Lantern Audio is updating firmware. Try again when the update is done.";
 /// The device answered but kept its old value.
 pub const NOT_KEPT: &str = "Try again, and if it keeps happening, unplug it and plug it back in.";
 
@@ -225,12 +227,22 @@ impl UsbWatcher {
                 let mut open: HashMap<DeviceLocation, Open> = HashMap::new();
                 let mut queued: VecDeque<Work> = VecDeque::new();
                 let mut settled = false;
+                // A device came or went during a firmware update and wasn't read.
+                let mut skipped = false;
                 loop {
+                    if skipped && !crate::fw_update::updating() {
+                        skipped = false;
+                        queued.push_back(Work::Recheck);
+                    }
                     let next = match queued.pop_front() {
                         Some(w) => Ok(w),
                         None => work_rx.recv_timeout(if open.is_empty() { SETTLE } else { KEEP_OPEN / 4 }),
                     };
                     match next {
+                        Ok(Work::Recheck) if crate::fw_update::updating() => {
+                            open.clear();
+                            skipped = true;
+                        }
                         Ok(Work::Recheck) => {
                             // Several presses of Look again count as one.
                             let rest: Vec<Work> = work_rx.try_iter().collect();
@@ -241,6 +253,13 @@ impl UsbWatcher {
                                 on_event(UsbEvent::Found(info, settings));
                             }
                             on_event(UsbEvent::Settled);
+                        }
+                        Ok(Work::Hot(HotPlugMessage::DeviceAttached(loc, t, _health))) if crate::fw_update::updating() => {
+                            // Mid-update a device may come and go; don't open
+                            // it. It is read again once the update is over.
+                            open.clear();
+                            known.insert(loc, t);
+                            skipped = true;
                         }
                         Ok(Work::Hot(HotPlugMessage::DeviceAttached(loc, t, _health))) => {
                             open.remove(&loc);
@@ -327,6 +346,10 @@ fn send_changes(
     batch: Vec<Outgoing>,
 ) -> Vec<(String, Vec<Sent>)> {
     let batch = newest_only(batch);
+    let updating = crate::fw_update::updating();
+    if updating {
+        open.clear();
+    }
     let mut ids: Vec<String> = vec![];
     for o in &batch {
         if !ids.contains(&o.id) {
@@ -338,6 +361,10 @@ fn send_changes(
         let changes: Vec<&Outgoing> = batch.iter().filter(|o| o.id == id).collect();
         let fail_all = |why: &str| changes.iter().map(|o| Sent { seq: o.seq, path: o.change.path.clone(), result: Err(why.to_string()) }).collect();
         let target = known.iter().find(|(loc, t)| device_id(loc) == id && matches!(t, DeviceType::BeacnMic | DeviceType::BeacnStudio));
+        if updating {
+            out.push((id, fail_all(NOT_SENT_UPDATING)));
+            continue;
+        }
         let Some((loc, _)) = target else {
             out.push((id, fail_all(NOT_SENT_GONE)));
             continue;

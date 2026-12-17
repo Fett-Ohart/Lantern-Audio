@@ -180,8 +180,36 @@ impl SeenAfter for FromWindow {
 /// stops before downloading anything (see `fw_update::HELPER_KIT`).
 struct DarlingDriver;
 
+/// How long Beacn's app gets to start and find the device.
+const APP_START: Duration = Duration::from_secs(30);
+
 impl fw_update::Driver for DarlingDriver {
-    fn run(&mut self, _env: &fw_update::DriverEnv, _ui: &dyn Progress) -> Result<fw_update::DriverEnd, Option<Fail>> {
+    fn run(&mut self, env: &fw_update::DriverEnv, ui: &dyn Progress) -> Result<fw_update::DriverEnd, Option<Fail>> {
+        crate::fw_unpack::check_beacn_app(env.app).map_err(Fail::from_unpack)?;
+        let plist = std::fs::read_to_string(env.app.join("Contents/Info.plist")).map_err(|e| Some(Fail::from_io(&e)))?;
+        let exe = crate::fw_unpack::plist_string(&plist, "CFBundleExecutable")
+            .ok_or_else(|| Some(Fail::Helper("the app has no program name".into())))?;
+        ui.step(fw_update::Step::Start);
+        ui.progress(None);
+        let mut session = crate::fw_darling::HiddenSession::start(env.kit, env.work, &env.app.join("Contents/MacOS").join(exe))
+            .map_err(|e| Some(Fail::Helper(format!("{e:?}"))))?;
+        let from = Instant::now();
+        while from.elapsed() < APP_START {
+            if ui.cancelled() {
+                session.stop();
+                return Err(None);
+            }
+            if !session.running() {
+                session.stop();
+                return Err(Some(Fail::Helper("Beacn's app closed while starting".into())));
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        // Pressing Update inside Beacn's app and following its progress
+        // isn't written yet: what the app shows and asks only shows up with
+        // a real device, which is checked last. Until then the update stops
+        // here, before anything could reach the device's firmware.
+        session.stop();
         Err(Some(Fail::HelperNotReady))
     }
 }
