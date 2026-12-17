@@ -244,12 +244,14 @@ here. Backups are yours: Lantern Audio never uploads or shares them.
 
 ## Installing
 
-There are no ready-made downloads yet, unless a test release is listed
-here:
+There is an **early test build**, not a finished release:
+[Lantern Audio 0.1.0 (early test build)](https://github.com/Fett-Ohart/Lantern-Audio/releases/tag/v0.1.0-early).
+Nothing has been checked on real Beacn gear yet (see
+[Known issues](#known-issues)).
 
-<!-- DOWNLOAD LINKS: put the .deb and AppImage links of a test release here. -->
-- .deb: *(no download yet)*
-- AppImage: *(no download yet)*
+- .deb: [lantern-audio_0.1.0_amd64.deb](https://github.com/Fett-Ohart/Lantern-Audio/releases/download/v0.1.0-early/lantern-audio_0.1.0_amd64.deb)
+- AppImage: [Lantern_Audio-0.1.0-x86_64.AppImage](https://github.com/Fett-Ohart/Lantern-Audio/releases/download/v0.1.0-early/Lantern_Audio-0.1.0-x86_64.AppImage)
+- Checksums: [SHA256SUMS.txt](https://github.com/Fett-Ohart/Lantern-Audio/releases/download/v0.1.0-early/SHA256SUMS.txt)
 
 **The .deb** (Ubuntu 24.04, Linux Mint 22, Debian 13 or newer): double-click
 the file. Your software centre opens; press Install and type your password.
