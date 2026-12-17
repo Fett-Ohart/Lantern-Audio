@@ -65,7 +65,8 @@ pub(crate) async fn send_raw_for_tests(device: &dyn BeacnAudioDevice, packet: Ve
     Ok(())
 }
 
-#[derive(Debug, Clone)]
+// Lantern Audio change: PartialEq, Eq so lists can be compared.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkedApp {
     pub channel: LinkChannel,
     pub name: String,
@@ -81,7 +82,7 @@ pub enum LinkChannel {
 }
 
 impl LinkChannel {
-    fn from_u8(value: u8) -> Self {
+    pub(crate) fn from_u8(value: u8) -> Self {
         match value {
             1 => LinkChannel::Link1,
             2 => LinkChannel::Link2,
