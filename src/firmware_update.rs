@@ -54,13 +54,17 @@ pub mod qobject {
         #[qinvokable]
         fn seen_all(self: &FirmwareUpdate, list: &QString);
 
+        /// Whether this Linux is new enough for the updater.
+        #[qinvokable]
+        fn system_ok(self: &FirmwareUpdate) -> bool;
+
         /// Clear the last outcome (the window's Close button).
         #[qinvokable]
         fn dismiss(self: Pin<&mut FirmwareUpdate>);
 
         /// Self-test only: what the pretend helper does next. `firmware` is
         /// what the device comes back with ("" for nothing newer); `fail` is
-        /// a failure to act out ("", "offline", "notfound").
+        /// a failure to act out ("", "offline", "notfound", "tooold").
         #[qinvokable]
         fn pretend(self: Pin<&mut FirmwareUpdate>, firmware: &QString, fail: &QString);
     }
@@ -269,6 +273,12 @@ impl qobject::FirmwareUpdate {
             self.as_mut().set_message(QString::from(&Fail::WrongModel.message(&device)));
             return;
         };
+        if !self.system_ok() {
+            self.as_mut().set_device_id(device_id.clone());
+            self.as_mut().set_outcome(QString::from("failed"));
+            self.as_mut().set_message(QString::from(&Fail::TooOld.message(&device)));
+            return;
+        }
         // A firmware backup or restore may have a device in firmware mode.
         // Hold the same flag for the whole update, so neither starts while
         // Beacn's app is working either.
@@ -308,6 +318,7 @@ impl qobject::FirmwareUpdate {
                     backup: None,
                     back_within: Duration::from_secs(5),
                     need_space: 0,
+                    system: None,
                 }
             }
             None => Job {
@@ -321,6 +332,7 @@ impl qobject::FirmwareUpdate {
                 backup: None,
                 back_within: Duration::from_secs(120),
                 need_space: fw_update::NEED_SPACE,
+                system: fw_update::system_libc(),
             },
         };
         let ui = ToWindow { qt: self.qt_thread(), cancel: self.rust().cancel.clone(), device: device.clone(), current: Mutex::new(Step::Ready) };
@@ -369,6 +381,15 @@ impl qobject::FirmwareUpdate {
             self.as_mut().set_message(QString::default());
             self.as_mut().set_device_id(QString::default());
         }
+    }
+
+    /// Whether this Linux is new enough for the updater (the Update button
+    /// skips the consent window and says so when it isn't).
+    pub fn system_ok(&self) -> bool {
+        if self.rust().pretend.as_ref().is_some_and(|(_, fail)| fail == "tooold") {
+            return false;
+        }
+        fw_update::system_new_enough(fw_update::system_libc())
     }
 
     pub fn pretend(mut self: Pin<&mut Self>, firmware: &QString, fail: &QString) {
@@ -505,6 +526,7 @@ mod tests {
             backup: None,
             back_within: Duration::from_secs(1),
             need_space: 0,
+            system: None,
         };
         let pretend_log = std::env::var_os("LANTERN_TEST_PRETEND_LOG").map(PathBuf::from);
         if let Some(l) = &pretend_log {

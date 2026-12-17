@@ -155,6 +155,8 @@ pub enum Fail {
     Unplugged,
     /// Not a device this updater knows (it only takes the four Beacn models).
     WrongModel,
+    /// This Linux is older than our Darling helper needs (see MIN_SYSTEM).
+    TooOld,
 }
 
 impl Fail {
@@ -175,6 +177,7 @@ impl Fail {
             Fail::Busy => "Another firmware job is running. Wait for it to finish, then try again. Nothing was changed.".into(),
             Fail::Unplugged => format!("Your {device} was unplugged, so the update stopped. Nothing was changed. Plug it back in and try again."),
             Fail::WrongModel => "Lantern Audio can't update this device, so it didn't start. Nothing was changed.".into(),
+            Fail::TooOld => "Firmware updates need a newer version of Linux, from 2024 or later, such as Linux Mint 22 or Ubuntu 24.04. Nothing was changed.".into(),
         }
     }
 
@@ -564,6 +567,36 @@ pub struct Job {
     /// Free space needed in the cache folder at the start (bytes); 0 skips
     /// the check.
     pub need_space: u64,
+    /// This computer's glibc version, checked against MIN_SYSTEM before
+    /// anything is downloaded. None skips the check.
+    pub system: Option<(u32, u32)>,
+}
+
+/// Oldest glibc our Darling helper runs on. It is built on Ubuntu 24.04;
+/// Linux Mint 21 (2.35) and Debian 12 (2.36) are too old for it.
+pub const MIN_SYSTEM: (u32, u32) = (2, 38);
+
+/// This computer's glibc version, such as (2, 39).
+pub fn system_libc() -> Option<(u32, u32)> {
+    unsafe extern "C" {
+        fn gnu_get_libc_version() -> *const std::os::raw::c_char;
+    }
+    // SAFETY: glibc returns a pointer to a static, NUL-terminated string.
+    let v = unsafe { std::ffi::CStr::from_ptr(gnu_get_libc_version()) };
+    parse_libc(v.to_str().ok()?)
+}
+
+fn parse_libc(v: &str) -> Option<(u32, u32)> {
+    let mut parts = v.trim().split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.chars().take_while(char::is_ascii_digit).collect::<String>().parse().ok()?;
+    Some((major, minor))
+}
+
+/// Whether this computer is new enough for the updater. An unknown version
+/// counts as new enough: the helper then fails safely on its own.
+pub fn system_new_enough(system: Option<(u32, u32)>) -> bool {
+    system.is_none_or(|v| v >= MIN_SYSTEM)
 }
 
 /// Free space the real update needs for a moment: our helper (about 430 MB
@@ -625,6 +658,9 @@ fn run_in(mut job: Job, work: &Path, ui: &dyn Progress) -> Outcome {
                 Err(Some(f)) => return Outcome::Failed(f),
             }
         };
+    }
+    if !system_new_enough(job.system) {
+        return Outcome::Failed(Fail::TooOld);
     }
     let Some(kit_download) = job.kit.clone() else { return Outcome::Failed(Fail::HelperNotReady) };
     if job.need_space > 0 && free_bytes(work).is_some_and(|free| free < job.need_space) {
@@ -787,7 +823,38 @@ mod tests {
             backup: None,
             back_within: Duration::from_millis(300),
             need_space: 0,
+            system: None,
         }
+    }
+
+    #[test]
+    fn a_too_old_linux_stops_before_anything_is_downloaded() {
+        for old in [(2, 35), (2, 36), (2, 37), (1, 99)] {
+            let cache = tmp("tooold");
+            let (ui, mut j) = (Recorder::default(), job(&cache, Some("2.0.0.0"), None));
+            j.system = Some(old);
+            assert_eq!(run(j, &ui), Outcome::Failed(Fail::TooOld), "{old:?}");
+            let steps = ui.steps.lock().unwrap().clone();
+            assert!(!steps.iter().any(|s| matches!(s, Step::Helper | Step::Download | Step::Start)), "{old:?}: nothing downloaded or started: {steps:?}");
+            assert!(!cache.join("lantern-audio/firmware-update").exists());
+            let words = Fail::TooOld.message("Mic");
+            assert!(words.contains("Nothing was changed") && words.contains("Linux Mint 22") && !words.contains("glibc"));
+            fs::remove_dir_all(&cache).unwrap();
+        }
+        for new in [(2, 38), (2, 39), (2, 44), (3, 0)] {
+            assert!(system_new_enough(Some(new)), "{new:?}");
+        }
+        assert!(system_new_enough(None));
+    }
+
+    #[test]
+    fn the_system_version_is_read_and_parsed() {
+        assert_eq!(parse_libc("2.39"), Some((2, 39)));
+        assert_eq!(parse_libc("2.35.1"), Some((2, 35)));
+        assert_eq!(parse_libc("2.41-rc"), Some((2, 41)));
+        assert_eq!(parse_libc("x"), None);
+        let here = system_libc().expect("this machine's glibc");
+        assert!(here >= (2, 17), "{here:?}");
     }
 
     #[test]

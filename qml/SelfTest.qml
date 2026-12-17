@@ -1813,8 +1813,16 @@ Item {
         })
         waitFor("with no internet it stops and says so", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome === "failed" },
                 function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
-        step("firmware update: up to date", function () {
+        step("firmware update: too old", function () {
             check("the offline words are plain and say nothing changed", FirmwareUpdate.message.indexOf("internet") >= 0 && FirmwareUpdate.message.indexOf("Nothing was changed") >= 0, FirmwareUpdate.message)
+            FirmwareUpdate.dismiss()
+            FirmwareUpdate.pretend("9.9.9.9", "tooold")
+            find("fwupdate:" + st.fwDev.id).clicked()
+            check("on a too-old Linux the consent window doesn't open", !find("firmware:" + st.fwDev.id).consent.opened)
+            check("it says so at once in plain words", !FirmwareUpdate.busy && FirmwareUpdate.outcome === "failed" && FirmwareUpdate.message.indexOf("newer version of Linux") >= 0 && FirmwareUpdate.message.indexOf("Nothing was changed") >= 0, FirmwareUpdate.message)
+            check("the words show under the device", shown(find("fwmessage:" + st.fwDev.id)) && find("fwmessage:" + st.fwDev.id).text === FirmwareUpdate.message)
+        })
+        step("firmware update: up to date", function () {
             FirmwareUpdate.dismiss()
             FirmwareUpdate.pretend("", "")
             st.fwConsentAndGo(st.fwDev.id)

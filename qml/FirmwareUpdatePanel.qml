@@ -40,7 +40,9 @@ Column {
         text: "Update firmware"
         height: 28
         Accessible.description: "Checks for newer firmware for this " + fw.device.model + " and installs it"
-        onClicked: consent.open()
+        // On a Linux too old for the updater, say so straight away rather
+        // than asking for consent first.
+        onClicked: FirmwareUpdate.system_ok() ? consent.open() : FirmwareUpdate.start(fw.device.id, fw.device.model, fw.device.serial, fw.device.firmware)
     }
 
     Popup {
