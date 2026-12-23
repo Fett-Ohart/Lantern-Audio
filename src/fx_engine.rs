@@ -390,7 +390,9 @@ mod tests {
             let mut last = String::new();
             while from.elapsed() < Duration::from_secs(20) {
                 let mut g = read(t);
-                let look = r.look(&g, &m.fx, Instant::now());
+                let mut look = r.look(&g, &m.fx, Instant::now());
+                // (Only a Beacn mic is ever listened to; this one isn't.)
+                look.orders.mic = look.orders.lanes.values().any(|l| l.duck.is_some()).then(|| "pretend_mic".to_string());
                 if let Err(e) = t.extras(&look.orders) { last = e }
                 g.through = look.through.clone();
                 let c = sg::plan(&g, m, Some("pretend_mic"), Some("pretend_headphones"));
@@ -415,10 +417,14 @@ mod tests {
             }
             20.0 * (peak.max(1) as f32 / 32768.0).log10()
         };
-        let you = crate::pw_config::mix_node(0);
+        let (you, stream_mix) = (crate::pw_config::mix_node(0), crate::pw_config::mix_node(1));
+        let near = |a: f32, b: f32| (a - b).abs() < 1.0;
+        // Chat's faders all the way up, so the tone reaches both mixes as
+        // loud as it's played (-6 dB).
+        (m.you[2], m.stream[2]) = (1.0, 1.0);
         settle(&mut t, &m, "plain");
         let plain = level(&you);
-        assert!(plain > -40.0, "EXTRAS: no tone to begin with ({plain} dB)");
+        assert!(near(plain, -6.0) && near(level(&stream_mix), -6.0), "EXTRAS: the tone should be at -6 dB, not {plain}");
         // The tone is 440 Hz: cut the bands around it.
         m.fx.ch[2].eq = [-12.0, -12.0, -12.0, 0.0, 0.0, 0.0];
         settle(&mut t, &m, "EQ on");
@@ -426,14 +432,62 @@ mod tests {
         let cut = level(&you);
         println!("EXTRAS ok   the EQ cuts the tone ({plain:.1} to {cut:.1} dB)");
         assert!(cut < plain - 8.0 && cut > plain - 30.0, "EXTRAS: {plain} to {cut} dB");
-        // A limit on the Stream mix.
+        // And bands far from it leave it alone, on the same way through.
+        m.fx.ch[2].eq = [0.0, 0.0, 0.0, 0.0, 0.0, -12.0];
+        settle(&mut t, &m, "EQ far away");
+        let far = level(&you);
+        assert!(near(far, plain), "EXTRAS: the top band alone moved the tone: {plain} to {far} dB");
+
+        // The gate, with the channel itself turned down to about -37 dB
+        // (0.3 cubed) before its extras hear it.
+        let chat = read(&mut t).by_name("lantern_audio.channel.chat").expect("EXTRAS: Chat").id;
+        t.apply(&sg::Change::Level { id: chat, level: 0.3 }).unwrap();
         m.fx = Default::default();
-        m.fx.limit = true;
-        m.fx.limit_at = -20.0;
+        (m.fx.ch[2].gate, m.fx.ch[2].gate_at) = (true, -50.0);
+        settle(&mut t, &m, "gate under the tone");
+        let open = level(&you);
+        m.fx.ch[2].gate_at = -25.0;
+        settle(&mut t, &m, "gate over the tone");
+        std::thread::sleep(Duration::from_millis(600));
+        let shut = level(&you);
+        println!("EXTRAS ok   the gate leaves a sound over its level alone ({open:.1} dB) and silences one under it ({shut:.1} dB)");
+        assert!(near(open, -6.0 - 31.4) && shut < -80.0, "EXTRAS: gate open {open}, shut {shut} dB");
+        t.apply(&sg::Change::Level { id: chat, level: 1.0 }).unwrap();
+
+        // Dipping while someone talks: a tone played into the pretend mic
+        // is the voice.
+        m.fx = Default::default();
+        (m.fx.ch[2].duck, m.fx.ch[2].duck_by) = (true, 12.0);
+        settle(&mut t, &m, "dip, nobody talking");
+        let quiet = level(&you);
+        let mut voice = Voice::start();
+        std::thread::sleep(Duration::from_millis(700));
+        let dipped = level(&you);
+        voice.stop();
+        // (The voice is held for 0.7 s, then it's back up 3 dB at a time.)
+        std::thread::sleep(Duration::from_millis(2500));
+        let after = level(&you);
+        println!("EXTRAS ok   it dips while someone talks and comes back ({quiet:.1}, {dipped:.1}, {after:.1} dB)");
+        assert!(near(quiet, -6.0) && near(dipped, -18.0) && near(after, -6.0), "EXTRAS: dip {quiet}, {dipped}, {after} dB");
+
+        // The Stream mix's limit: the tone above it comes out at the limit,
+        // and the tone below it comes out as it was. (-20 is the lowest the
+        // app and the helper take: anything lower is held at -20.)
+        m.fx = Default::default();
+        (m.fx.limit, m.fx.limit_at) = (true, -20.0);
         settle(&mut t, &m, "limiter on");
-        let stream = level(&crate::pw_config::mix_node(1));
-        println!("EXTRAS ok   the limiter holds the Stream mix at {stream:.1} dB");
-        assert!((-23.0..=-19.8).contains(&stream), "EXTRAS: {stream} dB with a limit of -20");
+        let g = read(&mut t);
+        assert!(g.nodes.iter().any(|n| n.name == "lantern_audio.route.chat.stream.out" && n.sends_to == [fx::sink(fx::STREAM)]), "EXTRAS: Chat doesn't go through the limiter");
+        let stream = level(&stream_mix);
+        m.fx.limit_at = -1.0;
+        settle(&mut t, &m, "limiter over the tone");
+        std::thread::sleep(Duration::from_millis(1000));
+        let under = level(&stream_mix);
+        println!("EXTRAS ok   the limiter holds a -6 dB tone at {stream:.1} dB with a limit of -20, and leaves it at {under:.1} dB with a limit of -1");
+        assert!((-20.6..=-19.9).contains(&stream) && near(under, -6.0), "EXTRAS: limited {stream}, not limited {under} dB");
+        assert!(near(level(&you), -6.0), "EXTRAS: the limiter is only for the Stream mix");
+        m.fx.limit_at = -20.0;
+        settle(&mut t, &m, "limiter back on");
         // The helper is killed: straight again, and the helper back.
         let killed = std::process::Command::new("pkill").args(["-KILL", "-f", "sound-extras"]).status().is_ok_and(|s| s.success());
         assert!(killed && { std::thread::sleep(Duration::from_millis(200)); !t.extras_ok() }, "EXTRAS: the helper wasn't there to stop");
@@ -446,7 +500,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(500));
         let back = level(&crate::pw_config::mix_node(1));
         println!("EXTRAS ok   with the helper gone the sound goes straight ({back:.1} dB)");
-        assert!(back > stream, "EXTRAS: {back} dB");
+        assert!(near(back, -6.0), "EXTRAS: {back} dB");
         settle(&mut t, &m, "helper back");
         // Lantern Audio goes away: the helper hears it and puts it straight.
         drop(t);
@@ -455,6 +509,69 @@ mod tests {
         assert!(fx::straighten(&read(&mut t)).is_empty(), "EXTRAS: the helper left without putting the sound straight");
         println!("EXTRAS ok   when Lantern Audio stops, the sound goes straight by itself");
         println!("EXTRAS PASSED");
+    }
+
+    /// A tone played into the pretend mic. It's a source, so the sound
+    /// system won't link a player to it by itself: pw-link does.
+    struct Voice(std::process::Child);
+
+    impl Voice {
+        fn start() -> Self {
+            use std::process::{Command, Stdio};
+            let quiet = |c: &mut Command| c.stdout(Stdio::null()).stderr(Stdio::null()).stdin(Stdio::null()).status().is_ok_and(|s| s.success());
+            let player = Command::new("pw-play")
+                .args(["--target", "0", "-P", "{ node.name = \"pretend_voice\" }", "longtone.wav"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("EXTRAS: pw-play");
+            for side in ["FL", "FR"] {
+                let linked = (0..50).any(|_| {
+                    std::thread::sleep(Duration::from_millis(100));
+                    quiet(Command::new("pw-link").args([format!("pretend_voice:output_{side}"), format!("pretend_mic:input_{side}")]))
+                });
+                assert!(linked, "EXTRAS: the pretend voice never reached the pretend mic");
+            }
+            Voice(player)
+        }
+        fn stop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    impl Drop for Voice {
+        fn drop(&mut self) {
+            self.stop();
+        }
+    }
+
+    /// From an order as Lantern Audio sends it to sound, without PipeWire:
+    /// each extra does what was asked and nothing else.
+    #[test]
+    fn an_order_reaches_the_sound() {
+        let run = |l: LaneSet, amp: f32, talking: bool| {
+            let mut o = Orders::default();
+            let id = if l.limit.is_some() { fx::STREAM } else { "chat" };
+            o.lanes.insert(id.into(), l);
+            let got = Orders::from_line(&o.to_line()).unwrap();
+            let params = Params::default();
+            set(&params, &got.lanes[id]);
+            let mut lane = Lane::new(48000.0);
+            let mut s: Vec<f32> = (0..48000 * 3).flat_map(|i| [amp * (std::f32::consts::TAU * 440.0 * i as f32 / 48000.0).sin(); 2]).collect();
+            lane.run(&mut s, &params, talking);
+            20.0 * s[48000 * 4..].iter().fold(1e-6f32, |a, x| a.max(x.abs())).log10()
+        };
+        let near = |a: f32, b: f32| (a - b).abs() < 0.3;
+        let limit = |at| LaneSet { limit: Some(at), ..LaneSet::default() };
+        assert!(near(run(limit(-20.0), 0.5, false), -20.0), "over the limit: held at it");
+        assert!(near(run(limit(-20.0), 0.05, false), -26.0), "under it: left alone");
+        assert!(near(run(limit(-30.0), 0.5, false), -20.0), "the lowest limit there is");
+        assert!(near(run(LaneSet { duck: Some(12.0), ..LaneSet::default() }, 0.5, true), -18.0));
+        assert!(near(run(LaneSet { duck: Some(12.0), ..LaneSet::default() }, 0.5, false), -6.0));
+        assert!(run(LaneSet { gate: Some(-25.0), ..LaneSet::default() }, 0.0135, false) < -80.0);
+        assert!(near(run(LaneSet { gate: Some(-50.0), ..LaneSet::default() }, 0.0135, false), -37.4));
+        assert!(run(LaneSet { eq: [-12.0, -12.0, -12.0, 0.0, 0.0, 0.0], ..LaneSet::default() }, 0.5, false) < -14.0);
     }
 
     fn used_by_chat(g: &sg::Graph) -> bool {
