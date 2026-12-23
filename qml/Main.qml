@@ -54,7 +54,7 @@ ApplicationWindow {
     // Chat..Extra 2, Stream.
     property var levels: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     readonly property bool metering: !settings.demo && window.visible && window.visibility !== Window.Minimized
-                                     && window.drawn && (window.page === 0 || window.page === 3)
+                                     && window.drawn && (window.page === 0 || window.page === 3 || (window.page === 4 && headphonesPage.listening))
     // On Wayland a minimized window still reads as visible and not
     // minimized; it only stops being drawn, once the desktop stops asking
     // for frames it's offered. Looked at twice a second; while the meters
@@ -450,7 +450,7 @@ ApplicationWindow {
             }
             ChannelPage { anchors.fill: parent; visible: window.page === 2; demo: settings.demo }
             MicPage { anchors.fill: parent; visible: window.page === 3; devices: window.devices; micLevel: window.metering ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
-            HeadphonesPage { anchors.fill: parent; visible: window.page === 4; devices: window.devices; onTryDemo: window.setDemo(true) }
+            HeadphonesPage { id: headphonesPage; anchors.fill: parent; visible: window.page === 4; devices: window.devices; micLevel: window.metering ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
             RoutingPage { anchors.fill: parent; visible: window.page === 5; demo: settings.demo }
             SettingsPage {
                 anchors.fill: parent; visible: window.page === 6

@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lantern Audio contributors
+//! The bridge between the ear tuning window and the listening test.
+//!
+//! `EarTest` is one shared Qt object (a QML singleton). The window calls
+//! `tick` on a short timer while a test runs; the test itself is
+//! `src/ear_tuning.rs`, and the beeps go out through `src/player.rs`, to the
+//! Beacn headphones only.
+
+#[cxx_qt::bridge]
+pub mod qobject {
+    unsafe extern "C++" {
+        include!("cxx-qt-lib/qstring.h");
+        type QString = cxx_qt_lib::QString;
+    }
+
+    extern "RustQt" {
+        #[qobject]
+        #[qml_element]
+        #[qml_singleton]
+        /// "idle", "running", "paused" or "done".
+        #[qproperty(QString, state)]
+        /// Each ear's progress, 0 to 1.
+        #[qproperty(f64, left)]
+        #[qproperty(f64, right)]
+        /// Presses while nothing was playing.
+        #[qproperty(i32, stray)]
+        /// What went wrong, in plain words (empty if nothing).
+        #[qproperty(QString, problem)]
+        type EarTest = super::EarTestRust;
+
+        /// Start the test on this output (a PipeWire node name). `eq` is what
+        /// `DeviceHub.ear_eq()` gives. With `pretend`, nothing is played.
+        #[qinvokable]
+        fn start(self: Pin<&mut EarTest>, output: &QString, eq: &QString, pretend: bool) -> bool;
+
+        /// Play one easy beep in each ear, to show what to listen for.
+        #[qinvokable]
+        fn example(self: Pin<&mut EarTest>, output: &QString, eq: &QString, pretend: bool) -> bool;
+
+        /// The window calls this about 20 times a second.
+        #[qinvokable]
+        fn tick(self: Pin<&mut EarTest>);
+
+        /// "I heard it".
+        #[qinvokable]
+        fn heard(self: Pin<&mut EarTest>);
+
+        #[qinvokable]
+        fn pause(self: Pin<&mut EarTest>);
+
+        #[qinvokable]
+        fn resume(self: Pin<&mut EarTest>);
+
+        /// Stop and forget the test, and let go of the output.
+        #[qinvokable]
+        fn stop(self: Pin<&mut EarTest>);
+
+        /// The finished results as JSON: `[[left...], [right...]]`, or "".
+        #[qinvokable]
+        fn results(self: &EarTest) -> QString;
+
+        /// How each pitch in some results compares with the person's own
+        /// middle, for the chart: `[[left...], [right...]]` in dB, higher
+        /// is heard better.
+        #[qinvokable]
+        fn compare(self: &EarTest, results: &QString) -> QString;
+
+        /// Self-test only: answer the whole test at once, as someone who
+        /// hears the high sounds less well in the right ear.
+        #[qinvokable]
+        fn finish_for_test(self: Pin<&mut EarTest>);
+    }
+}
+
+use crate::ear_tuning::{self as et, Beep, EarTest};
+use crate::player::{Player, beep};
+use cxx_qt::CxxQtType;
+use cxx_qt_lib::QString;
+use std::pin::Pin;
+use std::time::Instant;
+
+const NO_OUTPUT: &str = "Lantern Audio can't find your Beacn headphones in this computer's sound. Check that the device is plugged in, then try again.";
+const GONE: &str = "Your Beacn headphones went away, so the test stopped. Plug the device in and start again.";
+
+pub struct EarTestRust {
+    state: QString,
+    left: f64,
+    right: f64,
+    stray: i32,
+    problem: QString,
+    test: Option<EarTest>,
+    player: Option<Player>,
+    pretend: bool,
+    began: Instant,
+}
+
+impl Default for EarTestRust {
+    fn default() -> Self {
+        Self {
+            state: QString::from("idle"),
+            left: 0.0,
+            right: 0.0,
+            stray: 0,
+            problem: QString::default(),
+            test: None,
+            player: None,
+            pretend: false,
+            began: Instant::now(),
+        }
+    }
+}
+
+/// Read what `DeviceHub.ear_eq()` gives; anything odd counts as no EQ.
+fn read_eq(text: &str) -> [[f64; 7]; 2] {
+    serde_json::from_str::<[[f64; 7]; 2]>(text)
+        .ok()
+        .filter(|e| e.iter().flatten().all(|x| x.is_finite() && x.abs() <= 120.0))
+        .unwrap_or([[0.0; 7]; 2])
+}
+
+/// A number to start the random pauses from. It only has to differ from one
+/// test to the next.
+fn seed() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1)
+}
+
+impl qobject::EarTest {
+    fn rs(self: Pin<&mut Self>) -> &mut EarTestRust {
+        // SAFETY: EarTestRust is Unpin; only the Qt side needs a stable address.
+        unsafe { self.rust_mut().get_unchecked_mut() }
+    }
+
+    fn now(&self) -> u64 {
+        self.rust().began.elapsed().as_millis() as u64
+    }
+
+    fn show(mut self: Pin<&mut Self>, state: &str) {
+        let (l, r, stray) = self.rust().test.as_ref().map_or((0.0, 0.0, 0), |t| (t.progress().0, t.progress().1, t.stray));
+        self.as_mut().set_left(l);
+        self.as_mut().set_right(r);
+        self.as_mut().set_stray(i32::try_from(stray).unwrap_or(i32::MAX));
+        self.set_state(QString::from(state));
+    }
+
+    fn fail(mut self: Pin<&mut Self>, why: &str) {
+        self.as_mut().stop();
+        self.set_problem(QString::from(why));
+    }
+
+    /// Have a stream to this output, or say why not.
+    fn open(mut self: Pin<&mut Self>, output: &QString, pretend: bool) -> bool {
+        self.as_mut().set_problem(QString::default());
+        self.as_mut().rs().pretend = pretend;
+        if pretend {
+            return true;
+        }
+        if self.rust().player.as_ref().is_none_or(|p| !p.alive()) {
+            let player = Player::new(&output.to_string(), "Lantern Audio: tuning to your ears");
+            self.as_mut().rs().player = player;
+        }
+        if self.rust().player.is_none() {
+            self.fail(NO_OUTPUT);
+            return false;
+        }
+        true
+    }
+
+    fn play(self: Pin<&mut Self>, b: Beep) {
+        if let Some(p) = &mut self.rs().player {
+            p.play(&beep(b.left, b.pitch, b.db), false);
+        }
+    }
+
+    pub fn start(mut self: Pin<&mut Self>, output: &QString, eq: &QString, pretend: bool) -> bool {
+        if !self.as_mut().open(output, pretend) {
+            return false;
+        }
+        let r = self.as_mut().rs();
+        r.began = Instant::now();
+        r.test = Some(EarTest::new(0, read_eq(&eq.to_string()), seed()));
+        self.show("running");
+        true
+    }
+
+    pub fn example(mut self: Pin<&mut Self>, output: &QString, eq: &QString, pretend: bool) -> bool {
+        if !self.as_mut().open(output, pretend) {
+            return false;
+        }
+        if let Some(p) = &mut self.as_mut().rs().player {
+            p.play(&et::example(&read_eq(&eq.to_string())), false);
+        }
+        true
+    }
+
+    pub fn tick(mut self: Pin<&mut Self>) {
+        if self.rust().state.to_string() != "running" {
+            return;
+        }
+        if !self.rust().pretend && self.rust().player.as_ref().is_none_or(|p| !p.alive()) {
+            self.fail(GONE);
+            return;
+        }
+        let at = self.now();
+        let Some(t) = self.as_mut().rs().test.as_mut() else { return };
+        let b = t.tick(at);
+        let done = t.done();
+        if let Some(b) = b {
+            self.as_mut().play(b);
+        }
+        self.as_mut().show(if done { "done" } else { "running" });
+        if done {
+            self.rs().player = None;
+        }
+    }
+
+    pub fn heard(mut self: Pin<&mut Self>) {
+        if self.rust().state.to_string() == "running"
+            && let Some(t) = self.as_mut().rs().test.as_mut()
+        {
+            t.heard();
+        }
+    }
+
+    pub fn pause(mut self: Pin<&mut Self>) {
+        if self.rust().state.to_string() == "running" {
+            if let Some(p) = &mut self.as_mut().rs().player {
+                p.stop();
+            }
+            self.show("paused");
+        }
+    }
+
+    pub fn resume(mut self: Pin<&mut Self>) {
+        if self.rust().state.to_string() == "paused" {
+            let at = self.now();
+            if let Some(t) = self.as_mut().rs().test.as_mut() {
+                t.resume(at);
+            }
+            self.show("running");
+        }
+    }
+
+    pub fn stop(mut self: Pin<&mut Self>) {
+        let r = self.as_mut().rs();
+        r.test = None;
+        r.player = None;
+        self.as_mut().set_problem(QString::default());
+        self.show("idle");
+    }
+
+    pub fn results(&self) -> QString {
+        match &self.rust().test {
+            Some(t) if t.done() => QString::from(&serde_json::json!(t.results()).to_string()),
+            _ => QString::default(),
+        }
+    }
+
+    pub fn compare(&self, results: &QString) -> QString {
+        match serde_json::from_str(&results.to_string()) {
+            Ok(ears) => QString::from(&serde_json::json!(et::compared(&ears)).to_string()),
+            Err(_) => QString::from("[[],[]]"),
+        }
+    }
+
+    pub fn finish_for_test(mut self: Pin<&mut Self>) {
+        if !std::env::var("LANTERN_SELFTEST").is_ok_and(|v| v == "1") {
+            return;
+        }
+        let mut at = 0;
+        if let Some(t) = self.as_mut().rs().test.as_mut() {
+            while !t.done() && at < 3_600_000 {
+                at += 50;
+                if let Some(b) = t.tick(at)
+                    && b.db >= if !b.left && b.pitch > 3000.0 { -45.0 } else { -70.0 }
+                {
+                    t.heard();
+                }
+            }
+        }
+        self.show("done");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_odd_eq_counts_as_none() {
+        assert_eq!(read_eq("[[1,2,3,4,5,6,7],[0,0,0,0,0,0,-1.5]]")[0][6], 7.0);
+        for odd in ["", "7", "[[1],[2]]", "[[1,2,3,4,5,6,700],[0,0,0,0,0,0,0]]", "[[null,2,3,4,5,6,7],[0,0,0,0,0,0,0]]"] {
+            assert_eq!(read_eq(odd), [[0.0; 7]; 2], "{odd}");
+        }
+    }
+}

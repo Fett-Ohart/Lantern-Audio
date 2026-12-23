@@ -11,6 +11,11 @@ import LanternAudio
 Item {
     id: page
     property var devices: []
+    // The real mic level from 0 to 1, or -1 when none is being read.
+    property real micLevel: -1
+    // The ear tuning window is checking how quiet the room is.
+    readonly property bool listening: earTest.listening
+    readonly property alias earTestBox: earTest      // for the self-test
     signal tryDemo()
     readonly property var t: Theme.c
     readonly property bool linked: ({ r: DeviceHub.revision, v: DeviceHub.value("headphones.eq.linked") === 1 }).v
@@ -21,6 +26,10 @@ Item {
     // Turning "same EQ for both ears" on copies the left ear to the right,
     // so what you see is what both ears get.
     function setLinked(on) {
+        // A listening test gives each ear its own EQ, so one EQ for both
+        // means going without it.
+        if (on && DeviceHub.value("headphones.tuning") !== 0)
+            DeviceHub.use_tuning(0, DeviceHub.value("headphones.tuning.low"), DeviceHub.value("headphones.tuning.high"))
         var ok = DeviceHub.set_value("headphones.eq.linked", on ? 1 : 0)
         if (ok && on)
             for (var n = 1; n <= 9; n++)
@@ -59,6 +68,8 @@ Item {
     DevicePicker { id: picker; title: "Headphones"; kinds: ["mic", "studio"]; devices: page.devices }
     EmptyState { visible: !picker.ready; anchors.centerIn: parent; onTryDemo: page.tryDemo() }
 
+    EarTestBox { id: earTest; parent: page; micLevel: page.micLevel; pretend: DeviceHub.current_id.indexOf("demo:") === 0 }
+
     Flickable {
         id: body
         visible: picker.ready
@@ -89,6 +100,13 @@ Item {
                         Toggle { key: "headphones.fx"; label: "Hear your mic with its effects" }
                     }
                 }
+            }
+
+            EarTuning {
+                visible: page.earEq
+                width: Math.min(col.width, 900); height: implicitHeight
+                onTakeTest: earTest.begin()
+                onSeeResults: (saved) => earTest.view(saved)
             }
 
             Section {

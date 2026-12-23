@@ -55,6 +55,8 @@ fn main() {
                 "qml/EqEditor.qml",
                 "qml/ViewPick.qml",
                 "qml/EqGraph.qml",
+                "qml/EarTuning.qml",
+                "qml/EarTestBox.qml",
                 "qml/EqPresets.qml",
                 "qml/DevicePicker.qml",
                 "qml/EmptyState.qml",
@@ -64,7 +66,7 @@ fn main() {
                 "qml/LinkPage.qml",
                 "qml/ProfileMenu.qml",
             ]))
-        .files(["src/app_instance.rs", "src/app_settings.rs", "src/device_hub.rs", "src/diagnostics.rs", "src/firmware_hub.rs", "src/link_hub.rs", "src/sound_hub.rs", "src/usb_access.rs"])
+        .files(["src/app_instance.rs", "src/app_settings.rs", "src/device_hub.rs", "src/diagnostics.rs", "src/ear_test_hub.rs", "src/firmware_hub.rs", "src/link_hub.rs", "src/sound_hub.rs", "src/usb_access.rs"])
         // The tray icon (PNG, so it shows even where Qt's SVG support isn't
         // installed) and the app's font.
         .qrc_resources([
@@ -84,7 +86,9 @@ fn main() {
         // Sound levels for the meters, and Link sound in and out, through
         // PipeWire (see cpp/pw_meters.cpp and cpp/pw_link_audio.cpp).
         .cpp_file("cpp/pw_meters.cpp")
-        .cpp_file("cpp/pw_link_audio.cpp");
+        .cpp_file("cpp/pw_link_audio.cpp")
+        // The soft beeps of the ear tuning test.
+        .cpp_file("cpp/pw_player.cpp");
     // SAFETY: only adds include folders and one define for our own file.
     let builder = unsafe {
         builder.cc_builder(|cc| {

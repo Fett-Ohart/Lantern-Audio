@@ -1177,6 +1177,93 @@ Item {
             find("eqgraph:headphones.eq.left").moveBand(5, 1250, 0); find("eqgraph:headphones.eq.right").moveBand(5, 1250, 0)
             st.pageItem(4).freshVisit()
         })
+        // Tuned to your ears (ear_tuning.rs), with no sound played.
+        step("ear tuning window", function () {
+            var hp = st.pageItem(4), b = hp.earTestBox
+            check("the ear tuning part shows, marked as experimental", shown(find("tuning:new")) && find("tuning:pick").currentIndex === 0)
+            DeviceHub.set_value("headphones.mono", 1); DeviceHub.set_value("headphones.monitor", -30)
+            find("tuning:new").clicked()
+            check("the test starts by getting ready", b.opened && b.step === "fit" && b.pretend)
+        })
+        wait(); wait()
+        shot("eartest-1-fit", true)
+        step("", function () { findIn(st.pageItem(4).earTestBox.contentItem, "eartest:next1").clicked() })
+        wait()
+        shot("eartest-2-room", true)
+        step("", function () {
+            var b = st.pageItem(4).earTestBox
+            check("a noise gate that hides the room is said plainly", b.roomHidden && findIn(b.contentItem, "eartest:room").text.indexOf("Listen for yourself") >= 0)
+            findIn(b.contentItem, "eartest:next2").clicked()
+            findIn(b.contentItem, "eartest:start").clicked()
+            check("the test runs, with mono and your own mic out of the headphones", b.step === "run" && EarTest.state === "running"
+                  && v("headphones.mono") === 0 && v("headphones.monitor") === -100, b.step + " " + EarTest.state)
+            check("the space bar can answer straight away", findIn(b.contentItem, "eartest:heard").activeFocus)
+        })
+        wait()
+        shot("eartest-3-run", true)
+        step("", function () {
+            var b = st.pageItem(4).earTestBox
+            EarTest.heard()
+            findIn(b.contentItem, "eartest:pause").clicked()
+            check("the test can pause", EarTest.state === "paused" && !findIn(b.contentItem, "eartest:heard").enabled)
+            findIn(b.contentItem, "eartest:pause").clicked()
+            check("and carry on", EarTest.state === "running")
+            EarTest.finish_for_test()
+        })
+        wait()
+        step("", function () {
+            var b = st.pageItem(4).earTestBox
+            check("the results show when it's done", b.step === "done" && b.shown[1][6] < b.shown[0][6], JSON.stringify(b.shown))
+            check("mono and your own mic are back", v("headphones.mono") === 1 && v("headphones.monitor") === -30)
+            DeviceHub.set_value("headphones.mono", 0)
+        })
+        wait()
+        shot("eartest-4-results", true)
+        step("", function () {
+            var b = st.pageItem(4).earTestBox
+            b.nameField.text = "  "
+            findIn(b.contentItem, "eartest:save").clicked()
+            check("results need a name", b.opened && findIn(b.contentItem, "eartest:nameerror").text !== "")
+            b.nameField.text = "At my desk"
+            findIn(b.contentItem, "eartest:save").clicked()
+            check("saving closes the window and uses the result", !b.opened && find("tuning:pick").displayText === "At my desk" && v("headphones.tuning") > 0, find("tuning:pick").displayText)
+        })
+        waitFor("the weaker ear gets more of the high sounds", function () { return !DeviceHub.ramping && v("headphones.eq.right.band8.gain") > v("headphones.eq.left.band8.gain") + 0.5 },
+                function () { return v("headphones.eq.right.band8.gain") + " " + v("headphones.eq.left.band8.gain") })
+        shot("headphones-tuned")
+        step("", function () {
+            var was = v("headphones.eq.right.band8.gain")
+            find("knob:headphones.tuning.high").setValue(0)
+            check("the knob takes the high sounds back out", v("headphones.eq.right.band8.gain") < was, v("headphones.eq.right.band8.gain") + " " + was)
+            find("knob:headphones.tuning.high").setValue(50)
+            find("tuning:results").clicked()
+            check("saved results can be seen again", st.pageItem(4).earTestBox.opened && st.pageItem(4).earTestBox.step === "view")
+            st.pageItem(4).earTestBox.close()
+            check("results never leave the ear tuning file", diagnostics.saved_profiles().indexOf("At my desk") < 0)
+        })
+        waitFor("the EQ settles", function () { return !DeviceHub.ramping })
+        step("", function () {
+            st.pageItem(4).setLinked(true)
+            check("one EQ for both ears turns the tuning off", v("headphones.tuning") === 0 && find("tuning:pick").currentIndex === 0)
+            find("tuning:pick").activated(1)
+            check("it can be picked again", v("headphones.tuning") > 0 && !st.pageItem(4).linked)
+        })
+        waitFor("the EQ settles again", function () { return !DeviceHub.ramping })
+        step("", function () {
+            var sec = find("tuning:pick"); while (sec && sec.renamePopup === undefined) sec = sec.parent
+            find("tuning:rename").clicked()
+            findIn(sec.renamePopup.contentItem, "tuningrename:field").text = "Old headphones"
+            findIn(sec.renamePopup.contentItem, "tuningrename:ok").clicked()
+            check("a result can be renamed", !sec.renamePopup.visible && find("tuning:pick").displayText === "Old headphones", find("tuning:pick").displayText)
+            find("tuning:delete").clicked()
+            check("deleting one asks first", sec.deletePopup.visible)
+            findIn(sec.deletePopup.contentItem, "tuningdelete:ok").clicked()
+            check("deleting it takes it out of the EQ", v("headphones.tuning") === 0 && sec.saved.length === 0 && sec.used === null, sec.saved.length)
+            DeviceHub.undo_eq("headphones")
+        })
+        waitFor("everything is back as it was", function () { return !DeviceHub.ramping })
+        step("", function () { st.pageItem(4).setLinked(false); st.pageItem(4).freshVisit() })
+        wait()
         step("headphone EQ unlinked", function () {
             check("unlinking shows an EQ per ear", findIn(st.pageItem(4), "eqgraph:headphones.eq.right") !== null)
             var left = find("eqgraph:headphones.eq.left")

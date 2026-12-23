@@ -12,7 +12,8 @@
 use crate::beacn_model::{self, APP_KEPT, Change, DeviceSettings, NOT_ON_FIRMWARE, has_key, path_and_value};
 use crate::demo_backend::DemoBackend;
 use crate::device_api::{DeviceBackend, DeviceError, DeviceEvent, DeviceInfo, DeviceKind};
-use crate::eq_presets::{Band, For, as_tones};
+use crate::ear_tuning::{self, Tunings};
+use crate::eq_presets::{Band, For, HEADPHONE_BANDS, as_tones, headphone_curve};
 use crate::hearing;
 use crate::profiles::{Profile, ProfileStore, keepable};
 use crate::schema::{spec_for, specs_for};
@@ -312,6 +313,10 @@ pub struct Hub {
     bulk: bool,
     /// The EQ a ready-made one replaced, for Undo: per device, and per EQ.
     eq_before: HashMap<(String, For), Vec<(String, f64)>>,
+    /// Finished listening tests: the person's own, and the ones made on
+    /// pretend devices (kept only while demo mode is on).
+    tunings: Tunings,
+    demo_tunings: Tunings,
     /// Profiles that want phantom power on: each device and the profile's
     /// name. They wait for the person to say yes in the window. One entry
     /// per device, so a profile put on two Studios asks for both.
@@ -323,6 +328,13 @@ pub const RAMP_STEP_DB: f64 = 3.0;
 
 /// The headphone volume setting.
 const LEVEL: &str = "headphones.level";
+
+/// The settings that say which listening test is used, and how much of it.
+const TUNING_KEYS: [&str; 3] = ["headphones.tuning", "headphones.tuning.low", "headphones.tuning.high"];
+
+/// A gain for every headphone EQ band, left ear then right.
+type EarGains = [[f64; crate::schema::EQ_BANDS]; 2];
+const NO_TUNING: EarGains = [[0.0; crate::schema::EQ_BANDS]; 2];
 
 /// One headphone setting on its way up.
 #[derive(Debug, Clone, PartialEq)]
@@ -370,6 +382,7 @@ impl Hub {
         } else if !on {
             self.demo = None;
             self.demo_profiles = None;
+            self.demo_tunings = Tunings::default();
         }
         self.fix_current();
     }
@@ -510,6 +523,17 @@ impl Hub {
         if rises_gently(key) {
             // Changing it by hand stops a gentle rise under way for it.
             self.stop_rise(id, key);
+        }
+        if let Some(which) = TUNING_KEYS.iter().position(|k| *k == key) {
+            // More or less of the listening test changes the EQ with it.
+            let stored = spec_for(self.kind_of(id)?, key).ok_or_else(|| DeviceError::UnknownSetting(key.into()))?.validate(value)?;
+            let mut v = [0.0; 3];
+            for (slot, k) in v.iter_mut().zip(TUNING_KEYS) {
+                *slot = self.read(id, k)?;
+            }
+            v[which] = stored;
+            self.use_tuning(id, v[0] as u32, v[1], v[2]);
+            return Ok(None);
         }
         let before = self.read(id, key).unwrap_or(0.0);
         let stored = self.put_one(id, key, value)?;
@@ -714,6 +738,8 @@ impl Hub {
             Some(if on { (t[i] != 0.0) as i32 as f64 } else { t[i] })
         };
         let whole: Option<&[Band; crate::schema::EQ_BANDS]> = bands.try_into().ok();
+        // Tuned to the person's ears: that stays on top of a ready-made EQ.
+        let tuned = if which == For::Headphones { self.tuning_gains(id) } else { NO_TUNING };
         self.eq_keys(id, which)
             .into_iter()
             .filter_map(|k| {
@@ -724,7 +750,10 @@ impl Hub {
                         "on" => 1.0,
                         "type" => b.shape,
                         "freq" => b.freq,
-                        "gain" => b.gain,
+                        "gain" => match hearing::ear_band(k) {
+                            Some(e) => (b.gain + tuned[usize::from(!e.left)][e.band - 1]).clamp(-12.0, 12.0),
+                            None => b.gain,
+                        },
                         "q" => b.q,
                         _ => return None,
                     })
@@ -764,10 +793,19 @@ impl Hub {
             return false;
         }
         if self.eq_preset(id, which).is_none() {
-            let own = values.iter().filter_map(|(k, _)| Some((k.clone(), self.aim(id, k)?))).collect();
-            self.eq_before.insert((id.to_string(), which), own);
+            self.remember_eq(id, which);
         }
         self.put_eq(id, values, name)
+    }
+
+    /// Keep the EQ as it is now, for [`Self::undo_eq`].
+    fn remember_eq(&mut self, id: &str, which: For) {
+        let mut keys = self.eq_keys(id, which);
+        if which == For::Headphones {
+            keys.extend(TUNING_KEYS);
+        }
+        let own = keys.into_iter().filter_map(|k| Some((k.to_string(), self.aim(id, k)?))).collect();
+        self.eq_before.insert((id.to_string(), which), own);
     }
 
     /// True while [`Self::undo_eq`] has something to go back to.
@@ -781,6 +819,131 @@ impl Hub {
             Some(own) => self.put_eq(id, own, "Undo"),
             None => false,
         }
+    }
+
+    // ---- Tuned to the person's ears (src/ear_tuning.rs) ----
+
+    /// Use the person's saved listening tests (loaded from disk).
+    pub fn set_tunings(&mut self, t: Tunings) {
+        self.tunings = t;
+    }
+
+    fn kind_of(&self, id: &str) -> Result<DeviceKind, DeviceError> {
+        self.backend_for(id)?.device(id).map(|d| d.kind).ok_or_else(|| DeviceError::UnknownDevice(id.into()))
+    }
+
+    fn is_pretend(&self, id: &str) -> bool {
+        self.backend_for(id).ok().and_then(|b| b.device(id)).is_some_and(|d| d.pretend)
+    }
+
+    /// The listening tests for this device: pretend devices have their own.
+    pub fn tunings(&self, id: &str) -> &Tunings {
+        if self.is_pretend(id) { &self.demo_tunings } else { &self.tunings }
+    }
+
+    pub fn tunings_mut(&mut self, id: &str) -> &mut Tunings {
+        if self.is_pretend(id) { &mut self.demo_tunings } else { &mut self.tunings }
+    }
+
+    /// What the picked listening test adds to each band now. Nothing when
+    /// none is picked, or it was deleted.
+    fn tuning_gains(&self, id: &str) -> EarGains {
+        let get = |k| self.read(id, k).unwrap_or(0.0);
+        match self.tunings(id).get(get(TUNING_KEYS[0]) as u32) {
+            Some(t) => ear_tuning::at_strength(&ear_tuning::correction(&t.ears), get(TUNING_KEYS[1]), get(TUNING_KEYS[2])),
+            None => NO_TUNING,
+        }
+    }
+
+    /// One ear's headphone EQ as it is now, on newer firmware.
+    fn ear_eq(&self, id: &str, left: bool) -> Option<Vec<(bool, Band)>> {
+        (1..=crate::schema::EQ_BANDS)
+            .map(|n| {
+                let get = |what| self.aim(id, &hearing::ear_key(left, n, what));
+                Some((get("on")? > 0.5, Band { shape: get("type")?, freq: get("freq")?, gain: get("gain")?, q: get("q")? }))
+            })
+            .collect()
+    }
+
+    /// What the headphone EQ adds at each pitch of the listening test, left
+    /// ear then right, so the test can allow for it.
+    pub fn ear_eq_at_pitches(&self, id: &str) -> [[f64; 7]; 2] {
+        [true, false].map(|left| match self.ear_eq(id, left) {
+            Some(bands) => ear_tuning::PITCHES.map(|f| ear_tuning::eq_db(&bands, f)),
+            None => [0.0; 7],
+        })
+    }
+
+    /// Pick a listening test for the headphones (0 for none), and how much
+    /// of it to use for the lower and the higher sounds (0 to 100). The EQ
+    /// under it stays as it was. False when the device has no EQ per ear.
+    pub fn use_tuning(&mut self, id: &str, tuning: u32, low: f64, high: f64) -> bool {
+        let (Some(l), Some(r)) = (self.ear_eq(id, true), self.ear_eq(id, false)) else { return false };
+        if tuning != 0 && self.tunings(id).get(tuning).is_none() {
+            return false;
+        }
+        let before = self.tuning_gains(id);
+        let was_on = self.read(id, TUNING_KEYS[0]).unwrap_or(0.0);
+        if tuning as f64 != was_on && self.eq_preset(id, For::Headphones).is_none() {
+            self.remember_eq(id, For::Headphones);
+        }
+        // The person's own EQ, without the tuning that was on.
+        let layout = headphone_curve([0.0; crate::schema::EQ_BANDS]);
+        let same = |e: &[(bool, Band)]| e.iter().zip(&layout).all(|((on, b), w)| *on && b.shape == w.shape && (b.freq - w.freq).abs() < 1.0 && (b.q - w.q).abs() < 0.02);
+        let ears = [&l, &r];
+        let in_layout = ears.iter().all(|e| same(e));
+        let base = [0, 1].map(|e: usize| {
+            let mut g = [0.0; crate::schema::EQ_BANDS];
+            for (b, slot) in g.iter_mut().enumerate() {
+                *slot = if in_layout {
+                    ears[e][b].1.gain - before[e][b]
+                } else {
+                    // Bands set up another way: the nearest curve in the
+                    // tuning's own layout.
+                    (ear_tuning::eq_db(ears[e], HEADPHONE_BANDS[b]) * 10.0).round() / 10.0 - before[e][b]
+                };
+            }
+            g
+        });
+        let mut values = vec![(TUNING_KEYS[0].to_string(), tuning as f64), (TUNING_KEYS[1].to_string(), low), (TUNING_KEYS[2].to_string(), high)];
+        for (k, v) in &values {
+            if self.write(id, k, *v).is_err() {
+                return false;
+            }
+        }
+        values.clear();
+        let after = self.tuning_gains(id);
+        for (e, left) in [true, false].into_iter().enumerate() {
+            for (b, w) in layout.iter().enumerate() {
+                let gain = ((base[e][b] + after[e][b]).clamp(-12.0, 12.0) * 10.0).round() / 10.0;
+                for (what, v) in [("on", 1.0), ("type", w.shape), ("freq", w.freq), ("q", w.q), ("gain", gain)] {
+                    values.push((hearing::ear_key(left, b + 1, what), v));
+                }
+            }
+        }
+        // Ears tuned apart need an EQ each. With no tuning and the same EQ
+        // in both, one for both again.
+        let apart = base[0].iter().zip(&base[1]).any(|(l, r)| (l - r).abs() > 0.05);
+        values.push((hearing::LINKED.to_string(), if tuning == 0 && !apart { 1.0 } else { 0.0 }));
+        self.put_eq(id, values, "Tuned to your ears")
+    }
+
+    /// Delete a listening test. A device using it goes back to the EQ
+    /// without it first.
+    pub fn delete_tuning(&mut self, id: &str, tuning: u32) {
+        let pretend = self.is_pretend(id);
+        let using: Vec<String> = self
+            .devices()
+            .into_iter()
+            .filter(|d| d.pretend == pretend && self.read(&d.id, TUNING_KEYS[0]).is_ok_and(|v| v == tuning as f64))
+            .map(|d| d.id)
+            .collect();
+        for dev in using {
+            let get = |k| self.read(&dev, k).unwrap_or(50.0);
+            let (low, high) = (get(TUNING_KEYS[1]), get(TUNING_KEYS[2]));
+            self.use_tuning(&dev, 0, low, high);
+        }
+        self.tunings_mut(id).delete(tuning);
     }
 
     /// Start raising one setting, and take the first step.
@@ -2338,5 +2501,121 @@ mod tests {
         assert_eq!(h.read(id, "headphones.level"), Ok(-40.0));
         assert_eq!(h.go_back("Nope"), Err(crate::profiles::msg::SNAPSHOT_GONE));
         h.delete_snapshot("Nice").unwrap();
+    }
+
+    // ---- Tuned to the person's ears ----
+
+    /// Someone who hears high sounds less well in the right ear.
+    fn uneven_ears() -> [ear_tuning::Ear; 2] {
+        let l = [Some(-60.0), Some(-73.0), Some(-79.5), Some(-85.0), Some(-86.0), Some(-81.0), Some(-73.0)];
+        let mut r = l;
+        r[5] = Some(-69.0);
+        r[6] = Some(-55.0);
+        [l, r]
+    }
+
+    fn all_gains(h: &Hub) -> Vec<(f64, f64)> {
+        (1..=9).map(|b| gains(h, b)).collect()
+    }
+
+    #[test]
+    fn a_tuning_goes_on_top_of_the_eq_and_comes_off_again() {
+        let id = "usb:1-1";
+        let mut h = mic_hub();
+        h.use_eq_preset(id, For::Headphones, "More bass");
+        let_rise(&mut h);
+        let plain = all_gains(&h);
+        let t = h.tunings_mut(id).add("Me", uneven_ears(), 1, 77).unwrap();
+        assert!(h.use_tuning(id, t, 100.0, 100.0));
+        let_rise(&mut h);
+        let tuned = all_gains(&h);
+        assert!(tuned[7].1 > plain[7].1 + 3.0, "the right ear gets more highs: {tuned:?}");
+        assert!(tuned.iter().all(|(l, r)| (l - r).abs() <= hearing::EAR_GAP_DB + 1e-9));
+        assert_eq!(h.read(id, hearing::LINKED), Ok(0.0), "an EQ for each ear");
+        assert_eq!(h.eq_preset(id, For::Headphones), Some("More bass"), "still More bass underneath");
+        // Another ready-made EQ keeps the tuning on top.
+        assert!(h.use_eq_preset(id, For::Headphones, "Flat"));
+        let_rise(&mut h);
+        assert!(gains(&h, 8).1 > 3.0);
+        assert_eq!(h.eq_preset(id, For::Headphones), Some("Flat"));
+        // Less of it, for the high sounds only.
+        assert!(h.use_tuning(id, t, 100.0, 0.0));
+        assert_eq!(gains(&h, 8), (0.0, 0.0));
+        // Off: exactly the EQ under it, for both ears together.
+        assert!(h.use_tuning(id, 0, 100.0, 0.0));
+        let_rise(&mut h);
+        assert!(all_gains(&h).iter().all(|g| *g == (0.0, 0.0)));
+        assert_eq!(h.read(id, hearing::LINKED), Ok(1.0));
+        assert!(!h.use_tuning(id, 12345, 50.0, 50.0), "one that isn't there");
+    }
+
+    #[test]
+    fn a_tuning_keeps_the_shape_of_the_persons_own_eq() {
+        let id = "usb:1-1";
+        let mut h = mic_hub();
+        for (k, v) in [("band4.freq", 700.0), ("band4.gain", -6.0)] {
+            for ear in ["left", "right"] {
+                h.write(id, &format!("headphones.eq.{ear}.{k}"), v).unwrap();
+            }
+        }
+        let before = h.ear_eq_at_pitches(id);
+        let t = h.tunings_mut(id).add("Me", uneven_ears(), 1, 77).unwrap();
+        h.use_tuning(id, t, 0.0, 0.0);
+        let_rise(&mut h);
+        let after = h.ear_eq_at_pitches(id);
+        for p in 0..7 {
+            assert!((before[0][p] - after[0][p]).abs() < 3.0, "about the same curve: {before:?} {after:?}");
+        }
+        assert!(h.can_undo_eq(id, For::Headphones));
+        h.undo_eq(id, For::Headphones);
+        let_rise(&mut h);
+        assert_eq!(h.read(id, "headphones.eq.left.band4.freq"), Ok(700.0));
+        assert_eq!(h.read(id, "headphones.tuning"), Ok(0.0), "and the tuning is off");
+    }
+
+    #[test]
+    fn a_profile_keeps_its_tuning_and_deleting_one_takes_it_off() {
+        let id = "usb:1-1";
+        let mut h = mic_hub();
+        let t = h.tunings_mut(id).add("Me", uneven_ears(), 1, 77).unwrap();
+        h.use_tuning(id, t, 100.0, 100.0);
+        let_rise(&mut h);
+        let tuned = all_gains(&h);
+        h.create_profile("Plain").unwrap();
+        h.use_tuning(id, 0, 100.0, 100.0);
+        let_rise(&mut h);
+        assert!(all_gains(&h).iter().all(|g| *g == (0.0, 0.0)));
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        let_rise(&mut h);
+        assert_eq!(all_gains(&h), tuned);
+        assert_eq!(h.read(id, "headphones.tuning"), Ok(t as f64));
+        // A replug brings it back too.
+        h.usb_gone(id);
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        let_rise(&mut h);
+        assert_eq!(all_gains(&h), tuned);
+        h.delete_tuning(id, t);
+        let_rise(&mut h);
+        assert!(all_gains(&h).iter().all(|g| *g == (0.0, 0.0)));
+        assert!(h.tunings(id).all().is_empty());
+    }
+
+    #[test]
+    fn no_tuning_on_older_firmware_and_pretend_devices_keep_their_own() {
+        let old = beacn_lib::version::VersionNumber(1, 2, 1, 50);
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(crate::beacn_model::default_settings(DeviceKind::Mic, old)));
+        let t = h.tunings_mut("usb:1-1").add("Me", uneven_ears(), 1, 77).unwrap();
+        assert!(!h.use_tuning("usb:1-1", t, 50.0, 50.0));
+        assert_eq!(h.ear_eq_at_pitches("usb:1-1"), [[0.0; 7]; 2]);
+        h.set_demo(true);
+        let demo = h.devices().into_iter().find(|d| d.pretend && d.kind == DeviceKind::Mic).unwrap().id;
+        assert!(h.tunings(&demo).all().is_empty());
+        h.tunings_mut(&demo).add("Pretend", uneven_ears(), 1, 78).unwrap();
+        assert_eq!(h.tunings("usb:1-1").all().len(), 1);
+        h.set_demo(false);
+        h.set_demo(true);
+        let demo = h.devices().into_iter().find(|d| d.pretend && d.kind == DeviceKind::Mic).unwrap().id;
+        assert!(h.tunings(&demo).all().is_empty(), "gone with demo mode");
     }
 }

@@ -99,6 +99,31 @@ pub mod qobject {
         #[qinvokable]
         fn undo_eq(self: Pin<&mut DeviceHub>, which: &QString) -> bool;
 
+        /// The saved listening tests for the picked device (JSON: id, name,
+        /// made, and each ear's results).
+        #[qinvokable]
+        fn tunings(self: &DeviceHub) -> QString;
+
+        /// Keep a finished test (`EarTest.results()`) and start using it.
+        /// Gives back what's wrong, or "" when it's done.
+        #[qinvokable]
+        fn save_tuning(self: Pin<&mut DeviceHub>, name: &QString, results: &QString) -> QString;
+
+        #[qinvokable]
+        fn rename_tuning(self: Pin<&mut DeviceHub>, id: f64, name: &QString) -> QString;
+
+        #[qinvokable]
+        fn delete_tuning(self: Pin<&mut DeviceHub>, id: f64);
+
+        /// Use a saved listening test for the headphones (0 for none), with
+        /// how much of it for the lower and the higher sounds (0 to 100).
+        #[qinvokable]
+        fn use_tuning(self: Pin<&mut DeviceHub>, id: f64, low: f64, high: f64) -> bool;
+
+        /// What the headphone EQ adds at each pitch of the listening test.
+        #[qinvokable]
+        fn ear_eq(self: &DeviceHub) -> QString;
+
         /// Put a group of settings back to their defaults.
         #[qinvokable]
         fn reset_group(self: Pin<&mut DeviceHub>, group: &QString) -> i32;
@@ -201,6 +226,7 @@ pub mod qobject {
 }
 
 use crate::device_api::DeviceKind;
+use crate::ear_tuning;
 use crate::eq_presets::For;
 use crate::hub::{EarNote, Hub};
 use crate::profiles::ProfileStore;
@@ -283,6 +309,9 @@ impl Default for DeviceHubRust {
                 let mut hub = Hub::default();
                 if let Some(path) = crate::profiles::profiles_path() {
                     hub.set_profiles(ProfileStore::load(path));
+                }
+                if let Some(path) = ear_tuning::tunings_path() {
+                    hub.set_tunings(ear_tuning::Tunings::load(path));
                 }
                 hub
             },
@@ -501,6 +530,55 @@ impl qobject::DeviceHub {
         let ok = self.as_mut().hub_mut().undo_eq(&id, w);
         self.publish();
         ok
+    }
+
+    pub fn tunings(&self) -> QString {
+        let Some(id) = self.current() else { return QString::from("[]") };
+        let list = self.hub().tunings(&id).all().iter();
+        let list: Vec<_> = list.map(|t| serde_json::json!({ "id": t.id, "name": t.name, "made": t.made, "ears": t.ears })).collect();
+        QString::from(&serde_json::Value::Array(list).to_string())
+    }
+
+    pub fn save_tuning(mut self: Pin<&mut Self>, name: &QString, results: &QString) -> QString {
+        let Some(id) = self.current() else { return QString::from("No device is picked") };
+        let Ok(ears) = serde_json::from_str(&results.to_string()) else { return QString::from(ear_tuning::msg::NOT_DONE) };
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        let added = self.as_mut().hub_mut().tunings_mut(&id).add(&name.to_string(), ears, now.as_secs(), now.as_nanos() as u64);
+        match added {
+            Ok(t) => {
+                let get = |k: &str| self.hub().read(&id, k).unwrap_or(50.0);
+                let (low, high) = (get("headphones.tuning.low"), get("headphones.tuning.high"));
+                self.use_tuning(t as f64, low, high);
+                QString::default()
+            }
+            Err(why) => QString::from(why),
+        }
+    }
+
+    pub fn rename_tuning(mut self: Pin<&mut Self>, tuning: f64, name: &QString) -> QString {
+        let Some(id) = self.current() else { return QString::default() };
+        let r = self.as_mut().hub_mut().tunings_mut(&id).rename(tuning as u32, &name.to_string());
+        self.publish();
+        QString::from(r.err().unwrap_or(""))
+    }
+
+    pub fn delete_tuning(mut self: Pin<&mut Self>, tuning: f64) {
+        if let Some(id) = self.current() {
+            self.as_mut().hub_mut().delete_tuning(&id, tuning as u32);
+        }
+        self.publish();
+    }
+
+    pub fn use_tuning(mut self: Pin<&mut Self>, tuning: f64, low: f64, high: f64) -> bool {
+        let Some(id) = self.current() else { return false };
+        let ok = self.as_mut().hub_mut().use_tuning(&id, tuning as u32, low, high);
+        self.publish();
+        ok
+    }
+
+    pub fn ear_eq(&self) -> QString {
+        let eq = self.current().map(|id| self.hub().ear_eq_at_pitches(&id)).unwrap_or_default();
+        QString::from(&serde_json::json!(eq).to_string())
     }
 
     pub fn reset_group(mut self: Pin<&mut Self>, group: &QString) -> i32 {

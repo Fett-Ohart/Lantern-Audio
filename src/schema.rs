@@ -133,21 +133,24 @@ fn col(key: &'static str, label: &'static str, group: &'static str, default: u32
 /// One parametric EQ: nine bands, each with on/off, shape, frequency, gain
 /// and width. `prefix` is for example "eq" or "headphones.eq.left".
 fn eq_bands(prefix: &str, group: &'static str) -> Vec<SettingSpec> {
-    // Spread across the voice range: a low cut, seven bells, a gentle top shelf.
-    const FREQ: [f64; EQ_BANDS] = [80.0, 160.0, 315.0, 630.0, 1250.0, 2500.0, 5000.0, 8000.0, 12000.0];
-    const TYPE: [usize; EQ_BANDS] = [2, 4, 4, 4, 4, 4, 4, 4, 6];
+    // The mic: spread across the voice range, a low cut, seven bells and a
+    // gentle top shelf. The headphones: flat, so a reset takes nothing away.
+    const VOICE_FREQ: [f64; EQ_BANDS] = [80.0, 160.0, 315.0, 630.0, 1250.0, 2500.0, 5000.0, 8000.0, 12000.0];
+    const VOICE_TYPE: [f64; EQ_BANDS] = [2.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 6.0];
+    let flat = crate::eq_presets::headphone_curve([0.0; EQ_BANDS]);
+    let voice = prefix == "eq";
     let mut v = vec![];
     for i in 0..EQ_BANDS {
         let n = i + 1;
         let k = |what: &str| leak(format!("{prefix}.band{n}.{what}"));
         v.push(SettingSpec { key: k("on"), label: leak(format!("Band {n}")), group, kind: SpecKind::Bool, default: 1.0 });
-        v.push(SettingSpec { key: k("type"), label: "Shape", group, kind: SpecKind::Choice(EQ_TYPES), default: TYPE[i] as f64 });
+        v.push(SettingSpec { key: k("type"), label: "Shape", group, kind: SpecKind::Choice(EQ_TYPES), default: if voice { VOICE_TYPE[i] } else { flat[i].shape } });
         v.push(SettingSpec {
             key: k("freq"),
             label: "Frequency",
             group,
             kind: SpecKind::Float { min: 20.0, max: 20000.0, step: 1.0, unit: "Hz" },
-            default: FREQ[i],
+            default: if voice { VOICE_FREQ[i] } else { flat[i].freq },
         });
         v.push(SettingSpec {
             key: k("gain"),
@@ -161,7 +164,7 @@ fn eq_bands(prefix: &str, group: &'static str) -> Vec<SettingSpec> {
             label: "Width",
             group,
             kind: SpecKind::Float { min: 0.1, max: 10.0, step: 0.01, unit: "" },
-            default: 0.71,
+            default: if voice { 0.71 } else { flat[i].q },
         });
     }
     v
@@ -171,8 +174,9 @@ fn eq_bands(prefix: &str, group: &'static str) -> Vec<SettingSpec> {
 ///
 /// These follow what the devices themselves hold (from beacn-lib's list of
 /// device messages): the same names, ranges and choices. `crate::beacn_model`
-/// ties each key to the device's own message. `mic.mute` is kept by the app
-/// itself, because the device has no such setting.
+/// ties each key to the device's own message. `mic.mute` and the ear
+/// tuning are kept by the app itself, because the device has no such
+/// settings.
 fn voice_specs(studio: bool) -> Vec<SettingSpec> {
     let mut v = vec![
         if studio {
@@ -225,6 +229,12 @@ fn voice_specs(studio: bool) -> Vec<SettingSpec> {
         b("headphones.mono", "Mono", "headphones", false),
         c("headphones.type", "Headphone type", "headphones", HEADPHONE_TYPES, 1),
         b("headphones.eq.linked", "Same EQ for both ears", "headphones.eq", true),
+        // Which saved listening test the headphone EQ includes (its number,
+        // 0 for none), and how much of it (see src/ear_tuning.rs). Kept by
+        // the app; what the device holds is the finished EQ.
+        f("headphones.tuning", "Tuned to your ears", "headphones.eq", 0.0, u32::MAX as f64, 1.0, "", 0.0),
+        f("headphones.tuning.low", "Lower sounds", "headphones.eq", 0.0, 100.0, 1.0, "%", 50.0),
+        f("headphones.tuning.high", "Higher sounds", "headphones.eq", 0.0, 100.0, 1.0, "%", 50.0),
     ]);
     // Newer firmware: a nine-band EQ per ear.
     v.extend(eq_bands("headphones.eq.left", "headphones.eq"));

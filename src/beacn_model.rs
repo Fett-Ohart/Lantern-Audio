@@ -54,7 +54,7 @@ pub struct Entry {
 
 /// Settings the app keeps itself on a Mic or Studio, because the device has
 /// no such setting.
-pub const APP_KEPT: &[&str] = &["mic.mute"];
+pub const APP_KEPT: &[&str] = &["mic.mute", "headphones.tuning", "headphones.tuning.low", "headphones.tuning.high"];
 
 /// Shown for a setting the device's firmware doesn't have.
 pub const NOT_ON_FIRMWARE: &str = "This device's firmware doesn't have this setting.";
