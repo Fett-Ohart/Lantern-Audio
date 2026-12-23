@@ -38,7 +38,8 @@ pub mod qobject {
         #[qinvokable]
         fn example(self: Pin<&mut EarTest>, output: &QString, eq: &QString, pretend: bool) -> bool;
 
-        /// The window calls this about 20 times a second.
+        /// The window calls this about 20 times a second, while a test runs
+        /// and while the example can be played.
         #[qinvokable]
         fn tick(self: Pin<&mut EarTest>);
 
@@ -92,6 +93,8 @@ pub struct EarTestRust {
     test: Option<EarTest>,
     player: Option<Player>,
     pretend: bool,
+    /// The test waits because its beeps don't reach the headphones.
+    held: bool,
     began: Instant,
 }
 
@@ -106,6 +109,7 @@ impl Default for EarTestRust {
             test: None,
             player: None,
             pretend: false,
+            held: false,
             began: Instant::now(),
         }
     }
@@ -123,6 +127,16 @@ fn read_eq(text: &str) -> [[f64; 7]; 2] {
 /// test to the next.
 fn seed() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1)
+}
+
+/// Whether the test has to stand still now, because its beeps don't reach
+/// the headphones. Once they do again, it starts the same beep afresh.
+fn hold(t: &mut EarTest, held: &mut bool, reaches: bool, at: u64) -> bool {
+    if reaches && *held {
+        t.resume(at);
+    }
+    *held = !reaches;
+    *held
 }
 
 impl qobject::EarTest {
@@ -178,6 +192,7 @@ impl qobject::EarTest {
         }
         let r = self.as_mut().rs();
         r.began = Instant::now();
+        r.held = false;
         r.test = Some(EarTest::new(0, read_eq(&eq.to_string()), seed()));
         self.show("running");
         true
@@ -195,6 +210,10 @@ impl qobject::EarTest {
 
     pub fn tick(mut self: Pin<&mut Self>) {
         if self.rust().state.to_string() != "running" {
+            // The example plays with no test running.
+            if self.rust().player.as_ref().is_some_and(|p| !p.alive()) {
+                self.fail(NO_OUTPUT);
+            }
             return;
         }
         if !self.rust().pretend && self.rust().player.as_ref().is_none_or(|p| !p.alive()) {
@@ -202,7 +221,18 @@ impl qobject::EarTest {
             return;
         }
         let at = self.now();
-        let Some(t) = self.as_mut().rs().test.as_mut() else { return };
+        let r = self.as_mut().rs();
+        let reaches = r.pretend || r.player.as_ref().is_some_and(Player::ready);
+        let Some(t) = r.test.as_mut() else { return };
+        // A beep that didn't get to the headphones must never count as one
+        // that wasn't heard: the test stands still, and asks again.
+        if hold(t, &mut r.held, reaches, at) {
+            // What's left of a beep mustn't come out later.
+            if let Some(p) = &mut r.player {
+                p.stop();
+            }
+            return;
+        }
         let b = t.tick(at);
         let done = t.done();
         if let Some(b) = b {
@@ -285,6 +315,31 @@ impl qobject::EarTest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_beep_that_never_reached_the_headphones_isnt_an_answer() {
+        let (mut t, mut held, mut at) = (EarTest::new(0, [[0.0; 7]; 2], 5), false, 0u64);
+        let mut run = |t: &mut EarTest, reaches: bool, ms: u64| {
+            let mut beeps = Vec::new();
+            for _ in 0..ms / 50 {
+                at += 50;
+                if !hold(t, &mut held, reaches, at)
+                    && let Some(b) = t.tick(at)
+                {
+                    beeps.push(b);
+                }
+            }
+            beeps
+        };
+        let first = run(&mut t, true, 3000).pop().expect("a beep");
+        // The headphones go right after it starts, for far longer than any
+        // answer is waited for.
+        assert!(run(&mut t, false, 600_000).is_empty());
+        assert_eq!(t.progress(), (0.0, 0.0));
+        let again = run(&mut t, true, 1600);
+        assert_eq!(again.len(), 1);
+        assert_eq!((again[0].left, again[0].pitch, again[0].db), (first.left, first.pitch, first.db), "the same beep, not a louder one");
+    }
 
     #[test]
     fn an_odd_eq_counts_as_none() {

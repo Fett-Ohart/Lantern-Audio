@@ -75,7 +75,7 @@ Popup {
         function onCurrent_idChanged() { if (box.opened) box.close(); else Qt.callLater(box.putBack) }
     }
     Connections { target: EarTest; function onStateChanged() { if (box.opened && EarTest.state === "done" && box.step === "run") box.finish() } }
-    Timer { interval: 50; repeat: true; running: box.opened && EarTest.state === "running"; onTriggered: EarTest.tick() }
+    Timer { interval: 50; repeat: true; running: box.opened && (EarTest.state === "running" || box.step === "how"); onTriggered: EarTest.tick() }
 
     // The room check: the loudest the mic hears over four seconds.
     property real roomPeak: 0
