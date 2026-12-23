@@ -22,6 +22,15 @@ Item {
     // changed yet; experimental until a real Studio has been tried.
     readonly property bool hasPort: ({ r: DeviceHub.revision, v: DeviceHub.has("studio.driverless") }).v
     readonly property var port: JSON.parse(DeviceHub.second_port_json || "{}")
+    // Where sound goes to and from the second port (Lantern Audio's own
+    // routing through PipeWire; nothing is sent to the Studio for this).
+    readonly property var portRoutes: JSON.parse(SoundHub.port_json || "{}")
+    readonly property var mixNames: ["Your mix", "Stream mix", "Voice chat mic", "Recording 2", "Recording 3"]
+    readonly property var channelNames: {
+        var m = JSON.parse(SoundHub.mixer_json || "{}")
+        var n = (m.names || []).slice(2, 9)
+        return n.length === 7 ? n : ["Chat", "Music", "Browser", "Game", "System", "Extra 1", "Extra 2"]
+    }
     function onOff(key) { return ({ r: DeviceHub.revision, v: DeviceHub.value(key) }).v === 1 ? "On" : "Off" }
 
     // Turning "same EQ for both ears" on copies the left ear to the right,
@@ -94,7 +103,7 @@ Item {
                         }
                         Txt {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "Lantern Audio shows these for now and can't change them yet."
+                            text: "Not tried on a real Studio yet. The Studio's own settings here can't be changed yet."
                             font.pixelSize: 12; color: page.t.dim
                         }
                     }
@@ -111,6 +120,36 @@ Item {
                         text: "Hear the second port in your headphones: " + page.onOff("studio.link_monitor")
                               + (page.onOff("studio.link_monitor") === "On"
                                  ? " (" + Math.round(({ r: DeviceHub.revision, v: DeviceHub.value("studio.link_monitor_volume") }).v) + "%)" : "")
+                    }
+                    Grid {
+                        columns: 2; columnSpacing: 16; rowSpacing: 8
+                        Txt { text: "Send to the second port"; height: 30; verticalAlignment: Text.AlignVCenter }
+                        Drop {
+                            objectName: "port:out"
+                            width: 220; implicitHeight: 30; size: 12; textColor: page.t.text
+                            model: ["Nothing"].concat(page.mixNames)
+                            currentIndex: (page.portRoutes.outMix === undefined ? -1 : page.portRoutes.outMix) + 1
+                            onActivated: (i) => SoundHub.pick_port_out(i - 1)
+                        }
+                        Txt { text: "Play the second port's sound in"; height: 30; verticalAlignment: Text.AlignVCenter }
+                        Drop {
+                            objectName: "port:in"
+                            width: 220; implicitHeight: 30; size: 12; textColor: page.t.text
+                            model: ["Nowhere"].concat(page.channelNames)
+                            // The mixer counts Chat as 2; the list has "Nowhere" first.
+                            currentIndex: page.portRoutes.inChannel > 1 ? page.portRoutes.inChannel - 1 : 0
+                            onActivated: (i) => SoundHub.pick_port_in(i === 0 ? -1 : i + 1)
+                        }
+                    }
+                    Txt {
+                        objectName: "port:routenote"
+                        width: parent.width; wrapMode: Text.Wrap; font.pixelSize: 12
+                        color: page.portRoutes.echo ? page.t.danger : page.t.dim
+                        visible: text !== ""
+                        text: SoundHub.state !== "on" ? "Sending and playing the second port's sound works once Sound devices is on in Settings."
+                              : !page.portRoutes.found ? "Your computer's sound settings don't show the Studio's second port yet. Pick the Studio's \"Link\" profile in your sound settings (older Linux versions don't have it)."
+                              : page.portRoutes.echo ? "The channel the second port plays in is ticked for the mix you send to it, so the second computer hears itself. Untick it on the Routing page, or pick another channel or mix."
+                              : ""
                     }
                     Txt {
                         objectName: "port:status"
