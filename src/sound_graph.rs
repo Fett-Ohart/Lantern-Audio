@@ -45,6 +45,60 @@ pub struct Graph {
     /// starts), when pw-dump gave it. A new cookie means PipeWire restarted,
     /// even if nothing here asked it to.
     pub cookie: Option<u64>,
+    /// The sample rate PipeWire was told to run at (its settings
+    /// metadata's `clock.force-rate`), when one is set.
+    pub forced_rate: Option<u32>,
+}
+
+/// The sample rate the person picked for the computer's sound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RateChoice {
+    /// 96 kHz while a Beacn Studio's second port is there (it needs it),
+    /// otherwise the computer's own choice.
+    #[default]
+    Auto,
+    Hz48,
+    Hz96,
+}
+
+impl RateChoice {
+    pub fn code(self) -> &'static str {
+        match self {
+            RateChoice::Auto => "auto",
+            RateChoice::Hz48 => "48000",
+            RateChoice::Hz96 => "96000",
+        }
+    }
+    pub fn from_code(s: &str) -> Option<Self> {
+        match s {
+            "auto" => Some(RateChoice::Auto),
+            "48000" => Some(RateChoice::Hz48),
+            "96000" => Some(RateChoice::Hz96),
+            _ => None,
+        }
+    }
+}
+
+/// The rate PipeWire should be held at for this choice, or 0 for none.
+pub fn wanted_rate(g: &Graph, choice: RateChoice) -> u32 {
+    match choice {
+        RateChoice::Hz48 => 48000,
+        RateChoice::Hz96 => 96000,
+        RateChoice::Auto if g.studio_link(true, 1).is_some() || g.studio_link(false, 1).is_some() => 96000,
+        RateChoice::Auto => 0,
+    }
+}
+
+/// The change that holds PipeWire at the wanted rate. A rate set by
+/// someone else is cleared only if Lantern Audio set it (`ours`), so the
+/// person's own setting is never undone.
+pub fn plan_rate(g: &Graph, want: u32, ours: Option<u32>) -> Option<Change> {
+    let now = g.forced_rate.unwrap_or(0);
+    if want != 0 {
+        (now != want).then_some(Change::ForceRate(want))
+    } else {
+        (now != 0 && ours == Some(now)).then_some(Change::ForceRate(0))
+    }
 }
 
 /// Whether a node is a Beacn device's, by its ALSA name. The name comes from
@@ -138,6 +192,7 @@ pub fn parse(dump: &str) -> Graph {
     let mut links = Vec::new();
     let mut configured_default = None;
     let mut cookie = None;
+    let mut forced_rate = None;
     for o in &objects {
         let kind = o.get("type").and_then(|v| v.as_str()).unwrap_or("");
         let info = o.get("info").unwrap_or(&Value::Null);
@@ -177,6 +232,17 @@ pub fn parse(dump: &str) -> Graph {
             if let (Some(a), Some(b)) = (out, inp) {
                 links.push((a, b));
             }
+        } else if kind.ends_with(":Metadata") && o.get("props").and_then(|p| p.get("metadata.name")).and_then(|v| v.as_str()) == Some("settings") {
+            for m in o.get("metadata").and_then(|v| v.as_array()).into_iter().flatten() {
+                if m.get("subject").and_then(|v| v.as_u64()) == Some(0) && m.get("key").and_then(|v| v.as_str()) == Some("clock.force-rate") {
+                    let v = match m.get("value") {
+                        Some(Value::Number(n)) => n.as_u64(),
+                        Some(Value::String(t)) => t.trim().parse().ok(),
+                        _ => None,
+                    };
+                    forced_rate = v.filter(|r| (8000..=768_000).contains(r)).map(|r| r as u32);
+                }
+            }
         } else if kind.ends_with(":Metadata") && o.get("props").and_then(|p| p.get("metadata.name")).and_then(|v| v.as_str()) == Some("default") {
             for m in o.get("metadata").and_then(|v| v.as_array()).into_iter().flatten() {
                 if m.get("key").and_then(|v| v.as_str()) == Some("default.configured.audio.sink") {
@@ -193,7 +259,7 @@ pub fn parse(dump: &str) -> Graph {
             from.sends_to.push(to);
         }
     }
-    Graph { nodes: nodes.into_values().collect(), configured_default, cookie }
+    Graph { nodes: nodes.into_values().collect(), configured_default, cookie, forced_rate }
 }
 
 /// One change to the running graph.
@@ -207,6 +273,9 @@ pub enum Change {
     /// software volume (the node's Props), never the device's hardware
     /// mixer: nothing is sent to the device.
     SourceMute { id: u32, on: bool },
+    /// Hold PipeWire at this sample rate (its settings metadata's
+    /// `clock.force-rate`), or let it pick again (0). Live, no restart.
+    ForceRate(u32),
     /// Forget where a stream was sent (its target.object), so it goes back
     /// to the desktop's default output.
     Forget { id: u32 },
@@ -221,6 +290,7 @@ impl Change {
     pub fn kind(&self) -> String {
         match self {
             Change::Target { id, .. } => format!("move node {id}"),
+            Change::ForceRate(r) => format!("sample rate {r}"),
             Change::Level { id, .. } => format!("level of node {id}"),
             Change::Mute { id, .. } => format!("mute of node {id}"),
             Change::SourceMute { id, .. } => format!("mic mute of node {id}"),
@@ -402,6 +472,8 @@ pub struct SoundSaved {
     /// numbering, 1 = Chat to 7 = Extra 2). Experimental.
     pub port_out_mix: Option<usize>,
     pub port_in_channel: Option<usize>,
+    /// The sample rate the person picked (Settings > Sound devices).
+    pub rate: RateChoice,
 }
 
 impl SoundSaved {
@@ -443,6 +515,7 @@ pub fn load(path: &Path) -> SoundSaved {
         previous_default: name("previous_default"),
         mic_muted: v.get("mic_muted").and_then(|v| v.as_bool()).unwrap_or(false),
         port_out_mix: v.get("port_out_mix").and_then(|v| v.as_u64()).map(|m| m as usize).filter(|m| *m < MIXES.len()),
+        rate: v.get("rate").and_then(|v| v.as_str()).and_then(RateChoice::from_code).unwrap_or_default(),
         port_in_channel: v.get("port_in_channel").and_then(|v| v.as_u64()).map(|c| c as usize).filter(|c| (1..CHANNELS.len()).contains(c)),
     }
 }
@@ -453,7 +526,8 @@ pub fn store(path: &Path, s: &SoundSaved) -> std::io::Result<()> {
     }
     let v = json!({ "mixer": s.mixer.to_json(), "listen_on": s.listen_on, "apps": s.apps,
                     "default_outputs": s.default_outputs, "previous_default": s.previous_default,
-                    "mic_muted": s.mic_muted, "port_out_mix": s.port_out_mix, "port_in_channel": s.port_in_channel });
+                    "mic_muted": s.mic_muted, "port_out_mix": s.port_out_mix, "port_in_channel": s.port_in_channel,
+                    "rate": s.rate.code() });
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_string_pretty(&v)?)?;
     std::fs::rename(&tmp, path)
@@ -676,6 +750,8 @@ impl Tools for Real {
             // wpctl would set the device's own (hardware) mute.
             Change::SourceMute { id, on } => run("pw-cli", &["set-param", &id.to_string(), "Props", if *on { "{ mute: true }" } else { "{ mute: false }" }], t),
             Change::Forget { id } => run("pw-metadata", &["-d", &id.to_string(), "target.object"], t),
+            Change::ForceRate(0) => run("pw-metadata", &["-n", "settings", "0", "clock.force-rate", "0"], t),
+            Change::ForceRate(r) => run("pw-metadata", &["-n", "settings", "0", "clock.force-rate", &r.to_string()], t),
             Change::Default(Some(name)) => {
                 let v = json!({ "name": name }).to_string();
                 run("pw-metadata", &["-n", "default", "0", "default.configured.audio.sink", &v, "Spa:String:JSON"], t)
@@ -802,6 +878,8 @@ impl Tools for Pretend {
             meta.push(json!({ "subject": 0, "key": "default.configured.audio.sink", "type": "Spa:String:JSON", "value": { "name": d } }));
         }
         objects.push(json!({ "id": 5, "type": "PipeWire:Interface:Metadata", "props": { "metadata.name": "default" }, "metadata": meta }));
+        let settings: Vec<Value> = self.graph.forced_rate.map(|r| json!({ "subject": 0, "key": "clock.force-rate", "type": "", "value": r })).into_iter().collect();
+        objects.push(json!({ "id": 6, "type": "PipeWire:Interface:Metadata", "props": { "metadata.name": "settings" }, "metadata": settings }));
         Ok(Value::Array(objects).to_string())
     }
 
@@ -824,6 +902,10 @@ impl Tools for Pretend {
             }
             Change::Default(d) => {
                 self.graph.configured_default = d.clone();
+                Ok(())
+            }
+            Change::ForceRate(r) => {
+                self.graph.forced_rate = (*r != 0).then_some(*r);
                 Ok(())
             }
         }
@@ -1284,13 +1366,48 @@ mod tests {
     }
 
     #[test]
+    fn the_studios_second_port_holds_the_sound_at_96_khz() {
+        let mut p = Pretend::new(None);
+        let g = parse(&p.dump().unwrap());
+        assert_eq!(g.forced_rate, None);
+        // Automatic: 96 kHz while the second port's devices are there.
+        assert_eq!(wanted_rate(&g, RateChoice::Auto), 96000);
+        let c = plan_rate(&g, 96000, None).unwrap();
+        assert_eq!(c, Change::ForceRate(96000));
+        p.apply(&c).unwrap();
+        let g = parse(&p.dump().unwrap());
+        assert_eq!(g.forced_rate, Some(96000));
+        assert_eq!(plan_rate(&g, 96000, Some(96000)), None, "nothing more to do");
+        // The Studio goes: ours is cleared, someone else's never is.
+        let mut gone = g.clone();
+        gone.nodes.retain(|n| !is_link_node(n));
+        assert_eq!(wanted_rate(&gone, RateChoice::Auto), 0);
+        assert_eq!(plan_rate(&gone, 0, Some(96000)), Some(Change::ForceRate(0)));
+        assert_eq!(plan_rate(&gone, 0, None), None);
+        assert_eq!(plan_rate(&gone, 0, Some(48000)), None);
+        // A fixed choice holds whatever is plugged in.
+        assert_eq!(wanted_rate(&gone, RateChoice::Hz96), 96000);
+        assert_eq!(wanted_rate(&g, RateChoice::Hz48), 48000);
+        assert_eq!(plan_rate(&g, 48000, Some(96000)), Some(Change::ForceRate(48000)));
+        // Odd values in PipeWire's metadata are ignored.
+        let odd = r#"[{"id":6,"type":"PipeWire:Interface:Metadata","props":{"metadata.name":"settings"},"metadata":[{"subject":0,"key":"clock.force-rate","value":"lots"}]}]"#;
+        assert_eq!(parse(odd).forced_rate, None);
+        let s = r#"[{"id":6,"type":"PipeWire:Interface:Metadata","props":{"metadata.name":"settings"},"metadata":[{"subject":0,"key":"clock.force-rate","value":"96000"}]}]"#;
+        assert_eq!(parse(s).forced_rate, Some(96000));
+        for r in [RateChoice::Auto, RateChoice::Hz48, RateChoice::Hz96] {
+            assert_eq!(RateChoice::from_code(r.code()), Some(r));
+        }
+        assert_eq!(RateChoice::from_code("44100"), None);
+    }
+
+    #[test]
     fn second_port_choices_are_saved_and_odd_ones_dropped() {
         let d = tmpdir("portsave");
         let path = d.join("sound.json");
-        let s = SoundSaved { port_out_mix: Some(4), port_in_channel: Some(1), ..SoundSaved::default() };
+        let s = SoundSaved { port_out_mix: Some(4), port_in_channel: Some(1), rate: RateChoice::Hz48, ..SoundSaved::default() };
         store(&path, &s).unwrap();
         let back = load(&path);
-        assert_eq!((back.port_out_mix, back.port_in_channel), (Some(4), Some(1)));
+        assert_eq!((back.port_out_mix, back.port_in_channel, back.rate), (Some(4), Some(1), RateChoice::Hz48));
         // Out of range (a sixth mix, the mic channel, a ninth channel) or the wrong type: dropped.
         for (o, i) in [("5", "0"), ("-1", "8"), ("\"1\"", "true")] {
             std::fs::write(&path, format!("{{\"port_out_mix\": {o}, \"port_in_channel\": {i}}}")).unwrap();
@@ -1351,7 +1468,7 @@ mod tests {
                     t.apply(x).expect("change");
                 }
                 last = c.iter().map(|x| {
-                    let id = match x { Change::Target { id, .. } | Change::Level { id, .. } | Change::Mute { id, .. } | Change::SourceMute { id, .. } | Change::Forget { id } => *id, Change::Default(_) => 0 };
+                    let id = match x { Change::Target { id, .. } | Change::Level { id, .. } | Change::Mute { id, .. } | Change::SourceMute { id, .. } | Change::Forget { id } => *id, Change::Default(_) | Change::ForceRate(_) => 0 };
                     let n = g.nodes.iter().find(|n| n.id == id);
                     format!("{x:?} on {:?} now {:?}", n.map(|n| &n.name), n.map(|n| (&n.sends_to, n.level, n.muted)))
                 }).collect();

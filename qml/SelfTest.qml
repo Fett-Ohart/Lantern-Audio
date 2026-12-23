@@ -510,6 +510,13 @@ Item {
             SoundHub.pick_port_out(7)
             p = JSON.parse(SoundHub.port_json)
             check("the mic channel and a mix that isn't there can't be picked", p.inChannel === -1 && p.outMix === -1, SoundHub.port_json)
+            check("the sound runs at 96 kHz while the second port is there", p.rate === 96000 && p.rateChoice === "auto" && SoundHub.default_output !== undefined, SoundHub.port_json)
+            check("the Settings sample rate box shows Automatic", find("samplerate").currentText === "Automatic")
+            SoundHub.set_rate_choice("48000")
+            check("48 kHz can be picked, and the second port says what that means", JSON.parse(SoundHub.port_json).rate === 48000 && find("samplerate").currentText === "48 kHz")
+            SoundHub.set_rate_choice("44100")
+            check("only the offered rates", JSON.parse(SoundHub.port_json).rateChoice === "48000")
+            SoundHub.set_rate_choice("auto")
             check("the second port's sound plays nowhere again", SoundHub.saved_config().indexOf("node.name = \"lantern_audio.portin.out\"\n        target.object = \"lantern_audio.off\"") >= 0)
         })
         step("", function () { var sp = st.pageItem(6); sp.contentY = Math.max(0, find("soundswitch").mapToItem(sp.contentItem, 0, 0).y - 140) })
@@ -1802,6 +1809,10 @@ Item {
         wait()
         step("", function () {
             var b = find("band:headphones.eq.treble.amount")
+            // Scrolled again: a Studio's second-port part above it can
+            // change height while the Studio is read.
+            var fl = b; while (fl && fl.contentY === undefined) fl = fl.parent
+            fl.contentY = Math.max(0, Math.min(fl.contentHeight - fl.height, b.mapToItem(fl.contentItem, 0, 0).y - 60))
             var p = b.mapToItem(null, b.width / 2, 70)
             diagnostics.drag(p.x, p.y, p.x, p.y - 10, 2)
         })

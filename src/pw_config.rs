@@ -1008,6 +1008,12 @@ mod tests {
         let mut l = layout();
         l.mic = Some("pretend_mic".into());
         l.listen_on = Some("pretend_headphones".into());
+        l.port = PortRoutes {
+            out_mix: Some(1),
+            out_to: Some("pretend_studio_link_out".into()),
+            in_from: Some("pretend_studio_link_in".into()),
+            in_channel: Some(7),
+        };
         write_at(Path::new(&path), &l).unwrap();
     }
 }

@@ -173,12 +173,19 @@ Item {
                     Txt {
                         objectName: "port:routenote"
                         width: parent.width; wrapMode: Text.Wrap; font.pixelSize: 12
-                        color: page.portRoutes.echo ? page.t.danger : page.t.dim
+                        color: page.portRoutes.echo || page.portRoutes.rate === 48000 ? page.t.danger : page.t.dim
                         visible: text !== ""
-                        text: SoundHub.state !== "on" ? "Sending and playing the second port's sound works once Sound devices is on in Settings."
+                        text: page.portRoutes.found && page.portRoutes.rate === 48000 ? "Sample rate is set to 48 kHz in Settings, so the second port's sound may stop. Automatic or 96 kHz there fixes it."
+                              : SoundHub.state !== "on" ? "Sending and playing the second port's sound works once Sound devices is on in Settings."
                               : !page.portRoutes.found ? "Your computer's sound settings don't show the Studio's second port yet. Pick the Studio's \"Link\" profile in your sound settings (older Linux versions don't have it)."
                               : page.portRoutes.echo ? "The channel the second port plays in is ticked for the mix you send to it, so the second computer hears itself. Untick it on the Routing page, or pick another channel or mix."
                               : ""
+                    }
+                    Txt {
+                        objectName: "port:rate"
+                        visible: page.portRoutes.found && page.portRoutes.rate === 96000
+                        text: "Your computer's sound runs at 96 kHz while the second port is plugged in, which the Studio needs."
+                        width: parent.width; wrapMode: Text.Wrap; font.pixelSize: 12; color: page.t.dim
                     }
                     Txt {
                         objectName: "port:status"

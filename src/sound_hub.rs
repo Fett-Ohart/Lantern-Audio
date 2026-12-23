@@ -73,6 +73,12 @@ pub mod qobject {
         #[qinvokable]
         fn pick_listening(self: Pin<&mut SoundHub>, name: &QString);
 
+        /// The computer's sound's sample rate: "auto" (96 kHz while a
+        /// Studio's second port is there, which it needs), "48000" or
+        /// "96000". Changed live; no restart.
+        #[qinvokable]
+        fn set_rate_choice(self: Pin<&mut SoundHub>, code: &QString);
+
         /// Send a mix out of the Studio's second port (0 = Your mix to 4 =
         /// Recording 3), or nothing (-1). Experimental.
         #[qinvokable]
@@ -148,7 +154,7 @@ use std::time::{Duration, Instant};
 /// What the background thread is asked to do.
 enum Job {
     /// Bring the running graph in line with this.
-    Sync { mixer: Box<Mixer>, listen: Option<String>, apps: std::collections::BTreeMap<String, usize>, mic_muted: bool, port: Port },
+    Sync { mixer: Box<Mixer>, listen: Option<String>, apps: std::collections::BTreeMap<String, usize>, mic_muted: bool, port: Port, rate: sg::RateChoice },
     Change(Change),
     Restart,
 }
@@ -178,6 +184,10 @@ fn port_json(g: &Graph, s: &SoundSaved) -> String {
     };
     json!({
         "found": found,
+        // The rate Lantern Audio holds the computer's sound at (0: none),
+        // and the person's choice.
+        "rate": sg::wanted_rate(g, s.rate),
+        "rateChoice": s.rate.code(),
         "outMix": s.port_out_mix.map_or(-1, |m| m as i64),
         "inChannel": s.port_in_channel.map_or(-1, |c| c as i64 + 1),
         "echo": echo,
@@ -307,6 +317,10 @@ fn selftest() -> bool {
 /// came or went).
 fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(Report) + Send + 'static) {
     let mut want: Option<(Mixer, Option<String>, std::collections::BTreeMap<String, usize>, Port)> = None;
+    // The sample rate picked, and the one Lantern Audio last held PipeWire
+    // at (so only our own is ever cleared).
+    let mut rate = sg::RateChoice::Auto;
+    let mut rate_ours: Option<u32> = None;
     let mut moved = Vec::new();
     // How often each app's move timed out (by serial).
     let mut timed_out: std::collections::HashMap<u64, u8> = std::collections::HashMap::new();
@@ -331,7 +345,8 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
         };
         match job {
-            Some(Job::Sync { mixer, listen, apps, mic_muted: m, port }) => {
+            Some(Job::Sync { mixer, listen, apps, mic_muted: m, port, rate: r }) => {
+                rate = r;
                 unmute |= mic_muted && !m;
                 mic_muted = m;
                 want = Some((*mixer, listen, apps, port));
@@ -397,13 +412,24 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
         // muted again at once.
         every = Duration::from_secs(if settling && !graph.has_lantern() {
             1
-        } else if graph.has_lantern() || mic_muted {
+        } else if graph.has_lantern() || mic_muted || sg::wanted_rate(&graph, rate) != 0 {
+            // (Also while the sound is held at a rate: a Studio's second
+            // port plugged in again gets its 96 kHz back at once.)
             2
         } else {
             10
         });
         // The mic's mute holds whether or not Lantern's devices are on.
         let mut changes = sg::plan_mic_mute(&graph, mic_muted, std::mem::take(&mut unmute));
+        // The sample rate holds whether or not Lantern's devices are on: a
+        // Studio's second port needs 96 kHz either way.
+        let rate_want = sg::wanted_rate(&graph, rate);
+        if let Some(c) = sg::plan_rate(&graph, rate_want, rate_ours) {
+            match tools.apply(&c) {
+                Ok(()) => rate_ours = (rate_want != 0).then_some(rate_want),
+                Err(e) => log::warn!("sound change ({}): {e}", c.kind()),
+            }
+        }
         if let Some((mixer, listen, apps, port)) = &want
             && graph.has_lantern()
         {
@@ -494,6 +520,7 @@ impl qobject::SoundHub {
             apps: s.apps.clone(),
             mic_muted: s.mic_muted,
             port: (s.port_out_mix, s.port_in_channel),
+            rate: s.rate,
         }
     }
 
@@ -705,6 +732,15 @@ impl qobject::SoundHub {
         self.send(job);
     }
 
+    pub fn set_rate_choice(mut self: Pin<&mut Self>, code: &QString) {
+        let Some(r) = sg::RateChoice::from_code(&code.to_string()) else { return };
+        if r == self.rust().saved.rate {
+            return;
+        }
+        self.as_mut().rs().saved.rate = r;
+        self.port_changed();
+    }
+
     pub fn pick_port_out(mut self: Pin<&mut Self>, mix: i32) {
         let m = usize::try_from(mix).ok().filter(|m| *m < pw_config::MIXES.len());
         if m == self.rust().saved.port_out_mix {
@@ -837,7 +873,7 @@ impl qobject::SoundHub {
 
 #[cfg(test)]
 mod tests {
-    use crate::sound_graph::{Pretend, Tools, parse};
+    use crate::sound_graph::{self as sg, Pretend, Tools, parse};
 
     #[test]
     fn meters_listen_only_to_nodes_that_are_there() {
@@ -860,7 +896,7 @@ mod tests {
     }
 
     fn sync(mic_muted: bool) -> super::Job {
-        super::Job::Sync { mixer: Box::default(), listen: None, apps: Default::default(), mic_muted, port: (None, None) }
+        super::Job::Sync { mixer: Box::default(), listen: None, apps: Default::default(), mic_muted, port: (None, None), rate: sg::RateChoice::Auto }
     }
 
     /// The first report whose graph passes `ok`, within a few seconds.
@@ -884,6 +920,17 @@ mod tests {
         assert!(wait_for(&reports, |r| mic(r) == Some(true)), "muted even with Lantern's devices off");
         jobs.send(sync(false)).unwrap();
         assert!(wait_for(&reports, |r| mic(r) == Some(false)), "unmuted when turned off");
+    }
+
+    #[test]
+    fn the_sound_is_held_at_96_khz_for_the_studios_second_port_and_let_go_after() {
+        let (jobs, reports) = run_worker(Box::new(Pretend::new(None)));
+        let rate = |r: &super::Report| r.graph.as_ref().and_then(|g| g.forced_rate);
+        jobs.send(sync(false)).unwrap();
+        assert!(wait_for(&reports, |r| rate(r) == Some(96000)), "96 kHz while the second port is there, even with Lantern's devices off");
+        let fixed = |r| super::Job::Sync { mixer: Box::default(), listen: None, apps: Default::default(), mic_muted: false, port: (None, None), rate: r };
+        jobs.send(fixed(sg::RateChoice::Hz48)).unwrap();
+        assert!(wait_for(&reports, |r| rate(r) == Some(48000)), "the person's own pick holds");
     }
 
     /// A PipeWire that can't be read for a while after it restarts.
@@ -960,7 +1007,7 @@ mod tests {
         let cookie = std::sync::Arc::new(std::sync::Mutex::new(1u64));
         let moves = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let (jobs, reports) = run_worker(Box::new(Scripted { cookie: cookie.clone(), moves: moves.clone(), stall: 0 }));
-        let job = || super::Job::Sync { mixer: Box::default(), listen: None, apps: [("Music player".to_string(), 2usize)].into(), mic_muted: false, port: (None, None) };
+        let job = || super::Job::Sync { mixer: Box::default(), listen: None, apps: [("Music player".to_string(), 2usize)].into(), mic_muted: false, port: (None, None), rate: sg::RateChoice::Auto };
         let next = || reports.recv_timeout(std::time::Duration::from_secs(8)).expect("a report");
         jobs.send(job()).unwrap();
         next();
@@ -990,7 +1037,7 @@ mod tests {
             let cookie = std::sync::Arc::new(std::sync::Mutex::new(1u64));
             let moves = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
             let (jobs, reports) = run_worker(Box::new(Scripted { cookie, moves: moves.clone(), stall }));
-            let job = || super::Job::Sync { mixer: Box::default(), listen: None, apps: [("Music player".to_string(), 2usize)].into(), mic_muted: false, port: (None, None) };
+            let job = || super::Job::Sync { mixer: Box::default(), listen: None, apps: [("Music player".to_string(), 2usize)].into(), mic_muted: false, port: (None, None), rate: sg::RateChoice::Auto };
             for _ in 0..6 {
                 jobs.send(job()).unwrap();
                 reports.recv_timeout(std::time::Duration::from_secs(8)).expect("a report");
