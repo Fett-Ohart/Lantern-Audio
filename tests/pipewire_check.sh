@@ -19,7 +19,7 @@ for t in pipewire wireplumber pw-dump dbus-run-session python3; do
 done
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
-trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/meters.txt "$work"/ownmeter.txt "$work"/linksound.txt "$work"/capture.txt "$work"/player.txt "$work"/mictest.txt "$work"/dump.json "$work"/gone.json "$work"/nothing.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
+trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/meters.txt "$work"/ownmeter.txt "$work"/linkmic.txt "$work"/linksound.txt "$work"/capture.txt "$work"/player.txt "$work"/mictest.txt "$work"/dump.json "$work"/gone.json "$work"/nothing.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
 mkdir -p "$work/run" "$work/cfg/pipewire/pipewire.conf.d" "$work/cfg/wireplumber"
 chmod 700 "$work/run"
 # WirePlumber's Bluetooth part stops it where there's no login manager.
@@ -140,6 +140,22 @@ timeout 400 dbus-run-session -- sh -c '
     sleep 2
     pw-dump > nothing.json 2>/dev/null || true
     kill $G $W $P; wait' 2>/dev/null || true
+# A bare sound system, without Lantern Audio's devices and with no mic at
+# all: the one place a Link mic could become the default mic by itself.
+if [ -n "$LIVE" ]; then
+    mkdir -p "$work/bare/run" "$work/bare/cfg/wireplumber" "$work/bare/state"
+    chmod 700 "$work/bare/run"
+    [ -f "$work/cfg/wireplumber/wireplumber.conf" ] && cp "$work/cfg/wireplumber/wireplumber.conf" "$work/bare/cfg/wireplumber/"
+    XDG_RUNTIME_DIR="$work/bare/run" XDG_CONFIG_HOME="$work/bare/cfg" XDG_STATE_HOME="$work/bare/state" \
+    timeout 120 dbus-run-session -- sh -c '
+        pipewire > /dev/null 2>&1 & P=$!
+        for i in $(seq 50); do [ -S "$XDG_RUNTIME_DIR/pipewire-0" ] && break; sleep .1; done
+        wireplumber > /dev/null 2>&1 & W=$!
+        for i in $(seq 50); do pw-metadata 0 2> /dev/null | grep -q Found && break; sleep .1; done
+        sleep 1
+        "$LIVE" --ignored --exact --nocapture link_audio::tests::live_link_mic_is_never_the_default_by_itself > linkmic.txt 2>&1 || true
+        kill $W $P; wait' 2>/dev/null || true
+fi
 python3 - "$here" <<'PY'
 import json, sys
 d = json.load(open("dump.json"))
@@ -227,7 +243,8 @@ if os.path.exists("linksound.txt"):
     check("Link reads Chat in 5 ms blocks and plays it out of a Link mic", "LINKSOUND PASSED" in m, m.splitlines()[-6:])
 else:
     check("Link sound test ran", False, "no linksound.txt")
-for f, mark, what in [("ownmeter.txt", "OWNMETER PASSED", "a meter shows only its own node, and finds it again by itself"),
+for f, mark, what in [("linkmic.txt", "LINKMIC PASSED", "a Link mic is never the default mic by itself, and its stand-in goes with it, even after a crash"),
+                      ("ownmeter.txt", "OWNMETER PASSED", "a meter shows only its own node, and finds it again by itself"),
                       ("capture.txt", "CAPTURE PASSED", "a capture keeps sound only from its own node, and ends if it's linked elsewhere"),
                       ("player.txt", "PLAYER PASSED", "a listening-test beep reaches the left ear only, and never moves to another output"),
                       ("mictest.txt", "MICTEST PASSED", "a mic test records the mic")]:
