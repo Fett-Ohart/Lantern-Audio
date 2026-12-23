@@ -441,6 +441,12 @@ ApplicationWindow {
             }
         }
 
+        MicGone {
+            objectName: "micgone"
+            demo: settings.demo; z: 50
+            anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 20
+        }
+
         TitleBar {
             id: titleBar
             objectName: "titlebar"

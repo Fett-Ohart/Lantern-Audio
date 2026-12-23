@@ -53,6 +53,15 @@ pub fn plan<'a>(g: &'a Graph, m: &Mixer, kept: &BTreeMap<String, usize>, left: &
         if app_channel(a).is_some_and(|c| c != ch && c != 5) {
             continue;
         }
+        // Sent to an output of its own there, away from the default one:
+        // a choice as well. (With the default unplugged there's no telling.)
+        if let Some(d) = g.configured_default.as_deref().filter(|d| g.by_name(d).is_some())
+            && app_channel(a).is_none()
+            && !a.sends_to.iter().any(|t| t == d)
+            && a.sends_to.iter().any(|t| g.outputs().iter().any(|o| o.name == *t))
+        {
+            continue;
+        }
         out.push((a, ch));
     }
     out
@@ -88,5 +97,20 @@ mod tests {
         let mut m = Mixer::default();
         m.names[MUSIC + 1] = "Guitar".into();
         assert_eq!(got(&m), [(1, CHAT)], "a renamed channel is the person's own");
+    }
+
+    #[test]
+    fn an_app_sent_to_another_output_stays_there() {
+        let out = |id, n: &str| Node { id, name: n.into(), class: "Audio/Sink".into(), ..Node::default() };
+        let mut app = Node { id: 9, app: "spotify".into(), class: "Stream/Output/Audio".into(), sends_to: vec!["alsa_output.hdmi".into()], ..Node::default() };
+        let sorted = |app: &Node, default: &str| {
+            let g = Graph { nodes: vec![out(1, "alsa_output.hdmi"), out(2, "alsa_output.speakers"), app.clone()], configured_default: Some(default.into()), ..Graph::default() };
+            !plan(&g, &Mixer::default(), &BTreeMap::new(), &[]).is_empty()
+        };
+        assert!(!sorted(&app, "alsa_output.speakers"), "sent to the TV by hand");
+        assert!(sorted(&app, "alsa_output.hdmi"), "just where everything goes");
+        assert!(sorted(&app, "alsa_output.unplugged"));
+        app.sends_to.clear();
+        assert!(sorted(&app, "alsa_output.speakers"));
     }
 }

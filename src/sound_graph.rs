@@ -170,16 +170,16 @@ impl Graph {
             .filter(|n| n.class == "Audio/Sink" && !n.name.starts_with(PREFIX) && !is_link_node(n) && pw_config::usable_node_name(&n.name))
             .collect()
     }
-    /// The Beacn mic's node: a Mic or a Studio (its own mic input).
-    /// The Beacn mic the mixer uses: the one the person picked while it's
-    /// plugged in, else the first.
+    /// The Beacn mic (a Mic, or a Studio's own mic input) the mixer uses:
+    /// the one the person picked, or the only one. While the picked one is
+    /// unplugged there's none, even with another Beacn mic there: a mic never
+    /// goes live without the person choosing it (the window offers it).
     /// Never one of the Studio's second-port inputs.
     pub fn beacn_mic(&self) -> Option<&Node> {
         let mut mics = beacn_mics(self);
-        let first = mics.next()?;
-        match self.mic_pick.as_deref() {
-            Some(p) if first.name != p => mics.find(|n| n.name == p).or(Some(first)),
-            _ => Some(first),
+        match self.mic_pick.as_deref().filter(|p| p.to_ascii_lowercase().contains("beacn")) {
+            Some(p) => mics.find(|n| same_mic(&n.name, p)),
+            None => mics.next(),
         }
     }
 
@@ -197,6 +197,13 @@ impl Graph {
     pub fn apps(&self) -> Vec<&Node> {
         self.nodes.iter().filter(|n| n.class == "Stream/Output/Audio" && !n.name.starts_with(PREFIX)).collect()
     }
+}
+
+/// Whether two node names are one device: they may end differently when its
+/// sound setup ("mono-fallback", say) was changed.
+fn same_mic(a: &str, b: &str) -> bool {
+    let device = |n: &str| n.rsplit_once('.').map_or(n, |(d, _)| d).to_string();
+    device(a) == device(b)
 }
 
 fn props_str(p: &Value, key: &str) -> String {
@@ -658,6 +665,13 @@ impl Listen {
     }
 }
 
+/// Whether turning "make Lantern's my default" off should put the default
+/// from before back: not when the person picked another one since. `now` may
+/// be a moment old, and then it's still the one from before.
+pub fn put_default_back(now: Option<&str>, before: Option<&str>) -> bool {
+    now.is_none_or(|n| n.starts_with(PREFIX) || Some(n) == before)
+}
+
 /// Most apps remembered as taken out of the channels.
 pub const MAX_LEFT: usize = 200;
 
@@ -729,8 +743,13 @@ pub fn store(path: &Path, s: &SoundSaved) -> std::io::Result<()> {
                     "mic_muted": s.mic_muted, "port_out_mix": s.port_out_mix, "port_in_channel": s.port_in_channel,
                     "rate": s.rate.code(), "mic_from": s.mic_from,
                     "mic_level_lock": s.mic_level_lock, "mic_levels": s.mic_levels, "sort_apps": s.sort_apps, "apps_left": s.apps_left });
+    // Device names in it hold serial numbers, so only this user can read it.
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(&v)?)?;
+    let _ = std::fs::remove_file(&tmp);
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+    f.write_all(serde_json::to_string_pretty(&v)?.as_bytes())?;
     std::fs::rename(&tmp, path)
 }
 
@@ -1770,7 +1789,9 @@ mod tests {
         g.mic_pick = Some(g.nodes[1].name.clone());
         assert_eq!(name(&g), Some(2));
         g.nodes.pop();
-        assert_eq!(name(&g), Some(1), "unplugged: the other one is used meanwhile");
+        assert_eq!(name(&g), None, "unplugged: the other one doesn't go live by itself");
+        g.nodes.push(Node { name: "alsa_input.usb-BEACN_Mic_B-00.pro-input-0".into(), ..mic(9, "B") });
+        assert_eq!(name(&g), Some(9), "back, even with another sound setup");
         g.mic_pick = Some("alsa_input.pci-0000.analog-stereo".into());
         g.nodes.push(Node { id: 3, name: "alsa_input.pci-0000.analog-stereo".into(), class: "Audio/Source".into(), ..Node::default() });
         assert_eq!(name(&g), Some(1), "only a Beacn mic can be picked");
@@ -1783,6 +1804,26 @@ mod tests {
         assert_eq!(load(&d.join("sound.json")).mic_from, saved.mic_from);
         let back = load(&d.join("sound.json"));
         assert_eq!((back.mic_level_lock, back.sort_apps, back.apps_left, back.mic_levels), (true, true, saved.apps_left, saved.mic_levels));
+    }
+
+    #[test]
+    fn a_default_picked_since_is_never_put_back() {
+        let (ours, before) = (pw_config::mix_mic_node(2), Some("alsa_input.webcam"));
+        assert!(put_default_back(Some(&ours), before) && put_default_back(Some(&ours), None) && put_default_back(None, before));
+        assert!(put_default_back(before, before), "read a moment ago, before ours was set");
+        assert!(!put_default_back(Some("alsa_input.headset"), before) && !put_default_back(Some("alsa_input.headset"), None));
+    }
+
+    #[test]
+    fn only_this_user_can_read_the_sound_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let p = tmpdir("private").join("sound.json");
+        std::fs::write(&p, "{}").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
+        for _ in 0..2 {
+            store(&p, &SoundSaved::default()).unwrap();
+            assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+        }
     }
 
     #[test]

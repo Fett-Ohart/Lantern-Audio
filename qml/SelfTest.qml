@@ -733,6 +733,19 @@ Item {
         waitFor("the channels' extras start working", function () { return SoundHub.extras === "chat,stream" }, function () { return SoundHub.extras })
         step("", function () { MixState.fx = MixState.plainFx() })
         waitFor("and stop when they're turned off", function () { return SoundHub.extras === "" }, function () { return SoundHub.extras })
+        step("the mixer's mic unplugged", function () {
+            var g = find("micgone")
+            check("nothing is said while the mixer's mic is there", !g.visible && !SoundHub.mic_gone)
+            g.demo = false
+            SoundHub.mic_gone = true
+            check("with only another mic left, it says nobody hears you", shown(find("micgone:text")) && find("micgone:use").text.indexOf("Beacn Studio mic") > 0, find("micgone:use").text)
+        })
+        shot("midnight-mic-gone")
+        step("", function () {
+            find("micgone:use").clicked()
+            check("the other one is used only when picked", !SoundHub.mic_gone && SoundHub.mic_from.indexOf("Beacn_Studio") > 0 && !find("micgone").visible, SoundHub.mic_from)
+            find("micgone").demo = true
+        })
         step("second port routing", function () {
             check("the Routing page offers the Studio's second port on either computer", find("routingport").found && find("routingport:out") !== null)
             var p = JSON.parse(SoundHub.port_json)
@@ -2567,6 +2580,19 @@ Item {
             check("asking for a lot", findIn(win.contentItem, "remotebridge").act(JSON.stringify({ do: "volume", channel: "3", mix: "you", by: false, value: 60 })) === "ok 60")
         })
         waitFor("it gets there", function () { return near(MixState.chans.get(3).you, 0.6) }, function () { return MixState.chans.get(3).you })
+        wait(); wait()
+        step("asking again and again is no faster", function () {
+            var r = findIn(win.contentItem, "remotebridge")
+            MixState.setOneLevel(3, "you", 0.1)
+            for (var n = 0; n < 12; n++) r.act(JSON.stringify({ do: "volume", channel: "3", mix: "you", by: false, value: 90 }))
+            check("one step for twelve asks", MixState.chans.get(3).you < 0.16, MixState.chans.get(3).you)
+            MixState.setOneLevel(4, "you", 0.1)
+            for (n = 0; n < 12; n++) r.act(JSON.stringify({ do: "volume", channel: "4", mix: "you", by: true, value: 5 }))
+            check("nor for twelve small ones", MixState.chans.get(4).you < 0.16, MixState.chans.get(4).you)
+        })
+        waitFor("they all count in the end", function () { return near(MixState.chans.get(3).you, 0.9) && near(MixState.chans.get(4).you, 0.7) },
+                function () { return MixState.chans.get(3).you + " " + MixState.chans.get(4).you })
+        wait(); wait()
         step("", function () { MixState.load(st.remoteBefore) })
         step("what other programs may ask for", function () {
             var r = findIn(win.contentItem, "remotebridge")
@@ -2590,6 +2616,7 @@ Item {
             check("and unmutes", !MixState.mutedIn(5, "you") && !MixState.mutedIn(5, "stream"))
             ask({ do: "mute", channel: "Game", how: "toggle", mix: "stream" })
             check("one mix alone", !MixState.mutedIn(5, "you") && MixState.mutedIn(5, "stream"))
+            check("still muted there after unmuting everywhere", ask({ do: "mute", channel: "Game", how: "unmute", mix: "all" }).indexOf("ok Still muted on the stream") === 0)
             check("a profile that isn't there", ask({ do: "profile", name: "Nope" }).indexOf("no ") === 0)
             var s = JSON.parse(ask({ do: "status" }).substring(3))
             check("the status is all there", s.channels.length === 9 && s.channels[5].streamMuted === true && s.profile === DeviceHub.active_profile, JSON.stringify(s))

@@ -277,6 +277,10 @@ pub const BEACN_MAC_INSTALLER: Download = Download {
 
 /// Our helper kit. Not published yet: until it is, the button says updates
 /// aren't ready and changes nothing.
+/// BEFORE THIS IS SET: check that an installer the person gives (or a
+/// download) really is Beacn's, by its signature or a list of known
+/// SHA-256s. `check_beacn_app` only reads the names inside, which anyone can
+/// copy, and what's in the installer is then run as this user.
 pub const HELPER_KIT: Option<Download> = None;
 
 /// Fetches a download into a file.

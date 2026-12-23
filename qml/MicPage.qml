@@ -90,7 +90,7 @@ Item {
                         // it can't say anything about the other.
                         readonly property var mics: JSON.parse(SoundHub.mics_json || "[]")
                         readonly property string serial: { const d = page.devices.find((d) => d.id === DeviceHub.current_id); return d ? d.serial : "" }
-                        readonly property bool heard: mics.length < 2 || (serial !== "" && SoundHub.mic_from.indexOf(serial) >= 0)
+                        readonly property bool heard: (mics.length < 2 && !SoundHub.mic_gone) || (serial !== "" && SoundHub.mic_from.indexOf(serial) >= 0)
                         level: heard ? page.micLevel : -1
                         muted: ({ r: DeviceHub.revision, v: DeviceHub.value("mic.mute") === 1 }).v
                     }
