@@ -27,7 +27,7 @@ wait_for 'grep -q ready "$d/portal.log"'
 "$app" > "$d/app.log" 2>&1 & pid=$!
 wait_for 'grep -q "^bind" "$d/portal.log"'
 grep -q '^register io.github.fett_ohart.LanternAudio' "$d/portal.log"; check "tells the desktop which app it is" $?
-grep -q '^bind 5 oa(sa{sv})sa{sv} mine' "$d/portal.log"; check "asks for its five shortcuts in the right shape" $?
+grep -q '^bind 11 oa(sa{sv})sa{sv} mine' "$d/portal.log"; check "asks for its eleven shortcuts in the right shape" $?
 wait_for '"$app" do status > /dev/null 2>&1'; check "lantern-audio do status answers" $?
 sleep 0.5
 muted false; check "the stream starts unmuted" $?

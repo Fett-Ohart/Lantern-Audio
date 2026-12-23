@@ -105,9 +105,27 @@ pub fn beep(left: bool, pitch: f64, db: f64) -> Vec<f32> {
     out
 }
 
+/// Half a second of a plain tone in both ears that goes round without a
+/// seam (whole waves only). `db` is below full scale.
+pub fn tone(pitch: f64, db: f64) -> Vec<f32> {
+    let pitch = (pitch / 2.0).round() * 2.0;
+    let loud = 10f64.powf(db.min(0.0) / 20.0);
+    (0..RATE / 2).flat_map(|i| [((std::f64::consts::TAU * pitch * i as f64 / RATE as f64).sin() * loud) as f32; 2]).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tone_goes_round_without_a_seam() {
+        let t = tone(1000.0, -20.0);
+        assert_eq!(t.len(), RATE);
+        let peak = t.iter().fold(0f32, |m, x| m.max(x.abs()));
+        assert!((peak - 0.1).abs() < 0.001);
+        // The step from the end to the start is the same as inside.
+        assert!(((t[0] - t[t.len() - 2]) - (t[2] - t[0])).abs() < 1e-4 && t[0] == t[1]);
+    }
 
     #[test]
     fn a_beep_is_in_one_ear_as_loud_as_asked_and_has_soft_edges() {

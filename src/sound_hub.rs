@@ -51,6 +51,8 @@ pub mod qobject {
         #[qproperty(QString, setup)]
         /// Channels fade when they're muted or unmuted.
         #[qproperty(bool, fade)]
+        /// A bleep covers the mic now.
+        #[qproperty(bool, bleeping)]
         /// New apps are sorted into channels by what they are.
         #[qproperty(bool, sort_apps)]
         /// Real outputs: [{name, label}].
@@ -142,6 +144,16 @@ pub mod qobject {
         /// Turn "keep my mic's level" on or off.
         #[qinvokable]
         fn set_mic_level_lock_by_user(self: Pin<&mut SoundHub>, on: bool);
+
+        /// Cover the mic with a bleep for everyone who hears it, or stop.
+        /// False when nobody hears the mic anyway.
+        #[qinvokable]
+        fn bleep(self: Pin<&mut SoundHub>, on: bool) -> bool;
+
+        /// Self-test: in how many mixes other people hear the mic, by the
+        /// graph's own mutes.
+        #[qinvokable]
+        fn mic_heard_now(self: &SoundHub) -> i32;
 
         /// Turn the short fade on or off.
         #[qinvokable]
@@ -378,6 +390,8 @@ pub struct SoundHubRust {
     setups_json: QString,
     setup: QString,
     fade: bool,
+    bleeping: bool,
+    bleeps: Vec<crate::player::Player>,
     outputs_json: QString,
     listen_on: QString,
     mics_json: QString,
@@ -430,6 +444,8 @@ impl Default for SoundHubRust {
             setups_json: QString::from(&json!(saved.setups.names()).to_string()),
             setup: QString::from(&saved.setups.active()),
             fade: saved.fade,
+            bleeping: false,
+            bleeps: Vec::new(),
             outputs_json: QString::from("[]"),
             listen_on: QString::default(),
             listen_second: QString::from(saved.listen_second.as_deref().unwrap_or("")),
@@ -771,8 +787,12 @@ impl qobject::SoundHub {
 
     fn sync_job(&self) -> Job {
         let s = &self.rust().saved;
+        let mut mixer = s.mixer.in_use();
+        if self.rust().bleeping {
+            mixer.hush_mic();
+        }
         Job::Sync {
-            mixer: Box::new(s.mixer.in_use()),
+            mixer: Box::new(mixer),
             listen: s.listen(),
             apps: s.apps.iter().filter(|(_, c)| s.has_channel(**c)).map(|(a, c)| (a.clone(), *c)).collect(),
             mic_muted: s.mic_muted,
@@ -1263,6 +1283,53 @@ impl qobject::SoundHub {
         self.save();
         let job = self.sync_job();
         self.send(job);
+    }
+
+    pub fn bleep(mut self: Pin<&mut Self>, on: bool) -> bool {
+        if !on {
+            if !*self.bleeping() {
+                return true;
+            }
+            for p in &mut self.as_mut().rs().bleeps {
+                p.stop();
+            }
+            // Time for it to fade out, so it ends without a click.
+            if !self.rust().bleeps.is_empty() {
+                std::thread::sleep(Duration::from_millis(30));
+            }
+            self.as_mut().rs().bleeps.clear();
+        } else if !*self.bleeping() {
+            let me = self.rust();
+            let heard = me.saved.mixer.mic_heard_in();
+            if *self.state() != QString::from("on") || me.graph.beacn_mic().is_none() || me.saved.mic_muted || heard.is_empty() {
+                return false;
+            }
+            if !selftest() {
+                let tone = crate::player::tone(1000.0, -20.0);
+                let bleeps = heard
+                    .into_iter()
+                    .filter_map(|m| crate::player::Player::new(&pw_config::mix_node(m), "Lantern Audio bleep"))
+                    .map(|mut p| {
+                        p.play(&tone, true);
+                        p
+                    })
+                    .collect();
+                self.as_mut().rs().bleeps = bleeps;
+            }
+        } else {
+            return true;
+        }
+        self.as_mut().set_bleeping(on);
+        let job = self.sync_job();
+        self.send(job);
+        true
+    }
+
+    pub fn mic_heard_now(&self) -> i32 {
+        let g = &self.rust().graph;
+        (1..pw_config::MIXES.len())
+            .filter(|m| g.by_name(&format!("{}route.mic.{}.out", pw_config::PREFIX, pw_config::MIXES[*m])).is_some_and(|n| n.muted == Some(false) && n.sends_to.iter().any(|t| *t != pw_config::off_node())))
+            .count() as i32
     }
 
     pub fn set_fade_by_user(mut self: Pin<&mut Self>, on: bool) {

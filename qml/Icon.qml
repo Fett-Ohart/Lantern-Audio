@@ -42,6 +42,8 @@ Canvas {
             g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); g.stroke(); }
         // Our own lantern logo.
         if (c.name === "lantern") { L(9,3,15,3); R(7,6,10,13,3); L(12,6,12,4); C(12,12.5,2.6,true); L(8,21,16,21) }
+        // Our own record sign.
+        if (c.name === "record") { C(12, 12, 9, false); C(12, 12, 4, true) }
         g.restore();
     }
 }

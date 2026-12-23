@@ -7,7 +7,9 @@
 //! It goes over the same socket as "show your window" (app_instance.rs):
 //! a file only this user can open, never the network. Only the short list
 //! below can be asked for. Nothing here touches phantom power, firmware,
-//! pairing, files or settings, and a volume goes no higher than its fader.
+//! pairing or settings, and a volume goes no higher than its fader. Nothing
+//! here can start a recording either: it only saves a replay the person
+//! turned on.
 
 use serde_json::{Value, json};
 
@@ -20,6 +22,9 @@ First turn on \"Let other programs on this PC control Lantern Audio\" in Setting
     lantern-audio do volume <channel> <0-100, +5 or -5> [you|stream]
     lantern-audio do profile <name>
     lantern-audio do swap              Listen on your other listening device
+    lantern-audio do sound <1-8>|stop  Press a sound button, or stop them all
+    lantern-audio do bleep             Bleep your mic for a second
+    lantern-audio do replay            Save the instant replay, when it's on
     lantern-audio do show              Bring up the window
     lantern-audio do status            Print the mixer as JSON
 
@@ -45,6 +50,13 @@ pub fn parse(words: &[String]) -> Result<Value, String> {
         ["volume", ch, v, mix @ ("you" | "stream")] => volume(&name(ch)?, v, mix),
         ["profile", n] => Ok(json!({ "do": "profile", "name": name(n)? })),
         ["swap"] => Ok(json!({ "do": "swap" })),
+        ["bleep"] => Ok(json!({ "do": "bleep" })),
+        ["replay"] => Ok(json!({ "do": "replay" })),
+        ["sound", "stop"] => Ok(json!({ "do": "sound", "pad": 0 })),
+        ["sound", n] => match n.parse::<u8>() {
+            Ok(n @ 1..=8) => Ok(json!({ "do": "sound", "pad": n })),
+            _ => Err("A sound button is a number from 1 to 8.".into()),
+        },
         ["show"] => Ok(json!({ "do": "show" })),
         ["status"] => Ok(json!({ "do": "status" })),
         _ => Err("Lantern Audio doesn't know that. \"lantern-audio do\" lists what it can do.".into()),
@@ -134,7 +146,9 @@ mod tests {
         assert_eq!(p("volume|Music|-5%|stream").unwrap()["value"], -5);
         assert_eq!(p("volume|Music|+0").unwrap()["by"], true);
         assert_eq!(p("profile|Late night").unwrap()["name"], "Late night");
-        for s in ["swap", "show", "status"] {
+        assert_eq!(p("sound|3").unwrap(), json!({ "do": "sound", "pad": 3 }));
+        assert_eq!(p("sound|stop").unwrap()["pad"], 0);
+        for s in ["swap", "show", "status", "bleep", "replay"] {
             assert_eq!(p(s).unwrap()["do"], s);
         }
     }
@@ -142,7 +156,7 @@ mod tests {
     #[test]
     fn turns_everything_else_down() {
         for s in ["", "quit", "mic", "mic|on", "mute", "mute|", "mute|a|b", "volume|Music", "volume|Music|101", "volume|Music|1000", "volume|Music|5.5",
-                  "volume|Music|--5", "volume|Music|+", "volume|Music|NaN", "volume|Music|50|all", "profile", "profile| ", "phantom|on", "swap|x"] {
+                  "volume|Music|--5", "volume|Music|+", "volume|Music|NaN", "volume|Music|50|all", "profile", "profile| ", "phantom|on", "swap|x", "sound", "sound|0", "sound|9", "sound|x", "record", "record|start", "replay|on"] {
             assert!(p(s).is_err(), "{s:?}");
         }
         assert!(parse(&[]).is_err());

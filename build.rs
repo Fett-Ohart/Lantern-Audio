@@ -38,24 +38,26 @@ fn main() {
                 "qml/MixerPage.qml",
                 "qml/DevicesPage.qml",
                 "qml/SettingsPage.qml",
-            "qml/SetupPanel.qml",
+                "qml/SetupPanel.qml",
                 "qml/Icon.qml",
                 "qml/Panel.qml",
                 "qml/Txt.qml",
                 "qml/Drop.qml",
                 "qml/Meter.qml",
                 "qml/Fader.qml",
-            "qml/FxSlider.qml",
+                "qml/FxSlider.qml",
                 "qml/ChannelStrip.qml",
                 "qml/PillButton.qml",
                 "qml/ReportBox.qml",
                 "qml/LinkHomePanel.qml",
                 "qml/ChannelExtras.qml",
-            "qml/ChannelPage.qml",
+                "qml/ChannelPage.qml",
                 "qml/MicGone.qml",
-            "qml/MicPage.qml",
+                "qml/MicPage.qml",
                 "qml/MicTestPanel.qml",
                 "qml/HeadphonesPage.qml",
+                "qml/RecordPage.qml",
+                "qml/SoundPad.qml",
                 "qml/RoutingPage.qml",
                 "qml/PortRoutes.qml",
                 "qml/RouteCell.qml",
@@ -90,7 +92,7 @@ fn main() {
                 "qml/MixBridge.qml",
                 "qml/MixPanel.qml",
             ]))
-        .files(["src/app_instance.rs", "src/app_settings.rs", "src/device_hub.rs", "src/diagnostics.rs", "src/ear_test_hub.rs", "src/firmware_hub.rs", "src/firmware_update.rs", "src/link_hub.rs", "src/shortcut_keys.rs", "src/mic_test_hub.rs", "src/mix_deck.rs", "src/sound_hub.rs", "src/usb_access.rs"])
+        .files(["src/app_instance.rs", "src/app_settings.rs", "src/device_hub.rs", "src/diagnostics.rs", "src/ear_test_hub.rs", "src/firmware_hub.rs", "src/firmware_update.rs", "src/link_hub.rs", "src/shortcut_keys.rs", "src/mic_test_hub.rs", "src/mix_deck.rs", "src/record_hub.rs", "src/sound_hub.rs", "src/usb_access.rs"])
         // The tray icon (PNG, so it shows even where Qt's SVG support isn't
         // installed) and the app's font.
         .qrc_resources([

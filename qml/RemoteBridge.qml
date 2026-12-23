@@ -84,6 +84,7 @@ Item {
         onTriggered: if (Object.keys(bridge.rising).length === 0) stop(); else bridge.climb()
     }
 
+    Timer { id: unbleep; interval: 1000; onTriggered: SoundHub.bleep(false) }
     // Gives "ok", "ok <text>" or "no <why>".
     function act(text) {
         let a
@@ -97,6 +98,20 @@ Item {
             if (now >= 0 && SoundHub.state === "missing" && bridge.devices.some((d) => !d.demo && (d.kind === "mic" || d.kind === "studio")))
                 return "no PipeWire isn't answering yet. The mic will be " + (now === 1 ? "muted" : "unmuted") + " as soon as it does."
             return now < 0 ? "no There's no Beacn mic to mute right now." : now === 1 ? "ok Muted" : "ok Unmuted"
+        }
+        if (a.do === "bleep") {
+            if (bridge.demo || !SoundHub.bleep(true)) return "no There's no live mic to bleep right now."
+            unbleep.restart()
+            return "ok"
+        }
+        if (a.do === "replay") {
+            if (!Recording.replaying) return "no The instant replay is off. Turn it on on the Recording page."
+            return Recording.save_replay(Qt.formatDateTime(new Date(), "yyyy-MM-dd HH-mm-ss")) ? "ok" : "no " + Recording.problem
+        }
+        if (a.do === "sound") {
+            if (a.pad === 0) { Recording.stop_sounds(); return "ok" }
+            if (bridge.demo || SoundHub.state !== "on") return "no Lantern Audio's sound devices aren't on."
+            return Recording.press(a.pad - 1) ? "ok" : "no " + (Recording.problem || "There's nothing on that sound button yet.")
         }
         if (a.do === "swap") return MixState.swapListening(bridge.demo) ? "ok" : "no There's no second listening device to swap to."
         if (a.do === "profile") {

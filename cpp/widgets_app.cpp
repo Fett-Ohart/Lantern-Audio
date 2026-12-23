@@ -253,6 +253,11 @@ char* lantern_pick_file(bool save, const char* title_utf8, const char* suggested
         const QString downloads = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
         path = QFileDialog::getOpenFileName(nullptr, title, QFileInfo(downloads).isDir() ? downloads : QDir::homePath(),
             QStringLiteral("Mac installers (*.pkg);;All files (*)"));
+    } else if (QByteArray(suggested_name_utf8) == "sound") {
+        // A sound for one of the sound buttons, usually in Music.
+        const QString music = QStandardPaths::writableLocation(QStandardPaths::MusicLocation);
+        path = QFileDialog::getOpenFileName(nullptr, title, QFileInfo(music).isDir() ? music : QDir::homePath(),
+            QStringLiteral("Sounds (*.wav *.flac *.ogg *.oga *.opus *.mp3 *.aiff);;All files (*)"));
     } else {
         path = QFileDialog::getOpenFileName(nullptr, title, QDir::homePath(), filter);
     }

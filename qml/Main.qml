@@ -135,7 +135,7 @@ ApplicationWindow {
     // calls the functions below). Elsewhere Qt's tray is used.
     property string trayKind: diagnostics.tray_kind()
     property bool ownTrayHost: diagnostics.tray_host()
-    readonly property string trayToggleText: (window.visible && window.visibility !== Window.Minimized) ? qsTr("Hide Lantern Audio") : qsTr("Show Lantern Audio")
+    readonly property string trayToggleText: (window.visible && window.visibility !== Window.Minimized) ? qsTr("Hide Lantern Audio") : Recording.recording ? qsTr("Show Lantern Audio (recording)") : qsTr("Show Lantern Audio")
     readonly property bool trayDemoOn: settings.demo
     function trayToggleDemo() { window.setDemo(!settings.demo) }
     property bool quitting: false
@@ -183,6 +183,8 @@ ApplicationWindow {
     }
     function quitApp() {
         quitting = true
+        SoundHub.bleep(false)
+        Recording.finish()
         settings.save()
         DeviceHub.save_profiles()
         Qt.quit()
@@ -193,7 +195,7 @@ ApplicationWindow {
 
     onClosing: (close) => {
         if (closeDecision() === "hide") { close.accepted = false; hideToTray() }
-        else quitting = true
+        else { quitting = true; SoundHub.bleep(false); Recording.finish() }
     }
     onVisibilityChanged: (v) => {
         if (v === Window.Maximized) wasMaximized = true
@@ -369,7 +371,7 @@ ApplicationWindow {
                     id: navRep
                     // [icon, name, page number]. Link sits after Routing; its page
                     // number comes after Settings so older page numbers stay put.
-                    model: [["mixer", qsTr("Mixer"), 0], ["device", qsTr("Devices"), 1], ["strip", qsTr("Channel"), 2], ["mic", qsTr("Mic"), 3], ["headphones", qsTr("Headphones"), 4], ["route", qsTr("Routing"), 5], ["link", qsTr("Lantern Link"), 7], ["gear", qsTr("Settings"), 6]]
+                    model: [["mixer", qsTr("Mixer"), 0], ["device", qsTr("Devices"), 1], ["strip", qsTr("Channel"), 2], ["mic", qsTr("Mic"), 3], ["headphones", qsTr("Headphones"), 4], ["route", qsTr("Routing"), 5], ["record", qsTr("Recording and sounds"), 8], ["link", qsTr("Lantern Link"), 7], ["gear", qsTr("Settings"), 6]]
                     Rectangle {
                         id: navItem
                         required property var modelData
@@ -430,6 +432,31 @@ ApplicationWindow {
                         visible: hideButton.activeFocus; anchors.fill: parent; anchors.margins: -3; radius: hideButton.radius + 3
                         color: "transparent"; border.width: 1; border.color: window.t.accent
                     }
+                }
+                // Recording, or keeping a replay: shown on every page, and a
+                // click goes to where it's turned off.
+                Rectangle {
+                    id: recBadge
+                    objectName: "recbadge"
+                    visible: Recording.recording || Recording.replaying
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: 66; height: 24; radius: 12
+                    readonly property color tone: Recording.recording ? window.t.danger : window.t.accent
+                    readonly property string what: Recording.recording ? qsTr("Recording") : qsTr("Instant replay is on")
+                    color: Qt.alpha(tone, 0.2)
+                    Rectangle { x: 8; anchors.verticalCenter: parent.verticalCenter; width: 8; height: 8; radius: 4; color: recBadge.tone }
+                    Txt { x: 20; width: 42; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 11; color: recBadge.tone; elide: Text.ElideRight
+                        text: Recording.recording ? Math.floor(Recording.seconds / 60) + ":" + String(Recording.seconds % 60).padStart(2, "0") : qsTr("Replay") }
+                    MouseArea { id: recArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: window.page = 8 }
+                    ToolTip.visible: recArea.containsMouse || recBadge.activeFocus; ToolTip.delay: 500; ToolTip.text: what
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.Button
+                    Accessible.name: what
+                    Accessible.onPressAction: window.page = 8
+                    Keys.onSpacePressed: window.page = 8
+                    Keys.onReturnPressed: window.page = 8
+                    Keys.onEnterPressed: window.page = 8
+                    Rectangle { visible: recBadge.activeFocus; anchors.fill: parent; anchors.margins: -3; radius: 15; color: "transparent"; border.width: 1; border.color: window.t.accent }
                 }
                 Rectangle {
                     objectName: "demobadge"
@@ -520,6 +547,8 @@ ApplicationWindow {
                     settings.save(); LinkHub.live_restart()
                 }
             }
+
+            RecordPage { objectName: "recordpage"; anchors.fill: parent; visible: window.page === 8; demo: settings.demo }
 
             // The look round the app, the first time its window opens.
             Welcome {

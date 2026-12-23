@@ -327,6 +327,7 @@ Item {
     }
     property real levelBefore: 0
     property var setupBefore: []
+    property string recFolder: ""
 
     // ---- the checks -----------------------------------------------------
     // ---- A translation, or the made-up one that marks every word --------
@@ -934,6 +935,58 @@ Item {
             check("and let go of", MixState.inputs.picked.length === 0)
             win.page = 0
             MixState.selected = 1
+        })
+        step("record channels", function () {
+            win.page = 8
+            check("nothing records by itself", !Recording.recording && !Recording.replaying && !shown(findIn(win.contentItem, "recbadge")) && Recording.folder === "")
+            check("a channel can be left out", find("recordpick:2").checked && !find("recordpick:0").checked)
+            find("recordpick:2").flip()
+            find("record:go").clicked()
+        })
+        waitFor("it records, and every page shows it", function () { return Recording.seconds >= 1 && shown(findIn(win.contentItem, "recbadge")) && find("record:go").text === "Stop recording" }, function () { return Recording.recording + " " + Recording.seconds + " " + Recording.problem })
+        shot("midnight-recording")
+        step("", function () {
+            check("the tray says so too", win.trayToggleText.indexOf("Hide") === 0 && Recording.folder.indexOf("Recordings") > 0 && shown(find("record:where")), Recording.folder)
+            check("what's picked can't change in the middle", !find("recordpick:2").parent.enabled)
+            find("record:go").clicked()
+        })
+        waitFor("and stops", function () { return !Recording.recording && !shown(findIn(win.contentItem, "recbadge")) }, function () { return Recording.recording })
+        step("instant replay", function () {
+            find("recordpick:2").flip()
+            check("there's nothing to save while it's off", !find("replay:save").enabled && !Recording.save_replay("2026-01-01"))
+            find("replay:on").flip()
+        })
+        waitFor("the replay fills", function () { return Recording.held >= 1 && find("replay:save").enabled && shown(findIn(win.contentItem, "recbadge")) }, function () { return Recording.held + " " + Recording.problem })
+        step("", function () { st.recFolder = Recording.folder; find("replay:save").clicked() })
+        waitFor("saving it says where", function () { return Recording.folder.indexOf("Replays") > 0 && Recording.problem === "" }, function () { return Recording.folder + " " + Recording.problem })
+        step("sound buttons", function () {
+            find("replay:on").flip()
+            check("only sound files go on a button", !Recording.use_sound(0, "/etc/passwd") && shown(find("record:problem")) && find("pad:0").empty)
+            check("one that's there does", Recording.use_sound(0, st.recFolder + "/Music.wav") && find("pad:0").it.name === "Music" && !shown(find("record:problem")), Recording.problem)
+            find("pad:0").pressed()
+            check("pressing plays it", Recording.playing === "10000000" && find("pad:0").playing && find("pads:stop").enabled)
+            find("pad:0").pressed()
+            check("pressing again stops it", Recording.playing === "00000000")
+            find("pad:0").change()
+            find("pads:db").setValue(-20)
+            Recording.name_sound(0, "Tada")
+            check("its name and volume can be changed", shown(find("pads:change")) && find("pad:0").it.name === "Tada" && find("pads:db").value === -20)
+        })
+        waitFor("the replay is forgotten", function () { return !Recording.replaying && !shown(findIn(win.contentItem, "recbadge")) }, function () { return Recording.replaying })
+        step("", function () { find("recordpage").contentY = Math.max(0, find("recordpage").contentHeight - find("recordpage").height) })
+        shot("midnight-sound-buttons")
+        step("", function () {
+            find("pads:clear").clicked()
+            check("a sound can be taken off", find("pad:0").empty && !shown(find("pads:change")))
+            check("a bleep covers a live mic", find("bleep").enabled && SoundHub.bleep(true) && SoundHub.bleeping)
+        })
+        waitFor("the mic's own sound is muted for others meanwhile", function () { return SoundHub.mic_heard_now() === 0 }, function () { return SoundHub.mic_heard_now() })
+        step("", function () { SoundHub.bleep(false) })
+        waitFor("and comes back after", function () { return !SoundHub.bleeping && SoundHub.mic_heard_now() > 0 }, function () { return SoundHub.mic_heard_now() })
+        step("", function () {
+            find("recordpage").contentY = 0
+            win.page = 0
+            Recording.finish()
         })
         step("sorting apps", function () {
             check("sorting starts off", !SoundHub.sort_apps && MixState.liveAppNames[2].length === 0)
@@ -2714,8 +2767,10 @@ Item {
         step("what other programs may ask for", function () {
             var r = findIn(win.contentItem, "remotebridge")
             function ask(o) { return r.act(JSON.stringify(o)) }
+            check("a program can't start a recording, only save a replay that's on", ask({ do: "record" }).indexOf("no ") === 0 && ask({ do: "replay" }).indexOf("no The instant replay is off") === 0 && !Recording.recording)
+            check("an empty sound button says so", ask({ do: "sound", pad: 3 }).indexOf("no ") === 0 && ask({ do: "sound", pad: 0 }) === "ok")
             check("both switches start off", !settings.remote_control && !settings.shortcut_keys && ShortcutKeys.state === "off")
-            check("nothing waits for a desktop when it's off", !shown(find("shortcutkeyslist")) && JSON.parse(ShortcutKeys.keys_json).length === 5)
+            check("nothing waits for a desktop when it's off", !shown(find("shortcutkeyslist")) && JSON.parse(ShortcutKeys.keys_json).length === 11)
             var before = MixState.snapshot(), was = JSON.stringify(before)
             check("a volume by number", ask({ do: "volume", channel: "Chat", mix: "you", by: false, value: 30 }) === "ok 30" && Math.abs(MixState.chans.get(2).you - 0.3) < 0.001)
             check("a step up", ask({ do: "volume", channel: "chat", mix: "you", by: true, value: 5 }) === "ok 35")

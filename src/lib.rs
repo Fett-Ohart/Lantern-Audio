@@ -57,6 +57,8 @@ mod mic_test_hub;
 mod player;
 mod profiles;
 mod pw_config;
+mod record_hub;
+mod recorder;
 mod remote;
 mod schema;
 mod second_port;

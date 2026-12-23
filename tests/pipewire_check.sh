@@ -19,7 +19,7 @@ for t in pipewire wireplumber pw-dump dbus-run-session python3; do
 done
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
-trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/meters.txt "$work"/linksound.txt "$work"/player.txt "$work"/mictest.txt "$work"/extras.txt "$work"/dump.json "$work"/gone.json "$work"/nothing.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
+trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/meters.txt "$work"/linksound.txt "$work"/player.txt "$work"/mictest.txt "$work"/extras.txt "$work"/record.txt "$work"/sounds.txt "$work"/dump.json "$work"/gone.json "$work"/nothing.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
 mkdir -p "$work/run" "$work/cfg/pipewire/pipewire.conf.d" "$work/cfg/wireplumber"
 chmod 700 "$work/run"
 # WirePlumber's Bluetooth part stops it where there's no login manager.
@@ -123,7 +123,11 @@ timeout 480 dbus-run-session -- sh -c '
         pw-play --target lantern_audio.channel.chat longtone.wav > /dev/null 2>&1 & T=$!
         sleep 1
         LANTERN_FX_PROGRAM="$APP" "$LIVE" --ignored --exact --nocapture fx_engine::tests::live_extras_on_a_real_pipewire > extras.txt 2>&1 || true
+        # Recording, while the tone still plays into Chat.
+        "$LIVE" --ignored --exact --nocapture recorder::tests::live_recording_on_a_real_pipewire > record.txt 2>&1 || true
         kill $T 2>/dev/null || true
+        sleep 1
+        "$LIVE" --ignored --exact --nocapture record_hub::tests::live_sounds_on_a_real_pipewire > sounds.txt 2>&1 || true
         # The tone is off by now: it plays in the headphones too, through
         # Your mix, and would be heard along with the beep.
         "$LIVE" --ignored --exact --nocapture player::tests::live_player_on_a_real_pipewire > player.txt 2>&1 || true
@@ -240,6 +244,8 @@ else:
     check("Link sound test ran", False, "no linksound.txt")
 for f, mark, what in [("player.txt", "PLAYER PASSED", "a listening-test beep reaches the left ear only, and never moves to another output"),
                       ("extras.txt", "EXTRAS PASSED", "the channels' extras: an EQ, a limiter, and straight sound when their helper stops"),
+                      ("record.txt", "RECORD PASSED", "channels record into their own files, in step and without holes, and the replay keeps the last seconds"),
+                      ("sounds.txt", "SOUNDS PASSED", "a sound button plays into its own channel only, and a bleep reaches the stream"),
                       ("mictest.txt", "MICTEST PASSED", "a mic test records the mic")]:
     m = open(f).read() if os.path.exists(f) else ""
     check(what, mark in m, m.splitlines()[-6:])

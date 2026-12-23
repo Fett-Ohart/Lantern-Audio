@@ -202,7 +202,7 @@ fn kind_from(label: &str) -> Option<DeviceKind> {
 
 /// The file behind a path or a dropped "file://" address. None for a file
 /// on another computer or anything that isn't a file.
-fn local_path(text: &str) -> Option<std::path::PathBuf> {
+pub(crate) fn local_path(text: &str) -> Option<std::path::PathBuf> {
     use std::os::unix::ffi::OsStringExt;
     let raw = match text.strip_prefix("file://") {
         None => return Some(text.into()).filter(|p: &std::path::PathBuf| p.is_absolute()),

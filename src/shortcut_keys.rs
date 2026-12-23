@@ -52,12 +52,18 @@ use std::pin::Pin;
 use std::sync::Mutex;
 
 /// Each shortcut: its id, what the desktop calls it, and what it does.
-pub const KEYS: [(&str, &str, &[&str]); 5] = [
+pub const KEYS: [(&str, &str, &[&str]); 11] = [
     ("mic", "Mute or unmute your Beacn mic", &["mic", "toggle"]),
     ("louder", "Turn your listening volume up", &["volume", "#0", "+5"]),
     ("quieter", "Turn your listening volume down", &["volume", "#0", "-5"]),
     ("swap", "Listen on your other listening device", &["swap"]),
     ("stream", "Mute or unmute everything on the stream", &["toggle", "#0", "stream"]),
+    ("bleep", "Bleep your mic for a second", &["bleep"]),
+    ("replay", "Save the instant replay", &["replay"]),
+    ("sound1", "Press sound button 1", &["sound", "1"]),
+    ("sound2", "Press sound button 2", &["sound", "2"]),
+    ("sound3", "Press sound button 3", &["sound", "3"]),
+    ("sound4", "Press sound button 4", &["sound", "4"]),
 ];
 
 /// What a shortcut does, checked like any other request.

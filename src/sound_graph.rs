@@ -531,6 +531,16 @@ impl Mixer {
                 "quiet": self.quiet, "deck": self.deck, "deckLock": self.deck_lock, "fx": self.fx.to_json(), "gone": self.gone })
     }
 
+    /// The mixes other people hear the mic in now (places in `MIXES`).
+    pub fn mic_heard_in(&self) -> Vec<usize> {
+        (1..MIXES.len()).filter(|m| self.routed(*m, 1) && !self.route_level(1, *m).1).collect()
+    }
+    /// Silence the mic for everyone else, for as long as a bleep covers it.
+    pub fn hush_mic(&mut self) {
+        let you = self.quiet[1].chars().next().unwrap_or('0');
+        self.quiet[1] = format!("{you}111");
+    }
+
     /// What the sound should follow: a channel taken away has no extras.
     pub fn in_use(&self) -> Mixer {
         let mut m = self.clone();
@@ -1984,6 +1994,20 @@ mod tests {
         assert_eq!(route(&mut p, &s), parked, "unplugged");
         s.inputs = vec![("alsa_input.usb-Beacn_Studio_LA0001-00.mono-fallback".into(), 6)];
         assert_eq!(route(&mut p, &s), parked, "the Mic channel has that one");
+    }
+
+    #[test]
+    fn a_bleep_covers_the_mic_wherever_its_heard() {
+        let mut m = Mixer::default();
+        assert_eq!(m.mic_heard_in(), [1, 2, 3]);
+        m.quiet[1] = "0100".into();
+        assert_eq!(m.mic_heard_in(), [2, 3]);
+        let before = m.route_level(1, 0);
+        m.hush_mic();
+        assert!(m.mic_heard_in().is_empty() && m.route_level(1, 0) == before, "your own mix stays as it was");
+        m = Mixer::default();
+        m.stream_muted[1] = true;
+        assert!(m.mic_heard_in().is_empty());
     }
 
     #[test]
