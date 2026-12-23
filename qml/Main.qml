@@ -69,7 +69,7 @@ ApplicationWindow {
             if (window.metering) window.update()
         }
     }
-    onVisibleChanged: if (visible) drawn = !pretendNotDrawn
+    onVisibleChanged: if (visible) { drawn = !pretendNotDrawn; tourSeen = true }
     onMeteringChanged: {
         SoundHub.set_metering(metering)
         if (!metering) levels = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
@@ -126,6 +126,9 @@ ApplicationWindow {
     readonly property bool trayDemoOn: settings.demo
     function trayToggleDemo() { window.setDemo(!settings.demo) }
     property bool quitting: false
+    // The welcome tour waits for a window someone can see.
+    property bool tourSeen: false
+    property bool tourAgain: false           // asked for in Settings
     property bool wasMaximized: false
     property bool hiddenToTray: false
     // The tray went away while the window was hidden in it (the tray service
@@ -456,7 +459,10 @@ ApplicationWindow {
             HeadphonesPage { anchors.fill: parent; visible: window.page === 4; devices: window.devices; onTryDemo: window.setDemo(true) }
             RoutingPage { anchors.fill: parent; visible: window.page === 5; demo: settings.demo }
             SettingsPage {
+                id: settingsPage
                 anchors.fill: parent; visible: window.page === 6
+                devices: window.devices
+                onShowTour: window.tourAgain = true
                 demo: settings.demo
                 onDemoToggled: (on) => window.setDemo(on)
                 closeAction: settings.close_action
@@ -486,6 +492,18 @@ ApplicationWindow {
                     if (settings.link_pc_name === was) return
                     settings.save(); LinkHub.live_restart()
                 }
+            }
+
+            // The look round the app, the first time its window opens.
+            Welcome {
+                id: tour
+                objectName: "tour"
+                z: 4
+                visible: window.tourAgain || (!settings.welcome_done && window.tourSeen && !diagnostics.selftest)
+                anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 20
+                width: Math.min(parent.width - 40, 400)
+                onTurnTo: (page, place) => { window.page = page; if (place !== "") Qt.callLater(settingsPage.bring, place) }
+                onFinished: { window.focusPast(tour); window.tourAgain = false; settings.welcome_done = true; settings.save() }
             }
 
             // A profile that uses phantom power asks before turning it on,

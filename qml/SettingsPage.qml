@@ -8,6 +8,7 @@ import LanternAudio
 
 Flickable {
     id: page
+    Diagnostics { id: diagnostics }
     property bool demo: false
     signal demoToggled(bool on)
     property string closeAction: "tray"
@@ -22,6 +23,27 @@ Flickable {
     signal startAtLoginPicked(bool on)
     property bool ownTitleBar: true
     signal ownTitleBarPicked(bool on)
+    property var devices: []
+    signal showTour()
+    // Scroll to a part of the page (the welcome tour uses it).
+    function bring(place) {
+        const it = place === "sound" ? soundPart : null
+        if (it !== null) contentY = Math.max(0, Math.min(contentHeight - height, it.y + col.y - 12))
+    }
+    // What a bug report may say: no names, serial numbers or folders
+    // (src/app_report.rs picks from this and checks it again).
+    function reportFacts() {
+        var link = {}
+        try { link = JSON.parse(LinkHub.live_json || "{}") } catch (e) {}
+        var rate = JSON.parse(SoundHub.port_json || "{}").rateChoice || "auto"
+        return JSON.stringify({
+            display: Qt.platform.pluginName, demo: page.demo,
+            sound: SoundHub.enabled, soundState: SoundHub.state, rate: rate, soundProblem: SoundHub.problem,
+            link: LinkHub.live_running && link.on === true, linkProblem: LinkHub.live_error,
+            access: UsbAccess.installed, deviceProblem: DeviceHub.last_error,
+            devices: page.devices.map((d) => ({ model: d.model, firmware: d.firmware, demo: d.demo === true, problem: d.error }))
+        })
+    }
     readonly property bool wayland: Qt.platform.pluginName.startsWith("wayland")
     readonly property var t: Theme.c
     contentHeight: col.height + 40; clip: true
@@ -196,7 +218,7 @@ Flickable {
             text: UsbAccess.note
         }
         Item { width: 1; height: 14 }
-        Txt { text: "Sound devices"; font.pixelSize: 16; font.weight: Font.DemiBold }
+        Txt { id: soundPart; text: "Sound devices"; font.pixelSize: 16; font.weight: Font.DemiBold }
         Txt { width: parent.width; wrapMode: Text.WordWrap; color: page.t.dim
             text: "Lantern Audio can add its channels to your computer's sound settings, so any app can play into Chat, Music, Game and the others, and its mixes show up as microphones for voice chat and recording. It adds its own small files to your sound settings folders and changes nothing else. Turning it off removes them." }
         Toggle {
@@ -287,6 +309,28 @@ Flickable {
             }
             Txt { anchors.verticalCenter: sw.verticalCenter; width: col.width - 70; wrapMode: Text.WordWrap; color: page.t.dim
                 text: "Shows pretend devices and moving meters, so you can try every screen without hardware. Changes to pretend devices go nowhere; real devices still work as usual." }
+        }
+        Item { width: 1; height: 14 }
+        Txt { text: "Help"; font.pixelSize: 16; font.weight: Font.DemiBold }
+        Txt { width: parent.width; wrapMode: Text.WordWrap; color: page.t.dim
+            text: "Something not working? Make a report, copy it, and paste it on the bug page. It lists your versions, your gear and which switches are on. Nothing is sent by itself, and you see all of it first." }
+        Row {
+            spacing: 10
+            PillButton {
+                objectName: "makereport"; text: helpReport.report === "" ? "Make a bug report" : "Make it again"
+                onClicked: helpReport.report = diagnostics.app_report(page.reportFacts())
+            }
+            PillButton { objectName: "showtour"; text: "Show me around again"; onClicked: page.showTour() }
+        }
+        ReportBox { id: helpReport; objectName: "appreport"; visible: report !== ""; width: Math.min(parent.width, 640) }
+        Txt {
+            visible: helpReport.visible
+            width: Math.min(parent.width, 640); wrapMode: Text.WordWrap; color: page.t.dim; font.pixelSize: 12
+            text: "The bug page is on GitHub, where anyone can read what you write. You need a free GitHub account to post. Say what you did, what you expected and what happened instead."
+        }
+        PillButton {
+            objectName: "openbugpage"; visible: helpReport.visible; text: "Open the bug page"
+            onClicked: Qt.openUrlExternally("https://github.com/Fett-Ohart/Lantern-Audio/issues/new/choose")
         }
         Item { width: 1; height: 14 }
         Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: page.t.faint

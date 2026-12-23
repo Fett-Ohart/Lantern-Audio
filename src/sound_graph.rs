@@ -884,6 +884,11 @@ fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String, String
     }
 }
 
+/// What `pw-dump --version` says, for a bug report ("" without PipeWire).
+pub fn tools_version() -> String {
+    run("pw-dump", &["--version"], Duration::from_secs(2)).unwrap_or_default()
+}
+
 impl Tools for Real {
     fn dump(&mut self) -> Result<String, String> {
         // While WirePlumber links everything up after a restart, pw-dump

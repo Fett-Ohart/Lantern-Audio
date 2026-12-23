@@ -61,6 +61,9 @@ void stop_cleanly_on_signals(QObject* app)
 }
 
 extern "C" {
+// The Qt this copy runs on, for a bug report.
+const char *lantern_qt_version() { return qVersion(); }
+
 
 void* lantern_app_new(const char* name_utf8)
 {

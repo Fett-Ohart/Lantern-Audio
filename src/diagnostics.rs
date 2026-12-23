@@ -68,6 +68,11 @@ pub mod qobject {
         #[qinvokable]
         fn key(self: &Diagnostics, key: i32) -> bool;
 
+        /// The details for a bug report about anything in the app, from
+        /// what the window knows (JSON; see src/app_report.rs).
+        #[qinvokable]
+        fn app_report(self: &Diagnostics, facts: &QString) -> QString;
+
         /// The label of a test build ("Mic test 1"), or "" for a release.
         #[qinvokable]
         fn build_label(self: &Diagnostics) -> QString;
@@ -109,6 +114,11 @@ impl Default for DiagnosticsRust {
 }
 
 impl qobject::Diagnostics {
+    pub fn app_report(&self, facts: &QString) -> QString {
+        let facts = serde_json::from_str(&facts.to_string()).unwrap_or_default();
+        QString::from(&crate::app_report::compose(&crate::version_text(), &crate::app_report::Computer::read(), &facts))
+    }
+
     pub fn build_label(&self) -> QString {
         QString::from(crate::build_label())
     }

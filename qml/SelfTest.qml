@@ -2178,6 +2178,49 @@ Item {
             FirmwareUpdate.dismiss()
             check("the Mic can be unplugged", DeviceHub.sim_unplug(st.simFw))
         })
+        // ---- The welcome tour, and a bug report for the whole app -------
+        step("the welcome tour", function () {
+            st.pageBefore = win.page
+            check("the tour stays out of the self-test's way", !shown(find("tour")))
+            win.page = 6
+        })
+        wait()
+        step("", function () { find("showtour").clicked() })
+        wait()
+        step("the tour opens", function () {
+            check("Settings opens the tour again", shown(find("tour")) && win.page === 0 && find("tour").step === 0)
+            check("nothing to go back to yet", !shown(find("tour:back")) && shown(find("tour:skip")))
+        })
+        shot("midnight-welcome-tour")
+        step("", function () { find("tour:next").clicked(); find("tour:next").clicked() })
+        wait(); wait()
+        step("the tour turns the pages", function () {
+            check("the third step shows the sound devices part of Settings", win.page === 6 && pageItem(6).contentY > 200, pageItem(6).contentY)
+            find("tour:back").clicked()
+            check("Back goes back", find("tour").step === 1 && win.page === 1)
+            var seen = []
+            while (!find("tour:next").last) { find("tour:next").clicked(); seen.push(win.page) }
+            check("every step has its page", JSON.stringify(seen) === "[6,5,3,7]", JSON.stringify(seen))
+            check("the last step says Done", find("tour:next").text === "Done")
+            find("tour:next").clicked()
+            check("and closes it for good", !shown(find("tour")) && settings.welcome_done)
+        })
+        wait()
+        step("a bug report", function () {
+            check("seeing the tour is saved", JSON.parse(diagnostics.saved_settings()).welcome_done === true)
+            win.page = 6
+            check("no report until asked for", !shown(find("appreport")) && !shown(find("openbugpage")))
+            find("makereport").clicked()
+            var r = find("appreport").report
+            check("the report says the basics", /^Lantern Audio \d/.test(r) && r.indexOf("System: ") > 0 && r.indexOf("Qt: 6.") > 0 && r.indexOf("Sound devices: ") > 0, r)
+            check("the report shows in full, with the way to the bug page", shown(find("appreport")) && shown(find("openbugpage")))
+            check("no serial numbers", win.devices.every((d) => d.serial.length < 6 || r.indexOf(d.serial) < 0), r)
+            check("no folders or profile names", r.indexOf("/home") < 0 && r.indexOf("/tmp") < 0 && r.indexOf(DeviceHub.active_profile) < 0, r)
+        })
+        wait()
+        step("", function () { pageItem(6).contentY = pageItem(6).contentHeight - pageItem(6).height })
+        shot("midnight-bug-report")
+        step("", function () { pageItem(6).contentY = 0; win.page = st.pageBefore })
         step("older firmware plugged in", function () {
             st.simOld = DeviceHub.sim_plug("studio:old")
         })

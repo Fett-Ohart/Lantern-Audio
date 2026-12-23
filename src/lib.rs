@@ -10,6 +10,7 @@
 //! pictures only through `crate::mix_link`.
 
 mod app_instance;
+mod app_report;
 mod app_settings;
 mod autostart;
 mod beacn_model;

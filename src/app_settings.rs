@@ -30,6 +30,8 @@ pub mod qobject {
         #[qproperty(QString, link_pc_name)]
         #[qproperty(bool, start_at_login)]
         #[qproperty(bool, started_at_login)]
+        /// The welcome tour was seen (or skipped).
+        #[qproperty(bool, welcome_done)]
         type AppSettings = super::AppSettingsRust;
 
         /// Write the current settings to disk.
@@ -71,6 +73,8 @@ pub struct Saved {
     /// The name Lantern Link shows other PCs at home. Empty means the
     /// neutral default ("Lantern PC"): the PC's own name is never sent.
     pub link_pc_name: String,
+    /// The welcome tour was seen (or skipped).
+    pub welcome_done: bool,
 }
 
 /// The name other PCs see when this one has none of its own.
@@ -275,6 +279,7 @@ impl Default for Saved {
             own_title_bar: true,
             link_lock_sound: true,
             link_pc_name: String::new(),
+            welcome_done: false,
         }
     }
 }
@@ -312,6 +317,7 @@ pub fn load(path: &Path) -> Saved {
         own_title_bar,
         link_lock_sound,
         link_pc_name,
+        welcome_done: saved.get("welcome_done").and_then(|v| v.as_bool()).unwrap_or(false),
     }
 }
 
@@ -330,6 +336,7 @@ pub fn store(path: &Path, s: &Saved) -> std::io::Result<()> {
         "own_title_bar": s.own_title_bar,
         "link_lock_sound": s.link_lock_sound,
         "link_pc_name": s.link_pc_name,
+        "welcome_done": s.welcome_done,
     });
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_string_pretty(&json)?)?;
@@ -356,6 +363,7 @@ pub struct AppSettingsRust {
     own_title_bar: bool,
     link_lock_sound: bool,
     link_pc_name: QString,
+    welcome_done: bool,
     /// Whether the login entry is there (src/autostart.rs). Not kept in
     /// the settings file: the entry itself is the setting.
     start_at_login: bool,
@@ -379,6 +387,7 @@ impl Default for AppSettingsRust {
             own_title_bar: saved.own_title_bar,
             link_lock_sound: saved.link_lock_sound,
             link_pc_name: QString::from(&saved.link_pc_name),
+            welcome_done: saved.welcome_done,
             start_at_login: crate::autostart::is_on(),
             started_at_login: std::env::var("LANTERN_LOGIN").is_ok_and(|v| v == "1"),
         }
@@ -397,6 +406,7 @@ impl qobject::AppSettings {
             own_title_bar: *self.own_title_bar(),
             link_lock_sound: *self.link_lock_sound(),
             link_pc_name: clean_pc_name(&self.link_pc_name().to_string()),
+            welcome_done: *self.welcome_done(),
         };
         if let Err(e) = store(&path, &s) {
             log::warn!("couldn't save settings to {}: {e}", path.display());
