@@ -15,7 +15,7 @@ use log::{debug, error, warn};
 use nusb::transfer::{In, Interrupt, TransferError};
 use std::future::pending;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::Weak;
 use strum::IntoEnumIterator;
 use web_time::{Duration, Instant};
 
@@ -104,6 +104,14 @@ async fn send_image_with_interrupts(
     }
 }
 
+/// Lantern Audio change: start the dim timer again; zero means never dim.
+fn restart_dim(timer: &mut Timer, after: Duration) {
+    match after.is_zero() {
+        true => timer.stop(),
+        false => timer.reset(after),
+    }
+}
+
 /// Round-trips a single input poll and handles the result.
 async fn run_poll_cycle(
     messenger: &mut Messenger,
@@ -124,7 +132,7 @@ async fn run_poll_cycle(
 
 pub(crate) trait BeacnControlDeviceRunner: Sealed {
     async fn spawn_event_handler(
-        control: Arc<Box<dyn BeacnControlDevice>>,
+        control: Weak<Box<dyn BeacnControlDevice>>,
         rx: Receiver<ControlThreadSender>,
         handler: BeacnDeviceHandle,
         interaction: Option<Sender<Interactions>>,
@@ -132,8 +140,6 @@ pub(crate) trait BeacnControlDeviceRunner: Sealed {
     ) where
         Self: Sized,
     {
-        control.set_sender_enabled(true);
-
         // In 1.2.0 build 81+ the Beacn Mix and Mix Create shifted to a 'polling' method
         // of interaction checks. For versions older we need to listen for a notification
         let notify_version = VersionNumber(1, 2, 0, 80);
@@ -296,16 +302,24 @@ pub(crate) trait BeacnControlDeviceRunner: Sealed {
                                         }
                                         Message::DisplayDimTime(timeout) => {
                                             dim_duration = timeout;
-                                            if !is_dimmed {
-                                                // If we're not already dimmed, reset the timer
-                                                dim_timeout.reset(dim_duration);
+                                            // Lantern Audio change: a dimmed screen wakes up, so a
+                                            // change (say, to never dimming) shows at once.
+                                            if is_dimmed {
+                                                is_dimmed = false;
+                                                if let Err(e) =
+                                                    messenger.set_brightness(brightness).await
+                                                {
+                                                    error!("Failed to Set Brightness: {}", e);
+                                                    break;
+                                                }
                                             }
+                                            restart_dim(&mut dim_timeout, dim_duration);
                                             let _ = tx.send(());
                                         }
                                         Message::DisplayBrightness(percent) => {
                                             if is_dimmed {
                                                 is_dimmed = false;
-                                                dim_timeout.reset(dim_duration);
+                                                restart_dim(&mut dim_timeout, dim_duration);
                                             }
                                             brightness = percent;
                                             if let Err(e) =
@@ -385,7 +399,7 @@ pub(crate) trait BeacnControlDeviceRunner: Sealed {
                             break;
                         }
                     }
-                    dim_timeout.reset(dim_duration);
+                    restart_dim(&mut dim_timeout, dim_duration);
                 }
             }
         }
@@ -393,10 +407,14 @@ pub(crate) trait BeacnControlDeviceRunner: Sealed {
         // Before we exit, we should drain the remaining receiver queue and make sure all
         // senders it contains are also dropped. This prevents code locking up between end
         // and health send.
-        control.set_sender_enabled(false);
+        let control = control.upgrade();
+        if let Some(control) = &control {
+            control.set_sender_enabled(false);
+        }
         while let Ok(msg) = rx.try_recv() {
             drop(msg);
         }
+        drop(control);
 
         debug!("Event Handler Terminated");
     }

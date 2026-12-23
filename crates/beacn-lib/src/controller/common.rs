@@ -23,6 +23,7 @@ pub(crate) trait BeacnControlDeviceInternal: Sealed {
         interaction: Option<Sender<Interactions>>,
         health_tx: Sender<()>,
         poll_timer: Duration,
+        controls: bool,
     ) -> BResult<Arc<Box<dyn BeacnControlDevice>>>
     where
         Self: Sized;
@@ -88,8 +89,10 @@ pub trait BeacnControlAPI:
 
             #[allow(clippy::collapsible_match)]
             Message::DisplayDimTime(t) => {
-                if !(30..=300).contains(&t.as_secs()) {
-                    let err = "Dim timeout must be between 30 and 300 seconds";
+                // Lantern Audio change: zero means never dim, and up to an hour is fine (the
+                // timer runs here, not on the device).
+                if !t.is_zero() && !(30..=3600).contains(&t.as_secs()) {
+                    let err = "Dim timeout must be zero (never), or between 30 and 3600 seconds";
                     beacn_bail!(anyhow!("{err}"));
                 }
             }

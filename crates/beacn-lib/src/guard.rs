@@ -3,9 +3,11 @@
 //! Every outgoing USB packet passes through `check` before it leaves the
 //! computer. Only packets with a shape we know are allowed: reading settings,
 //! keeping a Mix awake, and (when settings changes are switched on) changing a
-//! setting. Anything else is refused before it reaches the device. That
-//! includes anything to do with firmware, the Mix screen-picture upload, and
-//! any command we don't recognise, so a bug or bad input can never send the
+//! setting. A Mix or Mix Create the app is using as a controller may also be
+//! sent button lights and screen pictures, but only from that device's own
+//! thread (see [`allow_controls`]). Anything else is refused before it reaches the device. That
+//! includes anything to do with firmware, a Mix screen picture from anywhere
+//! else, and any command we don't recognise, so a bug or bad input can never send the
 //! device something that could change its firmware.
 //!
 //! The guard is an allow-list on purpose: we don't know every firmware
@@ -33,8 +35,9 @@ pub enum PacketClass {
     Keepalive,
     /// Changing a setting (audio value, button light, Studio app link).
     Setting,
-    /// A chunk of a Mix screen picture. Refused for now: stopping partway
-    /// through a picture can lock the Mix until it's power cycled.
+    /// A chunk of a Mix screen picture. Allowed only from the thread of a
+    /// Mix the app is using as a controller, which always finishes a picture
+    /// it started: stopping partway can lock the Mix until it's power cycled.
     Image,
     /// Anything else, including anything firmware-related. Always refused.
     Unknown,
@@ -45,7 +48,8 @@ pub enum PacketClass {
 pub enum Refusal {
     /// A setting change while the app is in read-only mode.
     ReadOnly,
-    /// A Mix screen picture, which isn't allowed yet.
+    /// A Mix screen picture from a thread that isn't using that Mix as a
+    /// controller, or one that wouldn't fit the screen.
     Image,
     /// A packet whose shape we don't know. This is the firmware guard.
     Unknown,
@@ -55,7 +59,7 @@ impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Refusal::ReadOnly => "setting changes are switched off",
-            Refusal::Image => "sending pictures to the Mix screen isn't allowed yet",
+            Refusal::Image => "a picture for the Mix screen isn't allowed here",
             Refusal::Unknown => "this command isn't on the safe list, so it wasn't sent",
         })
     }
@@ -99,6 +103,57 @@ pub fn allow_settings() -> SettingsScope {
 impl Drop for SettingsScope {
     fn drop(&mut self) {
         SCOPES.with(|s| s.set(s.get().saturating_sub(1)));
+    }
+}
+
+thread_local! {
+    static CONTROLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Lets this thread send button lights and screen pictures while it's held.
+/// Only a Mix's or Mix Create's own thread holds one, and only when the app
+/// opened that device to use it as a controller.
+#[must_use = "lights and pictures are allowed only while this is held"]
+pub struct ControlsScope(std::marker::PhantomData<*const ()>);
+
+/// Allow button lights and screen pictures from this thread until the
+/// returned scope is dropped. Everything else keeps its own rules: setting
+/// changes for a Mic or Studio, firmware and unknown packets stay refused.
+pub fn allow_controls() -> ControlsScope {
+    CONTROLS.with(|s| s.set(s.get() + 1));
+    ControlsScope(std::marker::PhantomData)
+}
+
+impl Drop for ControlsScope {
+    fn drop(&mut self) {
+        CONTROLS.with(|s| s.set(s.get().saturating_sub(1)));
+    }
+}
+
+/// The largest screen picture we ever send, in bytes. A full 800 by 480
+/// JPEG is far smaller.
+pub const MAX_PICTURE: usize = 1024 * 1024;
+
+/// A light or picture packet whose numbers are ones a Mix understands: one
+/// of the seven lights, a brightness of 0 to 10, a picture piece within the
+/// size limit, or an end marker that lands on the screen.
+pub fn is_control(p: &[u8]) -> bool {
+    match p.len() {
+        8 => match p {
+            [1, 7, 0, 4, 0..=10, 0, 0, 0] => true,
+            [1, 0..=6, 0, 4, _, _, _, _] => true,
+            _ => false,
+        },
+        1024 if p[3] == 0x50 => {
+            let word = |at: usize| u32::from_le_bytes([p[at], p[at + 1], p[at + 2], p[at + 3]]);
+            if p[..3] == [0xff, 0xff, 0xff] {
+                (word(4) as usize) < MAX_PICTURE && word(8) < 800 && word(12) < 480 && p[16..].iter().all(|b| *b == 0)
+            } else {
+                let piece = u32::from_le_bytes([p[0], p[1], p[2], 0]) as usize;
+                piece <= MAX_PICTURE / 1020
+            }
+        }
+        _ => false,
     }
 }
 
@@ -163,6 +218,9 @@ pub fn allowed(p: &[u8], mode: WriteMode) -> Result<PacketClass, Refusal> {
 
 /// Called for every outgoing packet, just before it's sent.
 pub(crate) fn check(p: &[u8]) -> Result<(), Refusal> {
+    if CONTROLS.with(|s| s.get()) > 0 && is_control(p) {
+        return Ok(());
+    }
     match allowed(p, mode()) {
         Ok(_) => Ok(()),
         Err(r) => {
@@ -344,6 +402,53 @@ mod tests {
                 assert!(matches!(p.len(), 4 | 8) || (p.len() > 4 && p[3] == 0xac), "{c:?} {p:02x?}");
             }
         }
+    }
+
+    /// The controller scope lets through lights and pictures a Mix can take,
+    /// and nothing more than was allowed before it.
+    #[test]
+    fn a_controls_scope_allows_only_lights_and_pictures() {
+        let mut end = vec![0u8; 1024];
+        end[..4].copy_from_slice(&[0xff, 0xff, 0xff, 0x50]);
+        end[4..8].copy_from_slice(&5000u32.to_le_bytes());
+        end[8..12].copy_from_slice(&600u32.to_le_bytes());
+        end[12..16].copy_from_slice(&416u32.to_le_bytes());
+        let mut piece = vec![7u8; 1024];
+        piece[..4].copy_from_slice(&[3, 0, 0, 0x50]);
+        let good = [vec![1, 7, 0, 4, 10, 0, 0, 0], vec![1, 6, 0, 4, 9, 8, 7, 255], piece.clone(), end.clone()];
+        let with = |at: usize, v: &[u8], from: &[u8]| {
+            let mut p = from.to_vec();
+            p[at..at + v.len()].copy_from_slice(v);
+            p
+        };
+        let bad = [
+            vec![1, 7, 0, 4, 11, 0, 0, 0],                          // brighter than 10
+            vec![1, 8, 0, 4, 1, 2, 3, 4],                           // no such light
+            vec![0x12, 0x34, 0x56, 0xa4, 1, 2, 3, 4],               // a Mic setting
+            with(8, &800u32.to_le_bytes(), &end),                   // off the right edge
+            with(12, &480u32.to_le_bytes(), &end),                  // off the bottom
+            with(4, &(MAX_PICTURE as u32).to_le_bytes(), &end),     // too big
+            with(1000, &[1], &end),                                 // stray data after the numbers
+            with(0, &[0, 0, 0x10], &piece),                         // a piece past the size limit
+            with(3, &[0x51], &piece),                               // not a picture
+            vec![0, 0, 0, 0x7f],
+        ];
+        for p in &good {
+            assert!(is_control(p));
+            assert!(check(p).is_err(), "refused without the scope");
+        }
+        {
+            let _scope = allow_controls();
+            for p in &good {
+                assert_eq!(check(p), Ok(()), "{:02x?}", &p[..8.min(p.len())]);
+            }
+            for p in &bad {
+                assert!(check(p).is_err(), "{:02x?}", &p[..8.min(p.len())]);
+            }
+            let p = good[0].clone();
+            assert!(std::thread::spawn(move || check(&p)).join().unwrap().is_err(), "another thread isn't covered");
+        }
+        assert!(check(&good[0]).is_err(), "and it ends with the scope");
     }
 
     #[test]
