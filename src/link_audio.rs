@@ -70,6 +70,22 @@ impl Capture {
         (!handle.is_null()).then_some(Capture { handle })
     }
 
+    /// For the live checks: a capture that has begun to hear its node,
+    /// opened again if the sound system joined it elsewhere, as the app does.
+    #[cfg(test)]
+    pub fn opened(node: &str, sink: bool) -> Self {
+        let from = std::time::Instant::now();
+        let mut c = Self::new(node, sink).expect("PipeWire should be there");
+        while c.take_block().is_none() {
+            assert!(from.elapsed().as_secs() < 12, "{node} was never heard");
+            if !c.alive() {
+                c = Self::new(node, sink).expect("PipeWire should be there");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        c
+    }
+
     /// The next 5 ms block of samples (left and right taking turns), once
     /// that much sound has come in.
     pub fn take_block(&mut self) -> Option<Vec<i16>> {

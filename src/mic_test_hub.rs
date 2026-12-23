@@ -64,7 +64,7 @@ pub mod qobject {
 }
 
 use crate::link_api::BLOCK_SAMPLES;
-use crate::link_audio::Capture;
+use crate::link_audio::{Capture, HEAR_YOURSELF};
 use crate::player::{Player, RATE};
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::QString;
@@ -80,7 +80,39 @@ const LEAST: usize = RATE * 2 / 3;
 const NO_MIC: &str = "Lantern Audio can't find your Beacn mic in this computer's sound. Check that the device is plugged in, then try again.";
 const NO_OUTPUT: &str = "Lantern Audio can't find your Beacn headphones in this computer's sound. Check that the device is plugged in, then try again.";
 const GONE: &str = "Your Beacn went away, so the recording stopped. Plug it in and try again.";
+const LOST: &str = "Lantern Audio lost touch with your Beacn mic, so the recording stopped. Check that it's plugged in, then try again.";
+const NOT_JOINED: &str = "This computer's sound wouldn't let Lantern Audio listen to your Beacn mic, so nothing was recorded. Unplug the mic, plug it back in, and try again.";
 const NOTHING: &str = "No sound came from the mic. Try again, and if it stays like this, unplug the mic and plug it back in.";
+
+/// How often the mic is asked for before saying it can't be reached. Each
+/// time ends by itself after three seconds (cpp/pw_link_audio.cpp).
+const TRIES: u32 = 3;
+
+/// What a recording that's going does next.
+#[derive(Debug, PartialEq)]
+enum Next {
+    Go,
+    /// Ask for the mic again: the computer's sound joined the recording to
+    /// something else, and nothing from there was kept.
+    Again,
+    Fail(&'static str),
+}
+
+/// `got` samples so far, on the `tries`th asking, `since` that asking.
+fn next(got: usize, alive: bool, tries: u32, since: Duration) -> Next {
+    match (alive, got) {
+        (false, 0) if tries < TRIES => Next::Again,
+        (false, 0) => Next::Fail(NOT_JOINED),
+        // Never patched together from two goes.
+        (false, _) => Next::Fail(LOST),
+        (true, 0) if since > Duration::from_secs(5) => Next::Fail(NOTHING),
+        _ => Next::Go,
+    }
+}
+
+fn listen(mic: &str) -> Option<Capture> {
+    if mic.is_empty() { None } else { Capture::named(mic, false, HEAR_YOURSELF) }
+}
 
 /// The recordings, newest first: two at most, so a change can be compared
 /// with how it was.
@@ -174,6 +206,8 @@ pub struct MicTestRust {
     taking: Vec<i16>,
     capture: Option<Capture>,
     player: Option<Player>,
+    mic: String,
+    tries: u32,
     output: String,
     pretend: bool,
     began: Instant,
@@ -193,6 +227,8 @@ impl Default for MicTestRust {
             taking: Vec::new(),
             capture: None,
             player: None,
+            mic: String::new(),
+            tries: 0,
             output: String::new(),
             pretend: false,
             began: Instant::now(),
@@ -242,7 +278,7 @@ impl qobject::MicTest {
                 self.fail(NO_OUTPUT);
                 return false;
             }
-            let Some(c) = (!mic.is_empty()).then(|| Capture::named(&mic, false, crate::link_audio::HEAR_YOURSELF)).flatten() else {
+            let Some(c) = listen(&mic) else {
                 self.fail(NO_MIC);
                 return false;
             };
@@ -251,6 +287,8 @@ impl qobject::MicTest {
         let r = self.as_mut().rs();
         // Room for all of it now, so growing never leaves a copy behind.
         r.taking = Vec::with_capacity(MOST + BLOCK_SAMPLES);
+        r.mic = mic;
+        r.tries = 1;
         r.output = output;
         r.pretend = pretend;
         r.began = Instant::now();
@@ -276,9 +314,23 @@ impl qobject::MicTest {
             {
                 r.taking.extend_from_slice(&b);
             }
-            if !c.alive() {
-                self.fail(GONE);
-                return;
+            match next(r.taking.len(), c.alive(), r.tries, since) {
+                Next::Go => {}
+                Next::Again => {
+                    // The old one first, so there's only ever one listening.
+                    r.capture = None;
+                    r.capture = listen(&r.mic);
+                    r.tries += 1;
+                    r.began = Instant::now();
+                    if r.capture.is_none() {
+                        self.fail(NO_MIC);
+                    }
+                    return;
+                }
+                Next::Fail(why) => {
+                    self.fail(why);
+                    return;
+                }
             }
         } else {
             // A pretend recording fills up as time goes by.
@@ -289,8 +341,6 @@ impl qobject::MicTest {
         self.as_mut().set_filled(n as f64 / MOST as f64);
         if n >= MOST {
             self.stop();
-        } else if n == 0 && since > Duration::from_secs(3) {
-            self.fail(NOTHING);
         }
     }
 
@@ -299,9 +349,16 @@ impl qobject::MicTest {
             self.quiet();
             return;
         }
-        let take = std::mem::take(&mut self.as_mut().rs().taking);
+        let waited = self.rust().tries > 1 || self.rust().began.elapsed() > Duration::from_secs(1);
+        let mut take = std::mem::take(&mut self.as_mut().rs().taking);
         self.as_mut().quiet();
         if take.len() < LEAST {
+            let nothing = take.is_empty();
+            wipe(&mut take);
+            if nothing && waited {
+                // Stopped by hand while it still waited for the mic.
+                self.set_problem(QString::from(NOTHING));
+            }
             return;
         }
         let level = judge(&take);
@@ -384,6 +441,19 @@ mod tests {
     }
 
     #[test]
+    fn a_recording_joined_elsewhere_asks_again_and_then_says_so() {
+        let s = Duration::from_secs;
+        assert_eq!(next(0, true, 1, s(1)), Next::Go, "still being joined to the mic");
+        assert_eq!((next(0, false, 1, s(3)), next(0, false, 2, s(3))), (Next::Again, Next::Again));
+        assert_eq!(next(0, false, TRIES, s(3)), Next::Fail(NOT_JOINED));
+        assert_eq!(next(0, true, 1, s(6)), Next::Fail(NOTHING), "on the mic, but it gives nothing");
+        assert_eq!(next(480, true, 2, s(6)), Next::Go);
+        assert_eq!(next(480, false, 1, s(6)), Next::Fail(LOST), "what's left is never joined to another go");
+        // A recording left at the first problem is wiped, not kept: `fail`
+        // goes through `quiet`.
+    }
+
+    #[test]
     fn a_recording_is_judged_by_its_level_not_by_one_click() {
         assert_eq!(judge(&[]), "silent");
         assert_eq!(judge(&[3; 5000]), "silent");
@@ -412,8 +482,8 @@ mod tests {
     #[ignore]
     fn live_recording_on_a_real_pipewire() {
         let sleep = |ms| std::thread::sleep(Duration::from_millis(ms));
-        let mut mic = Capture::new("pretend_mic", false).expect("PipeWire should be there");
-        sleep(700);
+        let mut mic = Capture::opened("pretend_mic", false);
+        sleep(300);
         while mic.take_block().is_some() {}
         let mut take = Vec::new();
         for _ in 0..200 {
