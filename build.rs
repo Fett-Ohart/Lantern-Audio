@@ -44,6 +44,7 @@ fn main() {
                 "qml/MicTestPanel.qml",
                 "qml/HeadphonesPage.qml",
                 "qml/RoutingPage.qml",
+                "qml/PortRoutes.qml",
                 "qml/RouteCell.qml",
                 "qml/Knob.qml",
                 "qml/Toggle.qml",
@@ -69,8 +70,10 @@ fn main() {
                 "qml/ProfileMenu.qml",
                 "qml/FirmwareUpdatePanel.qml",
                 "qml/GearCheckPanel.qml",
+                "qml/MixBridge.qml",
+                "qml/MixPanel.qml",
             ]))
-        .files(["src/app_instance.rs", "src/app_settings.rs", "src/device_hub.rs", "src/diagnostics.rs", "src/ear_test_hub.rs", "src/firmware_hub.rs", "src/firmware_update.rs", "src/link_hub.rs", "src/mic_test_hub.rs", "src/sound_hub.rs", "src/usb_access.rs"])
+        .files(["src/app_instance.rs", "src/app_settings.rs", "src/device_hub.rs", "src/diagnostics.rs", "src/ear_test_hub.rs", "src/firmware_hub.rs", "src/firmware_update.rs", "src/link_hub.rs", "src/mic_test_hub.rs", "src/mix_deck.rs", "src/sound_hub.rs", "src/usb_access.rs"])
         // The tray icon (PNG, so it shows even where Qt's SVG support isn't
         // installed) and the app's font.
         .qrc_resources([
@@ -84,6 +87,8 @@ fn main() {
         // For the self-test's whole-window pictures (QQuickWindow).
         .qt_module("Quick")
         .cpp_file("cpp/widgets_app.cpp")
+        // The screen of a Mix or Mix Create (see src/mix_draw.rs).
+        .cpp_file("cpp/mix_screen.cpp")
         // Our own tray icon over D-Bus (see cpp/tray.cpp).
         .qt_module("DBus")
         .cpp_file("cpp/tray.cpp")

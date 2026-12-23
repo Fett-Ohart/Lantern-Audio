@@ -15,7 +15,7 @@ use log::{debug, error, warn};
 use nusb::transfer::{In, Interrupt, TransferError};
 use std::future::pending;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::Weak;
 use strum::IntoEnumIterator;
 use web_time::{Duration, Instant};
 
@@ -61,6 +61,10 @@ async fn send_image_with_interrupts(
     let overall_started = Instant::now();
     let chunk_retry = Duration::from_millis(300);
     let chunks = Messenger::build_image_chunks(x, y, img);
+    // Lantern Audio change: a picture is never dropped halfway because of a failed input poll;
+    // polling stops for the rest of it, and the main loop finds out at its next poll.
+    let mut polling = true;
+    let mut started = false;
 
     'attempt: loop {
         if overall_started.elapsed() >= overall_budget {
@@ -77,19 +81,24 @@ async fn send_image_with_interrupts(
             }
 
             // If a poll is due, handle it.
-            if poll_tick.is_due()
+            if polling
+                && poll_tick.is_due()
                 && let Some(in_ep) = polled_in_ep.as_mut()
             {
                 match run_poll_cycle(messenger, in_ep, event_tx, timeout).await {
                     Ok(()) => poll_tick.advance(),
                     Err(e) => {
                         error!("Failed to Poll Inputs while sending Image: {}", e);
-                        return Err(e);
+                        polling = false;
                     }
                 }
             }
 
             match messenger.send_chunk(chunk, chunk_retry).await {
+                Ok(()) if !started => {
+                    started = true;
+                    messenger.set_unfinished(Some(chunks.clone()));
+                }
                 Ok(()) => {}
                 Err(TransferError::Cancelled) => {
                     sleep(Duration::from_millis(10)).await;
@@ -99,8 +108,17 @@ async fn send_image_with_interrupts(
             }
         }
 
+        messenger.set_unfinished(None);
         sleep(Duration::from_millis(10)).await;
         return Ok(());
+    }
+}
+
+/// Lantern Audio change: start the dim timer again; zero means never dim.
+fn restart_dim(timer: &mut Timer, after: Duration) {
+    match after.is_zero() {
+        true => timer.stop(),
+        false => timer.reset(after),
     }
 }
 
@@ -124,7 +142,7 @@ async fn run_poll_cycle(
 
 pub(crate) trait BeacnControlDeviceRunner: Sealed {
     async fn spawn_event_handler(
-        control: Arc<Box<dyn BeacnControlDevice>>,
+        control: Weak<Box<dyn BeacnControlDevice>>,
         rx: Receiver<ControlThreadSender>,
         handler: BeacnDeviceHandle,
         interaction: Option<Sender<Interactions>>,
@@ -132,8 +150,34 @@ pub(crate) trait BeacnControlDeviceRunner: Sealed {
     ) where
         Self: Sized,
     {
-        control.set_sender_enabled(true);
+        // Lantern Audio change: the event loop is its own function, so that however it ends (while
+        // still waking the device up, say) the queue is always emptied below.
+        Self::run_events(&rx, handler, interaction, poll_timer).await;
 
+        // Before we exit, we should drain the remaining receiver queue and make sure all
+        // senders it contains are also dropped. This prevents code locking up between end
+        // and health send.
+        let control = control.upgrade();
+        if let Some(control) = &control {
+            control.set_sender_enabled(false);
+        }
+        while let Ok(msg) = rx.try_recv() {
+            drop(msg);
+        }
+        drop(control);
+
+        debug!("Event Handler Terminated");
+    }
+
+    /// Runs until told to stop or the device fails.
+    async fn run_events(
+        rx: &Receiver<ControlThreadSender>,
+        handler: BeacnDeviceHandle,
+        interaction: Option<Sender<Interactions>>,
+        poll_timer: Duration,
+    ) where
+        Self: Sized,
+    {
         // In 1.2.0 build 81+ the Beacn Mix and Mix Create shifted to a 'polling' method
         // of interaction checks. For versions older we need to listen for a notification
         let notify_version = VersionNumber(1, 2, 0, 80);
@@ -213,7 +257,7 @@ pub(crate) trait BeacnControlDeviceRunner: Sealed {
 
         // TODO: I should probably use a Macro or a closure to handle the recv
         // In all cases, if a channel has closed, we should abort.
-        debug!("Spawning Event Handler for {}", handler.serial);
+        debug!("Spawning Event Handler");
 
         'primary: loop {
             // We're using this because we have futures-lite available as an agnostic handler,
@@ -296,16 +340,24 @@ pub(crate) trait BeacnControlDeviceRunner: Sealed {
                                         }
                                         Message::DisplayDimTime(timeout) => {
                                             dim_duration = timeout;
-                                            if !is_dimmed {
-                                                // If we're not already dimmed, reset the timer
-                                                dim_timeout.reset(dim_duration);
+                                            // Lantern Audio change: a dimmed screen wakes up, so a
+                                            // change (say, to never dimming) shows at once.
+                                            if is_dimmed {
+                                                is_dimmed = false;
+                                                if let Err(e) =
+                                                    messenger.set_brightness(brightness).await
+                                                {
+                                                    error!("Failed to Set Brightness: {}", e);
+                                                    break;
+                                                }
                                             }
+                                            restart_dim(&mut dim_timeout, dim_duration);
                                             let _ = tx.send(());
                                         }
                                         Message::DisplayBrightness(percent) => {
                                             if is_dimmed {
                                                 is_dimmed = false;
-                                                dim_timeout.reset(dim_duration);
+                                                restart_dim(&mut dim_timeout, dim_duration);
                                             }
                                             brightness = percent;
                                             if let Err(e) =
@@ -385,20 +437,13 @@ pub(crate) trait BeacnControlDeviceRunner: Sealed {
                             break;
                         }
                     }
-                    dim_timeout.reset(dim_duration);
+                    restart_dim(&mut dim_timeout, dim_duration);
                 }
             }
         }
 
-        // Before we exit, we should drain the remaining receiver queue and make sure all
-        // senders it contains are also dropped. This prevents code locking up between end
-        // and health send.
-        control.set_sender_enabled(false);
-        while let Ok(msg) = rx.try_recv() {
-            drop(msg);
-        }
-
-        debug!("Event Handler Terminated");
+        // Lantern Audio change: never leave a picture half sent.
+        messenger.finish_picture(Duration::from_secs(5)).await;
     }
 
     fn on_interaction(

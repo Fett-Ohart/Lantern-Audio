@@ -258,6 +258,14 @@ pub mod contract {
         for d in b.devices().into_iter().filter(|d| d.writable) {
             for s in b.keys(&d.id).unwrap().into_iter().filter_map(|k| spec_for(d.kind, k)) {
                 let before = b.read(&d.id, s.key).unwrap();
+                if crate::beacn_model::SHOW_ONLY.contains(&s.key) {
+                    // Shown but not changeable yet: refused, and nothing changes.
+                    for v in sample_values(s) {
+                        assert!(b.write(&d.id, s.key, v).is_err(), "{}: {} is show-only but took {v}", b.name(), s.key);
+                        assert_eq!(b.read(&d.id, s.key).unwrap(), before, "{}: refused {} still changed", b.name(), s.key);
+                    }
+                    continue;
+                }
                 for v in sample_values(s) {
                     let stored = b.write(&d.id, s.key, v).unwrap_or_else(|e| panic!("{}: write {} = {v}: {e}", b.name(), s.key));
                     assert_eq!(b.read(&d.id, s.key).unwrap(), stored, "{}: {} didn't read back", b.name(), s.key);

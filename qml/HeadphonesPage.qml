@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Lantern Audio contributors
 // The Headphones page: volume, hearing your own mic, balance, headphone
 // type and the headphone EQ. Newer firmware has a nine-band EQ for each ear
-// (or one for both); older firmware has bass, mids and treble.
+// (or one for both); older firmware has bass, mids and treble. A Studio
+// also shows its second USB port here.
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Window
@@ -22,6 +23,13 @@ Item {
     readonly property bool earEq: ({ r: DeviceHub.revision, v: DeviceHub.has("headphones.eq.left.band1.on") }).v
     readonly property bool oldEq: ({ r: DeviceHub.revision, v: DeviceHub.has("headphones.eq.bass.on") }).v
     readonly property var parts: ["on", "type", "freq", "gain", "q"]
+    // The Studio's second USB port (Beacn calls it "Link"). Shown only, not
+    // changed yet; experimental until a real Studio has been tried.
+    readonly property bool hasPort: ({ r: DeviceHub.revision, v: DeviceHub.has("studio.driverless") }).v
+    readonly property var port: JSON.parse(DeviceHub.second_port_json || "{}")
+    // Driverless mode waiting for a yes: 1 to turn on, 0 to turn off, -1 none.
+    property int askDriverless: -1
+    function onOff(key) { return ({ r: DeviceHub.revision, v: DeviceHub.value(key) }).v === 1 ? "On" : "Off" }
 
     // Turning "same EQ for both ears" on copies the left ear to the right,
     // so what you see is what both ears get.
@@ -54,7 +62,7 @@ Item {
         earNote = ""
     }
     function freshVisit() { earNote = ""; earSeen = ({}) }
-    onVisibleChanged: freshVisit()
+    onVisibleChanged: { freshVisit(); if (!visible) askDriverless = -1 }
     Connections {
         target: DeviceHub
         function onEar_warning(what) {
@@ -107,6 +115,113 @@ Item {
                 width: Math.min(col.width, 900); height: implicitHeight
                 onTakeTest: earTest.begin()
                 onSeeResults: (saved) => earTest.view(saved)
+            }
+
+            Section {
+                id: portSec
+                objectName: "section:secondport"
+                visible: page.hasPort
+                title: "Second port"
+                help: "The Studio's second USB port takes a second computer, a console or a phone. Its sound can play in your headphones, and a second computer can show which of its apps are playing."
+                width: Math.min(col.width, 900); height: implicitHeight
+                Column {
+                    spacing: 10
+                    width: portSec.width - 28
+                    Row {
+                        spacing: 8
+                        Rectangle {
+                            objectName: "portexperimental"
+                            width: portTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18)
+                            Txt { id: portTag; anchors.centerIn: parent; text: "Experimental"; font.pixelSize: 11; color: page.t.accent2 }
+                        }
+                        Txt {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "Not tried on a real Studio yet. If something here doesn't work, a bug report helps."
+                            font.pixelSize: 12; color: page.t.dim
+                        }
+                    }
+                    Toggle {
+                        id: driverlessSwitch
+                        objectName: "port:driverless"
+                        label: "Driverless mode"
+                        checked: page.onOff("studio.driverless") === "On"
+                        help: "On: a console, phone or computer on the second port works without installing anything. Off: a second computer running a Link helper app can show its apps here and send each one to its own channel."
+                        helpName: "driverless"
+                        onToggled: (on) => page.askDriverless = on ? 1 : 0
+                    }
+                    // Changing it makes the second port show up afresh on the
+                    // other side, so it's asked about first.
+                    Panel {
+                        objectName: "port:driverlessask"; inset: true
+                        visible: page.askDriverless >= 0
+                        width: parent.width; height: askCol.height + 24
+                        Column {
+                            id: askCol
+                            x: 12; y: 12; spacing: 10; width: parent.width - 24
+                            Txt {
+                                width: parent.width; wrapMode: Text.Wrap
+                                text: (page.askDriverless === 1 ? "Turn driverless mode on? " : "Turn driverless mode off? ")
+                                      + "Whatever is plugged into the second port loses its sound for a moment while it finds the Studio again."
+                                      + (page.askDriverless === 0 ? " A console or phone may stop working with the Studio until it's turned back on." : "")
+                            }
+                            Row {
+                                spacing: 8
+                                PillButton {
+                                    objectName: "port:driverlessyes"; primary: true
+                                    text: page.askDriverless === 1 ? "Turn it on" : "Turn it off"
+                                    onClicked: { DeviceHub.set_value("studio.driverless", page.askDriverless); page.askDriverless = -1 }
+                                }
+                                PillButton { objectName: "port:driverlessno"; text: "Keep it as it is"; onClicked: page.askDriverless = -1 }
+                            }
+                        }
+                    }
+                    Row {
+                        spacing: 18
+                        Toggle { key: "studio.link_monitor"; label: "Hear the second port in your headphones"; anchors.verticalCenter: parent.verticalCenter }
+                        Knob { key: "studio.link_monitor_volume"; label: "Its volume"; size: 46; active: page.onOff("studio.link_monitor") === "On" }
+                    }
+                    PortRoutes { width: parent.width }
+                    Txt {
+                        objectName: "port:status"
+                        font.weight: Font.DemiBold
+                        text: page.port.problem ? page.port.problem
+                              : !page.port.known ? "Lantern Audio hasn't asked the Studio about a second computer yet."
+                              : page.port.connected ? (page.port.apps.length === 0 ? "A second computer is connected. Nothing is playing on it right now."
+                                                       : "A second computer is connected. Playing on it:")
+                              : "No second computer is sending app names. A console or phone won't, and that's fine."
+                        wrapMode: Text.Wrap; width: parent.width
+                    }
+                    Repeater {
+                        objectName: "port:apps"
+                        model: page.port.connected ? page.port.apps : []
+                        Row {
+                            id: portApp
+                            required property var modelData
+                            spacing: 10
+                            Txt { width: 260; height: 30; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight; text: portApp.modelData.name }
+                            Drop {
+                                objectName: "portapp:" + portApp.modelData.name
+                                width: 140; implicitHeight: 30; size: 12; textColor: page.t.text
+                                model: ["Main", "Link 1", "Link 2", "Link 3", "Link 4"]
+                                currentIndex: portApp.modelData.channel
+                                onActivated: (i) => DeviceHub.move_port_app(portApp.modelData.name, i)
+                                Accessible.name: "Channel for " + portApp.modelData.name
+                            }
+                        }
+                    }
+                    Txt {
+                        objectName: "port:note"
+                        visible: !!page.port.note
+                        text: page.port.note || ""
+                        color: page.t.danger; width: parent.width; wrapMode: Text.Wrap
+                    }
+                    PillButton {
+                        objectName: "port:check"
+                        text: "Check again"
+                        visible: !({ r: DeviceHub.revision, v: DeviceHub.current_id.startsWith("demo:") }).v
+                        onClicked: DeviceHub.check_second_port()
+                    }
+                }
             }
 
             Section {

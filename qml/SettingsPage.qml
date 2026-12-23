@@ -236,6 +236,23 @@ Flickable {
                 ? "Apps that don't pick an output now play through the System channel. Tip: set \"When I log in\" above to start Lantern Audio, so your mixer is always running when your sound goes through it."
                 : "Apps that don't pick an output play through the System channel, so you can control them on the mixer. Turning this off puts back the output you had before."
         }
+        Row {
+            spacing: 16
+            Txt { text: "Sample rate"; height: 30; verticalAlignment: Text.AlignVCenter }
+            Drop {
+                objectName: "samplerate"
+                readonly property var codes: ["auto", "48000", "96000"]
+                readonly property string choice: ({ r: SoundHub.revision, v: JSON.parse(SoundHub.port_json || "{}").rateChoice || "auto" }).v
+                width: 280; implicitHeight: 30; size: 12; textColor: page.t.text
+                model: ["Automatic", "48 kHz", "96 kHz"]
+                currentIndex: Math.max(0, codes.indexOf(choice))
+                onActivated: (i) => SoundHub.set_rate_choice(codes[i])
+            }
+            Info {
+                name: "samplerate"; anchors.verticalCenter: parent.verticalCenter
+                text: "Automatic runs your computer's sound at 96 kHz while a Beacn Studio's second port is plugged in, because its sound stops at other rates. Otherwise your computer picks, usually 48 kHz. It changes at once, with no restart."
+            }
+        }
         Txt {
             objectName: "soundproblem"
             visible: SoundHub.problem !== ""

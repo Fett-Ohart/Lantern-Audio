@@ -10,6 +10,10 @@
 # skipped with a note if any is missing. With pipewire-pulse and pactl it
 # also checks what the desktop's sound settings list (KDE asks this way).
 set -eu
+# LANTERN_PW_DEBUG=1 uses the debug build already there, instead of a
+# release build (quicker when only checking a change).
+rel="--release"
+[ "${LANTERN_PW_DEBUG:-}" = 1 ] && rel=""
 for t in pipewire wireplumber pw-dump dbus-run-session python3; do
     command -v "$t" >/dev/null 2>&1 || { echo "PIPEWIRE skipped: $t isn't installed"; exit 0; }
 done
@@ -29,12 +33,16 @@ context.objects = [
       media.class = Audio/Source/Virtual audio.position = [ FL FR ] object.linger = true } }
   { factory = adapter args = { factory.name = support.null-audio-sink node.name = "pretend_headphones"
       media.class = Audio/Sink audio.position = [ FL FR ] object.linger = true } }
+  { factory = adapter args = { factory.name = support.null-audio-sink node.name = "pretend_studio_link_out"
+      media.class = Audio/Sink audio.position = [ FL FR ] object.linger = true } }
+  { factory = adapter args = { factory.name = support.null-audio-sink node.name = "pretend_studio_link_in"
+      media.class = Audio/Source/Virtual audio.position = [ FL FR ] object.linger = true } }
 ]
 CONF
 (cd "$here" && LANTERN_PW_SAMPLE="$work/cfg/pipewire/pipewire.conf.d/50-lantern-audio.conf" \
-    cargo test --release --quiet --lib -- --ignored --exact pw_config::tests::write_sample_for_pipewire >/dev/null)
+    cargo test $rel --quiet --lib -- --ignored --exact pw_config::tests::write_sample_for_pipewire >/dev/null)
 # The live-control test, built now so it starts at once inside PipeWire.
-live=$(cd "$here" && cargo test --release --quiet --lib --no-run --message-format=json 2>/dev/null \
+live=$(cd "$here" && cargo test $rel --quiet --lib --no-run --message-format=json 2>/dev/null \
     | python3 -c "import json,sys
 for l in sys.stdin:
     try: m = json.loads(l)
@@ -63,8 +71,10 @@ timeout 90 dbus-run-session -- sh -c '
     if command -v pipewire-pulse >/dev/null && command -v pactl >/dev/null; then
         pipewire-pulse > pp.log 2>&1 & Q=$!
     fi
+    # The rate a Beacn Studio'"'"'s second port needs, set live the way the app does.
+    sleep 1; pw-metadata -n settings 0 clock.force-rate 96000 > /dev/null 2>&1 || true
     for i in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 1; pw-dump > dump.json 2>/dev/null || true
-        python3 -c "import json,sys; d=json.load(open(\"dump.json\")); sys.exit(0 if sum(o[\"type\"].endswith(\"Link\") for o in d) >= 170 else 1)" 2>/dev/null && break
+        python3 -c "import json,sys; d=json.load(open(\"dump.json\")); sys.exit(0 if sum(o[\"type\"].endswith(\"Link\") for o in d) >= 178 else 1)" 2>/dev/null && break
     done
     pw-play -P "{ application.name = \"Pretend game\" }" silence.wav > /dev/null 2>&1 & G=$!
     sleep 1
@@ -93,7 +103,7 @@ timeout 90 dbus-run-session -- sh -c '
     pw-dump > gone.json 2>/dev/null || true
     # No real mic or output left, and no default picked by hand: the
     # defaults on the desktop must be silent, not a mix mic or a channel.
-    pw-cli destroy "$(python3 idof.py pretend_laptop_mic)" > /dev/null 2>&1
+    for n in pretend_laptop_mic pretend_studio_link_out pretend_studio_link_in; do pw-cli destroy "$(python3 idof.py $n)" > /dev/null 2>&1; done
     pw-metadata -n default -d 0 default.configured.audio.sink > /dev/null 2>&1
     pw-metadata -n default -d 0 default.configured.audio.source > /dev/null 2>&1
     sleep 2
@@ -144,13 +154,24 @@ for m, r in zip(mixes, routes):
 check("unticked routes go nowhere", not leaks, leaks)
 check("your mix plays on the listening device", links.count(("lantern_audio.listen.out", "pretend_headphones")) == 2
       and links.count(("lantern_audio.mix.you", "lantern_audio.listen.in")) == 2)
+check("a mix goes out of the Studio's second port", links.count(("lantern_audio.portout.out", "pretend_studio_link_out")) == 2
+      and links.count(("lantern_audio.mix.stream", "lantern_audio.portout.in")) == 2)
+check("the Studio's second port plays into a channel", links.count(("pretend_studio_link_in", "lantern_audio.portin.in")) == 2
+      and links.count(("lantern_audio.portin.out", "lantern_audio.channel.extra2")) == 2)
+rate = None
+for o in d:
+    if o["type"].endswith("Metadata") and o.get("props", {}).get("metadata.name") == "settings":
+        for m in o.get("metadata") or []:
+            if m.get("subject") == 0 and m.get("key") == "clock.force-rate":
+                rate = m.get("value")
+check("the sound can be held at 96 kHz live (as the app does for the second port)", str(rate) == "96000", rate)
 loops = [l for l in links if l[0] and l[1] and l[0].startswith("lantern_audio.channel") and l[1].startswith("lantern_audio.mix")]
 check("no channel is linked straight into a mix (only through its route)", not loops, loops)
 import os
 if os.path.exists("sinks.txt") and os.path.getsize("sinks.txt") > 0:
     sinks = [l.split("\t")[1] for l in open("sinks.txt") if "\t" in l]
     sources = [l.split("\t")[1] for l in open("sources.txt") if "\t" in l]
-    want = {"lantern_audio.channel." + c for c in chans} | {"lantern_audio.nooutput", "pretend_headphones"}
+    want = {"lantern_audio.channel." + c for c in chans} | {"lantern_audio.nooutput", "pretend_headphones", "pretend_studio_link_out"}
     check("the desktop's output list has the channels, the silent no-output and nothing else of ours", set(sinks) == want, sinks)
     ours = {s for s in sources if s.startswith("lantern_audio.") and not s.endswith(".monitor")}
     check("the desktop's mic list has the four mix mics and the silent no-mic", ours == set(mics) | {"lantern_audio.nomic"}, sorted(ours))

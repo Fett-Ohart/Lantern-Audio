@@ -139,8 +139,23 @@ pub fn device_in_firmware_mode() -> bool {
 
 pub(crate) struct ModeFlag;
 impl ModeFlag {
-    pub(crate) fn take() -> Option<ModeFlag> {
+    /// Only the flag, for a caller on the window's own thread: a Mix can
+    /// take a moment to close, so such a caller has its worker call
+    /// [`crate::mix_link::let_go_of_all`] before touching any device.
+    pub(crate) fn claim() -> Option<ModeFlag> {
         IN_FIRMWARE_MODE.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).ok().map(|_| ModeFlag)
+    }
+
+    pub(crate) fn take() -> Option<ModeFlag> {
+        let flag = ModeFlag::claim()?;
+        // A Mix stays open for its knobs, so let go of it first. The USB
+        // thread opens it again once the flag is down. One that won't close
+        // is still in use, so no backup starts.
+        if !crate::mix_link::let_go_of_all() {
+            log::warn!("a Mix wouldn't close, so the firmware job didn't start");
+            return None;
+        }
+        Some(flag)
     }
 }
 impl Drop for ModeFlag {

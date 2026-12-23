@@ -5,6 +5,8 @@
 //! - `selftest`: runs `lantern-audio selftest`, which clicks through every
 //!   page in every style with pretend devices (see qml/SelfTest.qml). Runs
 //!   without a screen, so it works anywhere `cargo test` does.
+//! - `stop_signal`: with a simulated Mix Create's screen in use, the signal a
+//!   computer sends at log-out ends the app cleanly, not on the spot.
 //! - `tray`: checks the tray icon over the same protocol KDE Plasma uses
 //!   (see tests/tray_check.py). Needs dbus-run-session, xvfb-run and the
 //!   python3 dbus-next package; it says so and skips when they're missing.
@@ -29,6 +31,44 @@ fn selftest() {
     // Any QML warning (a broken binding, a missing property) fails the test.
     let warnings: Vec<_> = stderr.lines().filter(|l| l.contains(".qml:")).collect();
     assert!(warnings.is_empty(), "QML warnings:\n{}", warnings.join("\n"));
+}
+
+#[test]
+fn stop_signal() {
+    use std::os::unix::process::ExitStatusExt;
+    use std::time::{Duration, Instant};
+    let home = std::env::temp_dir().join(format!("lantern-stop-{}", std::process::id()));
+    std::fs::create_dir_all(&home).expect("a throwaway home");
+    let run = |signal: &str| {
+        let mut app = Command::new(BIN)
+            .env("QT_QPA_PLATFORM", "offscreen")
+            .env("QT_QUICK_BACKEND", "software")
+            .env("LANTERN_SIM", "mixcreate")
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", home.join("config"))
+            .env("XDG_DATA_HOME", home.join("data"))
+            .env("XDG_STATE_HOME", home.join("state"))
+            .env("XDG_RUNTIME_DIR", &home)
+            .spawn()
+            .expect("start the app");
+        std::thread::sleep(Duration::from_secs(6));
+        assert!(app.try_wait().expect("look at the app").is_none(), "the app stopped by itself");
+        Command::new("kill").args([signal, &app.id().to_string()]).status().expect("send the signal");
+        let asked = Instant::now();
+        while asked.elapsed() < Duration::from_secs(20) {
+            if let Some(status) = app.try_wait().expect("look at the app") {
+                assert_eq!((status.code(), status.signal()), (Some(0), None), "{signal} should end the app the way Quit does");
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = app.kill();
+        let _ = app.wait();
+        panic!("{signal} didn't end the app");
+    };
+    run("-TERM");
+    run("-INT");
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 #[test]

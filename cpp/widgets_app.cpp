@@ -11,12 +11,53 @@
 #include <QtWidgets/QMenu>
 #include <QtGui/QIcon>
 #include <QtCore/QString>
+#include <QtCore/QSocketNotifier>
+#include <csignal>
+#include <fcntl.h>
+#include <unistd.h>
 
 namespace {
 // QApplication keeps a reference to argc and argv for its whole life.
 int g_argc = 1;
 char g_name[] = "lantern-audio";
 char* g_argv[] = { g_name, nullptr };
+
+// Logging out, shutting down or Ctrl+C asks a program to stop with a
+// signal. Stopping on the spot could cut off a picture on its way to a Mix's
+// screen, which locks the device up until it's unplugged, so the signal ends
+// the app the same way Quit does. Only write() is safe inside a handler, so
+// it just wakes the window's own loop.
+int g_stop_pipe[2] = { -1, -1 };
+
+void on_stop_signal(int)
+{
+    const char byte = 1;
+    [[maybe_unused]] const auto n = write(g_stop_pipe[1], &byte, 1);
+}
+
+void stop_cleanly_on_signals(QObject* app)
+{
+    if (pipe2(g_stop_pipe, O_CLOEXEC | O_NONBLOCK) != 0)
+        return;
+    auto* wake = new QSocketNotifier(g_stop_pipe[0], QSocketNotifier::Read, app);
+    // exit(), not quit(): quit() asks the window first, and it may choose to
+    // hide in the tray instead.
+    QObject::connect(wake, &QSocketNotifier::activated, app, [wake] {
+        wake->setEnabled(false);
+        QCoreApplication::exit(0);
+    });
+    struct sigaction act = {};
+    act.sa_handler = on_stop_signal;
+    // A second signal stops the app at once, in case it hangs.
+    act.sa_flags = SA_RESTART | static_cast<int>(SA_RESETHAND);
+    sigemptyset(&act.sa_mask);
+    for (const int sig : { SIGTERM, SIGINT, SIGHUP }) {
+        // Leave a signal that was already being ignored alone (nohup).
+        struct sigaction old = {};
+        if (sigaction(sig, nullptr, &old) == 0 && old.sa_handler != SIG_IGN)
+            sigaction(sig, &act, nullptr);
+    }
+}
 }
 
 extern "C" {
@@ -31,6 +72,7 @@ void* lantern_app_new(const char* name_utf8)
     // The window's own icon, for desktops (and the AppImage) where no
     // installed desktop file gives one.
     app->setWindowIcon(QIcon(QStringLiteral(":/qt/qml/LanternAudio/assets/lantern-256.png")));
+    stop_cleanly_on_signals(app);
     return app;
 }
 

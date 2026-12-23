@@ -71,7 +71,7 @@ Flickable {
                 required property int index
                 required property var model
                 idx: index
-                ch: ({ name: model.name, you: model.you, stream: model.stream, youMuted: model.youMuted, streamMuted: model.streamMuted,
+                ch: ({ name: model.name, you: model.you, stream: model.stream, youMuted: model.youMuted || MixState.isQuiet(index, 0), streamMuted: model.streamMuted || MixState.isQuiet(index, 0),
                        linked: model.linked, main: model.main, colorSlot: model.colorSlot, knob: model.knob, press: model.press, apps: page.apps[index] })
                 level: page.levels[index] || 0
                 onOpen: page.openChannel(index)
@@ -87,11 +87,39 @@ Flickable {
             objectName: "listening"
             x: 14; y: 30; width: 220; textColor: page.t.accent; size: 13
             model: page.demo ? ["Desk headset", "Speakers"] : (page.outputs.length > 0 ? page.outputs.map(o => o.label) : ["No device yet"])
-            currentIndex: page.demo ? 0 : Math.max(0, page.outputs.findIndex(o => o.name === SoundHub.listen_on))
-            onActivated: (i) => { if (!page.demo && i < page.outputs.length) SoundHub.pick_listening(page.outputs[i].name) }
+            currentIndex: page.demo ? MixState.demoListen : Math.max(0, page.outputs.findIndex(o => o.name === SoundHub.listen_on))
+            onActivated: (i) => { if (page.demo) MixState.demoListen = i; else if (i < page.outputs.length) SoundHub.pick_listening(page.outputs[i].name) }
         }
-        // Pretend only: a second device to listen on isn't made yet.
-        Drop { visible: page.demo; x: 14; y: 58; width: 220; model: ["Speakers", "Desk headset"] }
+        // The second device to listen on. Holding a knob on a Mix or Mix
+        // Create for half a second, or the button here, swaps the two.
+        Drop {
+            objectName: "listening2"
+            x: 14; y: 58; width: 192
+            model: page.demo ? ["Desk headset", "Speakers"] : ["No second device"].concat(page.outputs.map(o => o.label))
+            currentIndex: page.demo ? 1 - MixState.demoListen : 1 + page.outputs.findIndex(o => o.name === SoundHub.listen_second)
+            onActivated: (i) => { if (page.demo) MixState.demoListen = 1 - i; else SoundHub.pick_second_listening(i > 0 && i <= page.outputs.length ? page.outputs[i - 1].name : "") }
+        }
+        Icon {
+            id: swap
+            objectName: "swaplistening"
+            readonly property bool can: page.demo || (SoundHub.listen_second !== "" && page.outputs.some(o => o.name === SoundHub.listen_second))
+            name: "route"; color: !can ? page.t.faint : swapArea.containsMouse || activeFocus ? page.t.accent : page.t.dim
+            opacity: can ? 1 : 0.5
+            width: 18; height: 18; x: 213; y: 61
+            function go() { if (can) MixState.swapListening(page.demo) }
+            MouseArea { id: swapArea; anchors.fill: parent; anchors.margins: -5; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: swap.go() }
+            activeFocusOnTab: can
+            Accessible.role: Accessible.Button
+            Accessible.name: "Swap the two listening devices"
+            Accessible.onPressAction: swap.go()
+            Keys.onSpacePressed: swap.go()
+            Keys.onReturnPressed: swap.go()
+            Keys.onEnterPressed: swap.go()
+            Rectangle {
+                visible: swap.activeFocus; anchors.fill: parent; anchors.margins: -4; radius: 5
+                color: "transparent"; border.width: 1; border.color: page.t.accent
+            }
+        }
         // How loud you hear Your mix: the same as Main Out's top fader. Only
         // that one: a linked Main Out would also move the Stream mix, and
         // your audience would hear the change.
