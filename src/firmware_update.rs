@@ -326,8 +326,15 @@ impl fw_update::Driver for DarlingDriver {
                 session.stop();
                 return Err(Some(Fail::Unplugged));
             }
+            if env.seen.two_of(env.target.kind.label()) {
+                session.stop();
+                return Err(Some(Fail::TwoAtOnce));
+            }
             std::thread::sleep(Duration::from_millis(250));
         }
+        // BEFORE THAT PRESS IS WRITTEN: count the devices of this model
+        // straight from USB right before it. The window's list (`two_of`)
+        // can miss one plugged in since the update began.
         // Pressing Update inside Beacn's app and following its progress
         // isn't written yet: what the app shows and asks only shows up with
         // a real device, which is checked last. Until then the update stops

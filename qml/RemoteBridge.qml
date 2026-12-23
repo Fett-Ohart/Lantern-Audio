@@ -86,10 +86,11 @@ Item {
         if (a.do === "show") { bridge.showWindow(); return "ok" }
         if (a.do === "status") return "ok " + status()
         if (a.do === "mic") {
-            // The mute is made in PipeWire, so without it nothing's muted.
-            if (SoundHub.state === "missing" && bridge.devices.some((d) => !d.demo && (d.kind === "mic" || d.kind === "studio")))
-                return "no Lantern Audio can't mute the mic without PipeWire."
             const now = DeviceHub.mute_mics(a.how === "toggle" ? -1 : a.how === "mute" ? 1 : 0)
+            // The mute is made in PipeWire: while that doesn't answer, it's
+            // remembered and done as soon as it does.
+            if (now >= 0 && SoundHub.state === "missing" && bridge.devices.some((d) => !d.demo && (d.kind === "mic" || d.kind === "studio")))
+                return "no PipeWire isn't answering yet. The mic will be " + (now === 1 ? "muted" : "unmuted") + " as soon as it does."
             return now < 0 ? "no There's no Beacn mic to mute right now." : now === 1 ? "ok Muted" : "ok Unmuted"
         }
         if (a.do === "swap") return MixState.swapListening(bridge.demo) ? "ok" : "no There's no second listening device to swap to."

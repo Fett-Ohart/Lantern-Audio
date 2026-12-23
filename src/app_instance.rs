@@ -231,7 +231,7 @@ fn gone(conn: &UnixStream) -> bool {
 /// "show" request, with the desktop's activation token when one came, and
 /// `on_do` for each checked `lantern-audio do` request, which gives the
 /// answer; anything else is ignored.
-pub fn serve(listener: UnixListener, on_show: impl Fn(Option<String>) + Send + 'static, on_do: impl Fn(String) -> String + Send + 'static) {
+pub fn serve(listener: UnixListener, on_show: impl Fn(Option<String>) + Send + 'static, on_do: impl Fn(String, Option<UnixStream>) -> String + Send + 'static) {
     std::thread::spawn(move || {
         for conn in listener.incoming() {
             let Ok(mut conn) = conn else { continue };
@@ -246,7 +246,7 @@ pub fn serve(listener: UnixListener, on_show: impl Fn(Option<String>) + Send + '
                     // It gave up waiting its turn and was told so.
                     continue;
                 }
-                let answer = act.map_or_else(|why| format!("no {why}"), |a| on_do(a.to_string()));
+                let answer = act.map_or_else(|why| format!("no {why}"), |a| on_do(a.to_string(), conn.try_clone().ok()));
                 // One line, whatever it holds.
                 let answer: String = answer.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
                 let _ = conn.set_write_timeout(Some(Duration::from_secs(2)));
@@ -280,7 +280,7 @@ impl qobject::AppInstance {
                 self.as_mut().rust_mut().get_mut().listening = true;
                 let qt = self.qt_thread();
                 let ui = self.qt_thread();
-                let on_do = move |act: String| {
+                let on_do = move |act: String, from: Option<UnixStream>| {
                     let (tx, rx) = std::sync::mpsc::channel();
                     // Told "try again", so it must not happen later too: a
                     // toggle done twice is a mic switched back on.
@@ -288,7 +288,7 @@ impl qobject::AppInstance {
                     let still = waiting.clone();
                     let _ = ui.queue(move |mut me| {
                         let still = still.lock().unwrap_or_else(|p| p.into_inner());
-                        if !*still {
+                        if !*still || from.as_ref().is_some_and(gone) {
                             return;
                         }
                         me.as_mut().set_answer(QString::default());
@@ -343,7 +343,7 @@ mod tests {
     fn a_second_copy_asks_the_first_to_show() {
         let p = sock("show");
         let (tx, rx) = mpsc::channel();
-        serve(claim(&p).unwrap(), move |_| tx.send(()).unwrap(), |_| String::new());
+        serve(claim(&p).unwrap(), move |_| tx.send(()).unwrap(), |_, _| String::new());
         assert!(ask_running_copy_to_show(&p));
         rx.recv_timeout(Duration::from_secs(2)).expect("first copy was asked to show");
         assert!(ask_running_copy_to_show(&p), "works more than once");
@@ -375,7 +375,7 @@ mod tests {
         assert!(p.exists());
         assert!(!ask_running_copy_to_show(&p));
         let (tx, rx) = mpsc::channel();
-        serve(claim(&p).unwrap(), move |_| tx.send(()).unwrap(), |_| String::new());
+        serve(claim(&p).unwrap(), move |_| tx.send(()).unwrap(), |_, _| String::new());
         assert!(ask_running_copy_to_show(&p));
         rx.recv_timeout(Duration::from_secs(2)).unwrap();
     }
@@ -452,7 +452,7 @@ mod tests {
     #[test]
     fn other_programs_get_an_answer_to_what_they_ask() {
         let p = sock("do");
-        serve(claim(&p).unwrap(), |_| {}, |act| if act.contains("swap") { "no There's\nno other device.".into() } else { "ok".into() });
+        serve(claim(&p).unwrap(), |_| {}, |act, _| if act.contains("swap") { "no There's\nno other device.".into() } else { "ok".into() });
         let ask = |w: &[&str]| ask(&p, &crate::remote::to_line(&w.iter().map(|w| w.to_string()).collect::<Vec<_>>())).unwrap();
         assert_eq!(ask(&["mic", "mute"]), "ok\n");
         assert_eq!(ask(&["swap"]), "no There's no other device.\n", "always one line");
@@ -465,7 +465,7 @@ mod tests {
         let p = sock("gaveup");
         let done = Arc::new(Mutex::new(Vec::new()));
         let log = done.clone();
-        serve(claim(&p).unwrap(), |_| {}, move |act| {
+        serve(claim(&p).unwrap(), |_| {}, move |act, _| {
             std::thread::sleep(Duration::from_millis(300));
             log.lock().unwrap().push(act);
             "ok".into()
@@ -487,7 +487,7 @@ mod tests {
     fn junk_requests_are_ignored() {
         let p = sock("junk");
         let (tx, rx) = mpsc::channel();
-        serve(claim(&p).unwrap(), move |_| tx.send(()).unwrap(), |_| String::new());
+        serve(claim(&p).unwrap(), move |_| tx.send(()).unwrap(), |_, _| String::new());
         let mut s = UnixStream::connect(&p).unwrap();
         s.write_all(b"rm -rf /\n").unwrap();
         drop(s);

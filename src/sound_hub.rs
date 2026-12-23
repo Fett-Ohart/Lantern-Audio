@@ -220,7 +220,7 @@ use std::time::{Duration, Instant};
 /// What the background thread is asked to do.
 enum Job {
     /// Bring the running graph in line with this.
-    Sync { mixer: Box<Mixer>, listen: Listen, apps: std::collections::BTreeMap<String, usize>, mic_muted: bool, port: Port, rate: sg::RateChoice, mic_from: Option<String>, mic_lock: Option<f32> },
+    Sync { mixer: Box<Mixer>, listen: Listen, apps: std::collections::BTreeMap<String, usize>, mic_muted: bool, port: Port, rate: sg::RateChoice, mic_from: Option<String>, mic_lock: Option<std::collections::BTreeMap<String, f32>> },
     Change(Change),
     Restart,
 }
@@ -530,7 +530,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
         });
         // The mic's mute holds whether or not Lantern's devices are on.
         let mut changes = sg::plan_mic_mute(&graph, mic_muted, std::mem::take(&mut unmute));
-        changes.extend(level_lock.plan(&graph, mic_lock));
+        changes.extend(level_lock.plan(&graph, mic_lock.as_ref()));
         // The sample rate holds whether or not Lantern's devices are on: a
         // Studio's second port needs 96 kHz either way.
         let rate_want = sg::wanted_rate(&graph, rate);
@@ -658,7 +658,7 @@ impl qobject::SoundHub {
             port: (s.port_out_mix, s.port_in_channel),
             rate: s.rate,
             mic_from: s.mic_from.clone(),
-            mic_lock: s.mic_level_lock.then(|| s.mic_level_kept.unwrap_or(1.0)),
+            mic_lock: s.mic_level_lock.then(|| s.mic_levels.clone()),
         }
     }
 
@@ -808,6 +808,16 @@ impl qobject::SoundHub {
             self.save();
             let job = self.sync_job();
             self.as_mut().send(job);
+        }
+        if self.rust().saved.mic_level_lock {
+            // A mic not seen before keeps the level it came with.
+            let mut levels = self.rust().saved.mic_levels.clone();
+            if sg::learn_mic_levels(&self.rust().graph, &mut levels) {
+                self.as_mut().rs().saved.mic_levels = levels;
+                self.save();
+                let job = self.sync_job();
+                self.as_mut().send(job);
+            }
         }
         if first || mic_before != mic_after || listen_before != listen_after || port_before != port_after {
             // PipeWire was read for the first time (the file now gets the
@@ -1046,8 +1056,9 @@ impl qobject::SoundHub {
             return;
         }
         if on {
-            let now = self.rust().graph.beacn_mic().and_then(|n| n.level).filter(|l| *l > sg::SILENT && *l <= 1.0);
-            self.as_mut().rs().saved.mic_level_kept = now;
+            let mut now = Default::default();
+            sg::learn_mic_levels(&self.rust().graph, &mut now);
+            self.as_mut().rs().saved.mic_levels = now;
         }
         self.as_mut().rs().saved.mic_level_lock = on;
         self.as_mut().set_mic_level_lock(on);

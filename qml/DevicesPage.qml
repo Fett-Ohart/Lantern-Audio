@@ -145,7 +145,7 @@ Flickable {
                         }
                         CardLink {
                             objectName: "makefirst:" + card.modelData.id
-                            visible: card.modelData.twin && card.modelData.nth > 1 && card.modelData.error === ""
+                            visible: card.modelData.swap === true
                             text: qsTr("Make this number 1"); says: qsTr("Make %1 number 1").arg(card.modelData.title)
                             onPressed: DeviceHub.make_first(card.modelData.id)
                         }

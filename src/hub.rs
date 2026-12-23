@@ -1395,16 +1395,16 @@ impl Hub {
         for (k, v) in values {
             store.record(place, k, v);
         }
-        // The mute is the whole profile's: a device new to it takes it over
-        // rather than bringing its own "not muted" along.
-        let kept = store.active().muted();
-        let now = self.read(&dev.id, MUTE).ok();
-        match (kept, now) {
-            (Some(on), Some(v)) if on != (v > 0.5) => {
-                let _ = self.put_one(&dev.id, MUTE, f64::from(u8::from(on)));
+        // The mute is the whole profile's: a device new to it is muted along
+        // with the rest. Nobody asked for anything here, so it's never
+        // unmuted: a muted one makes the profile say muted instead.
+        let kept = store.active().muted() == Some(true);
+        if let Ok(v) = self.read(&dev.id, MUTE) {
+            let on = kept || v > 0.5;
+            if on && v <= 0.5 {
+                let _ = self.put_one(&dev.id, MUTE, 1.0);
             }
-            (None, Some(v)) => self.store_for(dev.pretend).record(place, MUTE, v),
-            _ => {}
+            self.store_for(dev.pretend).record(place, MUTE, f64::from(u8::from(on)));
         }
     }
 
@@ -1620,12 +1620,16 @@ impl Hub {
                 // the second still does when it's plugged in alone.
                 let nth = self.places.get(&d.id).map_or(1, |(_, n)| *n);
                 let twin = nth > 1 || all.iter().any(|o| o.id != d.id && o.kind == d.kind && o.pretend == d.pretend && self.places.contains_key(&o.id));
+                // Swapping needs number 1 here too, and known.
+                let swap = nth > 1
+                    && d.problem.is_none()
+                    && all.iter().any(|o| o.kind == d.kind && o.pretend == d.pretend && o.problem.is_none() && !o.serial.is_empty() && self.places.get(&o.id).is_some_and(|(_, n)| *n == 1));
                 let name = if d.pretend { self.demo_names.get(&d.serial) } else { self.names.get(&d.serial) };
                 let title = if !name.is_empty() { name.to_string() } else if twin && self.places.contains_key(&d.id) { format!("{} {nth}", d.kind.label()) } else { d.kind.label().to_string() };
                 let newer = if d.pretend { None } else { crate::firmware_news::newer_than(d.kind, &d.firmware) };
                 serde_json::json!({
                     "newer": newer.unwrap_or_default(), "newerAsOf": crate::firmware_news::AS_OF,
-                    "id": d.id, "kind": d.kind.code(), "model": d.kind.label(), "name": name, "title": title, "nth": nth, "twin": twin,
+                    "id": d.id, "kind": d.kind.code(), "model": d.kind.label(), "name": name, "title": title, "swap": swap, "twin": twin,
                     "serial": d.serial, "firmware": d.firmware, "demo": d.pretend,
                     "writable": d.writable, "error": crate::lang::t(&d.problem.unwrap_or_default()),
                 })
@@ -2780,19 +2784,63 @@ mod tests {
     }
 
     #[test]
+    fn a_mic_first_met_unmuted_is_never_unmuted_by_itself() {
+        // The Studio arrives after the Mic, both not muted.
+        let start = || {
+            let mut h = Hub::default();
+            h.usb_found(DeviceInfo { serial: "A".into(), ..real("1.4", DeviceKind::Mic) }, Some(mic_settings()));
+            h.usb_found(studio(), Some(studio_settings()));
+            h
+        };
+        fn studio() -> DeviceInfo {
+            DeviceInfo { serial: "S".into(), ..real("1.5", DeviceKind::Studio) }
+        }
+        fn studio_settings() -> DeviceSettings {
+            crate::beacn_model::default_settings(DeviceKind::Studio, beacn_lib::version::VersionNumber(1, 3, 2, 40))
+        }
+        let muted = |h: &Hub, id: &str| h.read(id, "mic.mute").unwrap();
+
+        // Muted while the Studio is away: it comes back muted, and stays so
+        // when the Mic goes.
+        let mut h = start();
+        h.usb_gone("usb:1.5");
+        h.write("usb:1.4", "mic.mute", 1.0).unwrap();
+        h.usb_found(studio(), Some(studio_settings()));
+        assert_eq!(muted(&h, "usb:1.5"), 1.0);
+        h.usb_gone("usb:1.4");
+        h.usb_sent("usb:1.5", vec![]);
+        assert_eq!(muted(&h, "usb:1.5"), 1.0);
+
+        // A muted profile, one that isn't, and then any other change.
+        let mut h = start();
+        h.create_profile("P2").unwrap();
+        h.usb_gone("usb:1.4");
+        h.write("usb:1.5", "mic.mute", 1.0).unwrap();
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        assert_eq!(muted(&h, "usb:1.5"), 0.0, "that profile isn't muted, and it was picked by hand");
+        h.switch_profile("P2").unwrap();
+        assert_eq!(muted(&h, "usb:1.5"), 1.0);
+        h.write("usb:1.5", "mic.gain", 9.0).unwrap();
+        h.usb_sent("usb:1.5", vec![]);
+        assert_eq!(muted(&h, "usb:1.5"), 1.0);
+    }
+
+    #[test]
     fn two_mics_met_the_wrong_way_round_can_change_places() {
         let mut h = two_mics();
         h.write("usb:1.4", "mic.gain", 5.0).unwrap();
         h.write("usb:1.5", "mic.gain", 15.0).unwrap();
         let gains = |h: &Hub| ["usb:1.4", "usb:1.5"].map(|i| h.read(i, "mic.gain").unwrap());
         assert!(!h.make_first("usb:1.4") && !h.make_first("usb:9"));
+        let offered = |h: &Hub| serde_json::from_str::<Value>(&h.devices_json()).unwrap().as_array().unwrap().iter().map(|d| d["swap"] == true).collect::<Vec<_>>();
+        assert_eq!(offered(&h), [false, true]);
         assert!(h.make_first("usb:1.5"));
         assert_eq!(gains(&h), [15.0, 5.0]);
         assert_eq!(h.shown_profiles().active().values(DeviceKind::Mic).iter().find(|(k, _)| k == "mic.gain").unwrap().1, 5.0, "the profile itself is as it was");
-        // It lasts.
-        for id in ["usb:1.4", "usb:1.5"] {
-            h.usb_gone(id);
-        }
+        // It lasts, and isn't offered with only one of them here.
+        h.usb_gone("usb:1.5");
+        assert_eq!(offered(&h), [false]);
+        h.usb_gone("usb:1.4");
         h.usb_found(DeviceInfo { serial: "A".into(), ..real("1.4", DeviceKind::Mic) }, Some(mic_settings()));
         h.usb_found(DeviceInfo { serial: "B".into(), ..real("1.5", DeviceKind::Mic) }, Some(mic_settings()));
         assert_eq!(gains(&h), [15.0, 5.0]);

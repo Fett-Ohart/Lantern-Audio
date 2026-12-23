@@ -549,9 +549,9 @@ pub struct SoundSaved {
     pub apps: BTreeMap<String, usize>,
     /// Put the Beacn mic's level back when another app changes it.
     pub mic_level_lock: bool,
-    /// The level it's put back to (what it was when that was turned on);
-    /// full when that isn't known.
-    pub mic_level_kept: Option<f32>,
+    /// The level each mic is put back to, by `mic_code`: what it was when
+    /// that was turned on, or when the mic was first seen after that.
+    pub mic_levels: BTreeMap<String, f32>,
     /// Sort apps not moved yet into channels by what they are.
     pub sort_apps: bool,
     /// Apps the person took out of the channels: never sorted again.
@@ -685,7 +685,15 @@ pub fn load(path: &Path) -> SoundSaved {
         previous_mic: name("previous_mic"),
         mic_muted: v.get("mic_muted").and_then(|v| v.as_bool()).unwrap_or(false),
         mic_from: name("mic_from"),
-        mic_level_kept: v.get("mic_level_kept").and_then(|v| v.as_f64()).map(|l| l as f32).filter(|l| *l > SILENT && *l <= 1.0),
+        mic_levels: v
+            .get("mic_levels")
+            .and_then(|v| v.as_object())
+            .into_iter()
+            .flatten()
+            .filter_map(|(k, l)| Some((k.clone(), l.as_f64()? as f32)))
+            .filter(|(k, l)| k.len() == 16 && *l > SILENT && *l < 10.0)
+            .take(MAX_MIC_LEVELS)
+            .collect(),
         mic_level_lock: v.get("mic_level_lock").and_then(|v| v.as_bool()).unwrap_or(false),
         sort_apps: v.get("sort_apps").and_then(|v| v.as_bool()).unwrap_or(false),
         apps_left: v.get("apps_left").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|a| a.as_str()).map(String::from).take(MAX_LEFT).collect(),
@@ -705,7 +713,7 @@ pub fn store(path: &Path, s: &SoundSaved) -> std::io::Result<()> {
                     "default_mic": s.default_mic, "previous_mic": s.previous_mic,
                     "mic_muted": s.mic_muted, "port_out_mix": s.port_out_mix, "port_in_channel": s.port_in_channel,
                     "rate": s.rate.code(), "mic_from": s.mic_from,
-                    "mic_level_lock": s.mic_level_lock, "mic_level_kept": s.mic_level_kept, "sort_apps": s.sort_apps, "apps_left": s.apps_left });
+                    "mic_level_lock": s.mic_level_lock, "mic_levels": s.mic_levels, "sort_apps": s.sort_apps, "apps_left": s.apps_left });
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_string_pretty(&v)?)?;
     std::fs::rename(&tmp, path)
@@ -847,10 +855,33 @@ pub fn plan_mic_mute(g: &Graph, muted: bool, unmute: bool) -> Vec<Change> {
 /// At or under this a mic is turned all the way down.
 pub const SILENT: f32 = 0.01;
 
+/// The most mics whose level is remembered.
+pub const MAX_MIC_LEVELS: usize = 32;
+
+/// What a mic is remembered by: its name holds its serial number, so only a
+/// scrambled form goes in the file.
+pub fn mic_code(name: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(format!("lantern mic level: {name}"))[..8].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Remember the level of every mic there is that isn't known yet. True when
+/// that added any.
+pub fn learn_mic_levels(g: &Graph, levels: &mut BTreeMap<String, f32>) -> bool {
+    let before = levels.len();
+    for (n, l) in beacn_mics(g).filter_map(|n| Some((n, n.level.filter(|l| *l > SILENT && l.is_finite())?))) {
+        if levels.len() < MAX_MIC_LEVELS {
+            levels.entry(mic_code(&n.name)).or_insert(l);
+        }
+    }
+    levels.len() > before
+}
+
 /// "Keep my mic's level": other apps (voice chat's automatic gain, say) turn
 /// the mic up and down in the computer's sound settings; this puts every
 /// Beacn mic back to the level it had when the person turned this on. A mic
 /// turned all the way down is left alone: that's a mute, and never undone.
+/// One that was above 100% goes back to 100%, the most Lantern sets.
 #[derive(Debug, Default)]
 pub struct MicLevelLock {
     /// By serial: the level it was at when it was last put back, and how
@@ -859,14 +890,16 @@ pub struct MicLevelLock {
 }
 
 impl MicLevelLock {
-    pub fn plan(&mut self, g: &Graph, keep: Option<f32>) -> Vec<Change> {
-        let Some(keep) = keep else {
+    pub fn plan(&mut self, g: &Graph, keep: Option<&BTreeMap<String, f32>>) -> Vec<Change> {
+        let Some(levels) = keep else {
             self.tried.clear();
             return Vec::new();
         };
         let mut out = Vec::new();
         for n in beacn_mics(g) {
-            let Some(level) = n.level.filter(|l| !close(Some(*l), keep) && *l > SILENT) else {
+            let keep = levels.get(&mic_code(&n.name)).copied();
+            let to = keep.map_or(1.0, |k| k.min(1.0));
+            let Some(level) = n.level.filter(|l| !close(keep, *l) && !close(Some(*l), to) && *l > SILENT && keep.is_some()) else {
                 self.tried.remove(&n.serial);
                 continue;
             };
@@ -876,7 +909,7 @@ impl MicLevelLock {
             t.1 = if close(Some(t.0), level) { t.1 + 1 } else { 0 };
             t.0 = level;
             if t.1 < 3 {
-                out.push(Change::Level { id: n.id, level: keep });
+                out.push(Change::Level { id: n.id, level: to });
             }
         }
         self.tried.retain(|s, _| g.nodes.iter().any(|n| n.serial == *s));
@@ -1674,11 +1707,11 @@ mod tests {
         assert_eq!(name(&g), None);
         // And it's remembered.
         let d = tmpdir("mic-pick");
-        let saved = SoundSaved { mic_level_lock: true, sort_apps: true, apps_left: vec!["mumble".into()], mic_from: Some("alsa_input.usb-BEACN_Mic_B-00.mono-fallback".into()), ..SoundSaved::default() };
+        let saved = SoundSaved { mic_level_lock: true, mic_levels: [(mic_code("x"), 0.5)].into(), sort_apps: true, apps_left: vec!["mumble".into()], mic_from: Some("alsa_input.usb-BEACN_Mic_B-00.mono-fallback".into()), ..SoundSaved::default() };
         store(&d.join("sound.json"), &saved).unwrap();
         assert_eq!(load(&d.join("sound.json")).mic_from, saved.mic_from);
         let back = load(&d.join("sound.json"));
-        assert_eq!((back.mic_level_lock, back.sort_apps, back.apps_left), (true, true, saved.apps_left));
+        assert_eq!((back.mic_level_lock, back.sort_apps, back.apps_left, back.mic_levels), (true, true, saved.apps_left, saved.mic_levels));
     }
 
     #[test]
@@ -1687,21 +1720,35 @@ mod tests {
         let mic = |level| Node { id: 7, serial: 70, name: "alsa_input.usb-BEACN_Mic_A-00.mono-fallback".into(), class: "Audio/Source".into(), level: Some(level), ..Node::default() };
         let other = Node { id: 8, serial: 80, name: "alsa_input.pci-0000.analog-stereo".into(), class: "Audio/Source".into(), level: Some(0.2), ..Node::default() };
         let g = |level| Graph { nodes: vec![mic(level), other.clone()], ..Graph::default() };
+        let mut kept = BTreeMap::new();
+        assert!(learn_mic_levels(&g(0.8), &mut kept) && !learn_mic_levels(&g(0.4), &mut kept), "the level it had first");
+        assert!(kept.len() == 1 && !kept.keys().any(|k| k.contains("A-00")));
         let back = vec![Change::Level { id: 7, level: 0.8 }];
         assert!(lock.plan(&g(0.4), None).is_empty(), "off unless asked");
-        assert!(lock.plan(&g(0.8), Some(0.8)).is_empty());
+        assert!(lock.plan(&g(0.8), Some(&kept)).is_empty());
         // An app that keeps moving it is always answered, and only for the
         // Beacn mic.
         for l in [0.4, 0.5, 0.4, 0.3, 0.6, 0.2] {
-            assert_eq!(lock.plan(&g(l), Some(0.8)), back, "{l}");
+            assert_eq!(lock.plan(&g(l), Some(&kept)), back, "{l}");
         }
-        assert!(lock.plan(&g(0.0), Some(0.8)).is_empty(), "turned all the way down is a mute");
+        assert!(lock.plan(&g(0.0), Some(&kept)).is_empty(), "turned all the way down is a mute");
         // One that can't be moved isn't tried for ever.
-        let tries = (0..20).filter(|_| !lock.plan(&g(0.7), Some(0.8)).is_empty()).count();
+        let tries = (0..20).filter(|_| !lock.plan(&g(0.7), Some(&kept)).is_empty()).count();
         assert_eq!(tries, 3);
-        assert!(lock.plan(&g(0.8), Some(0.8)).is_empty());
-        assert_eq!(lock.plan(&g(0.7), Some(0.8)), back, "and again once it moved");
-        assert!(lock.plan(&Graph { nodes: vec![Node { level: None, ..mic(0.0) }], ..Graph::default() }, Some(0.8)).is_empty(), "a level that isn't known is left alone");
+        assert!(lock.plan(&g(0.8), Some(&kept)).is_empty());
+        assert_eq!(lock.plan(&g(0.7), Some(&kept)), back, "and again once it moved");
+        assert!(lock.plan(&Graph { nodes: vec![Node { level: None, ..mic(0.0) }], ..Graph::default() }, Some(&kept)).is_empty(), "a level that isn't known is left alone");
+        // Two mics each keep their own; one never seen is left alone.
+        let studio = Node { id: 9, serial: 90, name: "alsa_input.usb-BEACN_Studio_B-00.mono-fallback".into(), ..mic(0.4) };
+        let two = |a, b| Graph { nodes: vec![mic(a), Node { level: Some(b), ..studio.clone() }], ..Graph::default() };
+        assert!(lock.plan(&two(0.8, 0.9), Some(&kept)).is_empty());
+        assert!(learn_mic_levels(&two(0.8, 0.4), &mut kept));
+        assert_eq!(lock.plan(&two(0.3, 0.9), Some(&kept)), [Change::Level { id: 7, level: 0.8 }, Change::Level { id: 9, level: 0.4 }]);
+        // Above 100%: left there, and put back to 100% at most.
+        let mut loud = BTreeMap::new();
+        learn_mic_levels(&g(1.4), &mut loud);
+        assert!(lock.plan(&g(1.4), Some(&loud)).is_empty() && lock.plan(&g(1.0), Some(&loud)).is_empty());
+        assert_eq!(lock.plan(&g(0.5), Some(&loud)), [Change::Level { id: 7, level: 1.0 }]);
     }
 
     #[test]

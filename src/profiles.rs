@@ -81,11 +81,13 @@ impl Profile {
     /// put back: view choices first ("eq.mode" and the like), so the values
     /// after them go to the right view.
     pub fn values(&self, of: impl Into<Place>) -> Vec<(String, f64)> {
+        let place = of.into();
         let mut v: Vec<(String, f64)> =
-            self.kinds.get(&of.into().code()).map(|m| m.iter().map(|(k, x)| (k.clone(), *x)).collect()).unwrap_or_default();
+            self.kinds.get(&place.code()).map(|m| m.iter().map(|(k, x)| (k.clone(), *x)).collect()).unwrap_or_default();
         // The mute is the whole profile's (see `muted`).
-        if let (Some(on), Some(m)) = (self.muted(), v.iter_mut().find(|(k, _)| k == "mic.mute")) {
-            m.1 = f64::from(u8::from(on));
+        if let Some(on) = self.muted().filter(|_| place.kind.has_audio() && !v.is_empty()) {
+            v.retain(|(k, _)| k != "mic.mute");
+            v.push(("mic.mute".into(), f64::from(u8::from(on))));
         }
         v.sort_by_key(|(k, _)| !k.ends_with(".mode"));
         v
@@ -654,7 +656,7 @@ mod tests {
         s.record(DeviceKind::Studio, "studio.phantom", 1.0);
         let keys: Vec<String> = s.active().values(DeviceKind::Mic).into_iter().map(|(k, _)| k).collect();
         assert!(keys.contains(&"mic.mute".to_string()) && keys.contains(&"headphones.level".to_string()), "{keys:?}");
-        assert_eq!(s.active().values(DeviceKind::Studio), vec![("studio.phantom".into(), 1.0)]);
+        assert_eq!(s.active().values(DeviceKind::Studio), vec![("studio.phantom".into(), 1.0), ("mic.mute".into(), 1.0)], "the mute is for every mic");
     }
 
     #[test]

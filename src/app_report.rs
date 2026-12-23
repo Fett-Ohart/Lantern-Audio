@@ -118,7 +118,7 @@ fn hide_ids(word: &str) -> String {
     let bare = core.trim_matches(['[', ']']);
     // "192.168.1.20:47800" too.
     let host = bare.rsplit_once(':').map_or(bare, |(h, p)| if p.chars().all(|c| c.is_ascii_digit()) && h.contains('.') { h } else { bare });
-    let v4 = (host.split('.').count() == 4 && host.split('.').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())));
+    let v4 = host.split('.').count() == 4 && host.split('.').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
     let v6 = bare.matches(':').count() >= 2 && bare.parse::<std::net::Ipv6Addr>().is_ok();
     let id = bare.len() >= 16 && bare.chars().all(|c| c.is_ascii_alphanumeric()) && bare.chars().any(|c| c.is_ascii_digit());
     if v4 || v6 || id { word.replacen(bare, "(hidden)", 1) } else { word.to_string() }
