@@ -28,7 +28,7 @@ Flickable {
 
     // Channel list
     Panel {
-        x: 24; y: 84; width: 220; height: MixState.chans.count * 46 + 16
+        x: 24; y: 84; width: 220; height: MixState.here.length * 46 + 16
         Column {
             x: 8; y: 8; spacing: 2
             Repeater {
@@ -40,6 +40,7 @@ Flickable {
                     required property int colorSlot
                     readonly property bool on: index === page.sel
                     objectName: "chanrow:" + index
+                    visible: !MixState.gone[index]
                     width: 204; height: 44; radius: Math.min(page.t.radius, 10)
                     color: on ? Qt.alpha(page.t.accent, 0.14)
                               : (rowArea.containsMouse ? Qt.alpha(page.t.text, 0.05) : "transparent")
@@ -106,6 +107,12 @@ Flickable {
         }
         Txt { visible: page.c.main; x: 296; y: 48; text: qsTr("Main Out is the sum of all channels."); color: page.t.faint; font.pixelSize: 12 }
 
+        Row {
+            visible: page.sel > 1; x: 296; y: 38; spacing: 10
+            PillButton { objectName: "removechannel"; text: qsTr("Remove this channel"); onClicked: MixState.setGone(page.sel, true) }
+            Info { name: "removechannel"; anchors.verticalCenter: parent.verticalCenter
+                text: qsTr("Takes the channel off the mixer and out of your computer's sound settings. It goes silent at once, and its apps play through your default output again. Its settings are kept: \"Add a channel\" on the Mixer page brings it back. Removing System also turns off using it as your default output.") }
+        }
         Txt { x: 20; y: 92; text: qsTr("Colour"); color: page.t.dim; font.pixelSize: 12 }
         Row {
             objectName: "channelcolours"
@@ -266,6 +273,29 @@ Flickable {
                     text: page.demo ? qsTr("No apps here yet. Pick this channel for one on the mixer's Apps tab.")
                         : SoundHub.state === "on" ? qsTr("No apps are playing into this channel right now.")
                         : qsTr("Apps show up here once Lantern Audio's sound devices are on in Settings.")
+                }
+            }
+            // A capture card, a second mic: anything the computer hears.
+            Row {
+                visible: page.sel > 1; spacing: 8
+                Txt { text: qsTr("Also plays an input"); color: page.t.dim; font.pixelSize: 12 }
+                Info { name: "inputpick"; text: qsTr("Puts a capture card, a second mic or anything else plugged in as an input on this channel. Up to two channels can have one. If it's a mic and you listen on speakers, mute this channel in your mix, or the speakers can squeal.") }
+            }
+            Drop {
+                id: inputPick
+                objectName: "inputpick"
+                visible: page.sel > 1
+                width: 240; implicitHeight: 30; size: 12; textColor: page.t.text
+                readonly property string now: ({ v: MixState.inputs, n: MixState.inputOf(page.sel) }).n
+                readonly property var list: MixState.inputs.list
+                readonly property bool lost: now !== "" && !list.some((x) => x.name === now)
+                enabled: !page.demo && (SoundHub.state === "on" || now !== "") && (now !== "" || MixState.inputs.picked.length < 2)
+                opacity: enabled ? 1 : 0.5
+                model: [qsTr("No input")].concat(list.map((x) => x.label)).concat(lost ? [qsTr("Your input (unplugged)")] : [])
+                function shown() { return now === "" ? 0 : lost ? list.length + 1 : list.findIndex((x) => x.name === now) + 1 }
+                currentIndex: shown()
+                onActivated: (i) => {
+                    if (i <= list.length && !MixState.pickInput(page.sel, i === 0 ? "" : list[i - 1].name)) currentIndex = Qt.binding(shown)
                 }
             }
         }

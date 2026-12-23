@@ -42,7 +42,7 @@ pub fn plan<'a>(g: &'a Graph, m: &Mixer, kept: &BTreeMap<String, usize>, left: &
         if a.app.is_empty() || kept.contains_key(&a.app) || left.contains(&a.app) {
             continue;
         }
-        let Some(ch) = channel_for(&a.app, &a.binary) else { continue };
+        let Some(ch) = channel_for(&a.app, &a.binary).filter(|c| !m.gone[c + 1]) else { continue };
         // The mixer starts with Main Out, so its names are one further on.
         if m.names.get(ch + 1) != own.names.get(ch + 1) {
             continue;

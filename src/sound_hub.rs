@@ -75,6 +75,9 @@ pub mod qobject {
         /// 8 = Extra 2), -1 for none. echo: that channel is ticked for the
         /// mix going out, so the second computer hears itself.
         #[qproperty(QString, port_json)]
+        /// Other inputs for channels: {list: [{name, label}], picked:
+        /// [{name, channel}]}. Channels count from Main Out (0).
+        #[qproperty(QString, inputs_json)]
         #[qproperty(i32, revision)]
         type SoundHub = super::SoundHubRust;
 
@@ -115,6 +118,11 @@ pub mod qobject {
         /// them (2 = Chat to 8 = Extra 2), or nowhere (-1). Experimental.
         #[qinvokable]
         fn pick_port_in(self: Pin<&mut SoundHub>, channel: i32);
+
+        /// Play an input (a node name from `inputs_json`) into a channel, or
+        /// none (""). False when that can't be: there are two already, say.
+        #[qinvokable]
+        fn pick_input(self: Pin<&mut SoundHub>, channel: i32, name: &QString) -> bool;
 
         /// Choose the second listening device ("" for none).
         #[qinvokable]
@@ -263,7 +271,7 @@ enum Job {
 /// The Studio's second-port choices: the mix going out (a place in
 /// `pw_config::MIXES`) and the channel its sound plays into (the device
 /// file's numbering).
-type Port = (Option<usize>, Option<usize>);
+type Port = (Option<usize>, Option<usize>, Vec<(String, usize)>);
 
 /// What the background thread tells the window.
 struct Report {
@@ -294,6 +302,13 @@ fn port_json(g: &Graph, s: &SoundSaved) -> String {
         "echo": echo,
     })
     .to_string()
+}
+
+/// The other inputs, for the Channel page.
+fn inputs_json(g: &Graph, s: &SoundSaved) -> String {
+    let list: Vec<_> = sg::inputs(g).iter().map(|n| json!({ "name": n.name, "label": if n.description.is_empty() { &n.name } else { &n.description } })).collect();
+    let picked: Vec<_> = s.inputs.iter().map(|(n, c)| json!({ "name": n, "channel": c + 1 })).collect();
+    json!({ "list": list, "picked": picked }).to_string()
 }
 
 /// How long after a restart PipeWire is given to come back.
@@ -371,6 +386,7 @@ pub struct SoundHubRust {
     apps_json: QString,
     mixer_json: QString,
     port_json: QString,
+    inputs_json: QString,
     revision: i32,
     saved: SoundSaved,
     sound_path: Option<PathBuf>,
@@ -422,6 +438,7 @@ impl Default for SoundHubRust {
             mic_from: QString::default(),
             mixer_json: QString::from(&saved.mixer.to_json().to_string()),
             port_json: QString::from(&port_json(&Graph::default(), &saved)),
+            inputs_json: QString::from(&inputs_json(&Graph::default(), &saved)),
             revision: 0,
             saved,
             sound_path,
@@ -650,7 +667,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                 fades = sg::fades(&graph, &mut mix_changes);
             }
             changes.extend(mix_changes);
-            let saved = SoundSaved { port_out_mix: port.0, port_in_channel: port.1, ..SoundSaved::default() };
+            let saved = SoundSaved { port_out_mix: port.0, port_in_channel: port.1, inputs: port.2.clone(), mixer, ..SoundSaved::default() };
             changes.extend(sg::plan_port(&graph, &saved.port_routes(&graph)));
             changes.extend(sg::plan_apps(&graph, apps, &mut moved));
         }
@@ -755,11 +772,11 @@ impl qobject::SoundHub {
     fn sync_job(&self) -> Job {
         let s = &self.rust().saved;
         Job::Sync {
-            mixer: Box::new(s.mixer.clone()),
+            mixer: Box::new(s.mixer.in_use()),
             listen: s.listen(),
-            apps: s.apps.clone(),
+            apps: s.apps.iter().filter(|(_, c)| s.has_channel(**c)).map(|(a, c)| (a.clone(), *c)).collect(),
             mic_muted: s.mic_muted,
-            port: (s.port_out_mix, s.port_in_channel),
+            port: (s.port_out_mix, s.port_in_channel, s.inputs.clone()),
             rate: s.rate,
             mic_from: s.mic_from.clone(),
             mic_lock: s.mic_level_lock.then(|| s.mic_levels.clone()),
@@ -875,14 +892,18 @@ impl qobject::SoundHub {
         let loaded = g.has_lantern();
         let enabled = *self.enabled();
         let state = shown_state(enabled, loaded, settling);
-        // Names in the running graph that differ from the mixer's. The
+        // Channels in the running graph that differ from the mixer's: added,
+        // taken away or with another name. The
         // device file's channel i is the mixer's channel i + 1 (the mixer
         // starts with Main Out).
-        let names = &self.rust().saved.mixer.names;
+        let (names, gone) = (&self.rust().saved.mixer.names, &self.rust().saved.mixer.gone);
         let renamed = loaded
             && enabled
             && (1..pw_config::CHANNELS.len()).any(|i| {
-                g.by_name(&pw_config::channel_node(i)).is_some_and(|n| n.description != format!("{} (Lantern Audio)", names[i + 1]))
+                match g.by_name(&pw_config::channel_node(i)) {
+                    Some(n) => gone[i + 1] || n.description != format!("{} (Lantern Audio)", names[i + 1]),
+                    None => !gone[i + 1],
+                }
             });
         let outputs: Vec<_> = g.outputs().iter().map(|n| json!({ "name": n.name, "label": if n.description.is_empty() { &n.name } else { &n.description } })).collect();
         let listen = if loaded { g.by_name(&format!("{}listen.out", pw_config::PREFIX)).and_then(|n| n.sends_to.first().cloned()).filter(|t| !t.starts_with(pw_config::PREFIX)) } else { None };
@@ -892,16 +913,18 @@ impl qobject::SoundHub {
         let mic_after = g.beacn_mic().map(|n| n.name.clone());
         let port_after = self.rust().saved.port_routes(g);
         let port = port_json(g, &self.rust().saved);
+        let inputs = inputs_json(g, &self.rust().saved);
         let listen_after = sg::listening_device(g, self.rust().saved.listen_on.as_deref());
         if !loaded || !enabled {
             // Nothing of the update is running, or it's going away anyway.
             self.as_mut().set_update_pending(false);
         } else if (g.by_name(&format!("{}.out", pw_config::port_out_name())).is_none()
-            || self.rust().saved.mixer.fx.any() && g.by_name(&crate::fx::sink(crate::fx::STREAM)).is_none())
+            || !self.rust().saved.inputs.is_empty() && g.by_name(&format!("{}.out", pw_config::input_name(0))).is_none()
+            || self.rust().saved.mixer.in_use().fx.any() && g.by_name(&crate::fx::sink(crate::fx::STREAM)).is_none())
             && !*self.update_pending()
         {
-            // Loaded from a file older than the Studio's second port or the
-            // channels' extras: those appear after a restart.
+            // Loaded from a file older than the Studio's second port, other
+            // inputs or the channels' extras: those appear after a restart.
             log::info!("Lantern Audio's sound devices are from an older file; asking for a sound restart");
             self.as_mut().set_update_pending(true);
         }
@@ -916,10 +939,11 @@ impl qobject::SoundHub {
         self.as_mut().set_mic_from(QString::from(mic_after.as_deref().unwrap_or("")));
         self.as_mut().set_apps_json(QString::from(&serde_json::Value::Array(apps).to_string()));
         self.as_mut().set_port_json(QString::from(&port));
+        self.as_mut().set_inputs_json(QString::from(&inputs));
         if state != "missing" && self.problem().to_string() == crate::lang::t(NOT_FOUND) {
             self.as_mut().set_problem(QString::default());
         }
-        let extras_back = !self.rust().saved.mixer.fx.any() || self.rust().graph.nodes.iter().any(|n| n.name.starts_with(&format!("{}fxrun.", pw_config::PREFIX)));
+        let extras_back = !self.rust().saved.mixer.in_use().fx.any() || self.rust().graph.nodes.iter().any(|n| n.name.starts_with(&format!("{}fxrun.", pw_config::PREFIX)));
         if extras_back && self.problem().to_string() == crate::lang::t(EXTRAS_FAILED) {
             self.as_mut().set_problem(QString::default());
         }
@@ -964,7 +988,9 @@ impl qobject::SoundHub {
         if m == self.rust().saved.mixer && self.rust().jobs.is_some() {
             return;
         }
+        let went: Vec<usize> = (1..pw_config::CHANNELS.len()).filter(|i| m.gone[i + 1] && !self.rust().saved.mixer.gone[i + 1]).collect();
         self.as_mut().rs().saved.mixer = m;
+        self.as_mut().let_go(&went);
         self.save();
         self.as_mut().rewrite();
         // A routing tick can make the second port hear itself.
@@ -972,6 +998,27 @@ impl qobject::SoundHub {
         self.as_mut().set_port_json(QString::from(&port));
         let job = self.sync_job();
         self.send(job);
+    }
+
+    /// These channels were taken away: what plays into them goes back to
+    /// the default output, which mustn't be one of them either.
+    fn let_go(mut self: Pin<&mut Self>, went: &[usize]) {
+        if went.is_empty() {
+            return;
+        }
+        let ours = went.contains(&SYSTEM) && self.rust().saved.default_outputs;
+        if ours {
+            self.as_mut().set_default_outputs_by_user(false);
+        }
+        let g = &self.rust().graph;
+        let mut changes = Vec::new();
+        if !ours && g.configured_default.as_ref().is_some_and(|d| went.iter().any(|i| *d == pw_config::channel_node(*i))) {
+            changes.push(Change::Default(None));
+        }
+        changes.extend(g.apps().iter().filter(|a| sg::app_channel(a).is_some_and(|c| went.contains(&c))).map(|a| Change::Forget { id: a.id }));
+        for c in changes {
+            self.as_mut().send(Job::Change(c));
+        }
     }
 
     pub fn set_enabled_by_user(mut self: Pin<&mut Self>, on: bool) -> bool {
@@ -1083,11 +1130,33 @@ impl qobject::SoundHub {
         self.port_changed();
     }
 
+    pub fn pick_input(mut self: Pin<&mut Self>, channel: i32, name: &QString) -> bool {
+        let Some(c) = usize::try_from(channel).ok().and_then(|c| c.checked_sub(1)).filter(|c| self.rust().saved.has_channel(*c)) else { return false };
+        let name = name.to_string();
+        if !name.is_empty() && !sg::inputs(&self.rust().graph).iter().any(|n| n.name == name) {
+            return false;
+        }
+        // One input to a channel, and one channel to an input.
+        let mut to = self.rust().saved.inputs.clone();
+        to.retain(|(n, k)| *k != c && *n != name);
+        if !name.is_empty() {
+            if to.len() >= pw_config::INPUTS {
+                return false;
+            }
+            to.push((name, c));
+        }
+        self.as_mut().rs().saved.inputs = to;
+        self.port_changed();
+        true
+    }
+
     fn port_changed(mut self: Pin<&mut Self>) {
         self.save();
         self.as_mut().rewrite();
         let port = port_json(&self.rust().graph, &self.rust().saved);
         self.as_mut().set_port_json(QString::from(&port));
+        let inputs = inputs_json(&self.rust().graph, &self.rust().saved);
+        self.as_mut().set_inputs_json(QString::from(&inputs));
         let r = *self.revision();
         self.as_mut().set_revision(r.wrapping_add(1));
         let job = self.sync_job();
@@ -1146,7 +1215,7 @@ impl qobject::SoundHub {
     pub fn move_app(mut self: Pin<&mut Self>, id: i32, channel: i32) -> bool {
         // The mixer's channel 2 (Chat) is the device file's channel 1.
         let Some(ch) = usize::try_from(channel).ok().and_then(|c| c.checked_sub(1)) else { return false };
-        if !(1..pw_config::CHANNELS.len()).contains(&ch) || !self.rust().graph.has_lantern() {
+        if !self.rust().saved.has_channel(ch) || !self.rust().graph.has_lantern() {
             return false;
         }
         let Some(app) = self.rust().graph.apps().into_iter().find(|a| a.id as i32 == id).cloned() else { return false };
@@ -1296,6 +1365,10 @@ impl qobject::SoundHub {
             self.as_mut().set_default_outputs(on);
             return;
         }
+        if on && !self.rust().saved.has_channel(SYSTEM) {
+            self.as_mut().set_default_outputs(false);
+            return;
+        }
         let put_back = sg::put_default_back(self.rust().graph.configured_default.as_deref(), self.rust().saved.previous_default.as_deref());
         let change = if on {
             // Remember what it was, unless it was already one of ours.
@@ -1425,7 +1498,7 @@ mod tests {
     }
 
     fn sync(mic_muted: bool) -> super::Job {
-        super::Job::Sync { mixer: Box::default(), listen: Default::default(), apps: Default::default(), mic_muted, port: (None, None), rate: sg::RateChoice::Auto, mic_from: None, mic_lock: None, fade: false }
+        super::Job::Sync { mixer: Box::default(), listen: Default::default(), apps: Default::default(), mic_muted, port: (None, None, vec![]), rate: sg::RateChoice::Auto, mic_from: None, mic_lock: None, fade: false }
     }
 
     fn pick(mic: &str) -> super::Job {
@@ -1462,7 +1535,7 @@ mod tests {
         let rate = |r: &super::Report| r.graph.as_ref().and_then(|g| g.forced_rate);
         jobs.send(sync(false)).unwrap();
         assert!(wait_for(&reports, |r| rate(r) == Some(96000)), "96 kHz while the second port is there, even with Lantern's devices off");
-        let fixed = |r| super::Job::Sync { mixer: Box::default(), listen: Default::default(), apps: Default::default(), mic_muted: false, mic_from: None, mic_lock: None, fade: false, port: (None, None), rate: r };
+        let fixed = |r| super::Job::Sync { mixer: Box::default(), listen: Default::default(), apps: Default::default(), mic_muted: false, mic_from: None, mic_lock: None, fade: false, port: (None, None, vec![]), rate: r };
         jobs.send(fixed(sg::RateChoice::Hz48)).unwrap();
         assert!(wait_for(&reports, |r| rate(r) == Some(48000)), "the person's own pick holds");
     }
@@ -1574,7 +1647,7 @@ mod tests {
         p.restart().unwrap();
         let done = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let (jobs, reports) = run_worker(Box::new(Slow(p, done.clone())));
-        let send = |m: &Mixer| jobs.send(super::Job::Sync { mixer: Box::new(m.clone()), listen: Default::default(), apps: Default::default(), mic_muted: false, mic_from: None, mic_lock: None, fade: false, port: (None, None), rate: crate::sound_graph::RateChoice::Auto }).unwrap();
+        let send = |m: &Mixer| jobs.send(super::Job::Sync { mixer: Box::new(m.clone()), listen: Default::default(), apps: Default::default(), mic_muted: false, mic_from: None, mic_lock: None, fade: false, port: (None, None, vec![]), rate: crate::sound_graph::RateChoice::Auto }).unwrap();
         for i in 0..40 {
             m.you[3] = 0.1 + i as f32 * 0.02;
             send(&m);
@@ -1606,7 +1679,7 @@ mod tests {
         let mut p = sg::Pretend::new(Some(conf));
         p.restart().unwrap();
         let (jobs, reports) = run_worker(Box::new(p));
-        let send = |m: &sg::Mixer| jobs.send(super::Job::Sync { mixer: Box::new(m.clone()), listen: Default::default(), apps: Default::default(), mic_muted: false, mic_from: None, mic_lock: None, fade: false, port: (None, None), rate: sg::RateChoice::Auto }).unwrap();
+        let send = |m: &sg::Mixer| jobs.send(super::Job::Sync { mixer: Box::new(m.clone()), listen: Default::default(), apps: Default::default(), mic_muted: false, mic_from: None, mic_lock: None, fade: false, port: (None, None, vec![]), rate: sg::RateChoice::Auto }).unwrap();
         let from = |g: &sg::Graph, route: &str| g.nodes.iter().filter(|n| n.sends_to.iter().any(|t| t == route)).map(|n| n.name.clone()).collect::<Vec<_>>();
         let wait = |ok: &dyn Fn(&sg::Graph) -> bool| wait_for(&reports, |r| r.graph.as_ref().is_some_and(ok));
         send(&m);
@@ -1680,7 +1753,7 @@ mod tests {
         let cookie = std::sync::Arc::new(std::sync::Mutex::new(1u64));
         let moves = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let (jobs, reports) = run_worker(Box::new(Scripted { cookie: cookie.clone(), moves: moves.clone(), stall: 0 }));
-        let job = || super::Job::Sync { mixer: Box::default(), listen: Default::default(), apps: [("Music player".to_string(), 2usize)].into(), mic_muted: false, port: (None, None), rate: sg::RateChoice::Auto, mic_from: None, mic_lock: None, fade: false };
+        let job = || super::Job::Sync { mixer: Box::default(), listen: Default::default(), apps: [("Music player".to_string(), 2usize)].into(), mic_muted: false, port: (None, None, vec![]), rate: sg::RateChoice::Auto, mic_from: None, mic_lock: None, fade: false };
         let next = || reports.recv_timeout(std::time::Duration::from_secs(8)).expect("a report");
         jobs.send(job()).unwrap();
         next();
@@ -1710,7 +1783,7 @@ mod tests {
             let cookie = std::sync::Arc::new(std::sync::Mutex::new(1u64));
             let moves = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
             let (jobs, reports) = run_worker(Box::new(Scripted { cookie, moves: moves.clone(), stall }));
-            let job = || super::Job::Sync { mixer: Box::default(), listen: Default::default(), apps: [("Music player".to_string(), 2usize)].into(), mic_muted: false, port: (None, None), rate: sg::RateChoice::Auto, mic_from: None, mic_lock: None, fade: false };
+            let job = || super::Job::Sync { mixer: Box::default(), listen: Default::default(), apps: [("Music player".to_string(), 2usize)].into(), mic_muted: false, port: (None, None, vec![]), rate: sg::RateChoice::Auto, mic_from: None, mic_lock: None, fade: false };
             for _ in 0..6 {
                 jobs.send(job()).unwrap();
                 reports.recv_timeout(std::time::Duration::from_secs(8)).expect("a report");

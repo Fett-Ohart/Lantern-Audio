@@ -71,10 +71,31 @@ Flickable {
                 required property int index
                 required property var model
                 idx: index
+                visible: !MixState.gone[index]
                 ch: ({ name: model.name, you: model.you, stream: model.stream, youMuted: model.youMuted || MixState.isQuiet(index, 0), streamMuted: model.streamMuted || MixState.isQuiet(index, 0),
                        linked: model.linked, main: model.main, colorSlot: model.colorSlot, knob: model.knob, press: model.press, apps: page.apps[index] })
                 level: page.levels[index] || 0
                 onOpen: page.openChannel(index)
+            }
+        }
+        // Channels taken away, to add again.
+        Panel {
+            objectName: "addchannel"
+            visible: MixState.here.length < 9
+            width: 147; height: 452
+            Column {
+                x: 12; y: 14; width: parent.width - 24; spacing: 8
+                Txt { width: parent.width; text: qsTr("Add a channel"); font.weight: Font.DemiBold; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight }
+                Repeater {
+                    model: [2, 3, 4, 5, 6, 7, 8]
+                    PillButton {
+                        required property int modelData
+                        objectName: "addchannel:" + modelData
+                        visible: MixState.gone[modelData]
+                        width: 123; height: 30; text: "+ " + ({ n: MixState.names, v: MixState.chans.get(modelData).name }).v
+                        onClicked: MixState.setGone(modelData, false)
+                    }
+                }
             }
         }
     }
@@ -205,17 +226,13 @@ Flickable {
                     // Chat to Extra 2 by their names (the Mic channel takes
                     // no apps), plus "somewhere else": an app sent elsewhere,
                     // or one to take out of Lantern's channels.
-                    model: {
-                        var out = []
-                        for (var i = 2; i < page.chans.count; i++) out.push(page.chans.get(i).name)
-                        out.push(qsTr("Not a Lantern channel"))
-                        return out
-                    }
+                    model: MixState.places.map((p) => p.name).concat([qsTr("Not a Lantern channel")])
                     // Depends on the model too: renaming a channel makes a
                     // new list, which puts the box back to the first entry.
                     function shownIndex() {
                         if (appBox.model === undefined) return -1
-                        return arow.modelData.channel >= 2 ? arow.modelData.channel - 2 : appBox.count - 1
+                        const at = MixState.places.findIndex((p) => p.i === arow.modelData.channel)
+                        return at >= 0 ? at : appBox.count - 1
                     }
                     currentIndex: shownIndex()
                     // A move that's refused leaves the app where it was, so
@@ -223,7 +240,7 @@ Flickable {
                     // "Not a Lantern channel" forgets the app's channel and
                     // sends it back to the default output.
                     onActivated: (i) => {
-                        var ok = i < 7 ? SoundHub.move_app(arow.modelData.id, i + 2)
+                        var ok = i < MixState.places.length ? SoundHub.move_app(arow.modelData.id, MixState.places[i].i)
                                : (arow.modelData.channel >= 2 && SoundHub.forget_app(arow.modelData.id))
                         if (!ok) appBox.currentIndex = Qt.binding(appBox.shownIndex)
                     }
@@ -239,7 +256,7 @@ Flickable {
         Row { x: 150; y: 10
             Repeater { model: page.chans
                 Txt { required property int index; required property string name
-                    visible: index > 0; width: index > 0 ? 80 : 0; text: name
+                    visible: index > 0 && !MixState.gone[index]; width: visible ? 80 : 0; text: name
                     horizontalAlignment: Text.AlignHCenter; font.pixelSize: 12; font.weight: Font.DemiBold; elide: Text.ElideRight } } }
         Column {
             x: 14; y: 40; spacing: 6
@@ -253,7 +270,7 @@ Flickable {
                         model: 8
                         RouteCell {
                             required property int index
-                            width: 80; height: 28
+                            width: 80; height: 28; visible: !MixState.gone[index + 1]
                             route: rrow.index; chan: index + 1; active: rrow.on.charAt(index) === "1"
                         }
                     }
@@ -262,5 +279,14 @@ Flickable {
         }
     }
 
+    // A channel added, taken away or renamed: the same as in Settings.
+    Column {
+        objectName: "channelrestart"
+        visible: page.soundOn && SoundHub.rename_pending && !page.demo
+        x: 10; y: 612; width: 270; spacing: 10
+        Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim
+            text: qsTr("Your channel changes need a quick restart of your computer's sound. Sound stops for a second or two.") }
+        PillButton { objectName: "channelrestart:now"; text: qsTr("Restart sound now"); onClicked: SoundHub.restart_sound() }
+    }
     SetupPanel { objectName: "setups"; x: 1116; y: 600; width: 250 }
 }

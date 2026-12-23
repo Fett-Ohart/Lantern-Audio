@@ -36,7 +36,7 @@ Item {
             chans.push({ name: c.name, color: String(t.chan[c.colorSlot % t.chan.length]), you: c.you, stream: c.stream,
                          youMuted: c.youMuted, streamMuted: c.streamMuted, quiet: MixState.quiet[i], knob: c.knob, press: c.press, locked: MixState.deckLock[i] })
         }
-        return { chans: chans, deck: MixState.deck, listening: listening, note: note,
+        return { chans: chans, deck: MixState.knobs, listening: listening, note: note,
                  pal: { bg: t.bg, panel: t.panel, border: t.border, text: t.text, dim: t.dim, faint: t.faint, accent: t.accent, accent2: t.accent2,
                         onAccent: t.onAccent, mute: t.mute, track: t.track, meterLo: t.meterLo, meterHi: t.meterHi, font: t.font, radius: t.radius } }
     }
@@ -50,7 +50,7 @@ Item {
     Connections {
         target: MixState
         function onQuietChanged() { bridge.later() }
-        function onDeckChanged() { bridge.later() }
+        function onKnobsChanged() { bridge.later() }
         function onDeckLockChanged() { bridge.later() }
     }
     // The mixer first, so a device just plugged in is drawn once, not twice.

@@ -328,7 +328,7 @@ Flickable {
                 Txt { width: parent.width; wrapMode: Text.WordWrap
                     text: SoundHub.state === "restarting" ? qsTr("Restarting your computer's sound…")
                         : SoundHub.update_pending && SoundHub.state === "on" ? qsTr("Lantern Audio updated its sound devices. Restart your computer's sound to start using the update.")
-                        : SoundHub.rename_pending && SoundHub.state === "on" ? qsTr("Your new channel names show in your sound settings after a quick restart of your computer's sound. Sound stops for a second or two. Or wait, and they show next time you log in.")
+                        : SoundHub.rename_pending && SoundHub.state === "on" ? qsTr("Your channel changes show in your sound settings after a quick restart of your computer's sound. Sound stops for a second or two. Or wait, and they show next time you log in.")
                         : SoundHub.enabled ? qsTr("Your computer's sound needs a quick restart to add the channels. Sound stops for a second or two. Or wait, and they appear next time you log in.")
                         : qsTr("Your computer's sound needs a quick restart to remove the channels. Sound stops for a second or two. Or wait, and they go next time you log in.") }
                 PillButton { objectName: "soundrestart:now"; visible: SoundHub.state !== "restarting"; primary: true; text: qsTr("Restart sound now"); onClicked: SoundHub.restart_sound() }
@@ -336,6 +336,7 @@ Flickable {
         }
         Toggle {
             objectName: "defaultoutputs"
+            enabled: !MixState.gone[6]; opacity: enabled ? 1 : 0.4
             visible: SoundHub.enabled
             label: qsTr("Use Lantern Audio's System channel as my default output")
             checked: SoundHub.default_outputs

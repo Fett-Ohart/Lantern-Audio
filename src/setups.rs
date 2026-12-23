@@ -4,9 +4,9 @@
 //! under names ("Streaming", "Just me") and switched apart from the device
 //! profiles. Like those they're live: a change goes into the setup in use.
 //!
-//! Channel names and colours are the same in every setup (a new name needs
-//! the sound restarted), and so is the listening volume, which belongs to
-//! the listening device.
+//! Which channels there are, their names and colours are the same in every
+//! setup (changing them needs the sound restarted), and so is the listening
+//! volume, which belongs to the listening device.
 
 use crate::sound_graph::{Mixer, clean_name};
 use serde_json::{Value, json};
@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 pub const MAX: usize = 20;
 const FIRST: &str = "Main";
 /// What stays the same whichever setup is in use.
-const SHARED: [&str; 2] = ["names", "colors"];
+const SHARED: [&str; 3] = ["names", "colors", "gone"];
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Setups {

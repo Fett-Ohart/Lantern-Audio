@@ -40,7 +40,7 @@ Flickable {
                 model: MixState.chans
                 Item {
                     required property int index; required property string name; required property int colorSlot
-                    visible: index > 0; width: index > 0 ? 80 : 0; height: 24
+                    visible: index > 0 && !MixState.gone[index]; width: visible ? 80 : 0; height: 24
                     Rectangle { anchors.horizontalCenter: parent.horizontalCenter; y: 0; width: 18; height: 3; radius: 2; color: page.t.chan[colorSlot % page.t.chan.length] }
                     Txt { anchors.horizontalCenter: parent.horizontalCenter; y: 6; width: 76; text: name; horizontalAlignment: Text.AlignHCenter
                         font.pixelSize: 12; font.weight: Font.DemiBold; elide: Text.ElideRight }
@@ -65,7 +65,7 @@ Flickable {
                     Row {
                         x: 244; anchors.verticalCenter: parent.verticalCenter
                         Repeater { model: 8
-                            RouteCell { required property int index; route: rr.index; chan: index + 1; active: rr.on.charAt(index) === "1" } }
+                            RouteCell { required property int index; visible: !MixState.gone[index + 1]; route: rr.index; chan: index + 1; active: rr.on.charAt(index) === "1" } }
                     }
                     Drop {
                         x: 904; anchors.verticalCenter: parent.verticalCenter; width: 230; implicitHeight: 30; size: 12; textColor: page.t.text

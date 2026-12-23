@@ -37,6 +37,8 @@ context.objects = [
       media.class = Audio/Sink audio.position = [ FL FR ] object.linger = true } }
   { factory = adapter args = { factory.name = support.null-audio-sink node.name = "pretend_studio_link_in"
       media.class = Audio/Source/Virtual audio.position = [ FL FR ] object.linger = true } }
+  { factory = adapter args = { factory.name = support.null-audio-sink node.name = "pretend_capture_card"
+      media.class = Audio/Source/Virtual audio.position = [ FL FR ] object.linger = true } }
 ]
 CONF
 (cd "$here" && LANTERN_PW_SAMPLE="$work/cfg/pipewire/pipewire.conf.d/50-lantern-audio.conf" \
@@ -90,7 +92,7 @@ timeout 300 dbus-run-session -- sh -c '
     # The rate a Beacn Studio'"'"'s second port needs, set live the way the app does.
     sleep 1; pw-metadata -n settings 0 clock.force-rate 96000 > /dev/null 2>&1 || true
     for i in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 1; pw-dump > dump.json 2>/dev/null || true
-        python3 -c "import json,sys; d=json.load(open(\"dump.json\")); sys.exit(0 if sum(o[\"type\"].endswith(\"Link\") for o in d) >= 178 else 1)" 2>/dev/null && break
+        python3 -c "import json,sys; d=json.load(open(\"dump.json\")); sys.exit(0 if sum(o[\"type\"].endswith(\"Link\") for o in d) >= 186 else 1)" 2>/dev/null && break
     done
     pw-play -P "{ application.name = \"Pretend game\" }" silence.wav > /dev/null 2>&1 & G=$!
     sleep 1
@@ -127,7 +129,7 @@ timeout 300 dbus-run-session -- sh -c '
     pw-dump > gone.json 2>/dev/null || true
     # No real mic or output left, and no default picked by hand: the
     # defaults on the desktop must be silent, not a mix mic or a channel.
-    unplug pretend_laptop_mic pretend_studio_link_out pretend_studio_link_in
+    unplug pretend_laptop_mic pretend_studio_link_out pretend_studio_link_in pretend_capture_card
     pw-metadata -n default -d 0 default.configured.audio.sink > /dev/null 2>&1
     pw-metadata -n default -d 0 default.configured.audio.source > /dev/null 2>&1
     sleep 2
@@ -182,6 +184,11 @@ check("a mix goes out of the Studio's second port", links.count(("lantern_audio.
       and links.count(("lantern_audio.mix.stream", "lantern_audio.portout.in")) == 2)
 check("the Studio's second port plays into a channel", links.count(("pretend_studio_link_in", "lantern_audio.portin.in")) == 2
       and links.count(("lantern_audio.portin.out", "lantern_audio.channel.extra2")) == 2)
+check("another input (a capture card) plays into a channel, and the spare one hears nothing",
+      links.count(("pretend_capture_card", "lantern_audio.input1.in")) == 2
+      and links.count(("lantern_audio.input1.out", "lantern_audio.channel.extra1")) == 2
+      and not [l for l in links if (l[1] == "lantern_audio.input2.in" and l[0] != "lantern_audio.nomic")
+               or (l[0] == "lantern_audio.input2.out" and l[1] != "lantern_audio.off")])
 rate = None
 for o in d:
     if o["type"].endswith("Metadata") and o.get("props", {}).get("metadata.name") == "settings":

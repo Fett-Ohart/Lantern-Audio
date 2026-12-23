@@ -67,6 +67,41 @@ QtObject {
     property var deck: [0, 1, 2, 3, 4, 5, 6, 7, 8]
     property var deckLock: [false, false, false, false, false, false, false, false, false]
     readonly property int maxLocked: 3
+    // Channels the person took away (never Main Out or Mic). Their settings
+    // stay for when they're added again.
+    property var gone: [false, false, false, false, false, false, false, false, false]
+    readonly property var here: [0, 1, 2, 3, 4, 5, 6, 7, 8].filter((i) => !gone[i])
+    // The knobs' list without them.
+    readonly property var knobs: deck.filter((i) => !gone[i])
+    onGoneChanged: { if (gone[selected]) selected = 0; changed() }
+    function setGone(i, on) {
+        if (i < 2 || gone[i] === on) return
+        const g = gone.slice()
+        g[i] = on
+        gone = g
+    }
+    // The channels apps and inputs can play into: [{i, name}]. Read again
+    // when a name changes (`names` counts those).
+    property int names: 0
+    readonly property var places: ({ n: names, v: here.filter((i) => i > 1).map((i) => ({ i: i, name: chans.get(i).name })) }).v
+
+    // Other inputs (a capture card, a second mic) played into channels.
+    readonly property var inputs: { try { return JSON.parse(SoundHub.inputs_json) } catch (e) { return { list: [], picked: [] } } }
+    function inputOf(i) { const p = inputs.picked.find((x) => x.channel === i); return p ? p.name : "" }
+    // It may be loud, so it comes up in the person's ears a little at a time.
+    function pickInput(i, name) {
+        if (name !== "" && !mutedIn(i, "you")) {
+            const g = Object.assign({}, goals), s = Object.assign({}, sets)
+            if (g[i] === undefined) g[i] = chans.get(i).you
+            s[i] = 0
+            chans.setProperty(i, "you", 0)
+            goals = g; sets = s
+            glide.start()
+            sender.stop()
+            SoundHub.update_mixer(JSON.stringify(snapshot()))
+        }
+        return SoundHub.pick_input(i, name)
+    }
     onQuietChanged: changed()
     onDeckChanged: changed()
     onDeckLockChanged: changed()
@@ -182,14 +217,16 @@ QtObject {
         if (!on && deckLock[i]) setDeckLock(i, false)
     }
     function moveOnDeck(i, by) {
-        var at = deck.indexOf(i), to = at + by
-        if (at < 0 || to < 0 || to >= deck.length) return
+        // Past any that are taken away.
+        var next = knobs[knobs.indexOf(i) + by]
+        if (knobs.indexOf(i) < 0 || next === undefined) return
+        var at = deck.indexOf(i), to = deck.indexOf(next)
         var d = deck.slice()
         d.splice(at, 1)
         d.splice(to, 0, i)
         deck = d
     }
-    readonly property int lockedCount: deckLock.filter((l) => l).length
+    readonly property int lockedCount: deckLock.filter((l, i) => l && !gone[i]).length
     function setDeckLock(i, on) {
         if (on && lockedCount >= maxLocked) return false
         var l = deckLock.slice()
@@ -264,6 +301,7 @@ QtObject {
         o.deck = deck
         o.deckLock = deckLock
         o.fx = fx
+        o.gone = gone
         return o
     }
     // Put back what was saved. SoundHub has already checked every value.
@@ -286,6 +324,7 @@ QtObject {
         if (Array.isArray(o.deck)) deck = o.deck
         if (Array.isArray(o.deckLock) && o.deckLock.length === 9) deckLock = o.deckLock
         if (o.fx && Array.isArray(o.fx.ch) && o.fx.ch.length === 9) fx = o.fx
+        if (Array.isArray(o.gone) && o.gone.length === 9) gone = o.gone
         for (var r = 0; r < routes.count; r++)
             if (o.routes && typeof o.routes[r] === "string") routes.setProperty(r, "on", o.routes[r])
     }
@@ -346,7 +385,7 @@ QtObject {
     property bool ready: false
     property Timer sender: Timer { interval: 150; onTriggered: SoundHub.update_mixer(JSON.stringify(mix.snapshot())) }
     function changed() { if (ready && !sender.running) sender.start() }
-    property Connections chanWatch: Connections { target: mix.chans; function onDataChanged() { mix.changed() } }
+    property Connections chanWatch: Connections { target: mix.chans; function onDataChanged() { mix.names++; mix.changed() } }
     property Connections routeWatch: Connections { target: mix.routes; function onDataChanged() { mix.changed() } }
     // "Mute the mic" on a real Mic or Studio: the device has no mute of its
     // own, so SoundHub mutes the Beacn mic in PipeWire. It follows

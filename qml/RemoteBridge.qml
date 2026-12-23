@@ -18,10 +18,10 @@ Item {
     function channel(which) {
         const want = String(which).toLowerCase()
         // "#0" is always the number, whatever the channels are called.
-        if (/^#[0-9]$/.test(want)) return Number(want[1]) < MixState.chans.count ? Number(want[1]) : -1
-        for (let i = 0; i < MixState.chans.count; i++) if (MixState.chans.get(i).name.toLowerCase() === want) return i
+        if (/^#[0-9]$/.test(want)) return MixState.here.indexOf(Number(want[1])) >= 0 ? Number(want[1]) : -1
+        for (const i of MixState.here) if (MixState.chans.get(i).name.toLowerCase() === want) return i
         const n = /^[0-9]$/.test(want) ? Number(want) : -1
-        return n >= 0 && n < MixState.chans.count ? n : -1
+        return MixState.here.indexOf(n) >= 0 ? n : -1
     }
     function noChannel(which) { return "no There's no channel called " + which + "." }
 
@@ -35,7 +35,7 @@ Item {
 
     function status() {
         const chans = []
-        for (let i = 0; i < MixState.chans.count; i++) {
+        for (const i of MixState.here) {
             const c = MixState.chans.get(i)
             chans.push({ number: i, name: c.name, you: Math.round(c.you * 100), stream: Math.round(c.stream * 100),
                          youMuted: MixState.mutedIn(i, "you"), streamMuted: MixState.mutedIn(i, "stream") })

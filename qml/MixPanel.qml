@@ -141,7 +141,7 @@ Column {
                 spacing: 4
                 Repeater {
                     // The ones on the knobs in their order, then the rest.
-                    model: MixState.deck.concat([0, 1, 2, 3, 4, 5, 6, 7, 8].filter((c) => MixState.deck.indexOf(c) < 0))
+                    model: MixState.knobs.concat(MixState.here.filter((c) => MixState.deck.indexOf(c) < 0))
                     Row {
                         id: deckRow
                         required property int modelData
@@ -155,7 +155,7 @@ Column {
                             // The model row changes when a channel is renamed.
                             text: MixState.chans.get(deckRow.modelData).name }
                         Small { text: "↑"; name: "Move " + deckName.text + qsTr(" up"); objectName: "deckup:" + deckRow.modelData; enabled: deckRow.on && deckRow.index > 0; onClicked: MixState.moveOnDeck(deckRow.modelData, -1) }
-                        Small { text: "↓"; name: "Move " + deckName.text + qsTr(" down"); objectName: "deckdown:" + deckRow.modelData; enabled: deckRow.on && deckRow.index + 1 < MixState.deck.length; onClicked: MixState.moveOnDeck(deckRow.modelData, 1) }
+                        Small { text: "↓"; name: "Move " + deckName.text + qsTr(" down"); objectName: "deckdown:" + deckRow.modelData; enabled: deckRow.on && deckRow.index + 1 < MixState.knobs.length; onClicked: MixState.moveOnDeck(deckRow.modelData, 1) }
                         Small {
                             visible: panel.create
                             name: (deckRow.locked ? qsTr("Unlock ") : qsTr("Lock ")) + deckName.text; objectName: "decklock:" + deckRow.modelData

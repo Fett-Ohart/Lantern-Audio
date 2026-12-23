@@ -882,6 +882,59 @@ Item {
             find("fademutes").flip()
             check("and off", !SoundHub.fade)
         })
+        step("add and take away channels", function () {
+            st.levelBefore = MixState.chans.get(3).you
+            MixState.selected = 0
+            check("Main Out and Mic always stay", !shown(find("addchannel")) && !find("removechannel").parent.visible)
+            MixState.setGone(1, true)
+            check("not even when asked", MixState.here.length === 9)
+            var music = MixState.liveApps.find((a) => a.name === "Music player")
+            check("an app is on Music", music.channel === 3)
+            MixState.selected = 3
+            find("removechannel").clicked()
+            check("a channel goes off the mixer", MixState.gone[3] && MixState.selected === 0 && !shown(find("strip:3")) && shown(find("addchannel")) && shown(find("addchannel:3")) && !shown(find("addchannel:4")))
+            check("off the knobs and the lists too", MixState.knobs.indexOf(3) < 0 && MixState.deck.indexOf(3) >= 0 && MixState.places.length === 6)
+        })
+        waitFor("its app plays through the default output again, and a restart is asked for", function () { return SoundHub.rename_pending && MixState.liveApps.find((a) => a.name === "Music player").channel === 0 },
+                function () { return SoundHub.rename_pending + " " + SoundHub.apps_json })
+        shot("midnight-mixer-channel-gone")
+        step("", function () {
+            var i = MixState.liveApps.findIndex((a) => a.name === "Voice chat")
+            find("appchannel:" + i).activated(1)
+        })
+        waitFor("the app list still moves apps to the right channel", function () { return MixState.liveAppNames[4].indexOf("Voice chat") >= 0 }, function () { return SoundHub.apps_json })
+        step("", function () {
+            SoundHub.forget_app(MixState.liveApps.find((a) => a.name === "Voice chat").id)
+            check("the mixer offers the restart", shown(find("channelrestart")))
+            find("channelrestart:now").clicked()
+        })
+        waitFor("after the restart nothing is left to do", function () { return SoundHub.state === "on" && !SoundHub.rename_pending }, function () { return SoundHub.state + " " + SoundHub.rename_pending })
+        step("", function () {
+            find("addchannel:3").clicked()
+            check("adding it brings its settings back", !MixState.gone[3] && near(MixState.chans.get(3).you, st.levelBefore) && shown(find("strip:3")) && !shown(find("addchannel")))
+        })
+        waitFor("which asks for a restart too", function () { return SoundHub.rename_pending }, function () { return SoundHub.rename_pending })
+        step("", function () { SoundHub.restart_sound() })
+        waitFor("and then its app is back on it", function () { return SoundHub.state === "on" && !SoundHub.rename_pending && MixState.liveAppNames[3].indexOf("Music player") >= 0 }, function () { return SoundHub.state + " " + SoundHub.apps_json })
+        step("an input on a channel", function () {
+            win.page = 2
+            MixState.selected = 7
+            st.levelBefore = MixState.chans.get(7).you
+            var p = find("inputpick")
+            check("the capture card is offered", p.enabled && p.model.length === 2 && p.currentIndex === 0, JSON.stringify(p.model))
+            p.activated(1)
+            check("it's picked, and starts from silent", MixState.inputOf(7).indexOf("Capture_Card") > 0 && p.currentIndex === 1 && MixState.chans.get(7).you < 0.06, SoundHub.inputs_json)
+        })
+        waitFor("coming up a little at a time", function () { return near(MixState.chans.get(7).you, st.levelBefore) }, function () { return MixState.chans.get(7).you })
+        shot("midnight-channel-input")
+        step("", function () {
+            check("an input that isn't there can't be picked", !SoundHub.pick_input(8, "alsa_input.nothing") && !SoundHub.pick_input(1, MixState.inputOf(7)))
+            check("one input is on one channel", SoundHub.pick_input(8, MixState.inputOf(7)) && MixState.inputOf(7) === "" && MixState.inputOf(8) !== "")
+            MixState.pickInput(8, "")
+            check("and let go of", MixState.inputs.picked.length === 0)
+            win.page = 0
+            MixState.selected = 1
+        })
         step("sorting apps", function () {
             check("sorting starts off", !SoundHub.sort_apps && MixState.liveAppNames[2].length === 0)
             find("sortapps").flip()

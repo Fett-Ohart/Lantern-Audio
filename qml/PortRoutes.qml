@@ -16,11 +16,6 @@ Column {
     readonly property var t: Theme.c
     readonly property var routes: JSON.parse(SoundHub.port_json || "{}")
     readonly property var mixNames: [qsTr("Your mix"), qsTr("Stream mix"), qsTr("Voice chat mic"), qsTr("Recording 2"), qsTr("Recording 3")]
-    readonly property var channelNames: {
-        var m = JSON.parse(SoundHub.mixer_json || "{}")
-        var n = (m.names || []).slice(2, 9)
-        return n.length === 7 ? n : [qsTr("Chat"), qsTr("Music"), qsTr("Browser"), qsTr("Game"), qsTr("System"), qsTr("Extra 1"), qsTr("Extra 2")]
-    }
     Grid {
         columns: 2; columnSpacing: 16; rowSpacing: 8
         Txt { text: qsTr("Send to the second port"); height: 30; verticalAlignment: Text.AlignVCenter }
@@ -35,10 +30,9 @@ Column {
         Drop {
             objectName: box.tag + ":in"
             width: 220; implicitHeight: 30; size: 12; textColor: box.t.text
-            model: [qsTr("Nowhere")].concat(box.channelNames)
-            // The mixer counts Chat as 2; the list has "Nowhere" first.
-            currentIndex: box.routes.inChannel > 1 ? box.routes.inChannel - 1 : 0
-            onActivated: (i) => SoundHub.pick_port_in(i === 0 ? -1 : i + 1)
+            model: [qsTr("Nowhere")].concat(MixState.places.map((p) => p.name))
+            currentIndex: MixState.places.findIndex((p) => p.i === box.routes.inChannel) + 1
+            onActivated: (i) => SoundHub.pick_port_in(i === 0 ? -1 : MixState.places[i - 1].i)
         }
     }
     Txt {

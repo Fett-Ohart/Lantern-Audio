@@ -384,6 +384,9 @@ pub struct Mixer {
     /// The channels' extras: EQ, gate, dipping while you talk, and the
     /// Stream mix's limiter.
     pub fx: crate::fx::Fx,
+    /// Channels the person took away. Their settings stay for when they're
+    /// added again. Never Main Out or Mic.
+    pub gone: Vec<bool>,
 }
 
 /// How many colours a style has for the channels.
@@ -413,6 +416,7 @@ impl Default for Mixer {
             deck: (0..9).collect(),
             deck_lock: vec![false; 9],
             fx: crate::fx::Fx::default(),
+            gone: vec![false; 9],
         }
     }
 }
@@ -473,6 +477,8 @@ impl Mixer {
         flag("youMuted", &mut m.you_muted);
         flag("streamMuted", &mut m.stream_muted);
         flag("linked", &mut m.linked);
+        flag("gone", &mut m.gone);
+        m.gone[..2].fill(false);
         // A choice from a list: a whole number below the list's length
         // (`limit` gives it for Main Out, then for the other channels).
         let pick = |key: &str, limit: [u8; 2], into: &mut Vec<u8>| {
@@ -522,7 +528,16 @@ impl Mixer {
         json!({ "names": self.names, "routes": self.routes, "you": self.you, "stream": self.stream,
                 "youMuted": self.you_muted, "streamMuted": self.stream_muted,
                 "colors": self.colors, "linked": self.linked, "knob": self.knob, "press": self.press,
-                "quiet": self.quiet, "deck": self.deck, "deckLock": self.deck_lock, "fx": self.fx.to_json() })
+                "quiet": self.quiet, "deck": self.deck, "deckLock": self.deck_lock, "fx": self.fx.to_json(), "gone": self.gone })
+    }
+
+    /// What the sound should follow: a channel taken away has no extras.
+    pub fn in_use(&self) -> Mixer {
+        let mut m = self.clone();
+        for (i, _) in self.gone.iter().enumerate().filter(|(_, g)| **g) {
+            m.fx.ch[i] = crate::fx::ChannelFx::default();
+        }
+        m
     }
 
     pub fn routed(&self, mix: usize, ch: usize) -> bool {
@@ -531,7 +546,9 @@ impl Mixer {
 
     /// The config file's layout (src/pw_config.rs).
     pub fn layout(&self, mic: Option<String>, listen_on: Option<String>) -> pw_config::Layout {
-        pw_config::Layout::from_routes(&self.names[1..], &self.routes, mic, listen_on)
+        let mut l = pw_config::Layout::from_routes(&self.names[1..], &self.routes, mic, listen_on);
+        l.gone = self.gone[1..].to_vec();
+        l
     }
 
     /// A route's fader: Your mix follows the channel's "you" fader, the other
@@ -551,7 +568,7 @@ impl Mixer {
         // mics themselves: a mic muted in the desktop's own sound settings
         // must stay muted. (Your mix and the Stream mix are muted in `plan`.)
         let main = mix >= 2 && self.is_quiet(0, 0) && self.routed(mix, ch);
-        (level, muted || main || self.is_quiet(ch, 0) || (only > 0 && self.is_quiet(ch, only)))
+        (level, muted || main || self.gone[ch] || self.is_quiet(ch, 0) || (only > 0 && self.is_quiet(ch, only)))
     }
 
     fn is_quiet(&self, ch: usize, which: usize) -> bool {
@@ -604,6 +621,9 @@ pub struct SoundSaved {
     /// numbering, 1 = Chat to 7 = Extra 2). Experimental.
     pub port_out_mix: Option<usize>,
     pub port_in_channel: Option<usize>,
+    /// Other inputs (a capture card, a second mic) played into channels: the
+    /// input's node name and the channel (same numbering), `INPUTS` at most.
+    pub inputs: Vec<(String, usize)>,
     /// The sample rate the person picked (Settings > Sound devices).
     pub rate: RateChoice,
 }
@@ -616,9 +636,28 @@ impl SoundSaved {
             out_mix: self.port_out_mix,
             out_to: g.studio_link(true, 1).map(|n| n.name.clone()),
             in_from: g.studio_link(false, 1).map(|n| n.name.clone()),
-            in_channel: self.port_in_channel,
+            in_channel: self.port_in_channel.filter(|c| self.has_channel(*c)),
+            inputs: std::array::from_fn(|i| {
+                self.inputs.get(i).filter(|(n, c)| self.has_channel(*c) && inputs(g).iter().any(|x| x.name == *n)).cloned()
+            }),
         }
     }
+
+    /// Whether the person has this channel (the device file's numbering).
+    pub fn has_channel(&self, c: usize) -> bool {
+        (1..CHANNELS.len()).contains(&c) && !self.mixer.gone[c + 1]
+    }
+}
+
+/// Inputs that can be played into a channel: real ones, but never the mic
+/// the Mic channel has (it would be heard twice, and past its mutes), nor
+/// the Studio's second port, which has its own setting.
+pub fn inputs(g: &Graph) -> Vec<&Node> {
+    let mic = g.beacn_mic().map(|n| n.id);
+    g.nodes
+        .iter()
+        .filter(|n| n.class == "Audio/Source" && !n.name.starts_with(PREFIX) && Some(n.id) != mic && !is_link_node(n) && pw_config::usable_node_name(&n.name))
+        .collect()
 }
 
 /// The most Main Out starts at on a listening device not heard on before:
@@ -737,9 +776,25 @@ pub fn load(path: &Path) -> SoundSaved {
         setups: crate::setups::Setups::from_json(v.get("setups").unwrap_or(&Value::Null)),
         fade: v.get("fade").and_then(|v| v.as_bool()).unwrap_or(false),
         port_out_mix: v.get("port_out_mix").and_then(|v| v.as_u64()).map(|m| m as usize).filter(|m| *m < MIXES.len()),
+        inputs: read_inputs(v.get("inputs").unwrap_or(&Value::Null)),
         rate: v.get("rate").and_then(|v| v.as_str()).and_then(RateChoice::from_code).unwrap_or_default(),
         port_in_channel: v.get("port_in_channel").and_then(|v| v.as_u64()).map(|c| c as usize).filter(|c| (1..CHANNELS.len()).contains(c)),
     }
+}
+
+fn read_inputs(v: &Value) -> Vec<(String, usize)> {
+    let mut out: Vec<(String, usize)> = Vec::new();
+    for x in v.as_array().into_iter().flatten() {
+        if let (Some(n), Some(c)) = (x[0].as_str(), x[1].as_u64().map(|c| c as usize))
+            && pw_config::usable_node_name(n)
+            && (1..CHANNELS.len()).contains(&c)
+            && out.len() < pw_config::INPUTS
+            && !out.iter().any(|(o, k)| o == n || *k == c)
+        {
+            out.push((n.to_string(), c));
+        }
+    }
+    out
 }
 
 pub fn store(path: &Path, s: &SoundSaved) -> std::io::Result<()> {
@@ -750,7 +805,7 @@ pub fn store(path: &Path, s: &SoundSaved) -> std::io::Result<()> {
                     "listen_second": s.listen_second, "listen_levels": s.listen_levels, "listen_level_of": s.listen_level_of,
                     "default_outputs": s.default_outputs, "previous_default": s.previous_default,
                     "default_mic": s.default_mic, "previous_mic": s.previous_mic,
-                    "mic_muted": s.mic_muted, "port_out_mix": s.port_out_mix, "port_in_channel": s.port_in_channel,
+                    "mic_muted": s.mic_muted, "port_out_mix": s.port_out_mix, "port_in_channel": s.port_in_channel, "inputs": s.inputs,
                     "rate": s.rate.code(), "mic_from": s.mic_from,
                     "mic_level_lock": s.mic_level_lock, "mic_levels": s.mic_levels, "sort_apps": s.sort_apps, "apps_left": s.apps_left,
                     "setups": s.setups.to_json(), "fade": s.fade });
@@ -951,7 +1006,7 @@ pub fn hold_raise(g: &Graph, changes: &mut Vec<Change>, leaving: Option<&str>) -
 /// into. Only what differs is changed.
 pub fn plan_port(g: &Graph, port: &pw_config::PortRoutes) -> Vec<Change> {
     let mut out = Vec::new();
-    for (name, (from, to)) in [(pw_config::port_out_name(), port.out_ends()), (pw_config::port_in_name(), port.in_ends())] {
+    for (name, _, _, (from, to)) in port.all() {
         if let Some(n) = g.by_name(&format!("{name}.in"))
             && !g.nodes.iter().any(|s| s.name == from && s.sends_to.contains(&n.name))
         {
@@ -1231,6 +1286,7 @@ impl Pretend {
         for n in 5..=8 {
             p.add(&format!("alsa_input.usb-Beacn_Studio_LA0001-00.Link__Line{n}__source"), &format!("Link {}", 9 - n), "Audio/Source", "");
         }
+        p.add("alsa_input.usb-Capture_Card-00.analog-stereo", "Capture card", "Audio/Source", "");
         for (name, app) in [("pretend.game", "Steam game"), ("pretend.music", "Music player"), ("pretend.browser", "Web browser"), ("pretend.chat", "Voice chat")] {
             p.add(name, app, "Stream/Output/Audio", app);
         }
@@ -1899,6 +1955,49 @@ mod tests {
         assert_eq!(load(&d.join("sound.json")).mic_from, saved.mic_from);
         let back = load(&d.join("sound.json"));
         assert_eq!((back.mic_level_lock, back.sort_apps, back.apps_left, back.mic_levels), (true, true, saved.apps_left, saved.mic_levels));
+    }
+
+    #[test]
+    fn an_input_plays_into_a_channel_until_its_unplugged_or_the_channel_goes() {
+        let card = "alsa_input.usb-Capture_Card-00.analog-stereo";
+        let (mut p, m) = loaded("inputs");
+        sync(&mut p, &m);
+        let mut s = SoundSaved { inputs: vec![(card.into(), 6)], ..SoundSaved::default() };
+        let g = parse(&p.dump().unwrap());
+        assert_eq!(inputs(&g).iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), [card], "not the mixer's mic, the second port or our own");
+        let route = |p: &mut Pretend, s: &SoundSaved| {
+            let g = parse(&p.dump().unwrap());
+            let c = plan_port(&g, &s.port_routes(&g));
+            apply_all(p, &c);
+            let g = parse(&p.dump().unwrap());
+            assert!(plan_port(&g, &s.port_routes(&g)).is_empty());
+            let from = g.nodes.iter().find(|n| n.sends_to.contains(&"lantern_audio.input1.in".to_string())).map(|n| n.name.clone());
+            (from.unwrap(), g.by_name("lantern_audio.input1.out").unwrap().sends_to[0].clone())
+        };
+        let (parked, on) = ((pw_config::no_mic_node(), pw_config::off_node()), (card.to_string(), pw_config::channel_node(6)));
+        assert_eq!(route(&mut p, &s), on);
+        s.mixer.gone[7] = true;
+        assert_eq!(route(&mut p, &s), parked);
+        s.mixer.gone[7] = false;
+        assert_eq!(route(&mut p, &s), on);
+        p.graph.nodes.retain(|n| n.name != card);
+        assert_eq!(route(&mut p, &s), parked, "unplugged");
+        s.inputs = vec![("alsa_input.usb-Beacn_Studio_LA0001-00.mono-fallback".into(), 6)];
+        assert_eq!(route(&mut p, &s), parked, "the Mic channel has that one");
+    }
+
+    #[test]
+    fn channels_taken_away_are_silent_and_saved() {
+        let m = Mixer::from_json(&json!({ "gone": [true, true, false, true, "x", false, false, false, true] }));
+        assert_eq!(m.gone, [false, false, false, true, false, false, false, false, true], "never Main Out or Mic");
+        assert_eq!(Mixer::from_json(&m.to_json()), m);
+        assert!((0..5).all(|mix| m.route_level(3, mix).1) && !m.route_level(4, 1).1);
+        assert_eq!(m.layout(None, None).gone, [false, false, true, false, false, false, false, true]);
+        let mut fx = m.clone();
+        fx.fx.ch[3].gate = true;
+        assert!(fx.fx.any() && !fx.in_use().fx.any());
+        let s = SoundSaved { inputs: read_inputs(&json!([["a b", 2], ["mic.one", 2], ["mic.two", 2], ["mic.one", 3], ["mic.two", 9], ["mic.two", 7], ["mic.three", 4]])), ..SoundSaved::default() };
+        assert_eq!(s.inputs, [("mic.one".to_string(), 2), ("mic.two".to_string(), 7)]);
     }
 
     #[test]
