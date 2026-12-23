@@ -16,6 +16,7 @@
 //! that nothing but known, allowed packets (see [`crate::guard`]) ever
 //! reached a device.
 
+use crate::audio::LinkChannel;
 use crate::manager::{DeviceType, PID_BEACN_MIC, PID_BEACN_MIX, PID_BEACN_MIX_CREATE, PID_BEACN_STUDIO, VENDOR_BEACN};
 use crate::timers::sleep;
 use crate::usb::{DeviceId, DeviceInfo, Hotplug, UsbError};
@@ -118,6 +119,7 @@ impl SimBus {
                 firmware: spec.firmware,
                 faults: spec.faults,
                 registers: spec.registers.into_iter().collect(),
+                pc2: spec.pc2.map(|apps| apps.into_iter().map(|(c, n)| (c as u8, n)).collect()),
                 ..DevState::default()
             }),
         });
@@ -148,6 +150,11 @@ pub struct SimSpec {
     /// three-byte key and four-byte value the library reads (Mic and Studio).
     /// A key that isn't here reads as four zero bytes.
     pub registers: Vec<([u8; 3], [u8; 4])>,
+    /// Lantern Audio change (Studio only): the second PC on the Studio's
+    /// second USB port, as the list of apps it says are playing and which
+    /// Link channel each is on. None: nothing is plugged into that port (or
+    /// the PC there isn't running a Link app).
+    pub pc2: Option<Vec<(LinkChannel, String)>>,
 }
 
 impl SimSpec {
@@ -167,7 +174,14 @@ impl SimSpec {
             vendor_id: None,
             product_id: None,
             registers: Vec::new(),
+            pc2: None,
         }
+    }
+    /// Lantern Audio change: a second PC on the Studio's second port,
+    /// playing these apps.
+    pub fn pc2(mut self, apps: &[(LinkChannel, &str)]) -> Self {
+        self.pc2 = Some(apps.iter().map(|(c, n)| (*c, n.to_string())).collect());
+        self
     }
     pub fn serial(mut self, s: &str) -> Self {
         self.serial = s.into();
@@ -243,6 +257,15 @@ pub struct Faults {
     /// Lantern Audio change: the device stores one byte wrong when it takes
     /// new firmware, so checking it afterwards finds a difference.
     pub firmware_write_garbled: bool,
+    /// Lantern Audio change (Studio second port): the linked-app list ends
+    /// without the closing zero byte.
+    pub pc2_no_terminator: bool,
+    /// Lantern Audio change (Studio second port): the linked-app list says
+    /// it is longer than it is.
+    pub pc2_short_reply: bool,
+    /// Lantern Audio change (Studio second port): the last record in the
+    /// linked-app list is cut off part way through its name.
+    pub pc2_cut_record: bool,
 }
 
 /// One simulated device, as a test sees it.
@@ -290,6 +313,24 @@ impl SimDevice {
     /// How many setting reads the device has answered.
     pub fn reads(&self) -> usize {
         lock(&self.0.state).reads
+    }
+    /// Lantern Audio change (Studio): plug a second PC into the Studio's
+    /// second port, playing these apps.
+    pub fn connect_pc2(&self, apps: &[(LinkChannel, &str)]) {
+        lock(&self.0.state).pc2 = Some(apps.iter().map(|(c, n)| (*c as u8, n.to_string())).collect());
+    }
+    /// Lantern Audio change (Studio): unplug the second PC.
+    pub fn disconnect_pc2(&self) {
+        lock(&self.0.state).pc2 = None;
+    }
+    /// Lantern Audio change (Studio): the second PC's apps as the device
+    /// holds them, None when no second PC is there.
+    pub fn pc2_apps(&self) -> Option<Vec<(LinkChannel, String)>> {
+        lock(&self.0.state).pc2.as_ref().map(|apps| apps.iter().map(|(c, n)| (LinkChannel::from_u8(*c), n.clone())).collect())
+    }
+    /// Lantern Audio change (Studio): how many app-link changes it took.
+    pub fn app_links_set(&self) -> usize {
+        lock(&self.0.state).app_links_set
     }
     /// The bus address it reports (the number after `sim.` in its location).
     pub fn address(&self) -> u8 {
@@ -347,6 +388,7 @@ impl SimDevice {
             vendor_id: Some(self.0.info.vendor_id),
             product_id: Some(self.0.info.product_id),
             registers,
+            pc2: s.pc2.as_ref().map(|apps| apps.iter().map(|(c, n)| (LinkChannel::from_u8(*c), n.clone())).collect()),
         }
     }
 
@@ -552,6 +594,11 @@ struct DevState {
     /// Lantern Audio change: a firmware write started and didn't finish,
     /// so the device can only start in firmware mode.
     flash_broken: bool,
+    /// Lantern Audio change (Studio): the second PC's apps and the Link
+    /// channel number each is on; None when no second PC is there.
+    pc2: Option<Vec<(u8, String)>>,
+    /// Lantern Audio change: how many app-link changes the device took.
+    app_links_set: usize,
 }
 
 impl Dev {
@@ -607,6 +654,27 @@ impl Dev {
             return Ok(());
         }
         if !self.is_audio() || s.faults.silent {
+            return Ok(());
+        }
+        // Lantern Audio change (Studio second port): the list of apps on the
+        // second PC. Only a Studio answers it.
+        if data == [0x00, 0x00, 0x01, 0xac] && self.kind == DeviceType::BeacnStudio {
+            let reply = linked_apps_reply(&s);
+            s.inbox.push_back(reply);
+            return Ok(());
+        }
+        // Lantern Audio change (Studio second port): move one of the second
+        // PC's apps to another Link channel. Laid out the way set_app_link
+        // builds it: 3-byte length, 0xac, [length, channel, name, 6 bytes].
+        if data.len() > 4 + 8 && data[3] == 0xac && self.kind == DeviceType::BeacnStudio {
+            if !s.faults.ignore_changes
+                && let Some((channel, name)) = app_link_change(data)
+                && let Some(apps) = s.pc2.as_mut()
+                && let Some(app) = apps.iter_mut().find(|(_, n)| *n == name)
+            {
+                app.0 = channel;
+                s.app_links_set += 1;
+            }
             return Ok(());
         }
         // Reading a setting: three key bytes and 0xa3. The answer repeats the
@@ -685,6 +753,51 @@ fn info_reply(s: &DevState, last: u8) -> Vec<u8> {
     r.push(0);
     r.resize(64.max(r.len()), 0);
     r
+}
+
+/// Lantern Audio change (Studio second port): the linked-app answer. Three
+/// length bytes (all 0xff when no second PC is there), 0xac, then one record
+/// per app: [name length, channel, name], ending in a zero byte. How the
+/// real Studio lays this out is taken from how beacn-lib reads it; a real
+/// Studio still has to confirm it.
+fn linked_apps_reply(s: &DevState) -> Vec<u8> {
+    let Some(apps) = &s.pc2 else {
+        return vec![0xff, 0xff, 0xff, 0xac];
+    };
+    let mut body = vec![];
+    for (channel, name) in apps {
+        let name = &name.as_bytes()[..name.len().min(255)];
+        body.push(name.len() as u8);
+        body.push(*channel);
+        body.extend_from_slice(name);
+    }
+    if s.faults.pc2_cut_record && !body.is_empty() {
+        body.truncate(body.len() - 1);
+    }
+    if !s.faults.pc2_no_terminator {
+        body.push(0);
+    }
+    let claimed = if s.faults.pc2_short_reply { body.len() + 16 } else { body.len() };
+    let mut r = (claimed as u32).to_le_bytes()[..3].to_vec();
+    r.push(0xac);
+    r.extend_from_slice(&body);
+    r
+}
+
+/// Lantern Audio change (Studio second port): read an app-link change the
+/// way set_app_link builds it. None for anything that doesn't fit exactly.
+fn app_link_change(p: &[u8]) -> Option<(u8, String)> {
+    let len = p[0] as usize | (p[1] as usize) << 8 | (p[2] as usize) << 16;
+    let body = p.get(4..)?;
+    if len != body.len() || body.len() < 2 + 6 + 1 || body[0] as usize + 2 != body.len() {
+        return None;
+    }
+    let channel = body[1];
+    if channel > 4 {
+        return None;
+    }
+    let name = std::str::from_utf8(&body[2..body.len() - 6]).ok()?;
+    Some((channel, name.to_string()))
 }
 
 /// Ends a simulated claim when the last clone of its interface goes away.
@@ -1117,5 +1230,106 @@ mod tests {
             assert_eq!(check(&fw), Err(Refusal::Unknown), "a scope never lets unknown packets through");
         }
         assert_eq!(check(&set), Err(Refusal::ReadOnly));
+    }
+
+    // Lantern Audio change: the Studio's second port (Beacn "Link").
+
+    fn open_studio(bus: &SimBus, spec: SimSpec) -> (SimDevice, Box<dyn crate::audio::BeacnAudioDevice>) {
+        open_mic(bus, spec)
+    }
+
+    #[test]
+    fn a_studio_with_no_second_pc_says_so() {
+        let _t = turn();
+        let bus = install();
+        let (dev, d) = open_studio(&bus, SimSpec::new(DeviceType::BeacnStudio));
+        assert_eq!(d.get_linked_apps().wait().unwrap(), None);
+        only_safe_packets(&dev);
+        drop(d);
+        uninstall();
+    }
+
+    #[test]
+    fn the_second_pcs_apps_are_read_sorted() {
+        use crate::audio::LinkChannel::*;
+        let _t = turn();
+        let bus = install();
+        let spec = SimSpec::new(DeviceType::BeacnStudio).pc2(&[(Link2, "Spotify"), (System, "discord"), (Link1, "Game")]);
+        let (dev, d) = open_studio(&bus, spec);
+        let apps = d.get_linked_apps().wait().unwrap().unwrap();
+        let got: Vec<(LinkChannel, &str)> = apps.iter().map(|a| (a.channel, a.name.as_str())).collect();
+        assert_eq!(got, vec![(System, "discord"), (Link1, "Game"), (Link2, "Spotify")]);
+        // The second PC goes away and comes back with nothing playing.
+        dev.disconnect_pc2();
+        assert_eq!(d.get_linked_apps().wait().unwrap(), None);
+        dev.connect_pc2(&[]);
+        assert_eq!(d.get_linked_apps().wait().unwrap(), Some(vec![]));
+        only_safe_packets(&dev);
+        drop(d);
+        uninstall();
+    }
+
+    #[test]
+    fn odd_linked_app_replies_are_errors_or_read_safely() {
+        use crate::audio::LinkChannel::*;
+        let _t = turn();
+        let bus = install();
+        let apps = [(Link3, "OBS"), (Link4, "Game Chat")];
+        // No closing zero byte: what was there is still read.
+        let f = Faults { pc2_no_terminator: true, ..Faults::default() };
+        let (_dev, d) = open_studio(&bus, SimSpec::new(DeviceType::BeacnStudio).pc2(&apps).faults(f));
+        assert_eq!(d.get_linked_apps().wait().unwrap().unwrap().len(), 2);
+        drop(d);
+        // Says it's longer than it is, or a record is cut off: an error.
+        for f in [Faults { pc2_short_reply: true, ..Faults::default() }, Faults { pc2_cut_record: true, pc2_no_terminator: true, ..Faults::default() }] {
+            let (_dev, d) = open_studio(&bus, SimSpec::new(DeviceType::BeacnStudio).pc2(&apps).faults(f));
+            assert!(d.get_linked_apps().wait().is_err());
+            drop(d);
+        }
+        // More apps than fit in one read: an error, not a crash.
+        let many: Vec<String> = (0..60).map(|i| format!("A long app name number {i:03}")).collect();
+        let many: Vec<(LinkChannel, &str)> = many.iter().map(|n| (Link1, n.as_str())).collect();
+        let (_dev, d) = open_studio(&bus, SimSpec::new(DeviceType::BeacnStudio).pc2(&many));
+        assert!(d.get_linked_apps().wait().is_err());
+        drop(d);
+        // A Mic is never asked.
+        let (dev, d) = open_mic(&bus, SimSpec::new(DeviceType::BeacnMic));
+        assert!(d.get_linked_apps().wait().is_err());
+        assert!(!dev.sent().iter().any(|p| p.len() >= 4 && p[3] == 0xac), "nothing sent to a Mic");
+        drop(d);
+        uninstall();
+    }
+
+    #[test]
+    fn moving_a_second_pc_app_needs_the_settings_scope() {
+        use crate::audio::LinkChannel::*;
+        use crate::audio::LinkedApp;
+        let _t = turn();
+        let _after = ReadOnlyAfter;
+        crate::guard::set_mode(crate::guard::WriteMode::ReadOnly);
+        let bus = install();
+        let (dev, d) = open_studio(&bus, SimSpec::new(DeviceType::BeacnStudio).pc2(&[(System, "Spotify")]));
+        let move_it = LinkedApp { channel: Link2, name: "Spotify".into() };
+        assert!(d.set_linked_app(move_it.clone()).wait().is_err(), "refused while read-only");
+        assert_eq!(dev.pc2_apps().unwrap()[0].0, System);
+        {
+            let _scope = crate::guard::allow_settings();
+            d.set_linked_app(move_it).wait().unwrap();
+        }
+        assert_eq!(dev.pc2_apps().unwrap()[0].0, Link2);
+        assert_eq!(dev.app_links_set(), 1);
+        // Names that can't be framed are refused before anything is sent.
+        let _scope = crate::guard::allow_settings();
+        let sent = dev.sent().len();
+        assert!(d.set_linked_app(LinkedApp { channel: Link1, name: String::new() }).wait().is_err());
+        assert!(d.set_linked_app(LinkedApp { channel: Link1, name: "x".repeat(250) }).wait().is_err());
+        assert_eq!(dev.sent().len(), sent);
+        // A name of the longest allowed length passes the guard.
+        d.set_linked_app(LinkedApp { channel: Link1, name: "y".repeat(249) }).wait().unwrap();
+        for p in dev.sent() {
+            assert!(matches!(classify(&p), PacketClass::Read | PacketClass::Setting), "{p:02x?}");
+        }
+        drop(d);
+        uninstall();
     }
 }

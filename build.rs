@@ -43,6 +43,7 @@ fn main() {
                 "qml/MicPage.qml",
                 "qml/HeadphonesPage.qml",
                 "qml/RoutingPage.qml",
+                "qml/PortRoutes.qml",
                 "qml/RouteCell.qml",
                 "qml/Knob.qml",
                 "qml/Toggle.qml",

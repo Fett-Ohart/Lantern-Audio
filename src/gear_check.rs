@@ -176,14 +176,18 @@ fn some_of(names: &[String]) -> String {
     t
 }
 
+/// Settings the check never sends, not even the value they already have.
+const NOT_SENT: [&str; 3] = ["studio.phantom", "suppressor.style", "studio.driverless"];
+
 /// A small step away from `now` that's safe to try without asking, or None
 /// when the setting is left for the person to try by ear.
 pub fn nudge(spec: &SettingSpec, now: f64) -> Option<f64> {
     let key = spec.key;
-    let ears = key.starts_with("headphones.");
+    let ears = key.starts_with("headphones.") || key.starts_with("studio.link_");
     // Phantom power can harm some microphones. A "Snapshot" of the room's
-    // noise may be taken again just by picking that style.
-    if key == "studio.phantom" || key == "suppressor.style" {
+    // noise may be taken again just by picking that style. Driverless mode
+    // makes whatever is on a Studio's second port lose its sound.
+    if NOT_SENT.contains(&key) {
         return None;
     }
     let to = match spec.kind {
@@ -328,7 +332,7 @@ pub fn run(
         }
         // Even sending the same noise removal style may take a new sample
         // of the room.
-        if matches!(en.key, "studio.phantom" | "suppressor.style") {
+        if NOT_SENT.contains(&en.key) {
             by_ear.push(en.key.to_string());
             continue;
         }
@@ -449,7 +453,7 @@ pub fn put_back(d: &dyn BeacnAudioDevice, want: &DeviceSettings, tick: &mut dyn 
     }
     // Volumes last: by then nothing else can make them louder.
     let mut off: Vec<_> = off.into_iter().collect();
-    off.sort_by_key(|(p, _)| p.ends_with("HeadphoneLevel") || p.ends_with("MicMonitor"));
+    off.sort_by_key(|(p, _)| p.ends_with("HeadphoneLevel") || p.ends_with("MicMonitor") || p.ends_with("StudioMonitorLink1Volume"));
     for (path, (was, is)) in &off {
         let Some(c) = beacn_model::put_back_path(want, path) else { continue };
         if crate::hub::RISES.contains(&c.key.as_str())
@@ -624,7 +628,7 @@ mod tests {
                 for v in values {
                     let Some(to) = nudge(spec, v) else { continue };
                     assert!(spec.validate(to).is_ok(), "{} {v} -> {to}", spec.key);
-                    assert_ne!(spec.key, "studio.phantom");
+                    assert!(!NOT_SENT.contains(&spec.key) && spec.key != "studio.link_monitor", "{}", spec.key);
                     if spec.key.starts_with("headphones.") {
                         assert!(matches!(spec.kind, SpecKind::Float { .. }), "{}", spec.key);
                         let shape = spec.key.ends_with(".freq") || spec.key.ends_with(".q") || spec.key == "headphones.balance";

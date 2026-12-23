@@ -509,6 +509,42 @@ Item {
             var outs = JSON.parse(SoundHub.outputs_json).map((o) => o.label)
             check("the listening device list holds only real outputs", outs.length === 2 && outs.indexOf("Speakers") >= 0 && outs.indexOf("Beacn Studio headphones") >= 0, outs.join(", "))
         })
+        step("second port routing", function () {
+            check("the Routing page offers the Studio's second port on either computer", find("routingport").found && find("routingport:out") !== null)
+            var p = JSON.parse(SoundHub.port_json)
+            check("the Studio's second port is found in the computer's sound", p.found && p.outMix === -1 && p.inChannel === -1 && !p.echo, SoundHub.port_json)
+            SoundHub.pick_port_out(4)
+            SoundHub.pick_port_in(8)
+            var conf = SoundHub.saved_config()
+            check("a mix can be sent out of the second port", conf.indexOf("node.name = \"lantern_audio.portout.in\"\n        target.object = \"lantern_audio.mix.rec3\"") >= 0
+                  && conf.indexOf("Link__Line4__sink") >= 0)
+            check("the second port's sound can play in a channel", conf.indexOf("node.name = \"lantern_audio.portin.out\"\n        target.object = \"lantern_audio.channel.extra2\"") >= 0)
+            p = JSON.parse(SoundHub.port_json)
+            check("no echo warning when that channel isn't in the mix going out", p.outMix === 4 && p.inChannel === 8 && !p.echo, SoundHub.port_json)
+            SoundHub.pick_port_out(1)
+            check("a warning when the second computer would hear itself", JSON.parse(SoundHub.port_json).echo, SoundHub.port_json)
+            SoundHub.pick_port_in(1)
+            SoundHub.pick_port_out(7)
+            p = JSON.parse(SoundHub.port_json)
+            check("the mic channel and a mix that isn't there can't be picked", p.inChannel === -1 && p.outMix === -1, SoundHub.port_json)
+            check("the sound runs at 96 kHz while the second port is there", p.rate === 96000 && p.rateChoice === "auto" && SoundHub.default_output !== undefined, SoundHub.port_json)
+            check("the Settings sample rate box shows Automatic", find("samplerate").currentText === "Automatic")
+            SoundHub.set_rate_choice("48000")
+            check("48 kHz can be picked, and the second port says what that means", JSON.parse(SoundHub.port_json).rate === 48000 && find("samplerate").currentText === "48 kHz")
+            SoundHub.set_rate_choice("44100")
+            check("only the offered rates", JSON.parse(SoundHub.port_json).rateChoice === "48000")
+            SoundHub.set_rate_choice("auto")
+            check("the second port's sound plays nowhere again", SoundHub.saved_config().indexOf("node.name = \"lantern_audio.portin.out\"\n        target.object = \"lantern_audio.off\"") >= 0)
+        })
+        step("", function () { SoundHub.pick_port_out(4); win.page = 5 })
+        wait()
+        step("", function () {
+            check("the Routing page shows the second port outside demo mode", shown(find("routingport")) && find("routingport:out").currentText === "Recording 3")
+            st.pageItem(5).contentY = st.pageItem(5).contentHeight - st.pageItem(5).height
+        })
+        shot("midnight-routing-second-port")
+        step("", function () { SoundHub.pick_port_out(-1); st.pageItem(5).contentY = 0; win.page = 6 })
+        wait()
         step("", function () { var sp = st.pageItem(6); sp.contentY = Math.max(0, find("soundswitch").mapToItem(sp.contentItem, 0, 0).y - 140) })
         shot("midnight-settings-sound-on")
         step("", function () { st.pageItem(6).contentY = 0 })
@@ -1108,6 +1144,35 @@ Item {
             check("hearing your mic with its effects can be switched", shown(find("toggle:headphones.fx")))
             check("newer firmware shows an EQ for each ear, not bass, mids and treble",
                   shown(find("eqgraph:headphones.eq.left")) && find("band:headphones.eq.bass.amount") !== null && !shown(find("band:headphones.eq.bass.amount")))
+            var port = JSON.parse(DeviceHub.second_port_json)
+            check("a Studio shows its second port, marked Experimental", shown(find("section:secondport")) && shown(find("portexperimental")))
+            check("the pretend second computer's apps show with their channels", port.connected && port.apps.length === 3
+                  && find("port:status").text.indexOf("Playing on it") >= 0, DeviceHub.second_port_json)
+            var dl = find("port:driverless")
+            check("driverless mode shows as a switch", shown(dl) && !dl.on && v("studio.driverless") === 0)
+            dl.flip()
+            check("changing driverless mode asks first and changes nothing yet", shown(find("port:driverlessask")) && v("studio.driverless") === 0)
+            find("port:driverlessno").clicked()
+            check("keeping it as it is changes nothing", !shown(find("port:driverlessask")) && v("studio.driverless") === 0)
+            dl.flip()
+            find("port:driverlessyes").clicked()
+            check("saying yes turns driverless mode on", v("studio.driverless") === 1 && !shown(find("port:driverlessask")) && find("port:driverless").on)
+            dl.flip()
+            find("port:driverlessyes").clicked()
+            check("and off again", v("studio.driverless") === 0)
+            check("hearing the second port can be switched and its volume turned", shown(find("toggle:studio.link_monitor")) && shown(find("knob:studio.link_monitor_volume"))
+                  && near(v("studio.link_monitor_volume"), 80) && DeviceHub.set_value("studio.link_monitor_volume", 50) && near(v("studio.link_monitor_volume"), 50))
+            DeviceHub.set_value("studio.link_monitor_volume", 80)
+            check("each app on the second computer has a channel to pick", find("portapp:Game").currentText === "Link 1")
+            check("an app moves to another channel", DeviceHub.move_port_app("Game", 3) && JSON.parse(DeviceHub.second_port_json).apps[0].channelName === "Link 3")
+            check("only real channels and apps", !DeviceHub.move_port_app("Game", 5) && !DeviceHub.move_port_app("Nobody", 1) && DeviceHub.last_error !== "")
+            DeviceHub.move_port_app("Game", 1)
+            check("pretend gear has no Check again button", !shown(find("port:check")))
+            check("the mix going out and where the second port plays can be picked", shown(find("port:out")) && shown(find("port:in"))
+                  && find("port:out").currentText === "Nothing" && find("port:in").currentText === "Nowhere", find("port:out").currentText)
+        })
+        shot("midnight-second-port")
+        step("", function () {
             var hp = st.pageItem(4)
             hp.setLinked(true)
         })
@@ -1217,7 +1282,7 @@ Item {
 
         // Real devices, through the real USB code with simulated hardware
         step("simulated devices plugged in", function () {
-            st.simStudio = DeviceHub.sim_plug("studio")
+            st.simStudio = DeviceHub.sim_plug("studio:pc2")
             st.simMic = DeviceHub.sim_plug("mic:busy")
             check("simulated USB is on in the self-test", st.simStudio !== "" && st.simMic !== "", st.simStudio + " " + st.simMic)
         })
@@ -1236,6 +1301,12 @@ Item {
             check("the Studio's settings are read from it", near(v("mic.gain"), 30) && near(v("light.mode"), 0) && DeviceHub.has("eq.band9.freq"),
                   v("mic.gain"))
             check("a Studio that was read can be changed", DeviceHub.current_writable)
+            var sp = JSON.parse(DeviceHub.second_port_json)
+            check("the Studio says which apps on its second computer are playing", sp.known && sp.connected && sp.apps.length === 3
+                  && sp.apps[0].name === "Game" && sp.apps[0].channelName === "Link 1", DeviceHub.second_port_json)
+            check("the Studio's second-port settings are read from it", DeviceHub.has("studio.driverless") && v("studio.driverless") === 1)
+            check("an app on the second computer can be moved on the Studio", DeviceHub.move_port_app("Voice chat", 4))
+            check("the Studio's second-port volume can be changed", DeviceHub.set_value("studio.link_monitor_volume", 60) && near(v("studio.link_monitor_volume"), 60))
             check("a change shows at once", DeviceHub.set_value("mic.gain", 20) && near(v("mic.gain"), 20), v("mic.gain"))
             check("a change outside the Studio's range is refused", !DeviceHub.set_value("mic.gain", 70) && near(v("mic.gain"), 20)
                   && DeviceHub.last_error !== "", DeviceHub.last_error)
@@ -1263,6 +1334,9 @@ Item {
         step("read again after changes", function () { DeviceHub.refresh() })
         waitFor("Look again reads the Studio afresh", function () { return !DeviceHub.scanning && DeviceHub.current_kind === "studio" })
         step("changes reached the Studio", function () {
+            var sp = JSON.parse(DeviceHub.second_port_json)
+            var vc = sp.apps.find((a) => a.name === "Voice chat")
+            check("the app's move is on the Studio itself", vc && vc.channel === 4 && sp.note === "", DeviceHub.second_port_json)
             check("the changes are on the Studio itself", near(v("mic.gain"), 20) && near(v("light.mode"), 1) && near(v("light.color1"), 0x3fe0ff),
                   v("mic.gain") + " " + v("light.mode") + " " + v("light.color1"))
             check("no note while changes go through", DeviceHub.notice === "", DeviceHub.notice)
@@ -1891,6 +1965,10 @@ Item {
         wait()
         step("", function () {
             var b = find("band:headphones.eq.treble.amount")
+            // Scrolled again: a Studio's second-port part above it can
+            // change height while the Studio is read.
+            var fl = b; while (fl && fl.contentY === undefined) fl = fl.parent
+            fl.contentY = Math.max(0, Math.min(fl.contentHeight - fl.height, b.mapToItem(fl.contentItem, 0, 0).y - 60))
             var p = b.mapToItem(null, b.width / 2, 70)
             diagnostics.drag(p.x, p.y, p.x, p.y - 10, 2)
         })

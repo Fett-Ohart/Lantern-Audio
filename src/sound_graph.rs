@@ -45,6 +45,60 @@ pub struct Graph {
     /// starts), when pw-dump gave it. A new cookie means PipeWire restarted,
     /// even if nothing here asked it to.
     pub cookie: Option<u64>,
+    /// The sample rate PipeWire was told to run at (its settings
+    /// metadata's `clock.force-rate`), when one is set.
+    pub forced_rate: Option<u32>,
+}
+
+/// The sample rate the person picked for the computer's sound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RateChoice {
+    /// 96 kHz while a Beacn Studio's second port is there (it needs it),
+    /// otherwise the computer's own choice.
+    #[default]
+    Auto,
+    Hz48,
+    Hz96,
+}
+
+impl RateChoice {
+    pub fn code(self) -> &'static str {
+        match self {
+            RateChoice::Auto => "auto",
+            RateChoice::Hz48 => "48000",
+            RateChoice::Hz96 => "96000",
+        }
+    }
+    pub fn from_code(s: &str) -> Option<Self> {
+        match s {
+            "auto" => Some(RateChoice::Auto),
+            "48000" => Some(RateChoice::Hz48),
+            "96000" => Some(RateChoice::Hz96),
+            _ => None,
+        }
+    }
+}
+
+/// The rate PipeWire should be held at for this choice, or 0 for none.
+pub fn wanted_rate(g: &Graph, choice: RateChoice) -> u32 {
+    match choice {
+        RateChoice::Hz48 => 48000,
+        RateChoice::Hz96 => 96000,
+        RateChoice::Auto if g.studio_link(true, 1).is_some() || g.studio_link(false, 1).is_some() => 96000,
+        RateChoice::Auto => 0,
+    }
+}
+
+/// The change that holds PipeWire at the wanted rate. A rate set by
+/// someone else is cleared only if Lantern Audio set it (`ours`), so the
+/// person's own setting is never undone.
+pub fn plan_rate(g: &Graph, want: u32, ours: Option<u32>) -> Option<Change> {
+    let now = g.forced_rate.unwrap_or(0);
+    if want != 0 {
+        (now != want).then_some(Change::ForceRate(want))
+    } else {
+        (now != 0 && ours == Some(now)).then_some(Change::ForceRate(0))
+    }
 }
 
 /// Whether a node is a Beacn device's, by its ALSA name. The name comes from
@@ -60,6 +114,35 @@ pub fn pipewire_restarted(before: &Graph, after: &Graph) -> bool {
     matches!((before.cookie, after.cookie), (Some(a), Some(b)) if a != b)
 }
 
+/// Which of the Studio's second-port ("Link") channels a node is, from the
+/// names Linux's sound setup (alsa-ucm-conf's Beacn Studio "Link" profile)
+/// gives them: outputs `Line1`..`Line4` are Link 4..Link 1, inputs
+/// `Line5`..`Line8` are Link 4..Link 1. Returns (is an output, 1 to 4).
+///
+/// PipeWire names such a node like
+/// `alsa_output.usb-Beacn_Studio_SERIAL-00.Link__Line4__sink`. Taken from
+/// alsa-ucm-conf's files, not seen on a real Studio yet (check on real gear).
+pub fn link_slot(n: &Node) -> Option<(bool, u8)> {
+    if !is_beacn(n) {
+        return None;
+    }
+    let at = n.name.find("__Line")? + "__Line".len();
+    let rest = &n.name[at..];
+    let digit = rest.chars().next()?.to_digit(10)? as u8;
+    let tail = &rest[1..];
+    match (n.class.as_str(), digit) {
+        ("Audio/Sink", 1..=4) if tail.starts_with("__sink") => Some((true, 5 - digit)),
+        ("Audio/Source", 5..=8) if tail.starts_with("__source") => Some((false, 9 - digit)),
+        _ => None,
+    }
+}
+
+/// A node that is one of the Studio's second-port channels, never its
+/// headphones or mic.
+pub fn is_link_node(n: &Node) -> bool {
+    link_slot(n).is_some()
+}
+
 impl Graph {
     pub fn by_name(&self, name: &str) -> Option<&Node> {
         self.nodes.iter().find(|n| n.name == name)
@@ -68,17 +151,29 @@ impl Graph {
     pub fn has_lantern(&self) -> bool {
         self.by_name(&pw_config::mix_node(0)).is_some()
     }
-    /// Real outputs (never Lantern Audio's own), for "Your listening device".
+    /// Real outputs (never Lantern Audio's own, and never the Studio's
+    /// second port, which goes to another computer), for "Your listening
+    /// device".
     pub fn outputs(&self) -> Vec<&Node> {
-        self.nodes.iter().filter(|n| n.class == "Audio/Sink" && !n.name.starts_with(PREFIX) && pw_config::usable_node_name(&n.name)).collect()
+        self.nodes
+            .iter()
+            .filter(|n| n.class == "Audio/Sink" && !n.name.starts_with(PREFIX) && !is_link_node(n) && pw_config::usable_node_name(&n.name))
+            .collect()
     }
     /// The Beacn mic's node: a Mic or a Studio (its own mic input).
+    /// Never one of the Studio's second-port inputs.
     pub fn beacn_mic(&self) -> Option<&Node> {
-        self.nodes.iter().find(|n| n.class == "Audio/Source" && n.name.starts_with("alsa_input.") && is_beacn(n) && pw_config::usable_node_name(&n.name))
+        beacn_mics(self).next()
     }
-    /// The Beacn headphone output, if one is plugged in.
+    /// The Beacn headphone output, if one is plugged in. Never one of the
+    /// Studio's second-port outputs.
     pub fn beacn_output(&self) -> Option<&Node> {
-        self.outputs().into_iter().find(|n| n.name.starts_with("alsa_output.") && is_beacn(n))
+        self.outputs().into_iter().find(|n| n.name.starts_with("alsa_output.") && is_beacn(n) && !is_link_node(n))
+    }
+    /// The Studio's second-port output (`out` true) or input for a Link
+    /// channel (1 to 4).
+    pub fn studio_link(&self, out: bool, channel: u8) -> Option<&Node> {
+        self.nodes.iter().find(|n| link_slot(n) == Some((out, channel)) && pw_config::usable_node_name(&n.name))
     }
     /// Apps playing sound (not Lantern Audio's own streams).
     pub fn apps(&self) -> Vec<&Node> {
@@ -97,6 +192,7 @@ pub fn parse(dump: &str) -> Graph {
     let mut links = Vec::new();
     let mut configured_default = None;
     let mut cookie = None;
+    let mut forced_rate = None;
     for o in &objects {
         let kind = o.get("type").and_then(|v| v.as_str()).unwrap_or("");
         let info = o.get("info").unwrap_or(&Value::Null);
@@ -136,6 +232,17 @@ pub fn parse(dump: &str) -> Graph {
             if let (Some(a), Some(b)) = (out, inp) {
                 links.push((a, b));
             }
+        } else if kind.ends_with(":Metadata") && o.get("props").and_then(|p| p.get("metadata.name")).and_then(|v| v.as_str()) == Some("settings") {
+            for m in o.get("metadata").and_then(|v| v.as_array()).into_iter().flatten() {
+                if m.get("subject").and_then(|v| v.as_u64()) == Some(0) && m.get("key").and_then(|v| v.as_str()) == Some("clock.force-rate") {
+                    let v = match m.get("value") {
+                        Some(Value::Number(n)) => n.as_u64(),
+                        Some(Value::String(t)) => t.trim().parse().ok(),
+                        _ => None,
+                    };
+                    forced_rate = v.filter(|r| (8000..=768_000).contains(r)).map(|r| r as u32);
+                }
+            }
         } else if kind.ends_with(":Metadata") && o.get("props").and_then(|p| p.get("metadata.name")).and_then(|v| v.as_str()) == Some("default") {
             for m in o.get("metadata").and_then(|v| v.as_array()).into_iter().flatten() {
                 if m.get("key").and_then(|v| v.as_str()) == Some("default.configured.audio.sink") {
@@ -152,7 +259,7 @@ pub fn parse(dump: &str) -> Graph {
             from.sends_to.push(to);
         }
     }
-    Graph { nodes: nodes.into_values().collect(), configured_default, cookie }
+    Graph { nodes: nodes.into_values().collect(), configured_default, cookie, forced_rate }
 }
 
 /// One change to the running graph.
@@ -166,6 +273,9 @@ pub enum Change {
     /// software volume (the node's Props), never the device's hardware
     /// mixer: nothing is sent to the device.
     SourceMute { id: u32, on: bool },
+    /// Hold PipeWire at this sample rate (its settings metadata's
+    /// `clock.force-rate`), or let it pick again (0). Live, no restart.
+    ForceRate(u32),
     /// Forget where a stream was sent (its target.object), so it goes back
     /// to the desktop's default output.
     Forget { id: u32 },
@@ -180,6 +290,7 @@ impl Change {
     pub fn kind(&self) -> String {
         match self {
             Change::Target { id, .. } => format!("move node {id}"),
+            Change::ForceRate(r) => format!("sample rate {r}"),
             Change::Level { id, .. } => format!("level of node {id}"),
             Change::Mute { id, .. } => format!("mute of node {id}"),
             Change::SourceMute { id, .. } => format!("mic mute of node {id}"),
@@ -356,6 +467,26 @@ pub struct SoundSaved {
     /// "Mute the mic" for a real Mic or Studio. The device has no mute of
     /// its own, so the Beacn mic is muted in PipeWire.
     pub mic_muted: bool,
+    /// The Studio's second port: which mix goes out of it (a place in
+    /// `MIXES`) and which channel its sound plays into (the device file's
+    /// numbering, 1 = Chat to 7 = Extra 2). Experimental.
+    pub port_out_mix: Option<usize>,
+    pub port_in_channel: Option<usize>,
+    /// The sample rate the person picked (Settings > Sound devices).
+    pub rate: RateChoice,
+}
+
+impl SoundSaved {
+    /// The second port's routes, with the Studio's own nodes from the
+    /// running graph (Link 1 each way).
+    pub fn port_routes(&self, g: &Graph) -> pw_config::PortRoutes {
+        pw_config::PortRoutes {
+            out_mix: self.port_out_mix,
+            out_to: g.studio_link(true, 1).map(|n| n.name.clone()),
+            in_from: g.studio_link(false, 1).map(|n| n.name.clone()),
+            in_channel: self.port_in_channel,
+        }
+    }
 }
 
 pub fn sound_path() -> Option<PathBuf> {
@@ -383,6 +514,9 @@ pub fn load(path: &Path) -> SoundSaved {
         default_outputs: v.get("default_outputs").and_then(|v| v.as_bool()).unwrap_or(false),
         previous_default: name("previous_default"),
         mic_muted: v.get("mic_muted").and_then(|v| v.as_bool()).unwrap_or(false),
+        port_out_mix: v.get("port_out_mix").and_then(|v| v.as_u64()).map(|m| m as usize).filter(|m| *m < MIXES.len()),
+        rate: v.get("rate").and_then(|v| v.as_str()).and_then(RateChoice::from_code).unwrap_or_default(),
+        port_in_channel: v.get("port_in_channel").and_then(|v| v.as_u64()).map(|c| c as usize).filter(|c| (1..CHANNELS.len()).contains(c)),
     }
 }
 
@@ -392,7 +526,8 @@ pub fn store(path: &Path, s: &SoundSaved) -> std::io::Result<()> {
     }
     let v = json!({ "mixer": s.mixer.to_json(), "listen_on": s.listen_on, "apps": s.apps,
                     "default_outputs": s.default_outputs, "previous_default": s.previous_default,
-                    "mic_muted": s.mic_muted });
+                    "mic_muted": s.mic_muted, "port_out_mix": s.port_out_mix, "port_in_channel": s.port_in_channel,
+                    "rate": s.rate.code() });
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_string_pretty(&v)?)?;
     std::fs::rename(&tmp, path)
@@ -473,9 +608,33 @@ pub fn plan(g: &Graph, m: &Mixer, mic: Option<&str>, listen: Option<&str>) -> Ve
     out
 }
 
+/// The changes that bring the Studio's second-port loopbacks in line with
+/// the person's choice: the mix going out, and the channel its sound plays
+/// into. Only what differs is changed.
+pub fn plan_port(g: &Graph, port: &pw_config::PortRoutes) -> Vec<Change> {
+    let mut out = Vec::new();
+    for (name, (from, to)) in [(pw_config::port_out_name(), port.out_ends()), (pw_config::port_in_name(), port.in_ends())] {
+        if let Some(n) = g.by_name(&format!("{name}.in"))
+            && !g.nodes.iter().any(|s| s.name == from && s.sends_to.contains(&n.name))
+        {
+            out.push(Change::Target { id: n.id, to: from });
+        }
+        if let Some(n) = g.by_name(&format!("{name}.out"))
+            && n.sends_to != [to.clone()]
+        {
+            out.push(Change::Target { id: n.id, to });
+        }
+    }
+    out
+}
+
 /// Every Beacn mic in the graph (a Mic or a Studio's own mic input).
+/// Never the Studio's second-port inputs: muting the mic must not mute the
+/// second computer.
 fn beacn_mics(g: &Graph) -> impl Iterator<Item = &Node> {
-    g.nodes.iter().filter(|n| n.class == "Audio/Source" && n.name.starts_with("alsa_input.") && is_beacn(n) && pw_config::usable_node_name(&n.name))
+    g.nodes.iter().filter(|n| {
+        n.class == "Audio/Source" && n.name.starts_with("alsa_input.") && is_beacn(n) && !is_link_node(n) && pw_config::usable_node_name(&n.name)
+    })
 }
 
 /// "Mute the mic": every Beacn mic is kept muted in PipeWire while it's on
@@ -591,6 +750,8 @@ impl Tools for Real {
             // wpctl would set the device's own (hardware) mute.
             Change::SourceMute { id, on } => run("pw-cli", &["set-param", &id.to_string(), "Props", if *on { "{ mute: true }" } else { "{ mute: false }" }], t),
             Change::Forget { id } => run("pw-metadata", &["-d", &id.to_string(), "target.object"], t),
+            Change::ForceRate(0) => run("pw-metadata", &["-n", "settings", "0", "clock.force-rate", "0"], t),
+            Change::ForceRate(r) => run("pw-metadata", &["-n", "settings", "0", "clock.force-rate", &r.to_string()], t),
             Change::Default(Some(name)) => {
                 let v = json!({ "name": name }).to_string();
                 run("pw-metadata", &["-n", "default", "0", "default.configured.audio.sink", &v, "Spa:String:JSON"], t)
@@ -627,6 +788,13 @@ impl Pretend {
         p.add("alsa_output.usb-Beacn_Studio_LA0001-00.analog-stereo", "Beacn Studio headphones", "Audio/Sink", "");
         p.add("alsa_output.pci-0000_00_1f.3.analog-stereo", "Speakers", "Audio/Sink", "");
         p.add("alsa_input.usb-Beacn_Studio_LA0001-00.mono-fallback", "Beacn Studio mic", "Audio/Source", "");
+        // The Studio's second port, as Linux's "Link" profile names it.
+        for n in 1..=4 {
+            p.add(&format!("alsa_output.usb-Beacn_Studio_LA0001-00.Link__Line{n}__sink"), &format!("Link {}", 5 - n), "Audio/Sink", "");
+        }
+        for n in 5..=8 {
+            p.add(&format!("alsa_input.usb-Beacn_Studio_LA0001-00.Link__Line{n}__source"), &format!("Link {}", 9 - n), "Audio/Source", "");
+        }
         for (name, app) in [("pretend.game", "Steam game"), ("pretend.music", "Music player"), ("pretend.browser", "Web browser"), ("pretend.chat", "Voice chat")] {
             p.add(name, app, "Stream/Output/Audio", app);
         }
@@ -710,6 +878,8 @@ impl Tools for Pretend {
             meta.push(json!({ "subject": 0, "key": "default.configured.audio.sink", "type": "Spa:String:JSON", "value": { "name": d } }));
         }
         objects.push(json!({ "id": 5, "type": "PipeWire:Interface:Metadata", "props": { "metadata.name": "default" }, "metadata": meta }));
+        let settings: Vec<Value> = self.graph.forced_rate.map(|r| json!({ "subject": 0, "key": "clock.force-rate", "type": "", "value": r })).into_iter().collect();
+        objects.push(json!({ "id": 6, "type": "PipeWire:Interface:Metadata", "props": { "metadata.name": "settings" }, "metadata": settings }));
         Ok(Value::Array(objects).to_string())
     }
 
@@ -732,6 +902,10 @@ impl Tools for Pretend {
             }
             Change::Default(d) => {
                 self.graph.configured_default = d.clone();
+                Ok(())
+            }
+            Change::ForceRate(r) => {
+                self.graph.forced_rate = (*r != 0).then_some(*r);
                 Ok(())
             }
         }
@@ -1110,6 +1284,138 @@ mod tests {
         assert_eq!(plan_mic_mute(&g, false, true), vec![Change::SourceMute { id: mic, on: false }]);
     }
 
+    fn node(name: &str, class: &str) -> Node {
+        Node { name: name.into(), class: class.into(), ..Node::default() }
+    }
+
+    #[test]
+    fn the_studios_second_port_devices_are_told_apart() {
+        let s = "alsa_output.usb-Beacn_Studio_X-00.Link__";
+        assert_eq!(link_slot(&node(&format!("{s}Line4__sink"), "Audio/Sink")), Some((true, 1)));
+        assert_eq!(link_slot(&node(&format!("{s}Line1__sink"), "Audio/Sink")), Some((true, 4)));
+        let i = "alsa_input.usb-Beacn_Studio_X-00.Link__";
+        assert_eq!(link_slot(&node(&format!("{i}Line8__source"), "Audio/Source")), Some((false, 1)));
+        assert_eq!(link_slot(&node(&format!("{i}Line5__source"), "Audio/Source")), Some((false, 4)));
+        // Not second-port channels: the headphones and mic, a wrong
+        // direction or number, someone else's device, an odd name.
+        for (n, c) in [
+            (format!("{s}Headphones__sink"), "Audio/Sink"),
+            (format!("{i}Mic__source"), "Audio/Source"),
+            (format!("{s}Line5__sink"), "Audio/Sink"),
+            (format!("{i}Line2__source"), "Audio/Source"),
+            (format!("{s}Line4__source"), "Audio/Sink"),
+            ("alsa_output.usb-Other_Card-00.Link__Line4__sink".to_string(), "Audio/Sink"),
+            (format!("{s}Line"), "Audio/Sink"),
+            (format!("{s}Line9__sink"), "Audio/Sink"),
+        ] {
+            assert_eq!(link_slot(&node(&n, c)), None, "{n}");
+        }
+    }
+
+    #[test]
+    fn the_second_port_is_never_taken_for_the_headphones_or_the_mic() {
+        let mut p = Pretend::new(None);
+        let g = parse(&p.dump().unwrap());
+        assert_eq!(g.beacn_mic().unwrap().name, "alsa_input.usb-Beacn_Studio_LA0001-00.mono-fallback");
+        assert_eq!(g.beacn_output().unwrap().name, "alsa_output.usb-Beacn_Studio_LA0001-00.analog-stereo");
+        assert!(g.outputs().iter().all(|n| !is_link_node(n)), "the second port is no listening device");
+        assert_eq!(g.studio_link(true, 1).unwrap().name, "alsa_output.usb-Beacn_Studio_LA0001-00.Link__Line4__sink");
+        assert_eq!(g.studio_link(false, 1).unwrap().name, "alsa_input.usb-Beacn_Studio_LA0001-00.Link__Line8__source");
+        // Even when the second port's devices come first in PipeWire's list.
+        let mut g2 = g.clone();
+        g2.nodes.sort_by_key(|n| !is_link_node(n));
+        assert!(!is_link_node(g2.beacn_mic().unwrap()) && !is_link_node(g2.beacn_output().unwrap()));
+        // Muting the mic never mutes the second computer.
+        let c = plan_mic_mute(&g2, true, false);
+        assert_eq!(c.len(), 1);
+        let _ = &mut p;
+    }
+
+    #[test]
+    fn a_mix_goes_out_of_the_second_port_and_its_sound_into_a_channel() {
+        let d = tmpdir("port");
+        let conf = d.join("50-lantern-audio.conf");
+        let mut p = Pretend::new(Some(conf.clone()));
+        let g = parse(&p.dump().unwrap());
+        let saved = SoundSaved { port_out_mix: Some(1), port_in_channel: Some(7), ..SoundSaved::default() };
+        let mut l = Mixer::default().layout(g.beacn_mic().map(|n| n.name.clone()), listening_device(&g, None));
+        l.port = saved.port_routes(&g);
+        pw_config::write_at(&conf, &l).unwrap();
+        p.restart().unwrap();
+        let g = parse(&p.dump().unwrap());
+        // Loaded as the file says: nothing more to move.
+        assert!(plan_port(&g, &saved.port_routes(&g)).is_empty(), "{:?}", plan_port(&g, &saved.port_routes(&g)));
+        let out = g.by_name("lantern_audio.portout.out").unwrap();
+        assert_eq!(out.sends_to, ["alsa_output.usb-Beacn_Studio_LA0001-00.Link__Line4__sink"]);
+        assert!(g.by_name(&pw_config::mix_node(1)).unwrap().sends_to.contains(&"lantern_audio.portout.in".to_string()));
+        assert_eq!(g.by_name("lantern_audio.portin.out").unwrap().sends_to, [pw_config::channel_node(7)]);
+        // Turned off: both park on Lantern Audio's silent nodes, live.
+        let none = SoundSaved::default();
+        let c = plan_port(&g, &none.port_routes(&g));
+        assert_eq!(c.len(), 4, "{c:?}");
+        apply_all(&mut p, &c);
+        let g = parse(&p.dump().unwrap());
+        assert!(plan_port(&g, &none.port_routes(&g)).is_empty());
+        assert_eq!(g.by_name("lantern_audio.portout.out").unwrap().sends_to, [pw_config::off_node()]);
+        assert_eq!(g.by_name("lantern_audio.portin.out").unwrap().sends_to, [pw_config::off_node()]);
+        // A choice with no Studio there goes nowhere.
+        let mut gone = g.clone();
+        gone.nodes.retain(|n| !is_link_node(n));
+        assert_eq!(saved.port_routes(&gone).out_ends(), (pw_config::off_node(), pw_config::off_node()));
+        assert_eq!(saved.port_routes(&gone).in_ends(), (pw_config::no_mic_node(), pw_config::off_node()));
+    }
+
+    #[test]
+    fn the_studios_second_port_holds_the_sound_at_96_khz() {
+        let mut p = Pretend::new(None);
+        let g = parse(&p.dump().unwrap());
+        assert_eq!(g.forced_rate, None);
+        // Automatic: 96 kHz while the second port's devices are there.
+        assert_eq!(wanted_rate(&g, RateChoice::Auto), 96000);
+        let c = plan_rate(&g, 96000, None).unwrap();
+        assert_eq!(c, Change::ForceRate(96000));
+        p.apply(&c).unwrap();
+        let g = parse(&p.dump().unwrap());
+        assert_eq!(g.forced_rate, Some(96000));
+        assert_eq!(plan_rate(&g, 96000, Some(96000)), None, "nothing more to do");
+        // The Studio goes: ours is cleared, someone else's never is.
+        let mut gone = g.clone();
+        gone.nodes.retain(|n| !is_link_node(n));
+        assert_eq!(wanted_rate(&gone, RateChoice::Auto), 0);
+        assert_eq!(plan_rate(&gone, 0, Some(96000)), Some(Change::ForceRate(0)));
+        assert_eq!(plan_rate(&gone, 0, None), None);
+        assert_eq!(plan_rate(&gone, 0, Some(48000)), None);
+        // A fixed choice holds whatever is plugged in.
+        assert_eq!(wanted_rate(&gone, RateChoice::Hz96), 96000);
+        assert_eq!(wanted_rate(&g, RateChoice::Hz48), 48000);
+        assert_eq!(plan_rate(&g, 48000, Some(96000)), Some(Change::ForceRate(48000)));
+        // Odd values in PipeWire's metadata are ignored.
+        let odd = r#"[{"id":6,"type":"PipeWire:Interface:Metadata","props":{"metadata.name":"settings"},"metadata":[{"subject":0,"key":"clock.force-rate","value":"lots"}]}]"#;
+        assert_eq!(parse(odd).forced_rate, None);
+        let s = r#"[{"id":6,"type":"PipeWire:Interface:Metadata","props":{"metadata.name":"settings"},"metadata":[{"subject":0,"key":"clock.force-rate","value":"96000"}]}]"#;
+        assert_eq!(parse(s).forced_rate, Some(96000));
+        for r in [RateChoice::Auto, RateChoice::Hz48, RateChoice::Hz96] {
+            assert_eq!(RateChoice::from_code(r.code()), Some(r));
+        }
+        assert_eq!(RateChoice::from_code("44100"), None);
+    }
+
+    #[test]
+    fn second_port_choices_are_saved_and_odd_ones_dropped() {
+        let d = tmpdir("portsave");
+        let path = d.join("sound.json");
+        let s = SoundSaved { port_out_mix: Some(4), port_in_channel: Some(1), rate: RateChoice::Hz48, ..SoundSaved::default() };
+        store(&path, &s).unwrap();
+        let back = load(&path);
+        assert_eq!((back.port_out_mix, back.port_in_channel, back.rate), (Some(4), Some(1), RateChoice::Hz48));
+        // Out of range (a sixth mix, the mic channel, a ninth channel) or the wrong type: dropped.
+        for (o, i) in [("5", "0"), ("-1", "8"), ("\"1\"", "true")] {
+            std::fs::write(&path, format!("{{\"port_out_mix\": {o}, \"port_in_channel\": {i}}}")).unwrap();
+            let back = load(&path);
+            assert_eq!((back.port_out_mix, back.port_in_channel), (None, None), "{o} {i}");
+        }
+    }
+
     #[test]
     fn forgetting_an_app_sends_it_back_to_the_default_output() {
         let (mut p, _) = loaded("forget");
@@ -1162,7 +1468,7 @@ mod tests {
                     t.apply(x).expect("change");
                 }
                 last = c.iter().map(|x| {
-                    let id = match x { Change::Target { id, .. } | Change::Level { id, .. } | Change::Mute { id, .. } | Change::SourceMute { id, .. } | Change::Forget { id } => *id, Change::Default(_) => 0 };
+                    let id = match x { Change::Target { id, .. } | Change::Level { id, .. } | Change::Mute { id, .. } | Change::SourceMute { id, .. } | Change::Forget { id } => *id, Change::Default(_) | Change::ForceRate(_) => 0 };
                     let n = g.nodes.iter().find(|n| n.id == id);
                     format!("{x:?} on {:?} now {:?}", n.map(|n| &n.name), n.map(|n| (&n.sends_to, n.level, n.muted)))
                 }).collect();
