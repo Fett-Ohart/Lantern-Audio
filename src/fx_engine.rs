@@ -589,14 +589,25 @@ mod tests {
         settle(&mut t, &m, "limiter on");
         let g = read(&mut t);
         assert!(g.nodes.iter().any(|n| n.name == "lantern_audio.route.chat.stream.out" && n.sends_to == [fx::sink(fx::STREAM)]), "EXTRAS: Chat doesn't go through the limiter");
-        let stream = level(&stream_mix);
-        // A sudden loud sound after a quiet spell, from its very first bit,
-        // and then held: not one sample may get past. This is recorded at the
-        // sound system's own rate. At any other rate it would be converted,
-        // and converting a tone that starts at once pushes its first bit up
-        // to half a dB over its own peak, which isn't what the limiter let
-        // through (it's 96 kHz here, and Lantern's own listening is 48).
+        // What gets past the limiter is recorded at the sound system's own
+        // rate. At any other rate it would be converted, and converting a
+        // tone that starts at once (or that a recording joins in the middle)
+        // pushes its first bit up to half a dB over its own peak, which isn't
+        // what the limiter let through (it's 96 kHz here, and Lantern's own
+        // listening is 48).
         let rate = g.forced_rate.unwrap_or(48_000);
+        let most = |s: &[f32]| crate::dsp::db(s.iter().fold(0.0f32, |a, x| a.max(x.abs())));
+        // First the steady tone, once the limit has come all the way down.
+        std::thread::sleep(Duration::from_millis(1000));
+        let ear = Exact::start("steady", &stream_mix, rate);
+        std::thread::sleep(Duration::from_millis(2000));
+        let held = ear.stop();
+        let stream = most(&held);
+        println!("EXTRAS steady: {} ms of the tone at {rate} Hz, {stream:.3} dB at most out of the limiter", held.len() as u64 / 2 * 1000 / u64::from(rate));
+        assert!(held.len() as u64 / 2 > u64::from(rate) / 2, "EXTRAS: the recording of the limited tone is too short");
+        assert!((-20.6..=-19.99).contains(&stream), "EXTRAS: a steady tone comes out of the limiter at {stream} dB");
+        // A sudden loud sound after a quiet spell, from its very first bit,
+        // and then held: not one sample may get past.
         let chat = g.by_name("lantern_audio.channel.chat").expect("EXTRAS: Chat").id;
         for turn in 1..=3 {
             t.apply(&sg::Change::Mute { id: chat, on: true }).unwrap();
@@ -606,7 +617,6 @@ mod tests {
             t.apply(&sg::Change::Mute { id: chat, on: false }).unwrap();
             std::thread::sleep(Duration::from_millis(2000));
             let [before, after] = ears.map(Exact::stop);
-            let most = |s: &[f32]| crate::dsp::db(s.iter().fold(0.0f32, |a, x| a.max(x.abs())));
             let over = after.iter().position(|x| crate::dsp::db(x.abs()) > -19.99);
             println!(
                 "EXTRAS burst {turn} at {rate} Hz: into the limiter {:.2} dB at most, sound at {}; out of it {:.3} dB at most, sound at {}; first sample over the limit: {:?}",
@@ -625,7 +635,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(1000));
         let under = level(&stream_mix);
         println!("EXTRAS ok   the limiter holds a -6 dB tone at {stream:.1} dB with a limit of -20, and leaves it at {under:.1} dB with a limit of -1");
-        assert!((-20.6..=-19.9).contains(&stream) && near(under, -6.0), "EXTRAS: limited {stream}, not limited {under} dB");
+        assert!(near(under, -6.0), "EXTRAS: not limited, the tone comes out at {under} dB");
         assert!(near(level(&you), -6.0), "EXTRAS: the limiter is only for the Stream mix");
         m.fx.limit_at = -20.0;
         settle(&mut t, &m, "limiter back on");
