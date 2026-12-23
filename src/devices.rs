@@ -4,7 +4,7 @@ use anyhow::Result;
 use beacn_lib::MaybeFuture;
 use beacn_lib::audio::messages::Message as AudioMessage;
 use beacn_lib::audio::open_audio_device;
-use beacn_lib::controller::open_control_device;
+use beacn_lib::controller::open_controller;
 use beacn_lib::manager::{
     DeviceLocation, DeviceType, HotPlugMessage, HotPlugThreadManagement, get_beacn_mic_devices,
     get_beacn_mix_create_device, get_beacn_mix_device, get_beacn_studio_devices,
@@ -75,7 +75,7 @@ pub fn scan() -> Vec<FoundDevice> {
                 DeviceType::BeacnMix | DeviceType::BeacnMixCreate => {
                     // No interaction channel: we only want the device's identity here.
                     let (health_tx, _health_rx) = beacn_lib::flume::unbounded();
-                    open_control_device(loc.clone(), None, health_tx)
+                    open_controller(loc.clone(), None, health_tx)
                         .wait()
                         .map(|d| (d.get_serial(), d.get_version().to_string()))
                 }
@@ -262,7 +262,7 @@ pub fn watch() -> Result<()> {
                     println!("+ {} plugged in at {loc}", friendly(t));
                     if matches!(t, DeviceType::BeacnMix | DeviceType::BeacnMixCreate) {
                         let (itx, irx) = beacn_lib::flume::unbounded();
-                        match open_control_device(loc.clone(), Some(itx), health).wait() {
+                        match open_controller(loc.clone(), Some(itx), health).wait() {
                             Ok(dev) => {
                                 let tx = event_tx.clone();
                                 let name = format!("{} {loc}", friendly(t));

@@ -42,6 +42,9 @@ pub mod qobject {
         #[qproperty(QString, check_summary)]
         #[qproperty(QString, check_report)]
         #[qproperty(QString, second_port_json)]
+        /// The Mix and Mix Creates that work now, with their settings
+        /// (see `Hub::mixes_json`), for MixDeck.
+        #[qproperty(QString, mixes_json)]
         type DeviceHub = super::DeviceHubRust;
 
         /// "Check this device" on the picked Mic or Studio: looking only, or
@@ -52,6 +55,20 @@ pub mod qobject {
         /// Stop the check. Settings it was trying are still put back.
         #[qinvokable]
         fn stop_check(self: Pin<&mut DeviceHub>);
+
+        /// A knob turned (`turn`, knob 0 to 3, steps) or a button pressed or
+        /// let go (its number, 1 or 0) on a plugged-in Mix or Mix Create.
+        #[qsignal]
+        fn mix_input(self: Pin<&mut DeviceHub>, id: QString, turn: bool, index: i32, value: i32);
+
+        /// Self-test only: turn a knob or push a button on a simulated Mix.
+        #[qinvokable]
+        fn sim_mix_input(self: Pin<&mut DeviceHub>, serial: &QString, turn: bool, index: i32, value: i32) -> bool;
+
+        /// Self-test only: what a simulated Mix's screen and lights show, as
+        /// JSON.
+        #[qinvokable]
+        fn sim_mix_state(self: &DeviceHub, serial: &QString) -> QString;
 
         /// One step of a profile raising headphone volume gently. The window
         /// calls this on a short timer while `ramping` is true.
@@ -207,6 +224,7 @@ fn restore_message(r: crate::profiles::Restored) -> String {
 
 /// Why a change wasn't sent when the device watcher isn't running.
 const NOT_WATCHING: &str = "Lantern Audio isn't watching for devices right now. Press Look again on the Devices page.";
+use crate::mix_link::MixInput;
 use crate::usb_backend::{UsbEvent, UsbWatcher};
 use core::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
@@ -241,6 +259,7 @@ pub struct DeviceHubRust {
     check_summary: QString,
     check_report: QString,
     second_port_json: QString,
+    mixes_json: QString,
     hub: Hub,
     usb: Option<UsbWatcher>,
 }
@@ -276,6 +295,7 @@ impl Default for DeviceHubRust {
             check_summary: QString::default(),
             check_report: QString::default(),
             second_port_json: QString::from("{\"known\":false,\"connected\":false,\"apps\":[],\"problem\":\"\"}"),
+            mixes_json: QString::from("[]"),
             hub: {
                 let mut hub = Hub::default();
                 if let Some(path) = crate::profiles::profiles_path() {
@@ -365,6 +385,8 @@ impl qobject::DeviceHub {
         if *self.second_port_json() != QString::from(&port) {
             self.as_mut().set_second_port_json(QString::from(&port));
         }
+        let mixes = self.hub().mixes_json();
+        self.as_mut().set_mixes_json(QString::from(&mixes));
         let r = *self.revision();
         self.as_mut().set_revision(r.wrapping_add(1));
     }
@@ -397,6 +419,14 @@ impl qobject::DeviceHub {
         let watcher = UsbWatcher::start(move |ev| {
             // If the window has closed in the meantime, there is nothing to update.
             let _ = qt_thread.queue(move |mut hub| {
+                if let UsbEvent::Mix(id, i) = ev {
+                    let (turn, index, value) = match i {
+                        MixInput::Turn(k, n) => (true, k, i32::from(n)),
+                        MixInput::Button(b, down) => (false, b, i32::from(down)),
+                    };
+                    hub.mix_input(QString::from(&id), turn, i32::from(index), value);
+                    return;
+                }
                 match ev {
                     UsbEvent::Checking(_, p) => {
                         // Many of these: only the bar moves.
@@ -409,6 +439,7 @@ impl qobject::DeviceHub {
                     UsbEvent::Sent(id, answers) => hub.as_mut().hub_mut().usb_sent(&id, answers),
                     UsbEvent::SecondPort(id, port) => hub.as_mut().hub_mut().usb_second_port(&id, port),
                     UsbEvent::Settled => hub.as_mut().set_scanning(false),
+                    UsbEvent::Mix(..) => {}
                     UsbEvent::Stopped => {
                         log::warn!("Stopped watching for devices; Look again starts again");
                         hub.as_mut().set_scanning(false);
@@ -647,6 +678,36 @@ impl qobject::DeviceHub {
             .map(|d| d.set_faults(beacn_lib::sim::Faults { ignore_changes: on, ..Default::default() }))
             .count()
             > 0
+    }
+
+    pub fn sim_mix_input(self: Pin<&mut Self>, serial: &QString, turn: bool, index: i32, value: i32) -> bool {
+        use beacn_lib::controller::Buttons::*;
+        let serial = serial.to_string();
+        let Some(dev) = beacn_lib::sim::current().and_then(|b| b.devices().into_iter().find(|d| d.serial() == serial)) else { return false };
+        if turn {
+            dev.turn(index.clamp(0, 3) as usize, value.clamp(-127, 127) as i8);
+            return true;
+        }
+        let buttons = [AudienceMix, PageLeft, PageRight, Dial1, Dial2, Dial3, Dial4, Audience1, Audience2, Audience3, Audience4];
+        let Some(b) = buttons.into_iter().find(|b| *b as i32 == index) else { return false };
+        dev.button(b, value != 0);
+        true
+    }
+
+    pub fn sim_mix_state(&self, serial: &QString) -> QString {
+        let serial = serial.to_string();
+        let Some(dev) = beacn_lib::sim::current().and_then(|b| b.devices().into_iter().find(|d| d.serial() == serial)) else {
+            return QString::from("{}");
+        };
+        let m = dev.mix();
+        // A few spots tell pictures apart: the middle of each column's
+        // colour band.
+        let bands: Vec<_> = (0..4).map(|k| m.pixel(k * 200 + 100, 23)).collect();
+        QString::from(
+            &serde_json::json!({ "open": dev.is_claimed(), "on": m.screen_on, "brightness": m.brightness, "buttons": m.button_brightness,
+                                 "lights": m.lights, "shown": m.shown, "broken": m.broken, "locked": m.locked_up, "bands": bands })
+            .to_string(),
+        )
     }
 
     pub fn clear_notice(mut self: Pin<&mut Self>) {

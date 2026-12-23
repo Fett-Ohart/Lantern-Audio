@@ -266,6 +266,12 @@ pub struct Faults {
     /// Lantern Audio change (Studio second port): the last record in the
     /// linked-app list is cut off part way through its name.
     pub pc2_cut_record: bool,
+    /// Lantern Audio change: a Mix's screen is slow, so now and then a piece
+    /// of a picture times out (the library then starts that picture again).
+    pub slow_screen: bool,
+    /// Lantern Audio change: asking a Mix with newer firmware for its knobs
+    /// and buttons times out.
+    pub input_fails: bool,
 }
 
 /// One simulated device, as a test sees it.
@@ -302,6 +308,27 @@ impl SimDevice {
     pub fn is_claimed(&self) -> bool {
         lock(&self.0.state).claimed
     }
+    /// Lantern Audio change: turn one of a Mix's four knobs (0 to 3) by this
+    /// many steps, right is positive.
+    pub fn turn(&self, knob: usize, steps: i8) {
+        let mut s = lock(&self.0.state);
+        s.mix.turns[knob] = s.mix.turns[knob].saturating_add(steps);
+        self.0.tell_input(&mut s);
+    }
+    /// Lantern Audio change: push a button on a Mix in, or let it go. The
+    /// numbers are the library's `Buttons`.
+    pub fn button(&self, button: crate::controller::Buttons, down: bool) {
+        let mut s = lock(&self.0.state);
+        let bit = 1u16 << button as u8;
+        if down { s.mix.buttons |= bit } else { s.mix.buttons &= !bit }
+        self.0.tell_input(&mut s);
+    }
+    /// Lantern Audio change: a Mix's screen, lights and so on, as the
+    /// library has set them.
+    pub fn mix(&self) -> MixState {
+        lock(&self.0.state).mix.clone()
+    }
+
     /// Change a setting on the device itself, like turning a knob on it.
     pub fn set_register(&self, key: [u8; 3], value: [u8; 4]) {
         lock(&self.0.state).registers.insert(key, value);
@@ -568,6 +595,114 @@ pub struct SimInfo {
     pub(crate) address: u8,
 }
 
+/// The screen of a Mix and Mix Create.
+pub const SCREEN: (usize, usize) = (800, 480);
+
+/// Lantern Audio change: what a simulated Mix or Mix Create shows and holds.
+#[derive(Clone, Default)]
+pub struct MixState {
+    turns: [i8; 4],
+    buttons: u16,
+    /// The screen, as red, green and blue bytes, once a picture was shown.
+    pub screen: Vec<u8>,
+    pub screen_on: bool,
+    pub brightness: u8,
+    pub button_brightness: u8,
+    /// Red, green, blue of the seven lights, in the library's order.
+    pub lights: [[u8; 3]; 7],
+    /// Pictures shown: where each went and its size (the newest 64).
+    pub pictures: Vec<[u32; 4]>,
+    /// How many pictures were shown in all.
+    pub shown: usize,
+    /// Pictures that arrived broken: pieces missing or out of order, a wrong
+    /// length, not a JPEG, or off the screen.
+    pub broken: usize,
+    /// How many times the computer said it's still there.
+    pub pings: usize,
+    part: Option<Vec<u8>>,
+    next_piece: u32,
+    slow: usize,
+    /// Closed partway through a picture: like a real Mix, it answers nothing
+    /// until it's unplugged.
+    pub locked_up: bool,
+}
+
+impl MixState {
+    /// The colour of one spot on the screen.
+    pub fn pixel(&self, x: usize, y: usize) -> [u8; 3] {
+        let at = (y * SCREEN.0 + x) * 3;
+        self.screen.get(at..at + 3).map_or([0; 3], |p| [p[0], p[1], p[2]])
+    }
+
+    /// The answer to "what changed on the knobs and buttons".
+    fn input(&mut self) -> Vec<u8> {
+        let mut r = vec![0u8; 64];
+        for (i, t) in self.turns.iter_mut().enumerate() {
+            r[4 + i] = std::mem::take(t) as u8;
+        }
+        r[8..10].copy_from_slice(&self.buttons.to_be_bytes());
+        r
+    }
+
+    fn picture_piece(&mut self, p: &[u8]) {
+        let word = |at: usize| u32::from_le_bytes([p[at], p[at + 1], p[at + 2], p[at + 3]]);
+        let index = u32::from_le_bytes([p[0], p[1], p[2], 0]);
+        if index != 0xff_ffff {
+            if index == 0 {
+                self.part = Some(Vec::new());
+                self.next_piece = 0;
+            }
+            match &mut self.part {
+                Some(part) if index == self.next_piece => {
+                    part.extend_from_slice(&p[4..]);
+                    self.next_piece += 1;
+                }
+                _ => {
+                    self.broken += 1;
+                    self.part = None;
+                }
+            }
+            return;
+        }
+        let ok = self.part.take().is_some_and(|mut data| {
+            let len = word(4) as usize + 1;
+            if len > data.len() || data.len() - len >= 1020 {
+                return false;
+            }
+            data.truncate(len);
+            self.show(&data, word(8) as usize, word(12) as usize)
+        });
+        if !ok {
+            self.broken += 1;
+        }
+    }
+
+    fn show(&mut self, jpeg: &[u8], x: usize, y: usize) -> bool {
+        let mut d = jpeg_decoder::Decoder::new(jpeg);
+        let Ok(px) = d.decode() else { return false };
+        let Some(i) = d.info() else { return false };
+        let (w, h) = (i.width as usize, i.height as usize);
+        if i.pixel_format != jpeg_decoder::PixelFormat::RGB24
+            || i.coding_process == jpeg_decoder::CodingProcess::DctProgressive
+            || x + w > SCREEN.0
+            || y + h > SCREEN.1
+        {
+            return false;
+        }
+        self.screen.resize(SCREEN.0 * SCREEN.1 * 3, 0);
+        for row in 0..h {
+            let to = ((y + row) * SCREEN.0 + x) * 3;
+            self.screen[to..to + w * 3].copy_from_slice(&px[row * w * 3..(row + 1) * w * 3]);
+        }
+        self.shown += 1;
+        self.pictures.push([x as u32, y as u32, w as u32, h as u32]);
+        if self.pictures.len() > 64 {
+            self.pictures.remove(0);
+        }
+        true
+    }
+}
+
 struct Dev {
     info: SimInfo,
     kind: DeviceType,
@@ -599,9 +734,45 @@ struct DevState {
     pc2: Option<Vec<(u8, String)>>,
     /// Lantern Audio change: how many app-link changes the device took.
     app_links_set: usize,
+    /// Lantern Audio change: a Mix's knobs, buttons, screen and lights.
+    mix: MixState,
 }
 
 impl Dev {
+    /// Older Mix firmware reports knobs and buttons by itself; newer firmware
+    /// (after 1.2.0.80) only when asked.
+    fn tell_input(&self, s: &mut DevState) {
+        if s.claimed && !s.mix.locked_up && s.firmware <= VersionNumber(1, 2, 0, 80) {
+            let r = s.mix.input();
+            s.inbox.push_back(r);
+        }
+    }
+
+    /// A packet for a Mix or Mix Create that isn't part of opening it.
+    fn mix_receive(&self, s: &mut DevState, data: &[u8]) -> Result<(), TransferError> {
+        match data {
+            [0, 0, 0, 5] if s.faults.input_fails => return Err(TransferError::Cancelled),
+            [0, 0, 0, 5] => {
+                let r = s.mix.input();
+                s.inbox.push_back(r);
+            }
+            [0, 0, 0, 0xf1] => s.mix.pings += 1,
+            [0, 0, 0, 4, b, ..] => s.mix.brightness = *b,
+            [0, 1, 0, 4, off, ..] => s.mix.screen_on = *off == 0,
+            [1, 7, 0, 4, b, ..] => s.mix.button_brightness = *b,
+            [1, n @ 0..=6, 0, 4, b, g, r, _] => s.mix.lights[*n as usize] = [*r, *g, *b],
+            _ if data.len() == 1024 && data[3] == 0x50 => {
+                s.mix.slow += 1;
+                if s.faults.slow_screen && s.mix.slow % 97 < 20 {
+                    return Err(TransferError::Cancelled);
+                }
+                s.mix.picture_piece(data);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     fn unplug(&self) {
         {
             let mut s = lock(&self.state);
@@ -636,7 +807,14 @@ impl Dev {
             if !s.plugged {
                 return Err(TransferError::Disconnected);
             }
-            s.sent.push(data.to_vec());
+            if s.mix.locked_up {
+                return Err(TransferError::Cancelled);
+            }
+            // Pictures are big and many; their pieces are checked as they
+            // come instead of kept.
+            if data.len() != 1024 {
+                s.sent.push(data.to_vec());
+            }
             s.faults.vanish_on_open
         };
         if vanish {
@@ -653,7 +831,7 @@ impl Dev {
             s.inbox.push_back(reply);
             return Ok(());
         }
-        if !self.is_audio() || s.faults.silent {
+        if s.faults.silent {
             return Ok(());
         }
         // Lantern Audio change (Studio second port): the list of apps on the
@@ -676,6 +854,9 @@ impl Dev {
                 s.app_links_set += 1;
             }
             return Ok(());
+        }
+        if !self.is_audio() {
+            return self.mix_receive(&mut s, data);
         }
         // Reading a setting: three key bytes and 0xa3. The answer repeats the
         // key, then 0xa4 and the four value bytes.
@@ -805,7 +986,13 @@ struct Claim(Arc<Dev>);
 
 impl Drop for Claim {
     fn drop(&mut self) {
-        lock(&self.0.state).claimed = false;
+        let mut s = lock(&self.0.state);
+        s.claimed = false;
+        s.inbox.clear();
+        // Let go of partway through a picture: a real Mix can lock up.
+        if s.mix.part.take().is_some() && s.plugged {
+            s.mix.locked_up = true;
+        }
     }
 }
 
@@ -960,6 +1147,170 @@ mod tests {
             only_safe_packets(&dev);
             assert!(!dev.sent().is_empty());
         }
+        uninstall();
+    }
+
+    fn wait_for(what: &str, ok: impl Fn() -> bool) {
+        let started = Instant::now();
+        while !ok() {
+            assert!(started.elapsed() < Duration::from_secs(10), "never happened: {what}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    type Controller = Arc<Box<dyn crate::controller::BeacnControlDevice>>;
+
+    fn open_mix(dev: &SimDevice, tx: Option<Sender<crate::controller::Interactions>>) -> (Controller, Receiver<()>) {
+        let (health_tx, health) = flume::unbounded();
+        let loc = DeviceLocation::from(&DeviceInfo::Sim(dev.0.info.clone()));
+        (crate::controller::open_controller(loc, tx, health_tx).wait().unwrap(), health)
+    }
+
+    #[test]
+    fn knobs_and_buttons_are_heard_on_old_and_new_firmware() {
+        use crate::controller::{ButtonState::*, Buttons, Dials, Interactions::*};
+        let _t = turn();
+        let bus = install();
+        for (kind, v) in [
+            (DeviceType::BeacnMix, VersionNumber(1, 1, 4, 7)),
+            (DeviceType::BeacnMix, VersionNumber(1, 2, 1, 84)),
+            (DeviceType::BeacnMixCreate, VersionNumber(1, 2, 0, 80)),
+            (DeviceType::BeacnMixCreate, VersionNumber(1, 2, 0, 81)),
+        ] {
+            let dev = bus.plug(SimSpec::new(kind).firmware(v));
+            let (tx, rx) = flume::unbounded();
+            let (d, health) = open_mix(&dev, Some(tx));
+            let next = || rx.recv_timeout(std::time::Duration::from_secs(5)).expect("an input");
+            wait_for("the lights get their brightness", || dev.mix().button_brightness == 8);
+            dev.turn(0, 1);
+            assert_eq!(next(), DialChanged(Dials::Dial1, 1), "{v:?}");
+            dev.turn(3, -7);
+            assert_eq!(next(), DialChanged(Dials::Dial4, -7));
+            for b in [Buttons::Dial2, Buttons::Audience4, Buttons::AudienceMix, Buttons::PageRight] {
+                dev.button(b, true);
+                assert_eq!(next(), ButtonPress(b, Press));
+                dev.button(b, false);
+                assert_eq!(next(), ButtonPress(b, Release));
+            }
+            // Closing it lets go of it, and says so.
+            drop(d);
+            health.recv_timeout(std::time::Duration::from_secs(5)).expect("closed");
+            assert!(!dev.is_claimed(), "a closed Mix is free for other programs");
+            assert!(!dev.mix().locked_up);
+            dev.unplug();
+        }
+        uninstall();
+    }
+
+    #[test]
+    fn lights_and_brightness_reach_a_mix_only_when_used_as_a_controller() {
+        use crate::controller::{ButtonLighting, messages::Message};
+        use crate::types::RGBA;
+        let _t = turn();
+        let bus = install();
+        let dev = bus.plug(SimSpec::new(DeviceType::BeacnMixCreate));
+        let (d, _health) = open_mix(&dev, None);
+        let red = RGBA { red: 200, green: 10, blue: 30, alpha: 255 };
+        d.handle_message(Message::ButtonColour(ButtonLighting::Dial3, red)).wait().unwrap();
+        d.handle_message(Message::ButtonBrightness(3)).wait().unwrap();
+        d.handle_message(Message::DisplayBrightness(66)).wait().unwrap();
+        for (secs, ok) in [(0, true), (30, true), (900, true), (3600, true), (29, false), (3601, false)] {
+            assert_eq!(d.handle_message(Message::DisplayDimTime(Duration::from_secs(secs))).wait().is_ok(), ok, "{secs}");
+        }
+        let m = dev.mix();
+        assert_eq!((m.lights[2], m.button_brightness, m.brightness, m.screen_on), ([200, 10, 30], 3, 66, true));
+        dev.unplug();
+
+        // Opened the plain way, its thread can't even set the brightness.
+        let dev = bus.plug(SimSpec::new(DeviceType::BeacnMixCreate));
+        let (tx, health) = flume::unbounded();
+        let loc = DeviceLocation::from(&DeviceInfo::Sim(dev.0.info.clone()));
+        let d = open_control_device(loc, None, tx).wait().unwrap();
+        health.recv_timeout(std::time::Duration::from_secs(5)).expect("the thread stopped");
+        assert!(d.handle_message(Message::ButtonBrightness(3)).wait().is_err());
+        only_safe_packets(&dev);
+        uninstall();
+    }
+
+    /// A picture too big to go out between two input polls.
+    fn big_picture() -> crate::controller::messages::Message {
+        // A real 1x1 baseline JPEG with a long comment in it.
+        let mut jpeg = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/dot.jpg")).unwrap();
+        for _ in 0..12 {
+            let mut comment = vec![0xff, 0xfe, 0xff, 0x00];
+            comment.resize(2 + 0xff00, b'x');
+            jpeg.splice(2..2, comment);
+        }
+        crate::controller::messages::Message::Image(0, 0, Arc::new(jpeg))
+    }
+
+    #[test]
+    fn a_failed_input_poll_never_cuts_a_picture_off() {
+        let _t = turn();
+        let bus = install();
+        for n in 0..6u64 {
+            let dev = bus.plug(SimSpec::new(DeviceType::BeacnMixCreate).firmware(VersionNumber(1, 2, 1, 84)));
+            let (d, health) = open_mix(&dev, None);
+            wait_for("awake", || dev.mix().button_brightness == 8);
+            let sending = d.clone();
+            let picture = std::thread::spawn(move || {
+                for _ in 0..20 {
+                    if sending.handle_message(big_picture()).wait().is_err() {
+                        break;
+                    }
+                }
+            });
+            std::thread::sleep(std::time::Duration::from_millis(280 + n * 9));
+            dev.set_faults(Faults { input_fails: true, ..Faults::default() });
+            health.recv_timeout(std::time::Duration::from_secs(10)).expect("it gives up on the device");
+            picture.join().unwrap();
+            let m = dev.mix();
+            assert!(m.shown > 0 && !m.locked_up && m.broken == 0, "run {n}: {} shown, locked up: {}, {} broken", m.shown, m.locked_up, m.broken);
+            drop(d);
+            dev.unplug();
+        }
+        uninstall();
+    }
+
+    #[test]
+    fn unplugged_while_waking_up_nothing_is_left_waiting() {
+        use crate::controller::messages::Message;
+        let _t = turn();
+        let bus = install();
+        for wait in [0, 60, 150, 300] {
+            let dev = bus.plug(SimSpec::new(DeviceType::BeacnMix));
+            let (d, health) = open_mix(&dev, None);
+            let (tx, rx) = flume::unbounded();
+            let sender = std::thread::spawn(move || {
+                let _ = tx.send(d.handle_message(Message::ButtonBrightness(3)).wait().is_ok());
+            });
+            std::thread::sleep(std::time::Duration::from_millis(wait));
+            dev.unplug();
+            health.recv_timeout(std::time::Duration::from_secs(5)).expect("the thread stopped");
+            rx.recv_timeout(std::time::Duration::from_secs(5)).expect("the message was answered or given up on");
+            sender.join().unwrap();
+        }
+        uninstall();
+    }
+
+    #[test]
+    fn letting_go_partway_through_a_picture_locks_a_simulated_mix() {
+        let _t = turn();
+        let bus = install();
+        let dev = bus.plug(SimSpec::new(DeviceType::BeacnMix));
+        let iface = claim(&dev.0.info, 0).unwrap();
+        let mut piece = vec![0u8; 1024];
+        piece[3] = 0x50;
+        iface.send(&piece).unwrap();
+        drop(iface);
+        assert!(dev.mix().locked_up);
+        assert!(identify(DeviceType::BeacnMix, locations(DeviceType::BeacnMix).remove(0)).is_err());
+        // Pieces out of order are noticed too.
+        let dev = bus.plug(SimSpec::new(DeviceType::BeacnMix));
+        let iface = claim(&dev.0.info, 0).unwrap();
+        piece[0] = 2;
+        iface.send(&piece).unwrap();
+        assert_eq!(dev.mix().broken, 1);
         uninstall();
     }
 

@@ -91,6 +91,8 @@ ApplicationWindow {
             window.levels = out
         }
     }
+    // A Mix's or Mix Create's screen, lights, knobs and buttons.
+    MixBridge { id: mixBridge; objectName: "mixbridge"; demo: settings.demo; windowMeters: window.metering; windowLevels: window.levels }
     Diagnostics { id: diagnostics }
     AppInstance { id: instance; onShow_requested: window.showFromTray() }
 
@@ -447,6 +449,7 @@ ApplicationWindow {
                 devices: window.devices; scanning: DeviceHub.scanning; demo: settings.demo
                 onRescan: DeviceHub.refresh()
                 onTryDemo: window.setDemo(true)
+                onMixInput: (id, turn, index, value) => mixBridge.input(id, turn, index, value)
             }
             ChannelPage { anchors.fill: parent; visible: window.page === 2; demo: settings.demo }
             MicPage { anchors.fill: parent; visible: window.page === 3; devices: window.devices; micLevel: window.metering ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }

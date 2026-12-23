@@ -28,14 +28,15 @@
 use crate::beacn_model::{self, DeviceSettings};
 use crate::device_api::{DeviceInfo, DeviceKind};
 use crate::hub::{Outgoing, Sent};
+use crate::mix_link::{MixInput, MixLink};
 use crate::second_port::SecondPort;
 use beacn_lib::audio::{BeacnAudioDevice, LinkChannel};
 use beacn_lib::manager::{DeviceLocation, DeviceType, HotPlugMessage, HotPlugThreadManagement, spawn_hotplug_handler};
 use beacn_lib::{BeacnError, MaybeFuture, UsbError};
 use std::collections::HashMap;
 use std::collections::VecDeque;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -251,6 +252,8 @@ pub enum UsbEvent {
     Checked(String, Result<crate::gear_check::Report, String>),
     /// What a Studio said about its second port. Comes after its `Found`.
     SecondPort(String, SecondPort),
+    /// A knob or button on a Mix or Mix Create.
+    Mix(String, MixInput),
 }
 
 /// Watches for Beacn devices until dropped.
@@ -259,6 +262,135 @@ pub struct UsbWatcher {
     work: beacn_lib::flume::Sender<Work>,
     hotplug: Option<JoinHandle<()>>,
     stop_check: Arc<AtomicBool>,
+    /// Ends once the USB thread has let go of every device.
+    finished: beacn_lib::flume::Receiver<()>,
+}
+
+/// A Mix or Mix Create stays open while it's plugged in (see
+/// [`crate::mix_link`]). This keeps those connections, and opens one again
+/// when it ends by itself or a firmware backup is done with the device.
+#[derive(Default)]
+struct Mixes {
+    links: HashMap<DeviceLocation, MixLink>,
+    /// To open when it's time, and how often that failed in a row.
+    later: HashMap<DeviceLocation, (Instant, u32)>,
+    /// How often in a row its connection ended by itself soon after opening.
+    drops: HashMap<DeviceLocation, u32>,
+}
+
+/// Tries to open a Mix again after its connection ended, before leaving it to
+/// "Look again".
+const MIX_TRIES: u32 = 4;
+/// A connection that lasted this long was fine, so the count starts again.
+const MIX_STEADY: Duration = Duration::from_secs(60);
+/// It opens each time but doesn't stay open.
+pub const PROBLEM_KEEPS_STOPPING: &str = "Lantern Audio keeps losing its connection to this device. Unplug it, wait a few seconds, plug it back in, then press Look again.";
+
+type Tell = Arc<Mutex<dyn FnMut(UsbEvent) + Send>>;
+
+fn tell(to: &Tell, ev: UsbEvent) {
+    (to.lock().unwrap_or_else(|p| p.into_inner()))(ev);
+}
+
+impl Mixes {
+    /// Open the device, unless it's open already, and say what it is.
+    fn find(&mut self, loc: &DeviceLocation, t: DeviceType, to: &Tell) -> DeviceInfo {
+        let id = device_id(loc);
+        let info = |serial: &str, firmware: &str, problem: Option<String>| DeviceInfo {
+            id: id.clone(),
+            kind: kind_of(t),
+            serial: serial.into(),
+            firmware: firmware.into(),
+            pretend: false,
+            writable: false,
+            problem,
+        };
+        if crate::firmware_switch::device_in_firmware_mode() {
+            // Only look: a backup may want it. It's opened for good after.
+            self.later.insert(loc.clone(), (Instant::now(), 0));
+            return identify(loc, t).0;
+        }
+        if self.links.get(loc).is_some_and(|l| l.ended()) {
+            self.links.remove(loc);
+        }
+        if let Some(l) = self.links.get(loc) {
+            return info(&l.serial, &l.firmware, None);
+        }
+        self.later.remove(loc);
+        let (name, on) = (id.clone(), to.clone());
+        match MixLink::open(loc, &id, move |i| tell(&on, UsbEvent::Mix(name.clone(), i))) {
+            Ok(l) => {
+                let i = info(&l.serial, &l.firmware, None);
+                self.links.insert(loc.clone(), l);
+                i
+            }
+            // A firmware job began this very moment.
+            Err(_) if crate::firmware_switch::device_in_firmware_mode() => {
+                self.later.insert(loc.clone(), (Instant::now(), 0));
+                identify(loc, t).0
+            }
+            Err(e) => {
+                log::warn!("couldn't open the {} at {loc}: {e}", kind_of(t).label());
+                info("", "", Some(plain_problem(&e).to_string()))
+            }
+        }
+    }
+
+    fn remove(&mut self, loc: &DeviceLocation) {
+        self.links.remove(loc);
+        self.later.remove(loc);
+        self.drops.remove(loc);
+    }
+
+    /// Notice connections that ended, and open again those due. Called when
+    /// the USB thread has nothing else to do.
+    fn look_after(&mut self, known: &HashMap<DeviceLocation, DeviceType>, to: &Tell) {
+        if crate::firmware_switch::device_in_firmware_mode() {
+            return;
+        }
+        let ended: Vec<DeviceLocation> = self.links.iter().filter(|(_, l)| l.ended()).map(|(loc, _)| loc.clone()).collect();
+        for loc in ended {
+            let Some(link) = self.links.remove(&loc) else { continue };
+            if link.was_let_go() {
+                // For a backup: open it again at once.
+                self.later.insert(loc, (Instant::now(), 0));
+                continue;
+            }
+            // Ended by itself: give it a moment (it may be about to show as
+            // unplugged), longer each time, and don't go on forever.
+            let n = if link.age() >= MIX_STEADY { 0 } else { self.drops.get(&loc).copied().unwrap_or(0) };
+            if n >= MIX_TRIES {
+                self.drops.remove(&loc);
+                log::warn!("the Mix at {loc} keeps stopping; leaving it alone until it's plugged in again or looked for");
+                if let Some(t) = known.get(&loc) {
+                    let info = DeviceInfo {
+                        id: device_id(&loc),
+                        kind: kind_of(*t),
+                        serial: link.serial.clone(),
+                        firmware: link.firmware.clone(),
+                        pretend: false,
+                        writable: false,
+                        problem: Some(PROBLEM_KEEPS_STOPPING.into()),
+                    };
+                    tell(to, UsbEvent::Found(info, None));
+                }
+                continue;
+            }
+            self.drops.insert(loc.clone(), n + 1);
+            self.later.insert(loc, (Instant::now() + Duration::from_secs(1 << n), 0));
+        }
+        let due: Vec<(DeviceLocation, u32)> =
+            self.later.iter().filter(|(_, (at, _))| *at <= Instant::now()).map(|(loc, (_, n))| (loc.clone(), *n)).collect();
+        for (loc, n) in due {
+            self.later.remove(&loc);
+            let Some(t) = known.get(&loc) else { continue };
+            let info = self.find(&loc, *t, to);
+            if info.problem.is_some() && n + 1 < MIX_TRIES {
+                self.later.insert(loc, (Instant::now() + Duration::from_secs(1 << n), n + 1));
+            }
+            tell(to, UsbEvent::Found(info, None));
+        }
+    }
 }
 
 /// Jobs for the USB thread, in the order they came.
@@ -282,6 +414,9 @@ const SETTLE: Duration = Duration::from_millis(300);
 /// How long a device stays open after the last change sent to it.
 const KEEP_OPEN: Duration = Duration::from_secs(2);
 
+/// The longest quitting waits for the devices to be let go of.
+const QUIT_LIMIT: Duration = Duration::from_secs(25);
+
 /// Why a change didn't reach a device that was unplugged or vanished.
 pub const NOT_SENT_GONE: &str = "It was unplugged before the change reached it.";
 /// A firmware update is running, so Lantern leaves every device alone.
@@ -297,7 +432,14 @@ struct Open {
 
 impl UsbWatcher {
     /// Start watching. `on_event` is called on the watcher's own thread.
-    pub fn start(mut on_event: impl FnMut(UsbEvent) + Send + 'static) -> UsbWatcher {
+    pub fn start(on_event: impl FnMut(UsbEvent) + Send + 'static) -> UsbWatcher {
+        // Shared, because knobs and buttons are heard on their own threads.
+        let to: Tell = Arc::new(Mutex::new(on_event));
+        let on_event = {
+            let to = to.clone();
+            move |ev| tell(&to, ev)
+        };
+        let (finished_tx, finished) = beacn_lib::flume::bounded::<()>(1);
         let (hotplug_tx, hotplug_rx) = beacn_lib::flume::unbounded();
         let (mgmt_tx, mgmt_rx) = beacn_lib::flume::unbounded();
         let (work_tx, work_rx) = beacn_lib::flume::unbounded::<Work>();
@@ -325,6 +467,14 @@ impl UsbWatcher {
             .spawn(move || {
                 let mut known: HashMap<DeviceLocation, DeviceType> = HashMap::new();
                 let mut open: HashMap<DeviceLocation, Open> = HashMap::new();
+                // Dropped after the connections, which tells the watcher
+                // they're closed.
+                let _finished = finished_tx;
+                let mut mixes = Mixes::default();
+                let read = |loc: &DeviceLocation, t: DeviceType, mixes: &mut Mixes| match t {
+                    DeviceType::BeacnMix | DeviceType::BeacnMixCreate => (mixes.find(loc, t, &to), None, None),
+                    _ => identify(loc, t),
+                };
                 let mut queued: VecDeque<Work> = VecDeque::new();
                 let mut settled = false;
                 // A device came or went during a firmware update and wasn't read.
@@ -349,7 +499,7 @@ impl UsbWatcher {
                             queued.extend(rest.into_iter().filter(|w| !matches!(w, Work::Recheck)));
                             open.clear();
                             for (loc, t) in &known {
-                                let (info, settings, port) = identify(loc, *t);
+                                let (info, settings, port) = read(loc, *t, &mut mixes);
                                 let id = info.id.clone();
                                 on_event(UsbEvent::Found(info, settings));
                                 if let Some(p) = port {
@@ -367,7 +517,8 @@ impl UsbWatcher {
                         }
                         Ok(Work::Hot(HotPlugMessage::DeviceAttached(loc, t, _health))) => {
                             open.remove(&loc);
-                            let (info, settings, port) = identify(&loc, t);
+                            mixes.remove(&loc);
+                            let (info, settings, port) = read(&loc, t, &mut mixes);
                             known.insert(loc, t);
                             let id = info.id.clone();
                             on_event(UsbEvent::Found(info, settings));
@@ -377,6 +528,7 @@ impl UsbWatcher {
                         }
                         Ok(Work::Hot(HotPlugMessage::DeviceRemoved(loc))) => {
                             open.remove(&loc);
+                            mixes.remove(&loc);
                             known.remove(&loc);
                             on_event(UsbEvent::Gone(device_id(&loc)));
                         }
@@ -432,13 +584,14 @@ impl UsbWatcher {
                                 settled = true;
                                 on_event(UsbEvent::Settled);
                             }
+                            mixes.look_after(&known, &to);
                         }
                     }
                 }
             })
             .expect("start the USB thread");
 
-        UsbWatcher { mgmt: mgmt_tx, work: work_tx, hotplug: Some(hotplug), stop_check }
+        UsbWatcher { mgmt: mgmt_tx, work: work_tx, hotplug: Some(hotplug), stop_check, finished }
     }
 
     /// Read every known device again (after the person closed another app,
@@ -599,6 +752,9 @@ impl Drop for UsbWatcher {
         if let Some(h) = self.hotplug.take() {
             let _ = h.join();
         }
+        // A Mix must finish the picture it's being sent before the app ends,
+        // or it can lock up. This is quick unless a device has gone silent.
+        let _ = self.finished.recv_timeout(QUIT_LIMIT);
     }
 }
 
@@ -795,9 +951,10 @@ pub(crate) mod tests {
             assert!(d.id.starts_with("usb:sim."), "{}", d.id);
             assert!(!d.writable && !d.pretend && d.problem.is_none());
         }
-        // Identifying leaves every device free for other programs.
+        // Identifying leaves a Mic or Studio free for other programs. A Mix
+        // stays open, so its knobs are heard.
         for d in bus.devices() {
-            assert!(!d.is_claimed());
+            assert_eq!(d.is_claimed(), !kind_of(d.kind()).has_audio(), "{:?}", d.kind());
         }
         sim::uninstall();
     }
@@ -1019,8 +1176,10 @@ pub(crate) mod tests {
             assert!(!d.sent().is_empty());
             for p in d.sent() {
                 let class = beacn_lib::guard::classify(&p);
+                // A Mix is used as a controller, so its lights are set too.
+                let light = !kind_of(d.kind()).has_audio() && beacn_lib::guard::is_control(&p);
                 assert!(
-                    matches!(class, beacn_lib::guard::PacketClass::Read | beacn_lib::guard::PacketClass::Keepalive),
+                    light || matches!(class, beacn_lib::guard::PacketClass::Read | beacn_lib::guard::PacketClass::Keepalive),
                     "{:?} got {class:?} {p:02x?}",
                     d.kind()
                 );
@@ -1351,6 +1510,130 @@ pub(crate) mod tests {
         let again = found_with_settings(&until_settled(&rx));
         assert_eq!(again[0].1.as_ref().unwrap().read("mic.gain"), Some(15.0));
         assert!(again[0].0.problem.is_none(), "not busy with itself");
+        sim::uninstall();
+    }
+
+    fn wait(what: &str, ok: impl Fn() -> bool) {
+        let t = Instant::now();
+        while !ok() {
+            assert!(t.elapsed() < Duration::from_secs(12), "never happened: {what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn a_mix_stays_open_and_its_knobs_are_heard() {
+        let _t = sim_turn();
+        let bus = sim::install();
+        let mix = bus.plug(SimSpec::new(DeviceType::BeacnMix));
+        let create = bus.plug(SimSpec::new(DeviceType::BeacnMixCreate).firmware(beacn_lib::version::VersionNumber(1, 2, 1, 84)));
+        let (w, rx) = watch();
+        let devs = found(&until_settled(&rx));
+        let id = |k| devs.iter().find(|d| d.kind == k).unwrap().id.clone();
+        wait("both are awake", || mix.mix().button_brightness == 8 && create.mix().button_brightness == 8);
+        mix.turn(1, 2);
+        assert_eq!(next_event(&rx), UsbEvent::Mix(id(DeviceKind::Mix), MixInput::Turn(1, 2)));
+        create.button(beacn_lib::controller::Buttons::PageRight, true);
+        assert_eq!(next_event(&rx), UsbEvent::Mix(id(DeviceKind::MixCreate), MixInput::Button(2, true)));
+
+        // Look again doesn't open it a second time.
+        let opens = mix.opens();
+        w.recheck();
+        let again = found(&until_settled(&rx));
+        assert_eq!((again.len(), mix.opens()), (2, opens));
+        assert!(again.iter().all(|d| d.problem.is_none() && !d.serial.is_empty()));
+
+        drop(w);
+        assert!(!mix.is_claimed() && !create.is_claimed(), "quitting lets go of them first");
+        assert!(!mix.mix().screen_on && !mix.mix().locked_up);
+        sim::uninstall();
+    }
+
+    #[test]
+    fn a_mix_that_stops_answering_is_opened_again() {
+        let _t = sim_turn();
+        let bus = sim::install();
+        let mix = bus.plug(SimSpec::new(DeviceType::BeacnMixCreate).firmware(beacn_lib::version::VersionNumber(1, 2, 1, 84)));
+        let (_w, rx) = watch();
+        until_settled(&rx);
+        wait("awake", || mix.mix().button_brightness == 8);
+        // It goes silent, and the library gives up on it.
+        mix.set_faults(Faults { silent: true, ..Faults::default() });
+        wait("the connection ends", || !mix.is_claimed());
+        mix.set_faults(Faults::default());
+        loop {
+            // The first tries may still find it silent; one works.
+            let UsbEvent::Found(d, _) = next_event(&rx) else { continue };
+            if d.problem.is_none() {
+                break;
+            }
+        }
+        wait("open again", || mix.is_claimed());
+        mix.turn(0, 1);
+        assert!(matches!(next_event(&rx), UsbEvent::Mix(_, MixInput::Turn(0, 1))));
+        sim::uninstall();
+    }
+
+    #[test]
+    fn a_mix_that_keeps_stopping_is_left_alone_until_looked_for() {
+        let _t = sim_turn();
+        let bus = sim::install();
+        let mix = bus.plug(
+            SimSpec::new(DeviceType::BeacnMixCreate)
+                .firmware(beacn_lib::version::VersionNumber(1, 2, 1, 84))
+                .faults(Faults { input_fails: true, ..Faults::default() }),
+        );
+        let (w, rx) = watch();
+        let until_problem = Instant::now();
+        loop {
+            let ev = rx.recv_timeout(Duration::from_secs(20)).expect("an answer in the end");
+            if let UsbEvent::Found(d, _) = ev
+                && d.problem.as_deref() == Some(PROBLEM_KEEPS_STOPPING)
+            {
+                break;
+            }
+            assert!(until_problem.elapsed() < Duration::from_secs(40), "never gave up");
+        }
+        let opens = mix.opens();
+        assert_eq!(opens as u32, 1 + MIX_TRIES);
+        std::thread::sleep(Duration::from_secs(2));
+        assert_eq!(mix.opens(), opens, "left alone");
+        assert!(!mix.is_claimed() && !mix.mix().locked_up);
+        mix.set_faults(Faults::default());
+        w.recheck();
+        wait("Look again opens it", || mix.is_claimed());
+        sim::uninstall();
+    }
+
+    #[test]
+    fn a_busy_mix_says_so_and_look_again_opens_it() {
+        let _t = sim_turn();
+        let bus = sim::install();
+        let mix = bus.plug(SimSpec::new(DeviceType::BeacnMix).faults(Faults { busy: true, ..Faults::default() }));
+        let (w, rx) = watch();
+        assert_eq!(found(&until_settled(&rx))[0].problem.as_deref(), Some(PROBLEM_BUSY));
+        mix.set_faults(Faults::default());
+        w.recheck();
+        assert!(found(&until_settled(&rx))[0].problem.is_none());
+        assert!(mix.is_claimed());
+        sim::uninstall();
+    }
+
+    #[test]
+    fn a_firmware_backup_gets_the_mix_and_gives_it_back() {
+        let _t = sim_turn();
+        let bus = sim::install();
+        let mix = bus.plug(SimSpec::new(DeviceType::BeacnMix));
+        let (_w, rx) = watch();
+        until_settled(&rx);
+        assert!(mix.is_claimed());
+        let flag = crate::firmware_switch::ModeFlag::take().expect("no backup is running");
+        assert!(!mix.is_claimed(), "let go of before the backup starts");
+        std::thread::sleep(Duration::from_millis(800));
+        assert!(!mix.is_claimed(), "and left alone while it runs");
+        drop(flag);
+        wait("open again afterwards", || mix.is_claimed());
+        assert!(!mix.mix().locked_up);
         sim::uninstall();
     }
 

@@ -128,6 +128,19 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   a device doesn't take a change, its old value is put back with a note.
   If a device can't be opened or read, it says why in plain words. So far
   this is tested on simulated devices only.
+- **Beacn Mix and Mix Create** (experimental): the device's own screen shows
+  Lantern Audio's mixer, four channels at a time, with their names, levels,
+  mutes and meters. Turn a knob for the level, press it to mute, and hold it
+  for half a second to swap between two listening devices, which each keep
+  their own volume. On a Mix Create the buttons under the knobs mute too, the
+  mix button picks which mix the knobs turn, the half-moon buttons show the
+  next four channels, and the lights follow the channels' colours. The
+  Devices page picks which channels are on the knobs, in what order, and
+  which stay put on every page. It works while the window is hidden in the
+  tray. This has **only been tested on simulated devices**: if a real one's
+  screen freezes, close Lantern Audio, unplug the device, plug it back in,
+  and please send a bug report. Other apps for it can't use it while Lantern
+  Audio is open.
 - **Firmware backup** (read-only, on the Devices page): save a copy of a
   device's firmware in a folder you pick, with a checksum and a small info
   file (model, version, date, never your serial number). Lantern Audio reads
@@ -173,9 +186,10 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   pretend devices.
 - **Meters** show the real sound in each channel, the mic, Your mix and the
   Stream mix, and the Mic page's light ring preview follows your voice. They
-  only listen while the Mixer or Mic page is on screen (never while the app
-  is hidden in the tray), only measure how loud the sound is, and keep or
-  send nothing. Your desktop may show its "microphone in use" sign while
+  only listen while the Mixer or Mic page is on screen, or while a Mix or Mix
+  Create shows them on its own screen (then without the mic, and you can turn
+  that off on the Devices page). They only measure how loud the sound is, and
+  keep or send nothing. Your desktop may show its "microphone in use" sign while
   they're on screen.
 - **Tray icon** like on Windows: closing or minimizing hides the window to the
   tray, and Quit is in the tray menu. Both can be changed in Settings, and
@@ -195,7 +209,8 @@ devices for all four models:
 2. **Reading settings** from each device (done; Mix settings are kept by
    the app, since the Mix keeps few of its own).
 3. **Changing settings**, with safe limits on every value (done for the Mic
-   and Studio; the Mix's settings are kept by the app).
+   and Studio), and the Mix and Mix Create's knobs, buttons, screen and lights
+   (done on simulated ones).
 4. **Saving and restoring** profiles, backup to one file, and start at login
    in the tray to keep your settings applied after a reboot or replug (done).
 5. **Sound through PipeWire:** Lantern's channels show up as ordinary sound
@@ -225,7 +240,8 @@ here. Backups are yours: Lantern Audio never uploads or shares them.
 
 - **Not checked on real Beacn gear yet.** Everything for real devices is
   tested against simulated Mic, Studio, Mix and Mix Create devices only.
-  Still to check on real gear: the headphone "fx" and "Deep bass" settings,
+  Still to check on real gear: everything about the Mix and Mix Create's
+  knobs, buttons, screen and lights, the headphone "fx" and "Deep bass" settings,
   the headphone EQ on firmware 1.3.0.0, and whether your desktop shows its
   "microphone in use" sign while the meters are on screen.
 - **Two-way Link between two real PCs isn't tried yet.** It's tested between

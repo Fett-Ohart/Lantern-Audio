@@ -111,6 +111,7 @@ const SLEEP_LIGHT: &[&str] = &["No change", "Lights off", "Dim"];
 const HEADPHONE_TYPES: &[&str] = &["Line level", "Normal", "High impedance", "In-ear monitors"];
 const SUPPRESS_STYLES: &[&str] = &["Instant", "Adaptive", "Snapshot"];
 const BASS_PRESETS: &[&str] = &["Style 1", "Style 2", "Style 3", "Style 4"];
+const KNOB_SPEED: &[&str] = &["1%", "2%", "4%"];
 const DIM_AFTER: &[&str] = &["Never", "1 minute", "5 minutes", "15 minutes"];
 
 fn leak(s: String) -> &'static str {
@@ -267,22 +268,28 @@ fn voice_specs(studio: bool) -> Vec<SettingSpec> {
 /// from the device, so the app keeps them itself.
 fn mix_specs(create: bool) -> Vec<SettingSpec> {
     let mut v = vec![
-        f("display.brightness", "Screen brightness", "display", 0.0, 100.0, 1.0, "%", 80.0),
+        f("display.brightness", "Screen brightness", "display", 1.0, 100.0, 1.0, "%", 80.0),
         c("display.dim_after", "Dim the screen after", "display", DIM_AFTER, 2),
+        b("display.meters", "Show sound levels", "display", true),
+        c("knobs.speed", "Each step of a knob", "display", KNOB_SPEED, 0),
+    ];
+    if !create {
+        // A Mix has no buttons, so nothing to light.
+        return v;
+    }
+    v.extend([
         col("buttons.color", "Button colour", "display", 0x3fe0ff),
         f("buttons.brightness", "Button brightness", "display", 0.0, 100.0, 1.0, "%", 70.0),
-    ];
+        b("buttons.follow", "Match the channels' colours", "knobs", true),
+    ]);
     for k in 1..=4 {
         v.push(SettingSpec {
             key: leak(format!("knob{k}.color")),
-            label: leak(format!("Knob {k} colour")),
+            label: leak(format!("Button {k} colour")),
             group: "knobs",
             kind: SpecKind::Color,
             default: [0x3fe0ff, 0xff5fd2, 0x8c7bff, 0x4dffb5][k - 1] as f64,
         });
-    }
-    if create {
-        v.push(b("faders.touch", "Touch-sensitive faders", "display", true));
     }
     v
 }

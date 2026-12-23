@@ -60,6 +60,7 @@ impl<K: BeacnDeviceKind + RefUnwindSafe> BeacnControlDeviceInternal for BeacnDev
         interaction: Option<Sender<Interactions>>,
         health_tx: Sender<()>,
         poll_timer: Duration,
+        controls: bool,
     ) -> BResult<Arc<Box<dyn BeacnControlDevice>>>
     where
         Self: Sized,
@@ -76,9 +77,14 @@ impl<K: BeacnDeviceKind + RefUnwindSafe> BeacnControlDeviceInternal for BeacnDev
             _kind: PhantomData,
         };
         let control: Arc<Box<dyn BeacnControlDevice>> = Arc::new(Box::new(control_attach));
-        let control_inner = control.clone();
+        // Lantern Audio change: the thread holds only a weak link to the device. With a full one
+        // it kept the device alive itself, so dropping the last handle never sent Stop and the
+        // device was never let go of. The sender is ready before the thread starts, so a message
+        // sent straight after opening isn't refused.
+        control.set_sender_enabled(true);
+        let control_inner = Arc::downgrade(&control);
 
-        spawn_background(K::TYPE, async move {
+        spawn_background(K::TYPE, controls, async move {
             debug!("Starting {} control thread", K::TYPE);
             Self::spawn_event_handler(control_inner, receiver, handle, interaction, poll_timer)
                 .await;
@@ -108,18 +114,22 @@ impl<K: BeacnDeviceKind + RefUnwindSafe> BeacnControlAPI for BeacnDevice<K> {}
 impl<K: BeacnDeviceKind> Drop for BeacnDevice<K> {
     fn drop(&mut self) {
         debug!("Dropping {}", K::TYPE);
-        let _ = self.sender.send(ControlThreadSender::Stop);
+        // Lantern Audio change: never wait here. If the queue is full, the thread still ends once
+        // it has worked through it, because this was the last sender.
+        let _ = self.sender.try_send(ControlThreadSender::Stop);
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn spawn_background<F>(kind: DeviceType, future: F)
+fn spawn_background<F>(kind: DeviceType, controls: bool, future: F)
 where
     F: Future<Output = ()> + Send + 'static,
 {
     #[cfg(feature = "tokio")]
     {
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        // Lantern Audio change: a controller always gets its own thread, because the guard's
+        // permission for lights and pictures belongs to one thread.
+        if !controls && let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn(future);
             return;
         }
@@ -139,6 +149,8 @@ where
     thread::Builder::new()
         .name(name)
         .spawn(move || {
+            // Lantern Audio change: see `guard::allow_controls`.
+            let _scope = controls.then(crate::guard::allow_controls);
             async_io::block_on(future);
         })
         .expect("failed to spawn background thread");
@@ -146,7 +158,7 @@ where
 
 // Split wasm off completely as it has a different, incompatible, return type
 #[cfg(target_arch = "wasm32")]
-fn spawn_background<F>(_: DeviceType, future: F)
+fn spawn_background<F>(_: DeviceType, _: bool, future: F)
 where
     F: Future<Output = ()> + 'static,
 {
