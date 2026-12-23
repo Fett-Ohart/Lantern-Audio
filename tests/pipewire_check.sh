@@ -79,7 +79,7 @@ export XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/cfg"
 unset PIPEWIRE_REMOTE PULSE_SERVER || true
 cd "$work"
 export LIVE="$live" APP="$app"
-timeout 480 dbus-run-session -- sh -c '
+timeout 600 dbus-run-session -- sh -c '
     # Take a pretend device away and wait until PipeWire says it has gone
     # (asks again if the first try missed it), so a later snapshot never
     # still sees it.
@@ -119,7 +119,7 @@ timeout 480 dbus-run-session -- sh -c '
         "$LIVE" --ignored --exact --nocapture link_audio::tests::live_link_sound_on_a_real_pipewire > linksound.txt 2>&1 || true
         kill $T 2>/dev/null || true
         # The channels'"'"' extras (EQ, limiter), with a fresh tone in Chat.
-        python3 -c "import wave; r = wave.open(\"tone.wav\"); d = r.readframes(r.getnframes()); w = wave.open(\"longtone.wav\", \"wb\"); w.setparams(r.getparams()); w.writeframes(d * 24); w.close()"
+        python3 -c "import wave; r = wave.open(\"tone.wav\"); d = r.readframes(r.getnframes()); w = wave.open(\"longtone.wav\", \"wb\"); w.setparams(r.getparams()); w.writeframes(d * 36); w.close()"
         pw-play --target lantern_audio.channel.chat longtone.wav > /dev/null 2>&1 & T=$!
         sleep 1
         LANTERN_FX_PROGRAM="$APP" "$LIVE" --ignored --exact --nocapture fx_engine::tests::live_extras_on_a_real_pipewire > extras.txt 2>&1 || true
@@ -248,6 +248,9 @@ for f, mark, what in [("player.txt", "PLAYER PASSED", "a listening-test beep rea
                       ("sounds.txt", "SOUNDS PASSED", "a sound button plays into its own channel only, and a bleep reaches the stream"),
                       ("mictest.txt", "MICTEST PASSED", "a mic test records the mic")]:
     m = open(f).read() if os.path.exists(f) else ""
+    for line in m.splitlines():
+        if line.startswith(("EXTRAS gap", "EXTRAS burst")):
+            print("PIPEWIRE note  " + line[7:])
     check(what, mark in m, m.splitlines()[-6:])
 if os.path.exists("gone.json"):
     g = json.load(open("gone.json"))

@@ -21,8 +21,8 @@ Panel {
         Txt { text: box.main ? qsTr("Stream safety") : qsTr("Channel extras"); font.pixelSize: 15; font.weight: Font.DemiBold }
         Info {
             name: "extras"; anchors.verticalCenter: parent.verticalCenter
-            text: box.main ? qsTr("Catches sudden loud sounds before your viewers hear them. It only turns them down, only on the Stream mix, and adds a tiny delay to it.")
-                : qsTr("These change the channel's sound for you and everyone else who hears it, while Lantern Audio is running (in the tray is fine). A channel using one plays a tiny bit later. They come after the apps and before the faders.")
+            text: box.main ? qsTr("Catches sudden loud sounds before your viewers hear them. It only turns them down, only on the Stream mix, and adds a tiny delay to it. Turning it on or off can leave a short gap in the stream's sound, so do it before you go live.")
+                : qsTr("These change the channel's sound for you and everyone else who hears it, while Lantern Audio is running (in the tray is fine). A channel using one plays a tiny bit later. They come after the apps and before the faders. Turning one on or off can leave a short gap in the sound, so do it before you go live.")
         }
     }
     Txt {

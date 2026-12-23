@@ -379,6 +379,8 @@ mod tests {
     fn live_extras_on_a_real_pipewire() {
         let mut t = sg::Real::default();
         let mut r = fx::Runner::default();
+        // (Only a Beacn mic is ever listened to; this one isn't.)
+        r.ear_on = Some("pretend_mic".into());
         let mut m = sg::Mixer::default();
         let read = |t: &mut sg::Real| {
             (0..20).find_map(|_| Some(sg::parse(&t.dump().ok()?)).filter(|g| !g.nodes.is_empty()).or_else(|| { std::thread::sleep(Duration::from_millis(100)); None })).expect("EXTRAS: pw-dump never read")
@@ -389,9 +391,7 @@ mod tests {
             let mut last = String::new();
             while from.elapsed() < Duration::from_secs(20) {
                 let mut g = read(t);
-                let mut look = r.look(&g, &m.fx, Instant::now());
-                // (Only a Beacn mic is ever listened to; this one isn't.)
-                look.orders.mic = look.orders.lanes.values().any(|l| l.duck.is_some()).then(|| "pretend_mic".to_string());
+                let look = r.look(&g, &m.fx, Instant::now());
                 if let Err(e) = t.extras(&look.orders) { last = e }
                 g.through = look.through.clone();
                 let c = sg::plan(&g, m, Some("pretend_mic"), Some("pretend_headphones"));
@@ -424,6 +424,38 @@ mod tests {
         settle(&mut t, &m, "plain");
         let plain = level(&you);
         assert!(near(plain, -6.0) && near(level(&stream_mix), -6.0), "EXTRAS: the tone should be at -6 dB, not {plain}");
+        // What turning each one on and off does to a steady tone, as the app
+        // does it (each set so that it leaves the tone alone).
+        for (what, ch, limit) in [("EQ", Some(0), false), ("gate", Some(1), false), ("dip", Some(2), false), ("limiter", None, true)] {
+            for on in [true, false] {
+                m.fx = Default::default();
+                if on {
+                    m.fx.limit = limit;
+                    m.fx.limit_at = -1.0;
+                    match ch {
+                        Some(0) => m.fx.ch[2].eq[5] = -12.0,
+                        Some(1) => (m.fx.ch[2].gate, m.fx.ch[2].gate_at) = (true, -50.0),
+                        Some(_) => (m.fx.ch[2].duck, m.fx.ch[2].duck_by) = (true, 12.0),
+                        None => {}
+                    }
+                }
+                let ears = Listen::start(if limit { &stream_mix } else { &you });
+                std::thread::sleep(Duration::from_millis(500));
+                settle(&mut t, &m, what);
+                std::thread::sleep(Duration::from_millis(700));
+                let l = ears.stop();
+                // (Not the first blocks, which can be from before.)
+                let l = &l[20..];
+                let low: Vec<usize> = (0..l.len()).filter(|i| l[*i] < -12.0).collect();
+                let (silent, loudest) = (l.iter().filter(|x| **x < -80.0).count(), l.iter().copied().fold(-200.0, f32::max));
+                println!(
+                    "EXTRAS gap  {what} {}: {} ms more than 6 dB down ({} ms silent), from {} to {} ms of {}; loudest {loudest:.1} dB",
+                    if on { "on" } else { "off" }, low.len() * 5, silent * 5, low.first().unwrap_or(&0) * 5, low.last().unwrap_or(&0) * 5, l.len() * 5
+                );
+                assert!(loudest < -4.0, "EXTRAS: turning the {what} on or off jumps to {loudest} dB");
+                assert!(low.len() * 5 <= 500, "EXTRAS: turning the {what} on or off leaves a hole of {} ms", low.len() * 5);
+            }
+        }
         // The tone is 440 Hz: cut the bands around it.
         m.fx.ch[2].eq = [-12.0, -12.0, -12.0, 0.0, 0.0, 0.0];
         settle(&mut t, &m, "EQ on");
@@ -478,6 +510,22 @@ mod tests {
         let g = read(&mut t);
         assert!(g.nodes.iter().any(|n| n.name == "lantern_audio.route.chat.stream.out" && n.sends_to == [fx::sink(fx::STREAM)]), "EXTRAS: Chat doesn't go through the limiter");
         let stream = level(&stream_mix);
+        // A sudden loud sound after a quiet spell, from its very first bit,
+        // and then held: nothing may get past, whenever it falls.
+        let chat = g.by_name("lantern_audio.channel.chat").expect("EXTRAS: Chat").id;
+        for turn in 1..=3 {
+            t.apply(&sg::Change::Mute { id: chat, on: true }).unwrap();
+            std::thread::sleep(Duration::from_millis(1500));
+            let ears = Listen::start(&stream_mix);
+            std::thread::sleep(Duration::from_millis(500));
+            t.apply(&sg::Change::Mute { id: chat, on: false }).unwrap();
+            std::thread::sleep(Duration::from_millis(2000));
+            let l = ears.stop();
+            let starts = l.iter().position(|x| *x > -40.0).expect("EXTRAS: the tone never came back");
+            let over: Vec<String> = l.iter().enumerate().filter(|(_, x)| **x > -19.5).map(|(i, x)| format!("{x:.1} dB at {} ms", (i as i64 - starts as i64) * 5)).collect();
+            println!("EXTRAS burst {turn}: quiet for {} ms, then at most {:.1} dB; over the limit: {over:?}", starts * 5, l.iter().copied().fold(-200.0, f32::max));
+            assert!(starts > 40 && over.is_empty(), "EXTRAS: a sudden sound got past the limiter: {over:?} (0 ms is where it starts)");
+        }
         m.fx.limit_at = -1.0;
         settle(&mut t, &m, "limiter over the tone");
         std::thread::sleep(Duration::from_millis(1000));
@@ -508,6 +556,37 @@ mod tests {
         assert!(fx::straighten(&read(&mut t)).is_empty(), "EXTRAS: the helper left without putting the sound straight");
         println!("EXTRAS ok   when Lantern Audio stops, the sound goes straight by itself");
         println!("EXTRAS PASSED");
+    }
+
+    /// The loudest of every 5 ms a sink plays, one after another.
+    struct Listen {
+        on: Arc<std::sync::atomic::AtomicBool>,
+        work: std::thread::JoinHandle<Vec<f32>>,
+    }
+
+    impl Listen {
+        fn start(node: &str) -> Self {
+            let mut c = crate::link_audio::Capture::new(node, true).expect("a capture");
+            let on = Arc::new(std::sync::atomic::AtomicBool::new(true));
+            let still = on.clone();
+            let work = std::thread::spawn(move || {
+                let mut out = Vec::new();
+                while still.load(std::sync::atomic::Ordering::Relaxed) {
+                    while let Some(b) = c.take_block() {
+                        let peak = b.iter().map(|s| i32::from(*s).abs()).max().unwrap_or(0);
+                        out.push(20.0 * (peak as f32 / 32768.0).max(1e-9).log10());
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                assert_eq!(c.dropped(), 0, "EXTRAS: the test itself missed some sound");
+                out
+            });
+            Listen { on, work }
+        }
+        fn stop(self) -> Vec<f32> {
+            self.on.store(false, std::sync::atomic::Ordering::Relaxed);
+            self.work.join().expect("EXTRAS: listening")
+        }
     }
 
     /// A tone played into the pretend mic. It's a source, so the sound

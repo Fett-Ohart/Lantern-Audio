@@ -16,6 +16,7 @@ use crate::link_audio::Capture;
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{BufWriter, Seek, SeekFrom, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -39,9 +40,9 @@ pub struct Wav {
 }
 
 impl Wav {
-    /// Never writes over a file that's there.
+    /// Never writes over a file that's there, and only this user can read it.
     pub fn create(path: &Path) -> std::io::Result<Self> {
-        let mut w = Wav { file: BufWriter::new(File::options().write(true).create_new(true).open(path)?), data: 0 };
+        let mut w = Wav { file: BufWriter::new(File::options().write(true).create_new(true).mode(0o600).open(path)?), data: 0 };
         let mut h = Vec::with_capacity(44);
         h.extend_from_slice(b"RIFF\0\0\0\0WAVEfmt ");
         h.extend_from_slice(&16u32.to_le_bytes());
@@ -517,6 +518,8 @@ mod tests {
         Some(u64::MAX)
     }
     fn read(p: &Path) -> Vec<i16> {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(p).unwrap().permissions().mode() & 0o777, 0o600, "only the person's own");
         let b = std::fs::read(p).unwrap();
         let size = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
         assert_eq!((&b[..4], &b[8..16], size(4), size(40), size(24)), (&b"RIFF"[..], &b"WAVEfmt "[..], b.len() - 8, b.len() - 44, 48000), "{p:?}");

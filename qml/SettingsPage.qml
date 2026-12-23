@@ -352,7 +352,7 @@ Flickable {
             }
             Info {
                 name: "defaultmic"; anchors.verticalCenter: parent.verticalCenter
-                text: qsTr("Voice chat apps that don't let you pick a microphone then hear your Voice chat mix: your mic, and anything else you tick for it on the Routing page. Turning this off puts back the microphone you had before.")
+                text: qsTr("Voice chat apps that don't let you pick a microphone then hear your Voice chat mix: your mic, and anything else you tick for it on the Routing page. It stays that way after you close Lantern Audio, and keeps working. Turning this off puts back the microphone you had before.")
             }
         }
         Row {

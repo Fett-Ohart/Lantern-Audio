@@ -285,6 +285,10 @@ here. Backups are yours: Lantern Audio never uploads or shares them.
   the headphone EQ on firmware 1.3.0.0, the listening test, "Hear yourself",
   and whether your desktop shows its
   "microphone in use" sign while the meters are on screen.
+- **Turning a channel extra or the stream limiter on or off** can leave a
+  short gap in the sound.
+- **"Also plays an input"** offers real inputs only, not a virtual mic made
+  by another app.
 - **Two-way Link between two real PCs isn't tried yet.** It's tested between
   two copies of Lantern Audio on one PC, and one-way sound has worked between
   two real PCs.

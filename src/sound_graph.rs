@@ -36,6 +36,8 @@ pub struct Node {
     /// Fader position 0..1 (what wpctl shows), and mute.
     pub level: Option<f32>,
     pub muted: Option<bool>,
+    /// It's there, but no sound runs through it yet (or any more).
+    pub resting: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -240,6 +242,7 @@ pub fn parse(dump: &str) -> Graph {
                 class: props_str(p, "media.class"),
                 app: props_str(p, "application.name"),
                 binary: props_str(p, "application.process.binary"),
+                resting: info.get("state").and_then(|s| s.as_str()).is_some_and(|s| s != "running"),
                 ..Node::default()
             };
             if let Some(Value::Array(ps)) = info.get("params").and_then(|v| v.get("Props")) {
@@ -1490,10 +1493,16 @@ impl Tools for Pretend {
         use crate::fx::{end_in, end_out, way};
         self.orders = if self.helper_fails { Default::default() } else { orders.clone() };
         let ours = format!("{PREFIX}fxrun.");
-        let keep: Vec<String> = self.orders.lanes.keys().flat_map(|id| [end_in(id), end_out(id)]).collect();
+        let keep: Vec<String> = self.orders.lanes.keys().flat_map(|id| [end_in(id), end_out(id)]).chain(self.orders.mic.iter().map(|_| crate::fx::ear())).collect();
         self.graph.nodes.retain(|n| !n.name.starts_with(&ours) || keep.contains(&n.name));
         for n in &mut self.graph.nodes {
             n.sends_to.retain(|t| !t.starts_with(&ours) || keep.contains(t));
+        }
+        if let Some(m) = self.orders.mic.clone().filter(|_| self.graph.by_name(&crate::fx::ear()).is_none()) {
+            self.add(&crate::fx::ear(), "", "Stream/Input/Audio", "");
+            if let Some(n) = self.graph.nodes.iter_mut().find(|n| n.name == m) {
+                n.sends_to.push(crate::fx::ear());
+            }
         }
         for id in self.orders.lanes.keys().cloned().collect::<Vec<_>>() {
             let (from, to) = way(&id);

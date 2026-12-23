@@ -187,7 +187,7 @@ const pw_stream_events &events(bool reads) {
 }
 
 // One end of a piece. Hold the loop's lock.
-pw_stream *open_end(Fx *fx, Piece *p, const std::string &group, const std::string &name, const char *what, const char *target, bool reads, bool sink) {
+pw_stream *open_end(Fx *fx, Piece *p, const std::string &group, const std::string &name, const char *what, const char *target, bool reads, bool sink, bool wakes = false) {
     auto &a = api();
     pw_properties *props = a.props_new(
         PW_KEY_MEDIA_TYPE, "Audio",
@@ -205,8 +205,10 @@ pw_stream *open_end(Fx *fx, Piece *p, const std::string &group, const std::strin
         // Both ends in the same beat, and never linked to each other.
         "node.group", group.c_str(),
         "node.link-group", group.c_str(),
-        // Reading doesn't keep the sound system awake by itself.
-        PW_KEY_NODE_PASSIVE, reads ? "true" : "false",
+        // Reading doesn't keep the sound system awake by itself. Only the
+        // limiter's sink is woken (`wakes`): nothing plays into it until the
+        // Stream mix moves over, and waking up then would leave a gap.
+        PW_KEY_NODE_PASSIVE, reads && !wakes ? "true" : "false",
         PW_KEY_STREAM_CAPTURE_SINK, reads && sink ? "true" : "false",
         // The mic's ear ends with its mic, rather than hear another one.
         PW_KEY_NODE_DONT_RECONNECT, sink ? "false" : "true",
@@ -277,7 +279,7 @@ void *lantern_fx_lane(void *handle, const char *id, const char *from, const char
     a.lock(fx->loop);
     // The playing end first: the reading end hands its sound to it.
     p->plays = open_end(fx, p, group, group + ".out", "Channel extras (Lantern Audio)", to, false, true);
-    if (p->plays) p->reads = open_end(fx, p, group, group + ".in", "Channel extras (Lantern Audio)", from, true, true);
+    if (p->plays) p->reads = open_end(fx, p, group, group + ".in", "Channel extras (Lantern Audio)", from, true, true, std::strcmp(id, "stream") == 0);
     bool ok = p->plays && p->reads;
     if (!ok) close_ends(p);
     a.unlock(fx->loop);

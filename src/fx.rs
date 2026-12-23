@@ -176,6 +176,11 @@ pub fn end_out(id: &str) -> String {
     format!("{PREFIX}fxrun.{id}.out")
 }
 
+/// The helper's ear on the mic.
+pub fn ear() -> String {
+    format!("{PREFIX}fxrun.ear.in")
+}
+
 /// Where a lane's sound comes from and where the helper plays it.
 pub fn way(id: &str) -> (String, String) {
     match CHANNELS.iter().position(|c| *c == id) {
@@ -198,6 +203,17 @@ fn ready(g: &Graph, id: &str) -> bool {
     let (from, to) = way(id);
     sends(g, &from, &end_in(id)) && sends(g, &end_out(id), &to)
 }
+
+/// Sound already runs all the way through it (and to its ear), so moving the
+/// mixer's sound over doesn't have to wait for anything to wake up.
+fn warm(g: &Graph, id: &str, mic: Option<&str>) -> bool {
+    let runs = |n: &str| g.by_name(n).is_some_and(|n| !n.resting);
+    runs(&end_in(id)) && runs(&end_out(id)) && runs(&sink(id)) && mic.is_none_or(|m| sends(g, m, &ear()) && runs(&ear()))
+}
+
+/// How long to wait for that. With nothing playing it may never run, and
+/// then nobody hears the move either.
+const WARM_UP: Duration = Duration::from_secs(3);
 
 /// Any of the mixer's own sound takes this lane now.
 fn used(g: &Graph, id: &str) -> bool {
@@ -222,6 +238,8 @@ struct Lane {
     set: LaneSet,
     /// The mixer's sound goes through it, so it can do its work.
     live: bool,
+    /// Its sound was sent this way (and may not have got there yet).
+    sent: bool,
     leaving: Option<Instant>,
     /// When it was last working, or asked for.
     since: Instant,
@@ -231,6 +249,9 @@ struct Lane {
 #[derive(Default)]
 pub struct Runner {
     lanes: BTreeMap<String, Lane>,
+    /// Listen to this mic instead of the Beacn one (for the live test).
+    #[cfg(test)]
+    pub ear_on: Option<String>,
 }
 
 /// What one look came to.
@@ -254,11 +275,14 @@ impl Runner {
         // has to wait for the next sound restart.
         wanted.retain(|id, _| g.by_name(&sink(id)).is_some());
         for (id, set) in &wanted {
-            let l = self.lanes.entry(id.clone()).or_insert_with(|| Lane { set: set.clone(), live: false, leaving: None, since: now });
+            let l = self.lanes.entry(id.clone()).or_insert_with(|| Lane { set: set.clone(), live: false, sent: false, leaving: None, since: now });
             l.set = set.clone();
             l.leaving = None;
         }
         let mut out = Look::default();
+        let mic = g.beacn_mic().map(|n| n.name.clone());
+        #[cfg(test)]
+        let mic = self.ear_on.clone().or(mic);
         self.lanes.retain(|id, l| {
             let used = used(g, id);
             let ready = ready(g, id);
@@ -271,7 +295,15 @@ impl Runner {
                 }
                 out.soon = true;
             }
-            let through = ready && l.leaving.is_none_or(|t| now.duration_since(t) < EASE_OFF);
+            // It moves over once the way through runs, and then stays.
+            let ear = mic.as_deref().filter(|_| l.set.duck.is_some());
+            let moves = l.sent || warm(g, id, ear) || now.saturating_duration_since(l.since) >= WARM_UP;
+            let through = ready && moves && l.leaving.is_none_or(|t| now.duration_since(t) < EASE_OFF);
+            l.sent = through;
+            if ear.is_some() {
+                // The ear is opened now, not once the sound is there.
+                out.orders.mic.clone_from(&mic);
+            }
             if l.live && !ready {
                 out.lost.push(id.clone());
             }
@@ -285,12 +317,14 @@ impl Runner {
             if through {
                 out.through.push(id.clone());
             }
-            out.orders.lanes.insert(id.clone(), if l.live { l.set.clone() } else { l.set.flat() });
+            out.orders.lanes.insert(id.clone(), if l.live || id == STREAM {
+                // (A limiter only turns down, so it's at work from the start.)
+                l.set.clone()
+            } else {
+                l.set.flat()
+            });
             true
         });
-        if out.orders.lanes.values().any(|l| l.duck.is_some()) {
-            out.orders.mic = g.beacn_mic().map(|n| n.name.clone());
-        }
         out
     }
 }
@@ -435,6 +469,37 @@ mod tests {
         let look = go(&mut p, &mut r, &m, t);
         assert!(look.through.len() == 2 && look.orders.lanes["game"] == LaneSet::default());
         assert!(heard_through(&mut p, "game"));
+    }
+
+    #[test]
+    fn sound_moves_over_only_once_the_way_through_runs() {
+        let (mut p, mut m) = (loaded("warm"), Mixer::default());
+        (m.fx.ch[2].duck, m.fx.limit) = (true, true);
+        let look = |p: &mut Pretend, r: &mut Runner, resting: &[String], now: Instant| {
+            let mut g = parse(&p.dump().unwrap());
+            for n in g.nodes.iter_mut().filter(|n| resting.contains(&n.name)) {
+                n.resting = true;
+            }
+            let look = r.look(&g, &m.fx, now);
+            p.extras(&look.orders).unwrap();
+            look
+        };
+        let t = Instant::now();
+        let mut r = Runner::default();
+        let first = look(&mut p, &mut r, &[], t);
+        assert!(first.orders.mic.is_some() && first.orders.lanes["chat"].duck.is_none(), "the ear opens first, and nothing dips yet");
+        assert!(first.orders.lanes[STREAM].limit.is_some(), "a limiter works before any sound reaches it");
+        // Either lane waits for its own way through, the dip for its ear too.
+        assert_eq!(look(&mut p, &mut r, &[ear(), sink(STREAM)], t).through, Vec::<String>::new());
+        assert_eq!(look(&mut p, &mut r, &[ear()], t).through, [STREAM]);
+        assert_eq!(look(&mut p, &mut r, &[sink(STREAM)], t).through, ["chat", STREAM], "once moved, it stays");
+        assert_eq!(look(&mut p, &mut r, &[end_in("chat"), ear()], t).through, ["chat", STREAM]);
+        // With nothing playing it may never run: moved after a while.
+        let mut r = Runner::default();
+        let asleep = [end_in("chat"), end_out(STREAM)];
+        look(&mut p, &mut r, &asleep, t);
+        assert!(look(&mut p, &mut r, &asleep, t).through.is_empty());
+        assert_eq!(look(&mut p, &mut r, &asleep, t + WARM_UP).through, ["chat", STREAM]);
     }
 
     #[test]
