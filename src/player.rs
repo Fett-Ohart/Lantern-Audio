@@ -167,6 +167,10 @@ mod tests {
         let mut hear = Capture::new("pretend_headphones", true).expect("a capture of the headphones");
         std::thread::sleep(std::time::Duration::from_millis(700));
         while hear.take_block().is_some() {}
+        // Anything else playing there would be counted as the beep.
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let other = std::iter::from_fn(|| hear.take_block()).flatten().map(|s| (s as i32).abs()).max();
+        assert!(other.is_none_or(|x| x < 4), "the headphones should be silent first: {other:?}");
         p.play(&beep(true, 1000.0, -20.0), false);
         assert!(p.busy());
         let (mut left, mut right) = (0i32, 0i32);

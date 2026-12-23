@@ -88,9 +88,11 @@ timeout 90 dbus-run-session -- sh -c '
         pw-play --target lantern_audio.channel.chat tone.wav > /dev/null 2>&1 & T=$!
         "$LIVE" --ignored --exact --nocapture meters::tests::live_meters_on_a_real_pipewire > meters.txt 2>&1 || true
         "$LIVE" --ignored --exact --nocapture link_audio::tests::live_link_sound_on_a_real_pipewire > linksound.txt 2>&1 || true
+        kill $T 2>/dev/null || true
+        # The tone is off by now: it plays in the headphones too, through
+        # Your mix, and would be heard along with the beep.
         "$LIVE" --ignored --exact --nocapture player::tests::live_player_on_a_real_pipewire > player.txt 2>&1 || true
         "$LIVE" --ignored --exact --nocapture mic_test_hub::tests::live_recording_on_a_real_pipewire > mictest.txt 2>&1 || true
-        kill $T 2>/dev/null || true
     fi
     # Unplug the mic and the headphones, with another mic about and a Lantern
     # channel as the default output: the routes must go quiet, not pick up
