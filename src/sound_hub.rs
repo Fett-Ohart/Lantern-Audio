@@ -37,6 +37,8 @@ pub mod qobject {
         /// loaded; the update is used after a restart.
         #[qproperty(bool, update_pending)]
         #[qproperty(bool, default_outputs)]
+        /// The Voice chat mix is the computer's default mic.
+        #[qproperty(bool, default_mic)]
         /// The Beacn mic's level is put back when another app moves it.
         #[qproperty(bool, mic_level_lock)]
         /// New apps are sorted into channels by what they are.
@@ -153,6 +155,16 @@ pub mod qobject {
         /// back the one there was before.
         #[qinvokable]
         fn set_default_outputs_by_user(self: Pin<&mut SoundHub>, on: bool);
+
+        /// Make the Voice chat mix the computer's default mic, or put back
+        /// the one from before.
+        #[qinvokable]
+        fn set_default_mic_by_user(self: Pin<&mut SoundHub>, on: bool);
+
+        /// The computer's default mic as PipeWire last reported it (for the
+        /// self-test).
+        #[qinvokable]
+        fn default_mic_now(self: &SoundHub) -> QString;
 
         /// Turn the meters' listeners on while a window that shows meters
         /// is open, and off again (they're passive, but there's no need to
@@ -293,6 +305,8 @@ fn shown_state(enabled: bool, loaded: bool, settling: bool) -> &'static str {
 
 /// The System channel, in the device file's numbering.
 const SYSTEM: usize = 5;
+/// The Voice chat mix, by its place in `MIXES`.
+const VOICE_CHAT: usize = 2;
 
 const NOT_FOUND: &str = "Lantern Audio couldn't find PipeWire, the sound system it works with. Most Linux desktops have it; if yours doesn't, sound devices can't be used.";
 const RESTART_FAILED: &str = "Your computer's sound couldn't be restarted from here. Log out and back in, and the change takes effect.";
@@ -305,6 +319,7 @@ pub struct SoundHubRust {
     rename_pending: bool,
     update_pending: bool,
     default_outputs: bool,
+    default_mic: bool,
     sort_apps: bool,
     mic_level_lock: bool,
     outputs_json: QString,
@@ -350,6 +365,7 @@ impl Default for SoundHubRust {
             rename_pending: false,
             update_pending: false,
             default_outputs: saved.default_outputs,
+            default_mic: saved.default_mic,
             sort_apps: saved.sort_apps,
             mic_level_lock: saved.mic_level_lock,
             outputs_json: QString::from("[]"),
@@ -828,6 +844,9 @@ impl qobject::SoundHub {
         if !on && *self.default_outputs() {
             self.as_mut().set_default_outputs_by_user(false);
         }
+        if !on && *self.default_mic() {
+            self.as_mut().set_default_mic_by_user(false);
+        }
         self.as_mut().set_enabled(on);
         // A restart asked for before this doesn't load the change.
         self.as_mut().rs().restart_asked = false;
@@ -1101,6 +1120,28 @@ impl qobject::SoundHub {
         self.save();
         self.as_mut().set_default_outputs(on);
         self.send(Job::Change(change));
+    }
+
+    pub fn set_default_mic_by_user(mut self: Pin<&mut Self>, on: bool) {
+        if on == self.rust().saved.default_mic {
+            self.as_mut().set_default_mic(on);
+            return;
+        }
+        let change = if on {
+            let before = self.rust().graph.configured_mic.clone().filter(|d| !d.starts_with(pw_config::PREFIX));
+            self.as_mut().rs().saved.previous_mic = before;
+            Change::DefaultMic(Some(pw_config::mix_mic_node(VOICE_CHAT)))
+        } else {
+            Change::DefaultMic(self.rust().saved.previous_mic.clone())
+        };
+        self.as_mut().rs().saved.default_mic = on;
+        self.save();
+        self.as_mut().set_default_mic(on);
+        self.send(Job::Change(change));
+    }
+
+    pub fn default_mic_now(&self) -> QString {
+        QString::from(self.rust().graph.configured_mic.as_deref().unwrap_or(""))
     }
 
     /// Point the meters at the nodes there are now.

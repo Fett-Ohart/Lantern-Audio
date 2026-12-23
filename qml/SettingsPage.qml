@@ -322,6 +322,19 @@ Flickable {
         Row {
             visible: SoundHub.enabled; spacing: 10
             Toggle {
+                objectName: "defaultmic"
+                label: "Use Lantern Audio's Voice chat mic as my default microphone"
+                checked: SoundHub.default_mic
+                onToggled: (on) => SoundHub.set_default_mic_by_user(on)
+            }
+            Info {
+                name: "defaultmic"; anchors.verticalCenter: parent.verticalCenter
+                text: "Voice chat apps that don't let you pick a microphone then hear your Voice chat mix: your mic, and anything else you tick for it on the Routing page. Turning this off puts back the microphone you had before."
+            }
+        }
+        Row {
+            visible: SoundHub.enabled; spacing: 10
+            Toggle {
                 objectName: "sortapps"
                 label: "Sort new apps into channels for me"
                 checked: SoundHub.sort_apps

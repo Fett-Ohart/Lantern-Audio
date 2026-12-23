@@ -43,6 +43,8 @@ pub struct Graph {
     pub nodes: Vec<Node>,
     /// The output the user picked as the computer's default, by node name.
     pub configured_default: Option<String>,
+    /// The same for the default mic.
+    pub configured_mic: Option<String>,
     /// The running PipeWire's cookie (a random number each time PipeWire
     /// starts), when pw-dump gave it. A new cookie means PipeWire restarted,
     /// even if nothing here asked it to.
@@ -204,6 +206,7 @@ pub fn parse(dump: &str) -> Graph {
     let mut nodes: BTreeMap<u64, Node> = BTreeMap::new();
     let mut links = Vec::new();
     let mut configured_default = None;
+    let mut configured_mic = None;
     let mut cookie = None;
     let mut forced_rate = None;
     for o in &objects {
@@ -262,6 +265,9 @@ pub fn parse(dump: &str) -> Graph {
                 if m.get("key").and_then(|v| v.as_str()) == Some("default.configured.audio.sink") {
                     configured_default = m.get("value").and_then(|v| v.get("name")).and_then(|v| v.as_str()).map(String::from);
                 }
+                if m.get("key").and_then(|v| v.as_str()) == Some("default.configured.audio.source") {
+                    configured_mic = m.get("value").and_then(|v| v.get("name")).and_then(|v| v.as_str()).map(String::from);
+                }
             }
         }
     }
@@ -273,7 +279,7 @@ pub fn parse(dump: &str) -> Graph {
             from.sends_to.push(to);
         }
     }
-    Graph { nodes: nodes.into_values().collect(), configured_default, cookie, forced_rate, mic_pick: None }
+    Graph { nodes: nodes.into_values().collect(), configured_default, configured_mic, cookie, forced_rate, mic_pick: None }
 }
 
 /// One change to the running graph.
@@ -295,6 +301,8 @@ pub enum Change {
     Forget { id: u32 },
     /// The computer's default output: a node name, or back to the desktop's choice.
     Default(Option<String>),
+    /// The computer's default mic (None: let the desktop pick).
+    DefaultMic(Option<String>),
 }
 
 impl Change {
@@ -310,6 +318,7 @@ impl Change {
             Change::SourceMute { id, .. } => format!("mic mute of node {id}"),
             Change::Forget { id } => format!("forget where node {id} goes"),
             Change::Default(_) => "default output".to_string(),
+            Change::DefaultMic(_) => "default mic".to_string(),
         }
     }
 }
@@ -546,6 +555,9 @@ pub struct SoundSaved {
     pub apps_left: Vec<String>,
     /// "Make Lantern channels my default outputs".
     pub default_outputs: bool,
+    /// The same for the default mic: the Voice chat mix.
+    pub default_mic: bool,
+    pub previous_mic: Option<String>,
     /// The default output before that was turned on, to put it back.
     pub previous_default: Option<String>,
     /// "Mute the mic" for a real Mic or Studio. The device has no mute of
@@ -666,6 +678,8 @@ pub fn load(path: &Path) -> SoundSaved {
         apps,
         default_outputs: v.get("default_outputs").and_then(|v| v.as_bool()).unwrap_or(false),
         previous_default: name("previous_default"),
+        default_mic: v.get("default_mic").and_then(|v| v.as_bool()).unwrap_or(false),
+        previous_mic: name("previous_mic"),
         mic_muted: v.get("mic_muted").and_then(|v| v.as_bool()).unwrap_or(false),
         mic_from: name("mic_from"),
         mic_level_lock: v.get("mic_level_lock").and_then(|v| v.as_bool()).unwrap_or(false),
@@ -684,6 +698,7 @@ pub fn store(path: &Path, s: &SoundSaved) -> std::io::Result<()> {
     let v = json!({ "mixer": s.mixer.to_json(), "listen_on": s.listen_on, "apps": s.apps,
                     "listen_second": s.listen_second, "listen_levels": s.listen_levels, "listen_level_of": s.listen_level_of,
                     "default_outputs": s.default_outputs, "previous_default": s.previous_default,
+                    "default_mic": s.default_mic, "previous_mic": s.previous_mic,
                     "mic_muted": s.mic_muted, "port_out_mix": s.port_out_mix, "port_in_channel": s.port_in_channel,
                     "rate": s.rate.code(), "mic_from": s.mic_from,
                     "mic_level_lock": s.mic_level_lock, "sort_apps": s.sort_apps, "apps_left": s.apps_left });
@@ -974,6 +989,11 @@ impl Tools for Real {
                 run("pw-metadata", &["-n", "default", "0", "default.configured.audio.sink", &v, "Spa:String:JSON"], t)
             }
             Change::Default(None) => run("pw-metadata", &["-n", "default", "-d", "0", "default.configured.audio.sink"], t),
+            Change::DefaultMic(Some(name)) => {
+                let v = json!({ "name": name }).to_string();
+                run("pw-metadata", &["-n", "default", "0", "default.configured.audio.source", &v, "Spa:String:JSON"], t)
+            }
+            Change::DefaultMic(None) => run("pw-metadata", &["-n", "default", "-d", "0", "default.configured.audio.source"], t),
         }
         .map(|_| ())
     }
@@ -1016,6 +1036,7 @@ impl Pretend {
             p.add(name, app, "Stream/Output/Audio", app);
         }
         p.graph.configured_default = Some("alsa_output.pci-0000_00_1f.3.analog-stereo".into());
+        p.graph.configured_mic = Some("alsa_input.usb-Beacn_Studio_LA0001-00.mono-fallback".into());
         p.graph.cookie = Some(1);
         p.settle();
         if p.config.as_ref().is_some_and(|c| c.exists()) {
@@ -1091,6 +1112,9 @@ impl Tools for Pretend {
             }
         }
         let mut meta = Vec::new();
+        if let Some(d) = &self.graph.configured_mic {
+            meta.push(json!({ "subject": 0, "key": "default.configured.audio.source", "type": "Spa:String:JSON", "value": { "name": d } }));
+        }
         if let Some(d) = &self.graph.configured_default {
             meta.push(json!({ "subject": 0, "key": "default.configured.audio.sink", "type": "Spa:String:JSON", "value": { "name": d } }));
         }
@@ -1119,6 +1143,10 @@ impl Tools for Pretend {
             }
             Change::Default(d) => {
                 self.graph.configured_default = d.clone();
+                Ok(())
+            }
+            Change::DefaultMic(d) => {
+                self.graph.configured_mic = d.clone();
                 Ok(())
             }
             Change::ForceRate(r) => {
@@ -1869,7 +1897,7 @@ mod tests {
                     t.apply(x).expect("change");
                 }
                 last = c.iter().map(|x| {
-                    let id = match x { Change::Target { id, .. } | Change::Level { id, .. } | Change::Mute { id, .. } | Change::SourceMute { id, .. } | Change::Forget { id } => *id, Change::Default(_) | Change::ForceRate(_) => 0 };
+                    let id = match x { Change::Target { id, .. } | Change::Level { id, .. } | Change::Mute { id, .. } | Change::SourceMute { id, .. } | Change::Forget { id } => *id, Change::Default(_) | Change::DefaultMic(_) | Change::ForceRate(_) => 0 };
                     let n = g.nodes.iter().find(|n| n.id == id);
                     format!("{x:?} on {:?} now {:?}", n.map(|n| &n.name), n.map(|n| (&n.sends_to, n.level, n.muted)))
                 }).collect();

@@ -23,6 +23,7 @@ Item {
     property var sizeBefore: [0, 0]
     property string simStudio: ""
     property string twin: ""
+    property string micBefore: ""
     property real twinGain: 0
     property string fwOwn: ""
     property string simMic: ""
@@ -816,7 +817,16 @@ Item {
         step("", function () { find("defaultoutputs").flip() })
         waitFor("turning it off puts back the output there was before", function () { return !SoundHub.default_outputs && SoundHub.default_output() === "alsa_output.pci-0000_00_1f.3.analog-stereo" },
                 function () { return SoundHub.default_output() })
-        step("", function () { find("defaultoutputs").flip() })
+        step("default mic", function () {
+            st.micBefore = SoundHub.default_mic_now()
+            find("defaultmic").flip()
+        })
+        waitFor("the Voice chat mix can be the default mic", function () { return SoundHub.default_mic && SoundHub.default_mic_now() === "lantern_audio.mic.voicechat" },
+                function () { return SoundHub.default_mic_now() })
+        step("", function () { find("defaultmic").flip() })
+        waitFor("and the mic from before comes back", function () { return !SoundHub.default_mic && st.micBefore !== "" && SoundHub.default_mic_now() === st.micBefore },
+                function () { return SoundHub.default_mic_now() })
+        step("", function () { find("defaultoutputs").flip(); find("defaultmic").flip() })
         waitFor("on again for the next check", function () { return SoundHub.default_output() === "lantern_audio.channel.system" })
         step("turn sound devices off", function () {
             find("soundswitch").flip()
@@ -825,6 +835,7 @@ Item {
         })
         waitFor("turning sound devices off puts back the default output", function () { return SoundHub.default_output() === "alsa_output.pci-0000_00_1f.3.analog-stereo" },
                 function () { return SoundHub.default_output() })
+        waitFor("and the default mic", function () { return !SoundHub.default_mic && SoundHub.default_mic_now() === st.micBefore }, function () { return SoundHub.default_mic_now() })
         waitFor("a restart is offered to remove the channels", function () { return SoundHub.state === "restart" && shown(find("soundrestart")) })
         step("", function () { SoundHub.restart_sound() })
         waitFor("after the restart the channels are gone", function () { return SoundHub.state === "off" && MixState.liveAppNames[3].length === 0 },
