@@ -30,6 +30,26 @@ Linux.
 > [Known issues](#known-issues) for what's still open, and
 > [How to help](#how-to-help) if you'd like to pitch in.
 
+## Handy extras
+
+- **Two of the same device:** each keeps its own settings and says which one
+  it is. If Lantern Audio met them the wrong way round, one press swaps them.
+- **Shortcut keys:** mute the mic, change your listening volume, swap listening
+  devices or mute the stream, from any app. Off until you turn them on in
+  Settings; your desktop asks first and lets you pick the keys.
+- **For scripts and button boxes:** turn on "Let other programs on this PC
+  control Lantern Audio" in Settings, then `lantern-audio do mic toggle`.
+  `lantern-audio do help` lists the rest. It works only for you, on this PC,
+  and never over the network.
+- **Sorting apps into channels** by what they are, if you turn it on. Moving
+  one yourself always wins.
+- **Keep my mic's level**, for when other apps keep turning it down, and a
+  guide that says whether your voice is loud enough.
+- **A bug report you can read first:** it's only ever copied by you, never
+  sent, and leaves out serial numbers, addresses and names.
+
+These are tested with pretend devices, not on real Beacn gear yet.
+
 ## Lantern Link
 
 Lantern Link is its own product: a private, locked way to send sound between
