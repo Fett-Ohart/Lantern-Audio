@@ -52,8 +52,23 @@ Item {
         const now = MixState.chans.get(i).you
         const goals = Object.assign({}, rising)
         delete goals[i]
-        if (to > now + 0.05) { goals[i] = to; rising = goals; rise.start(); step(i, now + 0.05) }
-        else { rising = goals; step(i, to) }
+        if (to > now) { goals[i] = to; wrote[i] = now }
+        rising = goals
+        if (to <= now) step(i, to)
+        // One step at once, and the rest from the timer only: asking again
+        // and again (a key held down, a script) never makes it faster.
+        else if (!rise.running) { rise.start(); climb() }
+    }
+    function climb() {
+        const goals = Object.assign({}, rising)
+        for (const i in goals) {
+            const now = MixState.chans.get(Number(i)).you
+            // Moved by hand meanwhile: that wins.
+            if (Math.abs(now - wrote[i]) > 0.001) { delete goals[i]; continue }
+            step(Number(i), Math.min(goals[i], now + 0.05))
+            if (now + 0.05 >= goals[i]) delete goals[i]
+        }
+        rising = goals
     }
     property var wrote: ({})
     function step(i, v) {
@@ -65,18 +80,8 @@ Item {
     Timer {
         id: rise
         interval: 120; repeat: true
-        onTriggered: {
-            const goals = Object.assign({}, bridge.rising)
-            for (const i in goals) {
-                const now = MixState.chans.get(Number(i)).you
-                // Moved by hand meanwhile: that wins.
-                if (Math.abs(now - bridge.wrote[i]) > 0.001) { delete goals[i]; continue }
-                bridge.step(Number(i), Math.min(goals[i], now + 0.05))
-                if (now + 0.05 >= goals[i]) delete goals[i]
-            }
-            bridge.rising = goals
-            if (Object.keys(goals).length === 0) stop()
-        }
+        // Stops a beat after the last step, so the next request waits too.
+        onTriggered: if (Object.keys(bridge.rising).length === 0) stop(); else bridge.climb()
     }
 
     // Gives "ok", "ok <text>" or "no <why>".
@@ -101,7 +106,14 @@ Item {
         }
         const i = channel(a.channel)
         if (i < 0) return noChannel(a.channel)
-        if (a.do === "mute") { mute(i, a.how, a.mix); return "ok" }
+        if (a.do === "mute") {
+            mute(i, a.how, a.mix)
+            // "Unmute" everywhere goes back to how it was before, so a mute
+            // made by hand in one mix stays. Say so.
+            if (a.how !== "unmute" || a.mix !== "all") return "ok"
+            const you = MixState.mutedIn(i, "you"), stream = MixState.mutedIn(i, "stream")
+            return you ? "ok Still muted in Your mix. Add \"you\" to unmute it there." : stream ? "ok Still muted on the stream. Add \"stream\" to unmute it there." : "ok"
+        }
         if (a.do === "volume") {
             const c = MixState.chans.get(i)
             // A second press while it's still rising adds to where it's going.

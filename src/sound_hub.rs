@@ -426,6 +426,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
     let mut mic_lock = None;
     let mut level_lock = sg::MicLevelLock::default();
     let mut mic_pick: Option<String> = None;
+    let mut mic_used: Option<String> = None;
     // The cookie of the PipeWire last read: a new one means PipeWire
     // restarted (maybe not from here), so apps' serials start again.
     let mut cookie: Option<u64> = None;
@@ -504,7 +505,10 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             every = Duration::from_secs(1);
             continue;
         }
-        graph.mic_pick.clone_from(&mic_pick);
+        // Nothing picked: stay with the one already in use, so another one
+        // plugged in never takes over (PipeWire's order isn't theirs).
+        graph.mic_pick = mic_pick.clone().or(mic_used.clone());
+        mic_used = graph.beacn_mic().map(|n| n.name.clone()).or(mic_used);
         // PipeWire restarted since the last read, even from outside (say
         // `systemctl --user restart pipewire`): its serials start again, so
         // a new app could have the serial of one handled before and be
@@ -612,7 +616,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             let again = sg::parse(&text);
             if !again.nodes.is_empty() {
                 graph = again;
-                graph.mic_pick.clone_from(&mic_pick);
+                graph.mic_pick = mic_pick.clone().or(mic_used.clone());
             }
         }
         report(Report { graph: Some(graph), problem: problem.take(), restarted: std::mem::take(&mut restarted), settling });
@@ -750,9 +754,22 @@ impl qobject::SoundHub {
         let first = !self.rust().read;
         let listen_before = sg::listening_device(&self.rust().graph, self.rust().saved.listen_on.as_deref());
         let mut g = g;
-        g.mic_pick = self.rust().saved.mic_from.clone();
+        let mut keep_mic = false;
+        if self.rust().saved.mic_from.is_some() {
+            g.mic_pick = self.rust().saved.mic_from.clone();
+        } else if sg::beacn_mics(&g).count() > 1 {
+            // Two for the first time: the one in use stays the mixer's, also
+            // after the next login, until the person picks.
+            self.as_mut().rs().saved.mic_from = g.beacn_mic().map(|n| n.name.clone());
+            keep_mic = true;
+        }
         self.as_mut().rs().graph = g;
         self.as_mut().rs().read = true;
+        if keep_mic {
+            self.save();
+            let job = self.sync_job();
+            self.as_mut().send(job);
+        }
         let g = &self.rust().graph;
         let loaded = g.has_lantern();
         let enabled = *self.enabled();
@@ -1056,9 +1073,9 @@ impl qobject::SoundHub {
             return;
         }
         if on {
-            let mut now = Default::default();
-            sg::learn_mic_levels(&self.rust().graph, &mut now);
-            self.as_mut().rs().saved.mic_levels = now;
+            // The next look at PipeWire, asked for below, fills them in: what
+            // was last seen can be seconds old.
+            self.as_mut().rs().saved.mic_levels.clear();
         }
         self.as_mut().rs().saved.mic_level_lock = on;
         self.as_mut().set_mic_level_lock(on);
@@ -1123,6 +1140,7 @@ impl qobject::SoundHub {
             self.as_mut().set_default_outputs(on);
             return;
         }
+        let put_back = sg::put_default_back(self.rust().graph.configured_default.as_deref(), self.rust().saved.previous_default.as_deref());
         let change = if on {
             // Remember what it was, unless it was already one of ours.
             let before = self.rust().graph.configured_default.clone().filter(|d| !d.starts_with(pw_config::PREFIX));
@@ -1134,7 +1152,9 @@ impl qobject::SoundHub {
         self.as_mut().rs().saved.default_outputs = on;
         self.save();
         self.as_mut().set_default_outputs(on);
-        self.send(Job::Change(change));
+        if on || put_back {
+            self.send(Job::Change(change));
+        }
     }
 
     pub fn set_default_mic_by_user(mut self: Pin<&mut Self>, on: bool) {
@@ -1142,6 +1162,7 @@ impl qobject::SoundHub {
             self.as_mut().set_default_mic(on);
             return;
         }
+        let put_back = sg::put_default_back(self.rust().graph.configured_mic.as_deref(), self.rust().saved.previous_mic.as_deref());
         let change = if on {
             let before = self.rust().graph.configured_mic.clone().filter(|d| !d.starts_with(pw_config::PREFIX));
             self.as_mut().rs().saved.previous_mic = before;
@@ -1152,7 +1173,9 @@ impl qobject::SoundHub {
         self.as_mut().rs().saved.default_mic = on;
         self.save();
         self.as_mut().set_default_mic(on);
-        self.send(Job::Change(change));
+        if on || put_back {
+            self.send(Job::Change(change));
+        }
     }
 
     pub fn default_mic_now(&self) -> QString {
@@ -1327,6 +1350,37 @@ mod tests {
         fn restart(&mut self) -> Result<(), String> {
             self.0.restart()
         }
+    }
+
+    /// Two Beacn mics: which are plugged in now, by PipeWire's number.
+    struct Mics(std::sync::Arc<std::sync::Mutex<Vec<(u32, &'static str)>>>);
+    impl Tools for Mics {
+        fn dump(&mut self) -> Result<String, String> {
+            let list: Vec<_> = self.0.lock().unwrap().iter().map(|(id, n)| serde_json::json!({ "id": id, "type": "PipeWire:Interface:Node", "info": { "props": { "node.name": format!("alsa_input.usb-BEACN_{n}-00.mono-fallback"), "media.class": "Audio/Source", "object.serial": id } } })).collect();
+            Ok(serde_json::json!(list).to_string())
+        }
+        fn apply(&mut self, _: &crate::sound_graph::Change) -> Result<(), String> {
+            Ok(())
+        }
+        fn restart(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn another_mic_plugged_in_never_takes_over_the_mixer() {
+        let there = std::sync::Arc::new(std::sync::Mutex::new(vec![(60, "Mic_A")]));
+        let (jobs, reports) = run_worker(Box::new(Mics(there.clone())));
+        let used = |r: &super::Report| r.graph.as_ref().and_then(|g| g.beacn_mic()).map(|n| n.id);
+        let next = || {
+            jobs.send(sync(false)).unwrap();
+            used(&reports.recv_timeout(std::time::Duration::from_secs(8)).expect("a report"))
+        };
+        assert_eq!(next(), Some(60));
+        *there.lock().unwrap() = vec![(45, "Studio_B"), (60, "Mic_A")];
+        assert_eq!(next(), Some(60), "a lower number doesn't make it the mixer's");
+        *there.lock().unwrap() = vec![(45, "Studio_B"), (71, "Mic_A")];
+        assert_eq!(next(), Some(71), "known by its name, not its number");
     }
 
     #[test]
