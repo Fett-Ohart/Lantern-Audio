@@ -573,6 +573,24 @@ mod tests {
     }
 
     #[test]
+    fn a_warm_lane_waits_while_its_held() {
+        let (mut p, mut r, mut m) = (loaded("held"), Runner::default(), Mixer::default());
+        m.fx.ch[2].gate = true;
+        let t = Instant::now();
+        let mut look = |hold: bool, now: Instant| {
+            let g = parse(&p.dump().unwrap());
+            let l = r.look(&g, &m.fx, &[], hold, now);
+            p.extras(&l.orders).unwrap();
+            l.through
+        };
+        for late in [Duration::ZERO, WARM_UP * 2] {
+            assert!(look(true, t).is_empty() && look(true, t + late).is_empty());
+        }
+        assert_eq!(look(false, t), ["chat"]);
+        assert_eq!(look(true, t), ["chat"], "once moved, it stays");
+    }
+
+    #[test]
     fn a_channel_added_back_waits_for_the_restart_and_opens_no_mic() {
         let (mut p, mut r, mut m) = (loaded("back"), Runner::default(), Mixer::default());
         m.fx.ch[2].duck = true;

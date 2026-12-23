@@ -1057,9 +1057,10 @@ const RISE: f32 = 0.05;
 /// a step: Main Out, and each channel's way into Your mix. The channels in
 /// `silent` (or the Stream mix, by its lane's name) were just silent,
 /// whatever the graph says. With `everyone`, the other mixes are held back
-/// the same way, but never the mic: a voice mustn't fade in. True while
-/// there's more to come.
-pub fn climb(g: &Graph, changes: &mut Vec<Change>, silent: &[String], everyone: bool) -> bool {
+/// the same way, but never the mic: a voice mustn't fade in. The channels in
+/// `waiting` are on their way back from a lane that broke: they stay down
+/// until their sound is linked again. True while there's more to come.
+pub fn climb(g: &Graph, changes: &mut Vec<Change>, silent: &[String], waiting: &[String], everyone: bool) -> bool {
     let mut more = false;
     let off = pw_config::off_node();
     for n in &g.nodes {
@@ -1077,14 +1078,10 @@ pub fn climb(g: &Graph, changes: &mut Vec<Change>, silent: &[String], everyone: 
         if mute.unwrap_or(n.muted == Some(true)) || !to.unwrap_or(plays) {
             continue;
         }
-        // Nothing reaches its other end yet, or it's still to come back from
-        // a lane: it stays down until the sound is really there.
         let unfed = route.is_some_and(|(ch, mix)| {
             let end = format!("{PREFIX}route.{ch}.{mix}.in");
-            let moving = g.by_name(&end).is_some_and(|e| changes.iter().any(|c| matches!(c, Change::Target { id, to } if *id == e.id && !to.starts_with(&format!("{PREFIX}fx.")))));
-            // (A channel that isn't loaded at all has no sound to wait for.)
-            let loaded = CHANNELS.iter().skip(1).position(|c| *c == ch).is_some_and(|i| g.by_name(&pw_config::channel_node(i + 1)).is_some());
-            loaded && (moving || !g.nodes.iter().any(|s| s.sends_to.contains(&end)))
+            let moving = g.by_name(&end).is_some_and(|e| changes.iter().any(|c| matches!(c, Change::Target { id, .. } if *id == e.id)));
+            waiting.iter().any(|w| w == ch) && (moving || !g.nodes.iter().any(|s| s.sends_to.contains(&end)))
         });
         let hushed = unfed || route.is_some_and(|(ch, mix)| silent.iter().any(|s| s == ch || s == crate::fx::STREAM && mix == MIXES[1]));
         let now = if n.muted == Some(true) || !plays || hushed { 0.0 } else { n.level.unwrap_or(0.0) };
@@ -1093,7 +1090,12 @@ pub fn climb(g: &Graph, changes: &mut Vec<Change>, silent: &[String], everyone: 
         if want.is_some_and(|w| w > now + RISE + 0.005) {
             let step = Change::Level { id: n.id, level: now + RISE };
             match at {
+                // (There already, as it's still waiting.)
+                Some(i) if close(n.level, now + RISE) => {
+                    changes.remove(i);
+                }
                 Some(i) => changes[i] = step,
+                None if close(n.level, now + RISE) => {}
                 None => changes.push(step),
             }
             more = true;
@@ -1390,11 +1392,15 @@ pub struct Pretend {
     /// The extras' helper: what it was last told, and whether it's to fail.
     pub orders: crate::fx::Orders,
     pub helper_fails: bool,
+    /// The old link goes at once and the new one comes only a few looks
+    /// later, as on a busy PipeWire: (looks left, node, target).
+    pub slow_links: bool,
+    coming: Vec<(u32, u32, String)>,
 }
 
 impl Pretend {
     pub fn new(config: Option<PathBuf>) -> Self {
-        let mut p = Pretend { graph: Graph::default(), loaded: false, next: 30, log: Vec::new(), config, orders: Default::default(), helper_fails: false };
+        let mut p = Pretend { graph: Graph::default(), loaded: false, next: 30, log: Vec::new(), config, orders: Default::default(), helper_fails: false, slow_links: false, coming: Vec::new() };
         p.add("alsa_output.usb-Beacn_Studio_LA0001-00.analog-stereo", "Beacn Studio headphones", "Audio/Sink", "");
         p.add("alsa_output.pci-0000_00_1f.3.analog-stereo", "Speakers", "Audio/Sink", "");
         p.add("alsa_input.usb-Beacn_Studio_LA0001-00.mono-fallback", "Beacn Studio mic", "Audio/Source", "");
@@ -1441,6 +1447,21 @@ impl Pretend {
             return Err(format!("no node called {to}"));
         }
         let Some(i) = self.graph.nodes.iter().position(|n| n.id == id) else { return Err("no such node".into()) };
+        if self.slow_links {
+            // (Asked again for the same: it's already on its way.)
+            if self.coming.iter().any(|c| c.1 == id && c.2 == to) {
+                return Ok(());
+            }
+            let me = self.graph.nodes[i].name.clone();
+            if me.ends_with(".in") {
+                self.graph.nodes.iter_mut().for_each(|n| n.sends_to.retain(|t| *t != me));
+            } else {
+                self.graph.nodes[i].sends_to.clear();
+            }
+            self.coming.retain(|c| c.1 != id);
+            self.coming.push((4, id, to.to_string()));
+            return Ok(());
+        }
         if self.graph.nodes[i].name.ends_with(".in") {
             // A capture stream: the source sends into it.
             let me = self.graph.nodes[i].name.clone();
@@ -1463,6 +1484,15 @@ impl Pretend {
 
 impl Tools for Pretend {
     fn dump(&mut self) -> Result<String, String> {
+        for c in &mut self.coming {
+            c.0 -= 1;
+        }
+        let there: Vec<_> = self.coming.extract_if(.., |c| c.0 == 0).collect();
+        let slow = std::mem::take(&mut self.slow_links);
+        for (_, id, to) in there {
+            let _ = self.set_target(id, &to);
+        }
+        self.slow_links = slow;
         let mut objects = Vec::new();
         if let Some(c) = self.graph.cookie {
             objects.push(json!({ "id": 0, "type": "PipeWire:Interface:Core", "info": { "cookie": c, "name": "pipewire-0" } }));
@@ -2150,7 +2180,7 @@ mod tests {
             let g = parse(&p.dump().unwrap());
             let mic = g.beacn_mic().map(|n| n.name.clone());
             let mut c = plan(&g, &m, mic.as_deref(), listening_device(&g, None).as_deref());
-            let more = climb(&g, &mut c, &std::mem::take(&mut silent), false);
+            let more = climb(&g, &mut c, &std::mem::take(&mut silent), &[], false);
             quieter_first(&g, &mut c);
             // Nothing is ever heard louder than a step more, not even
             // between two changes.
@@ -2186,15 +2216,17 @@ mod tests {
             }
         }
         let mut c = vec![Change::Level { id, level: 0.55 }];
-        assert!(climb(&g, &mut c, &[], false) && c == [Change::Level { id, level: RISE }], "{c:?}");
+        let back = ["chat".to_string()];
+        assert!(climb(&g, &mut c, &[], &back, false) && c.is_empty(), "it stays at the first step: {c:?}");
+        // One that was only cut by hand, or is moving, keeps its level.
+        let mut cut = g.clone();
+        cut.nodes.iter_mut().find(|n| n.id == id).unwrap().level = Some(0.55);
+        assert!(!climb(&cut, &mut Vec::new(), &[], &[], false));
+        let mut c = Vec::new();
+        assert!(climb(&cut, &mut c, &[], &back, false) && c == [Change::Level { id, level: RISE }]);
         g.nodes.iter_mut().find(|n| n.name == pw_config::channel_node(1)).unwrap().sends_to.push(end.into());
         let mut c = vec![Change::Level { id, level: 0.55 }];
-        assert!(climb(&g, &mut c, &[], false) && c == [Change::Level { id, level: RISE * 2.0 }], "{c:?}");
-        // A channel added back but not loaded doesn't keep it waiting.
-        let mut bare = g.clone();
-        bare.nodes.retain(|n| n.name != pw_config::channel_node(1));
-        bare.nodes.iter_mut().find(|n| n.id == id).unwrap().level = Some(0.55);
-        assert!(!climb(&bare, &mut Vec::new(), &[], false));
+        assert!(climb(&g, &mut c, &[], &back, false) && c == [Change::Level { id, level: RISE * 2.0 }], "{c:?}");
         let route = g.by_name(end).unwrap().id;
         assert_eq!((both_ends(&g, id), both_ends(&g, route), both_ends(&g, 9999)), (vec![route, id], vec![route, id], vec![9999]));
     }
@@ -2206,12 +2238,12 @@ mod tests {
         let name = |ch: &str, mix: &str| format!("{PREFIX}route.{ch}.{mix}.out");
         let g = parse(&p.dump().unwrap());
         let mut c = Vec::new();
-        assert!(!climb(&g, &mut c, &["stream".into()], false) && c.is_empty(), "only when it's for everyone");
+        assert!(!climb(&g, &mut c, &["stream".into()], &[], false) && c.is_empty(), "only when it's for everyone");
         let mut silent = vec!["stream".to_string(), "music".to_string()];
         for turn in 0..30 {
             let g = parse(&p.dump().unwrap());
             let mut c = plan(&g, &m, g.beacn_mic().map(|n| n.name.clone()).as_deref(), listening_device(&g, None).as_deref());
-            let more = climb(&g, &mut c, &std::mem::take(&mut silent), true);
+            let more = climb(&g, &mut c, &std::mem::take(&mut silent), &[], true);
             for x in &c {
                 p.apply(x).unwrap();
             }
@@ -2641,7 +2673,7 @@ mod tests {
         loop {
             let g = read(&mut t);
             let mut c = plan(&g, &m, Some("pretend_mic"), Some("pretend_headphones"));
-            let more = climb(&g, &mut c, &[], false);
+            let more = climb(&g, &mut c, &[], &[], false);
             quieter_first(&g, &mut c);
             for x in &c {
                 t.apply(x).unwrap();

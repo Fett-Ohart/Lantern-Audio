@@ -596,6 +596,8 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
     // and how many steps in a row it's been.
     let mut climbing: Option<Instant> = None;
     let mut from_silence: Vec<String> = Vec::new();
+    // Those on their way back from a lane that broke.
+    let mut returning: Vec<String> = Vec::new();
     let mut climbs = 0;
     // For the other mixes too, not only the person's own.
     let mut everyone = false;
@@ -778,7 +780,12 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
         let stranded = crate::fx::stranded(&graph);
         if !look.lost.is_empty() || !stranded.is_empty() {
             // What an extra held down comes back from silence.
-            from_silence.extend(look.lost.into_iter().chain(stranded));
+            for id in look.lost.into_iter().chain(stranded) {
+                if !returning.contains(&id) {
+                    returning.push(id.clone());
+                }
+                from_silence.push(id);
+            }
             everyone = true;
             climbing = Some(Instant::now());
             climbs = 0;
@@ -812,12 +819,13 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             // slow or failed read in the middle must not let it all go.
             if let Some(since) = climbing {
                 silenced = std::mem::take(&mut from_silence);
-                if sg::climb(&graph, &mut mix_changes, &silenced, everyone) {
+                if sg::climb(&graph, &mut mix_changes, &silenced, &returning, everyone) {
                     // (Something that isn't linked for this long is still
                     // held down, only looked at less often.)
                     climbs += 1;
                     every = if climbs < 300 { CLIMB_STEP } else { Duration::from_secs(2) };
                 } else if since.elapsed() >= CLIMB_FOR {
+                    returning.clear();
                     climbing = None;
                     everyone = false;
                 } else {
@@ -1937,6 +1945,7 @@ mod tests {
         let g = parse(&p.dump().unwrap());
         crate::pw_config::write_at(&conf, &m.layout(None, listening_device(&g, None))).unwrap();
         p.restart().unwrap();
+        let music = parse(&p.dump().unwrap()).by_name("lantern_audio.route.music.you.out").unwrap().id;
         let done = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let (jobs, reports) = run_worker(Box::new(Slow(p, done.clone())));
         let send = |m: &Mixer| jobs.send(super::Job::Sync { gentle: Default::default(), ways: vec![], mixer: Box::new(m.clone()), listen: Default::default(), apps: Default::default(), mic_muted: false, mic_from: None, mic_lock: None, fade: false, port: (None, None, vec![]), rate: crate::sound_graph::RateChoice::Auto }).unwrap();
@@ -1951,9 +1960,8 @@ mod tests {
             r.graph.is_some_and(|g| g.by_name("lantern_audio.route.music.you.out").is_some_and(|n| n.muted == Some(true)))
         }) {}
         assert!(t.elapsed() < std::time::Duration::from_secs(2), "took {:?}", t.elapsed());
-        let steps = done.lock().unwrap().iter().filter(|c| matches!(c, Change::Level { .. })).count();
-        // (The first round also sets every other route to the mixer's level.)
-        assert!(steps < 60, "{steps} levels set for one knob");
+        let steps = done.lock().unwrap().iter().filter(|c| matches!(c, Change::Level { id, .. } if *id == music)).count();
+        assert!(steps < 20, "{steps} levels set for one knob");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2079,6 +2087,8 @@ mod tests {
     struct Dies {
         p: Pretend,
         dies: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        /// Links take a while from now on.
+        slow: std::sync::Arc<std::sync::atomic::AtomicBool>,
         reads: u32,
         applied: u32,
         done: std::sync::Arc<std::sync::Mutex<Vec<crate::sound_graph::Change>>>,
@@ -2092,6 +2102,7 @@ mod tests {
             !self.dies.load(std::sync::atomic::Ordering::SeqCst)
         }
         fn dump(&mut self) -> Result<String, String> {
+            self.p.slow_links = self.slow.load(std::sync::atomic::Ordering::SeqCst);
             if self.dies.load(std::sync::atomic::Ordering::SeqCst) {
                 self.p.helper_fails = true;
                 let _ = self.p.extras(&Default::default());
@@ -2136,7 +2147,8 @@ mod tests {
         let routes = ["chat.you", "chat.stream", "music.stream"].map(|r| g.by_name(&format!("lantern_audio.route.{r}.out")).unwrap().id);
         let voice = g.by_name("lantern_audio.route.mic.stream.out").unwrap().id;
         let (dies, done) = (std::sync::Arc::<std::sync::atomic::AtomicBool>::default(), std::sync::Arc::<std::sync::Mutex<Vec<Change>>>::default());
-        let (jobs, reports) = run_worker(Box::new(Dies { p, dies: dies.clone(), reads: 0, applied: 0, done: done.clone() }));
+        let slow = std::sync::Arc::<std::sync::atomic::AtomicBool>::default();
+        let (jobs, reports) = run_worker(Box::new(Dies { p, slow: slow.clone(), dies: dies.clone(), reads: 0, applied: 0, done: done.clone() }));
         (m.fx.ch[2].duck, m.fx.limit) = (true, true);
         jobs.send(super::Job::Sync { gentle: Default::default(), ways: vec![], mixer: Box::new(m.clone()), listen: Default::default(), apps: Default::default(), mic_muted: false, mic_from: None, mic_lock: None, fade: false, port: (None, None, vec![]), rate: sg::RateChoice::Auto }).unwrap();
         assert!(wait_for(&reports, |r| r.graph.as_ref().is_some_and(|g| crate::fx::taken(g) == ["chat", "stream"])));
@@ -2149,7 +2161,8 @@ mod tests {
         while !wait_for(&reports, |r| r.graph.as_ref().is_some_and(|g| crate::fx::taken(g).is_empty() && there(g) && done.lock().unwrap().len() > 30)) {
             assert!(std::time::Instant::now() < end, "it never got back to its level");
         }
-        let done = done.lock().unwrap();
+        let log = done;
+        let done = log.lock().unwrap();
         assert!(done.len() > 100, "everything that was to go wrong did: {}", done.len());
         for id in routes {
             let levels: Vec<f32> = done.iter().filter_map(|c| if let Change::Level { id: i, level } = c { (*i == id).then_some(*level) } else { None }).collect();
@@ -2160,6 +2173,25 @@ mod tests {
             assert!(down.unwrap() < moved.unwrap(), "quiet before it moves");
         }
         assert!(!done.iter().any(|c| matches!(c, Change::Level { id, .. } if *id == voice)), "the mic's level isn't touched");
+        drop(done);
+        // Its lanes come back, and it dies again for a moment only, while
+        // links take their time: the levels go down once and up once.
+        dies.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert!(wait_for(&reports, |r| r.graph.as_ref().is_some_and(|g| crate::fx::taken(g) == ["chat", "stream"])));
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        log.lock().unwrap().clear();
+        slow.store(true, std::sync::atomic::Ordering::SeqCst);
+        dies.store(true, std::sync::atomic::Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        dies.store(false, std::sync::atomic::Ordering::SeqCst);
+        let _ = reports.try_iter().count();
+        assert!(wait_for(&reports, |r| r.graph.as_ref().is_some_and(|g| crate::fx::taken(g) == ["chat", "stream"] && there(g))), "back on its lanes, at its levels");
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let done = log.lock().unwrap();
+        for id in routes {
+            let levels: Vec<f32> = done.iter().filter_map(|c| if let Change::Level { id: i, level } = c { (*i == id).then_some(*level) } else { None }).collect();
+            assert!(levels[0] < 0.06 && levels.windows(2).all(|w| w[1] >= w[0] - 0.001 && w[1] <= w[0] + 0.055), "down once, then up: {levels:?}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2179,7 +2211,7 @@ mod tests {
             p.apply(&c).unwrap();
         }
         let done = std::sync::Arc::<std::sync::Mutex<Vec<Change>>>::default();
-        let (jobs, reports) = run_worker(Box::new(Dies { p, dies: Default::default(), reads: 0, applied: 0, done: done.clone() }));
+        let (jobs, reports) = run_worker(Box::new(Dies { p, dies: Default::default(), slow: std::sync::Arc::new(true.into()), reads: 0, applied: 0, done: done.clone() }));
         jobs.send(super::Job::Sync { gentle: Default::default(), ways: vec!["chat".into(), "stream".into()], mixer: Box::new(m), listen: Default::default(), apps: Default::default(), mic_muted: false, mic_from: None, mic_lock: None, fade: false, port: (None, None, vec![]), rate: sg::RateChoice::Auto }).unwrap();
         assert!(wait_for(&reports, |r| r.graph.as_ref().is_some_and(|g| crate::fx::taken(g) == ["chat", "stream"])), "its ways are put in place");
         std::thread::sleep(std::time::Duration::from_millis(800));
@@ -2209,7 +2241,7 @@ mod tests {
         let music = g.by_name("lantern_audio.route.music.you.out").unwrap().id;
         assert_eq!(crate::fx::stranded(&parse(&p.dump().unwrap())), ["chat"]);
         let done = std::sync::Arc::<std::sync::Mutex<Vec<Change>>>::default();
-        let (jobs, reports) = run_worker(Box::new(Dies { p, dies: Default::default(), reads: 0, applied: 0, done: done.clone() }));
+        let (jobs, reports) = run_worker(Box::new(Dies { p, dies: Default::default(), slow: std::sync::Arc::new(true.into()), reads: 0, applied: 0, done: done.clone() }));
         jobs.send(sync(false)).unwrap();
         assert!(wait_for(&reports, |r| r.graph.as_ref().is_some_and(|g| crate::fx::taken(g).is_empty() && g.nodes.iter().any(|n| n.id == id && n.level.is_some_and(|l| (l - 0.55).abs() < 0.01)))));
         let done = done.lock().unwrap();

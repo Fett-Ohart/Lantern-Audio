@@ -640,7 +640,7 @@ mod tests {
         let mut silent = vec![fx::STREAM.to_string()];
         for turn in 0.. {
             let mut c = sg::plan(&g, &m, Some("pretend_mic"), Some("pretend_headphones"));
-            let more = sg::climb(&g, &mut c, &std::mem::take(&mut silent), true);
+            let more = sg::climb(&g, &mut c, &std::mem::take(&mut silent), &[], true);
             sg::quieter_first(&g, &mut c);
             for x in &c {
                 t.apply(x).unwrap();
