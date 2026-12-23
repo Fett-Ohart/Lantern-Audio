@@ -53,7 +53,7 @@ Panel {
     // Not while a profile is still turning the volume up or asking about
     // phantom power: the device leaves for a moment during a backup.
     readonly property bool canBackUp: (ready.state === "ready" || ready.state === "experimental") && !FirmwareBackup.busy && !holding
-        && !DeviceHub.ramping && DeviceHub.phantom_question === ""
+        && !DeviceHub.ramping && !DeviceHub.checking && DeviceHub.phantom_question === ""
     // Putting a backup back here: "ready", "locked" (real gear, not turned
     // on) or "no".
     readonly property string restoreState: ready.restore === "locked" && FirmwareBackup.real_restore_on ? "ready" : (ready.restore || "no")

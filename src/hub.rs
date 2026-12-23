@@ -336,6 +336,13 @@ pub struct Hub {
     /// True while many settings go on a device at once, so the ears are
     /// brought together once at the end and not half-way through.
     bulk: bool,
+    /// Devices whose ears were being brought together gently: not tried
+    /// again when that ends, in case a device refuses it.
+    gap_rising: Vec<String>,
+    /// What the listening test turned off for a while on each device, as it
+    /// was. The profile keeps these, so an unplugged device or a crash
+    /// gets them back.
+    lent: HashMap<String, Vec<(String, f64)>>,
     /// The EQ a ready-made one replaced, for Undo: per device, and per EQ.
     eq_before: HashMap<(String, For), Vec<(String, f64)>>,
     /// Finished listening tests: the person's own, and the ones made on
@@ -360,10 +367,16 @@ pub const RAMP_STEP_DB: f64 = 3.0;
 
 /// The headphone volume setting.
 const LEVEL: &str = "headphones.level";
+/// How loud the person's own mic is in the headphones.
+const MONITOR: &str = "headphones.monitor";
+
+/// How the headphones are set during the listening test: each ear its own
+/// sound, as loud as the other, and no mic to drown the beeps.
+const FOR_TEST: [(&str, f64); 3] = [("headphones.mono", 0.0), ("headphones.balance", 0.0), (MONITOR, -100.0)];
 
 /// The settings that make headphones louder all at once, so a profile or a
 /// reset only ever raises them in steps.
-pub const RISES: [&str; 3] = [LEVEL, "headphones.monitor", PORT_VOLUME];
+pub const RISES: [&str; 3] = [LEVEL, MONITOR, PORT_VOLUME];
 
 /// How loud a Studio's second port plays in the headphones (0 to 100), and
 /// whether it does.
@@ -371,8 +384,8 @@ const PORT_VOLUME: &str = "studio.link_monitor_volume";
 const PORT_HEARD: &str = "studio.link_monitor";
 
 /// How far the volume goes down first when a profile changes something else
-/// that can make headphones louder at once (their type, or an EQ band going
-/// on). EQ gains rise in steps of their own.
+/// that can make headphones louder at once (see [`jumps`]). EQ gains rise in
+/// steps of their own.
 const DIP_DB: f64 = 24.0;
 
 /// The settings that say which listening test is used, and how much of it.
@@ -398,6 +411,30 @@ struct Rise {
 /// them by itself: [`RISES`] and the headphone EQ's gains.
 fn rises_gently(key: &str) -> bool {
     RISES.contains(&key) || hearing::is_headphone_gain(key)
+}
+
+/// A headphone setting (not a volume or a gain) whose change can make them
+/// louder at once: their type, the balance, mono, one EQ or two, an EQ band
+/// switched or given another shape, and where a band works.
+fn jumps(key: &str) -> bool {
+    matches!(key, "headphones.type" | "headphones.balance" | "headphones.mono")
+        || (key.starts_with("headphones.eq.") && !hearing::is_headphone_gain(key))
+}
+
+/// A voice setting whose change can make the person's own voice louder in
+/// their headphones at once, while they hear their mic there.
+fn voice_jumps(key: &str, cur: f64, to: f64) -> bool {
+    let up = to > cur + RAMP_STEP_DB;
+    match key {
+        "mic.gain" | "compressor.makeup" | "compressor.threshold" | "bass.amount" | "subwoofer.amount" => up,
+        "compressor.ratio" => to < cur,
+        "headphones.fx" | "compressor.on" | "bass.on" | "subwoofer.on" | "exciter.on" => cur != to,
+        _ => match key.strip_prefix("eq.band").and_then(|k| k.split_once('.')) {
+            Some((_, "gain")) => up,
+            Some(_) => (cur - to).abs() > 1e-9,
+            None => false,
+        },
+    }
 }
 
 /// A change made by hand that the window should say something about.
@@ -432,6 +469,7 @@ impl Hub {
             self.forget_places();
             self.demo_tunings = Tunings::default();
             self.demo_names = DeviceNames::default();
+            self.lent.retain(|id, _| !id.starts_with("demo:"));
         }
         self.fix_current();
     }
@@ -591,6 +629,10 @@ impl Hub {
         self.scan.remove(id);
         self.forget_places();
         self.ramp.retain(|r| r.id != id);
+        self.gap_rising.retain(|d| d != id);
+        // The profile still has these, and puts them back at the next
+        // plug-in.
+        self.lent.remove(id);
         self.eq_before.retain(|(d, _), _| d != id);
         self.fix_current();
     }
@@ -662,6 +704,9 @@ impl Hub {
             // Changing it by hand stops a gentle rise under way for it.
             self.stop_rise(id, key);
         }
+        if let Some(l) = self.lent.get_mut(id) {
+            l.retain(|(k, _)| k != key);
+        }
         if let Some(which) = TUNING_KEYS.iter().position(|k| *k == key) {
             // More or less of the listening test changes the EQ with it.
             let stored = spec_for(self.kind_of(id)?, key).ok_or_else(|| DeviceError::UnknownSetting(key.into()))?.validate(value)?;
@@ -705,28 +750,35 @@ impl Hub {
             return false;
         }
         match hearing::ear_band(key) {
-            Some(b) if matches!(b.what, "gain" | "on" | "type") => self.close_ear_gap(id, b.band, b.left),
+            Some(b) if matches!(b.what, "gain" | "on" | "type") => !self.eq_rising(id) && self.close_ear_gap(id, b.band, b.left, b.what != "gain"),
             _ if key == hearing::LINKED => self.close_ear_gaps(id),
             _ => false,
         }
     }
 
-    /// Every band of a device, with the left ear leading.
+    /// Every band of a device, with the left ear leading. Waits while gains
+    /// are still rising; the end of the rise looks again.
     fn close_ear_gaps(&mut self, id: &str) -> bool {
+        if self.eq_rising(id) {
+            return false;
+        }
         let mut moved = false;
         for band in 1..=crate::schema::EQ_BANDS {
-            moved |= self.close_ear_gap(id, band, true);
+            moved |= self.close_ear_gap(id, band, true, true);
+        }
+        if self.eq_rising(id) {
+            self.gap_rising.push(id.to_string());
         }
         moved
     }
 
     /// Bring one band's gains within [`hearing::EAR_GAP_DB`] of each other,
     /// when the ears have an EQ each. `left_leads`: the left ear was just
-    /// changed, so the right one follows. Waits while gains are still rising;
-    /// the end of the rise looks again.
-    fn close_ear_gap(&mut self, id: &str, band: usize, left_leads: bool) -> bool {
+    /// changed, so the right one follows. `gently`: a gain that goes up does
+    /// so in steps (not while a hand is moving the other ear's).
+    fn close_ear_gap(&mut self, id: &str, band: usize, left_leads: bool, gently: bool) -> bool {
         // Not there on older firmware, and one EQ for both ears has no gap.
-        if !self.read(id, hearing::LINKED).is_ok_and(|v| v < 0.5) || self.eq_rising(id) {
+        if !self.read(id, hearing::LINKED).is_ok_and(|v| v < 0.5) {
             return false;
         }
         let ear = |left: bool| -> Option<hearing::Sounding> {
@@ -738,10 +790,29 @@ impl Hub {
         let mut moved = false;
         for (left, gain) in [(left_leads, a), (!left_leads, b)] {
             if let Some(g) = gain {
-                moved |= self.put_one(id, &hearing::ear_key(left, band, "gain"), g).is_ok();
+                let key = hearing::ear_key(left, band, "gain");
+                if gently && self.read(id, &key).is_ok_and(|cur| g > cur + RAMP_STEP_DB) {
+                    self.start_rise(id, &key, g);
+                    moved = true;
+                } else {
+                    moved |= self.put_one(id, &key, g).is_ok();
+                }
             }
         }
         moved
+    }
+
+    /// False for a headphone EQ change nobody hears: where an ear's band
+    /// works while that band is off, or one EQ becoming two alike.
+    fn is_heard(&self, id: &str, key: &str) -> bool {
+        let get = |left, band, what| self.read(id, &hearing::ear_key(left, band, what)).ok();
+        if key == hearing::LINKED {
+            return (1..=crate::schema::EQ_BANDS).any(|b| ["on", "type", "freq", "gain", "q"].iter().any(|w| get(true, b, w) != get(false, b, w)));
+        }
+        match hearing::ear_band(key) {
+            Some(b) if matches!(b.what, "freq" | "q") => get(b.left, b.band, "on") != Some(0.0),
+            _ => true,
+        }
     }
 
     fn eq_rising(&self, id: &str) -> bool {
@@ -762,11 +833,46 @@ impl Hub {
             // for that device.
             self.phantom_ask.retain(|(ask, _)| ask != id);
         }
-        if let Some(dev) = backend.device(id) {
+        if let Some(dev) = backend.device(id)
+            && !self.is_lent(id, key)
+        {
             let place = self.place(&dev);
             self.store_for(dev.pretend).record(place, key, stored);
         }
         Ok(stored)
+    }
+
+    fn is_lent(&self, id: &str, key: &str) -> bool {
+        self.lent.get(id).is_some_and(|l| l.iter().any(|(k, _)| k == key))
+    }
+
+    /// Set the headphones up for the listening test, remembering how they
+    /// were (where they were heading, if something was still rising).
+    pub fn lend_for_test(&mut self, id: &str) {
+        let Some(dev) = self.backend_for(id).ok().and_then(|b| b.device(id)) else { return };
+        let mut values = vec![];
+        for (key, v) in FOR_TEST {
+            let Some(was) = self.aim(id, key) else { continue };
+            if !self.is_lent(id, key) && was != v {
+                let place = self.place(&dev);
+                self.store_for(dev.pretend).record(place, key, was);
+                self.lent.entry(id.to_string()).or_default().push((key.to_string(), was));
+            }
+            values.push((key.to_string(), v));
+        }
+        self.put_values(&dev, values, "the listening test");
+    }
+
+    /// The listening test is over: everything back as it was, gently.
+    pub fn end_test(&mut self, id: &str) {
+        let Some(was) = self.lent.remove(id) else { return };
+        if let Some(dev) = self.backend_for(id).ok().and_then(|b| b.device(id)) {
+            self.put_values(&dev, was, "the listening test");
+        }
+    }
+
+    pub fn in_test(&self, id: &str) -> bool {
+        self.lent.contains_key(id)
     }
 
     // ---- Profiles ----
@@ -815,7 +921,15 @@ impl Hub {
         self.phantom_ask.retain(|(id, _)| *id != dev.id);
         // What was there before belongs to the profile before.
         self.eq_before.retain(|(id, _), _| *id != dev.id);
-        self.put_on(dev, profile, |_| true);
+        self.gap_rising.retain(|id| *id != dev.id);
+        self.lent.remove(&dev.id);
+        let mut values = profile.values(self.place(dev));
+        // A profile from before listening tests has an EQ without one. The
+        // test of the profile before mustn't seem to be in it.
+        if !values.iter().any(|(k, _)| k == TUNING_KEYS[0]) && self.read(&dev.id, TUNING_KEYS[0]).is_ok_and(|v| v != 0.0) {
+            values.push((TUNING_KEYS[0].to_string(), 0.0));
+        }
+        self.put_values(dev, values, &profile.name);
     }
 
     /// Put the profile's values for the keys `want` picks on one device,
@@ -833,26 +947,25 @@ impl Hub {
             return;
         }
         let was = std::mem::replace(&mut self.bulk, true);
-        // Another headphone type, or an EQ band going on, can be much louder
-        // at the same volume. Turn the volume down first, then let it rise.
-        let louder = values.iter().any(|(k, v)| {
-            self.read(&dev.id, k).is_ok_and(|cur| match k.as_str() {
-                "headphones.type" => (cur - v).abs() > 1e-9,
-                k => k.starts_with("headphones.eq.") && k.ends_with(".on") && *v > cur,
-            })
-        });
-        let mut dipped = false;
-        if louder && let Ok(cur) = self.read(&dev.id, LEVEL) {
+        // Some changes can be much louder at the same volume. Turn the volume
+        // down first, then let it rise. The same for the person's own voice
+        // in their headphones, if they hear their mic there.
+        let differs = |k: &str, v: f64| self.read(&dev.id, k).ok().filter(|cur| (cur - v).abs() > 1e-9);
+        let louder = values.iter().any(|(k, v)| jumps(k) && differs(k, *v).is_some() && self.is_heard(&dev.id, k));
+        let voice = values.iter().any(|(k, v)| differs(k, *v).is_some_and(|cur| voice_jumps(k, cur, *v)));
+        let mut dipped = vec![];
+        for (key, needed) in [(LEVEL, louder), (MONITOR, voice)] {
+            let Ok(cur) = self.read(&dev.id, key) else { continue };
+            let Some(crate::schema::SpecKind::Float { min, .. }) = spec_for(dev.kind, key).map(|s| s.kind) else { continue };
+            if !needed || cur <= min {
+                continue;
+            }
             // A rise under way was heading somewhere: still go there.
-            let to = values.iter().find(|(k, _)| k == LEVEL).map(|(_, v)| *v).or_else(|| self.aim(&dev.id, LEVEL)).unwrap_or(cur);
-            let least = spec_for(dev.kind, LEVEL).map_or(cur, |s| match s.kind {
-                crate::schema::SpecKind::Float { min, .. } => min,
-                _ => cur,
-            });
-            self.stop_rise(&dev.id, LEVEL);
-            if self.put_one(&dev.id, LEVEL, (cur.min(to) - DIP_DB).max(least)).is_ok() {
-                self.start_rise(&dev.id, LEVEL, to);
-                dipped = true;
+            let to = values.iter().find(|(k, _)| k == key).map(|(_, v)| *v).or_else(|| self.aim(&dev.id, key)).unwrap_or(cur);
+            self.stop_rise(&dev.id, key);
+            if self.put_one(&dev.id, key, (cur.min(to) - DIP_DB).max(min)).is_ok() {
+                self.start_rise(&dev.id, key, to);
+                dipped.push(key);
             }
         }
         // A Studio's second port starting to play in the headphones comes in
@@ -867,7 +980,7 @@ impl Hub {
             }
         }
         for (key, v) in values {
-            if (dipped && key == LEVEL) || (port_on && key == PORT_VOLUME) {
+            if dipped.contains(&key.as_str()) || (port_on && key == PORT_VOLUME) {
                 continue;
             }
             if port_on && port_to.is_none() && key == PORT_HEARD {
@@ -1089,6 +1202,10 @@ impl Hub {
         }
         let before = self.tuning_gains(id);
         let was_on = self.read(id, TUNING_KEYS[0]).unwrap_or(0.0);
+        if tuning == 0 && was_on == 0.0 {
+            // None before and none now: the EQ is the person's own.
+            return self.write(id, TUNING_KEYS[1], low).is_ok() && self.write(id, TUNING_KEYS[2], high).is_ok();
+        }
         if tuning as f64 != was_on && self.eq_preset(id, For::Headphones).is_none() {
             self.remember_eq(id, For::Headphones);
         }
@@ -1131,6 +1248,30 @@ impl Hub {
         let apart = base[0].iter().zip(&base[1]).any(|(l, r)| (l - r).abs() > 0.05);
         values.push((hearing::LINKED.to_string(), if tuning == 0 && !apart { 1.0 } else { 0.0 }));
         self.put_eq(id, values, "Tuned to your ears")
+    }
+
+    /// One EQ for both ears, or one each. Turning it on copies the left ear
+    /// to the right, so what's shown is what both ears get; a listening test
+    /// gives each ear its own, so that means going without it.
+    pub fn link_ears(&mut self, id: &str, on: bool) -> bool {
+        if on && self.read(id, TUNING_KEYS[0]).is_ok_and(|v| v != 0.0) {
+            let get = |k| self.read(id, k).unwrap_or(50.0);
+            let (low, high) = (get(TUNING_KEYS[1]), get(TUNING_KEYS[2]));
+            if !self.use_tuning(id, 0, low, high) {
+                return false;
+            }
+        }
+        let mut values = vec![(hearing::LINKED.to_string(), f64::from(on))];
+        if on {
+            for band in 1..=crate::schema::EQ_BANDS {
+                for what in ["on", "type", "freq", "gain", "q"] {
+                    let Some(v) = self.aim(id, &hearing::ear_key(true, band, what)) else { return false };
+                    values.push((hearing::ear_key(true, band, what), v));
+                    values.push((hearing::ear_key(false, band, what), v));
+                }
+            }
+        }
+        self.put_eq(id, values, "Same EQ for both ears")
     }
 
     /// Delete a listening test. A device using it goes back to the EQ
@@ -1203,7 +1344,7 @@ impl Hub {
         let values: Vec<(&str, f64)> = keys
             .into_iter()
             .filter(|k| keepable(dev.kind, k))
-            .filter(|k| !(asking && *k == "studio.phantom") && !rising.contains(k))
+            .filter(|k| !(asking && *k == "studio.phantom") && !rising.contains(k) && !self.is_lent(&dev.id, k))
             .filter_map(|k| self.read(&dev.id, k).ok().map(|v| (k, v)))
             .collect();
         let place = self.place(dev);
@@ -1224,7 +1365,11 @@ impl Hub {
         }
         for id in eq {
             if !self.eq_rising(&id) {
-                self.close_ear_gaps(&id);
+                let tried = self.gap_rising.contains(&id);
+                self.gap_rising.retain(|d| *d != id);
+                if !tried {
+                    self.close_ear_gaps(&id);
+                }
             }
         }
         self.ramping()
@@ -1237,6 +1382,12 @@ impl Hub {
     fn step_one(&mut self, id: &str, key: &str) {
         let Some(i) = self.ramp.iter().position(|r| r.id == id && r.key == key) else { return };
         if self.scan.waiting(id, key) {
+            return;
+        }
+        // One kind at a time, so together they're no more than a step: EQ
+        // gains, then the volume, then what else plays in the headphones.
+        let volume_rising = self.ramp.iter().any(|r| r.id == id && r.key == LEVEL);
+        if RISES.contains(&key) && (self.eq_rising(id) || (key != LEVEL && volume_rising)) {
             return;
         }
         let Rise { to, wrote, .. } = self.ramp[i].clone();
@@ -1381,37 +1532,19 @@ impl Hub {
         let backend = self.backend_for(id)?;
         let kind = backend.device(id).map(|d| d.kind).ok_or_else(|| DeviceError::UnknownDevice(id.into()))?;
         let keys = backend.keys(id)?;
-        let mut changed = 0;
-        let was = std::mem::replace(&mut self.bulk, true);
-        let result = self.reset_keys(id, specs_for(kind).iter().filter(|s| s.group == group && keys.contains(&s.key)), &mut changed);
-        self.bulk = was;
-        self.close_ear_gaps(id);
-        result.map(|()| changed)
-    }
-
-    fn reset_keys(&mut self, id: &str, specs: impl Iterator<Item = &'static crate::schema::SettingSpec>, changed: &mut usize) -> Result<(), DeviceError> {
-        for s in specs {
+        let dev = backend.device(id).ok_or_else(|| DeviceError::UnknownDevice(id.into()))?;
+        let values: Vec<(String, f64)> = specs_for(kind)
+            .iter()
+            .filter(|s| s.group == group && keys.contains(&s.key))
             // Driverless mode changes how the Studio's second port shows up
             // on the other computer; only its own question changes it.
-            if s.key == "mic.mute" || s.key == "studio.driverless" {
-                continue;
-            }
-            let cur = self.read(id, s.key)?;
-            if cur == s.default {
-                continue;
-            }
-            if rises_gently(s.key) {
-                self.stop_rise(id, s.key);
-                if s.default > cur + RAMP_STEP_DB {
-                    self.start_rise(id, s.key, s.default);
-                    *changed += 1;
-                    continue;
-                }
-            }
-            self.write(id, s.key, s.default)?;
-            *changed += 1;
-        }
-        Ok(())
+            .filter(|s| s.key != "mic.mute" && s.key != "studio.driverless")
+            .filter(|s| self.aim(id, s.key).is_some_and(|v| v != s.default) || self.read(id, s.key).is_ok_and(|v| v != s.default))
+            .map(|s| (s.key.to_string(), s.default))
+            .collect();
+        let changed = values.len();
+        self.put_values(&dev, values, "Reset");
+        Ok(changed)
     }
 
     pub fn poll(&mut self) -> Vec<DeviceEvent> {
@@ -2790,7 +2923,9 @@ mod tests {
         h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
         h.switch_profile("Game night").unwrap();
         let out = h.take_outbox();
-        assert_eq!(out.len(), 2);
+        // The two, and "Hear your mic" going down first.
+        assert_eq!(out.iter().map(|o| o.change.key.as_str()).filter(|k| *k != MONITOR).count(), 2);
+        assert_eq!(out[0].change.key, MONITOR);
         h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
         let vals = h.shown_profiles().active().values(DeviceKind::Mic);
         assert!(vals.contains(&("mic.gain".into(), 18.0)), "{vals:?}");
@@ -2926,6 +3061,176 @@ mod tests {
         h.switch_profile("Lopsided").unwrap();
         while step(&mut h) {}
         assert_eq!(gains(&h, 3), (11.0, 7.0));
+    }
+
+    /// How loud each pitch is in each ear: the volume, and what the EQ adds.
+    fn loudness(h: &Hub, id: &str) -> Vec<f64> {
+        let level = h.read(id, LEVEL).unwrap();
+        // The right ear plays the left one's EQ while they share one.
+        let linked = h.read(id, hearing::LINKED) == Ok(1.0);
+        [true, false]
+            .into_iter()
+            .flat_map(|left| {
+                let left = left || linked;
+                let bands: Vec<(bool, Band)> = (1..=crate::schema::EQ_BANDS)
+                    .map(|n| {
+                        let get = |what| h.read(id, &hearing::ear_key(left, n, what)).unwrap();
+                        (get("on") > 0.5, Band { shape: get("type"), freq: get("freq"), gain: get("gain"), q: get("q") })
+                    })
+                    .collect();
+                ear_tuning::PITCHES.map(|f| level + ear_tuning::eq_db(&bands, f))
+            })
+            .collect()
+    }
+
+    /// Whatever a profile changes, the headphones never get much louder in
+    /// one go. A pitch the EQ was cutting out may come in at once, but no
+    /// louder than the loudest one was before, or well under the volume.
+    #[test]
+    fn no_profile_makes_headphones_jump() {
+        let id = "usb:1-1";
+        let mut seed = 20_261_223u64;
+        let mut random = move |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        for _ in 0..10 {
+            let mut h = mic_hub();
+            h.create_profile("Other").unwrap();
+            for left in [true, false] {
+                for band in 1..=crate::schema::EQ_BANDS {
+                    if random(2) == 0 {
+                        let mut set = |what, v| h.shown_profiles_mut().record(DeviceKind::Mic, &hearing::ear_key(left, band, what), v);
+                        set("on", random(2) as f64);
+                        set("type", random(6) as f64);
+                        set("gain", random(25) as f64 - 12.0);
+                    }
+                }
+            }
+            h.shown_profiles_mut().record(DeviceKind::Mic, hearing::LINKED, random(2) as f64);
+            h.shown_profiles_mut().record(DeviceKind::Mic, LEVEL, -(random(40) as f64));
+            for name in ["Other", crate::profiles::FIRST_PROFILE, "Other"] {
+                // What the device plays, message by message.
+                settle(&mut h);
+                while step(&mut h) {}
+                let mut heard = loudness(&h, id);
+                let top = heard.iter().copied().fold(h.read(id, LEVEL).unwrap() - 10.0, f64::max);
+                h.switch_profile(name).unwrap();
+                loop {
+                    settle(&mut h);
+                    let now = loudness(&h, id);
+                    for (n, was) in now.iter().zip(&heard) {
+                        // Three neighbouring bands may each take a step.
+                        assert!(n - was <= 9.0 || *n <= top + 0.1, "{name}: {was} to {n}, before {top}");
+                    }
+                    heard = now;
+                    if !h.step_ramp() {
+                        break;
+                    }
+                }
+                settle(&mut h);
+            }
+        }
+    }
+
+    #[test]
+    fn a_reset_dips_before_it_changes_the_headphone_type() {
+        let mut h = mic_hub();
+        let id = "usb:1-1";
+        h.write(id, "headphones.type", 3.0).unwrap();
+        settle(&mut h);
+        h.reset_group(id, "headphones").unwrap();
+        let out = h.take_outbox();
+        assert_eq!(out[0].change.key, LEVEL);
+        assert!(h.read(id, LEVEL).unwrap() <= -44.0);
+        for o in &out {
+            h.usb_sent(&o.id, vec![answer(o)]);
+        }
+        let_rise(&mut h);
+        assert_eq!((h.read(id, LEVEL), h.read(id, "headphones.type")), (Ok(-20.0), Ok(1.0)));
+    }
+
+    #[test]
+    fn a_profile_brings_your_own_voice_back_gently() {
+        let mut h = mic_hub();
+        let id = "usb:1-1";
+        h.write(id, MONITOR, -10.0).unwrap();
+        h.write(id, "mic.gain", 20.0).unwrap();
+        settle(&mut h);
+        h.create_profile("Soft").unwrap();
+        h.write(id, "mic.gain", 3.0).unwrap();
+        settle(&mut h);
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        let out = h.take_outbox();
+        assert_eq!(out[0].change.key, MONITOR);
+        assert_eq!(h.read(id, MONITOR), Ok(-34.0));
+        for o in &out {
+            h.usb_sent(&o.id, vec![answer(o)]);
+        }
+        let_rise(&mut h);
+        assert_eq!(h.read(id, MONITOR), Ok(-10.0));
+        // Not hearing the mic: nothing to turn down.
+        h.write(id, MONITOR, -100.0).unwrap();
+        settle(&mut h);
+        h.switch_profile("Soft").unwrap();
+        settle(&mut h);
+        assert!(!h.step_ramp() || h.read(id, MONITOR).unwrap() > -100.0);
+    }
+
+    /// The listening test turns things off for a while; the profile keeps
+    /// how they were, also through an unplug or a crash.
+    #[test]
+    fn the_listening_test_gives_everything_back() {
+        let mut h = mic_hub();
+        let id = "usb:1-1";
+        for (k, v) in [("headphones.mono", 1.0), ("headphones.balance", 40.0), (MONITOR, -20.0)] {
+            h.write(id, k, v).unwrap();
+        }
+        settle(&mut h);
+        let all = |h: &Hub| ["headphones.mono", "headphones.balance", MONITOR].map(|k| h.read(id, k).unwrap());
+        let kept = |h: &Hub| {
+            let v = h.shown_profiles().active().values(DeviceKind::Mic);
+            ["headphones.mono", "headphones.balance", MONITOR].map(|k| v.iter().find(|(x, _)| x == k).unwrap().1)
+        };
+        h.lend_for_test(id);
+        settle(&mut h);
+        assert_eq!(all(&h), [0.0, 0.0, -100.0]);
+        assert_eq!(kept(&h), [1.0, 40.0, -20.0]);
+        let_rise(&mut h);
+        h.end_test(id);
+        settle(&mut h);
+        step(&mut h);
+        // Another test straight away remembers how it was, not half-way.
+        h.lend_for_test(id);
+        settle(&mut h);
+        assert_eq!(kept(&h), [1.0, 40.0, -20.0]);
+        h.end_test(id);
+        let_rise(&mut h);
+        assert_eq!(all(&h), [1.0, 40.0, -20.0]);
+        assert!(!h.in_test(id));
+        // Unplugged in the middle: the profile puts it back.
+        h.lend_for_test(id);
+        settle(&mut h);
+        h.usb_gone(id);
+        let mut st = mic_settings();
+        st.record(&crate::beacn_model::set_message(&st, MONITOR, -100.0).unwrap());
+        h.usb_found(real("1-2", DeviceKind::Mic), Some(st));
+        let_rise(&mut h);
+        assert_eq!(h.read("usb:1-2", MONITOR), Ok(-20.0));
+        assert_eq!(h.read("usb:1-2", "headphones.balance"), Ok(40.0));
+    }
+
+    #[test]
+    fn choosing_no_listening_test_again_leaves_the_eq_alone() {
+        let mut h = mic_hub();
+        let id = "usb:1-1";
+        h.write(id, "headphones.eq.left.band2.freq", 333.0).unwrap();
+        settle(&mut h);
+        assert!(h.use_tuning(id, 0, 50.0, 50.0));
+        assert!(h.take_outbox().is_empty());
+        assert_eq!(h.read(id, "headphones.eq.left.band2.freq"), Ok(333.0));
     }
 
     #[test]

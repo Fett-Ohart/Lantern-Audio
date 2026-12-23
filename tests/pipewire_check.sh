@@ -63,7 +63,20 @@ export XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/cfg"
 unset PIPEWIRE_REMOTE PULSE_SERVER || true
 cd "$work"
 export LIVE="$live"
-timeout 90 dbus-run-session -- sh -c '
+timeout 180 dbus-run-session -- sh -c '
+    # Take a pretend device away and wait until PipeWire says it has gone
+    # (asks again if the first try missed it), so a later snapshot never
+    # still sees it.
+    unplug () {
+        for n in "$@"; do
+            for i in 1 2 3 4 5 6 7 8 9 10; do
+                id=$(python3 idof.py "$n")
+                [ -z "$id" ] && break
+                pw-cli destroy "$id" > /dev/null 2>&1
+                sleep 0.5
+            done
+        done
+    }
     pipewire > pw.log 2>&1 & P=$!
     sleep 1
     wireplumber > wp.log 2>&1 & W=$!
@@ -100,12 +113,12 @@ timeout 90 dbus-run-session -- sh -c '
     pw-cli create-node adapter "{ factory.name = support.null-audio-sink node.name = pretend_laptop_mic media.class = Audio/Source priority.session = 2000 object.linger = true audio.position = [ FL FR ] }" > /dev/null 2>&1
     pw-metadata -n default 0 default.configured.audio.sink "{\"name\":\"lantern_audio.channel.system\"}" Spa:String:JSON > /dev/null 2>&1
     sleep 1
-    for n in pretend_mic pretend_headphones; do pw-cli destroy "$(python3 idof.py $n)" > /dev/null 2>&1; done
+    unplug pretend_mic pretend_headphones
     sleep 2
     pw-dump > gone.json 2>/dev/null || true
     # No real mic or output left, and no default picked by hand: the
     # defaults on the desktop must be silent, not a mix mic or a channel.
-    for n in pretend_laptop_mic pretend_studio_link_out pretend_studio_link_in; do pw-cli destroy "$(python3 idof.py $n)" > /dev/null 2>&1; done
+    unplug pretend_laptop_mic pretend_studio_link_out pretend_studio_link_in
     pw-metadata -n default -d 0 default.configured.audio.sink > /dev/null 2>&1
     pw-metadata -n default -d 0 default.configured.audio.source > /dev/null 2>&1
     sleep 2

@@ -16,9 +16,14 @@ unsafe extern "C" {
     #[cfg(test)]
     fn lantern_player_busy(handle: *mut c_void) -> i32;
     fn lantern_player_alive(handle: *mut c_void) -> i32;
+    fn lantern_player_ready(handle: *mut c_void) -> i32;
     fn lantern_player_free(handle: *mut c_void);
     #[cfg(test)]
     fn lantern_player_offline() -> *mut c_void;
+    #[cfg(test)]
+    fn lantern_player_where(handle: *mut c_void, out: *mut c_char, size: usize);
+    #[cfg(test)]
+    fn lantern_player_tell(handle: *mut c_void, what: c_char, id: u32, from: u32, to: u32, name: *const c_char) -> i32;
     #[cfg(test)]
     fn lantern_player_render(handle: *mut c_void, out: *mut f32, frames: usize);
 }
@@ -59,7 +64,14 @@ impl Player {
         unsafe { lantern_player_busy(self.handle) != 0 }
     }
 
-    /// False once the output went away (it never moves to another one).
+    /// True while what's played really goes to its output.
+    pub fn ready(&self) -> bool {
+        // SAFETY: our own live handle.
+        unsafe { lantern_player_ready(self.handle) != 0 }
+    }
+
+    /// False once the output went away, or when the stream isn't linked to
+    /// it within a few seconds. No sound is ever sent to another one.
     pub fn alive(&self) -> bool {
         // SAFETY: our own live handle.
         unsafe { lantern_player_alive(self.handle) != 0 }
@@ -151,6 +163,39 @@ mod tests {
     }
 
     #[test]
+    fn sound_is_let_out_only_into_its_own_output() {
+        // SAFETY: a player with no stream, freed by Drop.
+        let handle = unsafe { lantern_player_offline() };
+        if handle.is_null() {
+            return; // built without PipeWire's headers
+        }
+        let mut p = Player { handle };
+        // The stream is node 7. SAFETY: our own handle and valid C strings.
+        let tell = |what: u8, id, from, to, name: &std::ffi::CStr| unsafe { lantern_player_tell(handle, what as c_char, id, from, to, name.as_ptr()) };
+        assert_eq!(tell(b't', 0, 0, 0, c"beacn"), 0);
+        p.play(&[0.5; 2000], false);
+        assert!(render(&p, 100).iter().all(|x| *x == 0.0), "not linked yet");
+        tell(b'n', 1, 0, 0, c"speakers");
+        tell(b'n', 2, 0, 0, c"beacn");
+        assert_eq!(tell(b'l', 20, 9, 2, c""), 0, "someone else's link");
+        assert_eq!(tell(b'l', 21, 7, 1, c""), 0, "sent to the speakers");
+        assert!(render(&p, 100).iter().all(|x| *x == 0.0), "so nothing is played");
+        assert_eq!(tell(b'l', 22, 7, 2, c""), 0, "both is wrong too");
+        assert_eq!(tell(b'r', 21, 0, 0, c""), 1);
+        assert!(render(&p, 100).iter().all(|x| *x == 0.5), "the sound waited for the right output");
+        assert!(p.ready() && p.alive());
+        // Moved away, then back.
+        assert_eq!(tell(b'r', 22, 0, 0, c""), 0);
+        assert!(render(&p, 100).iter().all(|x| *x == 0.0));
+        assert_eq!(tell(b'l', 23, 7, 2, c""), 1);
+        // Unplugged: silent, and over.
+        tell(b'r', 23, 0, 0, c"");
+        assert_eq!(tell(b'r', 2, 0, 0, c""), 2);
+        assert!(!p.alive() && !p.ready());
+        assert!(render(&p, 100).iter().all(|x| *x == 0.0));
+    }
+
+    #[test]
     fn odd_names_are_refused() {
         assert!(Player::new("", "x").is_none());
         assert!(Player::new("a\nb", "x").is_none());
@@ -194,15 +239,63 @@ mod tests {
         p.stop();
         std::thread::sleep(std::time::Duration::from_millis(300));
         assert!(!p.busy());
-        // An output that isn't there: the stream ends, on no other output.
-        let missing = Player::new("not_there", "Lantern Audio test").expect("a stream is made");
-        for _ in 0..400 {
-            if !missing.alive() {
+        let place = |p: &Player| {
+            let mut out = vec![0u8; 1000];
+            // SAFETY: `out` holds that many bytes; the text ends with a NUL.
+            unsafe { lantern_player_where(p.handle, out.as_mut_ptr().cast(), out.len()) };
+            String::from_utf8_lossy(&out).trim_end_matches('\0').to_string()
+        };
+        // Until this player ends: how long it took, and the loudest thing
+        // heard in the pretend headphones meanwhile.
+        let mut until_over = |p: &Player| {
+            let (began, mut loudest) = (std::time::Instant::now(), 0i32);
+            while p.alive() && began.elapsed().as_secs() < 6 {
+                while let Some(b) = hear.take_block() {
+                    loudest = b.iter().map(|s| (*s as i32).abs()).fold(loudest, i32::max);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            (began.elapsed(), loudest)
+        };
+        assert!(p.ready());
+        println!("PLAYER on its output: {}", place(&p));
+        drop(p);
+        // An output that isn't there: the stream ends, and nothing is heard
+        // on another one, wherever the session manager puts it.
+        let mut missing = Player::new("not_there", "Lantern Audio test").expect("a stream is made");
+        missing.play(&beep(true, 1000.0, -20.0), true);
+        std::thread::sleep(std::time::Duration::from_millis(1000));
+        println!("PLAYER missing output after 1 s: {}", place(&missing));
+        assert!(!missing.ready(), "it should know that nobody hears it: {}", place(&missing));
+        let (took, loudest) = until_over(&missing);
+        println!("PLAYER missing output: over after {took:?} more, heard elsewhere {loudest}: {}", place(&missing));
+        assert!(!missing.alive(), "a player with no output should end: {}", place(&missing));
+        assert!(loudest < 4, "heard on another output ({loudest}): {}", place(&missing));
+        drop(missing);
+        // An output that's unplugged while it plays.
+        use crate::sound_graph::{Real, Tools, parse};
+        let run = |args: &[&str]| std::process::Command::new("pw-cli").args(args).output().map(|o| o.status.success()).unwrap_or(false);
+        let made = run(&["create-node", "adapter", "{ factory.name = support.null-audio-sink node.name = pretend_unplugged media.class = Audio/Sink object.linger = true audio.position = [ FL FR ] }"]);
+        std::thread::sleep(std::time::Duration::from_millis(1000));
+        let node = || parse(&Real.dump().unwrap_or_default()).by_name("pretend_unplugged").map(|n| n.id);
+        let id = node().unwrap_or_else(|| panic!("the output to unplug wasn't made (pw-cli said {made})"));
+        let mut p = Player::new("pretend_unplugged", "Lantern Audio test").expect("a stream is made");
+        p.play(&beep(true, 1000.0, -20.0), true);
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let (before, playing) = (place(&p), p.alive());
+        // (Asks again if PipeWire missed it.)
+        for _ in 0..10 {
+            run(&["destroy", &id.to_string()]);
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            if node().is_none() {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        assert!(!missing.alive(), "it never moves to another output");
+        let (took, loudest) = until_over(&p);
+        println!("PLAYER unplugged: before [{before}], over after {took:?}, heard elsewhere {loudest}: {}", place(&p));
+        assert!(playing && before.contains("let out: yes"), "it should play until it's unplugged: {before}");
+        assert!(!p.alive() && took.as_millis() < 2500, "it should end when unplugged ({took:?}): {}", place(&p));
+        assert!(loudest < 4, "heard on another output ({loudest}): {}", place(&p));
         println!("PLAYER PASSED");
     }
 }

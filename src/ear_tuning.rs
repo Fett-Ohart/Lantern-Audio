@@ -164,7 +164,7 @@ impl EarTest {
                 self.now = Now::Beeping { from: at };
                 self.heard_this = false;
                 let (ear, p) = (self.ear(), self.pitch());
-                Some(Beep { left: ear == 0, pitch: PITCHES[p], db: self.level - self.eq[ear][p] })
+                Some(Beep { left: ear == 0, pitch: PITCHES[p], db: (self.level - self.eq[ear][p]).min(LOUDEST_DB) })
             }
             Now::Beeping { from } if at >= from + ANSWER_MS || (self.heard_this && at >= from + TONE_MS) => {
                 self.answer(self.heard_this);
@@ -557,6 +557,24 @@ mod tests {
             }
         }
         (t, at, loudest)
+    }
+
+    /// An EQ that cuts a pitch right out can't be made up for: the beep
+    /// stays within the limit instead.
+    #[test]
+    fn a_beep_never_passes_the_limit() {
+        let notch = |f: f64| [(true, Band { shape: 3.0, freq: f, gain: 0.0, q: 1.0 })];
+        for f in PITCHES {
+            let eq = [PITCHES.map(|p| eq_db(&notch(f), p)); 2];
+            let mut t = EarTest::new(0, eq, 7);
+            let mut at = 0;
+            while !t.done() && at < 30 * 60 * 1000 {
+                at += 50;
+                if let Some(b) = t.tick(at) {
+                    assert!(b.db <= LOUDEST_DB, "{f} Hz: {}", b.db);
+                }
+            }
+        }
     }
 
     #[test]

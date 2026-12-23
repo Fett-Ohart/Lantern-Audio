@@ -17,9 +17,7 @@ Popup {
     // The real mic level from 0 to 1, or -1 when none is being read.
     property real micLevel: -1
     readonly property bool listening: opened && step === "room"
-    // What Lantern changed for the test, to put back after it.
-    property var before: null
-    property string beforeId: ""           // the device it was changed on
+    property string usedOn: ""             // the device Lantern set up for the test
     property var shown: [[], []]           // the chart: how each pitch compares, per ear
     property string shownName: ""
     readonly property alias pages: stack   // for the self-test
@@ -38,23 +36,11 @@ Popup {
         shownName = saved.name; step = "view"; open()
     }
     // Both ears need their own sound, as loud as each other, and the
-    // person's own mic in the headphones would drown the beeps.
-    function prepare() {
-        if (before !== null) return
-        before = {}
-        beforeId = DeviceHub.current_id
-        const want = { "headphones.mono": 0, "headphones.balance": 0, "headphones.monitor": -100 }
-        for (const k in want)
-            if (DeviceHub.has(k) && DeviceHub.value(k) !== want[k]) { before[k] = DeviceHub.value(k); DeviceHub.set_value(k, want[k]) }
-    }
-    // On the same device only. If it was unplugged, they go back when it's
-    // plugged in and picked again.
-    function putBack() {
-        if (before === null || DeviceHub.current_id !== beforeId) return
-        const b = before
-        before = null
-        for (const k in b) DeviceHub.ease_back(k, b[k])
-    }
+    // person's own mic in the headphones would drown the beeps. DeviceHub
+    // remembers how it was; the profile keeps it too, so an unplugged device
+    // gets it back when it's plugged in again.
+    function prepare() { usedOn = DeviceHub.current_id; DeviceHub.lend_for_test() }
+    function putBack() { if (usedOn !== "") { DeviceHub.end_test(usedOn); usedOn = "" } }
     function example() { prepare(); EarTest.example(SoundHub.beacn_output(), DeviceHub.ear_eq(), pretend) }
     function start() { prepare(); if (EarTest.start(SoundHub.beacn_output(), DeviceHub.ear_eq(), pretend)) { step = "run"; heardButton.forceActiveFocus() } }
     function finish() {
@@ -72,10 +58,10 @@ Popup {
     Connections { target: Qt.application; function onAboutToQuit() { box.close() } }
     Connections {
         target: DeviceHub
-        function onCurrent_idChanged() { if (box.opened) box.close(); else Qt.callLater(box.putBack) }
+        function onCurrent_idChanged() { if (box.opened) box.close() }
     }
     Connections { target: EarTest; function onStateChanged() { if (box.opened && EarTest.state === "done" && box.step === "run") box.finish() } }
-    Timer { interval: 50; repeat: true; running: box.opened && EarTest.state === "running"; onTriggered: EarTest.tick() }
+    Timer { interval: 50; repeat: true; running: box.opened && (EarTest.state === "running" || box.step === "how"); onTriggered: EarTest.tick() }
 
     // The room check: the loudest the mic hears over four seconds.
     property real roomPeak: 0

@@ -41,6 +41,41 @@ Item {
         return JSON.stringify({ channels: chans, profile: DeviceHub.active_profile, micMuted: mic < 0 ? null : mic === 1, demo: bridge.demo })
     }
 
+    // A key or a program can ask for a lot more volume at once, with nobody
+    // watching a fader: louder in Your mix comes a little at a time, as a
+    // profile's headphone volume does. Quieter is at once.
+    property var rising: ({})
+    function setYou(i, to) {
+        const now = MixState.chans.get(i).you
+        const goals = Object.assign({}, rising)
+        delete goals[i]
+        if (to > now + 0.05) { goals[i] = to; rising = goals; rise.start(); step(i, now + 0.05) }
+        else { rising = goals; step(i, to) }
+    }
+    property var wrote: ({})
+    function step(i, v) {
+        // Main Out's own fader is how loud the person hears: it moves
+        // alone, so a key for that never changes the stream.
+        if (i === 0) MixState.setOneLevel(i, "you", v); else MixState.setLevel(i, "you", v)
+        wrote[i] = MixState.chans.get(i).you
+    }
+    Timer {
+        id: rise
+        interval: 120; repeat: true
+        onTriggered: {
+            const goals = Object.assign({}, bridge.rising)
+            for (const i in goals) {
+                const now = MixState.chans.get(Number(i)).you
+                // Moved by hand meanwhile: that wins.
+                if (Math.abs(now - bridge.wrote[i]) > 0.001) { delete goals[i]; continue }
+                bridge.step(Number(i), Math.min(goals[i], now + 0.05))
+                if (now + 0.05 >= goals[i]) delete goals[i]
+            }
+            bridge.rising = goals
+            if (Object.keys(goals).length === 0) stop()
+        }
+    }
+
     // Gives "ok", "ok <text>" or "no <why>".
     function act(text) {
         let a
@@ -61,12 +96,12 @@ Item {
         if (i < 0) return noChannel(a.channel)
         if (a.do === "mute") { mute(i, a.how, a.mix); return "ok" }
         if (a.do === "volume") {
-            const now = MixState.chans.get(i)[a.mix]
-            const to = Math.round((a.by ? now * 100 + a.value : a.value)) / 100
-            // Main Out's own fader is how loud the person hears: it moves
-            // alone, so a key for that never changes the stream.
-            if (i === 0) MixState.setOneLevel(i, a.mix, to); else MixState.setLevel(i, a.mix, to)
-            return "ok " + Math.round(MixState.chans.get(i)[a.mix] * 100)
+            const c = MixState.chans.get(i)
+            // A second press while it's still rising adds to where it's going.
+            const now = a.mix === "you" && rising[i] !== undefined ? rising[i] : c[a.mix]
+            const to = MixState.clamp(Math.round(a.by ? now * 100 + a.value : a.value) / 100)
+            if (a.mix === "you") setYou(i, to); else if (i === 0) MixState.setOneLevel(i, "stream", to); else MixState.setLevel(i, "stream", to)
+            return "ok " + Math.round(to * 100)
         }
         return "no Lantern Audio doesn't know that."
     }

@@ -24,6 +24,7 @@ Item {
     property string simStudio: ""
     property string twin: ""
     property string micBefore: ""
+    property string remoteBefore: ""
     property real twinGain: 0
     property string fwOwn: ""
     property string simMic: ""
@@ -2476,6 +2477,13 @@ Item {
         shot("midnight-bug-report")
         step("", function () { pageItem(6).contentY = 0; win.page = st.pageBefore })
         // ---- Shortcut keys and other programs --------------------------
+        step("", function () {
+            st.remoteBefore = JSON.stringify(MixState.snapshot())
+            MixState.setOneLevel(3, "you", 0.1)
+            check("asking for a lot", findIn(win.contentItem, "remotebridge").act(JSON.stringify({ do: "volume", channel: "3", mix: "you", by: false, value: 60 })) === "ok 60")
+        })
+        waitFor("it gets there", function () { return near(MixState.chans.get(3).you, 0.6) }, function () { return MixState.chans.get(3).you })
+        step("", function () { MixState.load(st.remoteBefore) })
         step("what other programs may ask for", function () {
             var r = findIn(win.contentItem, "remotebridge")
             function ask(o) { return r.act(JSON.stringify(o)) }
@@ -2485,6 +2493,9 @@ Item {
             check("a volume by number", ask({ do: "volume", channel: "Chat", mix: "you", by: false, value: 30 }) === "ok 30" && Math.abs(MixState.chans.get(2).you - 0.3) < 0.001)
             check("a step up", ask({ do: "volume", channel: "chat", mix: "you", by: true, value: 5 }) === "ok 35")
             check("never past the top", ask({ do: "volume", channel: "2", mix: "you", by: true, value: 100 }) === "ok 100")
+            check("a lot louder comes a little at a time", MixState.chans.get(2).you < 0.45, MixState.chans.get(2).you)
+            check("another step counts from where it's going", ask({ do: "volume", channel: "2", mix: "you", by: true, value: -20 }) === "ok 80" && MixState.chans.get(2).you < 0.5)
+            check("quieter is at once", ask({ do: "volume", channel: "2", mix: "you", by: false, value: 20 }) === "ok 20" && near(MixState.chans.get(2).you, 0.2) && Object.keys(r.rising).length === 0)
             var stream = MixState.chans.get(0).stream
             ask({ do: "volume", channel: "0", mix: "you", by: true, value: -10 })
             check("your listening volume moves alone", MixState.chans.get(0).stream === stream)
