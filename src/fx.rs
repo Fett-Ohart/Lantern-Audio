@@ -260,6 +260,10 @@ pub const EASE_OFF: Duration = Duration::from_millis(2200);
 /// How long a lane that isn't working yet is looked at often.
 const HURRY: Duration = Duration::from_secs(15);
 
+/// How long nothing moves to a lane after one broke: the helper has let go of
+/// the sound and stopped by then, and a new one can start.
+const AFTER_BREAK: Duration = Duration::from_secs(5);
+
 struct Lane {
     set: LaneSet,
     /// The mixer's sound goes through it, so it can do its work.
@@ -275,6 +279,8 @@ struct Lane {
 #[derive(Default)]
 pub struct Runner {
     lanes: BTreeMap<String, Lane>,
+    /// When a lane broke: the helper is on its way out, or gone.
+    broke: Option<Instant>,
     /// Listen to this mic instead of the Beacn one (for the live test).
     #[cfg(test)]
     pub ear_on: Option<String>,
@@ -317,6 +323,8 @@ impl Runner {
             l.leaving = None;
         }
         let mut out = Look::default();
+        self.broke = self.broke.filter(|t| now.saturating_duration_since(*t) < AFTER_BREAK);
+        let hold = hold || self.broke.is_some();
         let mic = g.beacn_mic().map(|n| n.name.clone());
         #[cfg(test)]
         let mic = self.ear_on.clone().or(mic);
@@ -362,6 +370,19 @@ impl Runner {
             });
             true
         });
+        if !out.lost.is_empty() {
+            // The helper sends the others' sound straight too, and stops. All
+            // of it lets go here as well, or the two would move it to and fro.
+            self.broke = Some(now);
+            out.through.clear();
+            for (id, l) in &mut self.lanes {
+                if l.live {
+                    out.lost.push(id.clone());
+                }
+                (l.sent, l.live) = (false, false);
+            }
+        }
+        out.soon |= self.broke.is_some();
         out
     }
 }
@@ -502,12 +523,23 @@ mod tests {
         assert!(look.through.is_empty() && !heard_through(&mut p, "game") && !heard_through(&mut p, STREAM));
         assert_eq!(look.lost, ["game", STREAM], "said once, so they come back gently");
         assert!(go(&mut p, &mut r, &m, t).lost.is_empty());
-        // And back through once it's there again, flat to begin with.
+        // And back through once it's there again and the old one has surely
+        // gone, flat to begin with.
         p.helper_fails = false;
         go(&mut p, &mut r, &m, t);
+        assert!(go(&mut p, &mut r, &m, t).through.is_empty());
+        let t = t + AFTER_BREAK;
         let look = go(&mut p, &mut r, &m, t);
         assert!(look.through.len() == 2 && look.orders.lanes["game"] == LaneSet::default());
         assert!(heard_through(&mut p, "game"));
+        go(&mut p, &mut r, &m, t);
+        // One lane breaks: the helper lets go of them all, and so do we.
+        for n in &mut p.graph.nodes {
+            n.sends_to.retain(|t| *t != end_in("game"));
+        }
+        let look = go(&mut p, &mut r, &m, t);
+        assert!(look.lost == ["game", STREAM] && look.through.is_empty() && look.soon, "{look:?}");
+        assert!(go(&mut p, &mut r, &m, t).through.is_empty() && !heard_through(&mut p, STREAM));
     }
 
     #[test]

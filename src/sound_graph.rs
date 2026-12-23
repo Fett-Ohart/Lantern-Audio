@@ -1060,6 +1060,9 @@ const RISE: f32 = 0.05;
 /// the same way, but never the mic: a voice mustn't fade in. The channels in
 /// `waiting` are on their way back from a lane that broke: they stay down
 /// until their sound is linked again. True while there's more to come.
+///
+/// In the other mixes, a way that has no link just now is only being moved,
+/// unless it's in `waiting`: it keeps its level.
 pub fn climb(g: &Graph, changes: &mut Vec<Change>, silent: &[String], waiting: &[String], everyone: bool) -> bool {
     let mut more = false;
     let off = pw_config::off_node();
@@ -1078,13 +1081,15 @@ pub fn climb(g: &Graph, changes: &mut Vec<Change>, silent: &[String], waiting: &
         if mute.unwrap_or(n.muted == Some(true)) || !to.unwrap_or(plays) {
             continue;
         }
+        let back = route.is_some_and(|(ch, mix)| waiting.iter().any(|w| w == ch || w == crate::fx::STREAM && mix == MIXES[1]));
         let unfed = route.is_some_and(|(ch, mix)| {
             let end = format!("{PREFIX}route.{ch}.{mix}.in");
             let moving = g.by_name(&end).is_some_and(|e| changes.iter().any(|c| matches!(c, Change::Target { id, .. } if *id == e.id)));
-            waiting.iter().any(|w| w == ch) && (moving || !g.nodes.iter().any(|s| s.sends_to.contains(&end)))
+            back && (moving || !g.nodes.iter().any(|s| s.sends_to.contains(&end)))
         });
         let hushed = unfed || route.is_some_and(|(ch, mix)| silent.iter().any(|s| s == ch || s == crate::fx::STREAM && mix == MIXES[1]));
-        let now = if n.muted == Some(true) || !plays || hushed { 0.0 } else { n.level.unwrap_or(0.0) };
+        let between = n.sends_to.is_empty() && !back && route.is_some_and(|(_, mix)| mix != MIXES[0]);
+        let now = if n.muted == Some(true) || !plays && !between || hushed { 0.0 } else { n.level.unwrap_or(0.0) };
         let at = changes.iter().position(|c| matches!(c, Change::Level { id, .. } if *id == n.id));
         let want = at.and_then(|i| if let Change::Level { level, .. } = changes[i] { Some(level) } else { None }).or(n.level);
         if want.is_some_and(|w| w > now + RISE + 0.005) {
@@ -1395,12 +1400,14 @@ pub struct Pretend {
     /// The old link goes at once and the new one comes only a few looks
     /// later, as on a busy PipeWire: (looks left, node, target).
     pub slow_links: bool,
+    /// This one never gets a link, as with a busy output.
+    pub never_links: Option<u32>,
     coming: Vec<(u32, u32, String)>,
 }
 
 impl Pretend {
     pub fn new(config: Option<PathBuf>) -> Self {
-        let mut p = Pretend { graph: Graph::default(), loaded: false, next: 30, log: Vec::new(), config, orders: Default::default(), helper_fails: false, slow_links: false, coming: Vec::new() };
+        let mut p = Pretend { graph: Graph::default(), loaded: false, next: 30, log: Vec::new(), config, orders: Default::default(), helper_fails: false, slow_links: false, never_links: None, coming: Vec::new() };
         p.add("alsa_output.usb-Beacn_Studio_LA0001-00.analog-stereo", "Beacn Studio headphones", "Audio/Sink", "");
         p.add("alsa_output.pci-0000_00_1f.3.analog-stereo", "Speakers", "Audio/Sink", "");
         p.add("alsa_input.usb-Beacn_Studio_LA0001-00.mono-fallback", "Beacn Studio mic", "Audio/Source", "");
@@ -1447,6 +1454,10 @@ impl Pretend {
             return Err(format!("no node called {to}"));
         }
         let Some(i) = self.graph.nodes.iter().position(|n| n.id == id) else { return Err("no such node".into()) };
+        if self.never_links == Some(id) {
+            self.graph.nodes[i].sends_to.clear();
+            return Ok(());
+        }
         if self.slow_links {
             // (Asked again for the same: it's already on its way.)
             if self.coming.iter().any(|c| c.1 == id && c.2 == to) {
@@ -2239,6 +2250,15 @@ mod tests {
         let g = parse(&p.dump().unwrap());
         let mut c = Vec::new();
         assert!(!climb(&g, &mut c, &["stream".into()], &[], false) && c.is_empty(), "only when it's for everyone");
+        // Between two links it keeps its level, unless its lane broke.
+        let mut hole = g.clone();
+        let route = hole.nodes.iter_mut().find(|n| n.name == name("music", "stream")).unwrap();
+        route.sends_to.clear();
+        let id = route.id;
+        let again = Change::Target { id, to: pw_config::mix_node(1) };
+        let mut c = vec![again.clone()];
+        assert!(!climb(&hole, &mut c, &[], &[], true) && c == [again.clone()], "{c:?}");
+        assert!(climb(&hole, &mut c, &[], &["stream".into()], true) && c == [again, Change::Level { id, level: RISE }], "{c:?}");
         let mut silent = vec!["stream".to_string(), "music".to_string()];
         for turn in 0..30 {
             let g = parse(&p.dump().unwrap());
