@@ -24,6 +24,7 @@ Item {
     property string simStudio: ""
     property string twin: ""
     property real twinGain: 0
+    property string fwOwn: ""
     property string simMic: ""
     property string simOld: ""
     property var fwStudio: null
@@ -1902,7 +1903,35 @@ Item {
         step("", function () { FirmwareUpdate.cancel() })
         waitFor("Stop stops it and nothing changes", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome === "cancelled" },
                 function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
+        step("firmware update: the person's own download", function () {
+            FirmwareUpdate.dismiss()
+            FirmwareUpdate.pretend("9.9.9.9", "")
+            st.fwOwn = FirmwareUpdate.pretend_installer()
+            find("fwupdate:" + st.fwDev.id).clicked()
+            var c = find("firmware:" + st.fwDev.id).consent
+            var go = findIn(c.contentItem, "fwconsent:continue")
+            c.understood = true
+            check("the drop box stays out of the way at first", !shown(findIn(c.contentItem, "fwconsent:box")) && go.enabled)
+            findIn(c.contentItem, "fwconsent:ownway").toggled(true)
+            check("choosing your own download shows the box", shown(findIn(c.contentItem, "fwconsent:box")))
+            check("Continue waits for the file", !go.enabled)
+            check("the words say your file is deleted after", findIn(c.contentItem, "fwconsent:text").text.indexOf("then deletes both") > 0)
+            check("a file that isn't the installer is turned down", !FirmwareUpdate.use_file("file:///etc/os-release") && !go.enabled
+                  && FirmwareUpdate.own_file_problem.indexOf(".pkg") > 0, FirmwareUpdate.own_file_problem)
+            check("Beacn's installer is taken, as a drop gives it", FirmwareUpdate.use_file("file://" + encodeURI(st.fwOwn)) && go.enabled, FirmwareUpdate.own_file)
+            check("its name shows", findIn(c.contentItem, "fwconsent:file").text.indexOf("(pretend).pkg") > 0)
+        })
+        wait()
+        shot("midnight-firmware-own-download", true)
+        step("firmware update: with that file", function () {
+            var c = find("firmware:" + st.fwDev.id).consent
+            findIn(c.contentItem, "fwconsent:continue").clicked()
+            check("it starts, and the file is only for this once", FirmwareUpdate.busy && FirmwareUpdate.own_file === "")
+        })
+        waitFor("the update finishes with the person's file", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome === "updated" },
+                function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
         step("firmware update: finished", function () {
+            check("the file is gone, as it said", !FirmwareUpdate.pretend_exists(st.fwOwn))
             FirmwareUpdate.dismiss()
             check("the Mic can be unplugged", DeviceHub.sim_unplug(st.simFw))
         })

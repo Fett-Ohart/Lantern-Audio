@@ -159,6 +159,8 @@ pub enum Fail {
     TooOld,
     /// Two of the same model are plugged in.
     TwoAtOnce,
+    /// The file the person gave isn't Beacn's Mac installer.
+    WrongFile(String),
 }
 
 impl Fail {
@@ -176,6 +178,7 @@ impl Fail {
             Fail::NotBack => format!("Your {device} hasn't come back after the update. Leave it plugged in for a minute. If it still doesn't show up, unplug it and plug it back in."),
             Fail::Unchanged(v) => format!("The update didn't take: your {device} still has firmware {v}."),
             Fail::Io(_) => "Lantern Audio couldn't write the update files. Nothing was changed.".into(),
+            Fail::WrongFile(_) => format!("{WRONG_FILE} Nothing was changed."),
             Fail::TwoAtOnce => format!("You have two of the {device} plugged in. Unplug the one you don't want to update, then try again. Nothing was changed."),
             Fail::Busy => "Another firmware job is running. Wait for it to finish, then try again. Nothing was changed.".into(),
             Fail::Unplugged => format!("Your {device} was unplugged, so the update stopped. Nothing was changed. Plug it back in and try again."),
@@ -234,6 +237,9 @@ impl Outcome {
         }
     }
 }
+
+/// Said when a file dropped in the box isn't the installer.
+pub const WRONG_FILE: &str = "That file isn't Beacn's Mac installer. Its name ends in .pkg, and it's on Beacn's download page.";
 
 /// The device being updated.
 #[derive(Clone, Debug)]
@@ -393,6 +399,86 @@ pub fn sha256_file(file: &Path) -> io::Result<String> {
         h.update(&buf[..n]);
     }
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+// ---- An installer the person downloaded themselves ---------------------
+
+/// Beacn's installer as a file the person gave Lantern (the backup way, for
+/// when Lantern doesn't download it). It's used just as a download would be:
+/// copied into the update's own folder, checked the same way, and the copy
+/// removed after. The person's file is removed only once the update is over
+/// and went well, and only if it's still the very file that was used.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OwnInstaller {
+    path: PathBuf,
+    /// Size, inode, device and change time, to know it again.
+    mark: (u64, u64, u64, i64),
+}
+
+impl OwnInstaller {
+    /// Look at a file before anything starts. Only its kind and size are
+    /// checked here; the update checks what's in it when it unpacks it.
+    pub fn check(path: &Path, like: &Download) -> Result<OwnInstaller, Fail> {
+        let wrong = |why: &str| Fail::WrongFile(why.into());
+        let meta = fs::symlink_metadata(path).map_err(|_| wrong("can't be read"))?;
+        if !meta.is_file() {
+            return Err(wrong("not an ordinary file"));
+        }
+        if meta.len() < like.min_size || meta.len() > like.max_size {
+            return Err(wrong("size out of range"));
+        }
+        let mut f = fs::File::open(path).map_err(|_| wrong("can't be opened"))?;
+        fw_unpack::read_xar(&mut f).map_err(|e| Fail::WrongFile(e.to_string()))?;
+        Ok(OwnInstaller { path: path.to_path_buf(), mark: mark(&meta) })
+    }
+
+    pub fn name(&self) -> String {
+        self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    }
+
+    fn unchanged(&self) -> bool {
+        fs::symlink_metadata(&self.path).is_ok_and(|m| m.is_file() && mark(&m) == self.mark)
+    }
+
+    fn copy_to(&self, to: &Path, progress: &dyn Fn(f64), cancelled: &dyn Fn() -> bool) -> Result<(), Option<Fail>> {
+        if !self.unchanged() {
+            return Err(Some(Fail::WrongFile("changed or gone since it was picked".into())));
+        }
+        let io = |e: io::Error| Some(Fail::from_io(&e));
+        let mut from = fs::File::open(&self.path).map_err(|_| Some(Fail::WrongFile("can't be opened".into())))?;
+        let mut out = fs::OpenOptions::new().write(true).create_new(true).open(to).map_err(io)?;
+        let (mut buf, mut done) = (vec![0u8; 1 << 20], 0u64);
+        loop {
+            if cancelled() {
+                return Err(None);
+            }
+            let n = from.read(&mut buf).map_err(io)?;
+            if n == 0 {
+                break;
+            }
+            done += n as u64;
+            if done > self.mark.0 {
+                return Err(Some(Fail::WrongFile("grew while it was read".into())));
+            }
+            io::Write::write_all(&mut out, &buf[..n]).map_err(io)?;
+            progress(done as f64 / self.mark.0.max(1) as f64);
+        }
+        if done == self.mark.0 { Ok(()) } else { Err(Some(Fail::WrongFile("cut short while it was read".into()))) }
+    }
+
+    /// Done with it: remove the person's file, as the box said it would.
+    fn remove(&self) {
+        if self.unchanged()
+            && let Err(e) = fs::remove_file(&self.path)
+        {
+            log::warn!("couldn't remove the installer after the update: {e}");
+        }
+    }
+}
+
+fn mark(m: &fs::Metadata) -> (u64, u64, u64, i64) {
+    use std::os::unix::fs::MetadataExt;
+    (m.len(), m.ino(), m.dev(), m.mtime())
 }
 
 /// Hands out pretend downloads from memory (self-test and tests).
@@ -559,6 +645,9 @@ pub struct Job {
     pub cache: PathBuf,
     pub kit: Option<Download>,
     pub installer: Download,
+    /// The person downloaded Beacn's installer themselves: use this file
+    /// instead of downloading it.
+    pub own_installer: Option<OwnInstaller>,
     pub fetcher: Box<dyn Fetcher>,
     pub driver: Box<dyn Driver>,
     pub seen: Box<dyn SeenAfter>,
@@ -644,7 +733,11 @@ pub fn run(job: Job, ui: &dyn Progress) -> Outcome {
         Ok(w) => w,
         Err(e) => return Outcome::Failed(Fail::from_io(&e)),
     };
+    let own = job.own_installer.clone();
     let outcome = run_in(job, &work.path, ui);
+    if let Some(own) = own.filter(|_| matches!(outcome, Outcome::Updated(_) | Outcome::UpToDate)) {
+        own.remove();
+    }
     ui.step(Step::Clean);
     ui.progress(None);
     drop(work);
@@ -691,12 +784,20 @@ fn run_in(mut job: Job, work: &Path, ui: &dyn Progress) -> Outcome {
 
     ui.step(Step::Download);
     let pkg = work.join("installer.pkg");
-    stop!(job.fetcher.fetch(&job.installer, &pkg, &|p| ui.progress(Some(p)), &cancelled));
+    match &job.own_installer {
+        Some(own) => stop!(own.copy_to(&pkg, &|p| ui.progress(Some(p)), &cancelled)),
+        None => stop!(job.fetcher.fetch(&job.installer, &pkg, &|p| ui.progress(Some(p)), &cancelled)),
+    }
 
     ui.step(Step::Unpack);
     let unpacked = work.join("installer");
     stop!(fs::create_dir(&unpacked).map_err(|e| Some(Fail::from_io(&e))));
-    let app = stop!(fw_unpack::extract_beacn_app(&pkg, &unpacked, &|p| ui.progress(Some(p)), &cancelled).map_err(Fail::from_unpack));
+    let own = job.own_installer.is_some();
+    let app = stop!(fw_unpack::extract_beacn_app(&pkg, &unpacked, &|p| ui.progress(Some(p)), &cancelled).map_err(|e| match Fail::from_unpack(e) {
+        // An installer, but not Beacn's (or a broken download of it).
+        Some(Fail::NotExpected(why)) if own => Some(Fail::WrongFile(why)),
+        other => other,
+    }));
     // The installer is about 250 MB and isn't needed any more.
     let _ = fs::remove_file(&pkg);
     if cancelled() {
@@ -820,6 +921,7 @@ mod tests {
             cache: cache.to_path_buf(),
             kit: Some(kit),
             installer,
+            own_installer: None,
             fetcher: Box::new(fetcher),
             driver: Box::new(PretendDriver { new_firmware: new.map(String::from), fail, seen: seen.clone(), step_time: Duration::ZERO }),
             seen: Box::new(PretendSeen { seen }),
@@ -828,6 +930,84 @@ mod tests {
             need_space: 0,
             system: None,
         }
+    }
+
+    /// The pretend installer as a file the person downloaded.
+    fn own_file(dir: &Path) -> PathBuf {
+        let f = dir.join("BEACN Installer.pkg");
+        fs::write(&f, crate::fw_unpack::make::pretend_beacn_pkg("1.4.5.6")).unwrap();
+        f
+    }
+
+    #[test]
+    fn an_installer_the_person_downloaded_is_used_then_removed() {
+        let cache = tmp("own");
+        let file = own_file(&cache);
+        for (new, want) in [(Some("2.0.0.0"), Outcome::Updated("2.0.0.0".into())), (None, Outcome::UpToDate)] {
+            own_file(&cache);
+            let (ui, mut j) = (Recorder::default(), job(&cache, new, None));
+            // Only the helper can be downloaded: the installer must come
+            // from the file.
+            let (kit, _, mut fetcher) = pretend::downloads();
+            fetcher.files.retain(|(u, _)| *u == pretend::KIT_URL);
+            j.kit = Some(kit);
+            j.fetcher = Box::new(fetcher);
+            j.own_installer = Some(OwnInstaller::check(&file, &j.installer).unwrap());
+            assert_eq!(run(j, &ui), want);
+            assert!(!file.exists(), "removed once it's done, as the box says");
+            assert!(!cache.join("lantern-audio/firmware-update").exists());
+        }
+        fs::remove_dir_all(&cache).unwrap();
+    }
+
+    #[test]
+    fn the_persons_file_stays_when_the_update_doesnt_finish() {
+        let cache = tmp("own-stays");
+        let file = own_file(&cache);
+        let own = |j: &Job| Some(OwnInstaller::check(&file, &j.installer).unwrap());
+        let (ui, mut j) = (Recorder::default(), job(&cache, None, Some(Fail::DeviceNotFound)));
+        j.own_installer = own(&j);
+        assert_eq!(run(j, &ui), Outcome::Failed(Fail::DeviceNotFound));
+        assert!(file.exists());
+        let (ui, mut j) = (Recorder { cancel_at: Some(Step::Download), ..Default::default() }, job(&cache, None, None));
+        j.own_installer = own(&j);
+        assert_eq!(run(j, &ui), Outcome::Cancelled);
+        assert!(file.exists());
+        // Swapped for another file after it was picked: not used, not removed.
+        let (ui, mut j) = (Recorder::default(), job(&cache, Some("2.0.0.0"), None));
+        j.own_installer = own(&j);
+        fs::remove_file(&file).unwrap();
+        fs::write(&file, b"my holiday photos").unwrap();
+        assert!(matches!(run(j, &ui), Outcome::Failed(Fail::WrongFile(_))));
+        assert_eq!(fs::read(&file).unwrap(), b"my holiday photos");
+        fs::remove_dir_all(&cache).unwrap();
+    }
+
+    #[test]
+    fn only_an_installer_is_taken_and_only_beacns_is_run() {
+        let cache = tmp("own-wrong");
+        let (_, like, _) = pretend::downloads();
+        let refused = |p: &Path| matches!(OwnInstaller::check(p, &like), Err(Fail::WrongFile(_)));
+        let f = cache.join("x.pkg");
+        assert!(refused(&f), "missing");
+        assert!(refused(&cache), "a folder");
+        fs::write(&f, vec![b'x'; 5000]).unwrap();
+        assert!(refused(&f), "not an installer");
+        let good = own_file(&cache);
+        std::os::unix::fs::symlink(&good, cache.join("link.pkg")).unwrap();
+        assert!(refused(&cache.join("link.pkg")), "a link");
+        fs::write(&f, &fs::read(&good).unwrap()[..200]).unwrap();
+        assert!(refused(&f), "cut short");
+        // An installer for something else: refused when it's unpacked.
+        fs::write(&f, crate::fw_unpack::make::xar_with_payload(&crate::fw_unpack::make::cpio_gz(&[("./Applications/Other.app", 0o040755, b"")]))).unwrap();
+        let (ui, mut j) = (Recorder::default(), job(&cache, Some("2.0.0.0"), None));
+        j.own_installer = Some(OwnInstaller::check(&f, &like).unwrap());
+        let out = run(j, &ui);
+        assert!(matches!(out, Outcome::Failed(Fail::WrongFile(_))), "{out:?}");
+        assert!(out.message("Mic").contains(".pkg") && out.message("Mic").contains("Nothing was changed"));
+        assert!(f.exists(), "someone else's file is never removed");
+        assert!(!ui.steps.lock().unwrap().contains(&Step::Start));
+        fs::remove_dir_all(&cache).unwrap();
     }
 
     #[test]

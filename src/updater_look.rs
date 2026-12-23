@@ -227,6 +227,7 @@ pub fn run() -> Result<()> {
         cache: fw_update::cache_dir(),
         kit: Some(Download { url: "file", min_size: 0, max_size: 1 << 31, sha256: None }),
         installer: fw_update::BEACN_MAC_INSTALLER,
+        own_installer: None,
         fetcher: Box::new(LocalKit(kit)),
         driver: Box::new(LookDriver { trace: trace.clone() }),
         seen: Box::new(StillThere(loc.clone())),

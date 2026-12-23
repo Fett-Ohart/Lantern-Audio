@@ -38,11 +38,36 @@ pub mod qobject {
         #[qproperty(QString, outcome)]
         /// Plain words for the outcome.
         #[qproperty(QString, message)]
+        /// The name of Beacn's installer the person gave, or "".
+        #[qproperty(QString, own_file)]
+        /// Why the last file they gave won't do, or "".
+        #[qproperty(QString, own_file_problem)]
         type FirmwareUpdate = super::FirmwareUpdateRust;
 
         /// Update this device. `kind` is the kind label ("Mic", ...).
         #[qinvokable]
         fn start(self: Pin<&mut FirmwareUpdate>, device_id: &QString, kind: &QString, serial: &QString, firmware: &QString);
+
+        /// Use this file (a path or a file:// address, as a drop gives it)
+        /// as Beacn's installer for the next update.
+        #[qinvokable]
+        fn use_file(self: Pin<&mut FirmwareUpdate>, file: &QString) -> bool;
+
+        /// Ask for that file with the desktop's own file window.
+        #[qinvokable]
+        fn pick_file(self: Pin<&mut FirmwareUpdate>);
+
+        /// Forget the file; it stays where it is.
+        #[qinvokable]
+        fn forget_file(self: Pin<&mut FirmwareUpdate>);
+
+        /// Self-test only: write a pretend installer and return its path.
+        #[qinvokable]
+        fn pretend_installer(self: &FirmwareUpdate) -> QString;
+
+        /// Self-test only: whether a file is there.
+        #[qinvokable]
+        fn pretend_exists(self: &FirmwareUpdate, path: &QString) -> bool;
 
         /// Stop, if still allowed.
         #[qinvokable]
@@ -134,6 +159,9 @@ pub struct FirmwareUpdateRust {
     can_cancel: bool,
     outcome: QString,
     message: QString,
+    own_file: QString,
+    own_file_problem: QString,
+    own: Option<fw_update::OwnInstaller>,
     cancel: Arc<AtomicBool>,
     seen: SeenList,
     pretend: Option<(String, String)>,
@@ -154,6 +182,9 @@ impl Default for FirmwareUpdateRust {
             can_cancel: false,
             outcome: QString::default(),
             message: QString::default(),
+            own_file: QString::default(),
+            own_file_problem: QString::default(),
+            own: None,
             cancel: Arc::new(AtomicBool::new(false)),
             seen: Arc::default(),
             pretend: selftest().then(|| ("1.4.0.0".to_string(), String::new())),
@@ -165,6 +196,33 @@ impl Default for FirmwareUpdateRust {
 /// else, which the updater refuses rather than guess.
 fn kind_from(label: &str) -> Option<DeviceKind> {
     DeviceKind::ALL.into_iter().find(|k| k.label() == label)
+}
+
+/// The file behind a path or a dropped "file://" address. None for a file
+/// on another computer or anything that isn't a file.
+fn local_path(text: &str) -> Option<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let raw = match text.strip_prefix("file://") {
+        None => return Some(text.into()).filter(|p: &std::path::PathBuf| p.is_absolute()),
+        Some(rest) => rest.strip_prefix("localhost").unwrap_or(rest).as_bytes(),
+    };
+    if raw.first() != Some(&b'/') {
+        return None;
+    }
+    let mut out = Vec::with_capacity(raw.len());
+    let mut i = 0;
+    while i < raw.len() {
+        if raw[i] == b'%' {
+            let hex = raw.get(i + 1..i + 3).filter(|h| h.iter().all(u8::is_ascii_hexdigit))?;
+            let b = u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok().filter(|b| *b != 0)?;
+            out.push(b);
+            i += 3;
+        } else {
+            out.push(raw[i]);
+            i += 1;
+        }
+    }
+    Some(std::ffi::OsString::from_vec(out).into())
 }
 
 /// Sends progress to the window from the worker thread.
@@ -315,6 +373,9 @@ impl qobject::FirmwareUpdate {
         self.as_mut().set_message(QString::default());
         self.as_mut().set_progress(-1.0);
 
+        // The file is for this one update.
+        let own = self.rust().own.clone();
+        self.as_mut().forget_file();
         let job = match self.rust().pretend.clone() {
             Some((new, fail)) => {
                 let (kit, installer, mut fetcher) = fw_update::pretend::downloads();
@@ -326,6 +387,7 @@ impl qobject::FirmwareUpdate {
                     cache: std::env::var_os("XDG_CONFIG_HOME").map(Into::into).unwrap_or_else(std::env::temp_dir),
                     kit: Some(kit),
                     installer,
+                    own_installer: own,
                     fetcher: Box::new(fetcher),
                     driver: Box::new(fw_update::PretendDriver {
                         new_firmware: (!new.is_empty()).then_some(new),
@@ -345,6 +407,7 @@ impl qobject::FirmwareUpdate {
                 cache: fw_update::cache_dir(),
                 kit: fw_update::HELPER_KIT,
                 installer: fw_update::BEACN_MAC_INSTALLER,
+                own_installer: own,
                 fetcher: Box::new(fw_update::CurlFetcher),
                 driver: Box::new(DarlingDriver),
                 seen: Box::new(FromWindow { seen: self.rust().seen.clone() }),
@@ -381,6 +444,49 @@ impl qobject::FirmwareUpdate {
             self.as_mut().set_outcome(QString::from("failed"));
             self.as_mut().set_message(QString::from(&Fail::Io(e.to_string()).message(&label)));
         }
+    }
+
+    pub fn use_file(mut self: Pin<&mut Self>, file: &QString) -> bool {
+        self.as_mut().forget_file();
+        let like = if self.rust().pretend.is_some() { fw_update::pretend::downloads().1 } else { fw_update::BEACN_MAC_INSTALLER };
+        let checked = local_path(&file.to_string()).ok_or_else(|| Fail::WrongFile("not a file on this computer".into())).and_then(|p| fw_update::OwnInstaller::check(&p, &like));
+        match checked {
+            Ok(own) => {
+                self.as_mut().set_own_file(QString::from(&crate::app_settings::drop_invisible(&own.name())));
+                // SAFETY: FirmwareUpdateRust is Unpin; only the Qt side needs a stable address.
+                unsafe { self.as_mut().rust_mut().get_unchecked_mut() }.own = Some(own);
+                true
+            }
+            Err(f) => {
+                log::warn!("the file isn't Beacn's installer: {}", f.detail());
+                self.as_mut().set_own_file_problem(QString::from(fw_update::WRONG_FILE));
+                false
+            }
+        }
+    }
+
+    pub fn pick_file(self: Pin<&mut Self>) {
+        if let Some(p) = crate::pick_file(false, "Pick Beacn's Mac installer", "pkg") {
+            self.use_file(&QString::from(p.to_string_lossy().as_ref()));
+        }
+    }
+
+    pub fn forget_file(mut self: Pin<&mut Self>) {
+        // SAFETY: as above.
+        unsafe { self.as_mut().rust_mut().get_unchecked_mut() }.own = None;
+        self.as_mut().set_own_file(QString::default());
+        self.as_mut().set_own_file_problem(QString::default());
+    }
+
+    pub fn pretend_installer(&self) -> QString {
+        let Some(dir) = std::env::var_os("XDG_CONFIG_HOME").filter(|_| selftest()) else { return QString::default() };
+        let f = std::path::PathBuf::from(dir).join("BEACN Installer (pretend).pkg");
+        let ok = std::fs::write(&f, crate::fw_unpack::make::pretend_beacn_pkg("1.4.5.6")).is_ok();
+        if ok { QString::from(f.to_string_lossy().as_ref()) } else { QString::default() }
+    }
+
+    pub fn pretend_exists(&self, path: &QString) -> bool {
+        selftest() && std::path::Path::new(&path.to_string()).exists()
     }
 
     pub fn cancel(mut self: Pin<&mut Self>) {
@@ -425,6 +531,18 @@ mod tests {
     use super::*;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn a_dropped_file_address_becomes_a_path() {
+        let p = |t: &str| local_path(t).map(|p| p.to_string_lossy().into_owned());
+        assert_eq!(p("file:///home/x/BEACN%20Installer+1.pkg").as_deref(), Some("/home/x/BEACN Installer+1.pkg"));
+        assert_eq!(p("file://localhost/a").as_deref(), Some("/a"));
+        assert_eq!(p("file:///%C3%A9.pkg").as_deref(), Some("/é.pkg"));
+        assert_eq!(p("/plain/100%.pkg").as_deref(), Some("/plain/100%.pkg"));
+        for bad in ["file://server/share/x.pkg", "https://beacn.com/x.pkg", "", "x.pkg", "file:///a%0", "file:///a%zz", "file:///a%00b", "file://"] {
+            assert_eq!(p(bad), None, "{bad}");
+        }
+    }
 
     /// Copies local files instead of downloading (end-to-end test only).
     struct LocalFiles {
@@ -539,6 +657,7 @@ mod tests {
             cache: cache.clone(),
             kit: Some(fake_kit),
             installer: fw_update::BEACN_MAC_INSTALLER,
+            own_installer: None,
             fetcher: Box::new(LocalFiles { kit, installer }),
             driver: Box::new(DarlingDriver),
             seen: Box::new(TestSeen { gone: gone.clone() }),

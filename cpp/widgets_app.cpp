@@ -167,6 +167,7 @@ bool lantern_test_key(int key)
 #include <QtWidgets/QMessageBox>
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
+#include <QtCore/QStandardPaths>
 #include <QtCore/QByteArray>
 #include <cstring>
 #include <cstdlib>
@@ -202,6 +203,11 @@ char* lantern_pick_file(bool save, const char* title_utf8, const char* suggested
                     != QMessageBox::Yes)
                 path.clear();
         }
+    } else if (QByteArray(suggested_name_utf8) == "pkg") {
+        // Beacn's installer for the firmware updater, usually in Downloads.
+        const QString downloads = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+        path = QFileDialog::getOpenFileName(nullptr, title, QFileInfo(downloads).isDir() ? downloads : QDir::homePath(),
+            QStringLiteral("Mac installers (*.pkg);;All files (*)"));
     } else {
         path = QFileDialog::getOpenFileName(nullptr, title, QDir::homePath(), filter);
     }
