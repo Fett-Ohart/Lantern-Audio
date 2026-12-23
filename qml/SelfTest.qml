@@ -734,7 +734,7 @@ Item {
         // (Chat's extras and the limiter were turned on earlier.)
         waitFor("the channels' extras start working", function () { return SoundHub.extras === "chat,stream" }, function () { return SoundHub.extras })
         step("", function () { MixState.fx = MixState.plainFx() })
-        waitFor("and stop when they're turned off", function () { return SoundHub.extras === "" }, function () { return SoundHub.extras })
+        waitFor("and none is at work once they're turned off", function () { return SoundHub.extras === "" }, function () { return SoundHub.extras })
         step("the mixer's mic unplugged", function () {
             var g = find("micgone")
             check("nothing is said while the mixer's mic is there", !g.visible && !SoundHub.mic_gone)

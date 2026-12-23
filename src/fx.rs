@@ -148,6 +148,10 @@ pub struct Orders {
 }
 
 impl Orders {
+    /// The same lanes doing nothing, with nobody listening to the mic.
+    pub fn flat(&self) -> Orders {
+        Orders { lanes: self.lanes.iter().map(|(id, l)| (id.clone(), l.flat())).collect(), mic: None }
+    }
     pub fn to_line(&self) -> String {
         let lanes: Vec<Value> = self.lanes.iter().map(|(id, l)| json!({ "id": id, "eq": l.eq, "gate": l.gate, "duck": l.duck, "limit": l.limit })).collect();
         json!({ "lanes": lanes, "mic": self.mic }).to_string()
@@ -236,7 +240,7 @@ fn used(g: &Graph, id: &str) -> bool {
 /// How long a lane that's being turned off gets to ease back to doing
 /// nothing before sound goes straight again (80 dB, a shut gate, at
 /// the steps in src/dsp.rs, and a little).
-const EASE_OFF: Duration = Duration::from_millis(2200);
+pub const EASE_OFF: Duration = Duration::from_millis(2200);
 
 /// How long a lane that isn't working yet is looked at often.
 const HURRY: Duration = Duration::from_secs(15);
@@ -287,8 +291,9 @@ impl Runner {
             wanted.entry(id.clone()).or_insert_with(|| LaneSet::kept(id));
         }
         // Without its sink (a device file from before the extras) a lane
-        // has to wait for the next sound restart.
-        wanted.retain(|id, _| g.by_name(&sink(id)).is_some());
+        // has to wait for the next sound restart, and so does one whose
+        // channel was added back and isn't loaded yet.
+        wanted.retain(|id, _| g.by_name(&sink(id)).is_some() && g.by_name(&way(id).0).is_some());
         for (id, set) in &wanted {
             let l = self.lanes.entry(id.clone()).or_insert_with(|| Lane { set: set.clone(), live: false, sent: false, leaving: None, since: now });
             l.set = set.clone();
@@ -412,7 +417,9 @@ mod tests {
         let mut o = Orders { mic: Some("alsa_input.usb-Beacn".into()), ..Orders::default() };
         o.lanes.insert("chat".into(), LaneSet { eq: [1.0; BANDS], gate: Some(-45.0), duck: Some(12.0), limit: None });
         o.lanes.insert(STREAM.into(), LaneSet { limit: Some(-6.0), ..LaneSet::default() });
-        assert_eq!(Orders::from_line(&o.to_line()), Some(o));
+        assert_eq!(Orders::from_line(&o.to_line()).as_ref(), Some(&o));
+        let flat = o.flat();
+        assert!(flat.mic.is_none() && flat.lanes["chat"] == LaneSet::default() && flat.lanes[STREAM].limit == Some(0.0) && flat.flat() == flat);
         assert_eq!(Orders::from_line(&Orders::default().to_line()), Some(Orders::default()));
         for bad in ["", "{}", "[]", r#"{"lanes":[{"id":"mic","eq":[]}]}"#, r#"{"lanes":[{"id":"../x","eq":[]}]}"#, r#"{"lanes":[{"id":"chat"}]}"#] {
             assert_eq!(Orders::from_line(bad), None, "{bad}");
@@ -545,6 +552,18 @@ mod tests {
             let (l, moved) = look(&mut p, &m);
             assert!(moved == 0 && l.through == ["chat", STREAM] && !l.soon && l.orders.mic.is_some() == on);
             assert_eq!((l.orders.lanes["chat"].duck.is_some(), l.orders.lanes[STREAM].limit), (on, Some(if on { -6.0 } else { 0.0 })));
+        }
+    }
+
+    #[test]
+    fn a_channel_added_back_waits_for_the_restart_and_opens_no_mic() {
+        let (mut p, mut r, mut m) = (loaded("back"), Runner::default(), Mixer::default());
+        m.fx.ch[2].duck = true;
+        p.graph.nodes.retain(|n| n.name != pw_config::channel_node(1));
+        let g = parse(&p.dump().unwrap());
+        assert!(g.by_name(&sink("chat")).is_some());
+        for _ in 0..3 {
+            assert_eq!(r.look(&g, &m.fx, &["chat".into()], Instant::now()), Look::default());
         }
     }
 

@@ -475,19 +475,14 @@ pub fn run(mut rec: Recorder, jobs: &mpsc::Receiver<Job>, tell: impl Fn(News)) {
 
 /// Make a folder that only this user can look into: the names in it say when
 /// and what was recorded. (Their Music folder itself, if it isn't there yet,
-/// is made the usual way.)
+/// is made the usual way.) One that's there already stays as it is: the
+/// person may have shared it on purpose, and not every disk can be told.
 fn private_folder(folder: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    use std::os::unix::fs::DirBuilderExt;
     if let Some(music) = music_folder().filter(|m| folder.starts_with(m)) {
         std::fs::create_dir_all(music)?;
     }
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
-    // (One left by an earlier version could be open to others.)
-    let now = std::fs::metadata(folder)?.permissions();
-    if now.mode() & 0o077 != 0 {
-        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))?;
-    }
-    Ok(())
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder)
 }
 
 /// A channel's name as a file's: no slashes or other signs that mean
@@ -692,15 +687,15 @@ mod tests {
         }
         let mut r = Recorder::new(pretend(), full);
         let t0 = Instant::now();
-        // Folders are the person's own, all the way down, also one that was
-        // there and open.
+        // New folders are the person's own, all the way down. One they opened
+        // to others stays open.
         use std::os::unix::fs::PermissionsExt;
         let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
         private_folder(&d.join("a/b")).unwrap();
         assert_eq!((mode(&d), mode(&d.join("a")), mode(&d.join("a/b"))), (0o700, 0o700, 0o700));
         std::fs::set_permissions(d.join("a"), std::fs::Permissions::from_mode(0o755)).unwrap();
-        private_folder(&d.join("a")).unwrap();
-        assert_eq!(mode(&d.join("a")), 0o700);
+        private_folder(&d.join("a/c")).unwrap();
+        assert_eq!((mode(&d.join("a")), mode(&d.join("a/c"))), (0o755, 0o700));
         std::fs::remove_dir_all(&d).unwrap();
         assert_eq!(r.start(&d, &[what("A", "a", None)], t0), Err(FULL));
         assert!(!d.exists() && r.taking.is_none());

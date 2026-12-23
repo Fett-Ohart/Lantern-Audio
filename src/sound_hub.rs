@@ -587,6 +587,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
     let mut extras = crate::fx::Runner::default();
     let mut extras_on = false;
     let mut extras_trouble: Option<String> = None;
+    let mut extras_told = false;
     // Small steps are kept to until then; what to bring up from silence;
     // and how many steps in a row it's been.
     let mut climbing: Option<Instant> = None;
@@ -735,12 +736,16 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
         if trouble != extras_trouble {
             if let Some(e) = &trouble {
                 log::warn!("{e}");
-                if e.ends_with("keeps stopping") && want.as_ref().is_some_and(|(m, ..)| m.fx.any()) {
-                    problem = Some(EXTRAS_FAILED.to_string());
-                }
             }
             extras_trouble = trouble;
         }
+        // Said once, as soon as it matters: when an extra that's on (not
+        // only kept ready) can't do its work.
+        let failing = extras_trouble.as_ref().is_some_and(|e| e.ends_with("keeps stopping")) && want.as_ref().is_some_and(|(m, ..)| m.fx.any());
+        if failing && !extras_told {
+            problem = Some(EXTRAS_FAILED.to_string());
+        }
+        extras_told = failing;
         extras_on = !look.orders.lanes.is_empty() && extras_trouble.is_none();
         if look.soon && extras_trouble.is_none() {
             every = Duration::from_millis(300);
@@ -1944,6 +1949,67 @@ mod tests {
                 && g.by_name("lantern_audio.route.mic.stream.out").unwrap().sends_to == [mix_node(1)]
                 && !g.nodes.iter().any(|n| n.name.contains(".fxrun."))
         }));
+        // A way that's kept stays through on and off, and goes once it isn't.
+        let keep = |m: &sg::Mixer, ways: &[&str]| jobs.send(super::Job::Sync { gentle: Default::default(), ways: ways.iter().map(|w| w.to_string()).collect(), mixer: Box::new(m.clone()), listen: Default::default(), apps: Default::default(), mic_muted: false, mic_from: None, mic_lock: None, fade: false, port: (None, None, vec![]), rate: sg::RateChoice::Auto }).unwrap();
+        let through = |g: &sg::Graph| from(g, "lantern_audio.route.chat.you.in") == [crate::fx::sink("chat")];
+        keep(&m, &["chat"]);
+        assert!(wait(&through));
+        for gain in [5.0, 0.0] {
+            m.fx.ch[2].eq[0] = gain;
+            keep(&m, &["chat"]);
+            for _ in 0..3 {
+                jobs.send(super::Job::Look).unwrap();
+                let r = reports.recv_timeout(std::time::Duration::from_secs(8)).unwrap();
+                assert!(r.graph.as_ref().is_some_and(through), "never moved off it");
+            }
+        }
+        keep(&m, &[]);
+        assert!(wait(&|g| from(g, "lantern_audio.route.chat.you.in") == [channel_node(1)]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The extras' helper never starts.
+    struct NoHelper(Pretend);
+    impl Tools for NoHelper {
+        fn extras(&mut self, o: &crate::fx::Orders) -> Result<(), String> {
+            if o.lanes.is_empty() { Ok(()) } else { Err("the sound extras' helper keeps stopping".into()) }
+        }
+        fn dump(&mut self) -> Result<String, String> {
+            self.0.dump()
+        }
+        fn apply(&mut self, c: &crate::sound_graph::Change) -> Result<(), String> {
+            self.0.apply(c)
+        }
+        fn restart(&mut self) -> Result<(), String> {
+            self.0.restart()
+        }
+    }
+
+    #[test]
+    fn a_helper_that_fails_is_told_once_and_only_when_an_extra_is_on() {
+        let dir = std::env::temp_dir().join(format!("lantern-nohelper-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let conf = dir.join("50-lantern-audio.conf");
+        let mut m = sg::Mixer::default();
+        crate::pw_config::write_at(&conf, &m.layout(None, None)).unwrap();
+        let mut p = Pretend::new(Some(conf));
+        p.restart().unwrap();
+        let (jobs, reports) = run_worker(Box::new(NoHelper(p)));
+        let mut told = |m: &sg::Mixer| {
+            jobs.send(super::Job::Sync { gentle: Default::default(), ways: vec!["stream".into()], mixer: Box::new(m.clone()), listen: Default::default(), apps: Default::default(), mic_muted: false, mic_from: None, mic_lock: None, fade: false, port: (None, None, vec![]), rate: sg::RateChoice::Auto }).unwrap();
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            jobs.send(super::Job::Done(tx)).unwrap();
+            rx.recv_timeout(std::time::Duration::from_secs(8)).unwrap();
+            reports.try_iter().filter(|r| r.problem.as_deref() == Some(super::EXTRAS_FAILED)).count()
+        };
+        assert_eq!((told(&m), told(&m)), (0, 0), "nothing the person turned on is missing");
+        m.fx.limit = true;
+        assert_eq!((told(&m), told(&m)), (1, 0), "said at once, and once");
+        m.fx.limit = false;
+        assert_eq!(told(&m), 0);
+        m.fx.limit = true;
+        assert_eq!(told(&m), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

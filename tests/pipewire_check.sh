@@ -249,7 +249,7 @@ for f, mark, what in [("player.txt", "PLAYER PASSED", "a listening-test beep rea
                       ("mictest.txt", "MICTEST PASSED", "a mic test records the mic")]:
     m = open(f).read() if os.path.exists(f) else ""
     for line in m.splitlines():
-        if line.startswith(("EXTRAS gap", "EXTRAS burst")):
+        if line.startswith(("EXTRAS gap", "EXTRAS burst", "EXTRAS closing")):
             print("PIPEWIRE note  " + line[7:])
     check(what, mark in m, m.splitlines()[-6:])
 if os.path.exists("gone.json"):

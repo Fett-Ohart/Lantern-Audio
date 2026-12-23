@@ -223,6 +223,15 @@ pub fn run() -> i32 {
             break 3;
         }
     };
+    // Lantern Audio closed: what was turned down comes back up the usual
+    // small steps first, not all at once.
+    let flat = orders.flat();
+    if code == 0 && flat != orders {
+        let until = Instant::now() + fx::EASE_OFF;
+        while Instant::now() < until && engine.obey(&flat) && engine.alive() {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
     // The lanes keep working until nothing goes through them.
     straighten(&mut sg::Real::default());
     code
@@ -287,7 +296,8 @@ impl Helper {
         // Closing its input is how it's told to end.
         drop(c.stdin.take());
         let from = Instant::now();
-        while from.elapsed() < Duration::from_secs(3) {
+        // (Time to ease off, and to put the sound straight.)
+        while from.elapsed() < Duration::from_secs(8) {
             if !matches!(c.try_wait(), Ok(None)) {
                 return;
             }
@@ -447,7 +457,8 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(500));
                 settle(&mut t, &m, what);
                 std::thread::sleep(Duration::from_millis(700));
-                let l = ears.stop();
+                let (l, missing) = ears.stop();
+                assert!(missing < 60, "EXTRAS: the sound system stood still for {missing} ms ({what} {turn})");
                 // (Not the first blocks, which can be from before.)
                 let l = &l[20..];
                 let low: Vec<usize> = (0..l.len()).filter(|i| l[*i] < -12.0).collect();
@@ -541,6 +552,11 @@ mod tests {
                 most(&before), spans(&before, rate), most(&after), spans(&after, rate), over.map(|i| i as u64 / 2 * 1000 / u64::from(rate))
             );
             assert!(most(&before) > -7.0 && most(&after) > -20.6, "EXTRAS: the burst never came");
+            // Recording since before it came, or its first bit was missed.
+            for s in [&before, &after] {
+                let first = s.iter().position(|x| x.abs() > 0.001).unwrap_or(0) as u64 / 2 * 1000 / u64::from(rate);
+                assert!(first >= 200, "EXTRAS: the recording began only {first} ms before the burst");
+            }
             assert!(over.is_none(), "EXTRAS: a sudden sound got past the limiter");
         }
         m.fx.limit_at = -1.0;
@@ -566,8 +582,17 @@ mod tests {
         println!("EXTRAS ok   with the helper gone the sound goes straight ({back:.1} dB)");
         assert!(near(back, -6.0), "EXTRAS: {back} dB");
         settle(&mut t, &m, "helper back");
-        // Lantern Audio goes away: the helper hears it and puts it straight.
+        // Lantern Audio goes away: the helper hears it and puts it straight,
+        // and what the limiter held down comes up in small steps.
+        let ears = Listen::start(&stream_mix);
+        std::thread::sleep(Duration::from_millis(500));
         drop(t);
+        std::thread::sleep(Duration::from_millis(700));
+        let (l, _) = ears.stop();
+        let heard: Vec<f32> = l[20..].iter().copied().filter(|x| *x > -40.0).collect();
+        let step = heard.windows(25).map(|w| w[24] - w[0]).fold(0.0f32, f32::max);
+        println!("EXTRAS closing: from {:.1} to {:.1} dB, at most {step:.1} dB in 120 ms", heard[0], heard[heard.len() - 1]);
+        assert!(near(heard[0], -20.0) && near(heard[heard.len() - 1], -6.0) && step < 5.0, "EXTRAS: closing jumps by {step} dB");
         let mut t = sg::Real::default();
         std::thread::sleep(Duration::from_secs(1));
         assert!(fx::straighten(&read(&mut t)).is_empty(), "EXTRAS: the helper left without putting the sound straight");
@@ -643,7 +668,7 @@ mod tests {
     /// The loudest of every 5 ms a sink plays, one after another.
     struct Listen {
         on: Arc<std::sync::atomic::AtomicBool>,
-        work: std::thread::JoinHandle<Vec<f32>>,
+        work: std::thread::JoinHandle<(Vec<f32>, u64)>,
     }
 
     impl Listen {
@@ -653,19 +678,25 @@ mod tests {
             let still = on.clone();
             let work = std::thread::spawn(move || {
                 let mut out = Vec::new();
+                let mut since: Option<(Instant, Instant)> = None;
                 while still.load(std::sync::atomic::Ordering::Relaxed) {
                     while let Some(b) = c.take_block() {
+                        since = Some((since.map_or_else(Instant::now, |s| s.0), Instant::now()));
                         let peak = b.iter().map(|s| i32::from(*s).abs()).max().unwrap_or(0);
                         out.push(20.0 * (peak as f32 / 32768.0).max(1e-9).log10());
                     }
                     std::thread::sleep(Duration::from_millis(20));
                 }
                 assert_eq!(c.dropped(), 0, "EXTRAS: the test itself missed some sound");
-                out
+                // Time that went by without any sound coming, not even silence.
+                let took = since.map_or(0, |(a, b)| (b - a).as_millis() as u64);
+                let missing = took.saturating_sub(out.len() as u64 * 5);
+                (out, missing)
             });
             Listen { on, work }
         }
-        fn stop(self) -> Vec<f32> {
+        /// Gives the time that's missing from it too (ms).
+        fn stop(self) -> (Vec<f32>, u64) {
             self.on.store(false, std::sync::atomic::Ordering::Relaxed);
             self.work.join().expect("EXTRAS: listening")
         }

@@ -21,8 +21,8 @@ Panel {
         Txt { text: box.main ? qsTr("Stream safety") : qsTr("Channel extras"); font.pixelSize: 15; font.weight: Font.DemiBold }
         Info {
             name: "extras"; anchors.verticalCenter: parent.verticalCenter
-            text: box.main ? qsTr("Catches sudden loud sounds before your viewers hear them. It only turns them down, only on the Stream mix, and adds a tiny delay to it. The first time you turn it on, and when Lantern Audio opens or closes after that, the stream's sound can drop out for a moment, so do those before you go live.")
-                : qsTr("These change the channel's sound for you and everyone else who hears it, while Lantern Audio is running (in the tray is fine). A channel using one plays a tiny bit later. They come after the apps and before the faders. The first time you turn one on for a channel, and when Lantern Audio opens or closes after that, its sound can drop out for a moment, so do those before you go live.")
+            text: box.main ? qsTr("Catches sudden loud sounds before your viewers hear them. It only turns them down, only on the Stream mix, and adds a tiny delay to it. The first time you turn it on, and when Lantern Audio opens or closes after that, the stream's sound can drop out for a moment, so do those before you go live. The tiny delay stays after you turn it off, until the sound devices are turned off in Settings.")
+                : qsTr("These change the channel's sound for you and everyone else who hears it, while Lantern Audio is running (in the tray is fine). A channel using one plays a tiny bit later. They come after the apps and before the faders. The first time you turn one on for a channel, and when Lantern Audio opens or closes after that, its sound can drop out for a moment, so do those before you go live. The tiny delay stays after you turn them off, until the sound devices are turned off in Settings.")
         }
     }
     Txt {
