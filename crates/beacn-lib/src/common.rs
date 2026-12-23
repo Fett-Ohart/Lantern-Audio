@@ -78,19 +78,14 @@ where
 
     #[cfg(not(target_arch = "wasm32"))]
     debug!(
-        "Loaded Device, Location: {}.{}, Serial: {}, Version: {}",
+        "Loaded Device, Location: {}.{}, Version: {}",
         definition.descriptor.bus_id(),
         definition.descriptor.device_address(),
-        serial.clone(),
         version
     );
 
     #[cfg(target_arch = "wasm32")]
-    debug!(
-        "Loaded Device, Serial: {}, Version: {}",
-        serial.clone(),
-        version
-    );
+    debug!("Loaded Device, Version: {}", version);
 
     Ok(BeacnDeviceHandle {
         descriptor: definition.descriptor,

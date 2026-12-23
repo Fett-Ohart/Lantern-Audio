@@ -257,7 +257,7 @@ pub(crate) trait BeacnControlDeviceRunner: Sealed {
 
         // TODO: I should probably use a Macro or a closure to handle the recv
         // In all cases, if a channel has closed, we should abort.
-        debug!("Spawning Event Handler for {}", handler.serial);
+        debug!("Spawning Event Handler");
 
         'primary: loop {
             // We're using this because we have futures-lite available as an agnostic handler,
