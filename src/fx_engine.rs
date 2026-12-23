@@ -162,6 +162,9 @@ impl Engine {
     fn alive(&self) -> bool {
         self.lanes.values().all(|(p, _)| p.alive())
     }
+    fn any_alive(&self) -> bool {
+        self.lanes.values().any(|(p, _)| p.alive())
+    }
 }
 
 impl Drop for Engine {
@@ -191,8 +194,46 @@ pub fn straighten(tools: &mut dyn Tools) {
     }
 }
 
+/// Let the end of the input be the only thing that ends the helper. At
+/// log-out the desktop may tell every program to stop at once, and one that
+/// went on the spot would leave its channels silent.
+fn stay_for_the_end() {
+    unsafe extern "C" {
+        fn signal(which: i32, what: usize) -> usize;
+    }
+    const IGNORE: usize = 1; // SIG_IGN
+    for s in [1, 2, 15] {
+        // SAFETY: SIGHUP, SIGINT and SIGTERM, ignored: no code of ours runs.
+        unsafe { signal(s, IGNORE) };
+    }
+}
+
+/// Only one helper at a time: two doing the same lanes would play everything
+/// twice, and so louder. One that's finishing (Lantern Audio was closed and
+/// opened again) is waited for. The lock goes when the program does.
+fn only_one(dir: Option<std::path::PathBuf>, wait: Duration) -> Result<Option<std::fs::File>, ()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let Some(dir) = dir.filter(|d| d.is_absolute()) else { return Ok(None) };
+    let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(dir.join("lantern-audio-extras.lock")) else { return Ok(None) };
+    let from = Instant::now();
+    loop {
+        match f.try_lock() {
+            Ok(()) => return Ok(Some(f)),
+            Err(std::fs::TryLockError::WouldBlock) if from.elapsed() < wait => std::thread::sleep(Duration::from_millis(50)),
+            Err(std::fs::TryLockError::WouldBlock) => return Err(()),
+            // A disk that has no locks: the app itself is only there once.
+            Err(_) => return Ok(None),
+        }
+    }
+}
+
 /// The helper's whole life. Gives its exit code.
 pub fn run() -> i32 {
+    stay_for_the_end();
+    let Ok(_lock) = only_one(std::env::var_os("XDG_RUNTIME_DIR").map(Into::into), Duration::from_secs(10)) else {
+        eprintln!("Another helper of the sound extras is still running.");
+        return 1;
+    };
     let Some(mut engine) = Engine::new() else {
         eprintln!("The sound extras need PipeWire.");
         return 1;
@@ -223,12 +264,13 @@ pub fn run() -> i32 {
             break 3;
         }
     };
-    // Lantern Audio closed: what was turned down comes back up the usual
-    // small steps first, not all at once.
+    // Lantern Audio closed, or one of the lanes broke: what the others turned
+    // down comes back up the usual small steps first, not all at once.
     let flat = orders.flat();
-    if code == 0 && flat != orders {
+    if flat != orders && engine.any_alive() {
+        engine.obey(&flat);
         let until = Instant::now() + fx::EASE_OFF;
-        while Instant::now() < until && engine.obey(&flat) && engine.alive() {
+        while Instant::now() < until && engine.any_alive() {
             std::thread::sleep(Duration::from_millis(50));
         }
     }
@@ -283,6 +325,11 @@ impl Helper {
     /// False when the helper should be running and isn't.
     pub fn ok(&mut self) -> bool {
         self.child.as_mut().is_none_or(|c| matches!(c.try_wait(), Ok(None)))
+    }
+
+    /// It's running (or was until just now), and this app started it.
+    pub fn there(&self) -> bool {
+        self.child.is_some()
     }
 
     fn lost(&mut self) {
@@ -649,6 +696,22 @@ mod tests {
             }
         }
         out.iter().map(|(a, b, x)| format!("{}-{} ms ({x:.2})", a * 5, b * 5)).collect::<Vec<_>>().join(", ")
+    }
+
+    #[test]
+    fn a_second_helper_waits_for_the_first() {
+        let d = std::env::temp_dir().join(format!("lantern-lock-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let first = only_one(Some(d.clone()), Duration::ZERO).unwrap();
+        assert!(first.is_some() && only_one(Some(d.clone()), Duration::from_millis(120)).is_err());
+        let end = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(first);
+        });
+        assert!(only_one(Some(d.clone()), Duration::from_secs(8)).unwrap().is_some());
+        end.join().unwrap();
+        assert!(only_one(None, Duration::ZERO).unwrap().is_none() && only_one(Some(d.join("not/there")), Duration::ZERO).unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

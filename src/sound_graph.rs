@@ -354,6 +354,10 @@ pub trait Tools: Send {
     fn extras_ok(&mut self) -> bool {
         true
     }
+    /// The extras' helper that's there now is one this app started.
+    fn extras_ours(&mut self) -> bool {
+        true
+    }
 }
 
 /// The mixer as the pages show it: names, routing ticks, faders, mutes,
@@ -1051,13 +1055,16 @@ const RISE: f32 = 0.05;
 
 /// Hold back whatever would get louder in the person's own ears by more than
 /// a step: Main Out, and each channel's way into Your mix. The channels in
-/// `silent` were just silent, whatever the graph says. True while there's
-/// more to come.
-pub fn climb(g: &Graph, changes: &mut Vec<Change>, silent: &[String]) -> bool {
+/// `silent` (or the Stream mix, by its lane's name) were just silent,
+/// whatever the graph says. With `everyone`, the other mixes are held back
+/// the same way, but never the mic: a voice mustn't fade in. True while
+/// there's more to come.
+pub fn climb(g: &Graph, changes: &mut Vec<Change>, silent: &[String], everyone: bool) -> bool {
     let mut more = false;
     let off = pw_config::off_node();
     for n in &g.nodes {
-        let route = n.name.strip_prefix(PREFIX).and_then(|r| r.strip_prefix("route.")).and_then(|r| r.strip_suffix(".out")).and_then(|r| r.strip_suffix(MIXES[0])).and_then(|r| r.strip_suffix('.'));
+        let route = n.name.strip_prefix(PREFIX).and_then(|r| r.strip_prefix("route.")).and_then(|r| r.strip_suffix(".out")).and_then(|r| r.split_once('.'));
+        let route = route.filter(|(ch, mix)| *mix == MIXES[0] || everyone && *ch != CHANNELS[0]);
         if route.is_none() && n.name != format!("{PREFIX}listen.out") {
             continue;
         }
@@ -1070,7 +1077,7 @@ pub fn climb(g: &Graph, changes: &mut Vec<Change>, silent: &[String]) -> bool {
         if mute.unwrap_or(n.muted == Some(true)) || !to.unwrap_or(plays) {
             continue;
         }
-        let hushed = route.is_some_and(|r| silent.iter().any(|s| s == r));
+        let hushed = route.is_some_and(|(ch, mix)| silent.iter().any(|s| s == ch || s == crate::fx::STREAM && mix == MIXES[1]));
         let now = if n.muted == Some(true) || !plays || hushed { 0.0 } else { n.level.unwrap_or(0.0) };
         let at = changes.iter().position(|c| matches!(c, Change::Level { id, .. } if *id == n.id));
         let want = at.and_then(|i| if let Change::Level { level, .. } = changes[i] { Some(level) } else { None }).or(n.level);
@@ -1345,6 +1352,9 @@ impl Tools for Real {
     }
     fn extras_ok(&mut self) -> bool {
         self.helper.ok()
+    }
+    fn extras_ours(&mut self) -> bool {
+        self.helper.there()
     }
 }
 
@@ -2123,7 +2133,7 @@ mod tests {
             let g = parse(&p.dump().unwrap());
             let mic = g.beacn_mic().map(|n| n.name.clone());
             let mut c = plan(&g, &m, mic.as_deref(), listening_device(&g, None).as_deref());
-            let more = climb(&g, &mut c, &std::mem::take(&mut silent));
+            let more = climb(&g, &mut c, &std::mem::take(&mut silent), false);
             quieter_first(&g, &mut c);
             // Nothing is ever heard louder than a step more, not even
             // between two changes.
@@ -2143,6 +2153,36 @@ mod tests {
         }
         let want = [m.you[0], 0.6, 0.9, 0.3, system];
         assert!(was.iter().zip(want).all(|(a, b)| (a - b).abs() < 0.01), "{was:?}");
+        assert!(sync(&mut p, &m).is_empty());
+    }
+
+    #[test]
+    fn the_stream_comes_back_in_steps_too_when_its_limiter_is_lost() {
+        let (mut p, m) = loaded("streamback");
+        sync(&mut p, &m);
+        let name = |ch: &str, mix: &str| format!("{PREFIX}route.{ch}.{mix}.out");
+        let g = parse(&p.dump().unwrap());
+        let mut c = Vec::new();
+        assert!(!climb(&g, &mut c, &["stream".into()], false) && c.is_empty(), "only when it's for everyone");
+        let mut silent = vec!["stream".to_string(), "music".to_string()];
+        for turn in 0..30 {
+            let g = parse(&p.dump().unwrap());
+            let mut c = plan(&g, &m, g.beacn_mic().map(|n| n.name.clone()).as_deref(), listening_device(&g, None).as_deref());
+            let more = climb(&g, &mut c, &std::mem::take(&mut silent), true);
+            for x in &c {
+                p.apply(x).unwrap();
+            }
+            let g = parse(&p.dump().unwrap());
+            let level = |ch: &str, mix: &str| g.by_name(&name(ch, mix)).unwrap().level.unwrap();
+            if turn == 0 {
+                assert!(more && close(Some(level("chat", "stream")), 0.05) && close(Some(level("music", "stream")), 0.05) && close(Some(level("music", "you")), 0.05));
+                assert!(close(Some(level("chat", "you")), 0.55), "Your mix never went through the limiter");
+            }
+            assert!(close(Some(level("mic", "stream")), 0.82), "a voice doesn't fade in");
+            if !more {
+                break;
+            }
+        }
         assert!(sync(&mut p, &m).is_empty());
     }
 
@@ -2558,7 +2598,7 @@ mod tests {
         loop {
             let g = read(&mut t);
             let mut c = plan(&g, &m, Some("pretend_mic"), Some("pretend_headphones"));
-            let more = climb(&g, &mut c, &[]);
+            let more = climb(&g, &mut c, &[], false);
             quieter_first(&g, &mut c);
             for x in &c {
                 t.apply(x).unwrap();

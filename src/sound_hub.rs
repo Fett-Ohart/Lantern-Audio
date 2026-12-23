@@ -312,6 +312,8 @@ impl Gentle {
 
 /// How long after the last word of it small steps are kept to.
 const CLIMB_FOR: Duration = Duration::from_secs(1);
+/// How long a helper from before gets to finish.
+const FINISHING: Duration = Duration::from_secs(12);
 const CLIMB_STEP: Duration = Duration::from_millis(120);
 
 /// A bleep covers the mic: whatever the mixer says, nobody else gets it.
@@ -588,11 +590,15 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
     let mut extras_on = false;
     let mut extras_trouble: Option<String> = None;
     let mut extras_told = false;
+    // A helper from before is still finishing, since then.
+    let mut finishing: Option<Instant> = None;
     // Small steps are kept to until then; what to bring up from silence;
     // and how many steps in a row it's been.
     let mut climbing: Option<Instant> = None;
     let mut from_silence: Vec<String> = Vec::new();
     let mut climbs = 0;
+    // For the other mixes too, not only the person's own.
+    let mut everyone = false;
     loop {
         if waiting.is_empty() {
             let until = Instant::now() + every;
@@ -725,14 +731,21 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             }
         }
         let mut fades = Vec::new();
+        // Lantern Audio was closed and opened again at once: the helper from
+        // before is still letting go of the sound. It's left to finish that,
+        // or two would play the same sound.
+        let from_before = !tools.extras_ours() && crate::fx::helper_there(&graph);
+        finishing = from_before.then(|| finishing.unwrap_or_else(Instant::now));
+        let wait = finishing.is_some_and(|t| t.elapsed() < FINISHING);
         let look = match &want {
+            _ if wait => crate::fx::Look { through: crate::fx::taken(&graph), soon: true, ..Default::default() },
             Some((mixer, ..)) if graph.has_lantern() => extras.look(&graph, &mixer.fx, &ways, Instant::now()),
             _ => {
                 extras = crate::fx::Runner::default();
                 crate::fx::Look::default()
             }
         };
-        let trouble = tools.extras(&look.orders).err();
+        let trouble = if wait { None } else { tools.extras(&look.orders).err() };
         if trouble != extras_trouble {
             if let Some(e) = &trouble {
                 log::warn!("{e}");
@@ -754,6 +767,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
         if !look.lost.is_empty() {
             // What an extra held down comes back from silence.
             from_silence.extend(look.lost);
+            everyone = true;
             climbing = Some(Instant::now() + CLIMB_FOR);
             climbs = 0;
         }
@@ -778,14 +792,19 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             } else {
                 leaving = None;
             }
+            if wait {
+                // What it has sent straight already isn't sent back to it.
+                mix_changes.retain(|c| !matches!(c, Change::Target { to, .. } if crate::fx::all_ids().any(|id| *to == crate::fx::sink(id))));
+            }
             if climbing.is_some_and(|t| Instant::now() < t) {
-                if sg::climb(&graph, &mut mix_changes, &std::mem::take(&mut from_silence)) && climbs < 300 {
+                if sg::climb(&graph, &mut mix_changes, &std::mem::take(&mut from_silence), everyone) && climbs < 300 {
                     climbs += 1;
                     climbing = Some(Instant::now() + CLIMB_FOR);
                     every = CLIMB_STEP;
                 }
             } else {
                 climbing = None;
+                everyone = false;
             }
             sg::quieter_first(&graph, &mut mix_changes);
             if fade {
@@ -1965,6 +1984,66 @@ mod tests {
         }
         keep(&m, &[]);
         assert!(wait(&|g| from(g, "lantern_audio.route.chat.you.in") == [channel_node(1)]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A helper from before, that goes when it's told to in `old`.
+    struct OldHelper(Pretend, std::sync::Arc<std::sync::atomic::AtomicBool>, bool);
+    impl Tools for OldHelper {
+        fn extras(&mut self, o: &crate::fx::Orders) -> Result<(), String> {
+            assert!(!self.1.load(std::sync::atomic::Ordering::SeqCst), "a second helper beside the first");
+            self.2 = !o.lanes.is_empty();
+            self.0.extras(o)
+        }
+        fn extras_ours(&mut self) -> bool {
+            self.2
+        }
+        fn dump(&mut self) -> Result<String, String> {
+            if !self.2 && !self.1.load(std::sync::atomic::Ordering::SeqCst) {
+                let _ = self.0.extras(&Default::default());
+            }
+            self.0.dump()
+        }
+        fn apply(&mut self, c: &crate::sound_graph::Change) -> Result<(), String> {
+            self.0.apply(c)
+        }
+        fn restart(&mut self) -> Result<(), String> {
+            self.0.restart()
+        }
+    }
+
+    #[test]
+    fn a_helper_from_before_finishes_before_a_new_one_starts() {
+        let dir = std::env::temp_dir().join(format!("lantern-oldhelper-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let conf = dir.join("50-lantern-audio.conf");
+        let mut m = sg::Mixer::default();
+        crate::pw_config::write_at(&conf, &m.layout(None, None)).unwrap();
+        let mut p = Pretend::new(Some(conf));
+        p.restart().unwrap();
+        // The helper from before has Chat's sound.
+        m.fx.ch[2].eq[0] = -5.0;
+        let mut r = crate::fx::Runner::default();
+        for _ in 0..3 {
+            let mut g = parse(&p.dump().unwrap());
+            let look = r.look(&g, &m.fx, &[], std::time::Instant::now());
+            p.extras(&look.orders).unwrap();
+            g.through = look.through;
+            for c in sg::plan(&g, &m, None, None) {
+                p.apply(&c).unwrap();
+            }
+        }
+        let old = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let (jobs, reports) = run_worker(Box::new(OldHelper(p, old.clone(), false)));
+        let through = |r: &super::Report| r.graph.as_ref().is_some_and(|g| crate::fx::taken(g) == ["chat"]);
+        for _ in 0..4 {
+            jobs.send(super::Job::Sync { gentle: Default::default(), ways: vec![], mixer: Box::new(m.clone()), listen: Default::default(), apps: Default::default(), mic_muted: false, mic_from: None, mic_lock: None, fade: false, port: (None, None, vec![]), rate: sg::RateChoice::Auto }).unwrap();
+            assert!(through(&reports.recv_timeout(std::time::Duration::from_secs(8)).unwrap()), "its sound stays where it is meanwhile");
+        }
+        old.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert!(wait_for(&reports, |r| !through(r)), "then it's gone");
+        assert!(wait_for(&reports, |r| through(r) && r.graph.as_ref().is_some_and(crate::fx::helper_there)), "and the new one takes over");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

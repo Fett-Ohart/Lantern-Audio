@@ -237,6 +237,16 @@ fn used(g: &Graph, id: &str) -> bool {
     }
 }
 
+/// The lanes the mixer's sound takes now, whoever's helper does them.
+pub fn taken(g: &Graph) -> Vec<String> {
+    all_ids().filter(|id| used(g, id)).map(String::from).collect()
+}
+
+/// A helper is there (this app's, or one that's still finishing).
+pub fn helper_there(g: &Graph) -> bool {
+    g.nodes.iter().any(|n| n.name.starts_with(&format!("{PREFIX}fxrun.")))
+}
+
 /// How long a lane that's being turned off gets to ease back to doing
 /// nothing before sound goes straight again (80 dB, a shut gate, at
 /// the steps in src/dsp.rs, and a little).
