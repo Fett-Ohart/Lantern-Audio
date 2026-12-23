@@ -289,8 +289,7 @@ here. Backups are yours: Lantern Audio never uploads or shares them.
   when Lantern Audio opens or closes after that, that channel's sound can drop
   out for up to about a third of a second. Turning extras on and off after
   that doesn't move the sound.
-- **"Also plays an input"** offers real inputs only, not a virtual mic made
-  by another app.
+- **"Also plays an input"** may not offer a virtual mic made by another app.
 - **Two-way Link between two real PCs isn't tried yet.** It's tested between
   two copies of Lantern Audio on one PC, and one-way sound has worked between
   two real PCs.

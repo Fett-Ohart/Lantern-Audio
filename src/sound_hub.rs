@@ -310,7 +310,7 @@ impl Gentle {
     }
 }
 
-/// How long after the last word of it small steps are kept to.
+/// How long after the last word of it small steps are kept to, at least.
 const CLIMB_FOR: Duration = Duration::from_secs(1);
 /// How long a helper from before gets to finish.
 const FINISHING: Duration = Duration::from_secs(12);
@@ -592,7 +592,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
     let mut extras_told = false;
     // A helper from before is still finishing, since then.
     let mut finishing: Option<Instant> = None;
-    // Small steps are kept to until then; what to bring up from silence;
+    // Small steps are kept to, since then; what to bring up from silence;
     // and how many steps in a row it's been.
     let mut climbing: Option<Instant> = None;
     let mut from_silence: Vec<String> = Vec::new();
@@ -629,9 +629,12 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
         match job {
             Some(Job::Sync { mixer, listen, apps, mic_muted: m, port, rate: r, mic_from, mic_lock: l, fade: f, gentle, ways: w }) => {
                 ways = w;
-                if gentle != Gentle::default() {
-                    climbing = Some(Instant::now() + CLIMB_FOR);
+                if gentle != Gentle::default() || want.is_none() {
+                    // (The first one too: Lantern Audio may have been closed
+                    // in the middle of a climb.)
+                    climbing = Some(Instant::now());
                     climbs = 0;
+                    everyone |= want.is_none();
                 }
                 from_silence.extend(gentle.from_silence.iter().map(|c| pw_config::CHANNELS[*c].to_string()));
                 mic_lock = l;
@@ -704,6 +707,9 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                 log::debug!("PipeWire restarted; looking at every app again");
                 moved.clear();
                 timed_out.clear();
+                // Its devices play straight from the start: nothing was
+                // lost that has to come back from silence.
+                extras = crate::fx::Runner::default();
             }
             cookie = graph.cookie;
         }
@@ -731,6 +737,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             }
         }
         let mut fades = Vec::new();
+        let mut silenced: Vec<String> = Vec::new();
         // Lantern Audio was closed and opened again at once: the helper from
         // before is still letting go of the sound. It's left to finish that,
         // or two would play the same sound.
@@ -768,7 +775,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             // What an extra held down comes back from silence.
             from_silence.extend(look.lost);
             everyone = true;
-            climbing = Some(Instant::now() + CLIMB_FOR);
+            climbing = Some(Instant::now());
             climbs = 0;
         }
         if let Some((mixer, listen, apps, port)) = &want
@@ -796,15 +803,19 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                 // What it has sent straight already isn't sent back to it.
                 mix_changes.retain(|c| !matches!(c, Change::Target { to, .. } if crate::fx::all_ids().any(|id| *to == crate::fx::sink(id))));
             }
-            if climbing.is_some_and(|t| Instant::now() < t) {
-                if sg::climb(&graph, &mut mix_changes, &std::mem::take(&mut from_silence), everyone) && climbs < 300 {
+            // Only a climb that has got there ends one, never the clock: a
+            // slow or failed read in the middle must not let it all go.
+            if let Some(since) = climbing {
+                silenced = std::mem::take(&mut from_silence);
+                if sg::climb(&graph, &mut mix_changes, &silenced, everyone) && climbs < 300 {
                     climbs += 1;
-                    climbing = Some(Instant::now() + CLIMB_FOR);
                     every = CLIMB_STEP;
+                } else if since.elapsed() >= CLIMB_FOR {
+                    climbing = None;
+                    everyone = false;
+                } else {
+                    every = every.min(CLIMB_FOR);
                 }
-            } else {
-                climbing = None;
-                everyone = false;
             }
             sg::quieter_first(&graph, &mut mix_changes);
             if fade {
@@ -876,6 +887,11 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                     break;
                 }
             }
+        }
+        if stalled || !failed.is_empty() {
+            // Not everything went through, so what was to start from silence
+            // may not have.
+            from_silence.extend(silenced);
         }
         // After a timeout, don't wait on PipeWire again to read it back.
         if (!changes.is_empty() || !fades.is_empty())
@@ -2044,6 +2060,90 @@ mod tests {
         old.store(false, std::sync::atomic::Ordering::SeqCst);
         assert!(wait_for(&reports, |r| !through(r)), "then it's gone");
         assert!(wait_for(&reports, |r| through(r) && r.graph.as_ref().is_some_and(crate::fx::helper_there)), "and the new one takes over");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A helper that dies when `dies` says so, on a PipeWire that then has
+    /// its bad moments: a list that doesn't read, and a change that's slow.
+    struct Dies {
+        p: Pretend,
+        dies: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        reads: u32,
+        done: std::sync::Arc<std::sync::Mutex<Vec<crate::sound_graph::Change>>>,
+    }
+    impl Tools for Dies {
+        fn extras(&mut self, o: &crate::fx::Orders) -> Result<(), String> {
+            self.p.helper_fails = self.dies.load(std::sync::atomic::Ordering::SeqCst);
+            self.p.extras(o)
+        }
+        fn extras_ok(&mut self) -> bool {
+            !self.dies.load(std::sync::atomic::Ordering::SeqCst)
+        }
+        fn dump(&mut self) -> Result<String, String> {
+            if self.dies.load(std::sync::atomic::Ordering::SeqCst) {
+                self.p.helper_fails = true;
+                let _ = self.p.extras(&Default::default());
+                self.reads += 1;
+                if self.reads == 5 {
+                    return Ok("[]".into());
+                }
+            }
+            self.p.dump()
+        }
+        fn apply(&mut self, c: &crate::sound_graph::Change) -> Result<(), String> {
+            if self.reads == 9 {
+                self.reads += 1;
+                std::thread::sleep(std::time::Duration::from_millis(1300));
+            }
+            if self.reads == 12 {
+                self.reads += 1;
+                return Err("wpctl took too long".into());
+            }
+            self.done.lock().unwrap().push(c.clone());
+            self.p.apply(c)
+        }
+        fn restart(&mut self) -> Result<(), String> {
+            self.p.restart()
+        }
+    }
+
+    #[test]
+    fn after_a_crash_the_sound_climbs_all_the_way_in_steps_whatever_goes_wrong() {
+        use crate::sound_graph::Change;
+        let dir = std::env::temp_dir().join(format!("lantern-dies-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let conf = dir.join("50-lantern-audio.conf");
+        let mut m = sg::Mixer::default();
+        crate::pw_config::write_at(&conf, &m.layout(None, None)).unwrap();
+        let mut p = Pretend::new(Some(conf));
+        p.restart().unwrap();
+        let g = parse(&p.dump().unwrap());
+        let routes = ["chat.you", "chat.stream", "music.stream"].map(|r| g.by_name(&format!("lantern_audio.route.{r}.out")).unwrap().id);
+        let voice = g.by_name("lantern_audio.route.mic.stream.out").unwrap().id;
+        let (dies, done) = (std::sync::Arc::<std::sync::atomic::AtomicBool>::default(), std::sync::Arc::<std::sync::Mutex<Vec<Change>>>::default());
+        let (jobs, reports) = run_worker(Box::new(Dies { p, dies: dies.clone(), reads: 0, done: done.clone() }));
+        (m.fx.ch[2].duck, m.fx.limit) = (true, true);
+        jobs.send(super::Job::Sync { gentle: Default::default(), ways: vec![], mixer: Box::new(m.clone()), listen: Default::default(), apps: Default::default(), mic_muted: false, mic_from: None, mic_lock: None, fade: false, port: (None, None, vec![]), rate: sg::RateChoice::Auto }).unwrap();
+        assert!(wait_for(&reports, |r| r.graph.as_ref().is_some_and(|g| crate::fx::taken(g) == ["chat", "stream"])));
+        // Let it settle, then the helper dies.
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        done.lock().unwrap().clear();
+        dies.store(true, std::sync::atomic::Ordering::SeqCst);
+        let there = |g: &sg::Graph| routes.iter().zip([0.55, 0.55, 0.66]).all(|(id, l)| g.nodes.iter().any(|n| n.id == *id && n.level.is_some_and(|x| (x - l).abs() < 0.01)));
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !wait_for(&reports, |r| r.graph.as_ref().is_some_and(|g| crate::fx::taken(g).is_empty() && there(g) && done.lock().unwrap().len() > 30)) {
+            assert!(std::time::Instant::now() < end, "it never got back to its level");
+        }
+        let done = done.lock().unwrap();
+        for id in routes {
+            let levels: Vec<f32> = done.iter().filter_map(|c| if let Change::Level { id: i, level } = c { (*i == id).then_some(*level) } else { None }).collect();
+            assert!(levels[0] < 0.06 && levels.len() > 9, "from silence: {levels:?}");
+            assert!(levels.windows(2).all(|w| w[1] <= w[0] + 0.055), "in steps: {levels:?}");
+            let (down, moved) = (done.iter().position(|c| matches!(c, Change::Level { id: i, .. } if *i == id)), done.iter().position(|c| matches!(c, Change::Target { id: i, .. } if *i == id)));
+            assert!(moved.is_none_or(|t| down.unwrap() < t), "quiet before it moves");
+        }
+        assert!(!done.iter().any(|c| matches!(c, Change::Level { id, .. } if *id == voice)), "the mic's level isn't touched");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

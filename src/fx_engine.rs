@@ -621,13 +621,32 @@ mod tests {
         let mut g = read(&mut t);
         assert!(r_through_is_empty(&g), "EXTRAS: its streams stayed");
         g.through.clear();
-        for c in sg::plan(&g, &m, Some("pretend_mic"), Some("pretend_headphones")) {
-            t.apply(&c).unwrap();
+        // Back in small steps, as the worker makes them.
+        let ears = Listen::start(&stream_mix);
+        let mut silent = vec![fx::STREAM.to_string()];
+        for turn in 0.. {
+            let mut c = sg::plan(&g, &m, Some("pretend_mic"), Some("pretend_headphones"));
+            let more = sg::climb(&g, &mut c, &std::mem::take(&mut silent), true);
+            sg::quieter_first(&g, &mut c);
+            for x in &c {
+                t.apply(x).unwrap();
+            }
+            if !more {
+                break;
+            }
+            assert!(turn < 60, "EXTRAS: still climbing");
+            std::thread::sleep(Duration::from_millis(120));
+            g = read(&mut t);
+            g.through.clear();
         }
         std::thread::sleep(Duration::from_millis(500));
+        let (l, _) = ears.stop();
+        // (Under -30 dB a fader's step is more than 3 dB.)
+        let heard: Vec<f32> = l.iter().copied().filter(|x| *x > -30.0).collect();
+        let step = heard.windows(20).map(|w| w[19] - w[0]).fold(0.0f32, f32::max);
         let back = level(&crate::pw_config::mix_node(1));
-        println!("EXTRAS ok   with the helper gone the sound goes straight ({back:.1} dB)");
-        assert!(near(back, -6.0), "EXTRAS: {back} dB");
+        println!("EXTRAS ok   with the helper gone the sound goes straight ({back:.1} dB), at most {step:.1} dB louder in 100 ms");
+        assert!(near(back, -6.0) && step < 6.0, "EXTRAS: {back} dB, in steps of {step}");
         settle(&mut t, &m, "helper back");
         // Lantern Audio goes away: the helper hears it and puts it straight,
         // and what the limiter held down comes up in small steps.

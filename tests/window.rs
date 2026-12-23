@@ -43,9 +43,13 @@ fn helper_signals() {
     use std::time::{Duration, Instant};
     let dir = std::env::temp_dir().join(format!("lantern-helper-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a throwaway folder");
-    let mut helper = Command::new(BIN).arg("sound-extras").env("XDG_RUNTIME_DIR", &dir).env("PIPEWIRE_REMOTE", "lantern-none").stdin(Stdio::piped()).stderr(Stdio::null()).spawn().expect("start the helper");
+    let mut helper = Command::new(BIN).arg("sound-extras").env("XDG_RUNTIME_DIR", &dir).env("PIPEWIRE_REMOTE", "lantern-none").stdin(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("start the helper");
     std::thread::sleep(Duration::from_secs(1));
     if helper.try_wait().expect("look at it").is_some() {
+        let out = helper.wait_with_output().expect("what it said");
+        let _ = std::fs::remove_dir_all(&dir);
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.code() == Some(1) && said.contains("need PipeWire"), "the helper ended by itself: {said}");
         eprintln!("SKIPPED helper signals: this build has no PipeWire");
         return;
     }
