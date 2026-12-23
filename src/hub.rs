@@ -931,6 +931,23 @@ impl Hub {
         Ok(())
     }
 
+    /// Keep the active profile as it is now, to go back to later.
+    pub fn take_snapshot(&mut self, name: &str) -> Result<String, &'static str> {
+        self.shown_profiles_mut().take_snapshot(name, now())
+    }
+
+    /// Go back to a snapshot of the active profile, on the devices too.
+    pub fn go_back(&mut self, name: &str) -> Result<(), &'static str> {
+        let demo = self.demo_profiles.is_some();
+        let p = self.shown_profiles_mut().go_back(name, now())?.clone();
+        self.apply(&p, demo);
+        Ok(())
+    }
+
+    pub fn delete_snapshot(&mut self, name: &str) -> Result<(), &'static str> {
+        self.shown_profiles_mut().delete_snapshot(name)
+    }
+
     /// A new profile, as a copy of the active one, made active.
     pub fn create_profile(&mut self, name: &str) -> Result<String, &'static str> {
         self.shown_profiles_mut().create(name)
@@ -1043,6 +1060,11 @@ impl Hub {
         }
         serde_json::Value::Object(map).to_string()
     }
+}
+
+/// Seconds since 1970, for when a snapshot was made.
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 /// Three pretend profiles for demo mode, different enough to see the change.
@@ -2296,5 +2318,25 @@ mod tests {
         h.use_eq_preset("usb:1-1", For::Voice, "Warm");
         h.usb_gone("usb:1-1");
         assert!(!h.can_undo_eq("usb:1-1", For::Voice));
+    }
+
+    #[test]
+    fn going_back_to_a_snapshot_changes_the_device_with_the_same_care() {
+        let mut h = mic_hub();
+        let id = "usb:1-1";
+        h.write(id, "headphones.level", -10.0).unwrap();
+        h.write(id, "mic.gain", 15.0).unwrap();
+        h.take_snapshot("Nice").unwrap();
+        h.write(id, "headphones.level", -40.0).unwrap();
+        h.write(id, "mic.gain", 5.0).unwrap();
+        h.go_back("Nice").unwrap();
+        assert_eq!(h.read(id, "mic.gain"), Ok(15.0));
+        assert_eq!(h.read(id, "headphones.level"), Ok(-40.0 + RAMP_STEP_DB), "never a jump");
+        let_rise(&mut h);
+        assert_eq!(h.read(id, "headphones.level"), Ok(-10.0));
+        h.go_back(crate::profiles::BEFORE_GOING_BACK).unwrap();
+        assert_eq!(h.read(id, "headphones.level"), Ok(-40.0));
+        assert_eq!(h.go_back("Nope"), Err(crate::profiles::msg::SNAPSHOT_GONE));
+        h.delete_snapshot("Nice").unwrap();
     }
 }

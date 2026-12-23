@@ -32,24 +32,45 @@ pub const FIRST_PROFILE: &str = "My settings";
 pub const MAX_PROFILES: usize = 100;
 /// The longest profile name, in characters.
 pub const MAX_NAME: usize = 40;
-/// The biggest file read (profiles or a backup).
-pub const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
+/// The biggest file read (profiles or a backup). A full list of profiles
+/// with every snapshot stays well under it (a test checks).
+pub const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
+/// The most snapshots one profile keeps, and all profiles together.
+pub const MAX_SNAPSHOTS: usize = 20;
+pub const MAX_ALL_SNAPSHOTS: usize = 100;
+/// The snapshot made by itself before going back to another one, so going
+/// back never loses anything. There's one, replaced each time.
+pub const BEFORE_GOING_BACK: &str = "Before going back";
 
 /// What a backup file says it is, so a wrong file is turned down.
 const BACKUP_KIND: &str = "lantern-audio-profiles";
 const VERSION: u64 = 1;
 
+/// Kind code ("mic", "studio", "mix", "mixcreate") to setting values.
+type Kinds = BTreeMap<String, BTreeMap<String, f64>>;
+
 /// One named profile.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Profile {
     pub name: String,
-    /// Kind code ("mic", "studio", "mix", "mixcreate") to setting values.
-    pub kinds: BTreeMap<String, BTreeMap<String, f64>>,
+    pub kinds: Kinds,
+    /// Saved moments of this profile to go back to, oldest first.
+    pub snapshots: Vec<Snapshot>,
+}
+
+/// A profile's settings as they were at one moment. The profile itself
+/// follows every change; a snapshot stays as it was.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Snapshot {
+    pub name: String,
+    /// When it was made, in seconds since 1970 (UTC).
+    pub made: u64,
+    kinds: Kinds,
 }
 
 impl Profile {
     fn new(name: &str) -> Self {
-        Self { name: name.to_string(), kinds: BTreeMap::new() }
+        Self { name: name.to_string(), ..Self::default() }
     }
 
     /// The saved values for one kind of device, in the order they should be
@@ -60,6 +81,12 @@ impl Profile {
             self.kinds.get(kind.code()).map(|m| m.iter().map(|(k, x)| (k.clone(), *x)).collect()).unwrap_or_default();
         v.sort_by_key(|(k, _)| !k.ends_with(".mode"));
         v
+    }
+
+    /// A snapshot by name, in any mix of capitals.
+    fn snapshot(&self, name: &str) -> Option<usize> {
+        let name = clean_name(name).to_lowercase();
+        self.snapshots.iter().position(|s| s.name.to_lowercase() == name)
     }
 
     pub fn has_kind(&self, kind: DeviceKind) -> bool {
@@ -77,6 +104,12 @@ pub mod msg {
     pub const TOO_MANY: &str = "You have as many profiles as Lantern Audio keeps (100). Delete one first.";
     pub const FULL_FOR_RESTORE: &str =
         "You already have 100 profiles, the most Lantern Audio keeps. Delete some, then restore again.";
+    pub const SNAPSHOT_NAME_EMPTY: &str = "Give the snapshot a name.";
+    pub const SNAPSHOT_NAME_TAKEN: &str = "This profile already has a snapshot with that name.";
+    pub const SNAPSHOT_GONE: &str = "That snapshot isn't there any more.";
+    pub const SNAPSHOT_EMPTY: &str = "There's nothing to save yet. Plug in your Beacn device first.";
+    pub const TOO_MANY_SNAPSHOTS: &str = "This profile has as many snapshots as it can keep (20). Delete one first.";
+    pub const TOO_MANY_IN_ALL: &str = "You have as many snapshots as Lantern Audio keeps (100). Delete some first.";
     pub const NOT_A_BACKUP: &str = "That file isn't a Lantern Audio profile backup.";
     pub const UNREADABLE: &str = "Lantern Audio couldn't open that file.";
     pub const TOO_BIG: &str = "That file is too big to be a Lantern Audio profile backup.";
@@ -164,35 +197,57 @@ fn profile_from_json(v: &Value) -> Option<Profile> {
         return None;
     }
     let mut p = Profile::new(&name);
-    if let Some(kinds) = v.get("settings").and_then(Value::as_object) {
-        for (code, values) in kinds {
-            let Some(kind) = kind_from_code(code) else { continue };
-            let Some(values) = values.as_object() else { continue };
-            let mut kept = BTreeMap::new();
-            for (key, x) in values {
-                if !keepable(kind, key) {
-                    continue;
-                }
-                let Some(x) = x.as_f64() else { continue };
-                if let Some(Ok(ok)) = spec_for(kind, key).map(|s| s.validate(x)) {
-                    kept.insert(key.clone(), ok);
-                }
-            }
-            if !kept.is_empty() {
-                p.kinds.insert(code.clone(), kept);
-            }
+    p.kinds = kinds_from_json(v);
+    for snap in v.get("snapshots").and_then(Value::as_array).into_iter().flatten() {
+        let Some(name) = snap.get("name").and_then(Value::as_str).map(clean_name) else { continue };
+        let kinds = kinds_from_json(snap);
+        if name.is_empty() || name.chars().count() > MAX_NAME || kinds.is_empty() || p.snapshot(&name).is_some() || p.snapshots.len() > MAX_SNAPSHOTS {
+            continue;
         }
+        p.snapshots.push(Snapshot { name, made: snap.get("made").and_then(Value::as_u64).unwrap_or(0), kinds });
     }
     Some(p)
 }
 
-fn profile_to_json(p: &Profile) -> Value {
-    let mut kinds = Map::new();
-    for (code, values) in &p.kinds {
-        let m: Map<String, Value> = values.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
-        kinds.insert(code.clone(), Value::Object(m));
+/// The settings in a profile's or a snapshot's JSON: known ones, in range.
+fn kinds_from_json(v: &Value) -> Kinds {
+    let mut out = Kinds::new();
+    for (code, values) in v.get("settings").and_then(Value::as_object).into_iter().flatten() {
+        let Some(kind) = kind_from_code(code) else { continue };
+        let Some(values) = values.as_object() else { continue };
+        let mut kept = BTreeMap::new();
+        for (key, x) in values {
+            if !keepable(kind, key) {
+                continue;
+            }
+            let Some(x) = x.as_f64() else { continue };
+            if let Some(Ok(ok)) = spec_for(kind, key).map(|s| s.validate(x)) {
+                kept.insert(key.clone(), ok);
+            }
+        }
+        if !kept.is_empty() {
+            out.insert(code.clone(), kept);
+        }
     }
-    json!({ "name": p.name, "settings": kinds })
+    out
+}
+
+fn kinds_to_json(kinds: &Kinds) -> Value {
+    let mut out = Map::new();
+    for (code, values) in kinds {
+        let m: Map<String, Value> = values.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+        out.insert(code.clone(), Value::Object(m));
+    }
+    Value::Object(out)
+}
+
+fn profile_to_json(p: &Profile) -> Value {
+    let mut j = json!({ "name": p.name, "settings": kinds_to_json(&p.kinds) });
+    if !p.snapshots.is_empty() {
+        let list = p.snapshots.iter().map(|s| json!({ "name": s.name, "made": s.made, "settings": kinds_to_json(&s.kinds) }));
+        j["snapshots"] = Value::Array(list.collect());
+    }
+    j
 }
 
 /// Read a JSON file no bigger than [`MAX_FILE_BYTES`].
@@ -320,6 +375,8 @@ impl ProfileStore {
         let name = self.check_new_name(raw, None)?;
         let mut p = self.active().clone();
         p.name = name.clone();
+        // Snapshots are the old profile's own story.
+        p.snapshots.clear();
         self.profiles.push(p);
         self.active = self.profiles.len() - 1;
         self.dirty = true;
@@ -367,6 +424,58 @@ impl ProfileStore {
             slot.insert(key.to_string(), v);
             self.dirty = true;
         }
+    }
+
+    // ---- Snapshots of the active profile ----
+
+    /// Keep the active profile's settings as they are now, under a name.
+    pub fn take_snapshot(&mut self, raw: &str, now: u64) -> Result<String, &'static str> {
+        let name = clean_name(raw);
+        if name.is_empty() {
+            return Err(msg::SNAPSHOT_NAME_EMPTY);
+        }
+        if name.chars().count() > MAX_NAME {
+            return Err(msg::NAME_LONG);
+        }
+        let all: usize = self.profiles.iter().map(|p| p.snapshots.len()).sum();
+        let p = &mut self.profiles[self.active];
+        if p.kinds.is_empty() {
+            return Err(msg::SNAPSHOT_EMPTY);
+        }
+        if p.snapshot(&name).is_some() {
+            return Err(msg::SNAPSHOT_NAME_TAKEN);
+        }
+        if p.snapshots.iter().filter(|s| s.name != BEFORE_GOING_BACK).count() >= MAX_SNAPSHOTS {
+            return Err(msg::TOO_MANY_SNAPSHOTS);
+        }
+        if all >= MAX_ALL_SNAPSHOTS {
+            return Err(msg::TOO_MANY_IN_ALL);
+        }
+        p.snapshots.push(Snapshot { name: name.clone(), made: now, kinds: p.kinds.clone() });
+        self.dirty = true;
+        Ok(name)
+    }
+
+    /// Put a snapshot's settings back into the active profile, and return
+    /// it so they can go on the devices. What was there is kept first, as
+    /// [`BEFORE_GOING_BACK`]. A kind of device the snapshot has nothing for
+    /// keeps its settings.
+    pub fn go_back(&mut self, name: &str, now: u64) -> Result<&Profile, &'static str> {
+        let p = &mut self.profiles[self.active];
+        let kinds = p.snapshots[p.snapshot(name).ok_or(msg::SNAPSHOT_GONE)?].kinds.clone();
+        p.snapshots.retain(|s| s.name != BEFORE_GOING_BACK);
+        p.snapshots.push(Snapshot { name: BEFORE_GOING_BACK.into(), made: now, kinds: p.kinds.clone() });
+        p.kinds.extend(kinds);
+        self.dirty = true;
+        Ok(p)
+    }
+
+    pub fn delete_snapshot(&mut self, name: &str) -> Result<(), &'static str> {
+        let p = &mut self.profiles[self.active];
+        let i = p.snapshot(name).ok_or(msg::SNAPSHOT_GONE)?;
+        p.snapshots.remove(i);
+        self.dirty = true;
+        Ok(())
     }
 
     #[cfg(test)]
@@ -436,6 +545,9 @@ impl ProfileStore {
                     }
                 }
             }
+            // Snapshots come along while there's room for them.
+            let have: usize = self.profiles.iter().map(|p| p.snapshots.len()).sum();
+            p.snapshots.truncate(MAX_ALL_SNAPSHOTS.saturating_sub(have));
             self.profiles.push(p);
             added += 1;
         }
@@ -513,6 +625,92 @@ mod tests {
         let keys: Vec<String> = s.active().values(DeviceKind::Mic).into_iter().map(|(k, _)| k).collect();
         assert!(keys.contains(&"mic.mute".to_string()) && keys.contains(&"headphones.level".to_string()), "{keys:?}");
         assert_eq!(s.active().values(DeviceKind::Studio), vec![("studio.phantom".into(), 1.0)]);
+    }
+
+    #[test]
+    fn a_snapshot_stays_as_it_was_and_going_back_loses_nothing() {
+        let d = tmp();
+        let path = d.join("profiles.json");
+        let mut s = ProfileStore::load(path.clone());
+        assert_eq!(s.take_snapshot("Empty", 1), Err(msg::SNAPSHOT_EMPTY));
+        s.record(DeviceKind::Mic, "mic.gain", 10.0);
+        assert_eq!(s.take_snapshot("  Good  sound ", 100), Ok("Good sound".into()));
+        assert_eq!(s.take_snapshot("good SOUND", 100), Err(msg::SNAPSHOT_NAME_TAKEN));
+        assert_eq!(s.take_snapshot(" ", 100), Err(msg::SNAPSHOT_NAME_EMPTY));
+        assert_eq!(s.take_snapshot(&"x".repeat(41), 100), Err(msg::NAME_LONG));
+        s.record(DeviceKind::Mic, "mic.gain", 17.0);
+        s.record(DeviceKind::Studio, "mic.gain", 40.0);
+        s.save().unwrap();
+
+        let mut s = ProfileStore::load(path);
+        assert_eq!(s.active().snapshots.len(), 1);
+        let p = s.go_back("Good sound", 200).unwrap();
+        assert_eq!(p.values(DeviceKind::Mic), vec![("mic.gain".into(), 10.0)]);
+        assert_eq!(p.values(DeviceKind::Studio), vec![("mic.gain".into(), 40.0)], "a kind it has nothing for stays");
+        let names: Vec<_> = p.snapshots.iter().map(|s| (s.name.as_str(), s.made)).collect();
+        assert_eq!(names, vec![("Good sound", 100), (BEFORE_GOING_BACK, 200)]);
+        // And forward again, from the snapshot made by itself.
+        let p = s.go_back(BEFORE_GOING_BACK, 300).unwrap();
+        assert_eq!(p.values(DeviceKind::Mic), vec![("mic.gain".into(), 17.0)]);
+        assert_eq!(p.snapshots.len(), 2, "only one is made by itself");
+        assert!(s.is_dirty());
+        assert_eq!(s.go_back("Nope", 1), Err(msg::SNAPSHOT_GONE));
+        // A new profile starts without the old one's snapshots.
+        s.create("Copy").unwrap();
+        assert!(s.active().snapshots.is_empty());
+        s.switch(FIRST_PROFILE).unwrap();
+        s.delete_snapshot("Good sound").unwrap();
+        assert_eq!(s.delete_snapshot("Good sound"), Err(msg::SNAPSHOT_GONE));
+    }
+
+    #[test]
+    fn snapshots_have_limits_and_bad_ones_are_left_out() {
+        let mut s = ProfileStore::default();
+        s.record(DeviceKind::Mic, "mic.gain", 10.0);
+        for i in 0..MAX_SNAPSHOTS {
+            s.take_snapshot(&format!("S{i}"), 1).unwrap();
+        }
+        assert_eq!(s.take_snapshot("One more", 1), Err(msg::TOO_MANY_SNAPSHOTS));
+        s.go_back("S3", 2).unwrap();
+        assert_eq!(s.active().snapshots.len(), MAX_SNAPSHOTS + 1, "going back always works");
+        let back = profile_from_json(&profile_to_json(s.active())).unwrap();
+        assert_eq!(&back, s.active(), "nothing is lost on the way through a file");
+        for n in 0..4 {
+            s.create(&format!("P{n}")).unwrap();
+            for i in 0..MAX_SNAPSHOTS {
+                if s.take_snapshot(&format!("S{i}"), 1).is_err() {
+                    break;
+                }
+            }
+        }
+        assert_eq!(s.take_snapshot("Last", 1), Err(msg::TOO_MANY_IN_ALL));
+
+        let j = json!({ "name": "A", "settings": {}, "snapshots": [
+            { "name": "ok", "made": 5, "settings": { "mic": { "mic.gain": 9.0, "mic.nope": 1.0, "gate.ratio": 9999.0 } } },
+            { "name": "OK", "settings": { "mic": { "mic.gain": 9.0 } } },
+            { "name": "", "settings": { "mic": { "mic.gain": 9.0 } } },
+            { "name": "nothing in it", "settings": { "mic": { "mic.gain": 900.0 } } },
+            { "name": 7 }, 3, null
+        ] });
+        let p = profile_from_json(&j).unwrap();
+        assert_eq!(p.snapshots.len(), 1);
+        assert_eq!(p.snapshots[0].kinds["mic"].len(), 1);
+    }
+
+    #[test]
+    fn a_full_list_still_fits_the_file_limit() {
+        let mut full = Kinds::new();
+        for kind in DeviceKind::ALL {
+            let all = crate::schema::specs_for(kind).iter().map(|s| (s.key.to_string(), -12345.6789)).collect();
+            full.insert(kind.code().into(), all);
+        }
+        let snap = Snapshot { name: "x".repeat(MAX_NAME), made: u64::MAX, kinds: full.clone() };
+        let p = Profile { name: "x".repeat(MAX_NAME), kinds: full, snapshots: vec![snap] };
+        let one = serde_json::to_string_pretty(&json!([[profile_to_json(&p)]])).unwrap().len() as u64;
+        // `one` holds one profile and one snapshot, and there are at most as
+        // many snapshots as profiles.
+        assert_eq!(MAX_ALL_SNAPSHOTS, MAX_PROFILES);
+        assert!(one * MAX_PROFILES as u64 + 100_000 < MAX_FILE_BYTES, "{one} bytes each");
     }
 
     #[test]

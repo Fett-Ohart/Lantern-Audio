@@ -13,12 +13,17 @@ Item {
     readonly property var names: root.readNames(DeviceHub.revision)
     function readNames(rev) { try { return JSON.parse(DeviceHub.profiles_json) } catch (e) { return [] } }
     readonly property string active: DeviceHub.active_profile
+    // The active profile's snapshots, newest first.
+    readonly property var snaps: root.readSnaps(DeviceHub.revision)
+    function readSnaps(rev) { try { return JSON.parse(DeviceHub.snapshots()) } catch (e) { return [] } }
+    function when(made) { return made > 0 ? Qt.formatDateTime(new Date(made * 1000), Qt.locale().dateTimeFormat(Locale.ShortFormat)) : "" }
     implicitWidth: 250; implicitHeight: 32
     // For the self-test, which can't reach inside popups otherwise.
     readonly property alias menuPopup: menu
     readonly property alias namePopup: nameBox
     readonly property alias deletePopup: confirmDelete
     readonly property alias notePopup: notePop
+    readonly property alias snapPopup: snapBox
 
     function say(text) { note.text = text; if (text !== "") { notePop.open(); noteTimer.restart() } }
 
@@ -95,6 +100,8 @@ Item {
                     { id: "new", text: "New profile…" },
                     { id: "rename", text: "Rename “" + root.active + "”…" },
                     { id: "delete", text: "Delete “" + root.active + "”", off: root.names.length < 2 },
+                    { id: "snap", text: "Save a snapshot…" },
+                    { id: "back", text: "Go back to a snapshot…", off: root.snaps.length === 0 },
                     { id: "backup", text: "Back up all profiles…", off: DeviceHub.demo },
                     { id: "restore", text: "Restore from a backup…", off: DeviceHub.demo }
                 ]
@@ -143,6 +150,12 @@ Item {
         if (what === "new") { nameBox.ask("new", "New profile", "It starts as a copy of “" + active + "”.", "") }
         else if (what === "rename") { nameBox.ask("rename", "Rename profile", "", active) }
         else if (what === "delete") { confirmDelete.open() }
+        else if (what === "snap") {
+            const today = new Date()
+            nameBox.ask("snap", "Save a snapshot", "It keeps “" + active + "” as it is right now, so you can try things and go back.",
+                        Qt.locale().toString(today, "MMM d, ") + Qt.locale().toString(today, Qt.locale().timeFormat(Locale.ShortFormat)))
+        }
+        else if (what === "back") { snapBox.open() }
         else if (what === "backup") { DeviceHub.back_up_profiles(); say(DeviceHub.profile_message) }
         else if (what === "restore") { DeviceHub.restore_profiles(); say(DeviceHub.profile_message) }
     }
@@ -166,8 +179,8 @@ Item {
             // one can be cut in two; drop a half left at the end.
             var s = field.text
             if (/[\uD800-\uDBFF]$/.test(s)) s = s.slice(0, -1)
-            const ok = mode === "new" ? DeviceHub.create_profile(s) : DeviceHub.rename_profile(root.active, s)
-            if (ok) close(); else err.text = DeviceHub.profile_message
+            const ok = mode === "new" ? DeviceHub.create_profile(s) : mode === "snap" ? DeviceHub.take_snapshot(s) : DeviceHub.rename_profile(root.active, s)
+            if (ok) { close(); if (mode === "snap") root.say(DeviceHub.profile_message) } else err.text = DeviceHub.profile_message
         }
         contentItem: Column {
             spacing: 8
@@ -187,7 +200,7 @@ Item {
             Row {
                 spacing: 8; x: 290 - width
                 PillButton { text: "Cancel"; onClicked: nameBox.close() }
-                PillButton { objectName: "profilename:ok"; text: nameBox.mode === "new" ? "Create" : "Rename"; primary: true; onClicked: nameBox.done() }
+                PillButton { objectName: "profilename:ok"; text: nameBox.mode === "new" ? "Create" : nameBox.mode === "snap" ? "Save" : "Rename"; primary: true; onClicked: nameBox.done() }
             }
         }
     }
@@ -210,6 +223,64 @@ Item {
                     onClicked: { confirmDelete.close(); if (!DeviceHub.delete_profile(root.active)) root.say(DeviceHub.profile_message) } }
             }
         }
+    }
+
+    // The active profile's snapshots, to go back to or delete.
+    Popup {
+        id: snapBox
+        objectName: "snapshots"
+        x: root.width - width; y: -height - 6; width: 360; padding: 14
+        modal: true; focus: true
+        background: Rectangle { radius: Math.min(root.t.radius, 10); color: root.t.light ? root.t.panel : root.t.bg2; border.color: root.t.border }
+        // (Here and not in the row, which is gone once its snapshot is.)
+        function remove(name) { closeSnaps.forceActiveFocus(); DeviceHub.delete_snapshot(name); if (root.snaps.length === 0) close() }
+        function back(name) { close(); DeviceHub.go_back(name); root.say(DeviceHub.profile_message) }
+        contentItem: Column {
+            spacing: 8
+            Txt { text: "Go back to a snapshot"; font.weight: Font.DemiBold; font.pixelSize: 14 }
+            Txt { text: "Your devices change to match. What you have now is kept as a snapshot too."; color: root.t.dim; width: 332; wrapMode: Text.WordWrap; font.pixelSize: 12 }
+            Flickable {
+                id: snapView
+                width: 332; height: Math.min(contentHeight, 236)
+                contentWidth: width; contentHeight: snapList.height
+                clip: true; boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar { policy: snapView.contentHeight > snapView.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
+                Column {
+                    id: snapList
+                    width: 320; spacing: 4
+                    Repeater {
+                        id: snapRows
+                        model: root.snaps
+                        Rectangle {
+                            id: snapRow
+                            required property var modelData
+                            required property int index
+                            objectName: "snapshot:" + index
+                            readonly property alias goButton: goBack
+                            readonly property alias deleteButton: drop
+                            width: snapList.width; height: 44; radius: 6; color: root.t.panel2
+                            Column {
+                                x: 10; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 166
+                                Txt { width: parent.width; elide: Text.ElideRight; text: snapRow.modelData.name; font.pixelSize: 13 }
+                                Txt { width: parent.width; elide: Text.ElideRight; text: root.when(snapRow.modelData.made); font.pixelSize: 11; color: root.t.dim }
+                            }
+                            Row {
+                                anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; spacing: 6
+                                PillButton { id: goBack; text: "Go back"; height: 28; width: 76
+                                    Accessible.name: "Go back to " + snapRow.modelData.name
+                                    onClicked: snapBox.back(snapRow.modelData.name) }
+                                PillButton { id: drop; text: "Delete"; height: 28; width: 64
+                                    Accessible.name: "Delete the snapshot " + snapRow.modelData.name
+                                    // The row goes away: keep keyboard focus in the box.
+                                    onClicked: snapBox.remove(snapRow.modelData.name) }
+                            }
+                        }
+                    }
+                }
+            }
+            PillButton { id: closeSnaps; objectName: "snapshots:close"; text: "Close"; x: 332 - width; onClicked: snapBox.close() }
+        }
+        readonly property alias rows: snapRows
     }
 
     // A short note after a backup or restore, or when something can't be done.

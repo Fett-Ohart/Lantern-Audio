@@ -2005,6 +2005,59 @@ Item {
                   && diagnostics.saved_profiles().indexOf("Podcast") < 0)
         })
 
+        // Snapshots of a profile (profiles.rs).
+        step("save a snapshot", function () {
+            var pm = find("profilemenu")
+            DeviceHub.select(win.devices.find((d) => d.kind === "mic").id)
+            check("a profile starts with no snapshots", pm.snaps.length === 0)
+            st.gainBefore = v("mic.gain")
+            pm.choose("snap")
+            check("a snapshot suggests today as its name", pm.namePopup.visible && findIn(pm.namePopup.contentItem, "profilename:field").text.length > 5,
+                  findIn(pm.namePopup.contentItem, "profilename:field").text)
+            findIn(pm.namePopup.contentItem, "profilename:field").text = "Before trying things"
+            findIn(pm.namePopup.contentItem, "profilename:ok").clicked()
+            check("the snapshot is saved", !pm.namePopup.visible && pm.snaps.length === 1 && pm.notePopup.visible, JSON.stringify(pm.snaps))
+            pm.notePopup.close()
+            DeviceHub.set_value("mic.gain", 4)
+            pm.choose("back")
+        })
+        wait()
+        shot("profile-snapshots", true)
+        step("go back to a snapshot", function () {
+            var pm = find("profilemenu")
+            check("the snapshots show in a list", pm.snapPopup.visible && pm.snapPopup.rows.count === 1)
+            pm.snapPopup.rows.itemAt(0).goButton.clicked()
+            check("going back brings the settings back", near(v("mic.gain"), st.gainBefore) && !pm.snapPopup.visible, v("mic.gain"))
+            check("what you had is kept too", pm.snaps.length === 2 && pm.snaps[0].name === "Before going back", JSON.stringify(pm.snaps))
+            pm.notePopup.close()
+            pm.choose("back")
+        })
+        wait()
+        step("", function () {
+            var pm = find("profilemenu")
+            pm.snapPopup.rows.itemAt(0).goButton.clicked()
+            check("and that can be gone back to", near(v("mic.gain"), 4), v("mic.gain"))
+            pm.choose("back")
+        })
+        wait()
+        step("", function () {
+            var pm = find("profilemenu")
+            pm.snapPopup.rows.itemAt(0).deleteButton.clicked()
+        })
+        wait()
+        step("", function () {
+            var pm = find("profilemenu")
+            check("a snapshot can be deleted, and the list stays open", pm.snaps.length === 1 && pm.snapPopup.visible)
+            pm.snapPopup.rows.itemAt(0).deleteButton.clicked()
+        })
+        wait()
+        step("", function () {
+            var pm = find("profilemenu")
+            check("the list closes with the last one", pm.snaps.length === 0 && !pm.snapPopup.visible)
+            pm.notePopup.close()
+            DeviceHub.set_value("mic.gain", st.gainBefore)
+        })
+
         // Pretend meters and the light ring stop while the window is hidden
         // in the tray or minimized (the pages themselves stay visible then).
         step("", function () {

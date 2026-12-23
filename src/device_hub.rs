@@ -159,6 +159,23 @@ pub mod qobject {
         #[qinvokable]
         fn delete_profile(self: Pin<&mut DeviceHub>, name: &QString) -> bool;
 
+        /// The active profile's snapshots, newest first, as a JSON list of
+        /// names and when each was made (seconds since 1970).
+        #[qinvokable]
+        fn snapshots(self: &DeviceHub) -> QString;
+
+        /// Keep the active profile as it is now, to go back to later.
+        #[qinvokable]
+        fn take_snapshot(self: Pin<&mut DeviceHub>, name: &QString) -> bool;
+
+        /// Put a snapshot's settings back. What was there is kept as a
+        /// snapshot of its own.
+        #[qinvokable]
+        fn go_back(self: Pin<&mut DeviceHub>, name: &QString) -> bool;
+
+        #[qinvokable]
+        fn delete_snapshot(self: Pin<&mut DeviceHub>, name: &QString) -> bool;
+
         /// Ask where to save a backup of every profile, and save it there.
         #[qinvokable]
         fn back_up_profiles(self: Pin<&mut DeviceHub>) -> bool;
@@ -603,6 +620,27 @@ impl qobject::DeviceHub {
 
     pub fn delete_profile(mut self: Pin<&mut Self>, name: &QString) -> bool {
         let r = self.as_mut().hub_mut().delete_profile(&name.to_string()).map(|_| String::new());
+        self.profile_done(r)
+    }
+
+    pub fn snapshots(&self) -> QString {
+        let list = &self.hub().shown_profiles().active().snapshots;
+        let list: Vec<_> = list.iter().rev().map(|s| serde_json::json!({ "name": s.name, "made": s.made })).collect();
+        QString::from(&serde_json::Value::Array(list).to_string())
+    }
+
+    pub fn take_snapshot(mut self: Pin<&mut Self>, name: &QString) -> bool {
+        let r = self.as_mut().hub_mut().take_snapshot(&name.to_string());
+        self.profile_done(r.map(|n| format!("Saved the snapshot “{n}”.")))
+    }
+
+    pub fn go_back(mut self: Pin<&mut Self>, name: &QString) -> bool {
+        let r = self.as_mut().hub_mut().go_back(&name.to_string());
+        self.profile_done(r.map(|()| format!("Back to “{name}”. What you had is kept as “{}”.", crate::profiles::BEFORE_GOING_BACK)))
+    }
+
+    pub fn delete_snapshot(mut self: Pin<&mut Self>, name: &QString) -> bool {
+        let r = self.as_mut().hub_mut().delete_snapshot(&name.to_string()).map(|()| String::new());
         self.profile_done(r)
     }
 
