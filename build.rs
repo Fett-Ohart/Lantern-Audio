@@ -72,6 +72,7 @@ fn main() {
                 "qml/FirmwareUpdatePanel.qml",
                 "qml/GearCheckPanel.qml",
                 "qml/Welcome.qml",
+                "qml/VoiceGuide.qml",
                 "qml/RemoteBridge.qml",
                 "qml/MixBridge.qml",
                 "qml/MixPanel.qml",

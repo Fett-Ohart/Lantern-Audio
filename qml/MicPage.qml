@@ -83,6 +83,11 @@ Item {
                         Knob { key: "mic.gain" }
                         Knob { key: "mic.output_gain"; label: "To computer" }
                     }
+                    VoiceGuide {
+                        objectName: "guide"
+                        width: Math.max(240, micKnobs.width); level: page.micLevel
+                        muted: ({ r: DeviceHub.revision, v: DeviceHub.value("mic.mute") === 1 }).v
+                    }
                     Toggle { key: "mic.mute"; label: "Mute the mic"; helpName: "mute"
                         help: "While this is on, your computer gets only silence from the mic, so no app and none of Lantern's mixes can hear you. If Lantern Audio is closed while it's on, the mic stays muted until it's plugged in again, you log out, or the computer or its sound restarts." }
                     // The mute is made in PipeWire, so without it there's none.
@@ -92,6 +97,19 @@ Item {
                         width: Math.max(240, micKnobs.width); wrapMode: Text.WordWrap
                         font.pixelSize: 12; color: page.t.danger
                         text: "Lantern Audio can't mute the mic without PipeWire, so it isn't muted now."
+                    }
+                    Row {
+                        spacing: 8
+                        Toggle {
+                            objectName: "miclevellock"
+                            label: "Keep my mic's level"
+                            checked: SoundHub.mic_level_lock
+                            onToggled: (on) => SoundHub.set_mic_level_lock_by_user(on)
+                        }
+                        Info {
+                            name: "miclevellock"; anchors.verticalCenter: parent.verticalCenter
+                            text: "Some voice chat apps turn your mic up and down by themselves. While this is on, Lantern Audio puts your Beacn mic back to full in your computer's sound settings within a few seconds, so only the knobs here decide how loud you are. Experimental: it hasn't been tried on a real Beacn mic yet."
+                        }
                     }
                     Toggle { visible: page.studio; key: "studio.phantom"; label: "Phantom power (48 V)"; helpName: "phantom"
                         help: "Power that some microphones need through their cable, mostly condenser mics. Only turn it on if your mic needs it." }

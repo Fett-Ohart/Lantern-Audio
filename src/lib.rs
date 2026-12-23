@@ -12,6 +12,7 @@
 mod app_instance;
 mod app_report;
 mod app_settings;
+mod app_sort;
 mod autostart;
 mod beacn_model;
 mod demo_backend;

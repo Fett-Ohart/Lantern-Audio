@@ -748,6 +748,36 @@ Item {
             check("the Music strip lists the app", strip.ch.apps.indexOf("Music player") >= 0, JSON.stringify(strip.ch.apps))
         })
         shot("midnight-mixer-apps")
+        step("sorting apps", function () {
+            check("sorting starts off", !SoundHub.sort_apps && MixState.liveAppNames[2].length === 0)
+            find("sortapps").flip()
+            check("the switch turns it on", SoundHub.sort_apps)
+        })
+        waitFor("voice chat and the browser go to their channels", function () { return MixState.liveAppNames[2].indexOf("Voice chat") >= 0 && MixState.liveAppNames[4].indexOf("Web browser") >= 0 },
+                function () { return SoundHub.apps_json })
+        step("", function () {
+            check("an app moved by hand stays put", MixState.liveAppNames[3].indexOf("Music player") >= 0, SoundHub.apps_json)
+            var chat = MixState.liveApps.find((a) => a.name === "Voice chat"), web = MixState.liveApps.find((a) => a.name === "Web browser")
+            check("sorted apps can be taken out", SoundHub.forget_app(chat.id) && SoundHub.forget_app(web.id))
+        })
+        waitFor("and aren't sorted straight back in", function () { return MixState.liveAppNames[2].length === 0 && MixState.liveAppNames[4].length === 0 },
+                function () { return SoundHub.apps_json })
+        wait(); wait(); wait()
+        step("", function () {
+            check("still out a moment later", MixState.liveAppNames[2].length === 0)
+            find("sortapps").flip()
+            check("off again", !SoundHub.sort_apps)
+            find("miclevellock").flip()
+            check("the mic's level can be kept", SoundHub.mic_level_lock)
+            find("miclevellock").flip()
+            check("and let go of", !SoundHub.mic_level_lock)
+            var g = Qt.createQmlObject("import LanternAudio; VoiceGuide { width: 200 }", win.contentItem)
+            var words = [g.word]
+            for (var l of [0, 0.5, 0.8, 0.95]) { g.level = l; words.push(g.word) }
+            g.muted = true; words.push(g.word)
+            check("the voice guide says quiet, good and too loud", words.join() === ",wait,quiet,good,loud,", words.join())
+            g.destroy()
+        })
 
         // Routing ticks, renames and faders reach the device file and PipeWire.
         step("routing reaches the sound devices", function () {

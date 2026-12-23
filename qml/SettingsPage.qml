@@ -319,6 +319,19 @@ Flickable {
             checked: SoundHub.default_outputs
             onToggled: (on) => SoundHub.set_default_outputs_by_user(on)
         }
+        Row {
+            visible: SoundHub.enabled; spacing: 10
+            Toggle {
+                objectName: "sortapps"
+                label: "Sort new apps into channels for me"
+                checked: SoundHub.sort_apps
+                onToggled: (on) => SoundHub.set_sort_apps_by_user(on)
+            }
+            Info {
+                name: "sortapps"; anchors.verticalCenter: parent.verticalCenter
+                text: "Voice chat apps go to Chat, music players to Music, browsers to Browser and Windows games to Game, the first time each one plays sound. Apps you move yourself stay where you put them, and a channel you renamed is left alone. Lantern goes by the app's name, so it won't know every app."
+            }
+        }
         Txt {
             visible: SoundHub.enabled
             width: parent.width; wrapMode: Text.WordWrap; color: page.t.faint; font.pixelSize: 12

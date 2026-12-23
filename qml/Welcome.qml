@@ -56,7 +56,7 @@ Rectangle {
                     Rectangle {
                         required property int index
                         width: 7; height: 7; radius: 4
-                        color: index === tour.step ? tour.t.accent : tour.t.track
+                        color: index === tour.step ? tour.t.accent : tour.t.faint
                     }
                 }
             }

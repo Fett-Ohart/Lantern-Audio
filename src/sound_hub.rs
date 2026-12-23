@@ -37,6 +37,10 @@ pub mod qobject {
         /// loaded; the update is used after a restart.
         #[qproperty(bool, update_pending)]
         #[qproperty(bool, default_outputs)]
+        /// The Beacn mic's level is put back when another app moves it.
+        #[qproperty(bool, mic_level_lock)]
+        /// New apps are sorted into channels by what they are.
+        #[qproperty(bool, sort_apps)]
         /// Real outputs: [{name, label}].
         #[qproperty(QString, outputs_json)]
         /// The output Your mix plays on now (a node name, or empty).
@@ -114,6 +118,14 @@ pub mod qobject {
         /// Main Out's fader should show it.
         #[qsignal]
         fn listening_level(self: Pin<&mut SoundHub>, level: f64);
+
+        /// Turn "keep my mic's level" on or off.
+        #[qinvokable]
+        fn set_mic_level_lock_by_user(self: Pin<&mut SoundHub>, on: bool);
+
+        /// Turn "sort new apps into channels" on or off (src/app_sort.rs).
+        #[qinvokable]
+        fn set_sort_apps_by_user(self: Pin<&mut SoundHub>, on: bool);
 
         /// Send an app's sound into a channel, as the mixer counts them
         /// (2 = Chat to 8 = Extra 2; the Mic channel takes no apps), and
@@ -196,7 +208,7 @@ use std::time::{Duration, Instant};
 /// What the background thread is asked to do.
 enum Job {
     /// Bring the running graph in line with this.
-    Sync { mixer: Box<Mixer>, listen: Listen, apps: std::collections::BTreeMap<String, usize>, mic_muted: bool, port: Port, rate: sg::RateChoice, mic_from: Option<String> },
+    Sync { mixer: Box<Mixer>, listen: Listen, apps: std::collections::BTreeMap<String, usize>, mic_muted: bool, port: Port, rate: sg::RateChoice, mic_from: Option<String>, mic_lock: bool },
     Change(Change),
     Restart,
 }
@@ -293,6 +305,8 @@ pub struct SoundHubRust {
     rename_pending: bool,
     update_pending: bool,
     default_outputs: bool,
+    sort_apps: bool,
+    mic_level_lock: bool,
     outputs_json: QString,
     listen_on: QString,
     mics_json: QString,
@@ -336,6 +350,8 @@ impl Default for SoundHubRust {
             rename_pending: false,
             update_pending: false,
             default_outputs: saved.default_outputs,
+            sort_apps: saved.sort_apps,
+            mic_level_lock: saved.mic_level_lock,
             outputs_json: QString::from("[]"),
             listen_on: QString::default(),
             listen_second: QString::from(saved.listen_second.as_deref().unwrap_or("")),
@@ -390,6 +406,9 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
     // "Mute the mic", and whether it was just turned off (unmute once).
     let mut mic_muted = false;
     let mut unmute = false;
+    // "Keep my mic's level".
+    let mut mic_lock = false;
+    let mut level_lock = sg::MicLevelLock::default();
     let mut mic_pick: Option<String> = None;
     // The cookie of the PipeWire last read: a new one means PipeWire
     // restarted (maybe not from here), so apps' serials start again.
@@ -416,7 +435,8 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
         }
         let job = waiting.pop_front();
         match job {
-            Some(Job::Sync { mixer, listen, apps, mic_muted: m, port, rate: r, mic_from }) => {
+            Some(Job::Sync { mixer, listen, apps, mic_muted: m, port, rate: r, mic_from, mic_lock: l }) => {
+                mic_lock = l;
                 rate = r;
                 mic_pick = mic_from;
                 unmute |= mic_muted && !m;
@@ -485,7 +505,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
         // muted again at once.
         every = Duration::from_secs(if settling && !graph.has_lantern() {
             1
-        } else if graph.has_lantern() || mic_muted || sg::wanted_rate(&graph, rate) != 0 {
+        } else if graph.has_lantern() || mic_muted || mic_lock || sg::wanted_rate(&graph, rate) != 0 {
             // (Also while the sound is held at a rate: a Studio's second
             // port plugged in again gets its 96 kHz back at once.)
             2
@@ -494,6 +514,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
         });
         // The mic's mute holds whether or not Lantern's devices are on.
         let mut changes = sg::plan_mic_mute(&graph, mic_muted, std::mem::take(&mut unmute));
+        changes.extend(level_lock.plan(&graph, mic_lock));
         // The sample rate holds whether or not Lantern's devices are on: a
         // Studio's second port needs 96 kHz either way.
         let rate_want = sg::wanted_rate(&graph, rate);
@@ -621,6 +642,7 @@ impl qobject::SoundHub {
             port: (s.port_out_mix, s.port_in_channel),
             rate: s.rate,
             mic_from: s.mic_from.clone(),
+            mic_lock: s.mic_level_lock,
         }
     }
 
@@ -762,6 +784,9 @@ impl qobject::SoundHub {
             self.as_mut().rs().meters = Meters::new();
         }
         self.as_mut().aim_meters();
+        if loaded && enabled {
+            self.as_mut().sort_new_apps();
+        }
         if loaded && self.as_mut().follow_listening() {
             // A listening device came or went, and each has its own level.
             self.save();
@@ -977,12 +1002,70 @@ impl qobject::SoundHub {
         true
     }
 
+    /// Put apps that just started on the channel for their kind, once each.
+    fn sort_new_apps(mut self: Pin<&mut Self>) {
+        let r = self.rust();
+        if !r.saved.sort_apps {
+            return;
+        }
+        let found = crate::app_sort::plan(&r.graph, &r.saved.mixer, &r.saved.apps, &r.saved.apps_left);
+        let found: Vec<(u32, String, usize)> = found.into_iter().map(|(a, ch)| (a.id, a.app.clone(), ch)).collect();
+        if found.is_empty() {
+            return;
+        }
+        for (id, app, ch) in found {
+            self.as_mut().rs().saved.apps.insert(app, ch);
+            self.as_mut().send(Job::Change(Change::Target { id, to: pw_config::channel_node(ch) }));
+        }
+        self.save();
+        let job = self.sync_job();
+        self.send(job);
+    }
+
+    pub fn set_mic_level_lock_by_user(mut self: Pin<&mut Self>, on: bool) {
+        if on == self.rust().saved.mic_level_lock {
+            return;
+        }
+        self.as_mut().rs().saved.mic_level_lock = on;
+        self.as_mut().set_mic_level_lock(on);
+        self.save();
+        let job = self.sync_job();
+        self.send(job);
+    }
+
+    pub fn set_sort_apps_by_user(mut self: Pin<&mut Self>, on: bool) {
+        if on == self.rust().saved.sort_apps {
+            return;
+        }
+        let saved = &mut self.as_mut().rs().saved;
+        saved.sort_apps = on;
+        if on {
+            // A fresh start: apps taken out before may be sorted again.
+            saved.apps_left.clear();
+        }
+        self.as_mut().set_sort_apps(on);
+        self.save();
+        if self.rust().graph.has_lantern() && *self.enabled() {
+            self.sort_new_apps();
+        }
+    }
+
     pub fn forget_app(mut self: Pin<&mut Self>, id: i32) -> bool {
         if !self.rust().graph.has_lantern() {
             return false;
         }
         let Some(app) = self.rust().graph.apps().into_iter().find(|a| a.id as i32 == id).cloned() else { return false };
-        if self.as_mut().rs().saved.apps.remove(&app.app).is_some() {
+        let saved = &mut self.as_mut().rs().saved;
+        let mut changed = saved.apps.remove(&app.app).is_some();
+        if saved.sort_apps && !app.app.is_empty() && !saved.apps_left.contains(&app.app) {
+            // Taken out by hand: not sorted straight back in.
+            if saved.apps_left.len() >= sg::MAX_LEFT {
+                saved.apps_left.remove(0);
+            }
+            saved.apps_left.push(app.app.clone());
+            changed = true;
+        }
+        if changed {
             self.save();
         }
         self.as_mut().send(Job::Change(Change::Forget { id: app.id }));
@@ -1107,7 +1190,7 @@ mod tests {
     }
 
     fn sync(mic_muted: bool) -> super::Job {
-        super::Job::Sync { mixer: Box::default(), listen: Default::default(), apps: Default::default(), mic_muted, port: (None, None), rate: sg::RateChoice::Auto, mic_from: None }
+        super::Job::Sync { mixer: Box::default(), listen: Default::default(), apps: Default::default(), mic_muted, port: (None, None), rate: sg::RateChoice::Auto, mic_from: None, mic_lock: false }
     }
 
     /// The first report whose graph passes `ok`, within a few seconds.
@@ -1139,7 +1222,7 @@ mod tests {
         let rate = |r: &super::Report| r.graph.as_ref().and_then(|g| g.forced_rate);
         jobs.send(sync(false)).unwrap();
         assert!(wait_for(&reports, |r| rate(r) == Some(96000)), "96 kHz while the second port is there, even with Lantern's devices off");
-        let fixed = |r| super::Job::Sync { mixer: Box::default(), listen: Default::default(), apps: Default::default(), mic_muted: false, mic_from: None, port: (None, None), rate: r };
+        let fixed = |r| super::Job::Sync { mixer: Box::default(), listen: Default::default(), apps: Default::default(), mic_muted: false, mic_from: None, mic_lock: false, port: (None, None), rate: r };
         jobs.send(fixed(sg::RateChoice::Hz48)).unwrap();
         assert!(wait_for(&reports, |r| rate(r) == Some(48000)), "the person's own pick holds");
     }
@@ -1203,7 +1286,7 @@ mod tests {
         p.restart().unwrap();
         let done = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let (jobs, reports) = run_worker(Box::new(Slow(p, done.clone())));
-        let send = |m: &Mixer| jobs.send(super::Job::Sync { mixer: Box::new(m.clone()), listen: Default::default(), apps: Default::default(), mic_muted: false, mic_from: None, port: (None, None), rate: crate::sound_graph::RateChoice::Auto }).unwrap();
+        let send = |m: &Mixer| jobs.send(super::Job::Sync { mixer: Box::new(m.clone()), listen: Default::default(), apps: Default::default(), mic_muted: false, mic_from: None, mic_lock: false, port: (None, None), rate: crate::sound_graph::RateChoice::Auto }).unwrap();
         for i in 0..40 {
             m.you[3] = 0.1 + i as f32 * 0.02;
             send(&m);
@@ -1265,7 +1348,7 @@ mod tests {
         let cookie = std::sync::Arc::new(std::sync::Mutex::new(1u64));
         let moves = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let (jobs, reports) = run_worker(Box::new(Scripted { cookie: cookie.clone(), moves: moves.clone(), stall: 0 }));
-        let job = || super::Job::Sync { mixer: Box::default(), listen: Default::default(), apps: [("Music player".to_string(), 2usize)].into(), mic_muted: false, port: (None, None), rate: sg::RateChoice::Auto, mic_from: None };
+        let job = || super::Job::Sync { mixer: Box::default(), listen: Default::default(), apps: [("Music player".to_string(), 2usize)].into(), mic_muted: false, port: (None, None), rate: sg::RateChoice::Auto, mic_from: None, mic_lock: false };
         let next = || reports.recv_timeout(std::time::Duration::from_secs(8)).expect("a report");
         jobs.send(job()).unwrap();
         next();
@@ -1295,7 +1378,7 @@ mod tests {
             let cookie = std::sync::Arc::new(std::sync::Mutex::new(1u64));
             let moves = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
             let (jobs, reports) = run_worker(Box::new(Scripted { cookie, moves: moves.clone(), stall }));
-            let job = || super::Job::Sync { mixer: Box::default(), listen: Default::default(), apps: [("Music player".to_string(), 2usize)].into(), mic_muted: false, port: (None, None), rate: sg::RateChoice::Auto, mic_from: None };
+            let job = || super::Job::Sync { mixer: Box::default(), listen: Default::default(), apps: [("Music player".to_string(), 2usize)].into(), mic_muted: false, port: (None, None), rate: sg::RateChoice::Auto, mic_from: None, mic_lock: false };
             for _ in 0..6 {
                 jobs.send(job()).unwrap();
                 reports.recv_timeout(std::time::Duration::from_secs(8)).expect("a report");
