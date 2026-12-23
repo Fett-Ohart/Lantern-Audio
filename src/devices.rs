@@ -227,7 +227,7 @@ pub fn check(what: &str) -> Result<()> {
     let target = crate::firmware_backup::Target { id: crate::usb_backend::device_id(&loc), kind, firmware: r.firmware.clone() };
     let ready = crate::firmware_backup::readiness(&target, std::path::Path::new("/sys/bus/usb/devices"));
     println!("note  {}", if ready.report.is_empty() { &ready.text } else { &ready.report });
-    if r.tried && r.lines.iter().any(|(_, l)| l.starts_with("Every setting is back")) {
+    if r.tried && r.lines.iter().any(|(_, l)| l == crate::gear_check::BACK) {
         if let Some(p) = &keep {
             let _ = std::fs::remove_file(p);
         }

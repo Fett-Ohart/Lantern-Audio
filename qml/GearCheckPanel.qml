@@ -39,7 +39,7 @@ Panel {
             Txt { text: "Check this device"; font.pixelSize: 16; font.weight: Font.DemiBold }
             Info { objectName: "gearcheckinfo"; anchors.verticalCenter: parent.verticalCenter
                 name: "Check this device"
-                text: "Looking reads every setting twice and changes nothing. Trying each setting moves most of them one small step and puts them straight back. The lights may flicker. Your headphones are never made louder, and firmware is never touched." }
+                text: "Looking reads every setting twice and changes nothing. Trying each setting moves most of them one small step and puts them straight back. The lights may flicker. What you hear of your own voice goes quiet meanwhile and comes back gently. Your headphones are never made louder, and firmware is never touched." }
         }
         Txt { width: parent.width; wrapMode: Text.WordWrap; color: panel.t.dim; font.pixelSize: 12
             text: "Lantern Audio tries the device by itself and tells you how it went. Start with a look, which changes nothing." }

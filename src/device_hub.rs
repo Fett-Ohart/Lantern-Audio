@@ -455,6 +455,12 @@ impl qobject::DeviceHub {
     }
 
     fn check_done(mut self: Pin<&mut Self>, result: Result<crate::gear_check::Report, String>) {
+        if result.as_ref().is_ok_and(|r| r.left_off) {
+            // Read again and put the profile back on it before showing or
+            // keeping any of its settings.
+            let id = self.check_id().to_string();
+            self.as_mut().hub_mut().distrust(&id);
+        }
         let (good, summary, report) = match result {
             Ok(r) => (r.good(), r.summary(), r.text()),
             Err(why) => (false, why, String::new()),
@@ -484,10 +490,8 @@ impl qobject::DeviceHub {
             return false;
         };
         let key = key.to_string();
-        if key == "headphones.level" {
-            // Turning the volume by hand stops a profile's gentle rise.
-            self.as_mut().hub_mut().stop_ramp(&id);
-        }
+        // Turning the volume by hand stops a profile's gentle rise.
+        self.as_mut().hub_mut().stop_ramp(&id, &key);
         let result = self.as_mut().hub_mut().write(&id, &key, value);
         match result {
             Ok(_) => {

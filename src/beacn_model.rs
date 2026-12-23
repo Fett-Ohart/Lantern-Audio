@@ -391,6 +391,11 @@ impl DeviceSettings {
         Some(path)
     }
 
+    /// The device's path for a key, in the view the device is in.
+    pub fn path_of(&self, key: &str) -> Option<String> {
+        self.current_path(&entries(self.kind, self.firmware).into_iter().find(|en| en.key == key)?)
+    }
+
     /// One setting's value, if the device gave it.
     pub fn read(&self, key: &str) -> Option<f64> {
         let en = entries(self.kind, self.firmware).into_iter().find(|en| en.key == key)?;

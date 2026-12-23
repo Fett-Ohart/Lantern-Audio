@@ -10,8 +10,11 @@
 //! about a minute and is then deleted. It can't update or change anything:
 //!
 //! - it needs the special look-only helper kit, whose USB code lets through
-//!   only requests that read (see HostUSBLookOnly.h in the Darling patches)
-//!   and refuses every setting change and anything about firmware;
+//!   only requests that read, and the short message Beacn's app always sends
+//!   second (command 80, at most four times), whose answer is what this
+//!   check is for (see HostUSBLookOnly.h in the Darling patches). It refuses
+//!   every known setting change, every unknown command and anything about
+//!   firmware;
 //! - nobody presses anything in Beacn's app;
 //! - every setting is read before and after and compared.
 //!
@@ -32,8 +35,14 @@ use std::time::{Duration, Instant};
 
 /// How long Beacn's app runs.
 const LOOK_FOR: Duration = Duration::from_secs(60);
-/// The look-only kit says so in this file.
+/// The look-only kit says so in this file, and both of its USB parts hold
+/// the place of the look-only log, which only a look-only build has.
 const LOOK_ONLY: &str = "LOOK-ONLY";
+const USB_PARTS: [&str; 2] = [
+    "libexec/darling/usr/sbin/iokitd",
+    "libexec/darling/System/Library/Extensions/IOUSBHostFamily.kext/Contents/PlugIns/IOUSBLib.bundle/Contents/MacOS/IOUSBLib",
+];
+const LOOK_MARK: &[u8] = b"lantern-look-only-1";
 /// Where the kit's USB code writes its lines, inside Darling's own folder.
 const TRACE: &str = "darling-prefix/private/var/tmp/lantern-look.log";
 /// Longest trace put in a report, in lines.
@@ -58,7 +67,7 @@ struct LookDriver {
 
 impl fw_update::Driver for LookDriver {
     fn run(&mut self, env: &DriverEnv, ui: &dyn Progress) -> Result<DriverEnd, Option<Fail>> {
-        if !env.kit.join(LOOK_ONLY).is_file() {
+        if !look_only(env.kit) {
             return Err(Some(Fail::Helper("this helper kit isn't the look-only one, so nothing was started".into())));
         }
         crate::fw_unpack::check_beacn_app(env.app).map_err(Fail::from_unpack)?;
@@ -88,6 +97,12 @@ impl fw_update::Driver for LookDriver {
             None => Ok(DriverEnd::UpToDate),
         }
     }
+}
+
+/// Is this really the kit that can't change anything?
+fn look_only(kit: &Path) -> bool {
+    kit.join(LOOK_ONLY).is_file()
+        && USB_PARTS.iter().all(|p| std::fs::read(kit.join(p)).is_ok_and(|b| b.windows(LOOK_MARK.len()).any(|w| w == LOOK_MARK)))
 }
 
 fn plugged() -> Vec<(DeviceLocation, DeviceKind)> {
@@ -145,6 +160,38 @@ pub fn digest(trace: &str) -> String {
     out
 }
 
+/// The trace in order, with times from its start and runs of the same
+/// lines (waiting for an answer is hundreds of them) counted instead.
+fn in_order(trace: &str) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    // The last few different lines and how often each has come since.
+    let mut run: Vec<(String, usize)> = vec![];
+    let mut zero = None;
+    let flush = |run: &mut Vec<(String, usize)>, out: &mut Vec<String>| {
+        for (l, n) in run.drain(..) {
+            if n > 0 {
+                out.push(format!("         ... and {n} more of: {l}"));
+            }
+        }
+    };
+    for l in trace.lines() {
+        let Some((at, what)) = l.split_once(' ') else { continue };
+        let at: f64 = at.parse().unwrap_or(0.0);
+        let from = *zero.get_or_insert(at);
+        if let Some((_, n)) = run.iter_mut().find(|(k, _)| k == what) {
+            *n += 1;
+            continue;
+        }
+        if run.len() >= 3 {
+            flush(&mut run, &mut out);
+        }
+        run.push((what.to_string(), 0));
+        out.push(format!("{:8.3} {what}", at - from));
+    }
+    flush(&mut run, &mut out);
+    out
+}
+
 pub fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(2).collect();
     let [kit, report] = &args[..] else { bail!("use: lantern-audio updater-look <helper kit> <report file>") };
@@ -161,9 +208,9 @@ pub fn run() -> Result<()> {
     let Some((loc, kind)) = plugged().into_iter().next() else { bail!("No Beacn Mic or Studio is plugged in.") };
     let read = || -> Result<(crate::beacn_model::DeviceSettings, String)> {
         let dev = open_audio_device(loc.clone()).wait().map_err(|e| anyhow::anyhow!("{}", crate::usb_backend::plain_problem(&e)))?;
-        let (s, missing, _) = crate::gear_check::read_all(&*dev, kind, &|| false, &mut || {});
-        if !missing.is_empty() {
-            log::info!("{} settings gave no answer", missing.len());
+        let (s, _, halt) = crate::gear_check::read_all(&*dev, kind, &|| false, &mut || {});
+        if let Some(h) = halt {
+            bail!("{}", h.text());
         }
         Ok((s, dev.get_version().to_string()))
     };
@@ -206,18 +253,19 @@ pub fn run() -> Result<()> {
         Err(e) => format!("The device couldn't be read again afterwards: {e}"),
     };
     let trace = trace.lock().unwrap_or_else(|p| p.into_inner()).clone();
-    let lines: Vec<&str> = trace.lines().collect();
+    let asked = trace.lines().count();
+    let lines = in_order(&trace);
     let shown = lines.iter().take(MOST_LINES).cloned().collect::<Vec<_>>().join("\n");
     let text = format!(
-        "Lantern Audio {} updater look (nothing updated, look only)\n{}, firmware {firmware}\n{ended}\n{same}\n\nWhat Beacn's app asked the device ({} requests), by kind:\n{}\nIn order{}:\n{shown}\n",
+        "Lantern Audio {} updater look (nothing updated, look only)\n{}, firmware {firmware}\n{ended}\n{same}\n\nWhat Beacn's app asked the device ({} lines), by kind:\n{}\nIn order{}:\n{shown}\n",
         crate::version_text(),
         kind.label(),
-        lines.len(),
+        asked,
         digest(&trace),
         if lines.len() > MOST_LINES { " (the first ones)" } else { "" },
     );
     std::fs::write(report, &text).context("Saving the report")?;
-    println!("{ended}\n{same}\n{} requests noted. The report is saved.", lines.len());
+    println!("{ended}\n{same}\n{asked} lines noted. The report is saved.");
     Ok(())
 }
 
@@ -240,7 +288,30 @@ mod tests {
         let env = DriverEnv { work: &dir, kit: &dir, app: &dir, target: &target, seen: &Here };
         let r = fw_update::Driver::run(&mut LookDriver { trace: Arc::default() }, &env, &Say(Arc::default()));
         assert!(matches!(&r, Err(Some(Fail::Helper(w))) if w.contains("look-only")), "{r:?}");
+        // The file alone isn't enough: the USB parts must be look-only too.
+        std::fs::write(dir.join(LOOK_ONLY), "").unwrap();
+        for (i, p) in USB_PARTS.iter().enumerate() {
+            assert!(!look_only(&dir), "{i}");
+            std::fs::create_dir_all(dir.join(p).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(p), b"ordinary build").unwrap();
+            assert!(!look_only(&dir), "{i}");
+            std::fs::write(dir.join(p), [b"x".as_slice(), LOOK_MARK, b"y"].concat()).unwrap();
+        }
+        assert!(look_only(&dir));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn waiting_is_counted_not_listed() {
+        let mut t = String::from("5.000 hello\n");
+        for _ in 0..50 {
+            t.push_str("5.100 ask\n5.101 empty\n");
+        }
+        t.push_str("5.200 a\n5.300 b\n");
+        let got = in_order(&t);
+        assert_eq!(got[0], "   0.000 hello");
+        assert_eq!(got.len(), 7, "{got:#?}");
+        assert!(got[3].ends_with("49 more of: ask") || got[4].ends_with("49 more of: ask"), "{got:#?}");
     }
 
     #[test]

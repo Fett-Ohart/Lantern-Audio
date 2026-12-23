@@ -51,6 +51,8 @@ pub struct Report {
     /// The second part (trying settings) was asked for.
     pub tried: bool,
     pub lines: Vec<(Mark, String)>,
+    /// Something may not be back as it was.
+    pub left_off: bool,
 }
 
 impl Report {
@@ -100,7 +102,7 @@ pub enum Halt {
 }
 
 impl Halt {
-    fn text(self) -> &'static str {
+    pub fn text(self) -> &'static str {
         match self {
             Halt::Unplugged => "The device was unplugged during the check.",
             Halt::NotAnswering => "The device stopped answering, so the check ended early.",
@@ -153,11 +155,14 @@ fn same(a: &Value, b: &Value) -> bool {
     }
 }
 
-/// Paths whose value isn't the same in both, with both values.
+/// Paths of `a` whose value isn't the same in `b`, with both values. One
+/// that `b` has no answer for counts as different (null), never as fine.
 pub fn differ(a: &DeviceSettings, b: &DeviceSettings) -> BTreeMap<String, (Value, Value)> {
     a.values
         .iter()
-        .filter_map(|(p, x)| b.values.get(p).filter(|y| !same(x, y)).map(|y| (p.clone(), (x.clone(), y.clone()))))
+        .map(|(p, x)| (p, x, b.values.get(p).unwrap_or(&Value::Null)))
+        .filter(|(_, x, y)| !same(x, y))
+        .map(|(p, x, y)| (p.clone(), (x.clone(), y.clone())))
         .collect()
 }
 
@@ -229,7 +234,7 @@ pub fn run(
     progress: &mut dyn FnMut(f64),
 ) -> Report {
     let v = d.get_version();
-    let mut r = Report { kind, firmware: v.to_string(), tried: try_settings, lines: vec![] };
+    let mut r = Report { kind, firmware: v.to_string(), tried: try_settings, lines: vec![], left_off: false };
     let all = steps(kind, v, try_settings).max(1);
     let mut done = 0;
     let mut tick = || {
@@ -270,16 +275,16 @@ pub fn run(
         if beacn_model::has_ear_eq(v) { "Headphone EQ: nine bands for each ear." } else { "Headphone EQ: bass, mids and treble (older firmware)." }.into(),
     ));
 
-    let (second, missing2, halt) = read_all(d, kind, stop, &mut tick);
+    let (second, _, halt) = read_all(d, kind, stop, &mut tick);
     if let Some(h) = halt {
         r.lines.push((if h == Halt::Stopped { Mark::Note } else { Mark::Bad }, h.text().into()));
         return r;
     }
     let changed = differ(&first, &second);
-    if changed.is_empty() && missing2.len() == missing.len() {
+    if changed.is_empty() {
         r.lines.push((Mark::Good, "A second read gave the same answers.".into()));
     } else {
-        let names: Vec<String> = changed.iter().map(|(p, (a, b))| format!("{p} {a} then {b}")).chain(missing2.iter().filter(|p| !missing.contains(p)).cloned()).collect();
+        let names: Vec<String> = changed.iter().map(|(p, (a, b))| format!("{p} {a} then {b}")).collect();
         r.lines.push((Mark::Bad, format!("A second read gave different answers: {}.", some_of(&names))));
     }
     if !try_settings {
@@ -293,6 +298,19 @@ pub fn run(
     }
     let start = second;
     let entries = beacn_model::entries(kind, v);
+    // The voice settings can make your own voice louder in the headphones,
+    // so what's heard of the mic there is turned right down first. It comes
+    // back at the end, gently, with everything else.
+    if start.read(QUIET.0).is_some_and(|x| x > QUIET.1) {
+        let down = beacn_model::checked_change(&start, QUIET.0, QUIET.1).ok().map(|c| send(d, &c));
+        let quiet = matches!(&down, Some(Ok(v)) if v.as_f64().is_some_and(|x| x <= QUIET.1 + 1.0));
+        if !quiet {
+            r.lines.push((Mark::Bad, "\"Hear your mic\" couldn't be turned down first, so no other setting was tried.".into()));
+            finish(d, &start, &mut r, &mut tick);
+            return r;
+        }
+        r.lines.push((Mark::Note, "\"Hear your mic\" was turned down during the check.".into()));
+    }
     let (mut kept, mut moved, mut by_ear) = (0, 0, vec![]);
     let (mut refused, mut wrong): (Vec<String>, Vec<String>) = (vec![], vec![]);
     let mut slowest = Duration::ZERO;
@@ -305,7 +323,12 @@ pub fn run(
         }
         tick();
         let (Some(spec), Some(now)) = (spec_for(kind, en.key), start.read(en.key)) else { continue };
-        if en.key == "studio.phantom" {
+        if en.key == QUIET.0 {
+            continue;
+        }
+        // Even sending the same noise removal style may take a new sample
+        // of the room.
+        if matches!(en.key, "studio.phantom" | "suppressor.style") {
             by_ear.push(en.key.to_string());
             continue;
         }
@@ -386,21 +409,29 @@ pub fn run(
     r.lines.push((Mark::Note, format!("Slowest answer: {} ms.", slowest.as_millis())));
     if let Some(h) = halt {
         r.lines.push((if h == Halt::Stopped { Mark::Note } else { Mark::Bad }, h.text().into()));
-        if h != Halt::Stopped {
-            r.lines.push((Mark::Bad, "One setting may be a small step off. Unplug it, plug it back in and run the check again.".into()));
-            return r;
-        }
     }
-
-    // Everything as it was? This runs even after Stop.
-    let left = put_back(d, &start, &mut tick);
-    if left.is_empty() {
-        r.lines.push((Mark::Good, "Every setting is back as it was.".into()));
-    } else {
-        r.lines.push((Mark::Bad, format!("Still different from before: {}.", some_of(&left))));
-    }
+    finish(d, &start, &mut r, &mut tick);
     r
 }
+
+/// What's heard of the mic in the headphones, and off.
+const QUIET: (&str, f64) = ("headphones.monitor", -100.0);
+
+/// Everything as it was? This runs however the check ended, even after Stop
+/// or when the device stopped answering for a moment.
+fn finish(d: &dyn BeacnAudioDevice, start: &DeviceSettings, r: &mut Report, tick: &mut dyn FnMut()) {
+    let left = put_back(d, start, tick);
+    if left.is_empty() {
+        r.lines.push((Mark::Good, BACK.into()));
+        return;
+    }
+    r.left_off = true;
+    r.lines.push((Mark::Bad, format!("Still different from before: {}.", some_of(&left))));
+    r.lines.push((Mark::Bad, "Unplug the device, wait a few seconds and plug it back in. Lantern then puts your settings back.".into()));
+}
+
+/// The line that says all went back.
+pub const BACK: &str = "Every setting is back as it was.";
 
 /// Put every setting back to what `want` holds, reading everything first and
 /// sending only what differs. Returns what still differs afterwards.
@@ -416,19 +447,23 @@ pub fn put_back(d: &dyn BeacnAudioDevice, want: &DeviceSettings, tick: &mut dyn 
     if off.is_empty() {
         return vec![];
     }
+    // Volumes last: by then nothing else can make them louder.
+    let mut off: Vec<_> = off.into_iter().collect();
+    off.sort_by_key(|(p, _)| p.ends_with("HeadphoneLevel") || p.ends_with("MicMonitor"));
     for (path, (was, is)) in &off {
         let Some(c) = beacn_model::put_back_path(want, path) else { continue };
-        if matches!(c.key.as_str(), "headphones.level" | "headphones.monitor")
+        if crate::hub::RISES.contains(&c.key.as_str())
             && let (Some(from), Some(to)) = (is.as_f64(), was.as_f64())
         {
             let mut x = from;
-            while to - x > crate::hub::RAMP_STEP_DB {
+            let mut fine = true;
+            while fine && to - x > crate::hub::RAMP_STEP_DB {
                 x += crate::hub::RAMP_STEP_DB;
-                let Ok(step) = beacn_model::checked_change(want, &c.key, x) else { break };
-                if send(d, &step).is_err() {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(80));
+                fine = beacn_model::checked_change(want, &c.key, x).is_ok_and(|step| send(d, &step).is_ok());
+                std::thread::sleep(Duration::from_millis(40));
+            }
+            if !fine {
+                continue; // never the rest in one jump
             }
         }
         if let Err(e) = send(d, &c) {
@@ -500,7 +535,7 @@ mod tests {
         let (_s, d, kind) = open("mic:nochange");
         let was = now(&*d, kind);
         let r = run(&*d, kind, true, &mut |_| true, &|| false, &mut |_| {});
-        assert!(!r.good() && r.text().contains("asked for"), "{}", r.text());
+        assert!(!r.good() && r.text().contains("couldn't be turned down first"), "{}", r.text());
         assert_eq!(now(&*d, kind), was);
         sim::uninstall();
     }
@@ -530,12 +565,38 @@ mod tests {
         sim::uninstall();
     }
 
+    /// While anything that shapes the voice is tried, the voice isn't heard
+    /// in the headphones, and it comes back a little at a time.
+    #[test]
+    fn your_own_voice_is_turned_down_while_settings_are_tried() {
+        let _t = sim_turn();
+        let (s, d, kind) = open("mic");
+        let want = now(&*d, kind);
+        send(&*d, &beacn_model::checked_change(&want, "headphones.monitor", 0.0).unwrap()).unwrap();
+        let was = now(&*d, kind);
+        let from = s.sent().len();
+        let r = run(&*d, kind, true, &mut |_| true, &|| false, &mut |_| {});
+        assert!(r.good(), "{}", r.text());
+        assert_eq!(now(&*d, kind), was);
+        let key = beacn_model::checked_change(&was, "headphones.monitor", 0.0).unwrap().message.to_beacn_key(was.firmware);
+        let sent = s.sent();
+        let sets: Vec<&Vec<u8>> = sent[from..].iter().filter(|p| p.len() == 8 && p[3] == 0xa4).collect();
+        let level = |p: &[u8]| f32::from_le_bytes([p[4], p[5], p[6], p[7]]);
+        assert!(sets[0][..3] == key && level(sets[0]) <= -100.0, "turned down before anything else: {:02x?}", sets[0]);
+        let ups: Vec<f32> = sets.iter().filter(|p| p[..3] == key).map(|p| level(p)).collect();
+        assert!(ups.windows(2).all(|w| w[1] - w[0] <= 3.01), "{ups:?}");
+        let first_up = sets.iter().position(|p| p[..3] == key && level(p) > -100.0).unwrap();
+        assert!(sets[first_up..].iter().all(|p| p[..3] == key), "nothing else changes while it comes back");
+        sim::uninstall();
+    }
+
     #[test]
     fn unplugging_part_way_is_said_plainly() {
         let _t = sim_turn();
         let (s, d, kind) = open("mic");
         let r = run(&*d, kind, true, &mut |_| { s.unplug(); true }, &|| false, &mut |_| {});
         assert!(!r.good() && r.text().contains("unplugged during the check"), "{}", r.text());
+        assert!(r.left_off);
         sim::uninstall();
     }
 
