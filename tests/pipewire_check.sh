@@ -19,7 +19,7 @@ for t in pipewire wireplumber pw-dump dbus-run-session python3; do
 done
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
-trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/meters.txt "$work"/linksound.txt "$work"/dump.json "$work"/gone.json "$work"/nothing.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
+trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/meters.txt "$work"/linksound.txt "$work"/player.txt "$work"/mictest.txt "$work"/dump.json "$work"/gone.json "$work"/nothing.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
 mkdir -p "$work/run" "$work/cfg/pipewire/pipewire.conf.d" "$work/cfg/wireplumber"
 chmod 700 "$work/run"
 # WirePlumber's Bluetooth part stops it where there's no login manager.
@@ -63,7 +63,7 @@ export XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/cfg"
 unset PIPEWIRE_REMOTE PULSE_SERVER || true
 cd "$work"
 export LIVE="$live"
-timeout 75 dbus-run-session -- sh -c '
+timeout 90 dbus-run-session -- sh -c '
     pipewire > pw.log 2>&1 & P=$!
     sleep 1
     wireplumber > wp.log 2>&1 & W=$!
@@ -89,6 +89,10 @@ timeout 75 dbus-run-session -- sh -c '
         "$LIVE" --ignored --exact --nocapture meters::tests::live_meters_on_a_real_pipewire > meters.txt 2>&1 || true
         "$LIVE" --ignored --exact --nocapture link_audio::tests::live_link_sound_on_a_real_pipewire > linksound.txt 2>&1 || true
         kill $T 2>/dev/null || true
+        # The tone is off by now: it plays in the headphones too, through
+        # Your mix, and would be heard along with the beep.
+        "$LIVE" --ignored --exact --nocapture player::tests::live_player_on_a_real_pipewire > player.txt 2>&1 || true
+        "$LIVE" --ignored --exact --nocapture mic_test_hub::tests::live_recording_on_a_real_pipewire > mictest.txt 2>&1 || true
     fi
     # Unplug the mic and the headphones, with another mic about and a Lantern
     # channel as the default output: the routes must go quiet, not pick up
@@ -194,6 +198,10 @@ if os.path.exists("linksound.txt"):
     check("Link reads Chat in 5 ms blocks and plays it out of a Link mic", "LINKSOUND PASSED" in m, m.splitlines()[-6:])
 else:
     check("Link sound test ran", False, "no linksound.txt")
+for f, mark, what in [("player.txt", "PLAYER PASSED", "a listening-test beep reaches the left ear only, and never moves to another output"),
+                      ("mictest.txt", "MICTEST PASSED", "a mic test records the mic")]:
+    m = open(f).read() if os.path.exists(f) else ""
+    check(what, mark in m, m.splitlines()[-6:])
 if os.path.exists("gone.json"):
     g = json.load(open("gone.json"))
     gname = {o["id"]: o["info"]["props"].get("node.name", "") for o in g if o["type"].endswith("Node")}

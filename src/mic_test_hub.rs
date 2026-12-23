@@ -1,0 +1,387 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lantern Audio contributors
+//! "Hear yourself": records a few seconds of the mic, as other people would
+//! hear it, and plays it back in the Beacn headphones.
+//!
+//! `MicTest` is one shared Qt object (a QML singleton). The window calls
+//! `tick` on a short timer while it's busy. The sound is read from the Beacn
+//! mic's own PipeWire node (src/link_audio.rs), so it has the EQ, noise gate
+//! and the rest in it, and goes out through src/player.rs.
+//!
+//! A recording is someone's voice in their own room. It's only made while
+//! the person asked for one, stays in memory, is never written to disk or
+//! sent anywhere, and is wiped when the page closes.
+
+#[cxx_qt::bridge]
+pub mod qobject {
+    unsafe extern "C++" {
+        include!("cxx-qt-lib/qstring.h");
+        type QString = cxx_qt_lib::QString;
+    }
+
+    extern "RustQt" {
+        #[qobject]
+        #[qml_element]
+        #[qml_singleton]
+        /// "idle", "recording" or "playing".
+        #[qproperty(QString, state)]
+        /// How much of the longest recording is filled, 0 to 1.
+        #[qproperty(f64, filled)]
+        /// Recordings kept now: none, the newest, or that and the one before.
+        #[qproperty(i32, takes)]
+        /// Which one plays: 0 the newest, 1 the one before.
+        #[qproperty(i32, playing)]
+        /// How the newest one came out: "", "silent", "quiet" or "loud".
+        #[qproperty(QString, level)]
+        /// What went wrong, in plain words (empty if nothing).
+        #[qproperty(QString, problem)]
+        type MicTest = super::MicTestRust;
+
+        /// Record this mic (a PipeWire node name). With `pretend`, nothing is
+        /// listened to and nothing is played.
+        #[qinvokable]
+        fn record(self: Pin<&mut MicTest>, mic: &QString, output: &QString, pretend: bool) -> bool;
+
+        /// The window calls this about 20 times a second while it's busy.
+        #[qinvokable]
+        fn tick(self: Pin<&mut MicTest>);
+
+        /// Play a recording over and over: 0 the newest, 1 the one before.
+        #[qinvokable]
+        fn play(self: Pin<&mut MicTest>, which: i32) -> bool;
+
+        /// Stop: a recording that has begun is kept and played, playing ends.
+        #[qinvokable]
+        fn stop(self: Pin<&mut MicTest>);
+
+        /// Stop everything and wipe the recordings.
+        #[qinvokable]
+        fn forget(self: Pin<&mut MicTest>);
+    }
+}
+
+use crate::link_api::BLOCK_SAMPLES;
+use crate::link_audio::Capture;
+use crate::player::{Player, RATE};
+use cxx_qt::CxxQtType;
+use cxx_qt_lib::QString;
+use std::pin::Pin;
+use std::time::{Duration, Instant};
+
+/// The longest recording, in seconds.
+const LONGEST: usize = 10;
+const MOST: usize = LONGEST * RATE * 2;
+/// Shorter than this (a third of a second) there's nothing to hear.
+const LEAST: usize = RATE * 2 / 3;
+
+const NO_MIC: &str = "Lantern Audio can't find your Beacn mic in this computer's sound. Check that the device is plugged in, then try again.";
+const NO_OUTPUT: &str = "Lantern Audio can't find your Beacn headphones in this computer's sound. Check that the device is plugged in, then try again.";
+const GONE: &str = "Your Beacn went away, so the recording stopped. Plug it in and try again.";
+const NOTHING: &str = "No sound came from the mic. Try again, and if it stays like this, unplug the mic and plug it back in.";
+
+/// The recordings, newest first: two at most, so a change can be compared
+/// with how it was.
+#[derive(Default)]
+struct Takes(Vec<Vec<i16>>);
+
+impl Takes {
+    fn keep(&mut self, take: Vec<i16>) {
+        self.0.insert(0, take);
+        if self.0.len() > 2 {
+            wipe(&mut self.0[2]);
+            self.0.truncate(2);
+        }
+    }
+    fn wipe(&mut self) {
+        self.0.iter_mut().for_each(wipe);
+        self.0.clear();
+    }
+}
+
+/// Overwrite a recording before its memory is given back.
+fn wipe(take: &mut Vec<i16>) {
+    take.fill(0);
+    std::hint::black_box(&take);
+    take.clear();
+}
+
+/// How a recording came out. The loudest few samples in a thousand count,
+/// not one stray click.
+fn judge(take: &[i16]) -> &'static str {
+    let mut loud: Vec<u16> = take.iter().map(|s| s.unsigned_abs()).collect();
+    if loud.is_empty() {
+        return "silent";
+    }
+    let at = loud.len() - 1 - loud.len() / 1000;
+    let peak = f64::from(*loud.select_nth_unstable(at).1) / 32768.0;
+    match peak {
+        p if p < 0.0005 => "silent",
+        p if p < 0.03 => "quiet",
+        p if p > 0.97 => "loud",
+        _ => "",
+    }
+}
+
+/// The sound to play: as recorded, with soft edges so it comes in gently
+/// and the loop has no click, and a short silence at the end, so it's clear where it starts again.
+fn for_playing(take: &[i16]) -> Vec<f32> {
+    const RISE: usize = RATE * 3 / 10; // 300 ms
+    const FALL: usize = RATE / 20; // 50 ms
+    let frames = take.len() / 2;
+    let mut out: Vec<f32> = Vec::with_capacity(take.len() + RATE);
+    for (i, f) in take.chunks_exact(2).enumerate() {
+        let near = (i as f32 / RISE as f32).min((frames - 1 - i) as f32 / FALL as f32).min(1.0);
+        out.extend(f.iter().map(|s| f32::from(*s) / 32768.0 * near));
+    }
+    out.resize(out.len() + RATE, 0.0); // half a second
+    out
+}
+
+pub struct MicTestRust {
+    state: QString,
+    filled: f64,
+    takes: i32,
+    playing: i32,
+    level: QString,
+    problem: QString,
+    kept: Takes,
+    taking: Vec<i16>,
+    capture: Option<Capture>,
+    player: Option<Player>,
+    output: String,
+    pretend: bool,
+    began: Instant,
+}
+
+impl Default for MicTestRust {
+    fn default() -> Self {
+        Self {
+            state: QString::from("idle"),
+            filled: 0.0,
+            takes: 0,
+            playing: 0,
+            level: QString::default(),
+            problem: QString::default(),
+            kept: Takes::default(),
+            taking: Vec::new(),
+            capture: None,
+            player: None,
+            output: String::new(),
+            pretend: false,
+            began: Instant::now(),
+        }
+    }
+}
+
+impl qobject::MicTest {
+    fn rs(self: Pin<&mut Self>) -> &mut MicTestRust {
+        // SAFETY: MicTestRust is Unpin; only the Qt side needs a stable address.
+        unsafe { self.rust_mut().get_unchecked_mut() }
+    }
+
+    fn is(&self, state: &str) -> bool {
+        self.rust().state.to_string() == state
+    }
+
+    fn fail(mut self: Pin<&mut Self>, why: &str) {
+        self.as_mut().quiet();
+        self.set_problem(QString::from(why));
+    }
+
+    /// Let go of the mic and the headphones; kept recordings stay.
+    fn quiet(mut self: Pin<&mut Self>) {
+        let playing = self.is("playing");
+        let r = self.as_mut().rs();
+        r.capture = None;
+        if let Some(mut p) = r.player.take()
+            && playing
+            && p.alive()
+        {
+            // Time for it to fade out, so stopping never clicks.
+            p.stop();
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        wipe(&mut r.taking);
+        self.as_mut().set_filled(0.0);
+        self.set_state(QString::from("idle"));
+    }
+
+    pub fn record(mut self: Pin<&mut Self>, mic: &QString, output: &QString, pretend: bool) -> bool {
+        self.as_mut().quiet();
+        self.as_mut().set_problem(QString::default());
+        let (mic, output) = (mic.to_string(), output.to_string());
+        if !pretend {
+            if output.is_empty() {
+                self.fail(NO_OUTPUT);
+                return false;
+            }
+            let Some(c) = (!mic.is_empty()).then(|| Capture::new(&mic, false)).flatten() else {
+                self.fail(NO_MIC);
+                return false;
+            };
+            self.as_mut().rs().capture = Some(c);
+        }
+        let r = self.as_mut().rs();
+        // Room for all of it now, so growing never leaves a copy behind.
+        r.taking = Vec::with_capacity(MOST + BLOCK_SAMPLES);
+        r.output = output;
+        r.pretend = pretend;
+        r.began = Instant::now();
+        self.set_state(QString::from("recording"));
+        true
+    }
+
+    pub fn tick(mut self: Pin<&mut Self>) {
+        if self.is("playing") {
+            if !self.rust().pretend && self.rust().player.as_ref().is_none_or(|p| !p.alive()) {
+                self.fail(GONE);
+            }
+            return;
+        }
+        if !self.is("recording") {
+            return;
+        }
+        let r = self.as_mut().rs();
+        let since = r.began.elapsed();
+        if let Some(c) = r.capture.as_mut() {
+            while r.taking.len() < MOST
+                && let Some(b) = c.take_block()
+            {
+                r.taking.extend_from_slice(&b);
+            }
+            if !c.alive() {
+                self.fail(GONE);
+                return;
+            }
+        } else {
+            // A pretend recording fills up as time goes by.
+            let n = (since.as_millis() as usize * RATE / 1000 * 2).min(MOST);
+            r.taking.resize(n.max(r.taking.len()), 3000);
+        }
+        let n = r.taking.len();
+        self.as_mut().set_filled(n as f64 / MOST as f64);
+        if n >= MOST {
+            self.stop();
+        } else if n == 0 && since > Duration::from_secs(3) {
+            self.fail(NOTHING);
+        }
+    }
+
+    pub fn stop(mut self: Pin<&mut Self>) {
+        if !self.is("recording") {
+            self.quiet();
+            return;
+        }
+        let take = std::mem::take(&mut self.as_mut().rs().taking);
+        self.as_mut().quiet();
+        if take.len() < LEAST {
+            return;
+        }
+        let level = judge(&take);
+        let r = self.as_mut().rs();
+        r.kept.keep(take);
+        let n = r.kept.0.len() as i32;
+        self.as_mut().set_takes(n);
+        self.as_mut().set_level(QString::from(level));
+        if level != "silent" {
+            self.play(0);
+        }
+    }
+
+    pub fn play(mut self: Pin<&mut Self>, which: i32) -> bool {
+        if self.is("recording") {
+            return false;
+        }
+        let Some(sound) = usize::try_from(which).ok().and_then(|i| self.rust().kept.0.get(i)).map(|t| for_playing(t)) else { return false };
+        self.as_mut().set_problem(QString::default());
+        if !self.rust().pretend {
+            // From one recording to the other, the stream is kept.
+            if self.rust().player.as_ref().is_none_or(|p| !p.alive()) {
+                let p = Player::new(&self.rust().output, "Lantern Audio mic test");
+                self.as_mut().rs().player = p;
+            }
+            let Some(p) = self.as_mut().rs().player.as_mut() else {
+                self.fail(NO_OUTPUT);
+                return false;
+            };
+            p.play(&sound, true);
+        }
+        self.as_mut().set_playing(which);
+        self.set_state(QString::from("playing"));
+        true
+    }
+
+    pub fn forget(mut self: Pin<&mut Self>) {
+        self.as_mut().quiet();
+        self.as_mut().rs().kept.wipe();
+        self.as_mut().set_takes(0);
+        self.as_mut().set_level(QString::default());
+        self.set_problem(QString::default());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_recordings_are_kept_newest_first_and_wiped() {
+        let mut t = Takes::default();
+        for n in 1..=3 {
+            t.keep(vec![n; 4]);
+        }
+        assert_eq!(t.0, vec![vec![3; 4], vec![2; 4]]);
+        t.wipe();
+        assert!(t.0.is_empty());
+        let mut one = vec![7i16; 64];
+        wipe(&mut one);
+        one.resize(1, 9);
+        // SAFETY: the memory is still ours (capacity 64) and was written.
+        assert!(unsafe { std::slice::from_raw_parts(one.as_ptr().add(1), 63) }.iter().all(|x| *x == 0), "overwritten, not only let go of");
+    }
+
+    #[test]
+    fn a_recording_is_judged_by_its_level_not_by_one_click() {
+        assert_eq!(judge(&[]), "silent");
+        assert_eq!(judge(&[3; 5000]), "silent");
+        assert_eq!(judge(&[300; 5000]), "quiet");
+        assert_eq!(judge(&[9000; 5000]), "");
+        assert_eq!(judge(&[i16::MIN; 5000]), "loud");
+        let mut click = vec![300i16; 5000];
+        click[70] = i16::MAX;
+        assert_eq!(judge(&click), "quiet");
+    }
+
+    #[test]
+    fn playing_has_soft_edges_and_never_gets_louder() {
+        let s = for_playing(&vec![16384i16; RATE * 2]);
+        assert_eq!(s.len(), RATE * 3);
+        assert_eq!((s[0], s[RATE], s[RATE * 2 - 1]), (0.0, 0.5, 0.0));
+        assert!(s[RATE / 10] < 0.1, "it comes in gently");
+        assert!(s.windows(2).all(|w| (w[0] - w[1]).abs() < 0.001), "no jump anywhere");
+        assert!(s[RATE * 2..].iter().all(|x| *x == 0.0));
+        assert_eq!(for_playing(&[5, 5]).len(), RATE + 2, "even one sample is fine");
+    }
+
+    /// Run by tests/pipewire_check.sh inside a private PipeWire: record the
+    /// pretend mic and hear that recording in the pretend headphones.
+    #[test]
+    #[ignore]
+    fn live_recording_on_a_real_pipewire() {
+        let sleep = |ms| std::thread::sleep(Duration::from_millis(ms));
+        let mut mic = Capture::new("pretend_mic", false).expect("PipeWire should be there");
+        sleep(700);
+        while mic.take_block().is_some() {}
+        let mut take = Vec::new();
+        for _ in 0..200 {
+            while let Some(b) = mic.take_block() {
+                take.extend_from_slice(&b);
+            }
+            sleep(5);
+        }
+        println!("MICTEST recorded {} samples, {:?}", take.len(), judge(&take));
+        assert!((RATE..RATE * 5 / 2).contains(&take.len()), "about a second of stereo");
+        assert!(mic.alive());
+        println!("MICTEST PASSED");
+    }
+}

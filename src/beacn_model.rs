@@ -54,7 +54,7 @@ pub struct Entry {
 
 /// Settings the app keeps itself on a Mic or Studio, because the device has
 /// no such setting.
-pub const APP_KEPT: &[&str] = &["mic.preset", "mic.mute"];
+pub const APP_KEPT: &[&str] = &["mic.mute", "headphones.tuning", "headphones.tuning.low", "headphones.tuning.high"];
 
 /// Settings Lantern Audio reads and shows but doesn't change. Changes to
 /// these are refused and profiles don't keep them. Empty since the Studio's
@@ -708,7 +708,7 @@ mod tests {
         }
         assert!(has_key(DeviceKind::Studio, NEW, "studio.phantom"));
         assert!(!has_key(DeviceKind::Mic, NEW, "studio.phantom"));
-        assert!(has_key(DeviceKind::Mic, NEW, "mic.preset"), "kept by the app");
+        assert!(has_key(DeviceKind::Mic, NEW, "mic.mute"), "kept by the app");
         assert!(has_key(DeviceKind::Mix, NEW, "display.brightness"));
     }
 
@@ -841,7 +841,7 @@ mod tests {
         s.values.insert("Compressor.Mode".into(), json!("Advanced"));
         let m = set_message(&s, "compressor.ratio", 4.0).unwrap();
         assert_eq!(path_and_value(&m), Some(("Compressor.Ratio.Advanced".into(), json!(4.0))));
-        assert!(set_message(&s, "mic.preset", 1.0).is_none(), "kept by the app, never sent");
+        assert!(set_message(&s, "mic.mute", 1.0).is_none(), "kept by the app, never sent");
         assert!(set_message(&s, "light.mode", 9.0).is_none(), "not a choice");
     }
 }

@@ -567,6 +567,10 @@ impl SoundSaved {
     }
 }
 
+/// The most Main Out starts at on a listening device not heard on before:
+/// the speakers' level could be far too loud in new headphones.
+pub const NEW_DEVICE_LEVEL: f32 = 0.5;
+
 impl SoundSaved {
     /// Your mix now plays on this device, whether it was picked, swapped to,
     /// or is standing in for one that was unplugged. Keeps the old device's
@@ -583,7 +587,9 @@ impl SoundSaved {
         // Only the devices in use are remembered.
         let keep = [before.as_deref(), Some(now), self.listen_on.as_deref(), self.listen_second.as_deref()];
         self.listen_levels.retain(|k, _| keep.contains(&Some(k.as_str())));
-        let level = self.listen_levels.get(now).copied().filter(|l| *l != self.mixer.you[0])?;
+        // The first device ever keeps the mixer's own level.
+        let new = if before.is_some() { self.mixer.you[0].min(NEW_DEVICE_LEVEL) } else { self.mixer.you[0] };
+        let level = Some(self.listen_levels.get(now).copied().unwrap_or(new)).filter(|l| *l != self.mixer.you[0])?;
         self.mixer.you[0] = level;
         Some(level)
     }
@@ -607,7 +613,7 @@ impl Listen {
     /// and `follow_listening` hasn't run yet).
     pub fn level(&self, device: Option<&str>, mixer: f32) -> f32 {
         match device {
-            Some(d) if self.level_of.is_some() && self.level_of.as_deref() != Some(d) => self.levels.get(d).copied().unwrap_or(mixer),
+            Some(d) if self.level_of.is_some() && self.level_of.as_deref() != Some(d) => self.levels.get(d).copied().unwrap_or(mixer.min(NEW_DEVICE_LEVEL)),
             _ => mixer,
         }
     }
@@ -1322,10 +1328,13 @@ mod tests {
         // Until the window hears of it, the sound thread already knows.
         assert_eq!(s.listen().level(Some("phones"), 0.9), 0.2);
         assert_eq!(s.listen().level(Some("speakers"), 0.9), 0.9);
-        assert_eq!(s.listen().level(Some("new"), 0.9), 0.9);
+        assert_eq!(s.listen().level(Some("new"), 0.9), NEW_DEVICE_LEVEL, "never the speakers' level");
+        assert_eq!(s.listen().level(Some("new"), 0.3), 0.3);
         assert_eq!(s.follow_listening("phones"), Some(0.2));
         assert_eq!(s.mixer.you[0], 0.2);
         assert_eq!(s.follow_listening("phones"), None);
+        assert_eq!(s.follow_listening("speakers"), Some(0.9));
+        assert_eq!(s.follow_listening("new headphones"), Some(NEW_DEVICE_LEVEL));
         assert_eq!(s.follow_listening("speakers"), Some(0.9));
         // Only devices in use are remembered.
         for i in 0..50 {

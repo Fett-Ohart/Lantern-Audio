@@ -706,7 +706,9 @@ Item {
                 function () { return SoundHub.apps_json })
         step("listening device and apps", function () {
             check("the listening device box shows the Beacn headphones", find("listening").currentText === "Beacn Studio headphones", find("listening").currentText)
+            st.levelBefore = MixState.chans.get(0).you
             SoundHub.pick_listening("alsa_output.pci-0000_00_1f.3.analog-stereo")
+            check("a device not heard on before starts no louder than half", MixState.chans.get(0).you <= 0.5 + 1e-6, MixState.chans.get(0).you)
             check("picking another listening device rewrites the file", SoundHub.saved_config().indexOf("alsa_output.pci-0000_00_1f.3.analog-stereo") >= 0)
             SoundHub.pick_listening("lantern_audio.channel.chat")
             SoundHub.pick_listening("not.a.real.device")
@@ -720,7 +722,6 @@ Item {
         waitFor("the listening device follows the pick", function () { return SoundHub.listen_on === "alsa_output.pci-0000_00_1f.3.analog-stereo" },
                 function () { return SoundHub.listen_on })
         step("two listening devices", function () {
-            st.levelBefore = MixState.chans.get(0).you
             SoundHub.pick_second_listening("alsa_output.usb-Beacn_Studio_LA0001-00.analog-stereo")
             check("the second device box shows it", find("listening2").currentText === "Beacn Studio headphones", find("listening2").currentText)
             MixState.setOneLevel(0, "you", 0.9)
@@ -1328,6 +1329,16 @@ Item {
             DeviceHub.select(studio)
             st.pageItem(3).tab = 0
         })
+        step("ready-made voice EQ", function () {
+            var d = find("eqpreset:voice")
+            check("ready-made voice EQs show on the Mic page", shown(d) && d.count === 7, d.count)
+            d.activated(1)
+            check("a voice EQ goes on the mic", d.displayText === "Deeper voice" && near(v("eq.band3.gain"), -3) && near(v("eq.band1.freq"), 70), d.displayText)
+            find("knob:eq.band" + find("eqgraph:eq").picked + ".freq").nudge(1)
+            check("changing a band makes it your own again", d.displayText === "Your own")
+            find("eqpreset:undo:voice").go()
+        })
+        wait()
         step("", function () { win.page = 4 })
         wait(); wait()
         step("headphones", function () {
@@ -1381,6 +1392,150 @@ Item {
             st.pageItem(4).setLinked(false)
         })
         wait()
+        // Ready-made EQs (eq_presets.rs).
+        step("ready-made headphone EQ", function () {
+            var d = find("eqpreset:headphones")
+            check("your own EQ isn't called a ready-made one", d.displayText === "Your own" && d.currentIndex === -1, d.displayText)
+            st.gainBefore = v("headphones.eq.left.band4.gain")
+            d.activated(1)
+            check("picking More bass shows it", d.displayText === "More bass" && find("eqpreset:about:headphones").text !== "", d.displayText)
+            check("its bass rises a little at a time", near(v("headphones.eq.left.band1.gain"), 3) && DeviceHub.ramping, v("headphones.eq.left.band1.gain"))
+        })
+        waitFor("the ready-made EQ goes on both ears", function () { return near(v("headphones.eq.left.band1.gain"), 5) && near(v("headphones.eq.right.band1.gain"), 5) })
+        wait()
+        shot("headphones-preset")
+        step("", function () {
+            check("a ready-made EQ can be undone", shown(find("eqpreset:undo:headphones")))
+            find("eqpreset:undo:headphones").go()
+        })
+        waitFor("Undo brings your own EQ back", function () { return near(v("headphones.eq.left.band4.gain"), st.gainBefore) && find("eqpreset:headphones").displayText === "Your own" && !shown(find("eqpreset:undo:headphones")) },
+                function () { return v("headphones.eq.left.band4.gain") + " " + st.gainBefore })
+
+        // Looking after the listener's ears (hearing.rs).
+        step("hearing notes", function () {
+            var hp = st.pageItem(4)
+            var box = find("earnote")
+            hp.freshVisit()
+            check("no hearing note without a reason", !shown(box))
+            find("eqgraph:headphones.eq.left").picked = 5
+        })
+        wait()
+        step("", function () {
+            find("eqgraph:headphones.eq.right").moveBand(5, 1250, 4)
+            find("knob:headphones.eq.left.band5.gain").setValue(6)
+            check("a boost of 6 dB says nothing", !shown(find("earnote")))
+            find("knob:headphones.eq.left.band5.gain").setValue(6.5)
+            check("a boost past 6 dB shows a note", shown(find("earnote")) && find("earnote:title").text.indexOf("big boost") >= 0, st.pageItem(4).earNote)
+        })
+        wait()
+        shot("headphones-boost-note")
+        step("", function () {
+            var was = v("headphones.level")
+            find("earnote:quieter").clicked()
+            check("the note's button turns the volume down 3 dB and closes it", near(v("headphones.level"), was - 3) && !shown(find("earnote")), v("headphones.level"))
+            DeviceHub.set_value("headphones.level", was)
+            find("knob:headphones.eq.left.band5.gain").setValue(8)
+            check("the same note shows once per visit", !shown(find("earnote")))
+            find("eqgraph:headphones.eq.left").moveBand(5, 1250, -6)
+            var other = v("headphones.eq.right.band5.gain")
+            check("left and right never end more than 4 dB apart", near(other, -2), other)
+            check("a note says the ears stay close", shown(find("earnote")) && find("earnote:title").text.indexOf("close together") >= 0)
+        })
+        wait()
+        shot("headphones-ears-note")
+        step("", function () {
+            find("earnote:ok").clicked()
+            check("OK closes the note", !shown(find("earnote")))
+            find("eqgraph:headphones.eq.left").moveBand(5, 1250, 0); find("eqgraph:headphones.eq.right").moveBand(5, 1250, 0)
+            st.pageItem(4).freshVisit()
+        })
+        // Tuned to your ears (ear_tuning.rs), with no sound played.
+        step("ear tuning window", function () {
+            var hp = st.pageItem(4), b = hp.earTestBox
+            check("the ear tuning part shows, marked as experimental", shown(find("tuning:new")) && find("tuning:pick").currentIndex === 0)
+            DeviceHub.set_value("headphones.mono", 1); DeviceHub.set_value("headphones.monitor", -30)
+            find("tuning:new").clicked()
+            check("the test starts by getting ready", b.opened && b.step === "fit" && b.pretend)
+        })
+        wait(); wait()
+        shot("eartest-1-fit", true)
+        step("", function () { findIn(st.pageItem(4).earTestBox.contentItem, "eartest:next1").clicked() })
+        wait()
+        shot("eartest-2-room", true)
+        step("", function () {
+            var b = st.pageItem(4).earTestBox
+            check("a noise gate that hides the room is said plainly", b.roomHidden && findIn(b.contentItem, "eartest:room").text.indexOf("Listen for yourself") >= 0)
+            findIn(b.contentItem, "eartest:next2").clicked()
+            findIn(b.contentItem, "eartest:start").clicked()
+            check("the test runs, with mono and your own mic out of the headphones", b.step === "run" && EarTest.state === "running"
+                  && v("headphones.mono") === 0 && v("headphones.monitor") === -100, b.step + " " + EarTest.state)
+            check("the space bar can answer straight away", findIn(b.contentItem, "eartest:heard").activeFocus)
+        })
+        wait()
+        shot("eartest-3-run", true)
+        step("", function () {
+            var b = st.pageItem(4).earTestBox
+            EarTest.heard()
+            findIn(b.contentItem, "eartest:pause").clicked()
+            check("the test can pause", EarTest.state === "paused" && !findIn(b.contentItem, "eartest:heard").enabled)
+            findIn(b.contentItem, "eartest:pause").clicked()
+            check("and carry on", EarTest.state === "running")
+            EarTest.finish_for_test()
+        })
+        wait()
+        step("", function () {
+            var b = st.pageItem(4).earTestBox
+            check("the results show when it's done", b.step === "done" && b.shown[1][6] < b.shown[0][6], JSON.stringify(b.shown))
+            check("mono is back, and your own mic is coming back gently", v("headphones.mono") === 1 && v("headphones.monitor") < -90, v("headphones.monitor"))
+            DeviceHub.set_value("headphones.mono", 0)
+        })
+        waitFor("your own mic is back as it was", function () { return v("headphones.monitor") === -30 && !DeviceHub.ramping }, function () { return v("headphones.monitor") })
+        shot("eartest-4-results", true)
+        step("", function () {
+            var b = st.pageItem(4).earTestBox
+            b.nameField.text = "  "
+            findIn(b.contentItem, "eartest:save").clicked()
+            check("results need a name", b.opened && findIn(b.contentItem, "eartest:nameerror").text !== "")
+            b.nameField.text = "At my desk"
+            findIn(b.contentItem, "eartest:save").clicked()
+            check("saving closes the window and uses the result", !b.opened && find("tuning:pick").displayText === "At my desk" && v("headphones.tuning") > 0, find("tuning:pick").displayText)
+        })
+        waitFor("the weaker ear gets more of the high sounds", function () { return !DeviceHub.ramping && v("headphones.eq.right.band8.gain") > v("headphones.eq.left.band8.gain") + 0.5 },
+                function () { return v("headphones.eq.right.band8.gain") + " " + v("headphones.eq.left.band8.gain") })
+        shot("headphones-tuned")
+        step("", function () {
+            var was = v("headphones.eq.right.band8.gain")
+            find("knob:headphones.tuning.high").setValue(0)
+            check("the knob takes the high sounds back out", v("headphones.eq.right.band8.gain") < was, v("headphones.eq.right.band8.gain") + " " + was)
+            find("knob:headphones.tuning.high").setValue(50)
+            find("tuning:results").clicked()
+            check("saved results can be seen again", st.pageItem(4).earTestBox.opened && st.pageItem(4).earTestBox.step === "view")
+            st.pageItem(4).earTestBox.close()
+            check("results never leave the ear tuning file", diagnostics.saved_profiles().indexOf("At my desk") < 0)
+        })
+        waitFor("the EQ settles", function () { return !DeviceHub.ramping })
+        step("", function () {
+            st.pageItem(4).setLinked(true)
+            check("one EQ for both ears turns the tuning off", v("headphones.tuning") === 0 && find("tuning:pick").currentIndex === 0)
+            find("tuning:pick").activated(1)
+            check("it can be picked again", v("headphones.tuning") > 0 && !st.pageItem(4).linked)
+        })
+        waitFor("the EQ settles again", function () { return !DeviceHub.ramping })
+        step("", function () {
+            var sec = find("tuning:pick"); while (sec && sec.renamePopup === undefined) sec = sec.parent
+            find("tuning:rename").clicked()
+            findIn(sec.renamePopup.contentItem, "tuningrename:field").text = "Old headphones"
+            findIn(sec.renamePopup.contentItem, "tuningrename:ok").clicked()
+            check("a result can be renamed", !sec.renamePopup.visible && find("tuning:pick").displayText === "Old headphones", find("tuning:pick").displayText)
+            find("tuning:delete").clicked()
+            check("deleting one asks first", sec.deletePopup.visible)
+            findIn(sec.deletePopup.contentItem, "tuningdelete:ok").clicked()
+            check("deleting it takes it out of the EQ", v("headphones.tuning") === 0 && sec.saved.length === 0 && sec.used === null, sec.saved.length)
+            DeviceHub.undo_eq("headphones")
+        })
+        waitFor("everything is back as it was", function () { return !DeviceHub.ramping })
+        step("", function () { st.pageItem(4).setLinked(false); st.pageItem(4).freshVisit() })
+        wait()
         step("headphone EQ unlinked", function () {
             check("unlinking shows an EQ per ear", findIn(st.pageItem(4), "eqgraph:headphones.eq.right") !== null)
             var left = find("eqgraph:headphones.eq.left")
@@ -1409,6 +1564,64 @@ Item {
             st.pageItem(4).setLinked(false)
             var fl = sw; while (fl && fl.contentY === undefined) fl = fl.parent
             fl.contentY = 0
+        })
+
+        // Hear yourself, on a pretend device: nothing is listened to
+        step("", function () { win.page = 3; st.pageItem(3).tab = 0 })
+        wait()
+        step("mic test", function () {
+            check("with no recording there's nothing to play", !shown(find("mictest:new")) && !shown(find("mictest:old")) && MicTest.takes === 0)
+            find("mictest:record").clicked()
+            check("Record starts one", MicTest.state === "recording" && find("mictest:record").text === "Stop and listen", MicTest.state)
+        })
+        waitFor("the bar fills while it records", function () { return MicTest.filled > 0.05 }, function () { return MicTest.filled })
+        shot("midnight-mic-test-recording")
+        step("", function () {
+            find("mictest:record").clicked()
+            check("stopping plays it back", MicTest.state === "playing" && MicTest.playing === 0 && MicTest.takes === 1 && shown(find("mictest:new")), MicTest.state)
+            find("mictest:record").clicked()
+        })
+        waitFor("a second one records", function () { return MicTest.filled > 0.05 }, function () { return MicTest.filled })
+        step("", function () {
+            find("mictest:record").clicked()
+            check("two are kept to compare", MicTest.takes === 2 && shown(find("mictest:old")), MicTest.takes)
+            find("mictest:old").clicked()
+            check("the one before can be played", MicTest.playing === 1 && find("mictest:old").text === "Stop")
+        })
+        shot("midnight-mic-test")
+        step("", function () {
+            find("mictest:old").clicked()
+            check("and stopped, without losing them", MicTest.state === "idle" && MicTest.takes === 2, MicTest.state)
+            DeviceHub.set_value("mic.mute", 1)
+            check("a muted mic can't be recorded", !find("mictest:record").enabled && find("mictest:note").text.indexOf("muted") > 0)
+            DeviceHub.set_value("mic.mute", 0)
+            MicTest.play(0)
+            win.page = 0
+            check("leaving the page stops it and wipes the recordings", MicTest.state === "idle" && MicTest.takes === 0, MicTest.state + " " + MicTest.takes)
+            check("a mic or headphones that aren't there are refused in plain words", !MicTest.record("", "", false) && MicTest.problem.indexOf("headphones") > 0
+                  && !MicTest.record("", "x", false) && MicTest.problem.indexOf("Beacn mic") > 0, MicTest.problem)
+            MicTest.forget()
+        })
+
+        // A name for a device
+        step("", function () { win.page = 1 })
+        wait()
+        step("rename a device", function () {
+            var id = DeviceHub.current_id, box = st.pageItem(1).namePopup
+            find("rename:" + id).pressed()
+            check("Rename opens a box for that device, empty while it has no name", box.opened && box.which === id && findIn(box.contentItem, "devicerename:field").text === "")
+            findIn(box.contentItem, "devicerename:field").text = "Desk one"
+            findIn(box.contentItem, "devicerename:ok").clicked()
+            check("the box closes once the name is kept", !box.opened || box.closing !== undefined)
+            check("the card shows the name, and the model under it", find("devicename:" + id).text === "Desk one", find("devicename:" + id).text)
+        })
+        shot("midnight-devices-named")
+        step("", function () { win.page = 4 })
+        wait()
+        step("", function () {
+            check("the picker shows the name with the model", find("devicepicker").displayText.indexOf("Desk one") === 0, find("devicepicker").displayText)
+            DeviceHub.rename_device(DeviceHub.current_id, "")
+            check("an empty name goes back to the model", find("devicepicker").displayText.indexOf("Desk one") < 0, find("devicepicker").displayText)
         })
 
         // Devices coming and going
@@ -2484,6 +2697,59 @@ Item {
             find("profilemenu").notePopup.close()
             check("demo profiles never reach your own saved profiles", diagnostics.saved_profiles().indexOf("Evening stream") < 0
                   && diagnostics.saved_profiles().indexOf("Podcast") < 0)
+        })
+
+        // Snapshots of a profile (profiles.rs).
+        step("save a snapshot", function () {
+            var pm = find("profilemenu")
+            DeviceHub.select(win.devices.find((d) => d.kind === "mic").id)
+            check("a profile starts with no snapshots", pm.snaps.length === 0)
+            st.gainBefore = v("mic.gain")
+            pm.choose("snap")
+            check("a snapshot suggests today as its name", pm.namePopup.visible && findIn(pm.namePopup.contentItem, "profilename:field").text.length > 5,
+                  findIn(pm.namePopup.contentItem, "profilename:field").text)
+            findIn(pm.namePopup.contentItem, "profilename:field").text = "Before trying things"
+            findIn(pm.namePopup.contentItem, "profilename:ok").clicked()
+            check("the snapshot is saved", !pm.namePopup.visible && pm.snaps.length === 1 && pm.notePopup.visible, JSON.stringify(pm.snaps))
+            pm.notePopup.close()
+            DeviceHub.set_value("mic.gain", 4)
+            pm.choose("back")
+        })
+        wait()
+        shot("profile-snapshots", true)
+        step("go back to a snapshot", function () {
+            var pm = find("profilemenu")
+            check("the snapshots show in a list", pm.snapPopup.visible && pm.snapPopup.rows.count === 1)
+            pm.snapPopup.rows.itemAt(0).goButton.clicked()
+            check("going back brings the settings back", near(v("mic.gain"), st.gainBefore) && !pm.snapPopup.visible, v("mic.gain"))
+            check("what you had is kept too", pm.snaps.length === 2 && pm.snaps[0].name === "Before going back", JSON.stringify(pm.snaps))
+            pm.notePopup.close()
+            pm.choose("back")
+        })
+        wait()
+        step("", function () {
+            var pm = find("profilemenu")
+            pm.snapPopup.rows.itemAt(0).goButton.clicked()
+            check("and that can be gone back to", near(v("mic.gain"), 4), v("mic.gain"))
+            pm.choose("back")
+        })
+        wait()
+        step("", function () {
+            var pm = find("profilemenu")
+            pm.snapPopup.rows.itemAt(0).deleteButton.clicked()
+        })
+        wait()
+        step("", function () {
+            var pm = find("profilemenu")
+            check("a snapshot can be deleted, and the list stays open", pm.snaps.length === 1 && pm.snapPopup.visible)
+            pm.snapPopup.rows.itemAt(0).deleteButton.clicked()
+        })
+        wait()
+        step("", function () {
+            var pm = find("profilemenu")
+            check("the list closes with the last one", pm.snaps.length === 0 && !pm.snapPopup.visible)
+            pm.notePopup.close()
+            DeviceHub.set_value("mic.gain", st.gainBefore)
         })
 
         // Pretend meters and the light ring stop while the window is hidden

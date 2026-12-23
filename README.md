@@ -111,9 +111,16 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
 
 - **Mixer:** channels for your mic, chat, music, browser, game, system sounds
   and two extras, with your mix, the stream mix and a routing grid.
-- **Mic:** voice settings (equaliser, noise gate, compressor, de-esser and
-  more) and lighting.
-- **Headphones:** volume, hearing your own mic, balance and a headphone EQ.
+- **Mic:** voice settings (equaliser with ready-made starting points, noise
+  gate, compressor, de-esser and more) and lighting. "Hear yourself"
+  (experimental) records up to 10 seconds of your mic and plays it back in
+  your Beacn headphones; the recording stays in memory, is never saved or
+  sent, and is wiped when you leave the page.
+- **Headphones:** volume, hearing your own mic, balance and a headphone EQ
+  with ready-made starting points. "Tuned to your ears" (experimental) is a
+  listening test with quiet beeps that adjusts the EQ to how well each ear
+  hears; its results stay on your computer. A note shows when a boost gets
+  big, and the two ears are kept close to each other in loudness.
 - **Routing:** tick a box to send a channel to a mix.
 - **Plain help:** settings most people won't know, like the noise gate or
   "Lock the sound", have a small (?) beside them. Point at it, click or tap
@@ -122,9 +129,9 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   above. It also has a demo with pretend PCs, and a test with the Lantern
   Link test app on a PC somewhere else.
 - **Devices:** connected gear shows up by itself when you plug it in, with
-  its serial number and firmware version. Each Mic and Studio's settings are
-  read from it and shown on the Mic and Headphones pages, and changes you make
-  are sent to it, each one checked against the device's safe range first. If
+  its serial number and firmware version, and you can give it a name. Each
+  Mic and Studio's settings are read from it and shown on the Mic and
+  Headphones pages, and changes you make are sent to it, each one checked against the device's safe range first. If
   a device doesn't take a change, its old value is put back with a note.
   If a device can't be opened or read, it says why in plain words. So far
   this is tested on simulated devices only.
@@ -168,7 +175,8 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   goes wrong on real gear, your device could stop working.
 - **Profiles:** your devices' settings are kept in profiles you can name,
   switch between, back up to one file and restore. When a device is plugged
-  back in, it gets the active profile's settings again. Profiles also keep
+  back in, it gets the active profile's settings again. A profile can keep
+  snapshots, moments to go back to. Profiles also keep
   the mic's mute (the Mic and Studio have no mute of their own to set, so
   Lantern Audio mutes the mic in your computer's sound instead), headphone
   volume and 48V phantom power, with two safeguards: a
@@ -242,7 +250,8 @@ here. Backups are yours: Lantern Audio never uploads or shares them.
   tested against simulated Mic, Studio, Mix and Mix Create devices only.
   Still to check on real gear: everything about the Mix and Mix Create's
   knobs, buttons, screen and lights, the headphone "fx" and "Deep bass" settings,
-  the headphone EQ on firmware 1.3.0.0, and whether your desktop shows its
+  the headphone EQ on firmware 1.3.0.0, the listening test, "Hear yourself",
+  and whether your desktop shows its
   "microphone in use" sign while the meters are on screen.
 - **Two-way Link between two real PCs isn't tried yet.** It's tested between
   two copies of Lantern Audio on one PC, and one-way sound has worked between

@@ -1070,7 +1070,7 @@ mod tests {
         let ui = Recorder::default();
         assert_eq!(run(j, &ui), Outcome::Failed(Fail::HelperNotReady));
         assert_eq!(ui.steps.lock().unwrap().clone(), vec![Step::Ready, Step::Clean]);
-        assert!(HELPER_KIT.is_none(), "publishing the helper is Fett's decision");
+        assert!(HELPER_KIT.is_none(), "publishing the helper is the project owner's decision");
         fs::remove_dir_all(&cache).unwrap();
     }
 
