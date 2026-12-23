@@ -5,8 +5,12 @@
 // test) or recorded for the person (the mic test) on one output, through
 // PipeWire.
 //
-// The stream goes to the output it was opened for and nowhere else: if that
-// output is unplugged, the stream ends rather than play on another one. A
+// The stream goes to the output it was opened for and nowhere else. Asking
+// PipeWire's session manager for that isn't enough: WirePlumber 0.4 sends a
+// stream whose output is missing to the default one, or Lantern Audio's own
+// guard parks it on a silent node. So the player looks for itself: it sends
+// silence until it sees its stream linked to that output and to nothing
+// else, and it ends when the output goes away or no such link comes. A
 // new sound, or stopping, fades the old one out over a few milliseconds, so
 // there's never a click.
 //
@@ -22,10 +26,15 @@ void lantern_player_play(void *handle, const float *samples, std::size_t frames,
 void lantern_player_stop(void *handle);
 int lantern_player_busy(void *handle);
 int lantern_player_alive(void *handle);
+int lantern_player_ready(void *handle);
 void lantern_player_free(void *handle);
+// Where the stream is now, in words, for the check on a real PipeWire. It
+// has device names in it, so it never goes in the log.
+void lantern_player_where(void *handle, char *out, std::size_t size);
 // For the unit tests: a player with no output, and the sound it would send.
 void *lantern_player_offline();
 void lantern_player_render(void *handle, float *out, std::size_t frames);
+int lantern_player_tell(void *handle, char what, std::uint32_t id, std::uint32_t from, std::uint32_t to, const char *name);
 }
 
 #ifndef LANTERN_HAVE_PIPEWIRE
@@ -35,16 +44,24 @@ void lantern_player_play(void *, const float *, std::size_t, int) {}
 void lantern_player_stop(void *) {}
 int lantern_player_busy(void *) { return 0; }
 int lantern_player_alive(void *) { return 0; }
+int lantern_player_ready(void *) { return 0; }
 void lantern_player_free(void *) {}
+void lantern_player_where(void *, char *out, std::size_t size) { if (out && size) *out = 0; }
 void *lantern_player_offline() { return nullptr; }
 void lantern_player_render(void *, float *, std::size_t) {}
+int lantern_player_tell(void *, char, std::uint32_t, std::uint32_t, std::uint32_t, const char *) { return 0; }
 
 #else
 
 #include <atomic>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <map>
 #include <mutex>
+#include <string>
 #include <vector>
 
 #include "pw_api.h"
@@ -58,11 +75,46 @@ constexpr std::uint32_t kChannels = 2;
 constexpr float kFadeStep = 1.0f / (kRate / 100);
 // A minute at most; nothing the app plays is longer.
 constexpr std::size_t kMostFrames = std::size_t(kRate) * 60;
+// How long the stream may go without its output before it ends.
+constexpr auto kPatience = std::chrono::seconds(3);
+
+// Which nodes and links there are, as PipeWire tells it, and so whether a
+// stream plays into the one output it's for.
+struct Links {
+    std::string target;
+    std::map<std::uint32_t, std::string> nodes;
+    std::map<std::uint32_t, std::pair<std::uint32_t, std::uint32_t>> links; // from, to
+
+    bool there() const {
+        for (auto &n : nodes) if (n.second == target) return true;
+        return false;
+    }
+    // Linked to the target, and to nothing else.
+    bool right(std::uint32_t me) const {
+        bool any = false;
+        for (auto &l : links) {
+            if (l.second.first != me) continue;
+            auto to = nodes.find(l.second.second);
+            if (to == nodes.end() || to->second != target) return false;
+            any = true;
+        }
+        return any;
+    }
+};
 
 struct Player {
     pw_thread_loop *loop = nullptr;
     pw_stream *stream = nullptr;
     std::atomic<bool> dead{false};
+    // Sound is let out only while the stream is linked where it should be.
+    std::atomic<bool> open{false};
+    // The rest of these belong to the loop (hold its lock elsewhere).
+    pw_registry *registry = nullptr;
+    spa_hook listener{};
+    Links seen;
+    bool was_open = false;
+    int state = PW_STREAM_STATE_UNCONNECTED;
+    std::chrono::steady_clock::time_point closed_at = std::chrono::steady_clock::now();
     std::mutex m;
     // What plays now, and what waits for it to fade out.
     std::vector<float> now, next;
@@ -75,6 +127,11 @@ struct Player {
 
     void fill(float *out, std::uint32_t frames) {
         std::lock_guard<std::mutex> g(m);
+        // What there is to play waits until the way is right.
+        if (!open.load()) {
+            std::memset(out, 0, sizeof(float) * kChannels * frames);
+            return;
+        }
         for (std::uint32_t i = 0; i < frames; i++) {
             if (now.empty() && !next.empty()) {
                 now.swap(next);
@@ -98,8 +155,61 @@ struct Player {
     }
 };
 
+// Look again at where the stream (node `me`) goes, after anything changed.
+void look_as(Player *p, std::uint32_t me) {
+    bool right = me != PW_ID_ANY && p->seen.right(me);
+    if (!right && p->open.load()) p->closed_at = std::chrono::steady_clock::now();
+    p->open.store(right);
+    p->was_open = p->was_open || right;
+    // The output was there and went away (unplugged): that's the end.
+    if (p->was_open && !p->seen.there()) p->dead.store(true);
+}
+
+void look(Player *p) { look_as(p, p->stream ? api().stream_node(p->stream) : PW_ID_ANY); }
+
 void on_state(void *data, pw_stream_state, pw_stream_state state, const char *) {
-    if (state == PW_STREAM_STATE_ERROR || state == PW_STREAM_STATE_UNCONNECTED) static_cast<Player *>(data)->dead.store(true);
+    auto *p = static_cast<Player *>(data);
+    p->state = state;
+    if (state == PW_STREAM_STATE_ERROR || state == PW_STREAM_STATE_UNCONNECTED) {
+        p->open.store(false);
+        p->dead.store(true);
+        return;
+    }
+    look(p);
+}
+
+void on_global(void *data, std::uint32_t id, std::uint32_t, const char *type, std::uint32_t, const spa_dict *props) {
+    auto *p = static_cast<Player *>(data);
+    if (!type || !props) return;
+    auto number = [&](const char *key) {
+        const char *v = spa_dict_lookup(props, key);
+        return v ? static_cast<std::uint32_t>(std::strtoul(v, nullptr, 10)) : PW_ID_ANY;
+    };
+    if (std::strcmp(type, PW_TYPE_INTERFACE_Node) == 0) {
+        const char *name = spa_dict_lookup(props, PW_KEY_NODE_NAME);
+        p->seen.nodes[id] = name ? name : "";
+    } else if (std::strcmp(type, PW_TYPE_INTERFACE_Link) == 0) {
+        p->seen.links[id] = {number(PW_KEY_LINK_OUTPUT_NODE), number(PW_KEY_LINK_INPUT_NODE)};
+    } else {
+        return;
+    }
+    look(p);
+}
+
+void on_global_remove(void *data, std::uint32_t id) {
+    auto *p = static_cast<Player *>(data);
+    if (p->seen.nodes.erase(id) + p->seen.links.erase(id) > 0) look(p);
+}
+
+const pw_registry_events &registry_events() {
+    static pw_registry_events e = [] {
+        pw_registry_events x{};
+        x.version = PW_VERSION_REGISTRY_EVENTS;
+        x.global = on_global;
+        x.global_remove = on_global_remove;
+        return x;
+    }();
+    return e;
 }
 
 void process(void *data) {
@@ -135,6 +245,11 @@ void free_player(Player *p) {
     auto &a = api();
     if (p->loop) {
         a.lock(p->loop);
+        if (p->registry) {
+            spa_hook_remove(&p->listener);
+            a.proxy_destroy(reinterpret_cast<pw_proxy *>(p->registry));
+            p->registry = nullptr;
+        }
         if (p->stream) a.stream_destroy(p->stream);
         p->stream = nullptr;
         a.unlock(p->loop);
@@ -150,6 +265,7 @@ void *lantern_player_new(const char *target, const char *description) {
     auto &a = api();
     if (!a.ok || !target || !*target) return nullptr;
     auto *p = new Player;
+    p->seen.target = target;
     p->loop = a.loop_new("lantern-player", nullptr);
     if (!p->loop || a.loop_start(p->loop) < 0) {
         if (p->loop) a.loop_destroy(p->loop);
@@ -190,6 +306,13 @@ void *lantern_player_new(const char *target, const char *description) {
         auto flags = static_cast<pw_stream_flags>(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS);
         ok = a.stream_connect(p->stream, PW_DIRECTION_OUTPUT, PW_ID_ANY, flags, params, 1) >= 0;
     }
+    if (ok) {
+        // Without this view of the links nothing would ever be let out.
+        pw_core *core = a.stream_core(p->stream);
+        p->registry = core ? pw_core_get_registry(core, PW_VERSION_REGISTRY, 0) : nullptr;
+        ok = p->registry != nullptr;
+        if (ok) pw_registry_add_listener(p->registry, &p->listener, &registry_events(), p);
+    }
     a.unlock(p->loop);
     if (!ok) {
         free_player(p);
@@ -228,12 +351,61 @@ int lantern_player_busy(void *handle) {
 
 int lantern_player_alive(void *handle) {
     auto *p = static_cast<Player *>(handle);
-    return p && !p->dead.load() ? 1 : 0;
+    if (!p || p->dead.load()) return 0;
+    if (p->open.load() || !p->loop) return 1;
+    auto &a = api();
+    a.lock(p->loop);
+    bool waited = !p->open.load() && std::chrono::steady_clock::now() - p->closed_at > kPatience;
+    a.unlock(p->loop);
+    if (waited) p->dead.store(true);
+    return waited ? 0 : 1;
+}
+
+int lantern_player_ready(void *handle) {
+    auto *p = static_cast<Player *>(handle);
+    return p && !p->dead.load() && p->open.load() ? 1 : 0;
+}
+
+void lantern_player_where(void *handle, char *out, std::size_t size) {
+    auto *p = static_cast<Player *>(handle);
+    if (!out || !size) return;
+    *out = 0;
+    if (!p || !p->loop) return;
+    auto &a = api();
+    a.lock(p->loop);
+    std::uint32_t me = p->stream ? a.stream_node(p->stream) : PW_ID_ANY;
+    std::string to;
+    for (auto &l : p->seen.links) {
+        if (l.second.first != me) continue;
+        auto n = p->seen.nodes.find(l.second.second);
+        to += (to.empty() ? "" : ", ") + (n == p->seen.nodes.end() ? "an unknown node" : n->second);
+    }
+    const char *state = p->state == PW_STREAM_STATE_ERROR ? "error" : p->state == PW_STREAM_STATE_CONNECTING ? "connecting"
+        : p->state == PW_STREAM_STATE_PAUSED ? "paused" : p->state == PW_STREAM_STATE_STREAMING ? "streaming" : "unconnected";
+    std::snprintf(out, size, "stream %s, for %s (%s), linked to [%s], sound let out: %s, ended: %s", state, p->seen.target.c_str(),
+                  p->seen.there() ? "there" : "not there", to.c_str(), p->open.load() ? "yes" : "no", p->dead.load() ? "yes" : "no");
+    a.unlock(p->loop);
 }
 
 void lantern_player_free(void *handle) { free_player(static_cast<Player *>(handle)); }
 
-void *lantern_player_offline() { return new Player; }
+void *lantern_player_offline() {
+    auto *p = new Player;
+    p->open.store(true);
+    return p;
+}
+
+// Tell an offline player about a node ("n"), a link ("l") or something gone
+// ("r"), then say whether sound is let out (1), and whether it ended (2).
+int lantern_player_tell(void *handle, char what, std::uint32_t id, std::uint32_t from, std::uint32_t to, const char *name) {
+    auto *p = static_cast<Player *>(handle);
+    if (what == 'n') p->seen.nodes[id] = name;
+    if (what == 'l') p->seen.links[id] = {from, to};
+    if (what == 'r') { p->seen.nodes.erase(id); p->seen.links.erase(id); }
+    if (what == 't') p->seen.target = name;
+    look_as(p, 7);
+    return (p->open.load() ? 1 : 0) | (p->dead.load() ? 2 : 0);
+}
 
 void lantern_player_render(void *handle, float *out, std::size_t frames) {
     auto *p = static_cast<Player *>(handle);
