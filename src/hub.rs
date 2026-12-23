@@ -14,6 +14,7 @@ use crate::demo_backend::DemoBackend;
 use crate::device_api::{DeviceBackend, DeviceError, DeviceEvent, DeviceInfo, DeviceKind};
 use crate::profiles::{Profile, ProfileStore, keepable};
 use crate::schema::{spec_for, specs_for};
+use crate::twins::{Place, Twins};
 use beacn_lib::audio::messages::Message;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -312,6 +313,12 @@ pub struct Hub {
     /// devices and are never saved, so trying demo mode never touches the
     /// person's own profiles or gear.
     demo_profiles: Option<ProfileStore>,
+    /// Which is the first and which the second of two of the same device,
+    /// for real ones (remembered on disk) and pretend ones.
+    twins: Twins,
+    demo_twins: Twins,
+    /// The place each plugged-in device has: its serial and place, by id.
+    places: HashMap<String, (String, u8)>,
     /// The device the device pages are showing.
     current: Option<String>,
     /// True once the person picked a device themselves; until then a better
@@ -353,6 +360,7 @@ impl Hub {
         if on && self.demo.is_none() {
             self.demo = Some(DemoBackend::default());
             self.demo_profiles = Some(demo_profiles());
+            self.demo_twins = Twins::default();
             let first = self.demo_profiles.as_ref().map(|s| s.active().clone());
             if let Some(p) = first {
                 self.apply(&p, true);
@@ -360,8 +368,52 @@ impl Hub {
         } else if !on {
             self.demo = None;
             self.demo_profiles = None;
+            self.forget_places();
         }
         self.fix_current();
+    }
+
+    // ---- Two of the same device ----
+
+    /// Use what was remembered about which device is which.
+    pub fn set_twins(&mut self, twins: Twins) {
+        self.twins = twins;
+    }
+
+    /// Which one of its kind a device is. A device keeps its place while
+    /// it's plugged in.
+    fn place(&mut self, dev: &DeviceInfo) -> Place {
+        if let Some((serial, nth)) = self.places.get(&dev.id)
+            && *serial == dev.serial
+        {
+            return Place { kind: dev.kind, nth: *nth };
+        }
+        self.forget_places();
+        let there: Vec<(String, u8)> = self
+            .devices()
+            .into_iter()
+            .filter(|d| d.id != dev.id && d.kind == dev.kind && d.pretend == dev.pretend)
+            .filter_map(|d| self.places.get(&d.id).cloned())
+            .collect();
+        let twins = if dev.pretend { &mut self.demo_twins } else { &mut self.twins };
+        let nth = twins.place(dev.kind, &dev.serial, &there);
+        self.places.insert(dev.id.clone(), (dev.serial.clone(), nth));
+        Place { kind: dev.kind, nth }
+    }
+
+    /// Give every device that says who it is a place, first plugged in
+    /// first, so the window can number two of the same.
+    pub fn settle_places(&mut self) {
+        for d in self.devices() {
+            if !d.serial.is_empty() {
+                self.place(&d);
+            }
+        }
+    }
+
+    fn forget_places(&mut self) {
+        let ids: Vec<String> = self.devices().into_iter().map(|d| d.id).collect();
+        self.places.retain(|id, _| ids.contains(id));
     }
 
     pub fn demo_mut(&mut self) -> Option<&mut DemoBackend> {
@@ -391,12 +443,13 @@ impl Hub {
         self.scan.upsert(info, settings);
         if let Some(dev) = self.scan.device(&id).filter(|d| d.writable) {
             let profile = self.profiles.active().clone();
+            let place = self.place(&dev);
             if was_shown {
-                if profile.has_kind(dev.kind) {
+                if profile.has_kind(place) {
                     self.put_on(&dev, &profile, |k| !known.contains(&k));
                 }
                 self.snapshot(&dev);
-            } else if profile.has_kind(dev.kind) {
+            } else if profile.has_kind(place) {
                 self.apply_to(&dev, &profile);
             } else {
                 self.snapshot(&dev);
@@ -429,6 +482,7 @@ impl Hub {
 
     pub fn usb_gone(&mut self, id: &str) {
         self.scan.remove(id);
+        self.forget_places();
         self.fix_current();
     }
 
@@ -506,7 +560,8 @@ impl Hub {
             self.phantom_ask.retain(|(ask, _)| ask != id);
         }
         if let Some(dev) = backend.device(id) {
-            self.store_for(dev.pretend).record(dev.kind, key, stored);
+            let place = self.place(&dev);
+            self.store_for(dev.pretend).record(place, key, stored);
         }
         Ok(stored)
     }
@@ -562,7 +617,8 @@ impl Hub {
     /// with the same care as [`Self::apply_to`], keeping any rise or phantom
     /// question already under way for other keys.
     fn put_on(&mut self, dev: &DeviceInfo, profile: &Profile, want: impl Fn(&str) -> bool) {
-        let values = profile.values(dev.kind);
+        let place = self.place(dev);
+        let values = profile.values(place);
         // Another headphone type or more headphone EQ can be much louder at
         // the same volume. Turn the volume down first, then let it rise.
         let louder = values.iter().any(|(k, v)| {
@@ -614,7 +670,8 @@ impl Hub {
         self.step_one(&dev.id, key);
         // While it waits, the profile still wants where it's heading.
         if self.ramp.iter().any(|(d, k, _)| *d == dev.id && *k == key) {
-            self.store_for(dev.pretend).record(dev.kind, key, to);
+            let place = self.place(dev);
+            self.store_for(dev.pretend).record(place, key, to);
         }
     }
 
@@ -625,7 +682,8 @@ impl Hub {
         let devs: Vec<DeviceInfo> =
             self.devices().into_iter().filter(|d| d.pretend == pretend && d.writable && d.problem.is_none()).collect();
         for dev in devs {
-            if profile.has_kind(dev.kind) {
+            let place = self.place(&dev);
+            if profile.has_kind(place) {
                 self.apply_to(&dev, profile);
             } else {
                 // The profile before may have left a rise or a phantom power
@@ -655,9 +713,10 @@ impl Hub {
             .filter(|k| !(asking && *k == "studio.phantom") && !rising.contains(k))
             .filter_map(|k| self.read(&dev.id, k).ok().map(|v| (k, v)))
             .collect();
+        let place = self.place(dev);
         let store = self.store_for(dev.pretend);
         for (k, v) in values {
-            store.record(dev.kind, k, v);
+            store.record(place, k, v);
         }
     }
 
@@ -705,7 +764,8 @@ impl Hub {
         } else if let Some(dev) = self.backend_for(id).ok().and_then(|b| b.device(id)) {
             // The step's own change put the half-way level in the profile;
             // the profile still wants the level it's heading for.
-            self.store_for(dev.pretend).record(dev.kind, key, target);
+            let place = self.place(&dev);
+            self.store_for(dev.pretend).record(place, key, target);
         }
     }
 
@@ -841,12 +901,18 @@ impl Hub {
 
     /// The device list as JSON for the window.
     pub fn devices_json(&self) -> String {
-        let list: Vec<_> = self
-            .devices()
-            .into_iter()
+        let all = self.devices();
+        let list: Vec<_> = all
+            .iter()
+            .cloned()
             .map(|d| {
+                // With two of the same device each says which one it is, and
+                // the second still does when it's plugged in alone.
+                let nth = self.places.get(&d.id).map_or(1, |(_, n)| *n);
+                let twin = nth > 1 || all.iter().any(|o| o.id != d.id && o.kind == d.kind && o.pretend == d.pretend && self.places.contains_key(&o.id));
+                let title = if twin && self.places.contains_key(&d.id) { format!("{} {nth}", d.kind.label()) } else { d.kind.label().to_string() };
                 serde_json::json!({
-                    "id": d.id, "kind": d.kind.code(), "model": d.kind.label(),
+                    "id": d.id, "kind": d.kind.code(), "model": d.kind.label(), "title": title, "twin": twin,
                     "serial": d.serial, "firmware": d.firmware, "demo": d.pretend,
                     "writable": d.writable, "error": d.problem.unwrap_or_default(),
                 })
@@ -1791,6 +1857,7 @@ mod tests {
         let mut h = studio_hub();
         h.usb_found(real("1-2", DeviceKind::Studio), Some(crate::beacn_model::default_settings(DeviceKind::Studio, beacn_lib::version::VersionNumber(1, 3, 2, 40))));
         h.write("usb:1-1", "headphones.level", -6.0).unwrap();
+        h.write("usb:1-2", "headphones.level", -6.0).unwrap();
         h.create_profile("Loud").unwrap();
         h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
         h.write("usb:1-1", "headphones.level", -40.0).unwrap();
@@ -1829,6 +1896,87 @@ mod tests {
         assert!(kept.contains(&("studio.phantom".into(), 1.0)), "{kept:?}");
     }
 
+    /// Two Mics with their own serials, plugged in one after the other.
+    fn two_mics() -> Hub {
+        let mut h = Hub::default();
+        for (loc, serial) in [("1.4", "A"), ("1.5", "B")] {
+            h.usb_found(DeviceInfo { serial: serial.into(), ..real(loc, DeviceKind::Mic) }, Some(mic_settings()));
+        }
+        h
+    }
+
+    #[test]
+    fn two_mics_keep_their_own_settings_in_every_profile() {
+        let mut h = two_mics();
+        h.write("usb:1.4", "mic.gain", 5.0).unwrap();
+        h.write("usb:1.5", "mic.gain", 15.0).unwrap();
+        h.create_profile("Loud").unwrap();
+        h.write("usb:1.4", "mic.gain", 6.0).unwrap();
+        h.write("usb:1.5", "mic.gain", 16.0).unwrap();
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        let gain = |h: &Hub, id: &str| h.read(id, "mic.gain").unwrap();
+        assert_eq!((gain(&h, "usb:1.4"), gain(&h, "usb:1.5")), (5.0, 15.0));
+        h.switch_profile("Loud").unwrap();
+        assert_eq!((gain(&h, "usb:1.4"), gain(&h, "usb:1.5")), (6.0, 16.0));
+
+        // Unplugged and plugged back into each other's ports: the settings
+        // follow the device, not the port.
+        h.usb_gone("usb:1.4");
+        h.usb_gone("usb:1.5");
+        h.usb_found(DeviceInfo { serial: "B".into(), ..real("1.4", DeviceKind::Mic) }, Some(mic_settings()));
+        h.usb_found(DeviceInfo { serial: "A".into(), ..real("1.5", DeviceKind::Mic) }, Some(mic_settings()));
+        assert_eq!((gain(&h, "usb:1.4"), gain(&h, "usb:1.5")), (16.0, 6.0));
+
+        // Nothing about the devices themselves goes in a backup.
+        let d = std::env::temp_dir().join(format!("lantern-two-mics-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        h.backup_profiles(&d.join("b.json")).unwrap();
+        let text = std::fs::read_to_string(d.join("b.json")).unwrap();
+        assert!(text.contains("\"mic#2\"") && !text.contains("twins") && !text.contains("serial"));
+        let mut other = Hub::default();
+        other.restore_profiles(&d.join("b.json")).unwrap();
+        other.switch_profile("Loud").unwrap();
+        assert!(other.shown_profiles().active().values(Place { kind: DeviceKind::Mic, nth: 2 }).contains(&("mic.gain".into(), 16.0)));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_second_mic_never_gets_the_first_ones_settings_and_says_which_it_is() {
+        let mut h = Hub::default();
+        let titles = |h: &Hub| -> Vec<String> {
+            let v: Value = serde_json::from_str(&h.devices_json()).unwrap();
+            v.as_array().unwrap().iter().map(|d| d["title"].as_str().unwrap().to_string()).collect()
+        };
+        h.usb_found(DeviceInfo { serial: "A".into(), ..real("1.4", DeviceKind::Mic) }, Some(mic_settings()));
+        assert_eq!(titles(&h), ["Beacn Mic"]);
+        h.write("usb:1.4", "mic.gain", 3.0).unwrap();
+        h.usb_found(DeviceInfo { serial: "B".into(), ..real("1.5", DeviceKind::Mic) }, Some(mic_settings()));
+        assert_ne!(h.read("usb:1.5", "mic.gain").unwrap(), 3.0);
+        assert_eq!(titles(&h), ["Beacn Mic 1", "Beacn Mic 2"]);
+        // Look again changes neither.
+        h.usb_found(DeviceInfo { serial: "A".into(), ..real("1.4", DeviceKind::Mic) }, Some(mic_settings()));
+        assert_eq!(titles(&h), ["Beacn Mic 1", "Beacn Mic 2"]);
+        // One that can't be opened (no serial) doesn't mix them up.
+        h.usb_found(DeviceInfo { serial: String::new(), problem: Some("busy".into()), ..real("1.6", DeviceKind::Mic) }, None);
+        assert_eq!(titles(&h), ["Beacn Mic 1", "Beacn Mic 2", "Beacn Mic"]);
+        h.usb_gone("usb:1.4");
+        h.usb_gone("usb:1.6");
+        assert_eq!(titles(&h), ["Beacn Mic 2"]);
+    }
+
+    #[test]
+    fn two_pretend_mics_have_their_own_settings_too() {
+        let mut h = Hub::default();
+        h.set_demo(true);
+        let first = h.devices().iter().find(|d| d.kind == DeviceKind::Mic).unwrap().id.clone();
+        let second = h.demo_mut().unwrap().plug(DeviceKind::Mic);
+        h.write(&second, "mic.gain", 4.0).unwrap();
+        h.write(&first, "mic.gain", 9.0).unwrap();
+        h.switch_profile("Quiet work").unwrap();
+        h.switch_profile("Evening stream").unwrap();
+        assert_eq!((h.read(&first, "mic.gain").unwrap(), h.read(&second, "mic.gain").unwrap()), (9.0, 4.0));
+    }
+
     fn two_studio_hub() -> Hub {
         let mut h = studio_hub();
         h.usb_found(real("1-2", DeviceKind::Studio), Some(crate::beacn_model::default_settings(DeviceKind::Studio, beacn_lib::version::VersionNumber(1, 3, 2, 40))));
@@ -1839,6 +1987,7 @@ mod tests {
     fn two_studios_asking() -> Hub {
         let mut h = two_studio_hub();
         h.write("usb:1-1", "studio.phantom", 1.0).unwrap();
+        h.write("usb:1-2", "studio.phantom", 1.0).unwrap();
         h.create_profile("Condenser").unwrap();
         h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
         h.write("usb:1-1", "studio.phantom", 0.0).unwrap();

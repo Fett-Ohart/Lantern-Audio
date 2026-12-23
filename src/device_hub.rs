@@ -267,6 +267,9 @@ impl Default for DeviceHubRust {
                 if let Some(path) = crate::profiles::profiles_path() {
                     hub.set_profiles(ProfileStore::load(path));
                 }
+                if let Some(path) = crate::twins::twins_path() {
+                    hub.set_twins(crate::twins::Twins::load(path));
+                }
                 hub
             },
             usb: None,
@@ -310,6 +313,7 @@ impl qobject::DeviceHub {
     /// Changes waiting for a real device go to the USB thread here.
     fn publish(mut self: Pin<&mut Self>) {
         let _ = self.as_mut().hub_mut().poll();
+        self.as_mut().hub_mut().settle_places();
         let out = self.as_mut().hub_mut().take_outbox();
         if !out.is_empty() {
             match self.rust().usb.as_ref().filter(|w| w.running()) {

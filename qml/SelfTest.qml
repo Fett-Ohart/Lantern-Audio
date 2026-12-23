@@ -22,6 +22,8 @@ Item {
     property int next: 0
     property var sizeBefore: [0, 0]
     property string simStudio: ""
+    property string twin: ""
+    property real twinGain: 0
     property string simMic: ""
     property string simOld: ""
     property var fwStudio: null
@@ -1165,6 +1167,26 @@ Item {
             check("unplugging the picked device works", DeviceHub.demo_unplug(cur))
             check("another device is picked after an unplug", DeviceHub.current_id !== "" && DeviceHub.current_id !== cur, DeviceHub.current_id)
             check("real devices can't be unplugged from the app", !DeviceHub.demo_unplug("usb:1-2"))
+        })
+        step("two of the same device", function () {
+            var first = win.devices.find((d) => d.kind === "mic")
+            check("one Mic is just called by its model", first.title === "Beacn Mic" && !shown(find("twinnote")), first.title)
+            DeviceHub.select(first.id)
+            st.twinGain = v("mic.gain")
+            st.twin = DeviceHub.demo_plug("mic")
+            var names = win.devices.filter((d) => d.kind === "mic").map((d) => d.title)
+            check("two Mics are numbered", names.join() === "Beacn Mic 1,Beacn Mic 2", names.join())
+            DeviceHub.select(st.twin)
+            DeviceHub.set_value("mic.gain", st.twinGain === 9 ? 7 : 9)
+            DeviceHub.select(first.id)
+            check("changing the second Mic leaves the first alone", near(v("mic.gain"), st.twinGain), v("mic.gain"))
+            win.page = 1
+        })
+        wait()
+        step("two Mics on the Devices page", function () {
+            check("the Devices page says each keeps its own settings", shown(find("twinnote")) && find("info:twins") !== null)
+            check("the mic pick for the mixer stays out of demo mode", !shown(find("mixermic")))
+            check("the second Mic can be unplugged", DeviceHub.demo_unplug(st.twin))
         })
         step("", function () { win.page = 3 })
         wait()

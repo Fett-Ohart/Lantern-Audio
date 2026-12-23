@@ -44,6 +44,10 @@ pub mod qobject {
         /// Apps playing sound: [{id, name, channel}], channel as the mixer
         /// counts them (2 = Chat to 8 = Extra 2; 0 = not one of ours).
         #[qproperty(QString, apps_json)]
+        /// The Beacn mics PipeWire has: node name and label, as JSON.
+        #[qproperty(QString, mics_json)]
+        /// The node name of the one that goes into the mixer.
+        #[qproperty(QString, mic_from)]
         /// The saved mixer, for the pages to start from.
         #[qproperty(QString, mixer_json)]
         #[qproperty(i32, revision)]
@@ -65,6 +69,11 @@ pub mod qobject {
         /// Play Your mix on this output (a node name from `outputs_json`).
         #[qinvokable]
         fn pick_listening(self: Pin<&mut SoundHub>, name: &QString);
+
+        /// Use this Beacn mic (a node name from `mics_json`) for the mixer's
+        /// Mic channel.
+        #[qinvokable]
+        fn pick_mic(self: Pin<&mut SoundHub>, name: &QString);
 
         /// Send an app's sound into a channel, as the mixer counts them
         /// (2 = Chat to 8 = Extra 2; the Mic channel takes no apps), and
@@ -131,7 +140,7 @@ use std::time::{Duration, Instant};
 /// What the background thread is asked to do.
 enum Job {
     /// Bring the running graph in line with this.
-    Sync { mixer: Box<Mixer>, listen: Option<String>, apps: std::collections::BTreeMap<String, usize>, mic_muted: bool },
+    Sync { mixer: Box<Mixer>, listen: Option<String>, apps: std::collections::BTreeMap<String, usize>, mic_muted: bool, mic_from: Option<String> },
     Change(Change),
     Restart,
 }
@@ -205,6 +214,8 @@ pub struct SoundHubRust {
     default_outputs: bool,
     outputs_json: QString,
     listen_on: QString,
+    mics_json: QString,
+    mic_from: QString,
     apps_json: QString,
     mixer_json: QString,
     revision: i32,
@@ -242,6 +253,8 @@ impl Default for SoundHubRust {
             outputs_json: QString::from("[]"),
             listen_on: QString::default(),
             apps_json: QString::from("[]"),
+            mics_json: QString::from("[]"),
+            mic_from: QString::default(),
             mixer_json: QString::from(&saved.mixer.to_json().to_string()),
             revision: 0,
             saved,
@@ -281,6 +294,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
     // "Mute the mic", and whether it was just turned off (unmute once).
     let mut mic_muted = false;
     let mut unmute = false;
+    let mut mic_pick: Option<String> = None;
     // The cookie of the PipeWire last read: a new one means PipeWire
     // restarted (maybe not from here), so apps' serials start again.
     let mut cookie: Option<u64> = None;
@@ -291,7 +305,8 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
         };
         match job {
-            Some(Job::Sync { mixer, listen, apps, mic_muted: m }) => {
+            Some(Job::Sync { mixer, listen, apps, mic_muted: m, mic_from }) => {
+                mic_pick = mic_from;
                 unmute |= mic_muted && !m;
                 mic_muted = m;
                 want = Some((*mixer, listen, apps));
@@ -341,6 +356,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             every = Duration::from_secs(1);
             continue;
         }
+        graph.mic_pick.clone_from(&mic_pick);
         // PipeWire restarted since the last read, even from outside (say
         // `systemctl --user restart pipewire`): its serials start again, so
         // a new app could have the serial of one handled before and be
@@ -409,6 +425,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             let again = sg::parse(&text);
             if !again.nodes.is_empty() {
                 graph = again;
+                graph.mic_pick.clone_from(&mic_pick);
             }
         }
         report(Report { graph: Some(graph), problem: problem.take(), restarted: std::mem::take(&mut restarted), settling });
@@ -446,7 +463,7 @@ impl qobject::SoundHub {
 
     fn sync_job(&self) -> Job {
         let s = &self.rust().saved;
-        Job::Sync { mixer: Box::new(s.mixer.clone()), listen: s.listen_on.clone(), apps: s.apps.clone(), mic_muted: s.mic_muted }
+        Job::Sync { mixer: Box::new(s.mixer.clone()), listen: s.listen_on.clone(), apps: s.apps.clone(), mic_muted: s.mic_muted, mic_from: s.mic_from.clone() }
     }
 
     fn save(&self) {
@@ -534,6 +551,8 @@ impl qobject::SoundHub {
         let mic_before = self.rust().graph.beacn_mic().map(|n| n.name.clone());
         let first = !self.rust().read;
         let listen_before = sg::listening_device(&self.rust().graph, self.rust().saved.listen_on.as_deref());
+        let mut g = g;
+        g.mic_pick = self.rust().saved.mic_from.clone();
         self.as_mut().rs().graph = g;
         self.as_mut().rs().read = true;
         let g = &self.rust().graph;
@@ -552,6 +571,7 @@ impl qobject::SoundHub {
         let outputs: Vec<_> = g.outputs().iter().map(|n| json!({ "name": n.name, "label": if n.description.is_empty() { &n.name } else { &n.description } })).collect();
         let listen = if loaded { g.by_name(&format!("{}listen.out", pw_config::PREFIX)).and_then(|n| n.sends_to.first().cloned()).filter(|t| !t.starts_with(pw_config::PREFIX)) } else { None };
         let apps: Vec<_> = g.apps().iter().map(|a| json!({ "id": a.id, "name": if a.app.is_empty() { &a.name } else { &a.app }, "channel": sg::app_channel(a).map_or(0, |c| c + 1) })).collect();
+        let mics: Vec<_> = sg::beacn_mics(g).map(|n| json!({ "name": n.name, "label": if n.description.is_empty() { &n.name } else { &n.description } })).collect();
         let mic_after = g.beacn_mic().map(|n| n.name.clone());
         let listen_after = sg::listening_device(g, self.rust().saved.listen_on.as_deref());
         if !loaded || !enabled {
@@ -562,6 +582,8 @@ impl qobject::SoundHub {
         self.as_mut().set_rename_pending(renamed);
         self.as_mut().set_outputs_json(QString::from(&serde_json::Value::Array(outputs).to_string()));
         self.as_mut().set_listen_on(QString::from(listen.as_deref().unwrap_or("")));
+        self.as_mut().set_mics_json(QString::from(&serde_json::Value::Array(mics).to_string()));
+        self.as_mut().set_mic_from(QString::from(mic_after.as_deref().unwrap_or("")));
         self.as_mut().set_apps_json(QString::from(&serde_json::Value::Array(apps).to_string()));
         if state != "missing" && self.problem().to_string() == NOT_FOUND {
             self.as_mut().set_problem(QString::default());
@@ -639,6 +661,24 @@ impl qobject::SoundHub {
         }
         self.as_mut().rs().saved.listen_on = Some(name);
         self.save();
+        self.as_mut().rewrite();
+        let job = self.sync_job();
+        self.send(job);
+    }
+
+    pub fn pick_mic(mut self: Pin<&mut Self>, name: &QString) {
+        let name = name.to_string();
+        if !sg::beacn_mics(&self.rust().graph).any(|n| n.name == name) {
+            return;
+        }
+        {
+            let me = self.as_mut().rs();
+            me.saved.mic_from = Some(name.clone());
+            me.graph.mic_pick = Some(name.clone());
+        }
+        self.as_mut().set_mic_from(QString::from(&name));
+        self.save();
+        self.as_mut().aim_meters();
         self.as_mut().rewrite();
         let job = self.sync_job();
         self.send(job);
@@ -768,7 +808,7 @@ mod tests {
     }
 
     fn sync(mic_muted: bool) -> super::Job {
-        super::Job::Sync { mixer: Box::default(), listen: None, apps: Default::default(), mic_muted }
+        super::Job::Sync { mixer: Box::default(), listen: None, apps: Default::default(), mic_muted, mic_from: None }
     }
 
     /// The first report whose graph passes `ok`, within a few seconds.
@@ -868,7 +908,7 @@ mod tests {
         let cookie = std::sync::Arc::new(std::sync::Mutex::new(1u64));
         let moves = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let (jobs, reports) = run_worker(Box::new(Scripted { cookie: cookie.clone(), moves: moves.clone(), stall: 0 }));
-        let job = || super::Job::Sync { mixer: Box::default(), listen: None, apps: [("Music player".to_string(), 2usize)].into(), mic_muted: false };
+        let job = || super::Job::Sync { mixer: Box::default(), listen: None, apps: [("Music player".to_string(), 2usize)].into(), mic_muted: false, mic_from: None };
         let next = || reports.recv_timeout(std::time::Duration::from_secs(8)).expect("a report");
         jobs.send(job()).unwrap();
         next();
@@ -898,7 +938,7 @@ mod tests {
             let cookie = std::sync::Arc::new(std::sync::Mutex::new(1u64));
             let moves = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
             let (jobs, reports) = run_worker(Box::new(Scripted { cookie, moves: moves.clone(), stall }));
-            let job = || super::Job::Sync { mixer: Box::default(), listen: None, apps: [("Music player".to_string(), 2usize)].into(), mic_muted: false };
+            let job = || super::Job::Sync { mixer: Box::default(), listen: None, apps: [("Music player".to_string(), 2usize)].into(), mic_muted: false, mic_from: None };
             for _ in 0..6 {
                 jobs.send(job()).unwrap();
                 reports.recv_timeout(std::time::Duration::from_secs(8)).expect("a report");

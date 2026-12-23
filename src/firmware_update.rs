@@ -88,6 +88,8 @@ struct Seen {
     reports: Vec<(String, String, Instant)>,
     /// The serials in the window's newest list, or None before its first.
     now: Option<Vec<String>>,
+    /// The models in that list.
+    models: Vec<String>,
 }
 
 type SeenList = Arc<Mutex<Seen>>;
@@ -95,13 +97,17 @@ type SeenList = Arc<Mutex<Seen>>;
 impl Seen {
     fn take_list(&mut self, list: &str) {
         let mut now = Vec::new();
+        let mut models = Vec::new();
         self.reports.retain(|(_, _, at)| at.elapsed() < Duration::from_secs(600));
         for line in list.lines().take(32) {
-            let (serial, firmware) = line.split_once('\t').unwrap_or((line, ""));
+            // Serial, firmware and model, with tabs between.
+            let mut parts = line.splitn(3, '\t');
+            let (serial, firmware, model) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
             if serial.is_empty() {
                 continue;
             }
             now.push(serial.to_string());
+            models.push(model.to_string());
             self.reports.push((serial.to_string(), firmware.to_string(), Instant::now()));
         }
         if self.reports.len() > 200 {
@@ -109,6 +115,13 @@ impl Seen {
             self.reports.drain(..extra);
         }
         self.now = Some(now);
+        self.models = models;
+    }
+
+    /// More than one of this model is plugged in, so Beacn's app could pick
+    /// the wrong one.
+    fn two_of(&self, model: &str) -> bool {
+        self.models.iter().filter(|m| *m == model).count() > 1
     }
 }
 
@@ -277,6 +290,12 @@ impl qobject::FirmwareUpdate {
             self.as_mut().set_device_id(device_id.clone());
             self.as_mut().set_outcome(QString::from("failed"));
             self.as_mut().set_message(QString::from(&Fail::TooOld.message(&device)));
+            return;
+        }
+        if self.rust().seen.lock().unwrap().two_of(&device) {
+            self.as_mut().set_device_id(device_id.clone());
+            self.as_mut().set_outcome(QString::from("failed"));
+            self.as_mut().set_message(QString::from(&Fail::TwoAtOnce.message(&device)));
             return;
         }
         // A firmware backup or restore may have a device in firmware mode.
@@ -692,6 +711,12 @@ mod tests {
         assert!(from.present("A1") && from.present("B2"));
         seen.lock().unwrap().take_list("B2\t1.3.0.0");
         assert!(!from.present("A1"));
+        seen.lock().unwrap().take_list("");
+        assert!(!seen.lock().unwrap().two_of("Beacn Mic"));
+        seen.lock().unwrap().take_list("A1\t1.2.0.81\tBeacn Mic\nB2\t1.3.0.0\tBeacn Studio");
+        assert!(!seen.lock().unwrap().two_of("Beacn Mic"));
+        seen.lock().unwrap().take_list("A1\t1.2.0.81\tBeacn Mic\nB2\t1.3.0.0\tBeacn Mic");
+        assert!(seen.lock().unwrap().two_of("Beacn Mic"));
         seen.lock().unwrap().take_list("");
         assert!(!from.present("B2"));
         seen.lock().unwrap().take_list("A1\t1.4.0.0");

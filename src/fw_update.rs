@@ -157,6 +157,8 @@ pub enum Fail {
     WrongModel,
     /// This Linux is older than our Darling helper needs (see MIN_SYSTEM).
     TooOld,
+    /// Two of the same model are plugged in.
+    TwoAtOnce,
 }
 
 impl Fail {
@@ -174,6 +176,7 @@ impl Fail {
             Fail::NotBack => format!("Your {device} hasn't come back after the update. Leave it plugged in for a minute. If it still doesn't show up, unplug it and plug it back in."),
             Fail::Unchanged(v) => format!("The update didn't take: your {device} still has firmware {v}."),
             Fail::Io(_) => "Lantern Audio couldn't write the update files. Nothing was changed.".into(),
+            Fail::TwoAtOnce => format!("You have two of the {device} plugged in. Unplug the one you don't want to update, then try again. Nothing was changed."),
             Fail::Busy => "Another firmware job is running. Wait for it to finish, then try again. Nothing was changed.".into(),
             Fail::Unplugged => format!("Your {device} was unplugged, so the update stopped. Nothing was changed. Plug it back in and try again."),
             Fail::WrongModel => "Lantern Audio can't update this device, so it didn't start. Nothing was changed.".into(),

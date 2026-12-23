@@ -12,7 +12,8 @@
 //! (`~/.config/lantern-audio/profiles.json`). They hold only setting values,
 //! never serial numbers, device names or anything else about the person, so
 //! a backup file can be shared without giving anything away. Settings are
-//! kept per kind of device for now; two of the same device comes later.
+//! kept per kind of device; with two of the same device, the second one's
+//! are kept apart, under its place ("mic#2"; see src/twins.rs).
 //!
 //! Everything read from a file (the profiles file or a backup someone
 //! hands over) is checked against the settings' ranges before it's used.
@@ -20,6 +21,7 @@
 
 use crate::device_api::DeviceKind;
 use crate::schema::spec_for;
+use crate::twins::Place;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -43,7 +45,8 @@ const VERSION: u64 = 1;
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Profile {
     pub name: String,
-    /// Kind code ("mic", "studio", "mix", "mixcreate") to setting values.
+    /// Kind code ("mic", "studio", "mix", "mixcreate"; "mic#2" for a second
+    /// Mic) to setting values.
     pub kinds: BTreeMap<String, BTreeMap<String, f64>>,
 }
 
@@ -55,15 +58,15 @@ impl Profile {
     /// The saved values for one kind of device, in the order they should be
     /// put back: view choices first ("eq.mode" and the like), so the values
     /// after them go to the right view.
-    pub fn values(&self, kind: DeviceKind) -> Vec<(String, f64)> {
+    pub fn values(&self, of: impl Into<Place>) -> Vec<(String, f64)> {
         let mut v: Vec<(String, f64)> =
-            self.kinds.get(kind.code()).map(|m| m.iter().map(|(k, x)| (k.clone(), *x)).collect()).unwrap_or_default();
+            self.kinds.get(&of.into().code()).map(|m| m.iter().map(|(k, x)| (k.clone(), *x)).collect()).unwrap_or_default();
         v.sort_by_key(|(k, _)| !k.ends_with(".mode"));
         v
     }
 
-    pub fn has_kind(&self, kind: DeviceKind) -> bool {
-        self.kinds.get(kind.code()).is_some_and(|m| !m.is_empty())
+    pub fn has_kind(&self, of: impl Into<Place>) -> bool {
+        self.kinds.get(&of.into().code()).is_some_and(|m| !m.is_empty())
     }
 }
 
@@ -145,7 +148,7 @@ fn clean_once(raw: &str) -> String {
 }
 
 fn kind_from_code(code: &str) -> Option<DeviceKind> {
-    DeviceKind::ALL.into_iter().find(|k| k.code() == code)
+    Place::from_code(code).map(|p| p.kind)
 }
 
 /// Can this setting be kept in a profile for this kind of device? Every
@@ -357,12 +360,14 @@ impl ProfileStore {
     /// Remember a setting in the active profile. Unknown settings and
     /// invalid values are ignored; every known setting is kept, mute
     /// included (see [`keepable`]).
-    pub fn record(&mut self, kind: DeviceKind, key: &str, value: f64) {
+    pub fn record(&mut self, of: impl Into<Place>, key: &str, value: f64) {
+        let place = of.into();
+        let kind = place.kind;
         if !keepable(kind, key) {
             return;
         }
         let Some(Ok(v)) = spec_for(kind, key).map(|s| s.validate(value)) else { return };
-        let slot = self.profiles[self.active].kinds.entry(kind.code().to_string()).or_default();
+        let slot = self.profiles[self.active].kinds.entry(place.code()).or_default();
         if slot.get(key) != Some(&v) {
             slot.insert(key.to_string(), v);
             self.dirty = true;

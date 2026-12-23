@@ -45,6 +45,9 @@ pub struct Graph {
     /// starts), when pw-dump gave it. A new cookie means PipeWire restarted,
     /// even if nothing here asked it to.
     pub cookie: Option<u64>,
+    /// With more than one Beacn mic plugged in, the one the person picked
+    /// for the mixer. Not read from PipeWire: set by src/sound_hub.rs.
+    pub mic_pick: Option<String>,
 }
 
 /// Whether a node is a Beacn device's, by its ALSA name. The name comes from
@@ -73,9 +76,17 @@ impl Graph {
         self.nodes.iter().filter(|n| n.class == "Audio/Sink" && !n.name.starts_with(PREFIX) && pw_config::usable_node_name(&n.name)).collect()
     }
     /// The Beacn mic's node: a Mic or a Studio (its own mic input).
+    /// The Beacn mic the mixer uses: the one the person picked while it's
+    /// plugged in, else the first.
     pub fn beacn_mic(&self) -> Option<&Node> {
-        self.nodes.iter().find(|n| n.class == "Audio/Source" && n.name.starts_with("alsa_input.") && is_beacn(n) && pw_config::usable_node_name(&n.name))
+        let mut mics = beacn_mics(self);
+        let first = mics.next()?;
+        match self.mic_pick.as_deref() {
+            Some(p) if first.name != p => mics.find(|n| n.name == p).or(Some(first)),
+            _ => Some(first),
+        }
     }
+
     /// The Beacn headphone output, if one is plugged in.
     pub fn beacn_output(&self) -> Option<&Node> {
         self.outputs().into_iter().find(|n| n.name.starts_with("alsa_output.") && is_beacn(n))
@@ -152,7 +163,7 @@ pub fn parse(dump: &str) -> Graph {
             from.sends_to.push(to);
         }
     }
-    Graph { nodes: nodes.into_values().collect(), configured_default, cookie }
+    Graph { nodes: nodes.into_values().collect(), configured_default, cookie, mic_pick: None }
 }
 
 /// One change to the running graph.
@@ -356,6 +367,9 @@ pub struct SoundSaved {
     /// "Mute the mic" for a real Mic or Studio. The device has no mute of
     /// its own, so the Beacn mic is muted in PipeWire.
     pub mic_muted: bool,
+    /// Which Beacn mic goes into the mixer when there's more than one (a
+    /// node name).
+    pub mic_from: Option<String>,
 }
 
 pub fn sound_path() -> Option<PathBuf> {
@@ -383,6 +397,7 @@ pub fn load(path: &Path) -> SoundSaved {
         default_outputs: v.get("default_outputs").and_then(|v| v.as_bool()).unwrap_or(false),
         previous_default: name("previous_default"),
         mic_muted: v.get("mic_muted").and_then(|v| v.as_bool()).unwrap_or(false),
+        mic_from: name("mic_from"),
     }
 }
 
@@ -392,7 +407,7 @@ pub fn store(path: &Path, s: &SoundSaved) -> std::io::Result<()> {
     }
     let v = json!({ "mixer": s.mixer.to_json(), "listen_on": s.listen_on, "apps": s.apps,
                     "default_outputs": s.default_outputs, "previous_default": s.previous_default,
-                    "mic_muted": s.mic_muted });
+                    "mic_muted": s.mic_muted, "mic_from": s.mic_from });
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_string_pretty(&v)?)?;
     std::fs::rename(&tmp, path)
@@ -474,7 +489,7 @@ pub fn plan(g: &Graph, m: &Mixer, mic: Option<&str>, listen: Option<&str>) -> Ve
 }
 
 /// Every Beacn mic in the graph (a Mic or a Studio's own mic input).
-fn beacn_mics(g: &Graph) -> impl Iterator<Item = &Node> {
+pub fn beacn_mics(g: &Graph) -> impl Iterator<Item = &Node> {
     g.nodes.iter().filter(|n| n.class == "Audio/Source" && n.name.starts_with("alsa_input.") && is_beacn(n) && pw_config::usable_node_name(&n.name))
 }
 
@@ -1090,6 +1105,28 @@ mod tests {
         assert_eq!(clean_name("🎮 Game").as_deref(), Some("🎮 Game"));
         let m = Mixer::from_json(&serde_json::json!({ "names": ["Main Out", "\u{200B}", "Ch\u{202E}at"] }));
         assert_eq!((m.names[1].as_str(), m.names[2].as_str()), ("Mic", "Chat"));
+    }
+
+    #[test]
+    fn with_two_mics_the_picked_one_goes_into_the_mixer() {
+        let mic = |id: u32, name: &str| Node { id, name: format!("alsa_input.usb-BEACN_Mic_{name}-00.mono-fallback"), class: "Audio/Source".into(), ..Node::default() };
+        let mut g = Graph { nodes: vec![mic(1, "A"), mic(2, "B")], ..Graph::default() };
+        let name = |g: &Graph| g.beacn_mic().map(|n| n.id);
+        assert_eq!(name(&g), Some(1));
+        g.mic_pick = Some(g.nodes[1].name.clone());
+        assert_eq!(name(&g), Some(2));
+        g.nodes.pop();
+        assert_eq!(name(&g), Some(1), "unplugged: the other one is used meanwhile");
+        g.mic_pick = Some("alsa_input.pci-0000.analog-stereo".into());
+        g.nodes.push(Node { id: 3, name: "alsa_input.pci-0000.analog-stereo".into(), class: "Audio/Source".into(), ..Node::default() });
+        assert_eq!(name(&g), Some(1), "only a Beacn mic can be picked");
+        g.nodes.clear();
+        assert_eq!(name(&g), None);
+        // And it's remembered.
+        let d = tmpdir("mic-pick");
+        let saved = SoundSaved { mic_from: Some("alsa_input.usb-BEACN_Mic_B-00.mono-fallback".into()), ..SoundSaved::default() };
+        store(&d.join("sound.json"), &saved).unwrap();
+        assert_eq!(load(&d.join("sound.json")).mic_from, saved.mic_from);
     }
 
     #[test]

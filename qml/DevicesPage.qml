@@ -19,7 +19,7 @@ Flickable {
     // this page sees.
     // The whole list goes at once, so a device missing from it reads as
     // unplugged.
-    onDevicesChanged: FirmwareUpdate.seen_all(devices.filter((d) => d.demo !== true && d.serial).map((d) => d.serial + "\t" + (d.firmware || "")).join("\n"))
+    onDevicesChanged: FirmwareUpdate.seen_all(devices.filter((d) => d.demo !== true && d.serial).map((d) => d.serial + "\t" + (d.firmware || "") + "\t" + d.model).join("\n"))
     readonly property var t: Theme.c
     // A device that can't be opened for lack of permission brings up the
     // allow button; it stays up afterwards to show how it went, until the
@@ -38,6 +38,13 @@ Flickable {
     clip: true; boundsBehavior: Flickable.StopAtBounds
     ScrollBar.vertical: ScrollBar { policy: page.contentHeight > page.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
 
+    readonly property var mics: SoundHub.mics_json ? JSON.parse(SoundHub.mics_json) : []
+    // Two Mics have the same label in the sound settings, so name them as
+    // the cards do. The sound device's own name holds the serial number.
+    function micLabel(m) {
+        var d = page.devices.find((d) => d.demo !== true && d.serial !== "" && m.name.indexOf(d.serial) >= 0)
+        return d ? d.title : m.label
+    }
     function icon(kind) { return kind === "mix" || kind === "mixcreate" ? "device" : (kind === "studio" ? "strip" : "mic") }
 
     Column {
@@ -79,7 +86,7 @@ Flickable {
                     // only with keyboard focus (a click doesn't focus the card).
                     activeFocusOnTab: true
                     Accessible.role: Accessible.Button
-                    Accessible.name: card.modelData.model + (card.picked ? ", picked" : "")
+                    Accessible.name: card.modelData.title + (card.picked ? ", picked" : "")
                     Accessible.description: card.modelData.error !== "" ? card.modelData.error : "Serial " + card.modelData.serial
                     Accessible.onPressAction: DeviceHub.select(card.modelData.id)
                     Keys.onSpacePressed: DeviceHub.select(card.modelData.id)
@@ -94,7 +101,7 @@ Flickable {
                     Column {
                         id: info
                         x: 66; y: 16; spacing: 4; width: parent.width - 80
-                        Txt { text: card.modelData.model; font.pixelSize: 17; font.weight: Font.DemiBold; width: parent.width; elide: Text.ElideRight }
+                        Txt { objectName: "devicetitle:" + card.modelData.id; text: card.modelData.title; font.pixelSize: 17; font.weight: Font.DemiBold; width: parent.width; elide: Text.ElideRight }
                         Txt { visible: card.modelData.error === ""; text: "Serial " + (card.modelData.serial !== "" ? card.modelData.serial : "unreadable"); color: page.t.dim; font.pixelSize: 12 }
                         Txt { visible: card.modelData.error === ""; text: "Firmware " + card.modelData.firmware; color: page.t.dim; font.pixelSize: 12 }
                         FirmwareUpdatePanel {
@@ -116,7 +123,7 @@ Flickable {
                                 onClicked: DeviceHub.demo_unplug(card.modelData.id) }
                             activeFocusOnTab: true
                             Accessible.role: Accessible.Button
-                            Accessible.name: "Unplug the pretend " + card.modelData.model
+                            Accessible.name: "Unplug the pretend " + card.modelData.title
                             Accessible.onPressAction: DeviceHub.demo_unplug(card.modelData.id)
                             Keys.onSpacePressed: DeviceHub.demo_unplug(card.modelData.id)
                             Keys.onReturnPressed: DeviceHub.demo_unplug(card.modelData.id)
@@ -140,6 +147,31 @@ Flickable {
                     }
                 }
             }
+        }
+        // Two of the same device: each keeps its own settings.
+        Row {
+            objectName: "twinnote"
+            visible: page.devices.some((d) => d.twin && d.error === "")
+            spacing: 8
+            Txt { text: "Two of the same device? Each one keeps its own settings."; color: page.t.dim; anchors.verticalCenter: parent.verticalCenter }
+            Info { name: "twins"; anchors.verticalCenter: parent.verticalCenter
+                text: "Lantern Audio tells them apart by a scrambled code made from their serial numbers, kept only on this PC. The numbers after their names stay the same whichever port you use. Pick one here, or at the top of the Mic and Headphones pages, to change its settings." }
+        }
+        // More than one Beacn mic: which one the mixer's Mic channel hears.
+        Row {
+            objectName: "mixermic"
+            visible: !page.demo && page.mics.length > 1
+            spacing: 10
+            Txt { text: "Mic in the mixer"; color: page.t.dim; anchors.verticalCenter: parent.verticalCenter }
+            Drop {
+                objectName: "mixermicpick"
+                width: 260; implicitHeight: 30; size: 12; textColor: page.t.text
+                model: page.mics.map((m) => page.micLabel(m))
+                currentIndex: page.mics.findIndex((m) => m.name === SoundHub.mic_from)
+                onActivated: (i) => SoundHub.pick_mic(page.mics[i].name)
+            }
+            Info { name: "mixermic"; anchors.verticalCenter: parent.verticalCenter
+                text: "You have more than one Beacn mic plugged in. The mixer's Mic channel, your mixes and your stream use this one." }
         }
         Row {
             visible: page.demo

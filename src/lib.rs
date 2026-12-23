@@ -41,6 +41,7 @@ mod pw_config;
 mod schema;
 mod sound_graph;
 mod sound_hub;
+mod twins;
 mod updater_look;
 mod usb_access;
 mod usb_backend;
