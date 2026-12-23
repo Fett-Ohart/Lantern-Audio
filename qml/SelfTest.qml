@@ -703,7 +703,9 @@ Item {
                 function () { return SoundHub.apps_json })
         step("listening device and apps", function () {
             check("the listening device box shows the Beacn headphones", find("listening").currentText === "Beacn Studio headphones", find("listening").currentText)
+            st.levelBefore = MixState.chans.get(0).you
             SoundHub.pick_listening("alsa_output.pci-0000_00_1f.3.analog-stereo")
+            check("a device not heard on before starts no louder than half", MixState.chans.get(0).you <= 0.5 + 1e-6, MixState.chans.get(0).you)
             check("picking another listening device rewrites the file", SoundHub.saved_config().indexOf("alsa_output.pci-0000_00_1f.3.analog-stereo") >= 0)
             SoundHub.pick_listening("lantern_audio.channel.chat")
             SoundHub.pick_listening("not.a.real.device")
@@ -717,7 +719,6 @@ Item {
         waitFor("the listening device follows the pick", function () { return SoundHub.listen_on === "alsa_output.pci-0000_00_1f.3.analog-stereo" },
                 function () { return SoundHub.listen_on })
         step("two listening devices", function () {
-            st.levelBefore = MixState.chans.get(0).you
             SoundHub.pick_second_listening("alsa_output.usb-Beacn_Studio_LA0001-00.analog-stereo")
             check("the second device box shows it", find("listening2").currentText === "Beacn Studio headphones", find("listening2").currentText)
             MixState.setOneLevel(0, "you", 0.9)
