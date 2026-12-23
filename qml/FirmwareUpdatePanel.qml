@@ -36,7 +36,7 @@ Column {
 
     PillButton {
         objectName: "fwupdate:" + fw.device.id
-        visible: !fw.running && !fw.done && !FirmwareUpdate.busy
+        visible: !fw.running && !fw.done && !FirmwareUpdate.busy && !DeviceHub.checking
         text: "Update firmware"
         height: 28
         Accessible.description: "Checks for newer firmware for this " + fw.device.model + " and installs it"

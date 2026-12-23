@@ -120,6 +120,20 @@ pub mod qobject {
         #[qinvokable]
         fn ease_back(self: Pin<&mut DeviceHub>, key: &QString, value: f64);
 
+        /// Set the picked device's headphones up for the listening test
+        /// (no mono, balance or own mic), remembering how they were.
+        #[qinvokable]
+        fn lend_for_test(self: Pin<&mut DeviceHub>);
+
+        /// The listening test on this device is over: put back what
+        /// `lend_for_test` changed, louder things a little at a time.
+        #[qinvokable]
+        fn end_test(self: Pin<&mut DeviceHub>, id: &QString);
+
+        /// One headphone EQ for both ears (the left one's), or one each.
+        #[qinvokable]
+        fn link_ears(self: Pin<&mut DeviceHub>, on: bool) -> bool;
+
         /// A change made by hand needs a word about the listener's ears:
         /// "boost" (an EQ band went up a lot, which makes the headphones
         /// louder) or "gap" (the other ear's band was moved along, so the
@@ -302,6 +316,9 @@ fn restore_message(r: crate::profiles::Restored) -> String {
     }
     text
 }
+
+/// Why a change wasn't made while "Check this device" is under way.
+const WAIT_FOR_CHECK: &str = "Lantern Audio is checking this device. Try again when the check is done.";
 
 /// Why a change wasn't sent when the device watcher isn't running.
 const NOT_WATCHING: &str = "Lantern Audio isn't watching for devices right now. Press Look again on the Devices page.";
@@ -605,7 +622,7 @@ impl qobject::DeviceHub {
     pub fn check_device(mut self: Pin<&mut Self>, try_settings: bool) -> bool {
         let Some(dev) = self.hub().current() else { return false };
         // Not while a profile is still changing the device.
-        if *self.checking() || dev.pretend || dev.problem.is_some() || !dev.kind.has_audio() || self.hub().ramping() || self.hub().phantom_question().is_some() {
+        if *self.checking() || dev.pretend || dev.problem.is_some() || !dev.kind.has_audio() || self.hub().ramping() || self.hub().phantom_question().is_some() || self.hub().in_test(&dev.id) {
             return false;
         }
         self.as_mut().set_check_id(QString::from(&dev.id));
@@ -665,6 +682,13 @@ impl qobject::DeviceHub {
             return false;
         };
         let key = key.to_string();
+        // Changes would wait in line behind a check and arrive all at once
+        // after it. (The mute isn't sent to the device, so it always works.)
+        if *self.checking() && *self.check_id() == QString::from(&id) && key != "mic.mute" {
+            self.as_mut().set_last_error(QString::from(WAIT_FOR_CHECK));
+            self.publish();
+            return false;
+        }
         let result = self.as_mut().hub_mut().write_by_hand(&id, &key, value);
         match result {
             Ok(note) => {
@@ -691,6 +715,24 @@ impl qobject::DeviceHub {
             log::warn!("putting {key} back on {id}: {e}");
         }
         self.publish();
+    }
+
+    pub fn lend_for_test(mut self: Pin<&mut Self>) {
+        let Some(id) = self.current() else { return };
+        self.as_mut().hub_mut().lend_for_test(&id);
+        self.publish();
+    }
+
+    pub fn end_test(mut self: Pin<&mut Self>, id: &QString) {
+        self.as_mut().hub_mut().end_test(&id.to_string());
+        self.publish();
+    }
+
+    pub fn link_ears(mut self: Pin<&mut Self>, on: bool) -> bool {
+        let Some(id) = self.current() else { return false };
+        let ok = self.as_mut().hub_mut().link_ears(&id, on);
+        self.publish();
+        ok
     }
 
     pub fn eq_presets(&self, which: &QString) -> QString {

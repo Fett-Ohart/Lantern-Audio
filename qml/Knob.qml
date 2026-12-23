@@ -43,6 +43,11 @@ Item {
         if (ok && k.alsoKey !== "") ok = DeviceHub.set_value(k.alsoKey, v)
         return ok
     }
+    // A loudness goes up to its default a little at a time.
+    function toDefault() {
+        if (loudness && enabledHere && alsoKey === "" && spec.default > value) DeviceHub.ease_back(k.key, spec.default)
+        else setValue(spec.default)
+    }
     function nudge(steps) { setValue(value + steps * (spec.step > 0 ? spec.step : span / 100)) }
 
     function text(v) {
@@ -97,7 +102,7 @@ Item {
             onPressed: (e) => { startY = e.y; startV = k.value; k.forceActiveFocus() }
             onPositionChanged: (e) => { if (pressed) k.setValue(startV + (startY - e.y) / 150 * k.span) }
             onWheel: (e) => { var n = Theme.wheelSteps(this, e); if (n !== 0) k.nudge(n) }
-            onDoubleClicked: k.setValue(k.spec.default)
+            onDoubleClicked: k.toDefault()
         }
     }
     Txt {
@@ -115,7 +120,7 @@ Item {
     // A loudness (a level in dB, or how much bass and subwoofer to add)
     // never jumps up: one key rises a little at most, so a stray End can't
     // blast the headphones. Down is always fine.
-    readonly property bool loudness: spec.unit === "dB" || /(^|\.)(bass|subwoofer)\.amount$/.test(key)
+    readonly property bool loudness: spec.unit === "dB" || /(^|\.)(bass|subwoofer)\.amount$|link_monitor_volume$/.test(key)
     readonly property real bigRise: loudness ? Math.min(span / 10, spec.unit === "dB" ? 3 : span / 10) : span / 10
     Keys.onPressed: (e) => {
         if (e.key === Qt.Key_PageUp) { setValue(value + bigRise); e.accepted = true }

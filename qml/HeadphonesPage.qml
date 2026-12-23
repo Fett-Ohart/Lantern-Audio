@@ -33,20 +33,7 @@ Item {
 
     // Turning "same EQ for both ears" on copies the left ear to the right,
     // so what you see is what both ears get.
-    function setLinked(on) {
-        // A listening test gives each ear its own EQ, so one EQ for both
-        // means going without it.
-        if (on && DeviceHub.value("headphones.tuning") !== 0)
-            DeviceHub.use_tuning(0, DeviceHub.value("headphones.tuning.low"), DeviceHub.value("headphones.tuning.high"))
-        var ok = DeviceHub.set_value("headphones.eq.linked", on ? 1 : 0)
-        if (ok && on)
-            for (var n = 1; n <= 9; n++)
-                for (var i = 0; i < parts.length; i++) {
-                    var k = ".band" + n + "." + parts[i]
-                    ok = DeviceHub.set_value("headphones.eq.right" + k, DeviceHub.value("headphones.eq.left" + k)) && ok
-                }
-        return ok
-    }
+    function setLinked(on) { return DeviceHub.link_ears(on) }
     // Switching it rebuilds the ear EQs: keyboard focus in one of them would
     // drop to the window, so it moves to the switch first.
     function eqHasFocus() { for (let q = Window.activeFocusItem; q; q = q.parent) if (q === eqParts) return true; return false }
