@@ -141,6 +141,9 @@ struct Store {
 // How long a capture may go without being linked where it should be, before
 // it ends (and is opened again by whoever opened it).
 constexpr auto kPatience = std::chrono::seconds(3);
+// After a wrong link goes (and at the start), sound waits this long more:
+// a buffer filled through that link can still be on its way.
+constexpr auto kSettle = std::chrono::milliseconds(100);
 
 // Which nodes and links there are, as PipeWire tells it, and so whether a
 // capture takes its sound from the one node it's for.
@@ -177,16 +180,23 @@ struct Stream {
     Store store;
     std::atomic<bool> dead{false};
     // Captures only: sound is kept only while nothing but the target feeds
-    // it (`open`: no wrong link; while it has no link at all, what comes is
-    // silence). `linked`: fed by the target, so it isn't left waiting.
+    // it (`open`: every link PipeWire has told of so far comes from the
+    // target; while it has no link at all, what comes is silence), and not
+    // until PipeWire has told of the links there already were. `linked`: fed
+    // by the target, so it isn't left waiting.
     bool watch = false;
     std::atomic<bool> open{false};
     std::atomic<bool> linked{false};
     // The rest of these belong to the loop (hold its lock elsewhere).
     pw_registry *registry = nullptr;
     spa_hook listener{};
+    pw_core *core = nullptr;
+    spa_hook core_listener{};
+    int sync_seq = -1;
+    bool synced = false;
+    std::chrono::steady_clock::time_point clean_from = std::chrono::steady_clock::now();
     Links seen;
-    bool was_open = false;
+    bool was_linked = false;
     std::chrono::steady_clock::time_point closed_at = std::chrono::steady_clock::now();
 };
 
@@ -196,10 +206,12 @@ void look_as(Stream *s, std::uint32_t me) {
     bool right = known && s->seen.right(me);
     if (!right && s->linked.load()) s->closed_at = std::chrono::steady_clock::now();
     s->linked.store(right);
-    s->open.store(known && !s->seen.wrong(me));
-    s->was_open = s->was_open || right;
+    bool clean = s->synced && known && !s->seen.wrong(me);
+    if (clean && !s->open.load()) s->clean_from = std::chrono::steady_clock::now() + kSettle;
+    s->open.store(clean);
+    s->was_linked = s->was_linked || right;
     // The node was there and went away (unplugged, or PipeWire restarted).
-    if (s->was_open && !s->seen.there()) s->dead.store(true);
+    if (s->was_linked && !s->seen.there()) s->dead.store(true);
 }
 
 void look(Stream *s) { look_as(s, s->stream ? api().stream_node(s->stream) : PW_ID_ANY); }
@@ -225,6 +237,24 @@ void on_global(void *data, std::uint32_t id, std::uint32_t, const char *type, st
 void on_global_remove(void *data, std::uint32_t id) {
     Stream *s = static_cast<Stream *>(data);
     if (s->seen.nodes.erase(id) + s->seen.links.erase(id) > 0) look(s);
+}
+
+// PipeWire has told of everything there was when the capture began.
+void on_done(void *data, std::uint32_t id, int seq) {
+    Stream *s = static_cast<Stream *>(data);
+    if (id != PW_ID_CORE || seq != s->sync_seq || s->synced) return;
+    s->synced = true;
+    look(s);
+}
+
+const pw_core_events &core_events() {
+    static pw_core_events e = [] {
+        pw_core_events x{};
+        x.version = PW_VERSION_CORE_EVENTS;
+        x.done = on_done;
+        return x;
+    }();
+    return e;
 }
 
 const pw_registry_events &registry_events() {
@@ -264,8 +294,10 @@ void capture_process(void *data) {
     pw_buffer *b = api().dequeue(s->stream);
     if (!b) return;
     spa_buffer *buf = b->buffer;
-    // Sound from anywhere but the node it's for is never kept.
-    if (s->open.load() && buf->n_datas > 0 && buf->datas[0].data && buf->datas[0].chunk) {
+    // Sound from anywhere but the node it's for is kept out: none until
+    // PipeWire has told of the links there were, none while another node
+    // feeds it, and none for a moment after one did.
+    if (s->open.load() && std::chrono::steady_clock::now() >= s->clean_from && buf->n_datas > 0 && buf->datas[0].data && buf->datas[0].chunk) {
         const spa_chunk *c = buf->datas[0].chunk;
         std::uint32_t max = buf->datas[0].maxsize;
         std::uint32_t off = c->offset < max ? c->offset : max;
@@ -329,6 +361,10 @@ void free_stream(Stream *s) {
     auto &a = api();
     if (s->loop) {
         a.lock(s->loop);
+        if (s->core) {
+            spa_hook_remove(&s->core_listener);
+            s->core = nullptr;
+        }
         if (s->registry) {
             spa_hook_remove(&s->listener);
             a.proxy_destroy(reinterpret_cast<pw_proxy *>(s->registry));
@@ -374,7 +410,13 @@ Stream *open_stream(pw_properties *props, const pw_stream_events &events, pw_dir
         pw_core *core = a.stream_core(s->stream);
         s->registry = core ? pw_core_get_registry(core, PW_VERSION_REGISTRY, 0) : nullptr;
         ok = s->registry != nullptr;
-        if (ok) pw_registry_add_listener(s->registry, &s->listener, &registry_events(), s);
+        if (ok) {
+            pw_registry_add_listener(s->registry, &s->listener, &registry_events(), s);
+            // Sound waits until the links that are there already are known.
+            s->core = core;
+            pw_core_add_listener(core, &s->core_listener, &core_events(), s);
+            s->sync_seq = pw_core_sync(core, PW_ID_CORE, 0);
+        }
     }
     a.unlock(s->loop);
     if (!ok) {
