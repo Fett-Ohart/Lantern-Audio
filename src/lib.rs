@@ -21,6 +21,7 @@ mod firmware_backup;
 mod firmware_hub;
 mod firmware_restore;
 mod firmware_switch;
+mod hearing;
 mod hub;
 pub(crate) use lantern_link::link_api;
 mod link_demo;

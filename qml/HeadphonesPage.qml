@@ -34,6 +34,28 @@ Item {
     // drop to the window, so it moves to the switch first.
     function eqHasFocus() { for (let q = Window.activeFocusItem; q; q = q.parent) if (q === eqParts) return true; return false }
 
+    // Notes that look after the listener's ears. Each kind shows once per
+    // visit to this page (and per device), so it never nags while a band is
+    // being dragged.
+    property string earNote: ""
+    property var earSeen: ({})
+    // Focus in the note moves to the EQ switch, so it isn't lost with it.
+    function closeNote() {
+        for (let q = Window.activeFocusItem; q; q = q.parent) if (q === earBox) { linkSwitch.forceActiveFocus(); break }
+        earNote = ""
+    }
+    function freshVisit() { earNote = ""; earSeen = ({}) }
+    onVisibleChanged: freshVisit()
+    Connections {
+        target: DeviceHub
+        function onEar_warning(what) {
+            if (!page.visible || page.earSeen[what] === true) return
+            page.earSeen[what] = true
+            page.earNote = what
+        }
+        function onCurrent_idChanged() { page.freshVisit() }
+    }
+
     DevicePicker { id: picker; title: "Headphones"; kinds: ["mic", "studio"]; devices: page.devices }
     EmptyState { visible: !picker.ready; anchors.centerIn: parent; onTryDemo: page.tryDemo() }
 
@@ -120,6 +142,38 @@ Item {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // Shown when a change makes the headphones a lot louder, or
+    // when the ears had to be kept close together.
+    Rectangle {
+        id: earBox
+        objectName: "earnote"
+        visible: page.earNote !== "" && picker.ready
+        // Floats over the foot of the page: in the page it would push the
+        // EQ down under the pointer in the middle of a drag. To the right,
+        // clear of the EQ's own knobs.
+        anchors.right: parent.right; anchors.rightMargin: 24
+        anchors.bottom: parent.bottom; anchors.bottomMargin: 20
+        width: Math.min(parent.width - 48, 400); height: earCol.height + 26
+        radius: Math.min(page.t.radius, 12)
+        color: page.t.bg; border.color: page.t.accent
+        Column {
+            id: earCol
+            x: 14; y: 12; width: parent.width - 28; spacing: 8
+            Txt { objectName: "earnote:title"; font.weight: Font.DemiBold; font.pixelSize: 14; width: parent.width; wrapMode: Text.WordWrap
+                text: page.earNote === "gap" ? "Both ears stay close together" : "That's a big boost" }
+            Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim
+                text: page.earNote === "gap"
+                    ? "Lantern Audio keeps the same band within 4 dB in your left and right ear, so one of them moved to match. To move both together, turn on \u201cSame EQ for both ears\u201d."
+                    : "Turning up one part of the sound this much makes your headphones louder overall. To look after your hearing, turn the volume down a little." }
+            Row {
+                spacing: 8
+                PillButton { objectName: "earnote:quieter"; visible: page.earNote === "boost"; text: "Turn volume down 3 dB"; primary: true
+                    onClicked: { earOk.DeviceHub.set_value("headphones.level", Math.max(-70, DeviceHub.value("headphones.level") - 3)); page.closeNote() } }
+                PillButton { id: earOk; objectName: "earnote:ok"; text: "OK"; onClicked: page.closeNote() }
             }
         }
     }

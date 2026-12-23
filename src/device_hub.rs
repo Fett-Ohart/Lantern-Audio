@@ -71,6 +71,13 @@ pub mod qobject {
         #[qinvokable]
         fn set_value(self: Pin<&mut DeviceHub>, key: &QString, value: f64) -> bool;
 
+        /// A change made by hand needs a word about the listener's ears:
+        /// "boost" (an EQ band went up a lot, which makes the headphones
+        /// louder) or "gap" (the other ear's band was moved along, so the
+        /// ears stay close).
+        #[qsignal]
+        fn ear_warning(self: Pin<&mut DeviceHub>, what: QString);
+
         /// Put a group of settings back to their defaults.
         #[qinvokable]
         fn reset_group(self: Pin<&mut DeviceHub>, group: &QString) -> i32;
@@ -156,7 +163,7 @@ pub mod qobject {
 }
 
 use crate::device_api::DeviceKind;
-use crate::hub::Hub;
+use crate::hub::{EarNote, Hub};
 use crate::profiles::ProfileStore;
 use std::path::{Path, PathBuf};
 
@@ -408,15 +415,16 @@ impl qobject::DeviceHub {
             return false;
         };
         let key = key.to_string();
-        if key == "headphones.level" {
-            // Turning the volume by hand stops a profile's gentle rise.
-            self.as_mut().hub_mut().stop_ramp(&id);
-        }
-        let result = self.as_mut().hub_mut().write(&id, &key, value);
+        let result = self.as_mut().hub_mut().write_by_hand(&id, &key, value);
         match result {
-            Ok(_) => {
+            Ok(note) => {
                 self.as_mut().set_last_error(QString::default());
-                self.publish();
+                self.as_mut().publish();
+                match note {
+                    Some(EarNote::Boost) => self.ear_warning(QString::from("boost")),
+                    Some(EarNote::Gap) => self.ear_warning(QString::from("gap")),
+                    None => {}
+                }
                 true
             }
             Err(e) => {
