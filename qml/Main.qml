@@ -183,7 +183,7 @@ ApplicationWindow {
     }
     // Recordings get finished and a bleeped mic comes back, however Lantern
     // Audio ends (logging out and "kill" come by onAboutToQuit).
-    function letGo() { SoundHub.finish(); Recording.finish() }
+    function letGo() { MixState.settle(); SoundHub.finish(); Recording.finish() }
     Connections { target: Qt.application; function onAboutToQuit() { window.letGo() } }
     function quitApp() {
         quitting = true

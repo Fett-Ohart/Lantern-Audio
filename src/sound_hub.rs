@@ -827,7 +827,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                     let levels: Vec<_> = mix_changes.iter().filter(|c| matches!(c, Change::Level { .. })).cloned().collect();
                     climbs = if levels.is_empty() || levels == last_step { climbs + 1 } else { 0 };
                     last_step = levels;
-                    every = if climbs < 20 { CLIMB_STEP } else { Duration::from_secs(2) };
+                    every = if climbs < 20 { CLIMB_STEP } else { every.min(Duration::from_secs(2)) };
                 } else if since.elapsed() >= CLIMB_FOR {
                     returning.clear();
                     climbing = None;

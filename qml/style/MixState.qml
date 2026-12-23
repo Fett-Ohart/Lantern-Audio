@@ -380,6 +380,17 @@ QtObject {
         for (const i in goals) if (Math.abs(o.you[i] - sets[i]) <= 0.001) o.you[i] = goals[i]
         return JSON.stringify(o)
     }
+    // Lantern Audio is closing: a fader still on its way up is saved where
+    // it's going, not half-way. (The sound itself still gets there in steps.)
+    function settle() {
+        if (Object.keys(goals).length === 0 && !sender.running) return ""
+        const text = meant()
+        goals = ({})
+        glide.stop()
+        sender.stop()
+        SoundHub.update_mixer(text)
+        return text
+    }
     function switchSetup(name) { return showSetup(SoundHub.switch_setup(name, meant())) }
     function deleteSetup() { return showSetup(SoundHub.delete_setup(meant())) }
     function addSetup(name) { return SoundHub.add_setup(name, meant()) }

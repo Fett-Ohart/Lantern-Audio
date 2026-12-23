@@ -862,6 +862,10 @@ Item {
         waitFor("and comes up a little at a time", function () { return near(MixState.chans.get(3).you, 0.9) }, function () { return MixState.chans.get(3).you })
         step("", function () {
             find("setuppick").activated(1)
+            find("setuppick").activated(0)
+            const kept = JSON.parse(MixState.settle() || "{}")
+            check("closed on the way up, it's saved where it was going", MixState.chans.get(3).you < 0.26 && near(kept.you[3], 0.9) && kept.gentle && !MixState.glide.running && MixState.settle() === "", JSON.stringify(kept))
+            find("setuppick").activated(1)
             find("setup:rename").clicked(); find("setup:name").text = "Quiet evening"; find("setup:ok").clicked()
             check("renamed", SoundHub.setup === "Quiet evening" && find("setups").ask === "", SoundHub.setups_json)
             find("setup:delete").clicked()
