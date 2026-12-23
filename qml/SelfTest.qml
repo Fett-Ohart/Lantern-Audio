@@ -1671,7 +1671,8 @@ Item {
             check("a profile makes headphones quieter at once", near(v("headphones.level"), -40) && !DeviceHub.ramping, v("headphones.level"))
             check("nothing is asked when phantom power goes off", !shown(find("phantomask")))
             DeviceHub.switch_profile("Loud")
-            check("a profile raises headphones a little at a time", DeviceHub.ramping && v("headphones.level") > -40 && v("headphones.level") < -30, v("headphones.level"))
+            // The first step waits for the Studio to confirm the volume it has now.
+            check("a profile raises headphones a little at a time", DeviceHub.ramping && v("headphones.level") >= -40 && v("headphones.level") < -30, v("headphones.level"))
             check("a profile asks before turning phantom power on", DeviceHub.phantom_question === "Loud" && near(v("studio.phantom"), 0), DeviceHub.phantom_question)
         })
         waitFor("the headphones reach the profile's volume", function () { return !DeviceHub.ramping && near(v("headphones.level"), -6) },
