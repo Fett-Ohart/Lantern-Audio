@@ -13,6 +13,15 @@
 // dropped and counted). Nothing here touches the network: Lantern Link
 // decides what is sent and to whom.
 //
+// A capture takes sound only from the node it was opened for. Asking the
+// session manager for that isn't enough: WirePlumber 0.4 ignores
+// node.dont-fallback, and when the node isn't ready to link to yet it joins
+// the capture to the default device instead (or Lantern Audio's guard parks
+// it on the silent no-mic), and with node.dont-reconnect it then stays there.
+// So, like the player, a capture looks for itself: it keeps no sound until
+// it sees itself linked to that node and to nothing else, and it ends if no
+// such link comes in a few seconds, so whoever opened it opens it again.
+//
 // Like the meters, PipeWire is opened at run time; without its headers at
 // build time the functions below do nothing.
 
@@ -53,6 +62,9 @@ void lantern_link_source_free(void *) {}
 #else
 
 #include <atomic>
+#include <chrono>
+#include <cstdlib>
+#include <map>
 
 #include "pw_api.h"
 
@@ -125,12 +137,95 @@ struct Store {
     }
 };
 
+// How long a capture may go without being linked where it should be, before
+// it ends (and is opened again by whoever opened it).
+constexpr auto kPatience = std::chrono::seconds(3);
+
+// Which nodes and links there are, as PipeWire tells it, and so whether a
+// capture takes its sound from the one node it's for.
+struct Links {
+    std::string target;
+    std::map<std::uint32_t, std::string> nodes;
+    std::map<std::uint32_t, std::pair<std::uint32_t, std::uint32_t>> links; // from, to
+
+    bool there() const {
+        for (auto &n : nodes) if (n.second == target) return true;
+        return false;
+    }
+    // Fed by the target, and by nothing else.
+    bool right(std::uint32_t me) const {
+        bool any = false;
+        for (auto &l : links) {
+            if (l.second.second != me) continue;
+            auto from = nodes.find(l.second.first);
+            if (from == nodes.end() || from->second != target) return false;
+            any = true;
+        }
+        return any;
+    }
+};
+
 struct Stream {
     pw_thread_loop *loop = nullptr;
     pw_stream *stream = nullptr;
     Store store;
     std::atomic<bool> dead{false};
+    // Captures only: sound is kept only while linked where it should be.
+    bool watch = false;
+    std::atomic<bool> open{false};
+    // The rest of these belong to the loop (hold its lock elsewhere).
+    pw_registry *registry = nullptr;
+    spa_hook listener{};
+    Links seen;
+    bool was_open = false;
+    std::chrono::steady_clock::time_point closed_at = std::chrono::steady_clock::now();
 };
+
+// Look again at where a capture (node `me`) takes its sound from.
+void look_as(Stream *s, std::uint32_t me) {
+    bool right = me != PW_ID_ANY && s->seen.right(me);
+    if (!right && s->open.load()) s->closed_at = std::chrono::steady_clock::now();
+    s->open.store(right);
+    s->was_open = s->was_open || right;
+    // The node was there and went away (unplugged, or PipeWire restarted).
+    if (s->was_open && !s->seen.there()) s->dead.store(true);
+}
+
+void look(Stream *s) { look_as(s, s->stream ? api().stream_node(s->stream) : PW_ID_ANY); }
+
+void on_global(void *data, std::uint32_t id, std::uint32_t, const char *type, std::uint32_t, const spa_dict *props) {
+    Stream *s = static_cast<Stream *>(data);
+    if (!type || !props) return;
+    auto number = [&](const char *key) {
+        const char *v = spa_dict_lookup(props, key);
+        return v ? static_cast<std::uint32_t>(std::strtoul(v, nullptr, 10)) : PW_ID_ANY;
+    };
+    if (std::strcmp(type, PW_TYPE_INTERFACE_Node) == 0) {
+        const char *name = spa_dict_lookup(props, PW_KEY_NODE_NAME);
+        s->seen.nodes[id] = name ? name : "";
+    } else if (std::strcmp(type, PW_TYPE_INTERFACE_Link) == 0) {
+        s->seen.links[id] = {number(PW_KEY_LINK_OUTPUT_NODE), number(PW_KEY_LINK_INPUT_NODE)};
+    } else {
+        return;
+    }
+    look(s);
+}
+
+void on_global_remove(void *data, std::uint32_t id) {
+    Stream *s = static_cast<Stream *>(data);
+    if (s->seen.nodes.erase(id) + s->seen.links.erase(id) > 0) look(s);
+}
+
+const pw_registry_events &registry_events() {
+    static pw_registry_events e = [] {
+        pw_registry_events x{};
+        x.version = PW_VERSION_REGISTRY_EVENTS;
+        x.global = on_global;
+        x.global_remove = on_global_remove;
+        return x;
+    }();
+    return e;
+}
 
 const spa_pod *s16_stereo(spa_pod_builder *b) {
     spa_audio_info_raw info{};
@@ -144,7 +239,12 @@ const spa_pod *s16_stereo(spa_pod_builder *b) {
 
 void on_state(void *data, pw_stream_state, pw_stream_state state, const char *) {
     Stream *s = static_cast<Stream *>(data);
-    if (state == PW_STREAM_STATE_ERROR || state == PW_STREAM_STATE_UNCONNECTED) s->dead.store(true);
+    if (state == PW_STREAM_STATE_ERROR || state == PW_STREAM_STATE_UNCONNECTED) {
+        s->open.store(false);
+        s->dead.store(true);
+        return;
+    }
+    if (s->watch) look(s);
 }
 
 void capture_process(void *data) {
@@ -152,7 +252,8 @@ void capture_process(void *data) {
     pw_buffer *b = api().dequeue(s->stream);
     if (!b) return;
     spa_buffer *buf = b->buffer;
-    if (buf->n_datas > 0 && buf->datas[0].data && buf->datas[0].chunk) {
+    // Sound from anywhere but the node it's for is never kept.
+    if (s->open.load() && buf->n_datas > 0 && buf->datas[0].data && buf->datas[0].chunk) {
         const spa_chunk *c = buf->datas[0].chunk;
         std::uint32_t max = buf->datas[0].maxsize;
         std::uint32_t off = c->offset < max ? c->offset : max;
@@ -216,6 +317,11 @@ void free_stream(Stream *s) {
     auto &a = api();
     if (s->loop) {
         a.lock(s->loop);
+        if (s->registry) {
+            spa_hook_remove(&s->listener);
+            a.proxy_destroy(reinterpret_cast<pw_proxy *>(s->registry));
+            s->registry = nullptr;
+        }
         if (s->stream) a.stream_destroy(s->stream);
         s->stream = nullptr;
         a.unlock(s->loop);
@@ -226,10 +332,14 @@ void free_stream(Stream *s) {
 }
 
 // Start a stream on its own loop thread, or give back nullptr.
-Stream *open_stream(pw_properties *props, const pw_stream_events &events, pw_direction dir, pw_stream_flags flags) {
+Stream *open_stream(pw_properties *props, const pw_stream_events &events, pw_direction dir, pw_stream_flags flags, const char *target = nullptr) {
     auto &a = api();
     if (!props) return nullptr;
     Stream *s = new Stream;
+    if (target) {
+        s->watch = true;
+        s->seen.target = target;
+    }
     s->loop = a.loop_new("lantern-link-sound", nullptr);
     if (!s->loop || a.loop_start(s->loop) < 0) {
         // (props leaks here; only when PipeWire itself fails to start.)
@@ -246,6 +356,13 @@ Stream *open_stream(pw_properties *props, const pw_stream_events &events, pw_dir
         spa_pod_builder b = SPA_POD_BUILDER_INIT(mem, sizeof mem);
         const spa_pod *params[1] = {s16_stereo(&b)};
         ok = a.stream_connect(s->stream, dir, PW_ID_ANY, flags, params, 1) >= 0;
+    }
+    if (ok && s->watch) {
+        // Without this view of the links no sound would ever be kept.
+        pw_core *core = a.stream_core(s->stream);
+        s->registry = core ? pw_core_get_registry(core, PW_VERSION_REGISTRY, 0) : nullptr;
+        ok = s->registry != nullptr;
+        if (ok) pw_registry_add_listener(s->registry, &s->listener, &registry_events(), s);
     }
     a.unlock(s->loop);
     if (!ok) {
@@ -279,7 +396,7 @@ void *lantern_link_capture_new(const char *target, int capture_sink, const char 
         PW_KEY_NODE_LATENCY, "240/48000",
         nullptr);
     auto flags = static_cast<pw_stream_flags>(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS);
-    return open_stream(props, capture_events(), PW_DIRECTION_INPUT, flags);
+    return open_stream(props, capture_events(), PW_DIRECTION_INPUT, flags, target);
 }
 
 std::size_t lantern_link_capture_take(void *handle, std::int16_t *out, std::size_t samples) {
@@ -290,7 +407,16 @@ std::size_t lantern_link_capture_take(void *handle, std::int16_t *out, std::size
 
 int lantern_link_capture_alive(void *handle) {
     Stream *s = static_cast<Stream *>(handle);
-    return s && !s->dead.load() ? 1 : 0;
+    if (!s || s->dead.load()) return 0;
+    if (s->open.load() || !s->loop) return 1;
+    // Not linked where it should be for too long (or never): it's over, and
+    // whoever opened it opens it again.
+    auto &a = api();
+    a.lock(s->loop);
+    bool waited = !s->open.load() && std::chrono::steady_clock::now() - s->closed_at > kPatience;
+    a.unlock(s->loop);
+    if (waited) s->dead.store(true);
+    return waited ? 0 : 1;
 }
 
 std::uint64_t lantern_link_capture_dropped(void *handle) {
