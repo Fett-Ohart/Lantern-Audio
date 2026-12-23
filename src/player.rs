@@ -209,7 +209,7 @@ mod tests {
     fn live_player_on_a_real_pipewire() {
         use crate::link_audio::Capture;
         let mut p = Player::new("pretend_headphones", "Lantern Audio test").expect("PipeWire should be there");
-        let mut hear = Capture::new("pretend_headphones", true).expect("a capture of the headphones");
+        let mut hear = Capture::opened("pretend_headphones", true);
         std::thread::sleep(std::time::Duration::from_millis(700));
         while hear.take_block().is_some() {}
         // Anything else playing there would be counted as the beep.

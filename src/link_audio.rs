@@ -14,7 +14,7 @@ use crate::link_api::BLOCK_SAMPLES;
 use std::ffi::{CString, c_char, c_void};
 
 unsafe extern "C" {
-    fn lantern_link_capture_new(target: *const c_char, capture_sink: i32) -> *mut c_void;
+    fn lantern_link_capture_new(target: *const c_char, capture_sink: i32, node_name: *const c_char, description: *const c_char) -> *mut c_void;
     fn lantern_link_capture_take(handle: *mut c_void, out: *mut i16, samples: usize) -> usize;
     fn lantern_link_capture_alive(handle: *mut c_void) -> i32;
     fn lantern_link_capture_dropped(handle: *mut c_void) -> u64;
@@ -26,6 +26,11 @@ unsafe extern "C" {
     fn lantern_link_source_free(handle: *mut c_void);
 }
 
+/// Who's listening, as a node's name and the words people see: anyone who
+/// looks at their sound settings can tell a recording from Link.
+pub const LINK: (&str, &str) = ("lantern_audio.link_send", "Lantern Link (sending)");
+pub const HEAR_YOURSELF: (&str, &str) = ("lantern_audio.hear_yourself", "Hear yourself (Lantern Audio)");
+
 /// A name PipeWire can take: no NUL or control characters, not too long.
 fn clean(name: &str, max: usize) -> Option<CString> {
     if name.is_empty() || name.chars().any(char::is_control) {
@@ -36,7 +41,11 @@ fn clean(name: &str, max: usize) -> Option<CString> {
 }
 
 /// Reads one PipeWire node (a mix's monitor, or a mic) as 16-bit stereo at
-/// 48 kHz. Use from one thread.
+/// 48 kHz, and nothing else: no sound is kept while it's linked to any other
+/// node (WirePlumber 0.4 can join it to the default device), and it stops
+/// being [`alive`](Capture::alive) if it isn't linked where it should be
+/// within a few seconds, so whoever opened it opens it again. Use from one
+/// thread.
 pub struct Capture {
     handle: *mut c_void,
 }
@@ -48,10 +57,31 @@ unsafe impl Send for Capture {}
 impl Capture {
     /// None if PipeWire isn't there or the name can't be used.
     pub fn new(node: &str, sink: bool) -> Option<Self> {
-        let name = clean(node, 200)?;
-        // SAFETY: a valid C string; returns null or a handle we own.
-        let handle = unsafe { lantern_link_capture_new(name.as_ptr(), sink as i32) };
+        Self::named(node, sink, LINK)
+    }
+
+    /// The same, shown in the computer's sound settings as what it's for.
+    pub fn named(node: &str, sink: bool, (name, about): (&str, &str)) -> Option<Self> {
+        let (node, name, about) = (clean(node, 200)?, clean(name, 200)?, clean(about, 200)?);
+        // SAFETY: valid C strings; returns null or a handle we own.
+        let handle = unsafe { lantern_link_capture_new(node.as_ptr(), sink as i32, name.as_ptr(), about.as_ptr()) };
         (!handle.is_null()).then_some(Capture { handle })
+    }
+
+    /// For the live checks: a capture that has begun to hear its node,
+    /// opened again if the sound system joined it elsewhere, as the app does.
+    #[cfg(test)]
+    pub fn opened(node: &str, sink: bool) -> Self {
+        let from = std::time::Instant::now();
+        let mut c = Self::new(node, sink).expect("PipeWire should be there");
+        while c.take_block().is_none() {
+            assert!(from.elapsed().as_secs() < 12, "{node} was never heard");
+            if !c.alive() {
+                c = Self::new(node, sink).expect("PipeWire should be there");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        c
     }
 
     /// The next 5 ms block of samples (left and right taking turns), once
@@ -148,36 +178,64 @@ mod tests {
 
     /// Run by tests/pipewire_check.sh inside a private PipeWire with a tone
     /// playing into Chat: read Chat, play it out of a Link source, and hear
-    /// it from that source with a second capture.
+    /// it from that source with a second capture. That capture is opened
+    /// first, while the source isn't there yet, so the sound system joins it
+    /// somewhere else (here the silent no-mic) and, on WirePlumber 0.4, never
+    /// moves it back. It must hear nothing from there, end, and be opened
+    /// again, as the app does, and then hear the tone.
     #[test]
     #[ignore]
     fn live_link_sound_on_a_real_pipewire() {
+        use std::time::{Duration, Instant};
+        let peak = |b: &[i16]| b.iter().map(|s| (*s as i32).abs()).max().unwrap_or(0);
         let mut from_chat = Capture::new("lantern_audio.channel.chat", true).expect("PipeWire should be there");
+        let open = || Capture::named("lantern_audio.link.test", false, ("lantern_audio.test_listen", "Lantern Audio test")).expect("a capture of the Link source");
+        let mut hear = open();
+        std::thread::sleep(Duration::from_millis(300));
         let mut source = LinkSource::new("lantern_audio.link.test", "Lantern Link: test PC").expect("a Link source");
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        let mut hear = Capture::new("lantern_audio.link.test", false).expect("a capture of the Link source");
-        let mut sent = 0usize;
-        let mut sent_peak = 0i32;
-        let mut heard_peak = 0i32;
-        let mut heard_blocks = 0usize;
-        for _ in 0..600 {
+        let (mut sent, mut sent_peak, mut heard_peak, mut heard_blocks, mut opened) = (0usize, 0i32, 0i32, 0usize, 1);
+        let mut first_loud: Option<(Duration, i32, usize)> = None;
+        let mut most_queued_after = 0usize;
+        let from = Instant::now();
+        while from.elapsed() < Duration::from_secs(10) && heard_blocks < 300 {
             while let Some(b) = from_chat.take_block() {
-                sent_peak = sent_peak.max(b.iter().map(|s| (*s as i32).abs()).max().unwrap_or(0));
+                sent_peak = sent_peak.max(peak(&b));
                 source.push(&b);
                 sent += 1;
             }
             while let Some(b) = hear.take_block() {
-                heard_peak = heard_peak.max(b.iter().map(|s| (*s as i32).abs()).max().unwrap_or(0));
-                heard_blocks += 1;
+                let p = peak(&b);
+                if first_loud.is_none() && p > 1000 {
+                    first_loud = Some((from.elapsed(), p, source.queued()));
+                }
+                if first_loud.is_some() {
+                    heard_peak = heard_peak.max(p);
+                    heard_blocks += 1;
+                    most_queued_after = most_queued_after.max(source.queued());
+                }
             }
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            if !hear.alive() {
+                hear = open();
+                opened += 1;
+            }
+            std::thread::sleep(Duration::from_millis(5));
         }
-        println!("LINKSOUND sent {sent} blocks (peak {sent_peak}), heard {heard_blocks} blocks (peak {heard_peak}), queued {}", source.queued());
+        let (at, first_peak, queued_then) = first_loud.unwrap_or((from.elapsed(), 0, 0));
+        println!(
+            "LINKSOUND sent {sent} blocks (peak {sent_peak}), heard {heard_blocks} blocks (peak {heard_peak}) from {} ms, opened {opened} time(s); first sound {first_peak} with {queued_then} queued, at most {most_queued_after} queued after",
+            at.as_millis()
+        );
         assert!(sent > 300, "Chat's sound comes in as blocks");
         assert!(sent_peak > 8000, "the tone in Chat is there at about half volume");
-        assert!(heard_blocks > 300, "the Link source plays");
+        assert!(heard_blocks >= 300, "the Link source plays");
+        assert!(at < Duration::from_secs(5), "heard within one reopening: {} ms", at.as_millis());
         assert!(heard_peak > sent_peak / 2, "the Link source plays the tone it was given");
-        assert!(source.queued() < 48_000, "sound doesn't pile up in the Link source");
+        // What piled up while nobody listened never comes out late or loud.
+        // (At the 96 kHz this check runs at, converting the tone back and
+        // forth can put its peaks up to about 1 dB over what was sent, so
+        // 2 dB is the limit here.)
+        assert!(first_peak <= sent_peak * 5 / 4 && heard_peak <= sent_peak * 5 / 4, "no louder than it was sent: {first_peak}, {heard_peak} against {sent_peak}");
+        assert!(most_queued_after < 9_600, "sound doesn't pile up in the Link source once it plays: {most_queued_after}");
         assert!(from_chat.alive() && hear.alive() && source.alive());
         drop(hear);
         drop(source);
@@ -186,7 +244,9 @@ mod tests {
         // falling back to the default output's sound.
         let mut missing = Capture::new("lantern_audio.mix.not_there", true).expect("a capture is made");
         let mut missing_blocks = 0usize;
-        for _ in 0..400 {
+        // (Longer than a capture waits for its node, so either way of ending
+        // is seen.)
+        for _ in 0..800 {
             while missing.take_block().is_some() {
                 missing_blocks += 1;
             }
@@ -198,5 +258,68 @@ mod tests {
         println!("LINKSOUND missing mix: alive {}, blocks {missing_blocks}", missing.alive());
         assert!(!missing.alive() && missing_blocks == 0, "a missing mix is never read from another device");
         println!("LINKSOUND PASSED");
+    }
+
+    /// Run by tests/pipewire_check.sh with a tone playing into Chat and
+    /// nothing in Music: a capture of Music that is also fed from Chat (as
+    /// when WirePlumber joins it to another device) keeps none of Chat's
+    /// sound, picks up again once only Music feeds it, and ends if it stays
+    /// wrongly linked.
+    #[test]
+    #[ignore]
+    fn live_capture_keeps_only_its_own_node() {
+        use std::time::{Duration, Instant};
+        let peak = |b: &[i16]| b.iter().map(|s| (*s as i32).abs()).max().unwrap_or(0);
+        let name = "lantern_audio.test_only_music";
+        let mut music = Capture::named("lantern_audio.channel.music", true, (name, "Lantern Audio test")).expect("a capture of Music");
+        let pw_link = |args: &[&str]| std::process::Command::new("pw-link").args(args).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
+        let wrong = |on: bool| {
+            for side in ["FL", "FR"] {
+                let (from, to) = (format!("lantern_audio.channel.chat:monitor_{side}"), format!("{name}:input_{side}"));
+                let ok = (0..50).any(|_| {
+                    let done = if on { pw_link(&[&from, &to]) } else { pw_link(&["-d", &from, &to]) };
+                    done || { std::thread::sleep(Duration::from_millis(100)); false }
+                });
+                assert!(ok, "CAPTURE: couldn't {} the extra link", if on { "make" } else { "take away" });
+            }
+        };
+        // Blocks for a while: (how many, loudest).
+        let listen = |c: &mut Capture, ms: u64| {
+            let from = Instant::now();
+            let (mut n, mut most) = (0usize, 0i32);
+            while from.elapsed() < Duration::from_millis(ms) {
+                while let Some(b) = c.take_block() {
+                    n += 1;
+                    most = most.max(peak(&b));
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            (n, most)
+        };
+        let (n, most) = listen(&mut music, 1000);
+        println!("CAPTURE Music alone: {n} blocks, loudest {most}");
+        assert!(n > 100 && most < 50 && music.alive(), "CAPTURE: Music alone should give silence: {n} blocks, loudest {most}");
+        wrong(true);
+        std::thread::sleep(Duration::from_millis(200));
+        // Chat really is playing meanwhile, so the extra link carries it.
+        let mut chat = Capture::named("lantern_audio.channel.chat", true, ("lantern_audio.test_chat", "Lantern Audio test")).expect("a capture of Chat");
+        let (n, most) = listen(&mut music, 1000);
+        let (_, chat_most) = listen(&mut chat, 600);
+        drop(chat);
+        println!("CAPTURE Music with Chat linked in too: {n} blocks, loudest {most} (Chat itself {chat_most})");
+        assert!(chat_most > 8000, "CAPTURE: the tone in Chat should be playing ({chat_most})");
+        assert!(most < 50, "CAPTURE: Chat's sound got into a capture of Music (loudest {most})");
+        wrong(false);
+        std::thread::sleep(Duration::from_millis(300));
+        while music.take_block().is_some() {}
+        let (n, most) = listen(&mut music, 1000);
+        println!("CAPTURE Music alone again: {n} blocks, loudest {most}, alive {}", music.alive());
+        assert!(n > 100 && most < 50 && music.alive(), "CAPTURE: it should pick up again: {n} blocks, loudest {most}");
+        wrong(true);
+        let (n, most) = listen(&mut music, 3600);
+        println!("CAPTURE wrongly linked for 3.6 s: {n} blocks, loudest {most}, alive {}", music.alive());
+        assert!(most < 50 && !music.alive(), "CAPTURE: left wrongly linked it should end, so it's opened again");
+        drop(music);
+        println!("CAPTURE PASSED");
     }
 }

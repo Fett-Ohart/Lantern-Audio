@@ -56,6 +56,7 @@ Column {
         width: parent.width; height: 34; wrapMode: Text.WordWrap; font.pixelSize: 12
         color: MicTest.problem !== "" ? mt.t.danger : mt.t.dim
         text: MicTest.problem !== "" ? MicTest.problem
+            : mt.recording && MicTest.filled === 0 ? "Waiting for your mic. Talk once the bar starts to fill."
             : mt.recording ? "Recording. Talk the way you normally would, for up to 10 seconds."
             : mt.muted ? "Your mic is muted. Unmute it to record."
             : MicTest.takes === 0 ? "Say something and hear how you sound to others."
