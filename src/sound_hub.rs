@@ -749,7 +749,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
         let wait = finishing.is_some_and(|t| t.elapsed() < FINISHING);
         let look = match &want {
             _ if wait => crate::fx::Look { through: crate::fx::taken(&graph), soon: true, ..Default::default() },
-            Some((mixer, ..)) if graph.has_lantern() => extras.look(&graph, &mixer.fx, &ways, Instant::now()),
+            Some((mixer, ..)) if graph.has_lantern() => extras.look(&graph, &mixer.fx, &ways, climbing.is_some() && climbs < 300, Instant::now()),
             _ => {
                 extras = crate::fx::Runner::default();
                 crate::fx::Look::default()
@@ -812,9 +812,11 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             // slow or failed read in the middle must not let it all go.
             if let Some(since) = climbing {
                 silenced = std::mem::take(&mut from_silence);
-                if sg::climb(&graph, &mut mix_changes, &silenced, everyone) && climbs < 300 {
+                if sg::climb(&graph, &mut mix_changes, &silenced, everyone) {
+                    // (Something that isn't linked for this long is still
+                    // held down, only looked at less often.)
                     climbs += 1;
-                    every = CLIMB_STEP;
+                    every = if climbs < 300 { CLIMB_STEP } else { Duration::from_secs(2) };
                 } else if since.elapsed() >= CLIMB_FOR {
                     climbing = None;
                     everyone = false;
@@ -2052,7 +2054,7 @@ mod tests {
         let mut r = crate::fx::Runner::default();
         for _ in 0..3 {
             let mut g = parse(&p.dump().unwrap());
-            let look = r.look(&g, &m.fx, &[], std::time::Instant::now());
+            let look = r.look(&g, &m.fx, &[], false, std::time::Instant::now());
             p.extras(&look.orders).unwrap();
             g.through = look.through;
             for c in sg::plan(&g, &m, None, None) {
@@ -2158,6 +2160,31 @@ mod tests {
             assert!(down.unwrap() < moved.unwrap(), "quiet before it moves");
         }
         assert!(!done.iter().any(|c| matches!(c, Change::Level { id, .. } if *id == voice)), "the mic's level isn't touched");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn opening_with_a_kept_way_never_touches_a_level() {
+        use crate::sound_graph::Change;
+        let dir = std::env::temp_dir().join(format!("lantern-opening-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let conf = dir.join("50-lantern-audio.conf");
+        let m = sg::Mixer::default();
+        crate::pw_config::write_at(&conf, &m.layout(None, None)).unwrap();
+        let mut p = Pretend::new(Some(conf));
+        p.restart().unwrap();
+        let g = parse(&p.dump().unwrap());
+        for c in sg::plan(&g, &m, g.beacn_mic().map(|n| n.name.clone()).as_deref(), sg::listening_device(&g, None).as_deref()) {
+            p.apply(&c).unwrap();
+        }
+        let done = std::sync::Arc::<std::sync::Mutex<Vec<Change>>>::default();
+        let (jobs, reports) = run_worker(Box::new(Dies { p, dies: Default::default(), reads: 0, applied: 0, done: done.clone() }));
+        jobs.send(super::Job::Sync { gentle: Default::default(), ways: vec!["chat".into(), "stream".into()], mixer: Box::new(m), listen: Default::default(), apps: Default::default(), mic_muted: false, mic_from: None, mic_lock: None, fade: false, port: (None, None, vec![]), rate: sg::RateChoice::Auto }).unwrap();
+        assert!(wait_for(&reports, |r| r.graph.as_ref().is_some_and(|g| crate::fx::taken(g) == ["chat", "stream"])), "its ways are put in place");
+        std::thread::sleep(std::time::Duration::from_millis(800));
+        let done = done.lock().unwrap();
+        assert!(!done.iter().any(|c| matches!(c, Change::Level { .. } | Change::Mute { .. })), "{done:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

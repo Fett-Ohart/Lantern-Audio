@@ -1077,12 +1077,14 @@ pub fn climb(g: &Graph, changes: &mut Vec<Change>, silent: &[String], everyone: 
         if mute.unwrap_or(n.muted == Some(true)) || !to.unwrap_or(plays) {
             continue;
         }
-        // Nothing reaches its other end yet, or not from where it should: it
-        // stays down until the sound is really there.
+        // Nothing reaches its other end yet, or it's still to come back from
+        // a lane: it stays down until the sound is really there.
         let unfed = route.is_some_and(|(ch, mix)| {
             let end = format!("{PREFIX}route.{ch}.{mix}.in");
-            let moving = g.by_name(&end).is_some_and(|e| changes.iter().any(|c| matches!(c, Change::Target { id, .. } if *id == e.id)));
-            ch != CHANNELS[0] && (moving || !g.nodes.iter().any(|s| s.sends_to.contains(&end)))
+            let moving = g.by_name(&end).is_some_and(|e| changes.iter().any(|c| matches!(c, Change::Target { id, to } if *id == e.id && !to.starts_with(&format!("{PREFIX}fx.")))));
+            // (A channel that isn't loaded at all has no sound to wait for.)
+            let loaded = CHANNELS.iter().skip(1).position(|c| *c == ch).is_some_and(|i| g.by_name(&pw_config::channel_node(i + 1)).is_some());
+            loaded && (moving || !g.nodes.iter().any(|s| s.sends_to.contains(&end)))
         });
         let hushed = unfed || route.is_some_and(|(ch, mix)| silent.iter().any(|s| s == ch || s == crate::fx::STREAM && mix == MIXES[1]));
         let now = if n.muted == Some(true) || !plays || hushed { 0.0 } else { n.level.unwrap_or(0.0) };
@@ -2188,6 +2190,11 @@ mod tests {
         g.nodes.iter_mut().find(|n| n.name == pw_config::channel_node(1)).unwrap().sends_to.push(end.into());
         let mut c = vec![Change::Level { id, level: 0.55 }];
         assert!(climb(&g, &mut c, &[], false) && c == [Change::Level { id, level: RISE * 2.0 }], "{c:?}");
+        // A channel added back but not loaded doesn't keep it waiting.
+        let mut bare = g.clone();
+        bare.nodes.retain(|n| n.name != pw_config::channel_node(1));
+        bare.nodes.iter_mut().find(|n| n.id == id).unwrap().level = Some(0.55);
+        assert!(!climb(&bare, &mut Vec::new(), &[], false));
         let route = g.by_name(end).unwrap().id;
         assert_eq!((both_ends(&g, id), both_ends(&g, route), both_ends(&g, 9999)), (vec![route, id], vec![route, id], vec![9999]));
     }

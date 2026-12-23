@@ -300,7 +300,9 @@ impl Runner {
     /// second (measured on a real PipeWire: the old link goes before the new
     /// one carries sound). So a lane that was used once stays, and turning
     /// extras on and off only eases their work in and out.
-    pub fn look(&mut self, g: &Graph, fx: &Fx, kept: &[String], now: Instant) -> Look {
+    /// With `hold`, no lane's sound moves over yet: levels are still on their
+    /// way up, and the hole a move leaves would look like sound that's gone.
+    pub fn look(&mut self, g: &Graph, fx: &Fx, kept: &[String], hold: bool, now: Instant) -> Look {
         let mut wanted = fx.lanes();
         for id in kept {
             wanted.entry(id.clone()).or_insert_with(|| LaneSet::kept(id));
@@ -332,7 +334,7 @@ impl Runner {
             }
             // It moves over once the way through runs, and then stays.
             let ear = mic.as_deref().filter(|_| l.set.duck.is_some());
-            let moves = l.sent || warm(g, id, ear) || now.saturating_duration_since(l.since) >= WARM_UP;
+            let moves = l.sent || !hold && (warm(g, id, ear) || now.saturating_duration_since(l.since) >= WARM_UP);
             let through = ready && moves && l.leaving.is_none_or(|t| now.duration_since(t) < EASE_OFF);
             l.sent = through;
             if ear.is_some() {
@@ -399,7 +401,7 @@ mod tests {
     /// One look, the helper told, and the mixer's changes made.
     fn go(p: &mut Pretend, r: &mut Runner, m: &Mixer, now: Instant) -> Look {
         let mut g = parse(&p.dump().unwrap());
-        let look = r.look(&g, &m.fx, &[], now);
+        let look = r.look(&g, &m.fx, &[], false, now);
         let _ = p.extras(&look.orders);
         g.through = look.through.clone();
         let mic = g.beacn_mic().map(|n| n.name.clone());
@@ -517,7 +519,7 @@ mod tests {
             for n in g.nodes.iter_mut().filter(|n| resting.contains(&n.name)) {
                 n.resting = true;
             }
-            let look = r.look(&g, &m.fx, &[], now);
+            let look = r.look(&g, &m.fx, &[], false, now);
             p.extras(&look.orders).unwrap();
             look
         };
@@ -546,7 +548,7 @@ mod tests {
         let t = Instant::now();
         let mut look = |p: &mut Pretend, m: &Mixer| {
             let mut g = parse(&p.dump().unwrap());
-            let look = r.look(&g, &m.fx, &kept, t + EASE_OFF * 9);
+            let look = r.look(&g, &m.fx, &kept, false, t + EASE_OFF * 9);
             p.extras(&look.orders).unwrap();
             g.through = look.through.clone();
             let c = plan(&g, m, g.beacn_mic().map(|n| n.name.clone()).as_deref(), None);
@@ -578,7 +580,7 @@ mod tests {
         let g = parse(&p.dump().unwrap());
         assert!(g.by_name(&sink("chat")).is_some());
         for _ in 0..3 {
-            assert_eq!(r.look(&g, &m.fx, &["chat".into()], Instant::now()), Look::default());
+            assert_eq!(r.look(&g, &m.fx, &["chat".into()], false, Instant::now()), Look::default());
         }
     }
 

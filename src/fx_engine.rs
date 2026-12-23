@@ -463,7 +463,7 @@ mod tests {
             let mut last = String::new();
             while from.elapsed() < Duration::from_secs(20) {
                 let mut g = read(t);
-                let look = r.look(&g, &m.fx, &kept.borrow(), Instant::now());
+                let look = r.look(&g, &m.fx, &kept.borrow(), false, Instant::now());
                 if let Err(e) = t.extras(&look.orders) { last = e }
                 g.through = look.through.clone();
                 let c = sg::plan(&g, m, Some("pretend_mic"), Some("pretend_headphones"));
