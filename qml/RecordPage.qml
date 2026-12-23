@@ -29,17 +29,23 @@ Flickable {
     // Channels muted on the stream are silent in their files too, whether
     // this page is showing or not.
     function mutes() {
-        let m = 0
+        if (streamMuted()) return 0x3fe
+        let m = SoundHub.bleeping ? 2 : 0
         for (let i = 1; i < 9; i++) if (MixState.mutedIn(i, "stream") || MixState.isQuiet(i, 1)) m |= 1 << i
         return m
     }
-    function sendMutes() { if (Recording.recording) Recording.set_mutes(mutes()) }
+    // Everything others hear, muted on Main Out.
+    function streamMuted() { return MixState.mutedIn(0, "stream") || MixState.isQuiet(0, 1) }
+    function sendMutes() { allMuted = streamMuted(); if (Recording.recording || Recording.replaying) Recording.set_mutes(mutes()) }
+    property bool allMuted: false
+    Component.onCompleted: sendMutes()
     Connections { target: MixState.chans; function onDataChanged() { page.sendMutes() } }
     Connections { target: MixState; function onQuietChanged() { page.sendMutes() } }
+    Connections { target: SoundHub; function onBleepingChanged() { page.sendMutes() } }
+    Connections { target: Recording; function onRecordingChanged() { page.sendMutes() } function onReplayingChanged() { page.sendMutes() } }
 
     function start() {
-        if (!Recording.start(JSON.stringify(picked), SoundHub.mic_from, when())) return
-        Recording.set_mutes(mutes())
+        Recording.start(JSON.stringify(picked), SoundHub.mic_from, when(), mutes())
     }
 
     Txt { x: 24; y: 18; text: qsTr("Recording and sounds"); font.pixelSize: 24; font.weight: Font.Bold }
@@ -65,7 +71,7 @@ Flickable {
                     spacing: 8
                     Txt { text: qsTr("Record channels"); font.pixelSize: 16; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
                     Info { name: "record"; anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("Makes a separate sound file for each thing you pick, all starting together, so you can edit them apart. Channels are recorded at full volume, whatever their faders say, but one that's muted on the stream is silent in its file too. Each file takes about 700 MB an hour. If other people's voices are in it, let them know you're recording.") }
+                        text: qsTr("Makes a separate sound file for each thing you pick, all starting together, so you can edit them apart. Channels are recorded at full volume, whatever their faders say, but one that's muted on the stream is silent in its file too, and so is your mic while you bleep it. Each file takes about 700 MB an hour. If other people's voices are in it, let them know you're recording.") }
                 }
                 Flow {
                     width: parent.width; spacing: 18
@@ -76,10 +82,18 @@ Flickable {
                             required property var modelData
                             objectName: "recordpick:" + modelData.id
                             label: modelData.name
-                            checked: Recording.picks.charAt(modelData.id) === "1"
+                            readonly property bool there: modelData.id !== 1 || SoundHub.mic_from !== ""
+                            enabled: there; opacity: there ? 1 : 0.5
+                            checked: there && Recording.picks.charAt(modelData.id) === "1"
                             onToggled: (on) => Recording.pick(modelData.id, on)
                         }
                     }
+                }
+                Txt {
+                    objectName: "record:note"
+                    visible: text !== ""; width: parent.width; wrapMode: Text.WordWrap; color: page.t.accent
+                    text: !page.ready ? "" : page.allMuted ? qsTr("The stream is muted on Main Out, so everything except Your mix is silent in the files and the replay.")
+                        : SoundHub.mic_from === "" ? qsTr("Your Beacn mic isn't plugged in, so it can't be recorded right now.") : ""
                 }
                 Row {
                     spacing: 14
@@ -130,7 +144,7 @@ Flickable {
         Row {
             objectName: "record:where"
             visible: Recording.folder !== ""; spacing: 14
-            Txt { anchors.verticalCenter: parent.verticalCenter; width: Math.min(implicitWidth, 800); elide: Text.ElideMiddle; color: page.t.dim; text: qsTr("Saved in %1").arg(Recording.folder) }
+            Txt { anchors.verticalCenter: parent.verticalCenter; width: Math.min(implicitWidth, 800); elide: Text.ElideMiddle; color: page.t.dim; text: (Recording.recording ? qsTr("Saving in %1") : qsTr("Saved in %1")).arg(Recording.folder) }
             PillButton { objectName: "record:open"; height: 30; text: qsTr("Open the folder"); onClicked: if (!diagnostics.selftest) Qt.openUrlExternally(Recording.folder_url) }
         }
 
@@ -206,12 +220,12 @@ Flickable {
                         danger: SoundHub.bleeping
                         text: qsTr("Hold to bleep")
                         // Held with the mouse, or a second at a time from the keyboard.
-                        onClicked: if (!held.pressed) { SoundHub.bleep(true); tap.restart() }
+                        onClicked: if (!held.pressed) { SoundHub.bleep(1, true); tap.restart() }
                         MouseArea {
                             id: held
                             objectName: "bleep:hold"
                             anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                            onPressed: { tap.stop(); if (SoundHub.bleep(true)) most.restart() }
+                            onPressed: { if (SoundHub.bleep(0, true)) most.restart() }
                             onReleased: page.unbleep()
                             onCanceled: page.unbleep()
                         }
@@ -222,10 +236,10 @@ Flickable {
             }
         }
     }
-    Timer { id: tap; interval: 1000; onTriggered: page.unbleep() }
+    Timer { id: tap; interval: 1000; onTriggered: SoundHub.bleep(1, false) }
     Timer { id: most; interval: 10000; onTriggered: page.unbleep() }
-    function unbleep() { most.stop(); SoundHub.bleep(false) }
-    onVisibleChanged: if (!visible) { changing = -1; if (held.pressed || tap.running) { tap.stop(); unbleep() } }
+    function unbleep() { most.stop(); SoundHub.bleep(0, false) }
+    onVisibleChanged: if (!visible) { changing = -1; tap.stop(); SoundHub.bleep(1, false); unbleep() }
     Timer { interval: 250; repeat: true; running: Recording.playing.indexOf("1") >= 0; onTriggered: Recording.look() }
 
     property int changing: -1

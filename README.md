@@ -45,6 +45,18 @@ Linux.
   one yourself always wins.
 - **Keep my mic's level**, for when other apps keep turning it down, and a
   guide that says whether your voice is loud enough.
+- **Extras for each channel** (Channel page): a six-band equaliser, a noise
+  gate, and turning a channel down while you talk. The Stream mix can have a
+  limiter, so it never gets louder than you set.
+- **Mixer setups:** keep the whole mixer under a name, like one for streaming
+  and one for just you, and switch in one pick. What gets louder in your ears
+  comes up in small steps.
+- **Your own channels and inputs:** take channels off the mixer and bring them
+  back, and play a capture card or a second mic into one.
+- **Recording and sounds:** each channel into its own sound file, an instant
+  replay of the last seconds, eight sound buttons, and a bleep to cover a
+  word. Nothing records until you turn it on, it shows on every page while
+  it's on, and recordings stay on your computer.
 - **A bug report you can read first:** it's only ever copied by you, never
   sent, and leaves out serial numbers, addresses and names.
 

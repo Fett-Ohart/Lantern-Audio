@@ -26,6 +26,8 @@ const KEEP_FREE: u64 = 1_000_000_000;
 /// A sound file's sizes are 32-bit numbers: past this a new part starts
 /// (nearly six hours).
 const MOST_DATA: u64 = 3_900_000_000;
+/// The Stream mix's bit in `Mutes`, after the mixer's channels.
+pub const STREAM: usize = 9;
 /// This much late (frames), a channel is taken to have nothing playing.
 const LATE: u64 = RATE / 5;
 
@@ -179,7 +181,9 @@ impl Feed {
             }
             return Ok(None);
         }
-        if std::mem::take(&mut self.fresh) {
+        // (Also after a stall longer than the source holds sound for: the
+        // part that was lost stays as long as it was.)
+        if std::mem::take(&mut self.fresh) || want > self.frames + new + LATE {
             pad(&mut self.frames, want.saturating_sub(new))?;
         }
         for mut b in blocks {
@@ -199,7 +203,8 @@ impl Feed {
 
 struct Track {
     name: String,
-    /// The mixer's channel, for its mute (none for a whole mix).
+    /// The mixer's channel, for its mute (`STREAM` for the Stream mix, none
+    /// for Your mix).
     chan: Option<usize>,
     feed: Feed,
     wav: Wav,
@@ -243,13 +248,15 @@ pub struct What {
 }
 
 pub enum Job {
-    Start(PathBuf, Vec<What>),
+    /// Record these into this folder, with these muted (as in `Mutes`).
+    Start(PathBuf, Vec<What>, u16),
     Stop,
     /// Keep the last seconds of this node, or stop and forget them.
     Replay(Option<(String, u32)>),
     /// Save them in this folder under this name.
     Save(PathBuf, String),
-    /// The mixer's channels that are muted on the stream, one bit each.
+    /// The mixer's channels that are muted on the stream, one bit each, and
+    /// one for the stream as a whole.
     Mutes(u16),
     Quit,
 }
@@ -314,10 +321,22 @@ impl Recorder {
     }
 
     pub fn replay(&mut self, want: Option<(&str, u32)>, now: Instant) {
-        self.replay = want.map(|(node, secs)| {
-            let most = secs.clamp(5, 300) as usize * RATE as usize * 2;
-            // All its room now, so growing never leaves a copy behind.
-            Replay { feed: Feed::new(node, true, &self.open), clock: Clock::new(now), ring: VecDeque::with_capacity(most + 960), most }
+        let before = self.replay.take();
+        let Some((node, secs)) = want else { return };
+        let most = secs.clamp(5, 300) as usize * RATE as usize * 2;
+        // All its room now, so growing never leaves a copy behind.
+        let ring = || VecDeque::with_capacity(most + 960);
+        self.replay = Some(match before {
+            Some(r) if r.feed.node == node && r.most == most => r,
+            // Longer or shorter: what it holds stays.
+            Some(mut r) if r.feed.node == node => {
+                let mut new = ring();
+                new.extend(r.ring.iter().skip(r.ring.len().saturating_sub(most)));
+                wipe(&mut r.ring);
+                (r.ring, r.most) = (new, most);
+                r
+            }
+            _ => Replay { feed: Feed::new(node, true, &self.open), clock: Clock::new(now), ring: ring(), most },
         });
     }
 
@@ -344,7 +363,9 @@ impl Recorder {
         let (open, mutes) = (&self.open, self.mutes);
         if let Some(r) = &mut self.replay {
             let (ring, most) = (&mut r.ring, r.most);
-            let got = r.feed.pull(r.clock.now(now), now, false, open, &mut |b| {
+            // The stream muted on Main Out is silent here too.
+            let muted = mutes & (1 << STREAM) != 0 && r.feed.node == crate::pw_config::mix_node(1);
+            let got = r.feed.pull(r.clock.now(now), now, muted, open, &mut |b| {
                 ring.extend(b);
                 let over = ring.len().saturating_sub(most);
                 ring.drain(..over);
@@ -409,7 +430,10 @@ pub fn run(mut rec: Recorder, jobs: &mpsc::Receiver<Job>, tell: impl Fn(News)) {
         let job = jobs.recv_timeout(if busy { Duration::from_millis(20) } else { Duration::from_secs(3600) });
         let now = Instant::now();
         let went = match job {
-            Ok(Job::Start(folder, what)) => rec.start(&folder, &what, now),
+            Ok(Job::Start(folder, what, mutes)) => {
+                rec.mutes = mutes;
+                rec.start(&folder, &what, now)
+            }
             Ok(Job::Stop) => {
                 rec.stop();
                 Ok(())
@@ -557,6 +581,59 @@ mod tests {
     }
 
     #[test]
+    fn a_stall_leaves_the_files_as_long_as_the_time_was() {
+        let (d, nodes) = (dir("stall"), Desk::default());
+        for n in ["mic", "music", "quiet"] {
+            nodes.lock().unwrap().insert(n.into(), Some(VecDeque::new()));
+        }
+        let mut r = Recorder::new(desk(&nodes), plenty);
+        let t0 = Instant::now();
+        let all = [what("Mic", "mic", Some(1)), what("Music", "music", None), what("Quiet", "quiet", None)];
+        r.start(&d, &all, t0).unwrap();
+        for i in 1..=300u64 {
+            // Nobody asks for two seconds, and only half of one is kept.
+            let put = |n: &str, b: i16| nodes.lock().unwrap().get_mut(n).unwrap().as_mut().unwrap().push_back(vec![b; 1920]);
+            if !(100..175).contains(&i) {
+                put("mic", 100);
+                put("music", i as i16);
+            }
+            if !(100..200).contains(&i) {
+                r.tick(t0 + Duration::from_millis(i * 20)).unwrap();
+            }
+        }
+        r.stop();
+        let [mic, music, quiet] = ["Mic", "Music", "Quiet"].map(|n| read(&d.join(format!("{n}.wav"))));
+        assert_eq!(mic.len(), 300 * 1920);
+        assert_eq!(music.len(), mic.len());
+        assert!(quiet.len().abs_diff(mic.len()) <= 2 * LATE as usize);
+        assert_eq!(music.iter().position(|s| *s == 250), Some(249 * 1920), "in its own place after it");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_channel_muted_before_the_start_is_silent_from_its_first_sample() {
+        let (d, nodes) = (dir("premuted"), Desk::default());
+        for n in ["mic", "lantern_audio.mix.stream"] {
+            nodes.lock().unwrap().insert(n.into(), Some(VecDeque::from(vec![vec![100; 960]; 4])));
+        }
+        let (tx, rx) = mpsc::channel();
+        tx.send(Job::Start(d.clone(), vec![what("Mic", "mic", Some(1)), what("Mix", "lantern_audio.mix.stream", Some(STREAM))], 1 << 1)).unwrap();
+        tx.send(Job::Quit).unwrap();
+        run(Recorder::new(desk(&nodes), plenty), &rx, |_| {});
+        let (mic, mix) = (read(&d.join("Mic.wav")), read(&d.join("Mix.wav")));
+        assert!(!mic.is_empty() && mic.iter().all(|s| *s == 0) && mix.contains(&100));
+        // The stream muted as a whole: not in the replay either.
+        nodes.lock().unwrap().insert("lantern_audio.mix.stream".into(), Some(VecDeque::from(vec![vec![100; 960]; 4])));
+        let mut r = Recorder::new(desk(&nodes), plenty);
+        r.mutes = 1 << STREAM;
+        r.replay(Some(("lantern_audio.mix.stream", 5)), Instant::now());
+        r.tick(Instant::now()).unwrap();
+        let ring = &r.replay.as_ref().unwrap().ring;
+        assert!(!ring.is_empty() && ring.iter().all(|s| *s == 0));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn a_mic_thats_unplugged_comes_back_in_its_place() {
         let (d, nodes) = (dir("unplugged"), Desk::default());
         nodes.lock().unwrap().insert("mic".into(), Some(VecDeque::new()));
@@ -623,6 +700,13 @@ mod tests {
         let s = read(&p);
         assert_eq!((s.len(), s[0], s[s.len() - 1]), (5 * 96_000, 251, 500));
         assert_eq!(r.save_replay(&d, "R").unwrap().file_name().unwrap(), "R (2).wav", "never over another");
+        // Longer or shorter keeps what's there; another mix doesn't.
+        r.replay(Some(("mix", 10)), t0);
+        assert_eq!(r.held(), Some(5));
+        r.replay(Some(("mix", 5)), t0);
+        assert_eq!((r.held(), r.replay.as_ref().unwrap().ring.back()), (Some(5), Some(&500)));
+        r.replay(Some(("other", 5)), t0);
+        assert_eq!(r.held(), Some(0));
         r.replay(None, t0);
         assert_eq!((r.held(), r.save_replay(&d, "R")), (None, Err(NOTHING_YET)));
         let _ = std::fs::remove_dir_all(&d);

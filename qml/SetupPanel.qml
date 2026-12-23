@@ -30,7 +30,7 @@ Column {
         Txt { text: qsTr("Mixer setup"); font.weight: Font.DemiBold }
         Info {
             name: "setups"; anchors.verticalCenter: parent.verticalCenter
-            text: qsTr("Keeps the mixer's faders, mutes, routing and channel extras under a name, like one for streaming and one for just you. Changes you make go into the one you're using. Your devices' own settings are in Profile, and channel names stay the same everywhere.")
+            text: qsTr("Keeps the mixer's faders, mutes, routing and channel extras under a name, like one for streaming and one for just you. Changes you make go into the one you're using. Switching changes mutes too, so check your Mic channel after. Your devices' own settings are in Profile, and channel names stay the same everywhere.")
         }
     }
     Drop {

@@ -135,7 +135,7 @@ ApplicationWindow {
     // calls the functions below). Elsewhere Qt's tray is used.
     property string trayKind: diagnostics.tray_kind()
     property bool ownTrayHost: diagnostics.tray_host()
-    readonly property string trayToggleText: (window.visible && window.visibility !== Window.Minimized) ? qsTr("Hide Lantern Audio") : Recording.recording ? qsTr("Show Lantern Audio (recording)") : qsTr("Show Lantern Audio")
+    readonly property string trayToggleText: (window.visible && window.visibility !== Window.Minimized) ? qsTr("Hide Lantern Audio") : Recording.recording ? qsTr("Show Lantern Audio (recording)") : Recording.replaying ? qsTr("Show Lantern Audio (replay is on)") : qsTr("Show Lantern Audio")
     readonly property bool trayDemoOn: settings.demo
     function trayToggleDemo() { window.setDemo(!settings.demo) }
     property bool quitting: false
@@ -181,10 +181,13 @@ ApplicationWindow {
     function toggleFromTray() {
         if (window.visible && window.visibility !== Window.Minimized) hideToTray(); else showFromTray()
     }
+    // Recordings get finished and a bleeped mic comes back, however Lantern
+    // Audio ends (logging out and "kill" come by onAboutToQuit).
+    function letGo() { SoundHub.finish(); Recording.finish() }
+    Connections { target: Qt.application; function onAboutToQuit() { window.letGo() } }
     function quitApp() {
         quitting = true
-        SoundHub.bleep(false)
-        Recording.finish()
+        letGo()
         settings.save()
         DeviceHub.save_profiles()
         Qt.quit()
@@ -195,7 +198,7 @@ ApplicationWindow {
 
     onClosing: (close) => {
         if (closeDecision() === "hide") { close.accepted = false; hideToTray() }
-        else { quitting = true; SoundHub.bleep(false); Recording.finish() }
+        else { quitting = true; letGo() }
     }
     onVisibilityChanged: (v) => {
         if (v === Window.Maximized) wasMaximized = true

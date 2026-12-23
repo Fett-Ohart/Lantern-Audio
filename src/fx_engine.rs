@@ -49,7 +49,7 @@ unsafe extern "C" fn run_lane(ctx: *mut c_void, samples: *mut f32, frames: usize
     // SAFETY: as above.
     let (c, sound) = unsafe { (&mut *ctx.cast::<LaneCtx>(), std::slice::from_raw_parts_mut(samples, frames * 2)) };
     if c.lane.rate() != (rate as f32).clamp(8000.0, 192_000.0) {
-        c.lane = Lane::new(rate as f32);
+        c.lane = c.lane.at_rate(rate as f32);
     }
     let talking = c.hears.talking(&c.talking, frames as f32 / c.lane.rate(), Instant::now());
     c.lane.run(sound, &c.params, talking);

@@ -87,6 +87,9 @@ pub struct Talking {
 impl Talking {
     /// The mic's side, for each piece of its sound.
     pub fn tell(&self, talk: &mut Talk, samples: &[f32], rate: f32) {
+        if samples.is_empty() {
+            return; // no sound isn't a sign of life
+        }
         if self.lost.swap(false, Relaxed) {
             *talk = Talk::default();
         }
@@ -131,6 +134,8 @@ impl Hears {
 /// quiet, so music doesn't jump up between words.
 pub struct Talk {
     level: f32,
+    /// The room's own noise (dB): the quietest it has been lately.
+    floor: f32,
     quiet_for: f32,
     on: bool,
 }
@@ -139,11 +144,15 @@ pub struct Talk {
 /// quiet.
 pub const TALK_AT: f32 = -40.0;
 const QUIET_AT: f32 = -46.0;
+/// A voice is this much louder than the room (dB), and the room's noise is
+/// taken to be this much louder every second until something quieter comes.
+const OVER_ROOM: f32 = 10.0;
+const ROOM_UP: f32 = 3.0;
 const TALK_HOLD_S: f32 = 0.7;
 
 impl Default for Talk {
     fn default() -> Self {
-        Talk { level: 0.0, quiet_for: TALK_HOLD_S, on: false }
+        Talk { level: 0.0, floor: -90.0, quiet_for: TALK_HOLD_S, on: false }
     }
 }
 
@@ -157,11 +166,17 @@ impl Talk {
             self.level += a * (s * s - self.level);
         }
         let level = db(self.level.max(0.0).sqrt());
-        if level > TALK_AT {
+        let secs = samples.len() as f32 / rate;
+        // Follow the room, so a fan or a hiss never counts as talking for
+        // good.
+        self.floor = (self.floor + ROOM_UP * secs).min(level).max(-90.0);
+        let at = TALK_AT.max(self.floor + OVER_ROOM);
+        if level > at {
             self.on = true;
             self.quiet_for = 0.0;
-        } else if level < QUIET_AT {
-            self.quiet_for += samples.len() as f32 / rate;
+        } else {
+            // Just under it counts slower: that may be a soft word.
+            self.quiet_for += if level < at + QUIET_AT - TALK_AT { secs } else { secs / 3.0 };
             if self.quiet_for > TALK_HOLD_S {
                 self.on = false;
             }
@@ -298,6 +313,19 @@ fn ease(now: f32, to: f32, up: f32, down: f32) -> f32 {
 }
 
 impl Lane {
+    /// The same work at another sample rate: how far it had turned things
+    /// down stays, so nothing jumps up.
+    pub fn at_rate(&self, rate: f32) -> Self {
+        let mut l = Lane::new(rate);
+        (l.bands, l.gate, l.duck, l.open, l.heard) = (self.bands, self.gate, self.duck, self.open, self.heard);
+        (l.quiet_for, l.was_ducking, l.total) = (self.quiet_for, self.was_ducking, self.total);
+        (l.limiting, l.ceiling) = (self.limiting, self.ceiling);
+        for b in 0..BANDS {
+            l.filters[b].set(b, l.bands[b], l.rate);
+        }
+        l
+    }
+
     pub fn new(rate: f32) -> Self {
         let rate = if rate.is_finite() { rate.clamp(8000.0, 192_000.0) } else { 48000.0 };
         let mut l = Lane {
@@ -558,6 +586,49 @@ mod tests {
         assert!(t.hear(&vec![0.0; 19200], RATE), "still talking after 0.4 s of quiet");
         assert!(!t.hear(&vec![0.0; 48000], RATE));
         assert!(!t.hear(&[f32::NAN, f32::INFINITY], RATE));
+    }
+
+    #[test]
+    fn a_noisy_room_never_counts_as_talking_for_good() {
+        let mono = |a: f32, secs: f32| -> Vec<f32> { tone(200.0, a, secs).into_iter().step_by(2).collect() };
+        for room in [-43.0, -38.0, -30.0] {
+            let mut t = Talk::default();
+            t.hear(&mono(gain(room + 3.0), 20.0), RATE); // (a tone's level is 3 dB under its peak)
+            assert!(!t.hear(&mono(gain(room + 3.0), 0.1), RATE), "{room}");
+            for _ in 0..3 {
+                assert!(t.hear(&mono(gain(room + 20.0), 0.4), RATE), "a voice over it: {room}");
+                assert!(!t.hear(&mono(gain(room + 3.0), 2.5), RATE), "and its end: {room}");
+            }
+        }
+        // Long talk with short breaks holds all the way.
+        let mut t = Talk::default();
+        for i in 0..60 {
+            assert!(t.hear(&mono(gain(-20.0), 0.8), RATE) && t.hear(&mono(gain(-60.0), 0.2), RATE), "{i}");
+        }
+        // No sound at all isn't a sign of life.
+        let (t, mut h, mut talk) = (Talking::default(), Hears::default(), Talk::default());
+        t.tell(&mut talk, &mono(0.3, 0.2), RATE);
+        let now = Instant::now();
+        assert!(h.talking(&t, 0.02, now));
+        t.tell(&mut talk, &[], RATE);
+        assert!(!h.talking(&t, 1.0, now));
+    }
+
+    #[test]
+    fn another_sample_rate_never_lets_go_of_a_dip() {
+        let p = Params::default();
+        p.duck_on.store(true, Relaxed);
+        p.duck_by.set(20.0);
+        p.bands[0].set(-12.0);
+        let mut l = Lane::new(RATE);
+        let mut s = tone(1000.0, 0.5, 1.0);
+        l.run(&mut s, &p, true);
+        let before = end_level(&s);
+        let mut l = l.at_rate(44100.0);
+        assert_eq!((l.rate(), l.bands[0]), (44100.0, -12.0));
+        let mut s = tone(1000.0, 0.5, 0.1);
+        l.run(&mut s, &p, true);
+        assert!(s.iter().all(|x| db(x.abs()) < before + 1.0));
     }
 
     #[test]

@@ -21,7 +21,7 @@ Column {
     Connections { target: Qt.application; function onAboutToQuit() { MicTest.forget() } }
     Timer { interval: 50; repeat: true; running: mt.recording || mt.playing; onTriggered: MicTest.tick() }
 
-    function record() { MicTest.record(SoundHub.beacn_mic(), SoundHub.beacn_output(), DeviceHub.current_id.indexOf("demo:") === 0) }
+    function record() { gainAt = gainNow; MicTest.record(SoundHub.beacn_mic(), SoundHub.beacn_output(), DeviceHub.current_id.indexOf("demo:") === 0) }
 
     Row {
         spacing: 8
@@ -54,7 +54,8 @@ Column {
     // 3 dB at a time, as the mic may be heard in the headphones.
     readonly property var gain: ({ id: DeviceHub.current_id, v: JSON.parse(DeviceHub.spec("mic.gain")) }).v
     readonly property real gainNow: ({ r: DeviceHub.revision, v: DeviceHub.value("mic.gain") }).v
-    readonly property real gainNext: Math.max(gain.min, Math.min(gain.max, gainNow + MicTest.suggest))
+    readonly property real gainNext: Math.max(gain.min, Math.min(gain.max, gainAt + MicTest.suggest))
+    property real gainAt: 0             // what it was for the newest recording
     property bool mine: true            // the recording is this page's mic
     property real goal: NaN
     Timer {
@@ -70,6 +71,7 @@ Column {
         const to = gainNext
         MicTest.stop()
         MicTest.suggest = 0
+        gainAt = to
         if (to > gainNow) { goal = to; easing.start() } else DeviceHub.set_value("mic.gain", to)
     }
     PillButton {
@@ -86,6 +88,8 @@ Column {
         text: MicTest.problem !== "" ? MicTest.problem
             : mt.recording ? qsTr("Recording. Talk the way you normally would, for up to 10 seconds.")
             : mt.muted ? qsTr("Your mic is muted. Unmute it to record.")
+            : MicTest.takes > 0 && MicTest.suggest !== 0 && mt.gainNow !== mt.gainAt ? qsTr("You've changed the gain since. Record again to check.")
+            : MicTest.suggest > 0 && mt.gainAt >= mt.gain.max && MicTest.level !== "silent" ? qsTr("You're a bit quiet, and the gain is already at its most. Sit closer to the mic, then record again.")
             : MicTest.takes === 0 ? qsTr("Talk normally for 10 seconds. Lantern Audio then plays it back and suggests your input gain.")
             : MicTest.suggest > 0 && MicTest.level !== "silent" ? qsTr("You're a bit quiet. Turn the gain up, then record again to check.")
             : MicTest.suggest < 0 ? qsTr("You're a bit loud. Turn the gain down, then record again to check.")

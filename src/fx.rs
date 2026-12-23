@@ -211,15 +211,20 @@ fn used(g: &Graph, id: &str) -> bool {
 }
 
 /// How long a lane that's being turned off gets to ease back to doing
-/// nothing before sound goes straight again (30 dB at the steps in
-/// src/dsp.rs, and a little).
-const EASE_OFF: Duration = Duration::from_millis(1500);
+/// nothing before sound goes straight again (80 dB, a shut gate, at
+/// the steps in src/dsp.rs, and a little).
+const EASE_OFF: Duration = Duration::from_millis(2200);
+
+/// How long a lane that isn't working yet is looked at often.
+const HURRY: Duration = Duration::from_secs(15);
 
 struct Lane {
     set: LaneSet,
     /// The mixer's sound goes through it, so it can do its work.
     live: bool,
     leaving: Option<Instant>,
+    /// When it was last working, or asked for.
+    since: Instant,
 }
 
 /// Follows the settings and the graph from one look to the next.
@@ -237,6 +242,9 @@ pub struct Look {
     pub through: Vec<String>,
     /// Something is under way: look again soon.
     pub soon: bool,
+    /// Lanes that were working and stopped by themselves: what they held
+    /// down must not come back all at once.
+    pub lost: Vec<String>,
 }
 
 impl Runner {
@@ -246,7 +254,7 @@ impl Runner {
         // has to wait for the next sound restart.
         wanted.retain(|id, _| g.by_name(&sink(id)).is_some());
         for (id, set) in &wanted {
-            let l = self.lanes.entry(id.clone()).or_insert_with(|| Lane { set: set.clone(), live: false, leaving: None });
+            let l = self.lanes.entry(id.clone()).or_insert_with(|| Lane { set: set.clone(), live: false, leaving: None, since: now });
             l.set = set.clone();
             l.leaving = None;
         }
@@ -264,8 +272,16 @@ impl Runner {
                 out.soon = true;
             }
             let through = ready && l.leaving.is_none_or(|t| now.duration_since(t) < EASE_OFF);
+            if l.live && !ready {
+                out.lost.push(id.clone());
+            }
             l.live = through && used;
-            out.soon |= !l.live;
+            if l.live {
+                l.since = now;
+            }
+            // (Not for ever: with nothing ticked to go to the stream, its
+            // lane never gets any work.)
+            out.soon |= !l.live && now.saturating_duration_since(l.since) < HURRY;
             if through {
                 out.through.push(id.clone());
             }
@@ -411,12 +427,24 @@ mod tests {
         let _ = p.extras(&Orders::default());
         let look = go(&mut p, &mut r, &m, t);
         assert!(look.through.is_empty() && !heard_through(&mut p, "game") && !heard_through(&mut p, STREAM));
+        assert_eq!(look.lost, ["game", STREAM], "said once, so they come back gently");
+        assert!(go(&mut p, &mut r, &m, t).lost.is_empty());
         // And back through once it's there again, flat to begin with.
         p.helper_fails = false;
         go(&mut p, &mut r, &m, t);
         let look = go(&mut p, &mut r, &m, t);
         assert!(look.through.len() == 2 && look.orders.lanes["game"] == LaneSet::default());
         assert!(heard_through(&mut p, "game"));
+    }
+
+    #[test]
+    fn a_lane_nothing_goes_to_isnt_looked_at_often_for_ever() {
+        let (mut p, mut r, mut m) = (loaded("idle"), Runner::default(), Mixer::default());
+        m.routes[1] = "00000000".into();
+        m.fx.limit = true;
+        let t = Instant::now();
+        assert!(go(&mut p, &mut r, &m, t).soon && go(&mut p, &mut r, &m, t).soon);
+        assert!(!go(&mut p, &mut r, &m, t + HURRY).soon);
     }
 
     #[test]

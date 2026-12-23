@@ -302,6 +302,8 @@ QtObject {
         o.deckLock = deckLock
         o.fx = fx
         o.gone = gone
+        // Not kept: tells SoundHub to take what gets louder in small steps.
+        o.gentle = helped || Object.keys(goals).length > 0
         return o
     }
     // Put back what was saved. SoundHub has already checked every value.
@@ -333,6 +335,8 @@ QtObject {
     // gets louder in the person's own ears comes up a little at a time.
     property var goals: ({})
     property var sets: ({})
+    // Something other than a hand on a fader is turning one up.
+    property bool helped: false
     function showSetup(text) {
         if (text === "") return false
         const o = JSON.parse(text), up = {}, from = {}
@@ -348,7 +352,8 @@ QtObject {
         if (Object.keys(up).length > 0) glide.start()
         else glide.stop()
         sender.stop()
-        SoundHub.update_mixer(JSON.stringify(snapshot()))
+        // Gentle even when no fader moves: Main Out may be coming back.
+        SoundHub.update_mixer(JSON.stringify(Object.assign(snapshot(), { gentle: true })))
         return true
     }
     property Timer glide: Timer {

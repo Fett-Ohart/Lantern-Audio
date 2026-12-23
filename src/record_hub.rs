@@ -48,9 +48,9 @@ pub mod qobject {
 
         /// Record these: a JSON list of {id, name}, with the ids in `picks`'
         /// order. `mic` is the mixer's mic (a node name) and `when` the time
-        /// for the folder's name.
+        /// for the folder's name; `mutes` as for `set_mutes`.
         #[qinvokable]
-        fn start(self: Pin<&mut Recording>, tracks: &QString, mic: &QString, when: &QString) -> bool;
+        fn start(self: Pin<&mut Recording>, tracks: &QString, mic: &QString, when: &QString, mutes: i32) -> bool;
 
         #[qinvokable]
         fn stop(self: Pin<&mut Recording>);
@@ -229,7 +229,7 @@ fn tracks(list: &str, mic: &str) -> Vec<What> {
         let (node, sink, chan) = match id {
             0 => (pw_config::mix_node(0), true, None),
             1 if pw_config::usable_node_name(mic) => (mic.to_string(), false, Some(1)),
-            9 => (pw_config::mix_node(1), true, None),
+            9 => (pw_config::mix_node(1), true, Some(recorder::STREAM)),
             i if (2..=CHANNELS.len()).contains(&i) => (pw_config::channel_node(i - 1), true, Some(i)),
             _ => continue,
         };
@@ -253,6 +253,8 @@ pub struct RecordingRust {
     saved: Saved,
     path: Option<PathBuf>,
     jobs: Option<mpsc::Sender<Job>>,
+    /// The folder of a recording that's about to start.
+    starting: Option<PathBuf>,
     thread: Option<std::thread::JoinHandle<()>>,
     players: [Option<Child>; PADS],
     /// Self-test: which would be playing.
@@ -282,6 +284,7 @@ impl Default for RecordingRust {
             saved,
             path,
             jobs: None,
+            starting: None,
             thread: None,
             players: Default::default(),
             pretend: [false; PADS],
@@ -329,6 +332,11 @@ impl qobject::Recording {
         match n {
             News::Recording(s) => {
                 self.as_mut().set_seconds(s.unwrap_or(0) as i32);
+                if s.is_some()
+                    && let Some(f) = self.as_mut().rs().starting.take()
+                {
+                    self.as_mut().show_folder(&f);
+                }
                 self.set_recording(s.is_some());
             }
             News::Holding(h) => {
@@ -347,7 +355,7 @@ impl qobject::Recording {
         self.set_folder_url(QString::from(&address(p)));
     }
 
-    pub fn start(mut self: Pin<&mut Self>, list: &QString, mic: &QString, when: &QString) -> bool {
+    pub fn start(mut self: Pin<&mut Self>, list: &QString, mic: &QString, when: &QString, mutes: i32) -> bool {
         self.as_mut().set_problem(QString::default());
         let what = tracks(&list.to_string(), &mic.to_string());
         if what.is_empty() {
@@ -359,8 +367,8 @@ impl qobject::Recording {
         if folder.exists() {
             folder = base.join("Recordings").join(format!("{when} 2"));
         }
-        self.as_mut().show_folder(&folder);
-        self.send(Job::Start(folder, what))
+        self.as_mut().rs().starting = Some(folder.clone());
+        self.send(Job::Start(folder, what, (mutes & 0x3ff) as u16))
     }
 
     pub fn stop(self: Pin<&mut Self>) {
@@ -393,8 +401,6 @@ impl qobject::Recording {
     }
 
     pub fn set_mutes(self: Pin<&mut Self>, mutes: i32) {
-        // (The thread is there from the first recording on; `start` in the
-        // page sends them right after it.)
         if self.rust().jobs.is_some() {
             self.send(Job::Mutes((mutes & 0x3ff) as u16));
         }
@@ -594,7 +600,7 @@ mod tests {
     fn what_to_record_comes_from_the_short_list_only() {
         let t = tracks(r#"[{"id":0,"name":"Your mix"},{"id":1,"name":"Mic"},{"id":3,"name":"Tunes"},{"id":9,"name":"Stream mix"},{"id":10,"name":"x"},{"id":4},7]"#, "alsa_input.mic");
         let got: Vec<_> = t.iter().map(|w| (w.name.as_str(), w.node.as_str(), w.sink, w.chan)).collect();
-        assert_eq!(got, [("Your mix", "lantern_audio.mix.you", true, None), ("Mic", "alsa_input.mic", false, Some(1)), ("Tunes", "lantern_audio.channel.music", true, Some(3)), ("Stream mix", "lantern_audio.mix.stream", true, None)]);
+        assert_eq!(got, [("Your mix", "lantern_audio.mix.you", true, None), ("Mic", "alsa_input.mic", false, Some(1)), ("Tunes", "lantern_audio.channel.music", true, Some(3)), ("Stream mix", "lantern_audio.mix.stream", true, Some(recorder::STREAM))]);
         assert!(tracks(r#"[{"id":1,"name":"Mic"}]"#, "").is_empty(), "no mic to record");
         assert_eq!(address(Path::new("/home/a b/ü")), "file:///home/a%20b/%C3%BC");
         assert!(when_ok("2026-12-23 14-05-11").is_some() && when_ok("../x").is_none() && when_ok("").is_none());

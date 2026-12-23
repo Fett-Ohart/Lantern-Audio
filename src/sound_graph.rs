@@ -654,6 +654,12 @@ impl SoundSaved {
     }
 
     /// Whether the person has this channel (the device file's numbering).
+    /// Where sound from a channel that was taken away plays: System, else
+    /// the first one there is (the device file's numbering).
+    pub fn stand_in(&self) -> Option<usize> {
+        [5].into_iter().chain(1..CHANNELS.len()).find(|c| self.has_channel(*c))
+    }
+
     pub fn has_channel(&self, c: usize) -> bool {
         (1..CHANNELS.len()).contains(&c) && !self.mixer.gone[c + 1]
     }
@@ -985,8 +991,8 @@ pub fn fades(g: &Graph, changes: &mut Vec<Change>) -> Vec<Fade> {
         let moves = changes.iter().any(|c| matches!(c, Change::Target { id: i, .. } if i == id));
         let to = changes.iter().find_map(|c| match c {
             Change::Level { id: i, level } if i == id => Some(*level),
-            _ => n.level,
-        });
+            _ => None,
+        }).or(n.level);
         if let (true, false, Some(from), Some(to)) = (fits, moves, n.level, to) {
             out.push(Fade { id: *id, mute: *on, from: from.clamp(0.0, 1.0), to: to.clamp(0.0, 1.0) });
         }
@@ -1011,20 +1017,78 @@ pub fn hold_raise(g: &Graph, changes: &mut Vec<Change>, leaving: Option<&str>) -
     true
 }
 
+/// Whatever makes something quieter goes first, so nothing is heard at an old
+/// level on its way to a new one (a route opened before its fader is down).
+pub fn quieter_first(g: &Graph, changes: &mut [Change]) {
+    changes.sort_by_key(|c| match c {
+        Change::Mute { on, .. } | Change::SourceMute { on, .. } => !on,
+        Change::Level { id, level } => g.nodes.iter().find(|n| n.id == *id).and_then(|n| n.level).is_some_and(|l| *level >= l),
+        _ => true,
+    });
+}
+
+/// The most a fader in the person's own ears goes up in one step when it
+/// wasn't their hand that moved it (about 3 dB, further down more).
+const RISE: f32 = 0.05;
+
+/// Hold back whatever would get louder in the person's own ears by more than
+/// a step: Main Out, and each channel's way into Your mix. The channels in
+/// `silent` were just silent, whatever the graph says. True while there's
+/// more to come.
+pub fn climb(g: &Graph, changes: &mut Vec<Change>, silent: &[String]) -> bool {
+    let mut more = false;
+    let off = pw_config::off_node();
+    for n in &g.nodes {
+        let route = n.name.strip_prefix(PREFIX).and_then(|r| r.strip_prefix("route.")).and_then(|r| r.strip_suffix(".out")).and_then(|r| r.strip_suffix(MIXES[0])).and_then(|r| r.strip_suffix('.'));
+        if route.is_none() && n.name != format!("{PREFIX}listen.out") {
+            continue;
+        }
+        let mute = changes.iter().find_map(|c| matches!(c, Change::Mute { id, .. } if *id == n.id).then_some(matches!(c, Change::Mute { on: true, .. })));
+        let to = changes.iter().find_map(|c| match c {
+            Change::Target { id, to } if *id == n.id => Some(*to != off),
+            _ => None,
+        });
+        let plays = n.sends_to.iter().any(|t| *t != off);
+        if mute.unwrap_or(n.muted == Some(true)) || !to.unwrap_or(plays) {
+            continue;
+        }
+        let hushed = route.is_some_and(|r| silent.iter().any(|s| s == r));
+        let now = if n.muted == Some(true) || !plays || hushed { 0.0 } else { n.level.unwrap_or(0.0) };
+        let at = changes.iter().position(|c| matches!(c, Change::Level { id, .. } if *id == n.id));
+        let want = at.and_then(|i| if let Change::Level { level, .. } = changes[i] { Some(level) } else { None }).or(n.level);
+        if want.is_some_and(|w| w > now + RISE + 0.005) {
+            let step = Change::Level { id: n.id, level: now + RISE };
+            match at {
+                Some(i) => changes[i] = step,
+                None => changes.push(step),
+            }
+            more = true;
+        }
+    }
+    more
+}
+
 /// The changes that bring the Studio's second-port loopbacks in line with
 /// the person's choice: the mix going out, and the channel its sound plays
 /// into. Only what differs is changed.
 pub fn plan_port(g: &Graph, port: &pw_config::PortRoutes) -> Vec<Change> {
     let mut out = Vec::new();
     for (name, _, _, (from, to)) in port.all() {
-        if let Some(n) = g.by_name(&format!("{name}.in"))
-            && !g.nodes.iter().any(|s| s.name == from && s.sends_to.contains(&n.name))
+        let hears = g.by_name(&format!("{name}.in")).filter(|n| !g.nodes.iter().any(|s| s.name == from && s.sends_to.contains(&n.name)));
+        let plays = g.by_name(&format!("{name}.out")).filter(|n| n.sends_to != [to.clone()]);
+        // Both change: it plays nowhere while it moves, so one input is
+        // never heard in another one's channel.
+        if let (Some(_), Some(n)) = (hears, plays)
+            && to != pw_config::off_node()
+            && !n.sends_to.is_empty()
+            && n.sends_to != [pw_config::off_node()]
         {
+            out.push(Change::Target { id: n.id, to: pw_config::off_node() });
+        }
+        if let Some(n) = hears {
             out.push(Change::Target { id: n.id, to: from });
         }
-        if let Some(n) = g.by_name(&format!("{name}.out"))
-            && n.sends_to != [to.clone()]
-        {
+        if let Some(n) = plays {
             out.push(Change::Target { id: n.id, to });
         }
     }
@@ -2011,6 +2075,64 @@ mod tests {
     }
 
     #[test]
+    fn a_big_change_reaches_the_persons_ears_in_small_steps() {
+        let (mut p, mut m) = loaded("climb");
+        m.quiet[0] = "1000".into();
+        (m.you[3], m.you[4], m.you[5]) = (0.2, 0.9, 0.5);
+        m.routes[0] = "01101111".into(); // Browser isn't in Your mix
+        sync(&mut p, &m);
+        let level = |p: &mut Pretend, n: &str| {
+            let g = parse(&p.dump().unwrap());
+            let n = g.by_name(n).unwrap();
+            if n.muted == Some(true) || n.sends_to == [pw_config::off_node()] { 0.0 } else { n.level.unwrap() }
+        };
+        // Main Out comes back, Music goes up, Browser gets ticked, Game goes down.
+        m.quiet[0] = "0000".into();
+        (m.you[3], m.you[5]) = (0.6, 0.3);
+        m.routes[0] = "01111111".into();
+        let watch = ["listen.out", "route.music.you.out", "route.browser.you.out", "route.game.you.out", "route.system.you.out"].map(|n| format!("{PREFIX}{n}"));
+        let mut was: Vec<f32> = watch.iter().map(|n| level(&mut p, n)).collect();
+        assert_eq!((was[0], was[2]), (0.0, 0.0));
+        let mut silent = vec!["system".to_string()];
+        let system = was[4];
+        for turn in 0..60 {
+            let g = parse(&p.dump().unwrap());
+            let mic = g.beacn_mic().map(|n| n.name.clone());
+            let mut c = plan(&g, &m, mic.as_deref(), listening_device(&g, None).as_deref());
+            let more = climb(&g, &mut c, &std::mem::take(&mut silent));
+            quieter_first(&g, &mut c);
+            // Nothing is ever heard louder than a step more, not even
+            // between two changes.
+            for x in &c {
+                p.apply(x).unwrap();
+                for (i, n) in watch.iter().enumerate() {
+                    assert!(level(&mut p, n) <= was[i] + RISE + 0.001, "{n} {} to {}", was[i], level(&mut p, n));
+                }
+            }
+            was = watch.iter().map(|n| level(&mut p, n)).collect();
+            if turn == 0 {
+                assert!(was[4] < 0.06 && system > 0.4, "System starts again from silence");
+            }
+            if !more {
+                break;
+            }
+        }
+        let want = [m.you[0], 0.6, 0.9, 0.3, system];
+        assert!(was.iter().zip(want).all(|(a, b)| (a - b).abs() < 0.01), "{was:?}");
+        assert!(sync(&mut p, &m).is_empty());
+    }
+
+    #[test]
+    fn a_channel_taken_away_leaves_its_apps_to_another_one() {
+        let mut s = SoundSaved::default();
+        assert_eq!(s.stand_in(), Some(5));
+        s.mixer.gone[6] = true;
+        assert_eq!(s.stand_in(), Some(1));
+        s.mixer.gone = [false, false, true, true, true, true, true, true, true].into();
+        assert_eq!(s.stand_in(), None);
+    }
+
+    #[test]
     fn channels_taken_away_are_silent_and_saved() {
         let m = Mixer::from_json(&json!({ "gone": [true, true, false, true, "x", false, false, false, true] }));
         assert_eq!(m.gone, [false, false, false, true, false, false, false, false, true], "never Main Out or Mic");
@@ -2061,6 +2183,16 @@ mod tests {
             done
         };
         assert_eq!((bad(true), bad(false)), (vec![Change::Mute { id: 1, on: true }], vec![]));
+        // Another channel changing first doesn't hide its new level: it comes
+        // back at that one, not at the old louder one.
+        (m.you_muted[3], m.you[2]) = (true, 0.1);
+        let c = look(&mut p, &m).1;
+        apply_all(&mut p, &c);
+        let f = look(&mut p, &m).2;
+        p.fade(&f);
+        (m.you_muted[3], m.you[3], m.you[2]) = (false, 0.0, 0.3);
+        let f = look(&mut p, &m).2;
+        assert_eq!(f.iter().map(|f| (f.id, f.to)).collect::<Vec<_>>(), [(id("lantern_audio.route.music.you.out"), 0.0)]);
         // Muting everything at once is instant.
         m.quiet = vec!["1000".into(); 9];
         assert!(look(&mut p, &m).2.is_empty());
@@ -2372,6 +2504,45 @@ mod tests {
         assert_eq!(r(&read(&mut t)), Some((Some(false), true)), "LIVE: after fading in");
         assert!(settle(&mut t, &m) && took < Duration::from_millis(900), "LIVE: a fade took {took:?}");
         println!("LIVE ok   a channel fades out and in, and ends where it should ({} ms)", took.as_millis());
+        // A setup that brings Main Out back and a channel up: small steps, as
+        // the app's own thread makes them.
+        (m.quiet[0], m.you[5]) = ("1000".into(), 0.1);
+        assert!(settle(&mut t, &m));
+        (m.quiet[0], m.you[5]) = ("0000".into(), 0.6);
+        let loud = |g: &Graph, n: &str| g.by_name(n).map_or(0.0, |n| if n.muted == Some(true) { 0.0 } else { n.level.unwrap_or(0.0) });
+        let both = ["lantern_audio.listen.out", "lantern_audio.route.game.you.out"];
+        let (start, mut was, mut turns) = (Instant::now(), both.map(|n| loud(&read(&mut t), n)), 0);
+        loop {
+            let g = read(&mut t);
+            let mut c = plan(&g, &m, Some("pretend_mic"), Some("pretend_headphones"));
+            let more = climb(&g, &mut c, &[]);
+            quieter_first(&g, &mut c);
+            for x in &c {
+                t.apply(x).unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(120));
+            let now = both.map(|n| loud(&read(&mut t), n));
+            assert!(now.iter().zip(was).all(|(a, b)| *a <= b + RISE + 0.01), "LIVE: from {was:?} to {now:?}");
+            (was, turns) = (now, turns + 1);
+            if !more {
+                break;
+            }
+            assert!(turns < 60, "LIVE: still climbing at {now:?}");
+        }
+        assert!(settle(&mut t, &m) && close(Some(was[1]), 0.6), "LIVE: climbed to {was:?}");
+        println!("LIVE ok   a louder setup comes up in small steps ({turns} in {} ms)", start.elapsed().as_millis());
+        // A bleep mutes the mic for everyone else straight away.
+        let g = read(&mut t);
+        let ids: Vec<u32> = MIXES[1..].iter().filter_map(|x| g.by_name(&format!("{PREFIX}route.mic.{x}.out"))).map(|n| n.id).collect();
+        let start = Instant::now();
+        for id in &ids {
+            t.apply(&Change::Mute { id: *id, on: true }).unwrap();
+        }
+        let took = start.elapsed();
+        let g = read(&mut t);
+        assert!(ids.len() == 4 && ids.iter().all(|i| g.nodes.iter().any(|n| n.id == *i && n.muted == Some(true))));
+        assert!(took < Duration::from_millis(600) && settle(&mut t, &m), "LIVE: the bleep took {took:?}");
+        println!("LIVE ok   a bleep mutes the mic for everyone else in {} ms", took.as_millis());
         let quiet = |t: &mut Real, mic: Option<&str>| {
             for _ in 0..20 {
                 let g = read(t);

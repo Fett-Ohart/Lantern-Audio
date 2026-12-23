@@ -111,7 +111,7 @@ Flickable {
             visible: page.sel > 1; x: 296; y: 38; spacing: 10
             PillButton { objectName: "removechannel"; text: qsTr("Remove this channel"); onClicked: MixState.setGone(page.sel, true) }
             Info { name: "removechannel"; anchors.verticalCenter: parent.verticalCenter
-                text: qsTr("Takes the channel off the mixer and out of your computer's sound settings. It goes silent at once, and its apps play through your default output again. Its settings are kept: \"Add a channel\" on the Mixer page brings it back. Removing System also turns off using it as your default output.") }
+                text: qsTr("Takes the channel off the mixer and out of your computer's sound settings. It goes silent at once, and its apps move to your System channel, coming up slowly. Its settings are kept: \"Add a channel\" on the Mixer page brings it back. Removing System also turns off using it as your default output.") }
         }
         Txt { x: 20; y: 92; text: qsTr("Colour"); color: page.t.dim; font.pixelSize: 12 }
         Row {
@@ -279,7 +279,7 @@ Flickable {
             Row {
                 visible: page.sel > 1; spacing: 8
                 Txt { text: qsTr("Also plays an input"); color: page.t.dim; font.pixelSize: 12 }
-                Info { name: "inputpick"; text: qsTr("Puts a capture card, a second mic or anything else plugged in as an input on this channel. Up to two channels can have one. If it's a mic and you listen on speakers, mute this channel in your mix, or the speakers can squeal.") }
+                Info { name: "inputpick"; text: qsTr("Puts a capture card, a second mic or anything else plugged in as an input on this channel. Up to two channels can have one. If it's a mic and you listen on speakers, mute this channel in your mix, or the speakers can squeal. \"Mute the mic\" only mutes a Beacn mic, so mute this channel to silence another one.") }
             }
             Drop {
                 id: inputPick
@@ -289,7 +289,7 @@ Flickable {
                 readonly property string now: ({ v: MixState.inputs, n: MixState.inputOf(page.sel) }).n
                 readonly property var list: MixState.inputs.list
                 readonly property bool lost: now !== "" && !list.some((x) => x.name === now)
-                enabled: !page.demo && (SoundHub.state === "on" || now !== "") && (now !== "" || MixState.inputs.picked.length < 2)
+                enabled: !page.demo && (SoundHub.state === "on" || now !== "") && (now !== "" || MixState.inputs.picked.filter((p) => !MixState.gone[p.channel]).length < 2)
                 opacity: enabled ? 1 : 0.5
                 model: [qsTr("No input")].concat(list.map((x) => x.label)).concat(lost ? [qsTr("Your input (unplugged)")] : [])
                 function shown() { return now === "" ? 0 : lost ? list.length + 1 : list.findIndex((x) => x.name === now) + 1 }

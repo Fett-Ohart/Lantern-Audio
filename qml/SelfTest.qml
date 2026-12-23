@@ -896,7 +896,7 @@ Item {
             check("a channel goes off the mixer", MixState.gone[3] && MixState.selected === 0 && !shown(find("strip:3")) && shown(find("addchannel")) && shown(find("addchannel:3")) && !shown(find("addchannel:4")))
             check("off the knobs and the lists too", MixState.knobs.indexOf(3) < 0 && MixState.deck.indexOf(3) >= 0 && MixState.places.length === 6)
         })
-        waitFor("its app plays through the default output again, and a restart is asked for", function () { return SoundHub.rename_pending && MixState.liveApps.find((a) => a.name === "Music player").channel === 0 },
+        waitFor("its app moves to System, and a restart is asked for", function () { return SoundHub.rename_pending && MixState.liveApps.find((a) => a.name === "Music player").channel === 6 },
                 function () { return SoundHub.rename_pending + " " + SoundHub.apps_json })
         shot("midnight-mixer-channel-gone")
         step("", function () {
@@ -978,10 +978,19 @@ Item {
         step("", function () {
             find("pads:clear").clicked()
             check("a sound can be taken off", find("pad:0").empty && !shown(find("pads:change")))
-            check("a bleep covers a live mic", find("bleep").enabled && SoundHub.bleep(true) && SoundHub.bleeping)
+            check("a bleep covers a live mic", find("bleep").enabled && SoundHub.bleep(0, true) && SoundHub.bleeping)
         })
         waitFor("the mic's own sound is muted for others meanwhile", function () { return SoundHub.mic_heard_now() === 0 }, function () { return SoundHub.mic_heard_now() })
-        step("", function () { SoundHub.bleep(false) })
+        step("", function () {
+            SoundHub.bleep(2, true)
+            SoundHub.bleep(2, false)
+            check("a shortcut's end never cuts short a held button", SoundHub.bleeping && find("recordpage").mutes() === 2, find("recordpage").mutes())
+            MixState.toggleMute(0, "stream")
+            check("the stream muted on Main Out is said on the page", shown(find("record:note")) && find("recordpage").mutes() === 1022, find("recordpage").mutes())
+            MixState.toggleMute(0, "stream")
+            check("and gone after", !shown(find("record:note")))
+            SoundHub.bleep(0, false)
+        })
         waitFor("and comes back after", function () { return !SoundHub.bleeping && SoundHub.mic_heard_now() > 0 }, function () { return SoundHub.mic_heard_now() })
         step("", function () {
             find("recordpage").contentY = 0

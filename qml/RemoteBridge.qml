@@ -71,6 +71,7 @@ Item {
         rising = goals
     }
     property var wrote: ({})
+    onRisingChanged: MixState.helped = Object.keys(rising).length > 0
     function step(i, v) {
         // Main Out's own fader is how loud the person hears: it moves
         // alone, so a key for that never changes the stream.
@@ -84,7 +85,7 @@ Item {
         onTriggered: if (Object.keys(bridge.rising).length === 0) stop(); else bridge.climb()
     }
 
-    Timer { id: unbleep; interval: 1000; onTriggered: SoundHub.bleep(false) }
+    Timer { id: unbleep; interval: 1000; onTriggered: SoundHub.bleep(2, false) }
     // Gives "ok", "ok <text>" or "no <why>".
     function act(text) {
         let a
@@ -100,7 +101,7 @@ Item {
             return now < 0 ? "no There's no Beacn mic to mute right now." : now === 1 ? "ok Muted" : "ok Unmuted"
         }
         if (a.do === "bleep") {
-            if (bridge.demo || !SoundHub.bleep(true)) return "no There's no live mic to bleep right now."
+            if (bridge.demo || !SoundHub.bleep(2, true)) return "no There's no live mic to bleep right now."
             unbleep.restart()
             return "ok"
         }
@@ -111,6 +112,7 @@ Item {
         if (a.do === "sound") {
             if (a.pad === 0) { Recording.stop_sounds(); return "ok" }
             if (bridge.demo || SoundHub.state !== "on") return "no Lantern Audio's sound devices aren't on."
+            if (MixState.gone[Recording.pads_channel]) return "no The channel the sounds play in was removed. Pick another one on the Recording page."
             return Recording.press(a.pad - 1) ? "ok" : "no " + (Recording.problem || "There's nothing on that sound button yet.")
         }
         if (a.do === "swap") return MixState.swapListening(bridge.demo) ? "ok" : "no There's no second listening device to swap to."
