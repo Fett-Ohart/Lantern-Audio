@@ -20,6 +20,8 @@ Flickable {
     // The whole list goes at once, so a device missing from it reads as
     // unplugged.
     onDevicesChanged: FirmwareUpdate.seen_all(devices.filter((d) => d.demo !== true && d.serial).map((d) => d.serial + "\t" + (d.firmware || "") + "\t" + d.model).join("\n"))
+    // A pretend Mix's knob or button was used on this page.
+    signal mixInput(string id, bool turn, int index, int value)
     readonly property var t: Theme.c
     // A device that can't be opened for lack of permission brings up the
     // allow button; it stays up afterwards to show how it went, until the
@@ -192,6 +194,15 @@ Flickable {
             width: Math.min(parent.width, 760)
         }
 
+        // A picked Mix or Mix Create that works: its screen, knobs and
+        // settings. (Not one that couldn't be opened.)
+        MixPanel {
+            objectName: "mixpanel"
+            visible: page.mixPicked && page.devices.some((d) => d.id === DeviceHub.current_id && d.error === "")
+            width: parent.width
+            onInput: (id, turn, index, value) => page.mixInput(id, turn, index, value)
+        }
+
         // Firmware backup for the picked device (read-only). It stays while
         // the device is away in its firmware mode.
         FirmwarePanel {
@@ -202,48 +213,6 @@ Flickable {
             width: Math.min(parent.width, 760)
         }
 
-        // Settings for a picked Mix or Mix Create
-        Txt {
-            objectName: "mixnotsent"
-            visible: page.mixPicked && DeviceHub.current_id.indexOf("demo:") !== 0
-            width: Math.min(parent.width, 760); wrapMode: Text.WordWrap; color: page.t.dim
-            text: "These settings show here but can't be sent to a real Mix yet."
-        }
-        Flow {
-            visible: page.mixPicked
-            width: parent.width; spacing: 14
-            Section {
-                title: "Screen and buttons"; group: "display"; width: implicitWidth; height: implicitHeight
-                Column {
-                    spacing: 10
-                    Row {
-                        spacing: 10
-                        Knob { key: "display.brightness"; label: "Screen" }
-                        Knob { key: "buttons.brightness"; label: "Buttons" }
-                        Column { spacing: 6; anchors.verticalCenter: parent.verticalCenter
-                            Txt { text: "Dim the screen after"; font.pixelSize: 11; color: page.t.dim }
-                            KeyDrop { key: "display.dim_after"; width: 160 } }
-                    }
-                    Txt { text: "Button colour"; font.pixelSize: 11; color: page.t.dim }
-                    Swatches { key: "buttons.color" }
-                    Toggle { visible: DeviceHub.current_kind === "mixcreate"; key: "faders.touch"; label: "Touch-sensitive faders" }
-                }
-            }
-            Section {
-                title: "Knob colours"; group: "knobs"; width: implicitWidth; height: implicitHeight
-                Column {
-                    spacing: 8
-                    Txt { text: "Knob 1"; font.pixelSize: 11; color: page.t.dim }
-                    Swatches { key: "knob1.color" }
-                    Txt { text: "Knob 2"; font.pixelSize: 11; color: page.t.dim }
-                    Swatches { key: "knob2.color" }
-                    Txt { text: "Knob 3"; font.pixelSize: 11; color: page.t.dim }
-                    Swatches { key: "knob3.color" }
-                    Txt { text: "Knob 4"; font.pixelSize: 11; color: page.t.dim }
-                    Swatches { key: "knob4.color" }
-                }
-            }
-        }
         Txt {
             visible: !page.mixPicked && DeviceHub.current_kind !== ""
             text: "Settings for a Mic or Studio are on the Mic and Headphones pages."; color: page.t.faint

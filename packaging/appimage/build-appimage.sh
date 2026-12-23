@@ -64,7 +64,8 @@ PATH="$plugindir:$PATH" "$LINUXDEPLOY" --appdir "$app" \
 # plugins they load: without the EGL one, Qt Quick has no OpenGL on a
 # Wayland session and can't draw the window. The xdg-shell plugin (the
 # window protocol every Wayland desktop speaks) and the bradient title bar
-# (for desktops that don't draw one) are added too if they're missing.
+# (for desktops that don't draw one) are added too if they're missing. So is
+# the JPEG plugin, which makes the pictures for a Mix's screen.
 # Asked of $QMAKE first, so it's the same Qt the plugin bundles.
 qt_query() { "${QMAKE:-qmake6}" -query "$1" 2>/dev/null || qtpaths6 --query "$1" 2>/dev/null || true; }
 qtplugins=$(qt_query QT_INSTALL_PLUGINS)
@@ -72,7 +73,8 @@ qtplugins=$(qt_query QT_INSTALL_PLUGINS)
 added=
 for p in wayland-graphics-integration-client/libqt-plugin-wayland-egl.so \
     wayland-shell-integration/libxdg-shell.so \
-    wayland-decoration-client/libbradient.so; do
+    wayland-decoration-client/libbradient.so \
+    imageformats/libqjpeg.so; do
     if [ ! -e "$app/usr/plugins/$p" ]; then
         install -Dm755 "$qtplugins/$p" "$app/usr/plugins/$p"
         added="$added $app/usr/plugins/$p"

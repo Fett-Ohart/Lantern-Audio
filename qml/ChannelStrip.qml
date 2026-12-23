@@ -47,7 +47,34 @@ Panel {
             Rectangle { visible: s.t.glow; anchors.fill: parent; anchors.margins: -3; radius: 4; color: Qt.rgba(s.cc.r, s.cc.g, s.cc.b, 0.25) }
         }
     }
-    Icon { name: "lock"; color: s.t.faint; width: 14; height: 14; anchors.horizontalCenter: parent.horizontalCenter; y: 48 }
+    // Muted some other way than the two buttons below (from a Mix, or on
+    // the Channel page).
+    Txt { objectName: "quiet:" + s.idx; visible: text !== ""; text: MixState.quietText(s.idx); y: 47; x: 6; width: parent.width - 12; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
+        font.pixelSize: 11; font.weight: Font.DemiBold; color: s.t.danger }
+    Icon {
+        id: lockIcon
+        objectName: "striplock:" + s.idx
+        readonly property bool on: MixState.deckLock[s.idx]
+        readonly property bool can: on || (MixState.onDeck(s.idx) && MixState.lockedCount < MixState.maxLocked)
+        visible: MixState.quiet[s.idx] === "0000"
+        name: "lock"; color: on || (can && lockArea.containsMouse) ? s.t.accent : s.t.faint; width: 14; height: 14; anchors.horizontalCenter: parent.horizontalCenter; y: 48
+        function flip() { if (can) MixState.setDeckLock(s.idx, !on) }
+        MouseArea { id: lockArea; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: lockIcon.flip() }
+        activeFocusOnTab: true
+        Accessible.role: Accessible.CheckBox
+        Accessible.name: "Keep " + s.ch.name + " on every page of a Mix Create"
+        Accessible.checkable: true
+        Accessible.checked: on
+        Accessible.onPressAction: flip()
+        Accessible.onToggleAction: flip()
+        Keys.onSpacePressed: flip()
+        Keys.onReturnPressed: flip()
+        Keys.onEnterPressed: flip()
+        Rectangle {
+            visible: lockIcon.activeFocus; anchors.fill: parent; anchors.margins: -4; radius: 6
+            color: "transparent"; border.width: 1; border.color: s.t.accent
+        }
+    }
     Row {
         x: 14; y: 66; spacing: 11
         Fader {

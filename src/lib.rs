@@ -6,7 +6,8 @@
 //! kept for testing. The window changes a Mic's or Studio's settings, each
 //! one checked first (see `crate::beacn_model::checked_change`), and
 //! beacn-lib's guard lets only setting changes through, never firmware
-//! commands (see `crate::usb_backend`). Nothing sends images to a display.
+//! commands (see `crate::usb_backend`). A Mix's or Mix Create's screen gets
+//! pictures only through `crate::mix_link`.
 
 mod app_instance;
 mod app_settings;
@@ -35,11 +36,16 @@ mod link_net;
 mod link_live;
 mod link_router;
 mod meters;
+mod mix_deck;
+mod mix_draw;
+mod mix_link;
+mod mix_surface;
 mod link_audio;
 pub(crate) use lantern_link::link_udp;
 mod profiles;
 mod pw_config;
 mod schema;
+mod second_port;
 mod sound_graph;
 mod sound_hub;
 mod twins;
@@ -242,6 +248,9 @@ fn open_window() -> i32 {
         // Qt 6.5 and later look here by default; Qt 6.4 needs telling, or the
         // window's own parts (Theme, faders, meters) can't be found.
         engine.as_mut().add_import_path(&QString::from("qrc:/qt/qml"));
+        // The window's copy of a Mix's screen.
+        // SAFETY: the live engine, on the main thread; the pointer isn't kept.
+        unsafe { mix_draw::add_pictures(std::ptr::from_mut(engine.as_mut().get_unchecked_mut()).cast()) };
         engine.load(&QUrl::from("qrc:/qt/qml/LanternAudio/qml/Main.qml"));
     }
     // SAFETY: main thread, after the window was loaded (or failed to).

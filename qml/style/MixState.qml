@@ -48,10 +48,119 @@ QtObject {
     }
     function appsShown(demo) { return demo ? demoApps : liveAppNames }
 
-    readonly property var knobChoices: ["Knob: mute all", "Knob: mute stream", "Knob: mute yours"]
-    readonly property var pressChoices: ["Press: mute stream", "Press: mute all", "Press: mute yours"]
-    readonly property var mainKnob: ["Stream mix", "Recording 2", "Recording 3"]
-    readonly property var mainPress: ["Your mix", "Stream mix"]
+    // What pressing a knob, and the button under it on a Mix Create, mutes.
+    // src/mix_surface.rs holds the same lists in the same order. "Stream" is
+    // everything other people hear: the Stream mix, voice chat and the
+    // recordings (on Main Out, only the Stream mix). Main Out has only the
+    // first three.
+    readonly property var knobChoices: ["Knob: mute all", "Knob: mute stream", "Knob: mute yours", "Knob: stream only", "Knob: chat only", "Knob: recordings"]
+    readonly property var pressChoices: ["Button: stream", "Button: all", "Button: yours", "Button: stream only", "Button: chat only", "Button: recordings"]
+    readonly property var mainKnob: knobChoices.slice(0, 3)
+    readonly property var mainPress: pressChoices.slice(0, 3)
+    readonly property string pressHelp: "What pressing a knob on a Mix or Mix Create mutes, and the button under it on a Mix Create. Stream means everything other people hear: the Stream mix, voice chat and the recordings. Stream only, chat only and recordings mute just that one. On Main Out, mute all silences everything, and stream is just the Stream mix."
+
+    // Each channel's extra mutes, one letter each: everywhere, only the
+    // Stream mix, only voice chat, only the recordings.
+    property var quiet: ["0000", "0000", "0000", "0000", "0000", "0000", "0000", "0000", "0000"]
+    // The channels on a Mix's or Mix Create's knobs, in order, and which of
+    // them keep their knob on every page.
+    property var deck: [0, 1, 2, 3, 4, 5, 6, 7, 8]
+    property var deckLock: [false, false, false, false, false, false, false, false, false]
+    readonly property int maxLocked: 3
+    onQuietChanged: changed()
+    onDeckChanged: changed()
+    onDeckLockChanged: changed()
+
+    function isQuiet(i, which) { return quiet[i].charAt(which) === "1" }
+    function setQuiet(i, which, on) {
+        var q = quiet.slice()
+        q[i] = q[i].substring(0, which) + (on ? "1" : "0") + q[i].substring(which + 1)
+        quiet = q
+    }
+    // Is the channel silent in Your mix, or in everything others hear?
+    function mutedIn(i, which) {
+        return isQuiet(i, 0) || chans.get(i)[which === "you" ? "youMuted" : "streamMuted"]
+    }
+    // A few words about a channel's extra mutes, or "".
+    function quietText(i) {
+        if (isQuiet(i, 0)) return "Muted everywhere"
+        var out = []
+        if (isQuiet(i, 1)) out.push("Stream")
+        if (isQuiet(i, 2)) out.push("Chat")
+        if (isQuiet(i, 3)) out.push("Recordings")
+        return out.length ? out.join(", ") + " muted" : ""
+    }
+    // A mute from the hardware (the numbers are src/mix_surface.rs's).
+    function pressMute(i, what) {
+        if (what === 0) {
+            // Everywhere, and back to just how it was before. Muted by hand
+            // in both mixes counts as muted everywhere, so this unmutes it.
+            var c = chans.get(i)
+            if (!isQuiet(i, 0) && c.youMuted && c.streamMuted) { chans.setProperty(i, "youMuted", false); chans.setProperty(i, "streamMuted", false) }
+            else setQuiet(i, 0, !isQuiet(i, 0))
+        }
+        else if (what === 1) toggleMute(i, "stream")
+        else if (what === 2) toggleMute(i, "you")
+        else setOnly(i, what - 2)
+    }
+    // "Only" mutes: with everything others hear muted already, unmute that
+    // part and keep the other parts muted.
+    function setOnly(i, which) {
+        if (mutedIn(i, "stream")) {
+            splitAll(i)
+            chans.setProperty(i, "streamMuted", false)
+            for (var w = 1; w <= 3; w++) setQuiet(i, w, w !== which)
+        }
+        else setQuiet(i, which, !isQuiet(i, which))
+    }
+    // "Muted everywhere" as both mixes muted, before one of them changes.
+    function splitAll(i) {
+        if (!isQuiet(i, 0)) return
+        setQuiet(i, 0, false)
+        chans.setProperty(i, "youMuted", true)
+        chans.setProperty(i, "streamMuted", true)
+    }
+
+    // Listen on the other device (each keeps its own volume).
+    property int demoListen: 0         // demo mode's pretend pair
+    function swapListening(demo) {
+        if (demo) { demoListen = 1 - demoListen; return true }
+        var level = SoundHub.swap_listening()
+        if (level < 0) return false
+        setOneLevel(0, "you", level)
+        return true
+    }
+
+    // Your mix moved to another device by itself (one was plugged in or
+    // unplugged) or by a pick, and that one has its own level.
+    property Connections listenWatch: Connections {
+        target: SoundHub
+        function onListening_level(level) { mix.setOneLevel(0, "you", level) }
+    }
+
+    // The knobs' list: add or take out a channel, move it, lock it.
+    function onDeck(i) { return deck.indexOf(i) >= 0 }
+    function setOnDeck(i, on) {
+        if (on === onDeck(i)) return
+        deck = on ? deck.concat([i]) : deck.filter((c) => c !== i)
+        if (!on && deckLock[i]) setDeckLock(i, false)
+    }
+    function moveOnDeck(i, by) {
+        var at = deck.indexOf(i), to = at + by
+        if (at < 0 || to < 0 || to >= deck.length) return
+        var d = deck.slice()
+        d.splice(at, 1)
+        d.splice(to, 0, i)
+        deck = d
+    }
+    readonly property int lockedCount: deckLock.filter((l) => l).length
+    function setDeckLock(i, on) {
+        if (on && lockedCount >= maxLocked) return false
+        var l = deckLock.slice()
+        l[i] = on
+        deckLock = l
+        return true
+    }
 
     // Mixes the channels can be sent to, and which channels go to each.
     // One letter per channel after Main Out: 1 = sent, 0 = not.
@@ -84,6 +193,8 @@ QtObject {
     // Listening volume: only how loud you hear, never the Stream mix).
     function setOneLevel(i, which, v) { chans.setProperty(i, which, clamp(v)) }
     function toggleMute(i, which) {
+        // Muted everywhere: unmute just this one.
+        splitAll(i)
         var k = which === "you" ? "youMuted" : "streamMuted"
         chans.setProperty(i, k, !chans.get(i)[k])
     }
@@ -113,6 +224,9 @@ QtObject {
             o.colors.push(c.colorSlot); o.linked.push(c.linked); o.knob.push(c.knob); o.press.push(c.press)
         }
         for (var r = 0; r < routes.count; r++) o.routes.push(routes.get(r).on)
+        o.quiet = quiet
+        o.deck = deck
+        o.deckLock = deckLock
         return o
     }
     // Put back what was saved. SoundHub has already checked every value.
@@ -131,15 +245,19 @@ QtObject {
             if (o.knob && typeof o.knob[i] === "number") chans.setProperty(i, "knob", o.knob[i])
             if (o.press && typeof o.press[i] === "number") chans.setProperty(i, "press", o.press[i])
         }
+        if (Array.isArray(o.quiet) && o.quiet.length === 9) quiet = o.quiet
+        if (Array.isArray(o.deck)) deck = o.deck
+        if (Array.isArray(o.deckLock) && o.deckLock.length === 9) deckLock = o.deckLock
         for (var r = 0; r < routes.count; r++)
             if (o.routes && typeof o.routes[r] === "string") routes.setProperty(r, "on", o.routes[r])
     }
 
-    // Send changes to SoundHub a moment after the last one, so dragging a
-    // fader doesn't flood PipeWire.
+    // Send changes to SoundHub a few times a second while they keep coming,
+    // so dragging a fader or turning a knob doesn't flood PipeWire but is
+    // still heard as it moves.
     property bool ready: false
     property Timer sender: Timer { interval: 150; onTriggered: SoundHub.update_mixer(JSON.stringify(mix.snapshot())) }
-    function changed() { if (ready) sender.restart() }
+    function changed() { if (ready && !sender.running) sender.start() }
     property Connections chanWatch: Connections { target: mix.chans; function onDataChanged() { mix.changed() } }
     property Connections routeWatch: Connections { target: mix.routes; function onDataChanged() { mix.changed() } }
     // "Mute the mic" on a real Mic or Studio: the device has no mute of its

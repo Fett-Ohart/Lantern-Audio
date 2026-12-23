@@ -14,6 +14,7 @@ use crate::demo_backend::DemoBackend;
 use crate::device_api::{DeviceBackend, DeviceError, DeviceEvent, DeviceInfo, DeviceKind};
 use crate::profiles::{Profile, ProfileStore, keepable};
 use crate::schema::{spec_for, specs_for};
+use crate::second_port::{self, SecondPort};
 use crate::twins::{Place, Twins};
 use beacn_lib::audio::messages::Message;
 use serde_json::Value;
@@ -336,6 +337,10 @@ pub struct Hub {
     /// name. They wait for the person to say yes in the window. One entry
     /// per device, so a profile put on two Studios asks for both.
     phantom_ask: Vec<(String, String)>,
+    /// What each real Studio last said about its second port, by device id.
+    ports: HashMap<String, SecondPort>,
+    /// The pretend second computers of pretend Studios, once changed.
+    demo_ports: HashMap<String, SecondPort>,
 }
 
 /// How much louder headphones get per step when a profile raises them.
@@ -343,7 +348,12 @@ pub const RAMP_STEP_DB: f64 = 3.0;
 
 /// The settings that make headphones louder all at once, so a profile or a
 /// reset only ever raises them in steps.
-pub const RISES: [&str; 2] = ["headphones.level", "headphones.monitor"];
+pub const RISES: [&str; 3] = ["headphones.level", "headphones.monitor", PORT_VOLUME];
+
+/// How loud a Studio's second port plays in the headphones (0 to 100), and
+/// whether it does.
+const PORT_VOLUME: &str = "studio.link_monitor_volume";
+const PORT_HEARD: &str = "studio.link_monitor";
 
 /// How far the volume goes down first when a profile changes something else
 /// that can make headphones louder (their type, or more EQ).
@@ -421,6 +431,7 @@ impl Hub {
     }
 
     pub fn set_scanned(&mut self, devices: Vec<DeviceInfo>) {
+        self.ports.retain(|id, _| devices.iter().any(|d| &d.id == id));
         self.scan.set_devices(devices);
         self.fix_current();
     }
@@ -480,7 +491,50 @@ impl Hub {
         self.scan.take_notice()
     }
 
+    /// What a real Studio said about its second port.
+    pub fn usb_second_port(&mut self, id: &str, port: SecondPort) {
+        if self.scan.device(id).is_some_and(|d| d.kind == DeviceKind::Studio) {
+            self.ports.insert(id.to_string(), port);
+        }
+    }
+
+    /// The second port of a device as JSON for the window. Only a Studio
+    /// has one; a pretend Studio shows a pretend second computer.
+    pub fn second_port_json(&self, id: &str) -> String {
+        let Some(dev) = self.devices().into_iter().find(|d| d.id == id && d.kind == DeviceKind::Studio) else {
+            return second_port::unknown_json().to_string();
+        };
+        if dev.pretend {
+            return self.demo_ports.get(id).cloned().unwrap_or_else(second_port::demo).to_json().to_string();
+        }
+        match self.ports.get(id) {
+            Some(p) if dev.problem.is_none() => p.to_json().to_string(),
+            _ => second_port::unknown_json().to_string(),
+        }
+    }
+
+    /// Move an app on a Studio's second computer to another channel (0
+    /// main, 1 to 4 Link 1 to 4). A pretend Studio's moves happen here; for
+    /// a real one this gives the name to send, and shows the move at once
+    /// until the Studio is read again.
+    pub fn move_port_app(&mut self, id: &str, shown: &str, channel: u8) -> Result<Option<String>, &'static str> {
+        let dev = self.devices().into_iter().find(|d| d.id == id && d.kind == DeviceKind::Studio).ok_or(second_port::APP_GONE)?;
+        if second_port::channel_from(channel).is_none() || dev.problem.is_some() {
+            return Err(second_port::NOT_MOVED);
+        }
+        if dev.pretend {
+            let p = self.demo_ports.entry(id.to_string()).or_insert_with(second_port::demo);
+            return if p.moved(shown, channel) { Ok(None) } else { Err(second_port::APP_GONE) };
+        }
+        let p = self.ports.get_mut(id).ok_or(second_port::APP_GONE)?;
+        let raw = p.app_to_move(shown).ok_or(second_port::APP_GONE)?.raw.clone();
+        p.moved(shown, channel);
+        p.note = None;
+        Ok(Some(raw))
+    }
+
     pub fn usb_gone(&mut self, id: &str) {
+        self.ports.remove(id);
         self.scan.remove(id);
         self.forget_places();
         self.fix_current();
@@ -640,9 +694,23 @@ impl Hub {
                 self.rise(dev, "headphones.level", to);
             }
         }
+        // A Studio's second port starting to play in the headphones comes in
+        // from silence too.
+        let port_on = values.iter().any(|(k, v)| k == PORT_HEARD && want(k) && *v > 0.5) && self.read(&dev.id, PORT_HEARD).is_ok_and(|cur| cur < 0.5);
+        let mut port_to = None;
+        if port_on && let Ok(cur) = self.read(&dev.id, PORT_VOLUME) {
+            port_to = Some(values.iter().find(|(k, _)| k == PORT_VOLUME && want(k)).map_or(cur, |(_, v)| *v));
+            if cur > 0.0 && let Err(e) = self.write(&dev.id, PORT_VOLUME, 0.0) {
+                log::warn!("the second port couldn't be turned down first on {}: {e}", dev.id);
+                port_to = None;
+            }
+        }
         for (key, v) in values {
-            if !want(&key) || (louder && key == "headphones.level") {
+            if !want(&key) || (louder && key == "headphones.level") || (port_on && key == PORT_VOLUME) {
                 continue;
+            }
+            if port_on && port_to.is_none() && key == PORT_HEARD {
+                continue; // never on at an unknown volume
             }
             match self.read(&dev.id, &key) {
                 Ok(cur) if key == "studio.phantom" && v > 0.5 && cur < 0.5 => {
@@ -660,6 +728,9 @@ impl Hub {
                 }
                 _ => {}
             }
+        }
+        if let Some(to) = port_to {
+            self.rise(dev, PORT_VOLUME, to);
         }
     }
 
@@ -869,7 +940,9 @@ impl Hub {
         let keys = backend.keys(id)?;
         let mut changed = 0;
         for s in specs_for(kind).iter().filter(|s| s.group == group && keys.contains(&s.key)) {
-            if s.key == "mic.mute" {
+            // Driverless mode changes how the Studio's second port shows up
+            // on the other computer; only its own question changes it.
+            if s.key == "mic.mute" || s.key == "studio.driverless" {
                 continue;
             }
             let cur = self.read(id, s.key)?;
@@ -923,6 +996,25 @@ impl Hub {
         serde_json::Value::Array(list).to_string()
     }
 
+    /// The Mix and Mix Creates that work now, with their settings by key,
+    /// for `MixDeck`: [{id, kind, settings}].
+    pub fn mixes_json(&self) -> String {
+        let list: Vec<_> = self
+            .devices()
+            .into_iter()
+            .filter(|d| !d.kind.has_audio() && d.problem.is_none())
+            .map(|d| {
+                let settings: serde_json::Map<String, Value> =
+                    specs_for(d.kind).iter().filter_map(|s| Some((s.key.to_string(), self.read(&d.id, s.key).ok()?.into()))).collect();
+                // Which connection this is: one opened again knows nothing
+                // of what was sent before, and the change here says so.
+                let link = crate::mix_link::out(&d.id).map_or(0, |o| o.generation);
+                serde_json::json!({ "id": d.id, "kind": d.kind.code(), "link": link, "settings": settings })
+            })
+            .collect();
+        Value::Array(list).to_string()
+    }
+
     /// Every setting of a device with its current value, as a JSON object
     /// keyed by setting key.
     pub fn settings_json(&self, id: &str) -> String {
@@ -957,6 +1049,7 @@ fn demo_profiles() -> ProfileStore {
         }
         for kind in [DeviceKind::Mix, DeviceKind::MixCreate] {
             s.record(kind, "display.brightness", bright);
+            // Only a Mix Create has lights; a Mix leaves this out.
             s.record(kind, "buttons.color", colour);
         }
     }
@@ -1345,6 +1438,48 @@ mod tests {
     }
 
     #[test]
+    fn a_studios_second_port_shows_only_for_that_studio() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Studio), None);
+        h.usb_found(real("1-2", DeviceKind::Mic), None);
+        let unknown: Value = serde_json::from_str(&h.second_port_json("usb:1-1")).unwrap();
+        assert_eq!(unknown["known"], false);
+        let p = SecondPort::from_links(Some(vec![beacn_lib::audio::LinkedApp {
+            channel: beacn_lib::audio::LinkChannel::Link2,
+            name: "Game".into(),
+        }]));
+        h.usb_second_port("usb:1-1", p.clone());
+        h.usb_second_port("usb:1-2", p.clone()); // a Mic has none
+        let j: Value = serde_json::from_str(&h.second_port_json("usb:1-1")).unwrap();
+        assert_eq!((j["known"].clone(), j["connected"].clone(), j["apps"][0]["channelName"].clone()), (true.into(), true.into(), "Link 2".into()));
+        let mic: Value = serde_json::from_str(&h.second_port_json("usb:1-2")).unwrap();
+        assert_eq!(mic["known"], false);
+        // Unplugged: forgotten, and a new Studio at the same place starts
+        // with nothing known.
+        h.usb_gone("usb:1-1");
+        h.usb_found(real("1-1", DeviceKind::Studio), None);
+        let again: Value = serde_json::from_str(&h.second_port_json("usb:1-1")).unwrap();
+        assert_eq!(again["known"], false);
+        // A pretend Studio shows a pretend second computer, whose apps move.
+        h.set_demo(true);
+        let id = h.demo_mut().unwrap().plug(DeviceKind::Studio);
+        let demo: Value = serde_json::from_str(&h.second_port_json(&id)).unwrap();
+        assert_eq!(demo["connected"], true);
+        assert_eq!(demo["apps"].as_array().unwrap().len(), 3);
+        assert_eq!(h.move_port_app(&id, "Game", 4), Ok(None));
+        let demo: Value = serde_json::from_str(&h.second_port_json(&id)).unwrap();
+        assert_eq!(demo["apps"][0]["channelName"], "Link 4");
+        assert!(h.move_port_app(&id, "Game", 5).is_err() && h.move_port_app(&id, "Nobody", 1).is_err());
+        // A real Studio: the name to send is the one the second computer
+        // sent; the move shows at once.
+        h.usb_second_port("usb:1-1", p.clone());
+        assert_eq!(h.move_port_app("usb:1-1", "Game", 3), Ok(Some("Game".to_string())));
+        let j: Value = serde_json::from_str(&h.second_port_json("usb:1-1")).unwrap();
+        assert_eq!(j["apps"][0]["channel"], 3);
+        assert!(h.move_port_app("usb:1-2", "Game", 1).is_err(), "a Mic has no second port");
+    }
+
+    #[test]
     fn json_for_the_window() {
         let mut h = Hub::default();
         h.set_demo(true);
@@ -1680,6 +1815,41 @@ mod tests {
         }
         assert_eq!(h.read("usb:1-1", "headphones.monitor"), Ok(0.0));
         assert!(h.shown_profiles().active().values(DeviceKind::Studio).contains(&("headphones.monitor".into(), 0.0)));
+    }
+
+    /// A profile that starts playing the Studio's second port in the
+    /// headphones brings it in from silence.
+    #[test]
+    fn a_profile_brings_the_second_port_in_gently() {
+        let mut h = studio_hub();
+        h.write("usb:1-1", PORT_VOLUME, 80.0).unwrap();
+        h.write("usb:1-1", PORT_HEARD, 1.0).unwrap();
+        settle(&mut h);
+        h.create_profile("Quiet").unwrap();
+        h.write("usb:1-1", PORT_HEARD, 0.0).unwrap();
+        settle(&mut h);
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        let out = h.take_outbox();
+        let sent: Vec<&str> = out.iter().map(|o| o.change.key.as_str()).collect();
+        assert_eq!(sent, [PORT_VOLUME, PORT_HEARD], "silent before it's heard");
+        assert_eq!(h.read("usb:1-1", PORT_VOLUME), Ok(0.0));
+        for o in &out {
+            h.usb_sent(&o.id, vec![answer(o)]);
+        }
+        let mut last = 0.0;
+        while h.ramping() {
+            step(&mut h);
+            let now = h.read("usb:1-1", PORT_VOLUME).unwrap();
+            assert!(now - last <= RAMP_STEP_DB + 1e-9, "{last} to {now}");
+            last = now;
+        }
+        assert_eq!(last, 80.0);
+        assert!(h.shown_profiles().active().values(DeviceKind::Studio).contains(&(PORT_VOLUME.into(), 80.0)));
+        // A reset leaves driverless mode alone.
+        h.write("usb:1-1", "studio.driverless", 0.0).unwrap();
+        settle(&mut h);
+        h.reset_group("usb:1-1", "link").unwrap();
+        assert_eq!(h.read("usb:1-1", "studio.driverless"), Ok(0.0));
     }
 
     /// Another headphone type can be much louder at the same volume.

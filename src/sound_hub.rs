@@ -41,6 +41,8 @@ pub mod qobject {
         #[qproperty(QString, outputs_json)]
         /// The output Your mix plays on now (a node name, or empty).
         #[qproperty(QString, listen_on)]
+        /// The second listening device, to swap to (a node name, or empty).
+        #[qproperty(QString, listen_second)]
         /// Apps playing sound: [{id, name, channel}], channel as the mixer
         /// counts them (2 = Chat to 8 = Extra 2; 0 = not one of ours).
         #[qproperty(QString, apps_json)]
@@ -50,6 +52,13 @@ pub mod qobject {
         #[qproperty(QString, mic_from)]
         /// The saved mixer, for the pages to start from.
         #[qproperty(QString, mixer_json)]
+        /// The Studio's second port: {found, outMix, inChannel, echo}.
+        /// found: the Studio's second-port devices are in PipeWire. outMix:
+        /// the mix going out (0 = Your mix .. 4), -1 for none. inChannel:
+        /// where its sound plays, as the mixer counts channels (2 = Chat to
+        /// 8 = Extra 2), -1 for none. echo: that channel is ticked for the
+        /// mix going out, so the second computer hears itself.
+        #[qproperty(QString, port_json)]
         #[qproperty(i32, revision)]
         type SoundHub = super::SoundHubRust;
 
@@ -74,6 +83,37 @@ pub mod qobject {
         /// Mic channel.
         #[qinvokable]
         fn pick_mic(self: Pin<&mut SoundHub>, name: &QString);
+
+        /// The computer's sound's sample rate: "auto" (96 kHz while a
+        /// Studio's second port is there, which it needs), "48000" or
+        /// "96000". Changed live; no restart.
+        #[qinvokable]
+        fn set_rate_choice(self: Pin<&mut SoundHub>, code: &QString);
+
+        /// Send a mix out of the Studio's second port (0 = Your mix to 4 =
+        /// Recording 3), or nothing (-1). Experimental.
+        #[qinvokable]
+        fn pick_port_out(self: Pin<&mut SoundHub>, mix: i32);
+
+        /// Play the Studio's second port into a channel, as the mixer counts
+        /// them (2 = Chat to 8 = Extra 2), or nowhere (-1). Experimental.
+        #[qinvokable]
+        fn pick_port_in(self: Pin<&mut SoundHub>, channel: i32);
+
+        /// Choose the second listening device ("" for none).
+        #[qinvokable]
+        fn pick_second_listening(self: Pin<&mut SoundHub>, name: &QString);
+
+        /// Swap the two listening devices. Answers with the level Your mix
+        /// now has (each device keeps its own), or -1 when there's no second
+        /// device plugged in to swap to.
+        #[qinvokable]
+        fn swap_listening(self: Pin<&mut SoundHub>) -> f64;
+
+        /// Your mix now plays on another device, which has its own level:
+        /// Main Out's fader should show it.
+        #[qsignal]
+        fn listening_level(self: Pin<&mut SoundHub>, level: f64);
 
         /// Send an app's sound into a channel, as the mixer counts them
         /// (2 = Chat to 8 = Extra 2; the Mic channel takes no apps), and
@@ -108,6 +148,12 @@ pub mod qobject {
         #[qinvokable]
         fn set_metering(self: Pin<&mut SoundHub>, on: bool);
 
+        /// The same for the screen of a Mix or Mix Create. Unless a window
+        /// shows meters too, the mic isn't listened to: the desktop would
+        /// show it as in use all the time.
+        #[qinvokable]
+        fn set_mix_metering(self: Pin<&mut SoundHub>, on: bool);
+
         /// Meter positions (0 to 1) since the last call, as a JSON list:
         /// Main Out (Your mix), Mic, Chat to Extra 2, then the Stream mix.
         #[qinvokable]
@@ -128,7 +174,7 @@ pub mod qobject {
 
 use crate::meters::{self, Meters, Target};
 use crate::pw_config;
-use crate::sound_graph::{self as sg, Change, Graph, Mixer, SoundSaved, Tools};
+use crate::sound_graph::{self as sg, Change, Graph, Listen, Mixer, SoundSaved, Tools};
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
 use serde_json::json;
@@ -140,10 +186,15 @@ use std::time::{Duration, Instant};
 /// What the background thread is asked to do.
 enum Job {
     /// Bring the running graph in line with this.
-    Sync { mixer: Box<Mixer>, listen: Option<String>, apps: std::collections::BTreeMap<String, usize>, mic_muted: bool, mic_from: Option<String> },
+    Sync { mixer: Box<Mixer>, listen: Listen, apps: std::collections::BTreeMap<String, usize>, mic_muted: bool, port: Port, rate: sg::RateChoice, mic_from: Option<String> },
     Change(Change),
     Restart,
 }
+
+/// The Studio's second-port choices: the mix going out (a place in
+/// `pw_config::MIXES`) and the channel its sound plays into (the device
+/// file's numbering).
+type Port = (Option<usize>, Option<usize>);
 
 /// What the background thread tells the window.
 struct Report {
@@ -154,6 +205,26 @@ struct Report {
     /// The restart was moments ago: PipeWire may still be starting, so a
     /// failed read or missing devices mean "still restarting".
     settling: bool,
+}
+
+/// The second port's state for the window (see `port_json` above).
+fn port_json(g: &Graph, s: &SoundSaved) -> String {
+    let found = g.studio_link(true, 1).is_some() || g.studio_link(false, 1).is_some();
+    let echo = match (s.port_out_mix, s.port_in_channel) {
+        (Some(m), Some(c)) => s.mixer.routed(m, c + 1),
+        _ => false,
+    };
+    json!({
+        "found": found,
+        // The rate Lantern Audio holds the computer's sound at (0: none),
+        // and the person's choice.
+        "rate": sg::wanted_rate(g, s.rate),
+        "rateChoice": s.rate.code(),
+        "outMix": s.port_out_mix.map_or(-1, |m| m as i64),
+        "inChannel": s.port_in_channel.map_or(-1, |c| c as i64 + 1),
+        "echo": echo,
+    })
+    .to_string()
 }
 
 /// How long after a restart PipeWire is given to come back.
@@ -216,8 +287,10 @@ pub struct SoundHubRust {
     listen_on: QString,
     mics_json: QString,
     mic_from: QString,
+    listen_second: QString,
     apps_json: QString,
     mixer_json: QString,
+    port_json: QString,
     revision: i32,
     saved: SoundSaved,
     sound_path: Option<PathBuf>,
@@ -229,6 +302,9 @@ pub struct SoundHubRust {
     jobs: Option<mpsc::Sender<Job>>,
     meters: Option<Meters>,
     metering: bool,
+    /// A window shows meters, and the screen of a Mix does.
+    window_metering: bool,
+    mix_metering: bool,
     /// PipeWire restarted or went away since the meters were made: their
     /// listeners belong to the old one, so they're made again.
     remeter: bool,
@@ -252,10 +328,12 @@ impl Default for SoundHubRust {
             default_outputs: saved.default_outputs,
             outputs_json: QString::from("[]"),
             listen_on: QString::default(),
+            listen_second: QString::from(saved.listen_second.as_deref().unwrap_or("")),
             apps_json: QString::from("[]"),
             mics_json: QString::from("[]"),
             mic_from: QString::default(),
             mixer_json: QString::from(&saved.mixer.to_json().to_string()),
+            port_json: QString::from(&port_json(&Graph::default(), &saved)),
             revision: 0,
             saved,
             sound_path,
@@ -265,6 +343,8 @@ impl Default for SoundHubRust {
             jobs: None,
             meters: None,
             metering: false,
+            window_metering: false,
+            mix_metering: false,
             remeter: false,
             restart_asked: false,
         }
@@ -279,7 +359,13 @@ fn selftest() -> bool {
 /// graph and puts right anything that drifted (a new app, a device that
 /// came or went).
 fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(Report) + Send + 'static) {
-    let mut want: Option<(Mixer, Option<String>, std::collections::BTreeMap<String, usize>)> = None;
+    let mut want: Option<(Mixer, Listen, std::collections::BTreeMap<String, usize>, Port)> = None;
+    // Jobs taken off the queue but not done yet.
+    let mut waiting: std::collections::VecDeque<Job> = std::collections::VecDeque::new();
+    // The sample rate picked, and the one Lantern Audio last held PipeWire
+    // at (so only our own is ever cleared).
+    let mut rate = sg::RateChoice::Auto;
+    let mut rate_ours: Option<u32> = None;
     let mut moved = Vec::new();
     // How often each app's move timed out (by serial).
     let mut timed_out: std::collections::HashMap<u64, u8> = std::collections::HashMap::new();
@@ -298,18 +384,34 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
     // The cookie of the PipeWire last read: a new one means PipeWire
     // restarted (maybe not from here), so apps' serials start again.
     let mut cookie: Option<u64> = None;
+    // The listening device last seen, and the one Your mix is moving away
+    // from until it has really left it.
+    let mut heard_on: Option<String> = None;
+    let mut leaving: Option<String> = None;
     loop {
-        let job = match jobs.recv_timeout(every) {
-            Ok(j) => Some(j),
-            Err(mpsc::RecvTimeoutError::Timeout) => None,
-            Err(mpsc::RecvTimeoutError::Disconnected) => return,
-        };
+        if waiting.is_empty() {
+            match jobs.recv_timeout(every) {
+                Ok(j) => waiting.push_back(j),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            }
+        }
+        // While a knob turns, changes come faster than PipeWire takes them.
+        // Only the newest counts, so a mute never waits behind old levels.
+        while let Ok(j) = jobs.try_recv() {
+            if matches!((waiting.back(), &j), (Some(Job::Sync { .. }), Job::Sync { .. })) {
+                waiting.pop_back();
+            }
+            waiting.push_back(j);
+        }
+        let job = waiting.pop_front();
         match job {
-            Some(Job::Sync { mixer, listen, apps, mic_muted: m, mic_from }) => {
+            Some(Job::Sync { mixer, listen, apps, mic_muted: m, port, rate: r, mic_from }) => {
+                rate = r;
                 mic_pick = mic_from;
                 unmute |= mic_muted && !m;
                 mic_muted = m;
-                want = Some((*mixer, listen, apps));
+                want = Some((*mixer, listen, apps, port));
             }
             Some(Job::Change(c)) => {
                 if let Err(e) = tools.apply(&c) {
@@ -373,25 +475,63 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
         // muted again at once.
         every = Duration::from_secs(if settling && !graph.has_lantern() {
             1
-        } else if graph.has_lantern() || mic_muted {
+        } else if graph.has_lantern() || mic_muted || sg::wanted_rate(&graph, rate) != 0 {
+            // (Also while the sound is held at a rate: a Studio's second
+            // port plugged in again gets its 96 kHz back at once.)
             2
         } else {
             10
         });
         // The mic's mute holds whether or not Lantern's devices are on.
         let mut changes = sg::plan_mic_mute(&graph, mic_muted, std::mem::take(&mut unmute));
-        if let Some((mixer, listen, apps)) = &want
+        // The sample rate holds whether or not Lantern's devices are on: a
+        // Studio's second port needs 96 kHz either way.
+        let rate_want = sg::wanted_rate(&graph, rate);
+        if let Some(c) = sg::plan_rate(&graph, rate_want, rate_ours) {
+            match tools.apply(&c) {
+                Ok(()) => rate_ours = (rate_want != 0).then_some(rate_want),
+                Err(e) => log::warn!("sound change ({}): {e}", c.kind()),
+            }
+        }
+        if let Some((mixer, listen, apps, port)) = &want
             && graph.has_lantern()
         {
             let mic = graph.beacn_mic().map(|n| n.name.clone());
-            let listen = sg::listening_device(&graph, listen.as_deref());
-            changes.extend(sg::plan(&graph, mixer, mic.as_deref(), listen.as_deref()));
+            let device = sg::listening_device(&graph, listen.on.as_deref());
+            let mut mixer = mixer.clone();
+            mixer.you[0] = listen.level(device.as_deref(), mixer.you[0]);
+            let listen = device;
+            if listen != heard_on {
+                leaving = std::mem::replace(&mut heard_on, listen.clone());
+            }
+            let mut mix_changes = sg::plan(&graph, &mixer, mic.as_deref(), listen.as_deref());
+            if sg::hold_raise(&graph, &mut mix_changes, leaving.as_deref()) {
+                // Moving takes PipeWire a moment; look again soon.
+                every = Duration::from_millis(300);
+            } else {
+                leaving = None;
+            }
+            changes.extend(mix_changes);
+            let saved = SoundSaved { port_out_mix: port.0, port_in_channel: port.1, ..SoundSaved::default() };
+            changes.extend(sg::plan_port(&graph, &saved.port_routes(&graph)));
             changes.extend(sg::plan_apps(&graph, apps, &mut moved));
         }
         let mut stalled = false;
+        // Nodes a change failed for: the rest for them waits for the next
+        // round, so a device never gets a level meant for another one. A
+        // mute always goes through.
+        let mut failed: Vec<u32> = vec![];
         for (i, c) in changes.iter().enumerate() {
+            let node = match c {
+                sg::Change::Target { id, .. } | sg::Change::Level { id, .. } | sg::Change::Mute { id, on: false } => Some(*id),
+                _ => None,
+            };
+            if node.is_some_and(|id| failed.contains(&id)) {
+                continue;
+            }
             if let Err(e) = tools.apply(c) {
                 log::warn!("sound change ({}): {e}", c.kind());
+                failed.extend(node);
                 if e.ends_with("took too long") {
                     // PipeWire isn't answering: don't wait a few seconds on
                     // each of the rest. The mixer's changes are planned
@@ -463,7 +603,15 @@ impl qobject::SoundHub {
 
     fn sync_job(&self) -> Job {
         let s = &self.rust().saved;
-        Job::Sync { mixer: Box::new(s.mixer.clone()), listen: s.listen_on.clone(), apps: s.apps.clone(), mic_muted: s.mic_muted, mic_from: s.mic_from.clone() }
+        Job::Sync {
+            mixer: Box::new(s.mixer.clone()),
+            listen: s.listen(),
+            apps: s.apps.clone(),
+            mic_muted: s.mic_muted,
+            port: (s.port_out_mix, s.port_in_channel),
+            rate: s.rate,
+            mic_from: s.mic_from.clone(),
+        }
     }
 
     fn save(&self) {
@@ -491,7 +639,8 @@ impl qobject::SoundHub {
         let g = &self.rust().graph;
         let mic = g.beacn_mic().map(|n| n.name.clone());
         let listen = sg::listening_device(g, self.rust().saved.listen_on.as_deref());
-        let layout = self.rust().saved.mixer.layout(mic, listen);
+        let mut layout = self.rust().saved.mixer.layout(mic, listen);
+        layout.port = self.rust().saved.port_routes(g);
         match pw_config::write_at(&path, &layout) {
             // New guard files (say, after an update of Lantern Audio) for
             // devices that are loaded now: the running sound uses the old
@@ -549,6 +698,7 @@ impl qobject::SoundHub {
             self.as_mut().rs().remeter = true;
         }
         let mic_before = self.rust().graph.beacn_mic().map(|n| n.name.clone());
+        let port_before = self.rust().saved.port_routes(&self.rust().graph);
         let first = !self.rust().read;
         let listen_before = sg::listening_device(&self.rust().graph, self.rust().saved.listen_on.as_deref());
         let mut g = g;
@@ -573,10 +723,17 @@ impl qobject::SoundHub {
         let apps: Vec<_> = g.apps().iter().map(|a| json!({ "id": a.id, "name": if a.app.is_empty() { &a.name } else { &a.app }, "channel": sg::app_channel(a).map_or(0, |c| c + 1) })).collect();
         let mics: Vec<_> = sg::beacn_mics(g).map(|n| json!({ "name": n.name, "label": if n.description.is_empty() { &n.name } else { &n.description } })).collect();
         let mic_after = g.beacn_mic().map(|n| n.name.clone());
+        let port_after = self.rust().saved.port_routes(g);
+        let port = port_json(g, &self.rust().saved);
         let listen_after = sg::listening_device(g, self.rust().saved.listen_on.as_deref());
         if !loaded || !enabled {
             // Nothing of the update is running, or it's going away anyway.
             self.as_mut().set_update_pending(false);
+        } else if g.by_name(&format!("{}.out", pw_config::port_out_name())).is_none() && !*self.update_pending() {
+            // Loaded from a file older than the Studio's second port: its
+            // routes appear after a restart.
+            log::info!("Lantern Audio's sound devices are from an older file; asking for a sound restart");
+            self.as_mut().set_update_pending(true);
         }
         self.as_mut().set_state(QString::from(state));
         self.as_mut().set_rename_pending(renamed);
@@ -585,6 +742,7 @@ impl qobject::SoundHub {
         self.as_mut().set_mics_json(QString::from(&serde_json::Value::Array(mics).to_string()));
         self.as_mut().set_mic_from(QString::from(mic_after.as_deref().unwrap_or("")));
         self.as_mut().set_apps_json(QString::from(&serde_json::Value::Array(apps).to_string()));
+        self.as_mut().set_port_json(QString::from(&port));
         if state != "missing" && self.problem().to_string() == NOT_FOUND {
             self.as_mut().set_problem(QString::default());
         }
@@ -594,7 +752,13 @@ impl qobject::SoundHub {
             self.as_mut().rs().meters = Meters::new();
         }
         self.as_mut().aim_meters();
-        if first || mic_before != mic_after || listen_before != listen_after {
+        if loaded && self.as_mut().follow_listening() {
+            // A listening device came or went, and each has its own level.
+            self.save();
+            let job = self.sync_job();
+            self.as_mut().send(job);
+        }
+        if first || mic_before != mic_after || listen_before != listen_after || port_before != port_after {
             // PipeWire was read for the first time (the file now gets the
             // real mic and listening device), or the Beacn mic or the
             // listening device came or went: the file follows it for next
@@ -614,6 +778,9 @@ impl qobject::SoundHub {
         self.as_mut().rs().saved.mixer = m;
         self.save();
         self.as_mut().rewrite();
+        // A routing tick can make the second port hear itself.
+        let port = port_json(&self.rust().graph, &self.rust().saved);
+        self.as_mut().set_port_json(QString::from(&port));
         let job = self.sync_job();
         self.send(job);
     }
@@ -659,7 +826,17 @@ impl qobject::SoundHub {
         if !pw_config::usable_node_name(&name) || !self.rust().graph.outputs().iter().any(|n| n.name == name) {
             return;
         }
-        self.as_mut().rs().saved.listen_on = Some(name);
+        let me = self.as_mut().rs();
+        let before = sg::listening_device(&me.graph, me.saved.listen_on.as_deref());
+        if me.saved.listen_second.as_ref() == Some(&name) {
+            // The second one becomes the first, so the first becomes the
+            // second: there's still one to swap to.
+            me.saved.listen_second = before.filter(|b| *b != name);
+        }
+        me.saved.listen_on = Some(name);
+        let second = QString::from(me.saved.listen_second.as_deref().unwrap_or(""));
+        self.as_mut().set_listen_second(second);
+        self.as_mut().follow_listening();
         self.save();
         self.as_mut().rewrite();
         let job = self.sync_job();
@@ -682,6 +859,91 @@ impl qobject::SoundHub {
         self.as_mut().rewrite();
         let job = self.sync_job();
         self.send(job);
+    }
+
+    pub fn set_rate_choice(mut self: Pin<&mut Self>, code: &QString) {
+        let Some(r) = sg::RateChoice::from_code(&code.to_string()) else { return };
+        if r == self.rust().saved.rate {
+            return;
+        }
+        self.as_mut().rs().saved.rate = r;
+        self.port_changed();
+    }
+
+    pub fn pick_port_out(mut self: Pin<&mut Self>, mix: i32) {
+        let m = usize::try_from(mix).ok().filter(|m| *m < pw_config::MIXES.len());
+        if m == self.rust().saved.port_out_mix {
+            return;
+        }
+        self.as_mut().rs().saved.port_out_mix = m;
+        self.port_changed();
+    }
+
+    pub fn pick_port_in(mut self: Pin<&mut Self>, channel: i32) {
+        // The mixer's channel 2 (Chat) is the device file's channel 1; the
+        // mic channel takes no other sound.
+        let c = usize::try_from(channel).ok().and_then(|c| c.checked_sub(1)).filter(|c| (1..pw_config::CHANNELS.len()).contains(c));
+        if c == self.rust().saved.port_in_channel {
+            return;
+        }
+        self.as_mut().rs().saved.port_in_channel = c;
+        self.port_changed();
+    }
+
+    fn port_changed(mut self: Pin<&mut Self>) {
+        self.save();
+        self.as_mut().rewrite();
+        let port = port_json(&self.rust().graph, &self.rust().saved);
+        self.as_mut().set_port_json(QString::from(&port));
+        let r = *self.revision();
+        self.as_mut().set_revision(r.wrapping_add(1));
+        let job = self.sync_job();
+        self.send(job);
+    }
+
+    /// Give Main Out the level of the device Your mix now plays on, and tell
+    /// the mixer. True when anything changed.
+    fn follow_listening(mut self: Pin<&mut Self>) -> bool {
+        let me = self.as_mut().rs();
+        let Some(now) = sg::listening_device(&me.graph, me.saved.listen_on.as_deref()) else { return false };
+        if me.saved.listen_level_of.as_ref() == Some(&now) {
+            return false;
+        }
+        if let Some(level) = me.saved.follow_listening(&now) {
+            self.as_mut().listening_level(f64::from(level));
+        }
+        true
+    }
+
+    pub fn pick_second_listening(mut self: Pin<&mut Self>, name: &QString) {
+        let name = name.to_string();
+        if !name.is_empty() && !self.rust().graph.outputs().iter().any(|n| n.name == name) {
+            return;
+        }
+        let second = (!name.is_empty()).then_some(name.clone());
+        self.as_mut().rs().saved.listen_second = second;
+        self.as_mut().set_listen_second(QString::from(&name));
+        self.save();
+    }
+
+    pub fn swap_listening(mut self: Pin<&mut Self>) -> f64 {
+        let me = self.as_mut().rs();
+        let now = sg::listening_device(&me.graph, me.saved.listen_on.as_deref());
+        let (Some(now), Some(next)) = (now, me.saved.listen_second.clone()) else { return -1.0 };
+        if now == next || !me.graph.outputs().iter().any(|n| n.name == next) {
+            return -1.0;
+        }
+        me.saved.follow_listening(&now);
+        me.saved.listen_on = Some(next.clone());
+        me.saved.listen_second = Some(now.clone());
+        me.saved.follow_listening(&next);
+        let level = me.saved.mixer.you[0];
+        self.as_mut().set_listen_second(QString::from(&now));
+        self.save();
+        self.as_mut().rewrite();
+        let job = self.sync_job();
+        self.send(job);
+        f64::from(level)
     }
 
     pub fn clean_channel_name(&self, name: &QString) -> QString {
@@ -750,14 +1012,33 @@ impl qobject::SoundHub {
 
     /// Point the meters at the nodes there are now.
     fn aim_meters(mut self: Pin<&mut Self>) {
-        let targets = meter_targets(&self.rust().graph);
+        let mut targets = meter_targets(&self.rust().graph);
+        if !self.rust().window_metering {
+            // Only a Mix's screen shows meters: leave the mic alone.
+            // It doesn't show the Stream mix's own level either.
+            targets[1] = Target::default();
+            targets[METERS - 1] = Target::default();
+        }
         if let Some(m) = self.as_mut().rs().meters.as_mut() {
             m.set(&targets);
         }
     }
 
     pub fn set_metering(mut self: Pin<&mut Self>, on: bool) {
+        self.as_mut().rs().window_metering = on;
+        self.meter_now();
+    }
+
+    pub fn set_mix_metering(mut self: Pin<&mut Self>, on: bool) {
+        self.as_mut().rs().mix_metering = on;
+        self.meter_now();
+    }
+
+    /// Start, stop or aim the meters after either switch changed.
+    fn meter_now(mut self: Pin<&mut Self>) {
+        let on = self.rust().window_metering || self.rust().mix_metering;
         if on == self.rust().metering {
+            self.aim_meters();
             return;
         }
         self.as_mut().rs().metering = on;
@@ -785,7 +1066,7 @@ impl qobject::SoundHub {
 
 #[cfg(test)]
 mod tests {
-    use crate::sound_graph::{Pretend, Tools, parse};
+    use crate::sound_graph::{self as sg, Pretend, Tools, parse};
 
     #[test]
     fn meters_listen_only_to_nodes_that_are_there() {
@@ -808,7 +1089,7 @@ mod tests {
     }
 
     fn sync(mic_muted: bool) -> super::Job {
-        super::Job::Sync { mixer: Box::default(), listen: None, apps: Default::default(), mic_muted, mic_from: None }
+        super::Job::Sync { mixer: Box::default(), listen: Default::default(), apps: Default::default(), mic_muted, port: (None, None), rate: sg::RateChoice::Auto, mic_from: None }
     }
 
     /// The first report whose graph passes `ok`, within a few seconds.
@@ -832,6 +1113,17 @@ mod tests {
         assert!(wait_for(&reports, |r| mic(r) == Some(true)), "muted even with Lantern's devices off");
         jobs.send(sync(false)).unwrap();
         assert!(wait_for(&reports, |r| mic(r) == Some(false)), "unmuted when turned off");
+    }
+
+    #[test]
+    fn the_sound_is_held_at_96_khz_for_the_studios_second_port_and_let_go_after() {
+        let (jobs, reports) = run_worker(Box::new(Pretend::new(None)));
+        let rate = |r: &super::Report| r.graph.as_ref().and_then(|g| g.forced_rate);
+        jobs.send(sync(false)).unwrap();
+        assert!(wait_for(&reports, |r| rate(r) == Some(96000)), "96 kHz while the second port is there, even with Lantern's devices off");
+        let fixed = |r| super::Job::Sync { mixer: Box::default(), listen: Default::default(), apps: Default::default(), mic_muted: false, mic_from: None, port: (None, None), rate: r };
+        jobs.send(fixed(sg::RateChoice::Hz48)).unwrap();
+        assert!(wait_for(&reports, |r| rate(r) == Some(48000)), "the person's own pick holds");
     }
 
     /// A PipeWire that can't be read for a while after it restarts.
@@ -862,6 +1154,53 @@ mod tests {
         jobs.send(super::Job::Restart).unwrap();
         assert!(wait_for(&reports, |r| r.graph.is_none() && r.settling && r.restarted), "the first failed read says so");
         assert!(wait_for(&reports, |r| r.graph.is_some() && r.settling), "and it's read again within seconds");
+    }
+
+    /// A PipeWire that takes a while over everything.
+    struct Slow(Pretend, std::sync::Arc<std::sync::Mutex<Vec<crate::sound_graph::Change>>>);
+    impl Tools for Slow {
+        fn dump(&mut self) -> Result<String, String> {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            self.0.dump()
+        }
+        fn apply(&mut self, c: &crate::sound_graph::Change) -> Result<(), String> {
+            self.1.lock().unwrap().push(c.clone());
+            self.0.apply(c)
+        }
+        fn restart(&mut self) -> Result<(), String> {
+            self.0.restart()
+        }
+    }
+
+    #[test]
+    fn a_mute_never_waits_behind_a_turning_knob() {
+        use crate::sound_graph::{Change, Mixer, listening_device};
+        let dir = std::env::temp_dir().join(format!("lantern-slow-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let conf = dir.join("50-lantern-audio.conf");
+        let mut m = Mixer::default();
+        let mut p = Pretend::new(Some(conf.clone()));
+        let g = parse(&p.dump().unwrap());
+        crate::pw_config::write_at(&conf, &m.layout(None, listening_device(&g, None))).unwrap();
+        p.restart().unwrap();
+        let done = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (jobs, reports) = run_worker(Box::new(Slow(p, done.clone())));
+        let send = |m: &Mixer| jobs.send(super::Job::Sync { mixer: Box::new(m.clone()), listen: Default::default(), apps: Default::default(), mic_muted: false, mic_from: None, port: (None, None), rate: crate::sound_graph::RateChoice::Auto }).unwrap();
+        for i in 0..40 {
+            m.you[3] = 0.1 + i as f32 * 0.02;
+            send(&m);
+        }
+        m.quiet[3] = "1000".into();
+        send(&m);
+        let t = std::time::Instant::now();
+        while !reports.recv_timeout(std::time::Duration::from_secs(5)).is_ok_and(|r| {
+            r.graph.is_some_and(|g| g.by_name("lantern_audio.route.music.you.out").is_some_and(|n| n.muted == Some(true)))
+        }) {}
+        assert!(t.elapsed() < std::time::Duration::from_secs(2), "took {:?}", t.elapsed());
+        let steps = done.lock().unwrap().iter().filter(|c| matches!(c, Change::Level { .. })).count();
+        // (The first round also sets every other route to the mixer's level.)
+        assert!(steps < 60, "{steps} levels set for one knob");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A PipeWire read from a script: Lantern's devices loaded and one app
@@ -908,7 +1247,7 @@ mod tests {
         let cookie = std::sync::Arc::new(std::sync::Mutex::new(1u64));
         let moves = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let (jobs, reports) = run_worker(Box::new(Scripted { cookie: cookie.clone(), moves: moves.clone(), stall: 0 }));
-        let job = || super::Job::Sync { mixer: Box::default(), listen: None, apps: [("Music player".to_string(), 2usize)].into(), mic_muted: false, mic_from: None };
+        let job = || super::Job::Sync { mixer: Box::default(), listen: Default::default(), apps: [("Music player".to_string(), 2usize)].into(), mic_muted: false, port: (None, None), rate: sg::RateChoice::Auto, mic_from: None };
         let next = || reports.recv_timeout(std::time::Duration::from_secs(8)).expect("a report");
         jobs.send(job()).unwrap();
         next();
@@ -938,7 +1277,7 @@ mod tests {
             let cookie = std::sync::Arc::new(std::sync::Mutex::new(1u64));
             let moves = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
             let (jobs, reports) = run_worker(Box::new(Scripted { cookie, moves: moves.clone(), stall }));
-            let job = || super::Job::Sync { mixer: Box::default(), listen: None, apps: [("Music player".to_string(), 2usize)].into(), mic_muted: false, mic_from: None };
+            let job = || super::Job::Sync { mixer: Box::default(), listen: Default::default(), apps: [("Music player".to_string(), 2usize)].into(), mic_muted: false, port: (None, None), rate: sg::RateChoice::Auto, mic_from: None };
             for _ in 0..6 {
                 jobs.send(job()).unwrap();
                 reports.recv_timeout(std::time::Duration::from_secs(8)).expect("a report");

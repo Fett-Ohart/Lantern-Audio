@@ -56,6 +56,15 @@ pub struct Entry {
 /// no such setting.
 pub const APP_KEPT: &[&str] = &["mic.preset", "mic.mute"];
 
+/// Settings Lantern Audio reads and shows but doesn't change. Changes to
+/// these are refused and profiles don't keep them. Empty since the Studio's
+/// second-port settings became changeable (Experimental, Dec 23 2026); kept
+/// for any setting that needs its own checks before it may be changed.
+pub const SHOW_ONLY: &[&str] = &[];
+
+/// Why a show-only setting wasn't changed.
+pub const NOT_CHANGEABLE_YET: &str = "Lantern Audio shows this setting but can't change it yet.";
+
 /// Shown for a setting the device's firmware doesn't have.
 pub const NOT_ON_FIRMWARE: &str = "This device's firmware doesn't have this setting.";
 
@@ -150,6 +159,11 @@ fn all_entries(kind: DeviceKind, v: VersionNumber) -> Vec<Entry> {
     ];
     if studio {
         out.push(e("studio.phantom", "MicSetup.StudioPhantomPower", Bool));
+        out.extend([
+            e("studio.driverless", "Headphones.StudioDriverless", Bool),
+            e("studio.link_monitor", "Headphones.StudioMonitorLink1", Bool),
+            e("studio.link_monitor_volume", "Headphones.StudioMonitorLink1Volume", Num),
+        ]);
     }
     eq_entries(&mut out, "eq", "EQMicrophone", "{eq}");
     out.extend([
@@ -507,6 +521,9 @@ pub const CHANGE_REFUSED: &str = "Lantern Audio didn't send this change, because
 pub fn checked_change(s: &DeviceSettings, key: &str, x: f64) -> Result<Change, &'static str> {
     let spec = spec_for(s.kind, key).ok_or(CHANGE_REFUSED)?;
     let x = spec.validate(x).map_err(|_| CHANGE_REFUSED)?;
+    if SHOW_ONLY.contains(&key) {
+        return Err(NOT_CHANGEABLE_YET);
+    }
     if APP_KEPT.contains(&key) || !s.kind.has_audio() {
         return Err(CHANGE_REFUSED);
     }
@@ -779,7 +796,7 @@ mod tests {
             for v in [NEW, OLD] {
                 let s = default_settings(kind, v);
                 for spec in specs_for(kind) {
-                    if !has_key(kind, v, spec.key) || APP_KEPT.contains(&spec.key) {
+                    if !has_key(kind, v, spec.key) || APP_KEPT.contains(&spec.key) || SHOW_ONLY.contains(&spec.key) {
                         assert!(checked_change(&s, spec.key, spec.default).is_err(), "{} {}", kind.label(), spec.key);
                         continue;
                     }

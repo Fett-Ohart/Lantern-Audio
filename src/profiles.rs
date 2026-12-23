@@ -155,8 +155,12 @@ fn kind_from_code(code: &str) -> Option<DeviceKind> {
 /// known setting is, mute, headphone volume and phantom power included
 /// (the project owner's choice, Dec 16 2026). src/hub.rs raises headphones gently and
 /// asks before a profile turns phantom power on.
+///
+/// Driverless mode on the Studio's second port isn't kept: it changes how
+/// the port shows up on the other computer, not how anything sounds, so a
+/// profile switch must never flip it.
 pub fn keepable(kind: DeviceKind, key: &str) -> bool {
-    spec_for(kind, key).is_some()
+    spec_for(kind, key).is_some() && !crate::beacn_model::SHOW_ONLY.contains(&key) && key != "studio.driverless"
 }
 
 /// Read one profile from JSON, keeping only known settings with valid
