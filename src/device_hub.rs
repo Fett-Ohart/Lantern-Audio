@@ -110,6 +110,9 @@ pub mod qobject {
         fn save_tuning(self: Pin<&mut DeviceHub>, name: &QString, results: &QString) -> QString;
 
         #[qinvokable]
+        fn rename_device(self: Pin<&mut DeviceHub>, id: &QString, name: &QString) -> QString;
+
+        #[qinvokable]
         fn rename_tuning(self: Pin<&mut DeviceHub>, id: f64, name: &QString) -> QString;
 
         #[qinvokable]
@@ -226,6 +229,7 @@ pub mod qobject {
 }
 
 use crate::device_api::DeviceKind;
+use crate::device_names;
 use crate::ear_tuning;
 use crate::eq_presets::For;
 use crate::hub::{EarNote, Hub};
@@ -312,6 +316,9 @@ impl Default for DeviceHubRust {
                 }
                 if let Some(path) = ear_tuning::tunings_path() {
                     hub.set_tunings(ear_tuning::Tunings::load(path));
+                }
+                if let Some(path) = device_names::names_path() {
+                    hub.set_names(device_names::DeviceNames::load(path));
                 }
                 hub
             },
@@ -553,6 +560,12 @@ impl qobject::DeviceHub {
             }
             Err(why) => QString::from(why),
         }
+    }
+
+    pub fn rename_device(mut self: Pin<&mut Self>, id: &QString, name: &QString) -> QString {
+        let r = self.as_mut().hub_mut().name_device(&id.to_string(), &name.to_string());
+        self.publish();
+        QString::from(&r.err().unwrap_or_default())
     }
 
     pub fn rename_tuning(mut self: Pin<&mut Self>, tuning: f64, name: &QString) -> QString {

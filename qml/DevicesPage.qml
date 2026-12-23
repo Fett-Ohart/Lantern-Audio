@@ -33,6 +33,26 @@ Flickable {
     clip: true; boundsBehavior: Flickable.StopAtBounds
     ScrollBar.vertical: ScrollBar { policy: page.contentHeight > page.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
 
+    // A small word to press on a card.
+    component CardLink: Txt {
+        id: link
+        property string says: text
+        signal pressed()
+        anchors.verticalCenter: parent.verticalCenter
+        font.pixelSize: 11; color: linkArea.containsMouse || link.activeFocus ? page.t.accent : page.t.dim
+        MouseArea { id: linkArea; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: link.pressed() }
+        activeFocusOnTab: true
+        Accessible.role: Accessible.Button
+        Accessible.name: link.says
+        Accessible.onPressAction: link.pressed()
+        Keys.onSpacePressed: link.pressed()
+        Keys.onReturnPressed: link.pressed()
+        Keys.onEnterPressed: link.pressed()
+        Rectangle {
+            visible: link.activeFocus; anchors.fill: parent; anchors.margins: -4; radius: 4
+            color: "transparent"; border.width: 1; border.color: page.t.accent
+        }
+    }
     function icon(kind) { return kind === "mix" || kind === "mixcreate" ? "device" : (kind === "studio" ? "strip" : "mic") }
 
     Column {
@@ -66,7 +86,7 @@ Flickable {
                     readonly property bool picked: modelData.id === DeviceHub.current_id
                     objectName: "devicecard:" + modelData.id
                     readonly property bool sim: modelData.id.indexOf("usb:sim.") === 0
-                    width: 300; height: Math.max(132, info.implicitHeight + 52)
+                    width: 300; height: Math.max(132, info.implicitHeight + 56)
                     border.color: picked ? page.t.accent : page.t.border
                     border.width: picked ? 2 : 1
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: DeviceHub.select(card.modelData.id) }
@@ -74,7 +94,7 @@ Flickable {
                     // only with keyboard focus (a click doesn't focus the card).
                     activeFocusOnTab: true
                     Accessible.role: Accessible.Button
-                    Accessible.name: card.modelData.model + (card.picked ? ", picked" : "")
+                    Accessible.name: (card.modelData.name !== "" ? card.modelData.name + ", " : "") + card.modelData.model + (card.picked ? ", picked" : "")
                     Accessible.description: card.modelData.error !== "" ? card.modelData.error : "Serial " + card.modelData.serial
                     Accessible.onPressAction: DeviceHub.select(card.modelData.id)
                     Keys.onSpacePressed: DeviceHub.select(card.modelData.id)
@@ -89,7 +109,8 @@ Flickable {
                     Column {
                         id: info
                         x: 66; y: 16; spacing: 4; width: parent.width - 80
-                        Txt { text: card.modelData.model; font.pixelSize: 17; font.weight: Font.DemiBold; width: parent.width; elide: Text.ElideRight }
+                        Txt { objectName: "devicename:" + card.modelData.id; text: card.modelData.name !== "" ? card.modelData.name : card.modelData.model; font.pixelSize: 17; font.weight: Font.DemiBold; width: parent.width; elide: Text.ElideRight }
+                        Txt { visible: card.modelData.name !== ""; text: card.modelData.model; color: page.t.dim; font.pixelSize: 12 }
                         Txt { visible: card.modelData.error === ""; text: "Serial " + (card.modelData.serial !== "" ? card.modelData.serial : "unreadable"); color: page.t.dim; font.pixelSize: 12 }
                         Txt { visible: card.modelData.error === ""; text: "Firmware " + card.modelData.firmware; color: page.t.dim; font.pixelSize: 12 }
                         Txt { visible: card.modelData.error !== ""; objectName: "problem:" + card.modelData.id; text: card.modelData.error; color: page.t.danger; font.pixelSize: 12; width: parent.width; wrapMode: Text.WordWrap }
@@ -97,25 +118,17 @@ Flickable {
                     }
                     Row {
                         anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 12; spacing: 8
-                        Txt {
-                            id: unplug
-                            visible: card.modelData.demo === true
+                        CardLink {
+                            objectName: "rename:" + card.modelData.id
+                            visible: card.modelData.serial !== "" && card.modelData.error === ""
+                            text: "Rename"; says: "Rename " + (card.modelData.name !== "" ? card.modelData.name : card.modelData.model)
+                            onPressed: nameBox.ask(card.modelData)
+                        }
+                        CardLink {
                             objectName: "unplug:" + card.modelData.id
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: "Unplug"; font.pixelSize: 11; color: unplugArea.containsMouse || unplug.activeFocus ? page.t.accent : page.t.faint
-                            MouseArea { id: unplugArea; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                                onClicked: DeviceHub.demo_unplug(card.modelData.id) }
-                            activeFocusOnTab: true
-                            Accessible.role: Accessible.Button
-                            Accessible.name: "Unplug the pretend " + card.modelData.model
-                            Accessible.onPressAction: DeviceHub.demo_unplug(card.modelData.id)
-                            Keys.onSpacePressed: DeviceHub.demo_unplug(card.modelData.id)
-                            Keys.onReturnPressed: DeviceHub.demo_unplug(card.modelData.id)
-                            Keys.onEnterPressed: DeviceHub.demo_unplug(card.modelData.id)
-                            Rectangle {
-                                visible: unplug.activeFocus; anchors.fill: parent; anchors.margins: -4; radius: 4
-                                color: "transparent"; border.width: 1; border.color: page.t.accent
-                            }
+                            visible: card.modelData.demo === true
+                            text: "Unplug"; says: "Unplug the pretend " + card.modelData.model
+                            onPressed: DeviceHub.demo_unplug(card.modelData.id)
                         }
                         Rectangle {
                             visible: card.sim
@@ -213,6 +226,38 @@ Flickable {
             anchors.horizontalCenter: parent.horizontalCenter; spacing: 10; visible: !page.scanning
             PillButton { text: "Look again"; onClicked: page.rescan() }
             PillButton { objectName: "demoagain"; text: page.demo ? "Bring back the pretend devices" : "Try demo mode"; primary: true; onClicked: page.tryDemo() }
+        }
+    }
+
+    readonly property alias namePopup: nameBox
+    Popup {
+        id: nameBox
+        objectName: "devicerename"
+        parent: page; width: 340; padding: 14; modal: true; focus: true
+        x: (page.width - width) / 2; y: Math.max(24, page.height / 3 - height / 2)
+        background: Rectangle { radius: Math.min(page.t.radius, 10); color: page.t.popup; border.color: page.t.border }
+        // The card can go while this is open (unplugged), so what it needs
+        // is kept here.
+        property string which: ""
+        property string model: ""
+        function ask(d) { which = d.id; model = d.model; field.text = d.name; err.text = ""; open(); field.forceActiveFocus(); field.selectAll() }
+        function done() { err.text = DeviceHub.rename_device(which, field.text); if (err.text === "") close() }
+        contentItem: Column {
+            spacing: 8
+            Txt { text: "Name this " + nameBox.model; font.weight: Font.DemiBold; font.pixelSize: 14 }
+            TextField {
+                id: field
+                objectName: "devicerename:field"
+                width: 310; height: 34; maximumLength: 40; placeholderText: nameBox.model
+                font.pixelSize: 14; font.family: Theme.font; color: page.t.text; placeholderTextColor: page.t.faint; selectByMouse: true
+                background: Rectangle { radius: Math.min(page.t.radius, 8); color: page.t.panel2; border.color: field.activeFocus ? page.t.accent : page.t.border }
+                onAccepted: nameBox.done()
+            }
+            Txt { id: err; objectName: "devicerename:error"; visible: text !== ""; color: page.t.danger; width: 310; wrapMode: Text.WordWrap; font.pixelSize: 12 }
+            Txt { width: 310; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim; text: "The name stays on this computer. Leave it empty to go back to " + nameBox.model + "." }
+            Row { spacing: 8; x: 310 - width
+                PillButton { text: "Cancel"; onClicked: nameBox.close() }
+                PillButton { objectName: "devicerename:ok"; text: "Save"; primary: true; onClicked: nameBox.done() } }
         }
     }
 }

@@ -1294,6 +1294,27 @@ Item {
             fl.contentY = 0
         })
 
+        // A name for a device
+        step("", function () { win.page = 1 })
+        wait()
+        step("rename a device", function () {
+            var id = DeviceHub.current_id, box = st.pageItem(1).namePopup
+            find("rename:" + id).pressed()
+            check("Rename opens a box for that device, empty while it has no name", box.opened && box.which === id && findIn(box.contentItem, "devicerename:field").text === "")
+            findIn(box.contentItem, "devicerename:field").text = "Desk one"
+            findIn(box.contentItem, "devicerename:ok").clicked()
+            check("the box closes once the name is kept", !box.opened || box.closing !== undefined)
+            check("the card shows the name, and the model under it", find("devicename:" + id).text === "Desk one", find("devicename:" + id).text)
+        })
+        shot("midnight-devices-named")
+        step("", function () { win.page = 4 })
+        wait()
+        step("", function () {
+            check("the picker shows the name with the model", find("devicepicker").displayText.indexOf("Desk one") === 0, find("devicepicker").displayText)
+            DeviceHub.rename_device(DeviceHub.current_id, "")
+            check("an empty name goes back to the model", find("devicepicker").displayText.indexOf("Desk one") < 0, find("devicepicker").displayText)
+        })
+
         // Devices coming and going
         step("hot-plug", function () {
             var id = DeviceHub.demo_plug("mix")

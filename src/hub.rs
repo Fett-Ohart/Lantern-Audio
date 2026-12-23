@@ -12,6 +12,7 @@
 use crate::beacn_model::{self, APP_KEPT, Change, DeviceSettings, NOT_ON_FIRMWARE, has_key, path_and_value};
 use crate::demo_backend::DemoBackend;
 use crate::device_api::{DeviceBackend, DeviceError, DeviceEvent, DeviceInfo, DeviceKind};
+use crate::device_names::DeviceNames;
 use crate::ear_tuning::{self, Tunings};
 use crate::eq_presets::{Band, For, HEADPHONE_BANDS, as_tones, headphone_curve};
 use crate::hearing;
@@ -317,6 +318,9 @@ pub struct Hub {
     /// pretend devices (kept only while demo mode is on).
     tunings: Tunings,
     demo_tunings: Tunings,
+    /// What the person calls their devices (src/device_names.rs).
+    names: DeviceNames,
+    demo_names: DeviceNames,
     /// Profiles that want phantom power on: each device and the profile's
     /// name. They wait for the person to say yes in the window. One entry
     /// per device, so a profile put on two Studios asks for both.
@@ -383,6 +387,7 @@ impl Hub {
             self.demo = None;
             self.demo_profiles = None;
             self.demo_tunings = Tunings::default();
+            self.demo_names = DeviceNames::default();
         }
         self.fix_current();
     }
@@ -828,6 +833,19 @@ impl Hub {
         self.tunings = t;
     }
 
+    /// Use the names given to devices (loaded from disk).
+    pub fn set_names(&mut self, n: DeviceNames) {
+        self.names = n;
+    }
+
+    /// Name a device on this computer; nothing is sent to it.
+    pub fn name_device(&mut self, id: &str, raw: &str) -> Result<(), String> {
+        let d = self.backend_for(id).ok().and_then(|b| b.device(id)).ok_or(crate::device_names::NO_SERIAL)?;
+        let (serial, model, pretend) = (d.serial.clone(), d.kind.label(), d.pretend);
+        let names = if pretend { &mut self.demo_names } else { &mut self.names };
+        names.set(&serial, model, raw).map_err(String::from)
+    }
+
     fn kind_of(&self, id: &str) -> Result<DeviceKind, DeviceError> {
         self.backend_for(id)?.device(id).map(|d| d.kind).ok_or_else(|| DeviceError::UnknownDevice(id.into()))
     }
@@ -1199,6 +1217,7 @@ impl Hub {
             .map(|d| {
                 serde_json::json!({
                     "id": d.id, "kind": d.kind.code(), "model": d.kind.label(),
+                    "name": if d.pretend { self.demo_names.get(&d.serial) } else { self.names.get(&d.serial) },
                     "serial": d.serial, "firmware": d.firmware, "demo": d.pretend,
                     "writable": d.writable, "error": d.problem.unwrap_or_default(),
                 })
@@ -2617,5 +2636,32 @@ mod tests {
         h.set_demo(true);
         let demo = h.devices().into_iter().find(|d| d.pretend && d.kind == DeviceKind::Mic).unwrap().id;
         assert!(h.tunings(&demo).all().is_empty(), "gone with demo mode");
+    }
+
+    #[test]
+    fn device_names_follow_the_serial_and_reach_nothing_else() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.name_device("usb:1-1", "Desk mic").unwrap();
+        let name = |h: &Hub, pretend: bool| {
+            let v: serde_json::Value = serde_json::from_str(&h.devices_json()).unwrap();
+            v.as_array().unwrap().iter().find(|d| d["demo"] == pretend && d["kind"] == "mic").unwrap()["name"].as_str().unwrap().to_string()
+        };
+        assert_eq!(name(&h, false), "Desk mic");
+        assert!(h.take_outbox().is_empty(), "nothing is sent to the device");
+        // Plugged into another port, it's still the same device.
+        h.usb_gone("usb:1-1");
+        h.usb_found(real("2-4", DeviceKind::Mic), Some(mic_settings()));
+        assert_eq!(name(&h, false), "Desk mic");
+        // Pretend devices have their own names, gone with demo mode.
+        h.set_demo(true);
+        let demo = h.devices().into_iter().find(|d| d.pretend && d.kind == DeviceKind::Mic).unwrap().id;
+        assert_eq!(name(&h, true), "");
+        h.name_device(&demo, "Pretend one").unwrap();
+        assert_eq!((name(&h, true).as_str(), name(&h, false).as_str()), ("Pretend one", "Desk mic"));
+        h.set_demo(false);
+        h.set_demo(true);
+        assert_eq!(name(&h, true), "");
+        assert!(h.name_device("usb:9-9", "x").is_err());
     }
 }

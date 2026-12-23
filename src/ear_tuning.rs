@@ -486,9 +486,9 @@ impl Tunings {
     }
 }
 
-/// Write a file only this user can read: how well someone hears is nobody
-/// else's business. Written beside it first, then moved into place.
-fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+/// Write a file only this user can read: how well someone hears, or what
+/// their devices are called, is nobody else's business. Written beside it first, then moved into place.
+pub fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     if let Some(dir) = path.parent() {
