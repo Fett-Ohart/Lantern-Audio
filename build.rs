@@ -38,6 +38,7 @@ fn main() {
                 "qml/MixerPage.qml",
                 "qml/DevicesPage.qml",
                 "qml/SettingsPage.qml",
+            "qml/SetupPanel.qml",
                 "qml/Icon.qml",
                 "qml/Panel.qml",
                 "qml/Txt.qml",

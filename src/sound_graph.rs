@@ -343,6 +343,10 @@ pub trait Tools: Send {
     /// Tell the channel extras' helper what to do, starting or stopping it
     /// as needed (src/fx_engine.rs).
     fn extras(&mut self, orders: &crate::fx::Orders) -> Result<(), String>;
+    /// Do these fades side by side. Gives the ids of any that failed.
+    fn fade(&mut self, fades: &[Fade]) -> Vec<u32> {
+        fades.iter().filter(|f| !f.run(|c| self.apply(c), Duration::ZERO)).map(|f| f.id).collect()
+    }
     /// False when that helper should be running and isn't.
     fn extras_ok(&mut self) -> bool {
         true
@@ -578,6 +582,10 @@ pub struct SoundSaved {
     pub sort_apps: bool,
     /// Apps the person took out of the channels: never sorted again.
     pub apps_left: Vec<String>,
+    /// Mixers kept under names (src/setups.rs).
+    pub setups: crate::setups::Setups,
+    /// A short fade when a channel is muted or unmuted.
+    pub fade: bool,
     /// "Make Lantern channels my default outputs".
     pub default_outputs: bool,
     /// The same for the default mic: the Voice chat mix.
@@ -726,6 +734,8 @@ pub fn load(path: &Path) -> SoundSaved {
         mic_level_lock: v.get("mic_level_lock").and_then(|v| v.as_bool()).unwrap_or(false),
         sort_apps: v.get("sort_apps").and_then(|v| v.as_bool()).unwrap_or(false),
         apps_left: v.get("apps_left").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|a| a.as_str()).map(String::from).take(MAX_LEFT).collect(),
+        setups: crate::setups::Setups::from_json(v.get("setups").unwrap_or(&Value::Null)),
+        fade: v.get("fade").and_then(|v| v.as_bool()).unwrap_or(false),
         port_out_mix: v.get("port_out_mix").and_then(|v| v.as_u64()).map(|m| m as usize).filter(|m| *m < MIXES.len()),
         rate: v.get("rate").and_then(|v| v.as_str()).and_then(RateChoice::from_code).unwrap_or_default(),
         port_in_channel: v.get("port_in_channel").and_then(|v| v.as_u64()).map(|c| c as usize).filter(|c| (1..CHANNELS.len()).contains(c)),
@@ -742,7 +752,8 @@ pub fn store(path: &Path, s: &SoundSaved) -> std::io::Result<()> {
                     "default_mic": s.default_mic, "previous_mic": s.previous_mic,
                     "mic_muted": s.mic_muted, "port_out_mix": s.port_out_mix, "port_in_channel": s.port_in_channel,
                     "rate": s.rate.code(), "mic_from": s.mic_from,
-                    "mic_level_lock": s.mic_level_lock, "mic_levels": s.mic_levels, "sort_apps": s.sort_apps, "apps_left": s.apps_left });
+                    "mic_level_lock": s.mic_level_lock, "mic_levels": s.mic_levels, "sort_apps": s.sort_apps, "apps_left": s.apps_left,
+                    "setups": s.setups.to_json(), "fade": s.fade });
     // Device names in it hold serial numbers, so only this user can read it.
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
@@ -846,6 +857,79 @@ pub fn plan(g: &Graph, m: &Mixer, mic: Option<&str>, listen: Option<&str>) -> Ve
             out.push(Change::Mute { id: n.id, on: muted });
         }
     }
+    out
+}
+
+/// A channel's mute or unmute done over a tenth of a second, so it doesn't
+/// click or cut.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fade {
+    pub id: u32,
+    /// Muted at the end, or not.
+    pub mute: bool,
+    /// How loud it is now, and should be once it's done (muted or not).
+    pub from: f32,
+    pub to: f32,
+}
+
+impl Fade {
+    /// The steps, in order.
+    pub fn steps(&self) -> Vec<Change> {
+        let id = self.id;
+        let level = |l: f32| Change::Level { id, level: l };
+        if self.mute {
+            let mut v: Vec<Change> = [0.6, 0.35, 0.15].iter().map(|f| level(self.from * f)).collect();
+            v.push(Change::Mute { id, on: true });
+            v.push(level(self.to));
+            v
+        } else {
+            let mut v = vec![level(self.to * 0.15), Change::Mute { id, on: false }];
+            v.extend([0.35, 0.6, 1.0].iter().map(|f| level(self.to * f)));
+            v
+        }
+    }
+
+    /// Do it. After a step that failed only a mute still counts: an unmute
+    /// could be at a level nobody asked for. False when something failed.
+    fn run(&self, mut apply: impl FnMut(&Change) -> Result<(), String>, pause: Duration) -> bool {
+        let mut ok = true;
+        for c in self.steps() {
+            if ok || matches!(c, Change::Mute { on: true, .. }) {
+                ok &= apply(&c).inspect_err(|e| log::warn!("sound change ({}): {e}", c.kind())).is_ok();
+                std::thread::sleep(pause);
+            }
+        }
+        ok
+    }
+}
+
+/// More than this at once are muted straight away instead.
+pub const MOST_FADES: usize = 12;
+
+/// Take the mutes that can fade out of `changes`. Never the mic's, nor the
+/// Stream mix's as a whole: when someone mutes their voice, it's silent at
+/// once.
+pub fn fades(g: &Graph, changes: &mut Vec<Change>) -> Vec<Fade> {
+    let mut out = Vec::new();
+    let mic = format!("{PREFIX}route.{}.", CHANNELS[0]);
+    for c in changes.iter() {
+        let Change::Mute { id, on } = c else { continue };
+        let Some(n) = g.nodes.iter().find(|n| n.id == *id) else { continue };
+        let fits = n.name.ends_with(".out") && (n.name.starts_with(&format!("{PREFIX}route.")) && !n.name.starts_with(&mic) || n.name == format!("{PREFIX}listen.out"));
+        // A route that also changes where it goes is done plainly.
+        let moves = changes.iter().any(|c| matches!(c, Change::Target { id: i, .. } if i == id));
+        let to = changes.iter().find_map(|c| match c {
+            Change::Level { id: i, level } if i == id => Some(*level),
+            _ => n.level,
+        });
+        if let (true, false, Some(from), Some(to)) = (fits, moves, n.level, to) {
+            out.push(Fade { id: *id, mute: *on, from: from.clamp(0.0, 1.0), to: to.clamp(0.0, 1.0) });
+        }
+    }
+    if out.len() > MOST_FADES {
+        return Vec::new();
+    }
+    changes.retain(|c| !matches!(c, Change::Mute { id, .. } | Change::Level { id, .. } if out.iter().any(|f| f.id == *id)));
     out
 }
 
@@ -1057,6 +1141,36 @@ pub fn tools_version() -> String {
     run("pw-dump", &["--version"], Duration::from_secs(1)).unwrap_or_default()
 }
 
+/// Make one change with PipeWire's own tools.
+fn apply(c: &Change) -> Result<(), String> {
+    let t = Duration::from_secs(3);
+    match c {
+        // A name starting with "-" would be read as an option.
+        Change::Target { to, .. } if to.starts_with('-') => Err(format!("refused an odd device name for {}", c.kind())),
+        Change::Target { id, to } => run("pw-metadata", &[&id.to_string(), "target.object", to, "Spa:String"], t),
+        // (+ 0.0 turns -0 into 0, which wpctl would read as an option.)
+        Change::Level { id, level } => run("wpctl", &["set-volume", &id.to_string(), &format!("{:.3}", level.clamp(0.0, 1.0) + 0.0)], t),
+        Change::Mute { id, on } => run("wpctl", &["set-mute", &id.to_string(), if *on { "1" } else { "0" }], t),
+        // Straight on the node, not through wpctl: for a device's node
+        // wpctl would set the device's own (hardware) mute.
+        Change::SourceMute { id, on } => run("pw-cli", &["set-param", &id.to_string(), "Props", if *on { "{ mute: true }" } else { "{ mute: false }" }], t),
+        Change::Forget { id } => run("pw-metadata", &["-d", &id.to_string(), "target.object"], t),
+        Change::ForceRate(0) => run("pw-metadata", &["-n", "settings", "0", "clock.force-rate", "0"], t),
+        Change::ForceRate(r) => run("pw-metadata", &["-n", "settings", "0", "clock.force-rate", &r.to_string()], t),
+        Change::Default(Some(name)) => {
+            let v = json!({ "name": name }).to_string();
+            run("pw-metadata", &["-n", "default", "0", "default.configured.audio.sink", &v, "Spa:String:JSON"], t)
+        }
+        Change::Default(None) => run("pw-metadata", &["-n", "default", "-d", "0", "default.configured.audio.sink"], t),
+        Change::DefaultMic(Some(name)) => {
+            let v = json!({ "name": name }).to_string();
+            run("pw-metadata", &["-n", "default", "0", "default.configured.audio.source", &v, "Spa:String:JSON"], t)
+        }
+        Change::DefaultMic(None) => run("pw-metadata", &["-n", "default", "-d", "0", "default.configured.audio.source"], t),
+    }
+    .map(|_| ())
+}
+
 impl Tools for Real {
     fn dump(&mut self) -> Result<String, String> {
         // While WirePlumber links everything up after a restart, pw-dump
@@ -1065,38 +1179,19 @@ impl Tools for Real {
         run("pw-dump", &[], Duration::from_secs(15))
     }
     fn apply(&mut self, c: &Change) -> Result<(), String> {
-        let t = Duration::from_secs(3);
-        match c {
-            // A name starting with "-" would be read as an option.
-            Change::Target { to, .. } if to.starts_with('-') => Err(format!("refused an odd device name for {}", c.kind())),
-            Change::Target { id, to } => run("pw-metadata", &[&id.to_string(), "target.object", to, "Spa:String"], t),
-            // (+ 0.0 turns -0 into 0, which wpctl would read as an option.)
-            Change::Level { id, level } => run("wpctl", &["set-volume", &id.to_string(), &format!("{:.3}", level.clamp(0.0, 1.0) + 0.0)], t),
-            Change::Mute { id, on } => run("wpctl", &["set-mute", &id.to_string(), if *on { "1" } else { "0" }], t),
-            // Straight on the node, not through wpctl: for a device's node
-            // wpctl would set the device's own (hardware) mute.
-            Change::SourceMute { id, on } => run("pw-cli", &["set-param", &id.to_string(), "Props", if *on { "{ mute: true }" } else { "{ mute: false }" }], t),
-            Change::Forget { id } => run("pw-metadata", &["-d", &id.to_string(), "target.object"], t),
-            Change::ForceRate(0) => run("pw-metadata", &["-n", "settings", "0", "clock.force-rate", "0"], t),
-            Change::ForceRate(r) => run("pw-metadata", &["-n", "settings", "0", "clock.force-rate", &r.to_string()], t),
-            Change::Default(Some(name)) => {
-                let v = json!({ "name": name }).to_string();
-                run("pw-metadata", &["-n", "default", "0", "default.configured.audio.sink", &v, "Spa:String:JSON"], t)
-            }
-            Change::Default(None) => run("pw-metadata", &["-n", "default", "-d", "0", "default.configured.audio.sink"], t),
-            Change::DefaultMic(Some(name)) => {
-                let v = json!({ "name": name }).to_string();
-                run("pw-metadata", &["-n", "default", "0", "default.configured.audio.source", &v, "Spa:String:JSON"], t)
-            }
-            Change::DefaultMic(None) => run("pw-metadata", &["-n", "default", "-d", "0", "default.configured.audio.source"], t),
-        }
-        .map(|_| ())
+        apply(c)
     }
     fn restart(&mut self) -> Result<(), String> {
         run("systemctl", &["--user", "try-restart", "pipewire.service", "wireplumber.service"], Duration::from_secs(20))?;
         // pipewire-pulse isn't on every computer; restart it if it's there.
         let _ = run("systemctl", &["--user", "try-restart", "pipewire-pulse.service"], Duration::from_secs(20));
         Ok(())
+    }
+    fn fade(&mut self, fades: &[Fade]) -> Vec<u32> {
+        std::thread::scope(|s| {
+            let each: Vec<_> = fades.iter().map(|f| (f.id, s.spawn(|| f.run(apply, Duration::from_millis(15))))).collect();
+            each.into_iter().filter_map(|(id, d)| (!d.join().unwrap_or(false)).then_some(id)).collect()
+        })
     }
     fn extras(&mut self, orders: &crate::fx::Orders) -> Result<(), String> {
         self.helper.tell(orders)
@@ -1807,6 +1902,48 @@ mod tests {
     }
 
     #[test]
+    fn mutes_fade_except_the_mics() {
+        let (mut p, mut m) = loaded("fades");
+        sync(&mut p, &m);
+        let look = |p: &mut Pretend, m: &Mixer| {
+            let g = parse(&p.dump().unwrap());
+            let mut c = plan(&g, m, g.beacn_mic().map(|n| n.name.clone()).as_deref(), listening_device(&g, None).as_deref());
+            let f = fades(&g, &mut c);
+            (g, c, f)
+        };
+        (m.you_muted[3], m.stream_muted[1], m.stream[3]) = (true, true, 0.2);
+        let (g, c, f) = look(&mut p, &m);
+        let id = |n: &str| g.by_name(n).unwrap().id;
+        assert_eq!(f, [Fade { id: id("lantern_audio.route.music.you.out"), mute: true, from: 0.66, to: 0.66 }]);
+        let mic = id("lantern_audio.route.mic.stream.out");
+        assert!(c.contains(&Change::Mute { id: mic, on: true }), "the mic goes at once");
+        assert!(p.fade(&f).is_empty());
+        apply_all(&mut p, &c);
+        let (_, c, f) = look(&mut p, &m);
+        assert!(c.is_empty() && f.is_empty(), "nothing left to do: {c:?} {f:?}");
+        // Back, at another level: never louder than that on the way.
+        (m.you_muted[3], m.you[3]) = (false, 0.4);
+        let (_, c, f) = look(&mut p, &m);
+        assert!(c.iter().all(|c| !matches!(c, Change::Level { id: i, .. } if *i == id("lantern_audio.route.music.you.out"))));
+        let steps = f[0].steps();
+        let at = steps.iter().position(|c| matches!(c, Change::Mute { on: false, .. })).unwrap();
+        assert!(matches!(steps[at - 1], Change::Level { level, .. } if level < 0.07));
+        assert!(steps.iter().all(|c| !matches!(c, Change::Level { level, .. } if *level > 0.4)));
+        // A level that can't be set: a mute still mutes, an unmute doesn't
+        // go on.
+        let bad = |mute| {
+            let mut done = Vec::new();
+            let f = Fade { id: 1, mute, from: 1.0, to: 0.5 };
+            assert!(!f.run(|c| if matches!(c, Change::Level { .. }) { Err("no".into()) } else { done.push(c.clone()); Ok(()) }, Duration::ZERO));
+            done
+        };
+        assert_eq!((bad(true), bad(false)), (vec![Change::Mute { id: 1, on: true }], vec![]));
+        // Muting everything at once is instant.
+        m.quiet = vec!["1000".into(); 9];
+        assert!(look(&mut p, &m).2.is_empty());
+    }
+
+    #[test]
     fn a_default_picked_since_is_never_put_back() {
         let (ours, before) = (pw_config::mix_mic_node(2), Some("alsa_input.webcam"));
         assert!(put_default_back(Some(&ours), before) && put_default_back(Some(&ours), None) && put_default_back(None, before));
@@ -2095,6 +2232,23 @@ mod tests {
         assert!(settle(&mut t, &m));
         assert_eq!(read(&mut t).by_name("lantern_audio.route.game.voicechat.out").unwrap().sends_to, [pw_config::off_node()]);
         println!("LIVE ok   unticking sends it nowhere again");
+        m.you_muted[5] = true;
+        let g = read(&mut t);
+        let mut c = plan(&g, &m, Some("pretend_mic"), Some("pretend_headphones"));
+        let f = fades(&g, &mut c);
+        assert!(c.is_empty() && f.len() == 1, "LIVE: {c:?} {f:?}");
+        let start = Instant::now();
+        assert!(t.fade(&f).is_empty());
+        let took = start.elapsed();
+        std::thread::sleep(Duration::from_millis(300));
+        let r = |g: &Graph| g.by_name("lantern_audio.route.game.you.out").map(|n| (n.muted, close(n.level, 0.55)));
+        assert_eq!(r(&read(&mut t)), Some((Some(true), true)), "LIVE: after fading out");
+        m.you_muted[5] = false;
+        assert!({ let g = read(&mut t); let mut c = plan(&g, &m, Some("pretend_mic"), Some("pretend_headphones")); let f = fades(&g, &mut c); f.len() == 1 && t.fade(&f).is_empty() });
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(r(&read(&mut t)), Some((Some(false), true)), "LIVE: after fading in");
+        assert!(settle(&mut t, &m) && took < Duration::from_millis(900), "LIVE: a fade took {took:?}");
+        println!("LIVE ok   a channel fades out and in, and ends where it should ({} ms)", took.as_millis());
         let quiet = |t: &mut Real, mic: Option<&str>| {
             for _ in 0..20 {
                 let g = read(t);

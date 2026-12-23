@@ -326,6 +326,7 @@ Item {
         wait()
     }
     property real levelBefore: 0
+    property var setupBefore: []
 
     // ---- the checks -----------------------------------------------------
     // ---- A translation, or the made-up one that marks every word --------
@@ -834,6 +835,53 @@ Item {
             check("the Music strip lists the app", strip.ch.apps.indexOf("Music player") >= 0, JSON.stringify(strip.ch.apps))
         })
         shot("midnight-mixer-apps")
+        step("mixer setups", function () {
+            check("there's one setup to begin with", SoundHub.setup === "Main" && !find("setup:delete").enabled, SoundHub.setups_json)
+            st.setupBefore = [MixState.chans.get(3).you, MixState.chans.get(3).stream]
+            MixState.setLinked(3, false)
+            MixState.setLevel(3, "you", 0.9)
+            find("setup:new").clicked()
+            find("setup:name").text = "main"
+            find("setup:ok").clicked()
+            check("a name that's taken is refused, in plain words", SoundHub.setup === "Main" && find("setups").trouble.indexOf("already") > 0, find("setups").trouble)
+            find("setup:name").text = "Just me"
+        })
+        shot("midnight-mixer-setup-new")
+        step("", function () {
+            find("setup:ok").clicked()
+            check("a new one is a copy, and in use", SoundHub.setup === "Just me" && find("setuppick").count === 2 && near(MixState.chans.get(3).you, 0.9), SoundHub.setups_json)
+            MixState.setLevel(3, "you", 0.2)
+            MixState.toggleMute(3, "stream")
+            find("setuppick").activated(0)
+            check("switching back starts from what's heard now", SoundHub.setup === "Main" && MixState.chans.get(3).you < 0.26 && !MixState.chans.get(3).streamMuted, MixState.chans.get(3).you)
+            find("setuppick").activated(1)
+            check("gone again before it got there: quieter at once", near(MixState.chans.get(3).you, 0.2) && MixState.chans.get(3).streamMuted, MixState.chans.get(3).you)
+            find("setuppick").activated(0)
+        })
+        waitFor("and comes up a little at a time", function () { return near(MixState.chans.get(3).you, 0.9) }, function () { return MixState.chans.get(3).you })
+        step("", function () {
+            find("setuppick").activated(1)
+            find("setup:rename").clicked(); find("setup:name").text = "Quiet evening"; find("setup:ok").clicked()
+            check("renamed", SoundHub.setup === "Quiet evening" && find("setups").ask === "", SoundHub.setups_json)
+            find("setup:delete").clicked()
+        })
+        shot("midnight-mixer-setup-delete")
+        step("", function () {
+            find("setup:ok").clicked()
+            check("deleted, and the other one is used", SoundHub.setup === "Main" && find("setuppick").count === 1 && !MixState.chans.get(3).streamMuted, SoundHub.setups_json)
+            MixState.setLevel(3, "you", 0.1)
+        })
+        wait(); wait(); wait()
+        step("", function () {
+            check("a fader moved by hand stays where it's put", near(MixState.chans.get(3).you, 0.1), MixState.chans.get(3).you)
+            MixState.chans.setProperty(3, "you", st.setupBefore[0]); MixState.chans.setProperty(3, "stream", st.setupBefore[1])
+            MixState.setLinked(3, true)
+            find("fademutes").flip()
+            check("fading mutes can be turned on", SoundHub.fade)
+            MixState.toggleMute(3, "you"); MixState.toggleMute(3, "you")
+            find("fademutes").flip()
+            check("and off", !SoundHub.fade)
+        })
         step("sorting apps", function () {
             check("sorting starts off", !SoundHub.sort_apps && MixState.liveAppNames[2].length === 0)
             find("sortapps").flip()
@@ -1711,11 +1759,27 @@ Item {
         step("", function () {
             find("mictest:record").clicked()
             check("two are kept to compare", MicTest.takes === 2 && shown(find("mictest:old")), MicTest.takes)
+            var gain = DeviceHub.value("mic.gain")
+            MicTest.suggest = -4
+            check("the gain can be set for you", shown(find("mictest:gain")) && find("mictest:gain").text.indexOf(String(gain - 4)) > 0, find("mictest:gain").text)
+            find("mictest:gain").clicked()
+            check("down goes at once", near(DeviceHub.value("mic.gain"), gain - 4) && !shown(find("mictest:gain")), DeviceHub.value("mic.gain"))
+            MicTest.suggest = 100
+            check("never past what the mic can do", find("mictest:gain").parent.gainNext === JSON.parse(DeviceHub.spec("mic.gain")).max)
+            MicTest.suggest = 4
+            find("mictest:gain").clicked()
+            check("up goes 3 dB at a time", DeviceHub.value("mic.gain") <= gain - 1, DeviceHub.value("mic.gain"))
+            st.gainBefore = gain
+        })
+        waitFor("and gets there", function () { return near(DeviceHub.value("mic.gain"), st.gainBefore) }, function () { return DeviceHub.value("mic.gain") })
+        step("", function () {
+            MicTest.suggest = 4
             find("mictest:old").clicked()
             check("the one before can be played", MicTest.playing === 1 && find("mictest:old").text === "Stop")
         })
         shot("midnight-mic-test")
         step("", function () {
+            MicTest.suggest = 0
             find("mictest:old").clicked()
             check("and stopped, without losing them", MicTest.state === "idle" && MicTest.takes === 2, MicTest.state)
             DeviceHub.set_value("mic.mute", 1)

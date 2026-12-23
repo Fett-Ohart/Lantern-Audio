@@ -290,6 +290,56 @@ QtObject {
             if (o.routes && typeof o.routes[r] === "string") routes.setProperty(r, "on", o.routes[r])
     }
 
+    // Another mixer setup: everything changes at once, except that whatever
+    // gets louder in the person's own ears comes up a little at a time.
+    property var goals: ({})
+    property var sets: ({})
+    function showSetup(text) {
+        if (text === "") return false
+        const o = JSON.parse(text), up = {}, from = {}
+        for (let i = 1; i < chans.count; i++) {
+            const c = chans.get(i)
+            const was = c.youMuted || isQuiet(i, 0) || !routed(0, i) ? 0 : c.you
+            const on = !o.youMuted[i] && o.quiet[i].charAt(0) !== "1" && o.routes[0].charAt(i - 1) === "1"
+            if (on && o.you[i] > was + 0.05) { up[i] = o.you[i]; o.you[i] = from[i] = was }
+        }
+        load(JSON.stringify(o))
+        sets = from
+        goals = up
+        if (Object.keys(up).length > 0) glide.start()
+        else glide.stop()
+        sender.stop()
+        SoundHub.update_mixer(JSON.stringify(snapshot()))
+        return true
+    }
+    property Timer glide: Timer {
+        interval: 120; repeat: true
+        onTriggered: {
+            const left = Object.assign({}, mix.goals), sets = {}
+            for (const i in left) {
+                const now = mix.chans.get(Number(i)).you
+                // Moved by hand meanwhile: that wins.
+                if (Math.abs(now - mix.sets[i]) > 0.001) { delete left[i]; continue }
+                const to = Math.min(left[i], now + 0.05)
+                mix.chans.setProperty(Number(i), "you", to)
+                sets[i] = mix.chans.get(Number(i)).you
+                if (to >= left[i]) delete left[i]
+            }
+            mix.goals = left
+            mix.sets = sets
+            if (Object.keys(left).length === 0) stop()
+        }
+    }
+    // The mixer to keep in a setup: one still coming up counts as there.
+    function meant() {
+        const o = snapshot()
+        for (const i in goals) if (Math.abs(o.you[i] - sets[i]) <= 0.001) o.you[i] = goals[i]
+        return JSON.stringify(o)
+    }
+    function switchSetup(name) { return showSetup(SoundHub.switch_setup(name, meant())) }
+    function deleteSetup() { return showSetup(SoundHub.delete_setup(meant())) }
+    function addSetup(name) { return SoundHub.add_setup(name, meant()) }
+
     // Send changes to SoundHub a few times a second while they keep coming,
     // so dragging a fader or turning a knob doesn't flood PipeWire but is
     // still heard as it moves.

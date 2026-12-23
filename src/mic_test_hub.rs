@@ -33,6 +33,9 @@ pub mod qobject {
         #[qproperty(i32, playing)]
         /// How the newest one came out: "", "silent", "quiet" or "loud".
         #[qproperty(QString, level)]
+        /// How much more (or less) input gain would suit the newest one, in
+        /// dB; 0 when it's fine or there's nothing to go by.
+        #[qproperty(i32, suggest)]
         /// What went wrong, in plain words (empty if nothing).
         #[qproperty(QString, problem)]
         type MicTest = super::MicTestRust;
@@ -105,21 +108,43 @@ fn wipe(take: &mut Vec<i16>) {
     take.clear();
 }
 
-/// How a recording came out. The loudest few samples in a thousand count,
-/// not one stray click.
-fn judge(take: &[i16]) -> &'static str {
+/// The loudest part of a recording, 0 to 1. The loudest few samples in a
+/// thousand count, not one stray click.
+fn peak(take: &[i16]) -> f64 {
     let mut loud: Vec<u16> = take.iter().map(|s| s.unsigned_abs()).collect();
     if loud.is_empty() {
-        return "silent";
+        return 0.0;
     }
     let at = loud.len() - 1 - loud.len() / 1000;
-    let peak = f64::from(*loud.select_nth_unstable(at).1) / 32768.0;
-    match peak {
+    f64::from(*loud.select_nth_unstable(at).1) / 32768.0
+}
+
+/// How a recording came out.
+fn judge(take: &[i16]) -> &'static str {
+    match peak(take) {
         p if p < 0.0005 => "silent",
         p if p < 0.03 => "quiet",
         p if p > 0.97 => "loud",
         _ => "",
     }
+}
+
+/// Where a voice's loudest moments should be (dB), and how far off is fine:
+/// the marked part of the guide on the Mic page.
+const AIM: f64 = -12.0;
+const NEAR_ENOUGH: f64 = 5.0;
+
+/// The change in input gain that would put a voice there. At most 12 dB at
+/// a time: the mic's own compressor and gate bend the sums, so it's better
+/// done in two goes. Nothing for a recording with no voice in it.
+fn suggest(take: &[i16]) -> i32 {
+    let db = 20.0 * peak(take).max(1e-9).log10();
+    let off = AIM - db;
+    if db < -55.0 || off.abs() <= NEAR_ENOUGH {
+        return 0;
+    }
+    // Cut off at the top, how far over it went can't be told.
+    if db > -0.3 { -12 } else { off.round().clamp(-12.0, 12.0) as i32 }
 }
 
 /// The sound to play: as recorded, with soft edges so it comes in gently
@@ -143,6 +168,7 @@ pub struct MicTestRust {
     takes: i32,
     playing: i32,
     level: QString,
+    suggest: i32,
     problem: QString,
     kept: Takes,
     taking: Vec<i16>,
@@ -161,6 +187,7 @@ impl Default for MicTestRust {
             takes: 0,
             playing: 0,
             level: QString::default(),
+            suggest: 0,
             problem: QString::default(),
             kept: Takes::default(),
             taking: Vec::new(),
@@ -278,6 +305,7 @@ impl qobject::MicTest {
             return;
         }
         let level = judge(&take);
+        self.as_mut().set_suggest(suggest(&take));
         let r = self.as_mut().rs();
         r.kept.keep(take);
         let n = r.kept.0.len() as i32;
@@ -316,6 +344,7 @@ impl qobject::MicTest {
         self.as_mut().rs().kept.wipe();
         self.as_mut().set_takes(0);
         self.as_mut().set_level(QString::default());
+        self.as_mut().set_suggest(0);
         self.set_problem(QString::default());
     }
 }
@@ -323,6 +352,20 @@ impl qobject::MicTest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_gain_suggestion_aims_for_the_marked_part_in_small_goes() {
+        let talk = |peak: f64| -> Vec<i16> { (0..96000).map(|i| (peak * 32767.0 * (f64::from(i) * 0.03).sin()) as i16).collect() };
+        assert_eq!(suggest(&talk(0.25)), 0, "-12 dB is just right");
+        assert_eq!((suggest(&talk(0.15)), suggest(&talk(0.42))), (0, 0), "near enough");
+        assert_eq!(suggest(&talk(0.1)), 8);
+        assert_eq!(suggest(&talk(0.01)), 12, "no more than 12 dB at a time");
+        assert_eq!((suggest(&talk(0.6)), suggest(&talk(1.0))), (-8, -12));
+        assert_eq!((suggest(&talk(0.001)), suggest(&[])), (0, 0), "only the room, or nothing");
+        let mut click = talk(0.25);
+        click[5] = i16::MAX;
+        assert_eq!(suggest(&click), 0);
+    }
 
     #[test]
     fn two_recordings_are_kept_newest_first_and_wiped() {

@@ -84,6 +84,7 @@ Item {
                         Knob { key: "mic.output_gain"; label: qsTr("To computer") }
                     }
                     VoiceGuide {
+                        id: guide
                         objectName: "guide"
                         width: Math.max(240, micKnobs.width)
                         // With two mics the meter hears the mixer's one, so
@@ -126,7 +127,7 @@ Item {
                 title: qsTr("Hear yourself"); experimental: true
                 help: qsTr("Records up to 10 seconds of your mic, the way other people hear it, and plays it back in your Beacn headphones. Change a setting and record again to compare. Recordings are never saved or sent anywhere, and they're wiped when you leave this page. It hasn't been tried on a real Beacn mic yet.")
                 width: implicitWidth; height: implicitHeight
-                MicTestPanel { width: 330; active: page.onScreen && page.tab === 0 && picker.ready }
+                MicTestPanel { width: 330; active: page.onScreen && page.tab === 0 && picker.ready; mine: page.demo || guide.heard }
             }
 
             Section {

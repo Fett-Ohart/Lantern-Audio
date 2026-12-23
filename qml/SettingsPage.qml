@@ -357,6 +357,19 @@ Flickable {
         Row {
             visible: SoundHub.enabled; spacing: 10
             Toggle {
+                objectName: "fademutes"
+                label: qsTr("Fade when I mute or unmute a channel")
+                checked: SoundHub.fade
+                onToggled: (on) => SoundHub.set_fade_by_user(on)
+            }
+            Info {
+                name: "fademutes"; anchors.verticalCenter: parent.verticalCenter
+                text: qsTr("A very short fade instead of a sudden cut. Your mic never fades: muting it is always instant.")
+            }
+        }
+        Row {
+            visible: SoundHub.enabled; spacing: 10
+            Toggle {
                 objectName: "sortapps"
                 label: qsTr("Sort new apps into channels for me")
                 checked: SoundHub.sort_apps

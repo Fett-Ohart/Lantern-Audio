@@ -261,4 +261,6 @@ Flickable {
             }
         }
     }
+
+    SetupPanel { objectName: "setups"; x: 1116; y: 600; width: 250 }
 }

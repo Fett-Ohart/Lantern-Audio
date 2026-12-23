@@ -60,6 +60,7 @@ mod pw_config;
 mod remote;
 mod schema;
 mod second_port;
+mod setups;
 mod shortcut_keys;
 mod sound_graph;
 mod sound_hub;
