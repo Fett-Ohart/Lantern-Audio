@@ -190,9 +190,17 @@ impl qobject::MicTest {
 
     /// Let go of the mic and the headphones; kept recordings stay.
     fn quiet(mut self: Pin<&mut Self>) {
+        let playing = self.is("playing");
         let r = self.as_mut().rs();
         r.capture = None;
-        r.player = None;
+        if let Some(mut p) = r.player.take()
+            && playing
+            && p.alive()
+        {
+            // Time for it to fade out, so stopping never clicks.
+            p.stop();
+            std::thread::sleep(Duration::from_millis(40));
+        }
         wipe(&mut r.taking);
         self.as_mut().set_filled(0.0);
         self.set_state(QString::from("idle"));
@@ -287,7 +295,7 @@ impl qobject::MicTest {
         let Some(sound) = usize::try_from(which).ok().and_then(|i| self.rust().kept.0.get(i)).map(|t| for_playing(t)) else { return false };
         self.as_mut().set_problem(QString::default());
         if !self.rust().pretend {
-            // The stream is kept from one play to the next.
+            // From one recording to the other, the stream is kept.
             if self.rust().player.as_ref().is_none_or(|p| !p.alive()) {
                 let p = Player::new(&self.rust().output, "Lantern Audio mic test");
                 self.as_mut().rs().player = p;

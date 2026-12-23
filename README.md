@@ -129,9 +129,9 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   above. It also has a demo with pretend PCs, and a test with the Lantern
   Link test app on a PC somewhere else.
 - **Devices:** connected gear shows up by itself when you plug it in, with
-  its serial number and firmware version, and you can give it a name. Each Mic and Studio's settings are
-  read from it and shown on the Mic and Headphones pages, and changes you make
-  are sent to it, each one checked against the device's safe range first. If
+  its serial number and firmware version, and you can give it a name. Each
+  Mic and Studio's settings are read from it and shown on the Mic and
+  Headphones pages, and changes you make are sent to it, each one checked against the device's safe range first. If
   a device doesn't take a change, its old value is put back with a note.
   If a device can't be opened or read, it says why in plain words. So far
   this is tested on simulated devices only.
