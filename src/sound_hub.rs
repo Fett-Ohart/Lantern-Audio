@@ -41,6 +41,8 @@ pub mod qobject {
         #[qproperty(QString, outputs_json)]
         /// The output Your mix plays on now (a node name, or empty).
         #[qproperty(QString, listen_on)]
+        /// The second listening device, to swap to (a node name, or empty).
+        #[qproperty(QString, listen_second)]
         /// Apps playing sound: [{id, name, channel}], channel as the mixer
         /// counts them (2 = Chat to 8 = Extra 2; 0 = not one of ours).
         #[qproperty(QString, apps_json)]
@@ -65,6 +67,16 @@ pub mod qobject {
         /// Play Your mix on this output (a node name from `outputs_json`).
         #[qinvokable]
         fn pick_listening(self: Pin<&mut SoundHub>, name: &QString);
+
+        /// Choose the second listening device ("" for none).
+        #[qinvokable]
+        fn pick_second_listening(self: Pin<&mut SoundHub>, name: &QString);
+
+        /// Swap the two listening devices. Answers with the level Your mix
+        /// now has (each device keeps its own), or -1 when there's no second
+        /// device plugged in to swap to.
+        #[qinvokable]
+        fn swap_listening(self: Pin<&mut SoundHub>) -> f64;
 
         /// Send an app's sound into a channel, as the mixer counts them
         /// (2 = Chat to 8 = Extra 2; the Mic channel takes no apps), and
@@ -98,6 +110,12 @@ pub mod qobject {
         /// listen with nothing to show).
         #[qinvokable]
         fn set_metering(self: Pin<&mut SoundHub>, on: bool);
+
+        /// The same for the screen of a Mix or Mix Create. Unless a window
+        /// shows meters too, the mic isn't listened to: the desktop would
+        /// show it as in use all the time.
+        #[qinvokable]
+        fn set_mix_metering(self: Pin<&mut SoundHub>, on: bool);
 
         /// Meter positions (0 to 1) since the last call, as a JSON list:
         /// Main Out (Your mix), Mic, Chat to Extra 2, then the Stream mix.
@@ -205,6 +223,7 @@ pub struct SoundHubRust {
     default_outputs: bool,
     outputs_json: QString,
     listen_on: QString,
+    listen_second: QString,
     apps_json: QString,
     mixer_json: QString,
     revision: i32,
@@ -218,6 +237,9 @@ pub struct SoundHubRust {
     jobs: Option<mpsc::Sender<Job>>,
     meters: Option<Meters>,
     metering: bool,
+    /// A window shows meters, and the screen of a Mix does.
+    window_metering: bool,
+    mix_metering: bool,
     /// PipeWire restarted or went away since the meters were made: their
     /// listeners belong to the old one, so they're made again.
     remeter: bool,
@@ -241,6 +263,7 @@ impl Default for SoundHubRust {
             default_outputs: saved.default_outputs,
             outputs_json: QString::from("[]"),
             listen_on: QString::default(),
+            listen_second: QString::from(saved.listen_second.as_deref().unwrap_or("")),
             apps_json: QString::from("[]"),
             mixer_json: QString::from(&saved.mixer.to_json().to_string()),
             revision: 0,
@@ -252,6 +275,8 @@ impl Default for SoundHubRust {
             jobs: None,
             meters: None,
             metering: false,
+            window_metering: false,
+            mix_metering: false,
             remeter: false,
             restart_asked: false,
         }
@@ -644,6 +669,40 @@ impl qobject::SoundHub {
         self.send(job);
     }
 
+    pub fn pick_second_listening(mut self: Pin<&mut Self>, name: &QString) {
+        let name = name.to_string();
+        if !name.is_empty() && !self.rust().graph.outputs().iter().any(|n| n.name == name) {
+            return;
+        }
+        let second = (!name.is_empty()).then_some(name.clone());
+        self.as_mut().rs().saved.listen_second = second;
+        self.as_mut().set_listen_second(QString::from(&name));
+        self.save();
+    }
+
+    pub fn swap_listening(mut self: Pin<&mut Self>) -> f64 {
+        let me = self.as_mut().rs();
+        let now = sg::listening_device(&me.graph, me.saved.listen_on.as_deref());
+        let (Some(now), Some(next)) = (now, me.saved.listen_second.clone()) else { return -1.0 };
+        if now == next || !me.graph.outputs().iter().any(|n| n.name == next) {
+            return -1.0;
+        }
+        let level = me.saved.mixer.you[0];
+        // Only the two devices being swapped are remembered.
+        me.saved.listen_levels.retain(|k, _| *k == now || *k == next);
+        me.saved.listen_levels.insert(now.clone(), level);
+        let level = me.saved.listen_levels.get(&next).copied().unwrap_or(level);
+        me.saved.mixer.you[0] = level;
+        me.saved.listen_on = Some(next);
+        me.saved.listen_second = Some(now.clone());
+        self.as_mut().set_listen_second(QString::from(&now));
+        self.save();
+        self.as_mut().rewrite();
+        let job = self.sync_job();
+        self.send(job);
+        f64::from(level)
+    }
+
     pub fn clean_channel_name(&self, name: &QString) -> QString {
         QString::from(sg::clean_name(&name.to_string()).unwrap_or_default().as_str())
     }
@@ -710,14 +769,31 @@ impl qobject::SoundHub {
 
     /// Point the meters at the nodes there are now.
     fn aim_meters(mut self: Pin<&mut Self>) {
-        let targets = meter_targets(&self.rust().graph);
+        let mut targets = meter_targets(&self.rust().graph);
+        if !self.rust().window_metering {
+            // Only a Mix's screen shows meters: leave the mic alone.
+            targets[1] = Target::default();
+        }
         if let Some(m) = self.as_mut().rs().meters.as_mut() {
             m.set(&targets);
         }
     }
 
     pub fn set_metering(mut self: Pin<&mut Self>, on: bool) {
+        self.as_mut().rs().window_metering = on;
+        self.meter_now();
+    }
+
+    pub fn set_mix_metering(mut self: Pin<&mut Self>, on: bool) {
+        self.as_mut().rs().mix_metering = on;
+        self.meter_now();
+    }
+
+    /// Start, stop or aim the meters after either switch changed.
+    fn meter_now(mut self: Pin<&mut Self>) {
+        let on = self.rust().window_metering || self.rust().mix_metering;
         if on == self.rust().metering {
+            self.aim_meters();
             return;
         }
         self.as_mut().rs().metering = on;

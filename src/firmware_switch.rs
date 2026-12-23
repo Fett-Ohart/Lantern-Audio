@@ -140,7 +140,12 @@ pub fn device_in_firmware_mode() -> bool {
 pub(crate) struct ModeFlag;
 impl ModeFlag {
     pub(crate) fn take() -> Option<ModeFlag> {
-        IN_FIRMWARE_MODE.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).ok().map(|_| ModeFlag)
+        IN_FIRMWARE_MODE.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).ok().map(|_| {
+            // A Mix stays open for its knobs, so let go of it first. The USB
+            // thread opens it again once the flag is down.
+            crate::mix_link::let_go_of_all();
+            ModeFlag
+        })
     }
 }
 impl Drop for ModeFlag {

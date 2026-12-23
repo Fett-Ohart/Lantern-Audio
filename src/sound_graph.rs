@@ -218,13 +218,22 @@ pub struct Mixer {
     /// lists the pages show (Main Out has its own, shorter lists).
     pub knob: Vec<u8>,
     pub press: Vec<u8>,
+    /// Extra mutes for each channel, one letter each ("1" is muted):
+    /// everywhere, only the Stream mix, only voice chat, only the
+    /// recordings. Main Out has only the first two.
+    pub quiet: Vec<String>,
+    /// The channels on a Mix's or Mix Create's knobs, in order.
+    pub deck: Vec<u8>,
+    /// Channels that keep their knob on every page.
+    pub deck_lock: Vec<bool>,
 }
 
 /// How many colours a style has for the channels.
 const COLORS: u8 = 9;
-/// How many knob and press choices a channel has (Main Out: 3 and 2).
-const KNOB_CHOICES: [u8; 2] = [3, 3];
-const PRESS_CHOICES: [u8; 2] = [2, 3];
+/// How many knob and button choices a channel has (Main Out has only the
+/// first three).
+const KNOB_CHOICES: [u8; 2] = [3, 6];
+const PRESS_CHOICES: [u8; 2] = [3, 6];
 
 const DEFAULT_NAMES: [&str; 9] = ["Main Out", "Mic", "Chat", "Music", "Browser", "Game", "System", "Extra 1", "Extra 2"];
 const DEFAULT_ROUTES: [&str; 5] = ["01111111", "11111111", "10000000", "11011100", "00010000"];
@@ -242,6 +251,9 @@ impl Default for Mixer {
             linked: vec![true; 9],
             knob: vec![0, 0, 0, 1, 0, 0, 0, 0, 0],
             press: vec![0, 0, 0, 0, 0, 1, 0, 0, 0],
+            quiet: vec!["0000".into(); 9],
+            deck: (0..9).collect(),
+            deck_lock: vec![false; 9],
         }
     }
 }
@@ -316,13 +328,35 @@ impl Mixer {
         pick("colors", [COLORS, COLORS], &mut m.colors);
         pick("knob", KNOB_CHOICES, &mut m.knob);
         pick("press", PRESS_CHOICES, &mut m.press);
+        if let Some(a) = v.get("quiet").and_then(|v| v.as_array()) {
+            for (i, q) in a.iter().take(9).enumerate() {
+                if let Some(s) = q.as_str().filter(|s| s.len() == 4 && s.chars().all(|c| c == '0' || c == '1')) {
+                    m.quiet[i] = s.to_string();
+                }
+            }
+        }
+        if let Some(a) = v.get("deck").and_then(|v| v.as_array()) {
+            // An empty list is a choice too (nothing on the knobs).
+            m.deck.clear();
+            for n in a.iter().filter_map(|x| x.as_u64()).filter(|n| *n < 9) {
+                if !m.deck.contains(&(n as u8)) {
+                    m.deck.push(n as u8);
+                }
+            }
+        }
+        if let Some(a) = v.get("deckLock").and_then(|v| v.as_array()) {
+            for (i, x) in a.iter().take(9).enumerate() {
+                m.deck_lock[i] = x.as_bool().unwrap_or(false);
+            }
+        }
         m
     }
 
     pub fn to_json(&self) -> Value {
         json!({ "names": self.names, "routes": self.routes, "you": self.you, "stream": self.stream,
                 "youMuted": self.you_muted, "streamMuted": self.stream_muted,
-                "colors": self.colors, "linked": self.linked, "knob": self.knob, "press": self.press })
+                "colors": self.colors, "linked": self.linked, "knob": self.knob, "press": self.press,
+                "quiet": self.quiet, "deck": self.deck, "deckLock": self.deck_lock })
     }
 
     pub fn routed(&self, mix: usize, ch: usize) -> bool {
@@ -337,7 +371,20 @@ impl Mixer {
     /// A route's fader: Your mix follows the channel's "you" fader, the other
     /// mixes its "stream" fader. Muted, or with Main Out muted, means silent.
     fn route_level(&self, ch: usize, mix: usize) -> (f32, bool) {
-        if mix == 0 { (self.you[ch], self.you_muted[ch]) } else { (self.stream[ch], self.stream_muted[ch]) }
+        let (level, muted) = if mix == 0 { (self.you[ch], self.you_muted[ch]) } else { (self.stream[ch], self.stream_muted[ch]) };
+        // The extra mutes: everywhere, then the one for this mix (Stream,
+        // voice chat, or either recording).
+        let only = match mix {
+            0 => 0,
+            1 => 1,
+            2 => 2,
+            _ => 3,
+        };
+        (level, muted || self.is_quiet(ch, 0) || (only > 0 && self.is_quiet(ch, only)))
+    }
+
+    fn is_quiet(&self, ch: usize, which: usize) -> bool {
+        self.quiet[ch].as_bytes().get(which) == Some(&b'1')
     }
 }
 
@@ -347,6 +394,10 @@ pub struct SoundSaved {
     pub mixer: Mixer,
     /// The listening device the user picked (a node name), if any.
     pub listen_on: Option<String>,
+    /// A second one to swap to (by holding a knob on a Mix, say).
+    pub listen_second: Option<String>,
+    /// How loud Your mix was on each of the two when last swapped away from.
+    pub listen_levels: BTreeMap<String, f32>,
     /// Which channel each app plays into, by app name.
     pub apps: BTreeMap<String, usize>,
     /// "Make Lantern channels my default outputs".
@@ -379,6 +430,16 @@ pub fn load(path: &Path) -> SoundSaved {
     SoundSaved {
         mixer: Mixer::from_json(v.get("mixer").unwrap_or(&Value::Null)),
         listen_on: name("listen_on"),
+        listen_second: name("listen_second"),
+        listen_levels: v
+            .get("listen_levels")
+            .and_then(|v| v.as_object())
+            .into_iter()
+            .flatten()
+            .take(20)
+            .filter(|(k, _)| pw_config::usable_node_name(k))
+            .filter_map(|(k, l)| Some((k.clone(), l.as_f64().filter(|l| (0.0..=1.0).contains(l))? as f32)))
+            .collect(),
         apps,
         default_outputs: v.get("default_outputs").and_then(|v| v.as_bool()).unwrap_or(false),
         previous_default: name("previous_default"),
@@ -391,6 +452,7 @@ pub fn store(path: &Path, s: &SoundSaved) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     let v = json!({ "mixer": s.mixer.to_json(), "listen_on": s.listen_on, "apps": s.apps,
+                    "listen_second": s.listen_second, "listen_levels": s.listen_levels,
                     "default_outputs": s.default_outputs, "previous_default": s.previous_default,
                     "mic_muted": s.mic_muted });
     let tmp = path.with_extension("json.tmp");
@@ -452,22 +514,26 @@ pub fn plan(g: &Graph, m: &Mixer, mic: Option<&str>, listen: Option<&str>) -> Ve
         // Never into one of our own nodes: that would feed Your mix back
         // into itself.
         let dev = listen.filter(|d| pw_config::usable_node_name(d)).map(String::from).unwrap_or_else(pw_config::off_node);
-        if n.sends_to != [dev.clone()] {
-            out.push(Change::Target { id: n.id, to: dev });
-        }
-        if !close(n.level, m.you[0]) {
-            out.push(Change::Level { id: n.id, level: m.you[0] });
-        }
-        if n.muted != Some(m.you_muted[0]) {
-            out.push(Change::Mute { id: n.id, on: m.you_muted[0] });
+        let to = (n.sends_to != [dev.clone()]).then_some(Change::Target { id: n.id, to: dev });
+        let level = (!close(n.level, m.you[0])).then_some(Change::Level { id: n.id, level: m.you[0] });
+        // Quieter comes before moving to another device, so headphones never
+        // get a moment of the speakers' louder level.
+        let quieter = n.level.is_none_or(|l| m.you[0] < l);
+        let (first, then) = if quieter { (level, to) } else { (to, level) };
+        out.extend(first);
+        out.extend(then);
+        let muted = m.you_muted[0] || m.is_quiet(0, 0);
+        if n.muted != Some(muted) {
+            out.push(Change::Mute { id: n.id, on: muted });
         }
     }
     if let Some(n) = g.by_name(&pw_config::mix_mic_node(1)) {
         if !close(n.level, m.stream[0]) {
             out.push(Change::Level { id: n.id, level: m.stream[0] });
         }
-        if n.muted != Some(m.stream_muted[0]) {
-            out.push(Change::Mute { id: n.id, on: m.stream_muted[0] });
+        let muted = m.stream_muted[0] || m.is_quiet(0, 0) || m.is_quiet(0, 1);
+        if n.muted != Some(muted) {
+            out.push(Change::Mute { id: n.id, on: muted });
         }
     }
     out
@@ -933,6 +999,66 @@ mod tests {
     }
 
     #[test]
+    fn extra_mutes_silence_only_their_mixes() {
+        let mut m = Mixer::default();
+        let muted = |m: &Mixer, ch: usize| (0..5).map(|mix| m.route_level(ch, mix).1).collect::<Vec<_>>();
+        assert_eq!(muted(&m, 3), [false; 5]);
+        for (quiet, want) in [
+            ("1000", [true; 5]),
+            ("0100", [false, true, false, false, false]),
+            ("0010", [false, false, true, false, false]),
+            ("0001", [false, false, false, true, true]),
+        ] {
+            m.quiet[3] = quiet.into();
+            assert_eq!(muted(&m, 3), want, "{quiet}");
+            assert_eq!(muted(&m, 4), [false; 5], "other channels aren't touched");
+        }
+        // "Mute stream" still silences everything other people hear.
+        m.quiet[3] = "0000".into();
+        m.stream_muted[3] = true;
+        assert_eq!(muted(&m, 3), [false, true, true, true, true]);
+    }
+
+    #[test]
+    fn main_out_muted_everywhere_silences_both_its_faders() {
+        let (mut p, mut m) = loaded("main-quiet");
+        apply_all(&mut p, &[]);
+        sync(&mut p, &m);
+        m.quiet[0] = "1000".into();
+        let mutes = sync(&mut p, &m).iter().filter(|c| matches!(c, Change::Mute { on: true, .. })).count();
+        assert_eq!(mutes, 2);
+        m.quiet[0] = "0000".into();
+        let mutes = sync(&mut p, &m).iter().filter(|c| matches!(c, Change::Mute { on: false, .. })).count();
+        assert_eq!(mutes, 2);
+    }
+
+    #[test]
+    fn knob_order_and_locks_are_kept_and_odd_ones_cleaned() {
+        let v = json!({ "deck": [3, 3, 12, "x", 0], "deckLock": [true, 5], "quiet": ["1000", "9", "0101"] });
+        let m = Mixer::from_json(&v);
+        assert_eq!(m.deck, [3, 0]);
+        assert!(m.deck_lock[0] && !m.deck_lock[1]);
+        assert_eq!(m.quiet[..3], ["1000", "0000", "0101"]);
+        assert_eq!(Mixer::from_json(&m.to_json()), m);
+        assert!(Mixer::from_json(&json!({ "deck": [] })).deck.is_empty(), "no knobs at all is a choice");
+        assert_eq!(Mixer::from_json(&json!({})).deck.len(), 9);
+    }
+
+    #[test]
+    fn quieter_comes_before_moving_to_another_listening_device() {
+        let (mut p, mut m) = loaded("swap-order");
+        sync(&mut p, &m);
+        let g = parse(&p.dump().unwrap());
+        let other = g.outputs().iter().map(|n| n.name.clone()).find(|n| Some(n) != listening_device(&g, None).as_ref()).unwrap();
+        m.you[0] = 0.2;
+        let c = plan(&g, &m, g.beacn_mic().map(|n| n.name.as_str()), Some(&other));
+        assert!(matches!(c[..], [Change::Level { .. }, Change::Target { .. }]), "{c:?}");
+        m.you[0] = 0.95;
+        let c = plan(&g, &m, g.beacn_mic().map(|n| n.name.as_str()), Some(&other));
+        assert!(matches!(c[..], [Change::Target { .. }, Change::Level { .. }]), "{c:?}");
+    }
+
+    #[test]
     fn no_mic_means_the_mic_routes_hear_nothing() {
         let (mut p, m) = loaded("nomic");
         sync(&mut p, &m);
@@ -1067,16 +1193,16 @@ mod tests {
         let v = serde_json::json!({
             "colors": [9, 8, -1, 2.5, "3", null, 255, 0, 100000, 4],
             "linked": [false, 1, "no", null, true],
-            "knob": [3, 2, 3, 1, -1, 0],
-            // Main Out has two press choices, the others three.
-            "press": [2, 2, 3, 1, 1.0, 0],
+            // Main Out has three choices for each, the others six.
+            "knob": [3, 2, 6, 1, -1, 5],
+            "press": [3, 2, 6, 1, 1.0, 5],
         });
         let m = Mixer::from_json(&v);
         let d = Mixer::default();
         assert_eq!(m.colors, vec![d.colors[0], 8, d.colors[2], d.colors[3], d.colors[4], d.colors[5], d.colors[6], 0, d.colors[8]], "ten given, nine read");
         assert_eq!(m.linked, vec![false, true, true, true, true, true, true, true, true]);
-        assert_eq!(m.knob, vec![d.knob[0], 2, d.knob[2], 1, d.knob[4], 0, 0, 0, 0]);
-        assert_eq!(m.press, vec![d.press[0], 2, d.press[2], 1, d.press[4], 0, 0, 0, 0]);
+        assert_eq!(m.knob, vec![d.knob[0], 2, d.knob[2], 1, d.knob[4], 5, 0, 0, 0]);
+        assert_eq!(m.press, vec![d.press[0], 2, d.press[2], 1, d.press[4], 5, 0, 0, 0]);
     }
 
     #[test]

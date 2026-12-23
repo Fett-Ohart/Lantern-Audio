@@ -785,6 +785,22 @@ impl Hub {
         serde_json::Value::Array(list).to_string()
     }
 
+    /// The Mix and Mix Creates that work now, with their settings by key,
+    /// for `MixDeck`: [{id, kind, settings}].
+    pub fn mixes_json(&self) -> String {
+        let list: Vec<_> = self
+            .devices()
+            .into_iter()
+            .filter(|d| !d.kind.has_audio() && d.problem.is_none())
+            .map(|d| {
+                let settings: serde_json::Map<String, Value> =
+                    specs_for(d.kind).iter().filter_map(|s| Some((s.key.to_string(), self.read(&d.id, s.key).ok()?.into()))).collect();
+                serde_json::json!({ "id": d.id, "kind": d.kind.code(), "settings": settings })
+            })
+            .collect();
+        Value::Array(list).to_string()
+    }
+
     /// Every setting of a device with its current value, as a JSON object
     /// keyed by setting key.
     pub fn settings_json(&self, id: &str) -> String {
@@ -819,6 +835,7 @@ fn demo_profiles() -> ProfileStore {
         }
         for kind in [DeviceKind::Mix, DeviceKind::MixCreate] {
             s.record(kind, "display.brightness", bright);
+            // Only a Mix Create has lights; a Mix leaves this out.
             s.record(kind, "buttons.color", colour);
         }
     }

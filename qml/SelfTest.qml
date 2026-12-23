@@ -165,6 +165,152 @@ Item {
         Qt.exit(failures === 0 ? 0 : 1)
     }
 
+    // ---- Mix and Mix Create ----------------------------------------------
+    property string simMix: ""
+    property var mixBefore: ({})
+    function deck() { return JSON.parse(MixDeck.state_json(DeviceHub.current_id)) }
+    function simState() { return JSON.parse(DeviceHub.sim_mix_state(simMix)) }
+    function mixIn(turn, index, value) { return DeviceHub.sim_mix_input(simMix, turn, index, value) }
+    function mixTap(button) { mixIn(false, button, 1); mixIn(false, button, 0) }
+    // Is a colour from the simulated screen (or a light) close to this one?
+    // The screen's colours went through a JPEG.
+    function closeTo(rgb, c) { c = Qt.lighter(c, 1.0); return Math.abs(rgb[0] / 255 - c.r) < 0.12 && Math.abs(rgb[1] / 255 - c.g) < 0.12 && Math.abs(rgb[2] / 255 - c.b) < 0.12 }
+    function chanColor(i) { return Theme.c.chan[MixState.chans.get(i).colorSlot] }
+
+    function mixChecks() {
+        // The pretend one in demo mode, used from the page.
+        step("", function () { win.page = 1; DeviceHub.select(win.devices.find((d) => d.kind === "mixcreate").id) })
+        wait(); wait()
+        step("a pretend Mix Create", function () {
+            st.mixBefore = MixState.snapshot()
+            check("a pretend one isn't called experimental", !shown(find("mixexperimental")))
+            var c = MixState.chans.get(3), was = c.you
+            find("mixturn:3:+").clicked()
+            check("turning a knob moves its channel", near(c.you, Math.round(was * 100 + 5) / 100), was + " " + c.you)
+            find("mixswitch").clicked()
+            check("the mix button switches to the Stream mix", deck().stream === true)
+            MixState.setLinked(3, false)
+            was = c.stream
+            var you = c.you
+            find("mixturn:3:-").clicked()
+            check("then the knob moves only the Stream mix", near(c.stream, Math.round(was * 100 - 5) / 100) && near(c.you, you), was + " " + c.stream + " " + c.you)
+            find("mixswitch").clicked()
+            MixState.setLinked(3, true)
+            find("mixbutton:3").clicked()
+            check("the button under the knob mutes the stream", c.streamMuted === !st.mixBefore.streamMuted[3])
+            find("mixbutton:3").clicked()
+            check("a second press unmutes it", c.streamMuted === st.mixBefore.streamMuted[3])
+            find("mixpage:right").clicked()
+            check("the page button shows the next four channels", JSON.stringify(deck().chans) === "[4,5,6,7]", JSON.stringify(deck().chans))
+            check("there are three pages for nine channels", deck().pages === 3 && deck().page === 1)
+            find("mixpage:left").clicked()
+        })
+        step("muting everywhere from a knob", function () {
+            var c = MixState.chans.get(1)
+            // The Mic starts muted for you only: "mute all" and back again
+            // must not unmute that.
+            check("the Mic starts muted for you", c.youMuted && !c.streamMuted)
+            find("mixknob:1").pushed(true); find("mixknob:1").pushed(false)
+            check("a knob press mutes the Mic everywhere", MixState.isQuiet(1, 0) && MixState.mutedIn(1, "stream") && MixState.quietText(1) === "Muted everywhere")
+            check("the mixer says so", find("quiet:1").text === "Muted everywhere" && find("fader:1:stream").muted)
+            find("mixknob:1").pushed(true); find("mixknob:1").pushed(false)
+            check("a second press puts it back as it was", !MixState.isQuiet(1, 0) && c.youMuted && !c.streamMuted)
+            MixState.pressMute(1, 0)
+            MixState.toggleMute(1, "stream")
+            check("unmuting one mix by hand leaves the other muted", !MixState.isQuiet(1, 0) && c.youMuted && !c.streamMuted)
+            MixState.pressMute(1, 4)
+            check("chat only mutes just voice chat", MixState.quiet[1] === "0010" && !MixState.mutedIn(1, "stream") && MixState.quietText(1) === "Chat muted", MixState.quiet[1])
+            MixState.toggleMute(1, "stream"); MixState.pressMute(1, 4)
+            check("unmuting chat while the stream is muted keeps the rest muted", !c.streamMuted && MixState.quiet[1] === "0101", MixState.quiet[1])
+            MixState.quiet = st.mixBefore.quiet
+        })
+        step("holding a knob", function () {
+            check("starts on the headset", MixState.demoListen === 0)
+            find("mixknob:2").pushed(true)
+            check("a held knob is watched", MixDeck.holding)
+        })
+        waitFor("holding a knob for half a second swaps the listening devices", function () { return MixState.demoListen === 1 })
+        step("letting go", function () {
+            var m = MixState.quiet[2]
+            find("mixknob:2").pushed(false)
+            check("letting go of a held knob doesn't mute", MixState.quiet[2] === m && !MixDeck.holding)
+            check("the mixer page follows", find("listening").currentIndex === 1 && find("listening2").currentIndex === 0)
+            find("swaplistening").go()
+            check("the swap button swaps them back", MixState.demoListen === 0)
+        })
+        step("which channels are on the knobs", function () {
+            find("deckdown:0").clicked()
+            check("a channel can be moved down", MixState.deck[0] === 1 && MixState.deck[1] === 0, JSON.stringify(MixState.deck))
+            find("deckon:0").toggled(false)
+            check("a channel can be taken off the knobs", MixState.deck.indexOf(0) < 0, JSON.stringify(MixState.deck))
+        })
+        // The deck hears about it at the end of the turn, all changes at once.
+        step("locked channels", function () {
+            check("eight channels make two pages", deck().pages === 2, deck().pages)
+            find("decklock:1").clicked(); find("decklock:2").clicked(); find("decklock:3").clicked()
+            check("three channels can be locked", MixState.lockedCount === 3 && !find("decklock:4").enabled)
+            check("a fourth can't", MixState.setDeckLock(4, true) === false && MixState.lockedCount === 3)
+        })
+        step("", function () {
+            check("locked channels stay on every page", deck().pages === 5, deck().pages)
+            find("deckon:1").toggled(false)
+            check("taking a channel off unlocks it", !MixState.deckLock[1])
+            MixState.deck = st.mixBefore.deck; MixState.deckLock = st.mixBefore.deckLock
+            for (var i = 0; i < 9; i++) { MixState.chans.setProperty(i, "you", st.mixBefore.you[i]); MixState.chans.setProperty(i, "stream", st.mixBefore.stream[i]) }
+        })
+        shot("midnight-mix-create", false)
+        step("", function () { DeviceHub.demo_plug("mix") })
+        step("", function () { DeviceHub.select(win.devices.find((d) => d.kind === "mix").id) })
+        wait(); wait()
+        step("a pretend Mix", function () {
+            check("a Mix has no buttons, lights or pages", !shown(find("mixbutton:0")) && !shown(find("mixswitch")) && !shown(find("section:knobs")) && !shown(find("decklock:1")) && deck().pages === 1)
+            check("its screen shows", shown(find("mixpart:0")) && find("mixpart:0").status === Image.Ready && find("mixpart:0").sourceSize.width === 200)
+        })
+        shot("midnight-mix")
+        step("", function () { DeviceHub.demo_unplug(DeviceHub.current_id); win.setDemo(false) })
+
+        // A simulated Mix Create, through the whole USB path.
+        step("simulated Mix Create", function () { st.simMix = DeviceHub.sim_plug("mixcreate") })
+        waitFor("a Mix Create is found and stays open", function () { return win.devices.some((d) => d.serial === st.simMix && d.error === "") && simState().open },
+                function () { return JSON.stringify(win.devices) })
+        step("", function () { DeviceHub.select(win.devices.find((d) => d.serial === st.simMix).id) })
+        waitFor("its screen shows the first four channels", function () {
+            var s = simState()
+            return s.on && s.shown >= 5 && [0, 1, 2, 3].every((k) => closeTo(s.bands[k], chanColor(k)))
+        }, function () { return JSON.stringify(simState()) })
+        step("a real one's warning", function () {
+            check("it's marked experimental", shown(find("mixexperimental")))
+            check("there are no pretend knobs for it", !shown(find("mixturn:0:+")))
+        })
+        waitFor("the buttons are lit in the channels' colours", function () {
+            var l = simState().lights
+            return [0, 2, 3].every((k) => closeTo(l[k], chanColor(k))) && simState().buttons === 7 && simState().brightness === 80
+        }, function () { return JSON.stringify(simState()) })
+        step("", function () { st.levelBefore = MixState.chans.get(2).you; mixIn(true, 2, 6) })
+        waitFor("turning its knob moves the mixer", function () { return near(MixState.chans.get(2).you, Math.round(st.levelBefore * 100 + 6) / 100) },
+                function () { return st.levelBefore + " " + MixState.chans.get(2).you })
+        step("", function () { mixTap(12 + 2) })
+        waitFor("its button mutes, and turns red", function () { return MixState.chans.get(2).streamMuted && closeTo(simState().lights[2], "#ff1018") },
+                function () { return JSON.stringify(simState().lights) })
+        step("", function () { mixTap(12 + 2); mixTap(2) })
+        waitFor("the half-moon button turns the page on its screen", function () { return !MixState.chans.get(2).streamMuted && [0, 1, 2, 3].every((k) => closeTo(simState().bands[k], chanColor(4 + k))) },
+                function () { return JSON.stringify(simState().bands) })
+        step("", function () { find("knob:display.brightness").setValue(35); find("knob:buttons.brightness").setValue(20); find("toggle:buttons.follow").flip(); DeviceHub.set_value("knob1.color", 0x102030) })
+        waitFor("brightness and your own light colours reach it", function () { var s = simState(); return s.brightness === 35 && s.buttons === 2 && closeTo(s.lights[0], "#102030") },
+                function () { return JSON.stringify(simState()) })
+        shot("midnight-mix-simulated")
+        step("", function () {
+            check("the simulated device got no broken pictures", simState().broken === 0 && !simState().locked, JSON.stringify(simState()))
+            MixState.chans.setProperty(2, "you", st.mixBefore.you[2]); MixState.chans.setProperty(2, "stream", st.mixBefore.stream[2])
+            DeviceHub.reset_group("display"); DeviceHub.reset_group("knobs")
+            check("the simulated Mix Create can be unplugged", DeviceHub.sim_unplug(st.simMix))
+        })
+        waitFor("and its screen's copy goes away", function () { return win.devices.length === 0 && MixDeck.state_json("usb:sim.1") === "{}" && !shown(find("mixpanel")) })
+        step("", function () { win.setDemo(true) })
+        wait()
+    }
+    property real levelBefore: 0
+
     // ---- the checks -----------------------------------------------------
     function start() {
         // Starting point
@@ -223,8 +369,10 @@ Item {
                         if (pg === 1) {
                             step("", function () { DeviceHub.select(st.win.devices.find((d) => d.kind === "mixcreate").id) })
                             wait(); wait()
-                            step("mix settings in " + style, function () { check(style + ": Mix Create settings show on Devices", shown(find("swatches:knob1.color"))) })
+                            step("mix settings in " + style, function () { check(style + ": Mix Create settings show on Devices", shown(find("mixscreen")) && shown(find("knob:display.brightness")) && shown(find("swatches:buttons.color")))
+                                                                                     st.pageItem(1).contentY = 270 })
                             shot(style + "-devices-mix")
+                            step("", function () { st.pageItem(1).contentY = 0 })
                         }
                     })(p)
                 }
@@ -1834,6 +1982,8 @@ Item {
             check("demo on brings the pretend devices back", win.devices.length === 3)
             check("demo on starts the pretend Link copies again", LinkHub.running)
         })
+
+        mixChecks()
 
         // Profiles in demo mode: pretend profiles, kept apart from your own
         step("", function () { win.page = 0; DeviceHub.select(win.devices.find((d) => d.kind === "mic").id) })

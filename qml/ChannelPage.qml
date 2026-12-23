@@ -14,6 +14,8 @@ Flickable {
     readonly property int sel: MixState.selected
     // The picked channel's row. Its properties update when the row changes.
     readonly property var c: MixState.chans.get(sel)
+    // The channel's extra mutes (see MixState.quiet).
+    readonly property string quiet: MixState.quiet[sel]
     readonly property color cc: t.chan[c.colorSlot % t.chan.length]
     contentWidth: Math.max(width, 1100); contentHeight: Math.max(height, 700)
     clip: true
@@ -144,7 +146,7 @@ Flickable {
                 spacing: 6
                 Fader {
                     objectName: "chfader:you"
-                    value: page.c.you; icon: "you"; muted: page.c.youMuted; chan: page.cc
+                    value: page.c.you; icon: "you"; muted: page.c.youMuted || page.quiet.charAt(0) === "1"; chan: page.cc
                     label: page.c.name + ", your mix"
                     onMoved: (v) => MixState.setLevel(page.sel, "you", v)
                     onMuteToggled: MixState.toggleMute(page.sel, "you")
@@ -180,7 +182,7 @@ Flickable {
                 spacing: 6
                 Fader {
                     objectName: "chfader:stream"
-                    value: page.c.stream; icon: "stream"; muted: page.c.streamMuted; chan: page.cc
+                    value: page.c.stream; icon: "stream"; muted: page.c.streamMuted || page.quiet.charAt(0) === "1"; chan: page.cc
                     label: page.c.name + ", stream mix"
                     onMoved: (v) => MixState.setLevel(page.sel, "stream", v)
                     onMuteToggled: MixState.toggleMute(page.sel, "stream")
@@ -191,13 +193,15 @@ Flickable {
         }
         Txt {
             x: 20; y: 486; width: 270; wrapMode: Text.WordWrap; font.pixelSize: 11; color: page.t.faint
-            text: page.c.linked ? "Linked: both faders move together." : "Not linked: each fader moves on its own."
+            text: (page.c.linked ? "Linked: both faders move together." : "Not linked: each fader moves on its own.") + (page.quiet.charAt(0) === "1" ? " Muted everywhere from a Mix; click either mute button to unmute that one." : "")
         }
 
         // Hardware controls
         Column {
             x: 330; y: 176; spacing: 8; width: 240
-            Txt { text: "On the hardware"; color: page.t.dim; font.pixelSize: 12 }
+            Row { spacing: 8
+                Txt { text: "On a Mix or Mix Create"; color: page.t.dim; font.pixelSize: 12 }
+                Info { name: "hardware"; text: MixState.pressHelp } }
             Drop {
                 width: 240; implicitHeight: 30; size: 12; textColor: page.t.text
                 model: page.c.main ? MixState.mainKnob : MixState.knobChoices
@@ -210,7 +214,41 @@ Flickable {
                 currentIndex: page.c.press
                 onActivated: (i) => MixState.chans.setProperty(page.sel, "press", i)
             }
-            Item { width: 1; height: 10 }
+            // Mutes for just one of the mixes other people hear.
+            Row {
+                visible: !page.c.main; spacing: 8
+                Txt { text: "Mute only"; color: page.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+                Repeater {
+                    model: ["Stream", "Chat", "Recordings"]
+                    Rectangle {
+                        id: only
+                        required property string modelData
+                        required property int index
+                        readonly property bool on: page.quiet.charAt(index + 1) === "1"
+                        objectName: "muteonly:" + index
+                        width: onlyText.implicitWidth + 14; height: 24; radius: Math.min(page.t.radius, 8)
+                        color: on ? Qt.alpha(page.t.danger, 0.22) : "transparent"; border.color: on ? page.t.danger : page.t.border
+                        Txt { id: onlyText; anchors.centerIn: parent; text: only.modelData; font.pixelSize: 11; color: only.on ? page.t.danger : page.t.dim }
+                        function flip() { MixState.setOnly(page.sel, index + 1) }
+                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: only.flip() }
+                        activeFocusOnTab: true
+                        Accessible.role: Accessible.CheckBox
+                        Accessible.name: "Mute only in " + modelData
+                        Accessible.checkable: true
+                        Accessible.checked: on
+                        Accessible.onPressAction: flip()
+                        Accessible.onToggleAction: flip()
+                        Keys.onSpacePressed: flip()
+                        Keys.onReturnPressed: flip()
+                        Keys.onEnterPressed: flip()
+                        Rectangle {
+                            visible: only.activeFocus; anchors.fill: parent; anchors.margins: -3; radius: only.radius + 3
+                            color: "transparent"; border.width: 1; border.color: page.t.accent
+                        }
+                    }
+                }
+            }
+            Item { width: 1; height: 4 }
             Txt { text: "Apps sending sound here"; color: page.t.dim; font.pixelSize: 12 }
             Rectangle {
                 width: 240; height: 110; radius: Math.min(page.t.radius, 8); color: page.t.well; border.color: page.t.border

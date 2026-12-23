@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lantern Audio contributors
+// A picked Mix or Mix Create on the Devices page: a live copy of its screen,
+// which channels its knobs turn, and its screen, light and knob settings. In
+// demo mode the pretend one's knobs and buttons can be used here.
+import QtQuick
+import LanternAudio
+
+Column {
+    id: panel
+    readonly property var t: Theme.c
+    readonly property string id: DeviceHub.current_id
+    readonly property bool create: DeviceHub.current_kind === "mixcreate"
+    readonly property bool pretend: id.indexOf("demo:") === 0
+    readonly property var deck: ({ r: MixDeck.revision, v: visible ? JSON.parse(MixDeck.state_json(panel.id)) : {} }).v
+    signal input(string id, bool turn, int index, int value)
+    spacing: 14
+
+    // One small button: an arrow, a plus and so on.
+    component Small: Rectangle {
+        id: small
+        property string text: ""
+        property string name: ""
+        signal clicked()
+        signal pushed(bool down)
+        width: 30; height: 26; radius: Math.min(panel.t.radius, 8)
+        color: smallArea.pressed ? Qt.alpha(panel.t.accent, 0.25) : smallArea.containsMouse ? panel.t.panel2 : "transparent"
+        border.color: activeFocus ? panel.t.accent : panel.t.border
+        opacity: enabled ? 1 : 0.35
+        activeFocusOnTab: enabled
+        Accessible.role: Accessible.Button
+        Accessible.name: name
+        Accessible.onPressAction: clicked()
+        Keys.onSpacePressed: clicked()
+        Keys.onReturnPressed: clicked()
+        Keys.onEnterPressed: clicked()
+        Txt { anchors.centerIn: parent; text: small.text; font.pixelSize: 13; font.weight: Font.DemiBold; color: panel.t.dim }
+        MouseArea { id: smallArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+            onClicked: small.clicked(); onPressed: small.pushed(true); onReleased: small.pushed(false); onCanceled: small.pushed(false) }
+    }
+
+    // ---- What it is -----------------------------------------------------
+    Panel {
+        visible: !panel.pretend
+        width: Math.min(panel.width, 760); height: exp.height + 24; inset: true
+        Column {
+            id: exp
+            x: 14; y: 12; width: parent.width - 28; spacing: 6
+            Row {
+                spacing: 8
+                Rectangle {
+                    objectName: "mixexperimental"
+                    width: expTag.width + 16; height: 22; radius: 11; color: Qt.alpha(panel.t.accent2, 0.18)
+                    Txt { id: expTag; anchors.centerIn: parent; text: "Experimental"; font.pixelSize: 11; color: panel.t.accent2 }
+                }
+                Txt { text: "Nobody has tried this on a real " + (panel.create ? "Mix Create" : "Mix") + " yet"; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+            }
+            Txt { width: parent.width; wrapMode: Text.WordWrap; color: panel.t.dim; font.pixelSize: 12
+                text: "It was built and tested on a simulated one. If its screen freezes or looks wrong, close Lantern Audio, unplug the device, plug it back in, and send a bug report from Settings. Other apps for it, like Beacn's own, can't use it while Lantern Audio is open." }
+        }
+    }
+
+    // ---- Its screen -----------------------------------------------------
+    Flow {
+        width: panel.width; spacing: 14
+        Section {
+            title: "Its screen now"
+            help: panel.create
+                ? "A live copy of the device's screen. Turn a knob for volume. Press it to mute, or hold it for half a second to swap your two listening devices. The button under each knob mutes too. The mix button switches between turning Your mix and the Stream mix, and the half-moon buttons go to the next four channels."
+                : "A live copy of the device's screen. Turn a knob for volume. Press it to mute, or hold it for half a second to swap your two listening devices. A Mix has four knobs, so it shows the first four channels in the list."
+            width: implicitWidth; height: implicitHeight
+            Column {
+                spacing: 8
+                Rectangle {
+                    objectName: "mixscreen"
+                    width: 480; height: 288; radius: 6; color: "#000000"; border.color: panel.t.border; clip: true
+                    Item {
+                        width: 800; height: 480; scale: 0.6; transformOrigin: Item.TopLeft
+                        Repeater {
+                            model: 9
+                            Image {
+                                required property int index
+                                readonly property var part: panel.deck.parts ? panel.deck.parts[index] : null
+                                objectName: "mixpart:" + index
+                                x: part ? part.x : 0; y: part ? part.y : 0
+                                source: part ? part.url : ""
+                                cache: false; smooth: true
+                            }
+                        }
+                    }
+                }
+                // The knobs and buttons: on a pretend one they can be used.
+                Row {
+                    visible: panel.pretend
+                    Repeater {
+                        model: 4
+                        Column {
+                            id: knobCol
+                            required property int index
+                            width: 120; spacing: 6
+                            Row {
+                                anchors.horizontalCenter: parent.horizontalCenter; spacing: 3
+                                Small { text: "−"; name: "Knob " + (knobCol.index + 1) + " left"; objectName: "mixturn:" + knobCol.index + ":-"; onClicked: panel.input(panel.id, true, knobCol.index, -5) }
+                                Small { width: 44; text: "Press"; name: "Press knob " + (knobCol.index + 1); objectName: "mixknob:" + knobCol.index
+                                    onPushed: (down) => panel.input(panel.id, false, 8 + knobCol.index, down ? 1 : 0)
+                                    // From the keyboard there's no holding.
+                                    Keys.onSpacePressed: { pushed(true); pushed(false) }
+                                    Keys.onReturnPressed: { pushed(true); pushed(false) } }
+                                Small { text: "+"; name: "Knob " + (knobCol.index + 1) + " right"; objectName: "mixturn:" + knobCol.index + ":+"; onClicked: panel.input(panel.id, true, knobCol.index, 5) }
+                            }
+                            Small {
+                                visible: panel.create
+                                objectName: "mixbutton:" + knobCol.index
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                width: 100; name: "Button " + (knobCol.index + 1)
+                                onClicked: { panel.input(panel.id, false, 12 + knobCol.index, 1); panel.input(panel.id, false, 12 + knobCol.index, 0) }
+                                Rectangle { anchors.centerIn: parent; width: 70; height: 6; radius: 3; color: (panel.deck.lights && panel.deck.lights[knobCol.index]) || "transparent" }
+                            }
+                        }
+                    }
+                }
+                Row {
+                    visible: panel.pretend && panel.create
+                    anchors.horizontalCenter: parent.horizontalCenter; spacing: 8
+                    function tap(b) { panel.input(panel.id, false, b, 1); panel.input(panel.id, false, b, 0) }
+                    Small { text: "‹"; name: "Page left"; objectName: "mixpage:left"; enabled: panel.deck.page > 0; onClicked: parent.tap(1) }
+                    Small { width: 130; text: panel.deck.stream ? "Turning: Stream" : "Turning: Yours"; name: "Switch mix"; objectName: "mixswitch"; onClicked: parent.tap(0) }
+                    Small { text: "›"; name: "Page right"; objectName: "mixpage:right"; enabled: panel.deck.page + 1 < panel.deck.pages; onClicked: parent.tap(2) }
+                }
+            }
+        }
+
+        // ---- Which channels are on the knobs ----------------------------
+        Section {
+            title: "Channels on the knobs"
+            help: "Tick the channels you want on the knobs and put them in order. Four fit at a time" + (panel.create ? "; the half-moon buttons go to the next four" : "") + ". A locked channel keeps its knob on every page (three at most)."
+            width: 330; height: implicitHeight
+            Column {
+                spacing: 4
+                Repeater {
+                    // The ones on the knobs in their order, then the rest.
+                    model: MixState.deck.concat([0, 1, 2, 3, 4, 5, 6, 7, 8].filter((c) => MixState.deck.indexOf(c) < 0))
+                    Row {
+                        id: deckRow
+                        required property int modelData
+                        required property int index
+                        readonly property bool on: MixState.deck.indexOf(modelData) >= 0
+                        readonly property bool locked: MixState.deckLock[modelData]
+                        objectName: "deckrow:" + index
+                        spacing: 6
+                        Toggle { objectName: "deckon:" + deckRow.modelData; checked: deckRow.on; helpName: deckName.text + " on the knobs"; onToggled: (on) => MixState.setOnDeck(deckRow.modelData, on); anchors.verticalCenter: parent.verticalCenter }
+                        Txt { id: deckName; width: 128; elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter; color: deckRow.on ? panel.t.text : panel.t.faint
+                            // The model row changes when a channel is renamed.
+                            text: MixState.chans.get(deckRow.modelData).name }
+                        Small { text: "↑"; name: "Move " + deckName.text + " up"; objectName: "deckup:" + deckRow.modelData; enabled: deckRow.on && deckRow.index > 0; onClicked: MixState.moveOnDeck(deckRow.modelData, -1) }
+                        Small { text: "↓"; name: "Move " + deckName.text + " down"; objectName: "deckdown:" + deckRow.modelData; enabled: deckRow.on && deckRow.index + 1 < MixState.deck.length; onClicked: MixState.moveOnDeck(deckRow.modelData, 1) }
+                        Small {
+                            visible: panel.create
+                            name: (deckRow.locked ? "Unlock " : "Lock ") + deckName.text; objectName: "decklock:" + deckRow.modelData
+                            enabled: deckRow.on && (deckRow.locked || MixState.lockedCount < MixState.maxLocked)
+                            onClicked: MixState.setDeckLock(deckRow.modelData, !deckRow.locked)
+                            Icon { anchors.centerIn: parent; name: "lock"; width: 14; height: 14; color: deckRow.locked ? panel.t.accent : panel.t.faint }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- Settings -------------------------------------------------------
+    Flow {
+        width: panel.width; spacing: 14
+        Section {
+            title: panel.create ? "Screen and buttons" : "Screen and knobs"; group: "display"; width: implicitWidth; height: implicitHeight
+            Column {
+                spacing: 10
+                Row {
+                    spacing: 10
+                    Knob { key: "display.brightness"; label: "Screen" }
+                    Knob { visible: panel.create; key: "buttons.brightness"; label: "Buttons" }
+                    Column { spacing: 6; anchors.verticalCenter: parent.verticalCenter
+                        Txt { text: "Dim the screen after"; font.pixelSize: 11; color: panel.t.dim }
+                        KeyDrop { key: "display.dim_after"; width: 160 }
+                        Txt { text: "Each step of a knob"; font.pixelSize: 11; color: panel.t.dim }
+                        KeyDrop { key: "knobs.speed"; width: 160 } }
+                }
+                Toggle { key: "display.meters"; label: "Show sound levels"; helpName: "mixmeters"
+                    help: "Small moving meters on the device's screen. The Mic's only moves while the Mixer or Mic page is open here, so your desktop doesn't show the mic as in use all day." }
+            }
+        }
+        Section {
+            visible: panel.create
+            title: "Button lights"; group: "knobs"; width: implicitWidth; height: implicitHeight
+            help: "The button under a knob is lit in its channel's colour, and turns red while it's muting. Change a channel's colour on the Channel page."
+            Column {
+                spacing: 8
+                Toggle { key: "buttons.follow"; label: "Match the channels' colours" }
+                Column {
+                    visible: ({ r: DeviceHub.revision, v: DeviceHub.value("buttons.follow") }).v !== 1
+                    spacing: 8
+                    Repeater {
+                        model: 4
+                        Column { required property int index; spacing: 4
+                            Txt { text: "Button " + (parent.index + 1); font.pixelSize: 11; color: panel.t.dim }
+                            Swatches { key: "knob" + (parent.index + 1) + ".color" } }
+                    }
+                }
+                Txt { text: "Mix and page buttons"; font.pixelSize: 11; color: panel.t.dim }
+                Swatches { key: "buttons.color" }
+            }
+        }
+    }
+}
