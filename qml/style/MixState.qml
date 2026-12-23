@@ -121,6 +121,42 @@ QtObject {
         chans.setProperty(i, "streamMuted", true)
     }
 
+    // The channels' extras (src/fx.rs holds the same names and limits):
+    // each channel's EQ, noise gate and dipping while you talk, and the
+    // Stream mix's limiter. Loudness in dB.
+    readonly property var eqLabels: [qsTr("Bass"), qsTr("Low"), qsTr("Middle"), qsTr("Voice"), qsTr("Clear"), qsTr("Air")]
+    readonly property real eqMin: -12
+    readonly property real eqMax: 6
+    // Our own starting points, by ear and common know-how.
+    readonly property var eqPresets: [
+        { name: qsTr("Flat"), eq: [0, 0, 0, 0, 0, 0] },
+        { name: qsTr("More bass"), eq: [5, 2, 0, 0, 0, 0] },
+        { name: qsTr("Clearer voices"), eq: [-6, -3, 0, 4, 2, 0] },
+        { name: qsTr("Footsteps in games"), eq: [-5, -2, 0, 4, 5, 1] },
+        { name: qsTr("Softer highs"), eq: [0, 0, 0, -2, -5, -6] },
+        { name: qsTr("Late at night"), eq: [-9, -4, 0, 2, 0, -3] }
+    ]
+    function plainFx() {
+        var ch = []
+        for (var i = 0; i < 9; i++) ch.push({ eq: [0, 0, 0, 0, 0, 0], gate: false, gateAt: -45, duck: false, duckBy: 12 })
+        return { ch: ch, limit: false, limitAt: -6 }
+    }
+    property var fx: plainFx()
+    onFxChanged: changed()
+    // Change one of a channel's extras (i from 1), or the limiter's (i 0).
+    function setFx(i, key, v) {
+        var f = JSON.parse(JSON.stringify(fx))
+        if (i === 0) f[key] = v; else f.ch[i][key] = v
+        fx = f
+    }
+    function setBand(i, b, v) {
+        var eq = fx.ch[i].eq.slice()
+        eq[b] = Math.max(eqMin, Math.min(eqMax, Math.round(v * 2) / 2))
+        setFx(i, "eq", eq)
+    }
+    // Which ready-made EQ a channel has, or -1 for its own.
+    function eqPresetOf(i) { return eqPresets.findIndex((p) => p.eq.join() === fx.ch[i].eq.join()) }
+
     // Listen on the other device (each keeps its own volume).
     property int demoListen: 0         // demo mode's pretend pair
     function swapListening(demo) {
@@ -227,6 +263,7 @@ QtObject {
         o.quiet = quiet
         o.deck = deck
         o.deckLock = deckLock
+        o.fx = fx
         return o
     }
     // Put back what was saved. SoundHub has already checked every value.
@@ -248,6 +285,7 @@ QtObject {
         if (Array.isArray(o.quiet) && o.quiet.length === 9) quiet = o.quiet
         if (Array.isArray(o.deck)) deck = o.deck
         if (Array.isArray(o.deckLock) && o.deckLock.length === 9) deckLock = o.deckLock
+        if (o.fx && Array.isArray(o.fx.ch) && o.fx.ch.length === 9) fx = o.fx
         for (var r = 0; r < routes.count; r++)
             if (o.routes && typeof o.routes[r] === "string") routes.setProperty(r, "on", o.routes[r])
     }

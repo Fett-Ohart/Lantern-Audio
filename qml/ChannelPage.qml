@@ -17,7 +17,7 @@ Flickable {
     // The channel's extra mutes (see MixState.quiet).
     readonly property string quiet: MixState.quiet[sel]
     readonly property color cc: t.chan[c.colorSlot % t.chan.length]
-    contentWidth: Math.max(width, 1100); contentHeight: Math.max(height, 700)
+    contentWidth: Math.max(width, 1100); contentHeight: Math.max(height, extras.y + extras.height + 24)
     clip: true
     boundsBehavior: Flickable.StopAtBounds
     ScrollBar.horizontal: ScrollBar { objectName: "channelpage:hscroll"; policy: page.contentWidth > page.width ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
@@ -294,5 +294,11 @@ Flickable {
                 }
             }
         }
+    }
+
+    ChannelExtras {
+        id: extras
+        objectName: "channelextras"
+        x: 260; y: detail.y + detail.height + 16; width: detail.width; chan: page.sel
     }
 }

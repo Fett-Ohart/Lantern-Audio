@@ -21,6 +21,7 @@ mod device_hub;
 mod device_names;
 mod devices;
 mod diagnostics;
+mod dsp;
 mod ear_test_hub;
 mod ear_tuning;
 mod eq_presets;
@@ -33,6 +34,8 @@ mod hearing;
 mod firmware_update;
 mod fw_darling;
 mod fw_unpack;
+mod fx;
+mod fx_engine;
 mod fw_update;
 mod gear_check;
 mod hub;
@@ -177,6 +180,8 @@ pub fn run() -> Result<()> {
             link_net::listen_for_tests(port, &sound, &code_file, secs)
         }
         "do" => std::process::exit(remote::run(&std::env::args().skip(2).collect::<Vec<_>>())),
+        // The channel extras' helper, started by Lantern Audio itself.
+        "sound-extras" => std::process::exit(fx_engine::run()),
         "list" => devices::list(),
         "settings" => devices::settings(),
         "check" => devices::check(std::env::args().nth(2).as_deref().unwrap_or("")),

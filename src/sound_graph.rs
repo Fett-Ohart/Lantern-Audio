@@ -52,6 +52,9 @@ pub struct Graph {
     /// With more than one Beacn mic plugged in, the one the person picked
     /// for the mixer. Not read from PipeWire: set by src/sound_hub.rs.
     pub mic_pick: Option<String>,
+    /// The channels' extras the mixer's sound should go through now (see
+    /// src/fx.rs). Not read from PipeWire: set by src/sound_hub.rs.
+    pub through: Vec<String>,
     /// The sample rate PipeWire was told to run at (its settings
     /// metadata's `clock.force-rate`), when one is set.
     pub forced_rate: Option<u32>,
@@ -279,7 +282,7 @@ pub fn parse(dump: &str) -> Graph {
             from.sends_to.push(to);
         }
     }
-    Graph { nodes: nodes.into_values().collect(), configured_default, configured_mic, cookie, forced_rate, mic_pick: None }
+    Graph { nodes: nodes.into_values().collect(), configured_default, configured_mic, cookie, forced_rate, mic_pick: None, through: Vec::new() }
 }
 
 /// One change to the running graph.
@@ -330,6 +333,13 @@ pub trait Tools: Send {
     fn apply(&mut self, c: &Change) -> Result<(), String>;
     /// Restart the user's PipeWire so a new config file is loaded.
     fn restart(&mut self) -> Result<(), String>;
+    /// Tell the channel extras' helper what to do, starting or stopping it
+    /// as needed (src/fx_engine.rs).
+    fn extras(&mut self, orders: &crate::fx::Orders) -> Result<(), String>;
+    /// False when that helper should be running and isn't.
+    fn extras_ok(&mut self) -> bool {
+        true
+    }
 }
 
 /// The mixer as the pages show it: names, routing ticks, faders, mutes,
@@ -360,6 +370,9 @@ pub struct Mixer {
     pub deck: Vec<u8>,
     /// Channels that keep their knob on every page.
     pub deck_lock: Vec<bool>,
+    /// The channels' extras: EQ, gate, dipping while you talk, and the
+    /// Stream mix's limiter.
+    pub fx: crate::fx::Fx,
 }
 
 /// How many colours a style has for the channels.
@@ -388,6 +401,7 @@ impl Default for Mixer {
             quiet: vec!["0000".into(); 9],
             deck: (0..9).collect(),
             deck_lock: vec![false; 9],
+            fx: crate::fx::Fx::default(),
         }
     }
 }
@@ -489,6 +503,7 @@ impl Mixer {
                 m.deck_lock[i] = x.as_bool().unwrap_or(false);
             }
         }
+        m.fx = crate::fx::Fx::from_json(v.get("fx").unwrap_or(&Value::Null));
         m
     }
 
@@ -496,7 +511,7 @@ impl Mixer {
         json!({ "names": self.names, "routes": self.routes, "you": self.you, "stream": self.stream,
                 "youMuted": self.you_muted, "streamMuted": self.stream_muted,
                 "colors": self.colors, "linked": self.linked, "knob": self.knob, "press": self.press,
-                "quiet": self.quiet, "deck": self.deck, "deckLock": self.deck_lock })
+                "quiet": self.quiet, "deck": self.deck, "deckLock": self.deck_lock, "fx": self.fx.to_json() })
     }
 
     pub fn routed(&self, mix: usize, ch: usize) -> bool {
@@ -744,7 +759,13 @@ pub fn plan(g: &Graph, m: &Mixer, mic: Option<&str>, listen: Option<&str>) -> Ve
             let base = format!("{PREFIX}route.{ch_name}.{mix_name}");
             // A route's sound goes into its mix when ticked, else nowhere.
             if let Some(n) = g.by_name(&format!("{base}.out")) {
-                let to = if m.routed(mix, ch + 1) { pw_config::mix_node(mix) } else { off.clone() };
+                let to = if !m.routed(mix, ch + 1) {
+                    off.clone()
+                } else if mix == 1 && g.through.iter().any(|t| t == crate::fx::STREAM) {
+                    crate::fx::sink(crate::fx::STREAM)
+                } else {
+                    pw_config::mix_node(mix)
+                };
                 if n.sends_to != [to.clone()] {
                     out.push(Change::Target { id: n.id, to });
                 }
@@ -754,6 +775,17 @@ pub fn plan(g: &Graph, m: &Mixer, mic: Option<&str>, listen: Option<&str>) -> Ve
                 }
                 if n.muted != Some(muted) {
                     out.push(Change::Mute { id: n.id, on: muted });
+                }
+            }
+            // A channel's routes listen to it after its extras, or straight.
+            if ch > 0
+                && let Some(n) = g.by_name(&format!("{base}.in"))
+            {
+                let after = crate::fx::sink(ch_name);
+                let now = g.by_name(&after).is_some_and(|s| s.sends_to.contains(&n.name));
+                let want = g.through.iter().any(|t| t == ch_name);
+                if now != want {
+                    out.push(Change::Target { id: n.id, to: if want { after } else { pw_config::channel_node(ch) } });
                 }
             }
             // The mic routes listen to the Beacn mic, or to nothing.
@@ -960,7 +992,10 @@ pub fn app_channel(a: &Node) -> Option<usize> {
 
 /// Runs PipeWire's own command-line tools. Each gets a few seconds, then is
 /// stopped, so a stuck PipeWire never freezes the app.
-pub struct Real;
+#[derive(Default)]
+pub struct Real {
+    helper: crate::fx_engine::Helper,
+}
 
 fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String, String> {
     use std::io::Read;
@@ -1044,6 +1079,12 @@ impl Tools for Real {
         let _ = run("systemctl", &["--user", "try-restart", "pipewire-pulse.service"], Duration::from_secs(20));
         Ok(())
     }
+    fn extras(&mut self, orders: &crate::fx::Orders) -> Result<(), String> {
+        self.helper.tell(orders)
+    }
+    fn extras_ok(&mut self) -> bool {
+        self.helper.ok()
+    }
 }
 
 // ---- A pretend graph, for the self-test and unit tests ------------------
@@ -1058,11 +1099,14 @@ pub struct Pretend {
     pub log: Vec<Change>,
     /// The config file the pretend PipeWire "loads" on restart.
     pub config: Option<PathBuf>,
+    /// The extras' helper: what it was last told, and whether it's to fail.
+    pub orders: crate::fx::Orders,
+    pub helper_fails: bool,
 }
 
 impl Pretend {
     pub fn new(config: Option<PathBuf>) -> Self {
-        let mut p = Pretend { graph: Graph::default(), loaded: false, next: 30, log: Vec::new(), config };
+        let mut p = Pretend { graph: Graph::default(), loaded: false, next: 30, log: Vec::new(), config, orders: Default::default(), helper_fails: false };
         p.add("alsa_output.usb-Beacn_Studio_LA0001-00.analog-stereo", "Beacn Studio headphones", "Audio/Sink", "");
         p.add("alsa_output.pci-0000_00_1f.3.analog-stereo", "Speakers", "Audio/Sink", "");
         p.add("alsa_input.usb-Beacn_Studio_LA0001-00.mono-fallback", "Beacn Studio mic", "Audio/Source", "");
@@ -1195,6 +1239,33 @@ impl Tools for Pretend {
                 Ok(())
             }
         }
+    }
+
+    /// The helper's streams come and go with its orders, linked at once.
+    fn extras(&mut self, orders: &crate::fx::Orders) -> Result<(), String> {
+        use crate::fx::{end_in, end_out, way};
+        self.orders = if self.helper_fails { Default::default() } else { orders.clone() };
+        let ours = format!("{PREFIX}fxrun.");
+        let keep: Vec<String> = self.orders.lanes.keys().flat_map(|id| [end_in(id), end_out(id)]).collect();
+        self.graph.nodes.retain(|n| !n.name.starts_with(&ours) || keep.contains(&n.name));
+        for n in &mut self.graph.nodes {
+            n.sends_to.retain(|t| !t.starts_with(&ours) || keep.contains(t));
+        }
+        for id in self.orders.lanes.keys().cloned().collect::<Vec<_>>() {
+            let (from, to) = way(&id);
+            if self.graph.by_name(&end_out(&id)).is_some() || self.graph.by_name(&from).is_none() {
+                continue;
+            }
+            self.add(&end_in(&id), "", "Stream/Input/Audio", "");
+            self.add(&end_out(&id), "", "Stream/Output/Audio", "");
+            if let Some(n) = self.graph.nodes.iter_mut().find(|n| n.name == from) {
+                n.sends_to.push(end_in(&id));
+            }
+            if let Some(n) = self.graph.nodes.iter_mut().find(|n| n.name == end_out(&id)) {
+                n.sends_to = vec![to];
+            }
+        }
+        if self.helper_fails { Err("the pretend helper won't start".into()) } else { Ok(()) }
     }
 
     /// Loads Lantern Audio's devices from the config file, the way PipeWire
@@ -1928,7 +1999,7 @@ mod tests {
     #[test]
     #[ignore]
     fn live_control_on_a_real_pipewire() {
-        let mut t = Real;
+        let mut t = Real::default();
         // pw-dump now and then prints a list that doesn't read while things
         // change (the app looks again, see sound_hub): so does the test.
         let read = |t: &mut Real| {

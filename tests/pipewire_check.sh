@@ -19,7 +19,7 @@ for t in pipewire wireplumber pw-dump dbus-run-session python3; do
 done
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
-trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/meters.txt "$work"/linksound.txt "$work"/player.txt "$work"/mictest.txt "$work"/dump.json "$work"/gone.json "$work"/nothing.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
+trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/meters.txt "$work"/linksound.txt "$work"/player.txt "$work"/mictest.txt "$work"/extras.txt "$work"/dump.json "$work"/gone.json "$work"/nothing.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
 mkdir -p "$work/run" "$work/cfg/pipewire/pipewire.conf.d" "$work/cfg/wireplumber"
 chmod 700 "$work/run"
 # WirePlumber's Bluetooth part stops it where there's no login manager.
@@ -48,6 +48,9 @@ for l in sys.stdin:
     try: m = json.loads(l)
     except Exception: continue
     if m.get('reason') == 'compiler-artifact' and m.get('executable') and m['target']['name'] == 'lantern_audio' and m['profile']['test']: print(m['executable'])" | head -1)
+# The app itself: the channels' extras run in a helper it starts.
+(cd "$here" && cargo build $rel --quiet)
+app=$(cd "$here" && cargo metadata --no-deps --format-version 1 | python3 -c "import json,sys; print(json.load(sys.stdin)['target_directory'])")/$([ -n "$rel" ] && echo release || echo debug)/lantern-audio
 # Ten seconds of silence for a pretend game to play.
 python3 -c "import wave; w = wave.open('$work/silence.wav', 'wb'); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000); w.writeframes(bytes(48000 * 4 * 10)); w.close()"
 # Ten seconds of a tone at half volume (-6 dB) for the meters to hear.
@@ -62,8 +65,8 @@ PY
 export XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/cfg"
 unset PIPEWIRE_REMOTE PULSE_SERVER || true
 cd "$work"
-export LIVE="$live"
-timeout 180 dbus-run-session -- sh -c '
+export LIVE="$live" APP="$app"
+timeout 300 dbus-run-session -- sh -c '
     # Take a pretend device away and wait until PipeWire says it has gone
     # (asks again if the first try missed it), so a later snapshot never
     # still sees it.
@@ -101,6 +104,12 @@ timeout 180 dbus-run-session -- sh -c '
         pw-play --target lantern_audio.channel.chat tone.wav > /dev/null 2>&1 & T=$!
         "$LIVE" --ignored --exact --nocapture meters::tests::live_meters_on_a_real_pipewire > meters.txt 2>&1 || true
         "$LIVE" --ignored --exact --nocapture link_audio::tests::live_link_sound_on_a_real_pipewire > linksound.txt 2>&1 || true
+        kill $T 2>/dev/null || true
+        # The channels'"'"' extras (EQ, limiter), with a fresh tone in Chat.
+        python3 -c "import wave; r = wave.open(\"tone.wav\"); d = r.readframes(r.getnframes()); w = wave.open(\"longtone.wav\", \"wb\"); w.setparams(r.getparams()); w.writeframes(d * 12); w.close()"
+        pw-play --target lantern_audio.channel.chat longtone.wav > /dev/null 2>&1 & T=$!
+        sleep 1
+        LANTERN_FX_PROGRAM="$APP" "$LIVE" --ignored --exact --nocapture fx_engine::tests::live_extras_on_a_real_pipewire > extras.txt 2>&1 || true
         kill $T 2>/dev/null || true
         # The tone is off by now: it plays in the headphones too, through
         # Your mix, and would be heard along with the beep.
@@ -212,6 +221,7 @@ if os.path.exists("linksound.txt"):
 else:
     check("Link sound test ran", False, "no linksound.txt")
 for f, mark, what in [("player.txt", "PLAYER PASSED", "a listening-test beep reaches the left ear only, and never moves to another output"),
+                      ("extras.txt", "EXTRAS PASSED", "the channels' extras: an EQ, a limiter, and straight sound when their helper stops"),
                       ("mictest.txt", "MICTEST PASSED", "a mic test records the mic")]:
     m = open(f).read() if os.path.exists(f) else ""
     check(what, mark in m, m.splitlines()[-6:])

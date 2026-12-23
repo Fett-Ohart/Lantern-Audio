@@ -44,11 +44,13 @@ fn main() {
                 "qml/Drop.qml",
                 "qml/Meter.qml",
                 "qml/Fader.qml",
+            "qml/FxSlider.qml",
                 "qml/ChannelStrip.qml",
                 "qml/PillButton.qml",
                 "qml/ReportBox.qml",
                 "qml/LinkHomePanel.qml",
-                "qml/ChannelPage.qml",
+                "qml/ChannelExtras.qml",
+            "qml/ChannelPage.qml",
                 "qml/MicPage.qml",
                 "qml/MicTestPanel.qml",
                 "qml/HeadphonesPage.qml",
@@ -114,6 +116,8 @@ fn main() {
         // PipeWire (see cpp/pw_meters.cpp and cpp/pw_link_audio.cpp).
         .cpp_file("cpp/pw_meters.cpp")
         .cpp_file("cpp/pw_link_audio.cpp")
+        // The channels' extras (see src/fx_engine.rs).
+        .cpp_file("cpp/pw_fx.cpp")
         // The soft beeps of the ear tuning test.
         .cpp_file("cpp/pw_player.cpp");
     // SAFETY: only adds include folders and one define for our own file.

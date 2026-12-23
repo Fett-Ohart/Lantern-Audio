@@ -481,6 +481,37 @@ Item {
             check("the Channel page's faders change the same channel as the mixer", near(MixState.chans.get(4).you, 0.3))
             MixState.rename(4, "Browser")
         })
+        step("a channel's extras", function () {
+            MixState.selected = 2
+            var fx = MixState.fx
+            check("extras start off", fx.limit === false && fx.ch.every((c) => !c.gate && !c.duck && c.eq.every((g) => g === 0)) && MixState.eqPresetOf(2) === 0)
+            var b = find("fx:band0")
+            b.setValue(50)
+            check("an EQ band stops at +6 dB", MixState.fx.ch[2].eq[0] === 6 && b.shows === "+6.0 dB", b.shows)
+            check("and only its own channel changes", MixState.fx.ch[3].eq[0] === 0 && MixState.eqPresetOf(2) < 0)
+            b.nudge(-1)
+            check("half a dB at a time", MixState.fx.ch[2].eq[0] === 5.5)
+            find("fx:preset").activated(2)
+            check("a ready-made EQ goes on", MixState.eqPresetOf(2) === 2 && MixState.fx.ch[2].eq[3] === 4)
+            find("fx:gate").flip(); find("fx:duck").flip()
+            find("fx:gateAt").setValue(-52); find("fx:duckBy").setValue(100)
+            check("the gate and the dip are kept, within limits", MixState.fx.ch[2].gate && MixState.fx.ch[2].duck && MixState.fx.ch[2].gateAt === -52 && MixState.fx.ch[2].duckBy === 30)
+        })
+        wait()
+        step("", function () { var p = find("channelextras").parent.parent; p.contentY = Math.max(0, p.contentHeight - p.height) })
+        shot("midnight-channel-extras")
+        step("the stream's limiter", function () {
+            MixState.selected = 0
+            find("fx:limit").flip()
+            check("Main Out has the stream's limiter", shown(find("fx:limit")) && !shown(find("fx:gate")) && MixState.fx.limit)
+        })
+        wait()
+        step("", function () {
+            MixState.selected = 1
+            check("the mic's extras stay on the Mic page", !shown(find("fx:limit")) && !shown(find("fx:gate")))
+            var p = find("channelextras").parent.parent
+            p.contentY = 0
+        })
         // Typing a name, then picking another channel (the project owner's screen recording,
         // Dec 15 2026): the name stays with the channel it was typed for.
         step("rename by typing, then press Enter", function () {
@@ -698,6 +729,10 @@ Item {
             var outs = JSON.parse(SoundHub.outputs_json).map((o) => o.label)
             check("the listening device list holds only real outputs", outs.length === 2 && outs.indexOf("Speakers") >= 0 && outs.indexOf("Beacn Studio headphones") >= 0, outs.join(", "))
         })
+        // (Chat's extras and the limiter were turned on earlier.)
+        waitFor("the channels' extras start working", function () { return SoundHub.extras === "chat,stream" }, function () { return SoundHub.extras })
+        step("", function () { MixState.fx = MixState.plainFx() })
+        waitFor("and stop when they're turned off", function () { return SoundHub.extras === "" }, function () { return SoundHub.extras })
         step("second port routing", function () {
             check("the Routing page offers the Studio's second port on either computer", find("routingport").found && find("routingport:out") !== null)
             var p = JSON.parse(SoundHub.port_json)

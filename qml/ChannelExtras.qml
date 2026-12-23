@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lantern Audio contributors
+// A channel's extras on the Channel page: its EQ, noise gate and dipping
+// while you talk, or the Stream mix's limiter on Main Out. The settings are
+// MixState.fx; src/fx.rs does the rest.
+import QtQuick
+import LanternAudio
+
+Panel {
+    id: box
+    property int chan: 1
+    readonly property var t: Theme.c
+    readonly property var f: MixState.fx.ch[chan]
+    // The mic's own come from the device itself.
+    readonly property bool mic: chan === 1
+    readonly property bool main: chan === 0
+    height: 240
+
+    Row {
+        x: 20; y: 16; spacing: 8
+        Txt { text: box.main ? qsTr("Stream safety") : qsTr("Channel extras"); font.pixelSize: 15; font.weight: Font.DemiBold }
+        Info {
+            name: "extras"; anchors.verticalCenter: parent.verticalCenter
+            text: box.main ? qsTr("Catches sudden loud sounds before your viewers hear them. It only turns them down, only on the Stream mix, and adds a tiny delay to it.")
+                : qsTr("These change the channel's sound for you and everyone else who hears it, while Lantern Audio is running (in the tray is fine). A channel using one plays a tiny bit later. They come after the apps and before the faders.")
+        }
+    }
+    Txt {
+        visible: !box.mic && SoundHub.state !== "on"; x: 20; y: 40; font.pixelSize: 11; color: box.t.faint
+        text: qsTr("These start working once Lantern Audio's sound devices are on in Settings.")
+    }
+    Txt {
+        visible: box.mic; x: 20; y: 56; width: box.width - 40; wrapMode: Text.WordWrap; color: box.t.dim
+        text: qsTr("Your mic's EQ, noise gate and more are on the Mic page. The device itself does them.")
+    }
+
+    // Main Out: the limiter.
+    Column {
+        visible: box.main; x: 20; y: 66; spacing: 14
+        Toggle {
+            objectName: "fx:limit"
+            label: qsTr("Stop sudden loud sounds on the stream")
+            checked: MixState.fx.limit
+            onToggled: (on) => MixState.setFx(0, "limit", on)
+        }
+        FxSlider {
+            objectName: "fx:limitAt"
+            label: qsTr("Loudest allowed"); from: -20; to: -1; value: MixState.fx.limitAt; dim: !MixState.fx.limit
+            onMoved: (v) => MixState.setFx(0, "limitAt", v)
+        }
+    }
+
+    // A channel: the EQ, then the gate and the dipping.
+    Item {
+        visible: !box.main && !box.mic; x: 20; y: 60; width: box.width - 40; height: 170
+        Row {
+            spacing: 10
+            Txt { text: "EQ"; color: box.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+            Drop {
+                objectName: "fx:preset"
+                width: 190; implicitHeight: 28; size: 12; textColor: box.t.text
+                model: MixState.eqPresets.map((p) => p.name).concat([qsTr("Your own")])
+                currentIndex: { const p = MixState.eqPresetOf(box.chan); return p < 0 ? MixState.eqPresets.length : p }
+                onActivated: (i) => { if (i < MixState.eqPresets.length) MixState.setFx(box.chan, "eq", MixState.eqPresets[i].eq.slice()) }
+            }
+        }
+        Column {
+            y: 34; spacing: 2
+            Repeater {
+                model: MixState.eqLabels.length
+                FxSlider {
+                    required property int index
+                    objectName: "fx:band" + index
+                    label: MixState.eqLabels[index]; labelWidth: 60; plus: true
+                    from: MixState.eqMin; to: MixState.eqMax; step: 0.5; value: box.f.eq[index]; rest: 0
+                    onMoved: (v) => MixState.setBand(box.chan, index, v)
+                }
+            }
+        }
+        Column {
+            x: 420; spacing: 8
+            Toggle {
+                objectName: "fx:gate"
+                label: qsTr("Noise gate"); checked: box.f.gate
+                help: qsTr("Silences this channel while there's only quiet noise on it, like a friend's fan between sentences."); helpName: "gate"
+                onToggled: (on) => MixState.setFx(box.chan, "gate", on)
+            }
+            FxSlider {
+                objectName: "fx:gateAt"
+                label: qsTr("Silence below"); from: -70; to: -20; value: box.f.gateAt; dim: !box.f.gate
+                onMoved: (v) => MixState.setFx(box.chan, "gateAt", v)
+            }
+            Item { width: 1; height: 4 }
+            Toggle {
+                objectName: "fx:duck"
+                label: qsTr("Quieter while you talk"); checked: box.f.duck
+                help: qsTr("Turns this channel down while you talk into your Beacn mic, and back up when you stop. Lantern Audio only checks how loud the mic is; nothing is kept or sent. Your desktop may show its microphone sign while this is on."); helpName: "duck"
+                onToggled: (on) => MixState.setFx(box.chan, "duck", on)
+            }
+            FxSlider {
+                objectName: "fx:duckBy"
+                label: qsTr("Quieter by"); from: 3; to: 30; value: box.f.duckBy; dim: !box.f.duck
+                onMoved: (v) => MixState.setFx(box.chan, "duckBy", v)
+            }
+        }
+    }
+}

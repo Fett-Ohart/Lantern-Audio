@@ -263,6 +263,12 @@ pub fn render(l: &Layout) -> String {
     for (m, name) in MIX_NAMES.iter().enumerate() {
         objects += &null_sink(&mix_node(m), &format!("{name} (Lantern Audio mix)"), MIX_CLASS, &[]);
     }
+    // Where a channel's sound comes out after its extras (EQ and so on), and
+    // where the Stream mix's goes in for its limiter. Only used while
+    // Lantern Audio is running and has some on (src/fx.rs).
+    for id in crate::fx::all_ids() {
+        objects += &null_sink(&crate::fx::sink(id), "Channel extras (Lantern Audio)", MIX_CLASS, &[]);
+    }
     objects += &null_sink(&off_node(), "Unticked routes (Lantern Audio)", MIX_CLASS, &[]);
     // Silent stand-ins for the desktop's default mic and output when there's
     // no real one (WirePlumber picks only plain and virtual sources and plain
@@ -735,9 +741,9 @@ mod tests {
             assert!(t.contains(&format!("node.name = \"{}\"", channel_node(i))));
         }
         assert!(!t.contains("lantern_audio.channel.mic\""), "the mic channel is the mic itself");
-        assert_eq!(count(&t, "factory.name = support.null-audio-sink"), 7 + 5 + 3);
+        assert_eq!(count(&t, "factory.name = support.null-audio-sink"), 7 + 5 + 3 + 8, "with the extras' eight");
         assert_eq!(count(&t, "media.class = Audio/Sink\n"), 7 + 1, "the channels and the no-output stand-in are outputs");
-        assert_eq!(count(&t, "media.class = Audio/Sink/Internal"), 6, "mixes and the off sink stay out of the output list");
+        assert_eq!(count(&t, "media.class = Audio/Sink/Internal"), 6 + 8, "mixes and the off sink stay out of the output list");
         assert_eq!(count(&t, "media.class = Audio/Source/Internal"), 0);
         assert_eq!(count(&t, "media.class = Audio/Source/Virtual"), 1, "the no-mic stand-in");
         assert_eq!(count(&t, "media.class = Audio/Source\n"), 4, "four mixes show up as mics");

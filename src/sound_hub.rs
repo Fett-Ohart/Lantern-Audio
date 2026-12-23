@@ -41,6 +41,8 @@ pub mod qobject {
         #[qproperty(bool, default_mic)]
         /// The Beacn mic's level is put back when another app moves it.
         #[qproperty(bool, mic_level_lock)]
+        /// The channels' extras at work now, by name, with commas between.
+        #[qproperty(QString, extras)]
         /// New apps are sorted into channels by what they are.
         #[qproperty(bool, sort_apps)]
         /// Real outputs: [{name, label}].
@@ -310,6 +312,7 @@ const VOICE_CHAT: usize = 2;
 
 const NOT_FOUND: &str = "Lantern Audio couldn't find PipeWire, the sound system it works with. Most Linux desktops have it; if yours doesn't, sound devices can't be used.";
 const RESTART_FAILED: &str = "Your computer's sound couldn't be restarted from here. Log out and back in, and the change takes effect.";
+const EXTRAS_FAILED: &str = "The channels' EQ and other extras stopped working, so your sound goes straight through without them. Lantern Audio tries again in a minute.";
 const NOT_WRITTEN: &str = "Lantern Audio couldn't save its sound-device file in your home folder.";
 
 pub struct SoundHubRust {
@@ -322,6 +325,7 @@ pub struct SoundHubRust {
     default_mic: bool,
     sort_apps: bool,
     mic_level_lock: bool,
+    extras: QString,
     outputs_json: QString,
     listen_on: QString,
     mics_json: QString,
@@ -368,6 +372,7 @@ impl Default for SoundHubRust {
             default_mic: saved.default_mic,
             sort_apps: saved.sort_apps,
             mic_level_lock: saved.mic_level_lock,
+            extras: QString::default(),
             outputs_json: QString::from("[]"),
             listen_on: QString::default(),
             listen_second: QString::from(saved.listen_second.as_deref().unwrap_or("")),
@@ -433,12 +438,25 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
     // from until it has really left it.
     let mut heard_on: Option<String> = None;
     let mut leaving: Option<String> = None;
+    // The channels' extras, whether their helper has work, and its last
+    // trouble (told once).
+    let mut extras = crate::fx::Runner::default();
+    let mut extras_on = false;
+    let mut extras_trouble: Option<String> = None;
     loop {
         if waiting.is_empty() {
-            match jobs.recv_timeout(every) {
-                Ok(j) => waiting.push_back(j),
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            let until = Instant::now() + every;
+            loop {
+                // While the extras' helper has work, it's looked at often:
+                // if it stops, the sound goes straight again at once.
+                let left = until.saturating_duration_since(Instant::now());
+                match jobs.recv_timeout(if extras_on { left.min(Duration::from_millis(200)) } else { left }) {
+                    Ok(j) => waiting.push_back(j),
+                    Err(mpsc::RecvTimeoutError::Timeout) if extras_on && tools.extras_ok() && Instant::now() < until => continue,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                }
+                break;
             }
         }
         // While a knob turns, changes come faster than PipeWire takes them.
@@ -540,6 +558,28 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                 Err(e) => log::warn!("sound change ({}): {e}", c.kind()),
             }
         }
+        let look = match &want {
+            Some((mixer, ..)) if graph.has_lantern() => extras.look(&graph, &mixer.fx, Instant::now()),
+            _ => {
+                extras = crate::fx::Runner::default();
+                crate::fx::Look::default()
+            }
+        };
+        let trouble = tools.extras(&look.orders).err();
+        if trouble != extras_trouble {
+            if let Some(e) = &trouble {
+                log::warn!("{e}");
+                if e.ends_with("keeps stopping") {
+                    problem = Some(EXTRAS_FAILED.to_string());
+                }
+            }
+            extras_trouble = trouble;
+        }
+        extras_on = !look.orders.lanes.is_empty() && extras_trouble.is_none();
+        if look.soon && extras_trouble.is_none() {
+            every = Duration::from_millis(300);
+        }
+        graph.through = look.through;
         if let Some((mixer, listen, apps, port)) = &want
             && graph.has_lantern()
         {
@@ -611,7 +651,9 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
         {
             let again = sg::parse(&text);
             if !again.nodes.is_empty() {
+                let through = std::mem::take(&mut graph.through);
                 graph = again;
+                graph.through = through;
                 graph.mic_pick.clone_from(&mic_pick);
             }
         }
@@ -629,7 +671,7 @@ impl qobject::SoundHub {
     fn send(mut self: Pin<&mut Self>, job: Job) {
         if self.rust().jobs.is_none() {
             let config = self.rust().config.clone();
-            let tools: Box<dyn Tools> = if selftest() { Box::new(sg::Pretend::new(config)) } else { Box::new(sg::Real) };
+            let tools: Box<dyn Tools> = if selftest() { Box::new(sg::Pretend::new(config)) } else { Box::new(sg::Real::default()) };
             let (tx, rx) = mpsc::channel();
             let qt = self.qt_thread();
             let spawned = std::thread::Builder::new().name("lantern-sound".into()).spawn(move || {
@@ -777,12 +819,17 @@ impl qobject::SoundHub {
         if !loaded || !enabled {
             // Nothing of the update is running, or it's going away anyway.
             self.as_mut().set_update_pending(false);
-        } else if g.by_name(&format!("{}.out", pw_config::port_out_name())).is_none() && !*self.update_pending() {
-            // Loaded from a file older than the Studio's second port: its
-            // routes appear after a restart.
+        } else if (g.by_name(&format!("{}.out", pw_config::port_out_name())).is_none()
+            || self.rust().saved.mixer.fx.any() && g.by_name(&crate::fx::sink(crate::fx::STREAM)).is_none())
+            && !*self.update_pending()
+        {
+            // Loaded from a file older than the Studio's second port or the
+            // channels' extras: those appear after a restart.
             log::info!("Lantern Audio's sound devices are from an older file; asking for a sound restart");
             self.as_mut().set_update_pending(true);
         }
+        let extras = QString::from(&self.rust().graph.through.join(","));
+        self.as_mut().set_extras(extras);
         self.as_mut().set_state(QString::from(state));
         self.as_mut().set_rename_pending(renamed);
         self.as_mut().set_outputs_json(QString::from(&serde_json::Value::Array(outputs).to_string()));
@@ -792,6 +839,10 @@ impl qobject::SoundHub {
         self.as_mut().set_apps_json(QString::from(&serde_json::Value::Array(apps).to_string()));
         self.as_mut().set_port_json(QString::from(&port));
         if state != "missing" && self.problem().to_string() == crate::lang::t(NOT_FOUND) {
+            self.as_mut().set_problem(QString::default());
+        }
+        let extras_back = !self.rust().saved.mixer.fx.any() || self.rust().graph.nodes.iter().any(|n| n.name.starts_with(&format!("{}fxrun.", pw_config::PREFIX)));
+        if extras_back && self.problem().to_string() == crate::lang::t(EXTRAS_FAILED) {
             self.as_mut().set_problem(QString::default());
         }
         if std::mem::take(&mut self.as_mut().rs().remeter) && self.rust().metering && !selftest() {
@@ -1289,6 +1340,9 @@ mod tests {
         fails: u32,
     }
     impl Tools for SlowRestart {
+        fn extras(&mut self, _: &crate::fx::Orders) -> Result<(), String> {
+            Ok(())
+        }
         fn dump(&mut self) -> Result<String, String> {
             if self.fails > 0 {
                 self.fails -= 1;
@@ -1316,6 +1370,9 @@ mod tests {
     /// A PipeWire that takes a while over everything.
     struct Slow(Pretend, std::sync::Arc<std::sync::Mutex<Vec<crate::sound_graph::Change>>>);
     impl Tools for Slow {
+        fn extras(&mut self, _: &crate::fx::Orders) -> Result<(), String> {
+            Ok(())
+        }
         fn dump(&mut self) -> Result<String, String> {
             std::thread::sleep(std::time::Duration::from_millis(100));
             self.0.dump()
@@ -1360,6 +1417,47 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The channels' extras through the real worker and a pretend graph:
+    /// sound goes through the helper only while it's there and wanted.
+    #[test]
+    fn extras_take_the_sound_only_while_their_helper_works() {
+        use crate::pw_config::{channel_node, mix_node};
+        let dir = std::env::temp_dir().join(format!("lantern-extras-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let conf = dir.join("50-lantern-audio.conf");
+        let mut m = sg::Mixer::default();
+        crate::pw_config::write_at(&conf, &m.layout(None, None)).unwrap();
+        let mut p = sg::Pretend::new(Some(conf));
+        p.restart().unwrap();
+        let (jobs, reports) = run_worker(Box::new(p));
+        let send = |m: &sg::Mixer| jobs.send(super::Job::Sync { mixer: Box::new(m.clone()), listen: Default::default(), apps: Default::default(), mic_muted: false, mic_from: None, mic_lock: None, port: (None, None), rate: sg::RateChoice::Auto }).unwrap();
+        let from = |g: &sg::Graph, route: &str| g.nodes.iter().filter(|n| n.sends_to.iter().any(|t| t == route)).map(|n| n.name.clone()).collect::<Vec<_>>();
+        let wait = |ok: &dyn Fn(&sg::Graph) -> bool| wait_for(&reports, |r| r.graph.as_ref().is_some_and(ok));
+        send(&m);
+        assert!(wait(&|g| g.through.is_empty() && from(g, "lantern_audio.route.chat.you.in") == [channel_node(1)]));
+        m.fx.ch[2].eq[0] = 5.0;
+        m.fx.limit = true;
+        send(&m);
+        assert!(wait(&|g| {
+            from(g, "lantern_audio.route.chat.you.in") == [crate::fx::sink("chat")]
+                && from(g, "lantern_audio.route.chat.stream.in") == [crate::fx::sink("chat")]
+                && from(g, "lantern_audio.route.music.you.in") == [channel_node(2)]
+                && g.by_name("lantern_audio.route.chat.stream.out").unwrap().sends_to == [crate::fx::sink("stream")]
+                && g.by_name("lantern_audio.route.mic.stream.out").unwrap().sends_to == [crate::fx::sink("stream")]
+                && g.by_name("lantern_audio.route.chat.you.out").unwrap().sends_to == [mix_node(0)]
+        }));
+        // Off again: straight, and the helper's streams go.
+        m.fx = Default::default();
+        send(&m);
+        assert!(wait(&|g| {
+            from(g, "lantern_audio.route.chat.you.in") == [channel_node(1)]
+                && g.by_name("lantern_audio.route.mic.stream.out").unwrap().sends_to == [mix_node(1)]
+                && !g.nodes.iter().any(|n| n.name.contains(".fxrun."))
+        }));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A PipeWire read from a script: Lantern's devices loaded and one app
     /// (serial 40) playing on the speakers. `cookie` is PipeWire's cookie.
     struct Scripted {
@@ -1369,6 +1467,9 @@ mod tests {
         stall: u32,
     }
     impl Tools for Scripted {
+        fn extras(&mut self, _: &crate::fx::Orders) -> Result<(), String> {
+            Ok(())
+        }
         fn dump(&mut self) -> Result<String, String> {
             let c = *self.cookie.lock().unwrap();
             let you = crate::pw_config::mix_node(0);

@@ -277,7 +277,7 @@ mod tests {
         let run = |args: &[&str]| std::process::Command::new("pw-cli").args(args).output().map(|o| o.status.success()).unwrap_or(false);
         let made = run(&["create-node", "adapter", "{ factory.name = support.null-audio-sink node.name = pretend_unplugged media.class = Audio/Sink object.linger = true audio.position = [ FL FR ] }"]);
         std::thread::sleep(std::time::Duration::from_millis(1000));
-        let node = || parse(&Real.dump().unwrap_or_default()).by_name("pretend_unplugged").map(|n| n.id);
+        let node = || parse(&Real::default().dump().unwrap_or_default()).by_name("pretend_unplugged").map(|n| n.id);
         let id = node().unwrap_or_else(|| panic!("the output to unplug wasn't made (pw-cli said {made})"));
         let mut p = Player::new("pretend_unplugged", "Lantern Audio test").expect("a stream is made");
         p.play(&beep(true, 1000.0, -20.0), true);
