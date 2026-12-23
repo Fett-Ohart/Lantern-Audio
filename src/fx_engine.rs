@@ -162,6 +162,17 @@ impl Engine {
     fn alive(&self) -> bool {
         self.lanes.values().all(|(p, _)| p.alive())
     }
+    /// Every lane that's there does nothing from now on (nothing new is
+    /// opened), and nobody listens to the mic.
+    fn let_go(&mut self, flat: &Orders) {
+        self.ear = None;
+        self.talking.hush();
+        for (id, (_, p)) in &self.lanes {
+            if let Some(l) = flat.lanes.get(id) {
+                set(p, l);
+            }
+        }
+    }
     fn any_alive(&self) -> bool {
         self.lanes.values().any(|(p, _)| p.alive())
     }
@@ -178,8 +189,11 @@ impl Drop for Engine {
 
 /// Send everything straight again, as far as PipeWire answers.
 pub fn straighten(tools: &mut dyn Tools) {
-    for _ in 0..3 {
-        let Ok(text) = tools.dump() else { return };
+    for _ in 0..5 {
+        let Ok(text) = tools.dump() else {
+            std::thread::sleep(Duration::from_millis(200));
+            continue;
+        };
         let g = sg::parse(&text);
         let changes = fx::straighten(&g);
         if changes.is_empty() && !g.nodes.is_empty() {
@@ -268,7 +282,7 @@ pub fn run() -> i32 {
     // down comes back up the usual small steps first, not all at once.
     let flat = orders.flat();
     if flat != orders && engine.any_alive() {
-        engine.obey(&flat);
+        engine.let_go(&flat);
         let until = Instant::now() + fx::EASE_OFF;
         while Instant::now() < until && engine.any_alive() {
             std::thread::sleep(Duration::from_millis(50));

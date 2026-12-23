@@ -44,7 +44,17 @@ fn helper_signals() {
     let dir = std::env::temp_dir().join(format!("lantern-helper-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a throwaway folder");
     let mut helper = Command::new(BIN).arg("sound-extras").env("XDG_RUNTIME_DIR", &dir).env("PIPEWIRE_REMOTE", "lantern-none").stdin(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("start the helper");
-    std::thread::sleep(Duration::from_secs(1));
+    // Up once it ignores SIGTERM (the kernel's own list says so).
+    let ready = |id: u32| {
+        let status = std::fs::read_to_string(format!("/proc/{id}/status")).unwrap_or_default();
+        let ignored = status.lines().find_map(|l| l.strip_prefix("SigIgn:")).and_then(|v| u64::from_str_radix(v.trim(), 16).ok()).unwrap_or(0);
+        ignored & (1 << 14) != 0
+    };
+    let from = Instant::now();
+    while !ready(helper.id()) && helper.try_wait().expect("look at it").is_none() && from.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(500));
     if helper.try_wait().expect("look at it").is_some() {
         let out = helper.wait_with_output().expect("what it said");
         let _ = std::fs::remove_dir_all(&dir);

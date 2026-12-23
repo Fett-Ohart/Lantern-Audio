@@ -1077,7 +1077,14 @@ pub fn climb(g: &Graph, changes: &mut Vec<Change>, silent: &[String], everyone: 
         if mute.unwrap_or(n.muted == Some(true)) || !to.unwrap_or(plays) {
             continue;
         }
-        let hushed = route.is_some_and(|(ch, mix)| silent.iter().any(|s| s == ch || s == crate::fx::STREAM && mix == MIXES[1]));
+        // Nothing reaches its other end yet, or not from where it should: it
+        // stays down until the sound is really there.
+        let unfed = route.is_some_and(|(ch, mix)| {
+            let end = format!("{PREFIX}route.{ch}.{mix}.in");
+            let moving = g.by_name(&end).is_some_and(|e| changes.iter().any(|c| matches!(c, Change::Target { id, .. } if *id == e.id)));
+            ch != CHANNELS[0] && (moving || !g.nodes.iter().any(|s| s.sends_to.contains(&end)))
+        });
+        let hushed = unfed || route.is_some_and(|(ch, mix)| silent.iter().any(|s| s == ch || s == crate::fx::STREAM && mix == MIXES[1]));
         let now = if n.muted == Some(true) || !plays || hushed { 0.0 } else { n.level.unwrap_or(0.0) };
         let at = changes.iter().position(|c| matches!(c, Change::Level { id, .. } if *id == n.id));
         let want = at.and_then(|i| if let Change::Level { level, .. } = changes[i] { Some(level) } else { None }).or(n.level);
@@ -1091,6 +1098,14 @@ pub fn climb(g: &Graph, changes: &mut Vec<Change>, silent: &[String], everyone: 
         }
     }
     more
+}
+
+/// Both ends of the loopback a node belongs to (or just the node): what
+/// failed for one holds back the other.
+pub fn both_ends(g: &Graph, id: u32) -> Vec<u32> {
+    let Some(n) = g.nodes.iter().find(|n| n.id == id) else { return vec![id] };
+    let Some(base) = n.name.strip_prefix(PREFIX).and_then(|b| b.strip_suffix(".in").or_else(|| b.strip_suffix(".out"))) else { return vec![id] };
+    [".in", ".out"].iter().filter_map(|e| g.by_name(&format!("{PREFIX}{base}{e}"))).map(|n| n.id).collect()
 }
 
 /// The changes that bring the Studio's second-port loopbacks in line with
@@ -2154,6 +2169,27 @@ mod tests {
         let want = [m.you[0], 0.6, 0.9, 0.3, system];
         assert!(was.iter().zip(want).all(|(a, b)| (a - b).abs() < 0.01), "{was:?}");
         assert!(sync(&mut p, &m).is_empty());
+    }
+
+    #[test]
+    fn a_fader_waits_down_until_the_sound_is_linked_again() {
+        let (mut p, m) = loaded("unfed");
+        sync(&mut p, &m);
+        let mut g = parse(&p.dump().unwrap());
+        let (id, end) = (g.by_name("lantern_audio.route.chat.you.out").unwrap().id, "lantern_audio.route.chat.you.in");
+        for n in &mut g.nodes {
+            n.sends_to.retain(|t| t != end);
+            if n.id == id {
+                n.level = Some(0.05);
+            }
+        }
+        let mut c = vec![Change::Level { id, level: 0.55 }];
+        assert!(climb(&g, &mut c, &[], false) && c == [Change::Level { id, level: RISE }], "{c:?}");
+        g.nodes.iter_mut().find(|n| n.name == pw_config::channel_node(1)).unwrap().sends_to.push(end.into());
+        let mut c = vec![Change::Level { id, level: 0.55 }];
+        assert!(climb(&g, &mut c, &[], false) && c == [Change::Level { id, level: RISE * 2.0 }], "{c:?}");
+        let route = g.by_name(end).unwrap().id;
+        assert_eq!((both_ends(&g, id), both_ends(&g, route), both_ends(&g, 9999)), (vec![route, id], vec![route, id], vec![9999]));
     }
 
     #[test]

@@ -242,6 +242,11 @@ pub fn taken(g: &Graph) -> Vec<String> {
     all_ids().filter(|id| used(g, id)).map(String::from).collect()
 }
 
+/// The lanes that sound still goes to with no helper there to pass it on.
+pub fn stranded(g: &Graph) -> Vec<String> {
+    if helper_there(g) { Vec::new() } else { taken(g) }
+}
+
 /// A helper is there (this app's, or one that's still finishing).
 pub fn helper_there(g: &Graph) -> bool {
     g.nodes.iter().any(|n| n.name.starts_with(&format!("{PREFIX}fxrun.")))
