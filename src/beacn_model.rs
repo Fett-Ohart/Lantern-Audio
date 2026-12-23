@@ -56,11 +56,11 @@ pub struct Entry {
 /// no such setting.
 pub const APP_KEPT: &[&str] = &["mic.preset", "mic.mute"];
 
-/// Settings Lantern Audio reads and shows but doesn't change yet: the
-/// Studio's second port, until its changes have their own checks (stage 2
-/// of the second-port plan in CLAUDE.md). Changes to these are refused and
-/// profiles don't keep them.
-pub const SHOW_ONLY: &[&str] = &["studio.driverless", "studio.link_monitor", "studio.link_monitor_volume"];
+/// Settings Lantern Audio reads and shows but doesn't change. Changes to
+/// these are refused and profiles don't keep them. Empty since the Studio's
+/// second-port settings became changeable (Experimental, Dec 23 2026); kept
+/// for any setting that needs its own checks before it may be changed.
+pub const SHOW_ONLY: &[&str] = &[];
 
 /// Why a show-only setting wasn't changed.
 pub const NOT_CHANGEABLE_YET: &str = "Lantern Audio shows this setting but can't change it yet.";

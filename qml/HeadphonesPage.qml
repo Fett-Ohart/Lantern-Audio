@@ -31,6 +31,9 @@ Item {
         var n = (m.names || []).slice(2, 9)
         return n.length === 7 ? n : ["Chat", "Music", "Browser", "Game", "System", "Extra 1", "Extra 2"]
     }
+    // Driverless mode waiting for a yes: 1 to turn on, 0 to turn off, -1 none.
+    property int askDriverless: -1
+    onVisibleChanged: if (!visible) askDriverless = -1
     function onOff(key) { return ({ r: DeviceHub.revision, v: DeviceHub.value(key) }).v === 1 ? "On" : "Off" }
 
     // Turning "same EQ for both ears" on copies the left ear to the right,
@@ -103,23 +106,49 @@ Item {
                         }
                         Txt {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "Not tried on a real Studio yet. The Studio's own settings here can't be changed yet."
+                            text: "Not tried on a real Studio yet. If something here doesn't work, a bug report helps."
                             font.pixelSize: 12; color: page.t.dim
                         }
                     }
-                    Row {
-                        spacing: 6
-                        Txt { objectName: "port:driverless"; text: "Driverless mode: " + page.onOff("studio.driverless") }
-                        Info {
-                            name: "driverless"
-                            text: "On: a console, phone or computer on the second port works without installing anything. Off: a second computer running a Link helper app can show its apps here and send each one to its own channel."
+                    Toggle {
+                        id: driverlessSwitch
+                        objectName: "port:driverless"
+                        label: "Driverless mode"
+                        checked: page.onOff("studio.driverless") === "On"
+                        help: "On: a console, phone or computer on the second port works without installing anything. Off: a second computer running a Link helper app can show its apps here and send each one to its own channel."
+                        helpName: "driverless"
+                        onToggled: (on) => page.askDriverless = on ? 1 : 0
+                    }
+                    // Changing it makes the second port show up afresh on the
+                    // other side, so it's asked about first.
+                    Panel {
+                        objectName: "port:driverlessask"; inset: true
+                        visible: page.askDriverless >= 0
+                        width: parent.width; height: askCol.height + 24
+                        Column {
+                            id: askCol
+                            x: 12; y: 12; spacing: 10; width: parent.width - 24
+                            Txt {
+                                width: parent.width; wrapMode: Text.Wrap
+                                text: (page.askDriverless === 1 ? "Turn driverless mode on? " : "Turn driverless mode off? ")
+                                      + "Whatever is plugged into the second port loses its sound for a moment while it finds the Studio again."
+                                      + (page.askDriverless === 0 ? " A console or phone may stop working with the Studio until it's turned back on." : "")
+                            }
+                            Row {
+                                spacing: 8
+                                PillButton {
+                                    objectName: "port:driverlessyes"; primary: true
+                                    text: page.askDriverless === 1 ? "Turn it on" : "Turn it off"
+                                    onClicked: { DeviceHub.set_value("studio.driverless", page.askDriverless); page.askDriverless = -1 }
+                                }
+                                PillButton { objectName: "port:driverlessno"; text: "Keep it as it is"; onClicked: page.askDriverless = -1 }
+                            }
                         }
                     }
-                    Txt {
-                        objectName: "port:monitor"
-                        text: "Hear the second port in your headphones: " + page.onOff("studio.link_monitor")
-                              + (page.onOff("studio.link_monitor") === "On"
-                                 ? " (" + Math.round(({ r: DeviceHub.revision, v: DeviceHub.value("studio.link_monitor_volume") }).v) + "%)" : "")
+                    Row {
+                        spacing: 18
+                        Toggle { key: "studio.link_monitor"; label: "Hear the second port in your headphones"; anchors.verticalCenter: parent.verticalCenter }
+                        Knob { key: "studio.link_monitor_volume"; label: "Its volume"; size: 46; active: page.onOff("studio.link_monitor") === "On" }
                     }
                     Grid {
                         columns: 2; columnSpacing: 16; rowSpacing: 8

@@ -1115,10 +1115,21 @@ Item {
             check("a Studio shows its second port, marked Experimental", shown(find("section:secondport")) && shown(find("portexperimental")))
             check("the pretend second computer's apps show with their channels", port.connected && port.apps.length === 3
                   && find("port:status").text.indexOf("Playing on it") >= 0, DeviceHub.second_port_json)
-            check("the second port's settings show as words", find("port:driverless").text === "Driverless mode: Off"
-                  && find("port:monitor").text.indexOf("(80%)") > 0, find("port:driverless").text + " / " + find("port:monitor").text)
-            check("the second port's settings can't be changed yet", !DeviceHub.set_value("studio.driverless", 1) && v("studio.driverless") === 0
-                  && DeviceHub.last_error.indexOf("can't change it yet") > 0, DeviceHub.last_error)
+            var dl = find("port:driverless")
+            check("driverless mode shows as a switch", shown(dl) && !dl.on && v("studio.driverless") === 0)
+            dl.flip()
+            check("changing driverless mode asks first and changes nothing yet", shown(find("port:driverlessask")) && v("studio.driverless") === 0)
+            find("port:driverlessno").clicked()
+            check("keeping it as it is changes nothing", !shown(find("port:driverlessask")) && v("studio.driverless") === 0)
+            dl.flip()
+            find("port:driverlessyes").clicked()
+            check("saying yes turns driverless mode on", v("studio.driverless") === 1 && !shown(find("port:driverlessask")) && find("port:driverless").on)
+            dl.flip()
+            find("port:driverlessyes").clicked()
+            check("and off again", v("studio.driverless") === 0)
+            check("hearing the second port can be switched and its volume turned", shown(find("toggle:studio.link_monitor")) && shown(find("knob:studio.link_monitor_volume"))
+                  && near(v("studio.link_monitor_volume"), 80) && DeviceHub.set_value("studio.link_monitor_volume", 50) && near(v("studio.link_monitor_volume"), 50))
+            DeviceHub.set_value("studio.link_monitor_volume", 80)
             check("pretend gear has no Check again button", !shown(find("port:check")))
             check("the mix going out and where the second port plays can be picked", shown(find("port:out")) && shown(find("port:in"))
                   && find("port:out").currentText === "Nothing" && find("port:in").currentText === "Nowhere", find("port:out").currentText)
@@ -1257,6 +1268,7 @@ Item {
             check("the Studio says which apps on its second computer are playing", sp.known && sp.connected && sp.apps.length === 3
                   && sp.apps[0].name === "Game" && sp.apps[0].channelName === "Link 1", DeviceHub.second_port_json)
             check("the Studio's second-port settings are read from it", DeviceHub.has("studio.driverless") && v("studio.driverless") === 1)
+            check("the Studio's second-port volume can be changed", DeviceHub.set_value("studio.link_monitor_volume", 60) && near(v("studio.link_monitor_volume"), 60))
             check("a change shows at once", DeviceHub.set_value("mic.gain", 20) && near(v("mic.gain"), 20), v("mic.gain"))
             check("a change outside the Studio's range is refused", !DeviceHub.set_value("mic.gain", 70) && near(v("mic.gain"), 20)
                   && DeviceHub.last_error !== "", DeviceHub.last_error)
