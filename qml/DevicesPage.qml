@@ -151,6 +151,14 @@ Flickable {
             }
         }
 
+        // "Check this device" for a picked real Mic or Studio.
+        GearCheckPanel {
+            readonly property var picked: page.devices.find((d) => d.id === DeviceHub.current_id) || null
+            visible: picked !== null && picked.demo !== true && picked.error === "" && (picked.kind === "mic" || picked.kind === "studio")
+            device: picked
+            width: Math.min(parent.width, 760)
+        }
+
         // Firmware backup for the picked device (read-only). It stays while
         // the device is away in its firmware mode.
         FirmwarePanel {

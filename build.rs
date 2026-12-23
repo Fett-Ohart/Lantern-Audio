@@ -18,6 +18,7 @@ fn pipewire_includes() -> Option<Vec<String>> {
 }
 
 fn main() {
+    println!("cargo::rerun-if-env-changed=LANTERN_BUILD_LABEL");
     let pipewire = pipewire_includes();
     let builder = CxxQtBuilder::new_qml_module(QmlModule::new("LanternAudio")
             .qml_file("qml/Main.qml")
@@ -63,6 +64,7 @@ fn main() {
                 "qml/LinkPage.qml",
                 "qml/ProfileMenu.qml",
                 "qml/FirmwareUpdatePanel.qml",
+                "qml/GearCheckPanel.qml",
             ]))
         .files(["src/app_instance.rs", "src/app_settings.rs", "src/device_hub.rs", "src/diagnostics.rs", "src/firmware_hub.rs", "src/firmware_update.rs", "src/link_hub.rs", "src/sound_hub.rs", "src/usb_access.rs"])
         // The tray icon (PNG, so it shows even where Qt's SVG support isn't

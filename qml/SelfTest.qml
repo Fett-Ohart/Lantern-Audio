@@ -37,6 +37,7 @@ Item {
     property string fwMicFolder: ""
     property string fwKept: ""
     property string simFw: ""
+    property string gearWas: ""
     property var fwDev: null
     property string simLocked: ""
     property real gainBefore: 0
@@ -1744,6 +1745,28 @@ Item {
         waitFor("a Mic for the firmware update shows up", function () {
             return win.devices.some((d) => d.serial === st.simFw && d.error === "") && !DeviceHub.scanning
         }, function () { return JSON.stringify(win.devices) })
+        wait()
+        // "Check this device" on the simulated Mic.
+        step("check this device: look", function () {
+            DeviceHub.select(win.devices.find((d) => d.serial === st.simFw).id)
+            st.gearWas = DeviceHub.settings_json()
+            check("a real Mic can be checked", shown(find("gearcheck")) && find("gearlook").enabled)
+            check("trying settings waits for a look first", !find("geartry").enabled)
+            find("gearlook").clicked()
+        })
+        waitFor("the look is done", function () { return !DeviceHub.checking && DeviceHub.check_summary !== "" })
+        step("check this device: try", function () {
+            check("the look went well and changed nothing", DeviceHub.check_good && find("gearsummary").text.indexOf("Nothing on it was changed") > 0, DeviceHub.check_report)
+            check("the check's details leave out the serial", DeviceHub.check_report.indexOf("firmware") > 0 && DeviceHub.check_report.indexOf(st.simFw) < 0, DeviceHub.check_report)
+            check("trying settings is offered now", find("geartry").enabled)
+            find("geartry").clicked()
+        })
+        waitFor("every setting was tried", function () { return !DeviceHub.checking && DeviceHub.check_summary !== "" })
+        step("check this device: done", function () {
+            check("every setting is back as it was", DeviceHub.check_good && DeviceHub.check_report.indexOf("Every setting is back as it was") > 0, DeviceHub.check_report)
+            check("the pages still show the same settings", DeviceHub.settings_json() === st.gearWas)
+        })
+        shot("midnight-gear-check")
         wait()
         step("firmware update: press Update", function () {
             st.fwDev = win.devices.find((d) => d.serial === st.simFw)

@@ -35,7 +35,22 @@ pub mod qobject {
         #[qproperty(bool, ramping)]
         #[qproperty(QString, phantom_question)]
         #[qproperty(i32, real_mic_mute)]
+        #[qproperty(QString, check_id)]
+        #[qproperty(bool, checking)]
+        #[qproperty(f64, check_progress)]
+        #[qproperty(bool, check_good)]
+        #[qproperty(QString, check_summary)]
+        #[qproperty(QString, check_report)]
         type DeviceHub = super::DeviceHubRust;
+
+        /// "Check this device" on the picked Mic or Studio: looking only, or
+        /// also trying each setting and putting it back.
+        #[qinvokable]
+        fn check_device(self: Pin<&mut DeviceHub>, try_settings: bool) -> bool;
+
+        /// Stop the check. Settings it was trying are still put back.
+        #[qinvokable]
+        fn stop_check(self: Pin<&mut DeviceHub>);
 
         /// One step of a profile raising headphone volume gently. The window
         /// calls this on a short timer while `ramping` is true.
@@ -205,6 +220,14 @@ pub struct DeviceHubRust {
     /// follows it, so a profile change reaches PipeWire whichever device
     /// the pages show.
     real_mic_mute: i32,
+    /// "Check this device": the device's id, whether it's under way, how far
+    /// it is, and what it found.
+    check_id: QString,
+    checking: bool,
+    check_progress: f64,
+    check_good: bool,
+    check_summary: QString,
+    check_report: QString,
     hub: Hub,
     usb: Option<UsbWatcher>,
 }
@@ -233,6 +256,12 @@ impl Default for DeviceHubRust {
             ramping: false,
             phantom_question: QString::default(),
             real_mic_mute: -1,
+            check_id: QString::default(),
+            checking: false,
+            check_progress: 0.0,
+            check_good: false,
+            check_summary: QString::default(),
+            check_report: QString::default(),
             hub: {
                 let mut hub = Hub::default();
                 if let Some(path) = crate::profiles::profiles_path() {
@@ -351,6 +380,12 @@ impl qobject::DeviceHub {
             // If the window has closed in the meantime, there is nothing to update.
             let _ = qt_thread.queue(move |mut hub| {
                 match ev {
+                    UsbEvent::Checking(_, p) => {
+                        // Many of these: only the bar moves.
+                        hub.as_mut().set_check_progress(p);
+                        return;
+                    }
+                    UsbEvent::Checked(_, result) => hub.as_mut().check_done(result),
                     UsbEvent::Found(info, settings) => hub.as_mut().hub_mut().usb_found(info, settings),
                     UsbEvent::Gone(id) => hub.as_mut().hub_mut().usb_gone(&id),
                     UsbEvent::Sent(id, answers) => hub.as_mut().hub_mut().usb_sent(&id, answers),
@@ -358,6 +393,9 @@ impl qobject::DeviceHub {
                     UsbEvent::Stopped => {
                         log::warn!("Stopped watching for devices; Look again starts again");
                         hub.as_mut().set_scanning(false);
+                        if *hub.checking() {
+                            hub.as_mut().check_done(Err(NOT_WATCHING.into()));
+                        }
                     }
                 }
                 hub.publish();
@@ -387,6 +425,44 @@ impl qobject::DeviceHub {
     pub fn has(&self, key: &QString) -> bool {
         let Some(id) = self.current() else { return false };
         self.hub().read(&id, &key.to_string()).is_ok()
+    }
+
+    pub fn check_device(mut self: Pin<&mut Self>, try_settings: bool) -> bool {
+        let Some(dev) = self.hub().current() else { return false };
+        // Not while a profile is still changing the device.
+        if *self.checking() || dev.pretend || dev.problem.is_some() || !dev.kind.has_audio() || self.hub().ramping() || self.hub().phantom_question().is_some() {
+            return false;
+        }
+        self.as_mut().set_check_id(QString::from(&dev.id));
+        self.as_mut().set_check_progress(0.0);
+        self.as_mut().set_check_summary(QString::default());
+        self.as_mut().set_check_report(QString::default());
+        match self.rust().usb.as_ref().filter(|w| w.running()) {
+            Some(w) => w.check(&dev.id, try_settings),
+            None => {
+                self.as_mut().check_done(Err(NOT_WATCHING.into()));
+                return false;
+            }
+        }
+        self.as_mut().set_checking(true);
+        true
+    }
+
+    pub fn stop_check(self: Pin<&mut Self>) {
+        if let Some(w) = &self.rust().usb {
+            w.stop_check();
+        }
+    }
+
+    fn check_done(mut self: Pin<&mut Self>, result: Result<crate::gear_check::Report, String>) {
+        let (good, summary, report) = match result {
+            Ok(r) => (r.good(), r.summary(), r.text()),
+            Err(why) => (false, why, String::new()),
+        };
+        self.as_mut().set_check_good(good);
+        self.as_mut().set_check_summary(QString::from(&summary));
+        self.as_mut().set_check_report(QString::from(&report));
+        self.as_mut().set_checking(false);
     }
 
     pub fn step_ramp(mut self: Pin<&mut Self>) {
