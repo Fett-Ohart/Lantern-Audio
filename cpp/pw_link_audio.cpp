@@ -18,9 +18,10 @@
 // node.dont-fallback, and when the node isn't ready to link to yet it joins
 // the capture to the default device instead (or Lantern Audio's guard parks
 // it on the silent no-mic), and with node.dont-reconnect it then stays there.
-// So, like the player, a capture looks for itself: it keeps no sound until
-// it sees itself linked to that node and to nothing else, and it ends if no
-// such link comes in a few seconds, so whoever opened it opens it again.
+// So, like the player, a capture looks for itself: it keeps no sound while
+// anything but that node feeds it (with no link at all it only gets
+// silence), and it ends if it isn't fed by that node, and by it alone,
+// within a few seconds, so whoever opened it opens it again.
 //
 // Like the meters, PipeWire is opened at run time; without its headers at
 // build time the functions below do nothing.
@@ -152,16 +153,21 @@ struct Links {
         for (auto &n : nodes) if (n.second == target) return true;
         return false;
     }
-    // Fed by the target, and by nothing else.
-    bool right(std::uint32_t me) const {
-        bool any = false;
+    // Fed by some other node (or one not known yet).
+    bool wrong(std::uint32_t me) const {
         for (auto &l : links) {
             if (l.second.second != me) continue;
             auto from = nodes.find(l.second.first);
-            if (from == nodes.end() || from->second != target) return false;
-            any = true;
+            if (from == nodes.end() || from->second != target) return true;
         }
-        return any;
+        return false;
+    }
+    // Fed by the target, and by nothing else.
+    bool right(std::uint32_t me) const {
+        if (wrong(me)) return false;
+        for (auto &l : links)
+            if (l.second.second == me) return true;
+        return false;
     }
 };
 
@@ -170,9 +176,12 @@ struct Stream {
     pw_stream *stream = nullptr;
     Store store;
     std::atomic<bool> dead{false};
-    // Captures only: sound is kept only while linked where it should be.
+    // Captures only: sound is kept only while nothing but the target feeds
+    // it (`open`: no wrong link; while it has no link at all, what comes is
+    // silence). `linked`: fed by the target, so it isn't left waiting.
     bool watch = false;
     std::atomic<bool> open{false};
+    std::atomic<bool> linked{false};
     // The rest of these belong to the loop (hold its lock elsewhere).
     pw_registry *registry = nullptr;
     spa_hook listener{};
@@ -183,9 +192,11 @@ struct Stream {
 
 // Look again at where a capture (node `me`) takes its sound from.
 void look_as(Stream *s, std::uint32_t me) {
-    bool right = me != PW_ID_ANY && s->seen.right(me);
-    if (!right && s->open.load()) s->closed_at = std::chrono::steady_clock::now();
-    s->open.store(right);
+    bool known = me != PW_ID_ANY;
+    bool right = known && s->seen.right(me);
+    if (!right && s->linked.load()) s->closed_at = std::chrono::steady_clock::now();
+    s->linked.store(right);
+    s->open.store(known && !s->seen.wrong(me));
     s->was_open = s->was_open || right;
     // The node was there and went away (unplugged, or PipeWire restarted).
     if (s->was_open && !s->seen.there()) s->dead.store(true);
@@ -241,6 +252,7 @@ void on_state(void *data, pw_stream_state, pw_stream_state state, const char *) 
     Stream *s = static_cast<Stream *>(data);
     if (state == PW_STREAM_STATE_ERROR || state == PW_STREAM_STATE_UNCONNECTED) {
         s->open.store(false);
+        s->linked.store(false);
         s->dead.store(true);
         return;
     }
@@ -408,12 +420,12 @@ std::size_t lantern_link_capture_take(void *handle, std::int16_t *out, std::size
 int lantern_link_capture_alive(void *handle) {
     Stream *s = static_cast<Stream *>(handle);
     if (!s || s->dead.load()) return 0;
-    if (s->open.load() || !s->loop) return 1;
+    if (s->linked.load() || !s->loop) return 1;
     // Not linked where it should be for too long (or never): it's over, and
     // whoever opened it opens it again.
     auto &a = api();
     a.lock(s->loop);
-    bool waited = !s->open.load() && std::chrono::steady_clock::now() - s->closed_at > kPatience;
+    bool waited = !s->linked.load() && std::chrono::steady_clock::now() - s->closed_at > kPatience;
     a.unlock(s->loop);
     if (waited) s->dead.store(true);
     return waited ? 0 : 1;

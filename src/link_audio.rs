@@ -230,7 +230,9 @@ mod tests {
         // falling back to the default output's sound.
         let mut missing = Capture::new("lantern_audio.mix.not_there", true).expect("a capture is made");
         let mut missing_blocks = 0usize;
-        for _ in 0..400 {
+        // (Longer than a capture waits for its node, so either way of ending
+        // is seen.)
+        for _ in 0..800 {
             while missing.take_block().is_some() {
                 missing_blocks += 1;
             }
@@ -285,8 +287,13 @@ mod tests {
         assert!(n > 100 && most < 50 && music.alive(), "CAPTURE: Music alone should give silence: {n} blocks, loudest {most}");
         wrong(true);
         std::thread::sleep(Duration::from_millis(200));
+        // Chat really is playing meanwhile, so the extra link carries it.
+        let mut chat = Capture::named("lantern_audio.channel.chat", true, ("lantern_audio.test_chat", "Lantern Audio test")).expect("a capture of Chat");
         let (n, most) = listen(&mut music, 1000);
-        println!("CAPTURE Music with Chat linked in too: {n} blocks, loudest {most}");
+        let (_, chat_most) = listen(&mut chat, 600);
+        drop(chat);
+        println!("CAPTURE Music with Chat linked in too: {n} blocks, loudest {most} (Chat itself {chat_most})");
+        assert!(chat_most > 8000, "CAPTURE: the tone in Chat should be playing ({chat_most})");
         assert!(most < 50, "CAPTURE: Chat's sound got into a capture of Music (loudest {most})");
         wrong(false);
         std::thread::sleep(Duration::from_millis(300));
