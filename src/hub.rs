@@ -365,6 +365,8 @@ pub struct Hub {
 /// How much louder headphones get per step when a profile raises them.
 pub const RAMP_STEP_DB: f64 = 3.0;
 
+/// "Mute the mic".
+const MUTE: &str = "mic.mute";
 /// The headphone volume setting.
 const LEVEL: &str = "headphones.level";
 /// How loud the person's own mic is in the headphones.
@@ -500,6 +502,29 @@ impl Hub {
         let nth = twins.place(dev.kind, &dev.serial, &there);
         self.places.insert(dev.id.clone(), (dev.serial.clone(), nth));
         Place { kind: dev.kind, nth }
+    }
+
+    /// Make a device number 1 of its kind, and the one that was number 1
+    /// take its number: the settings each has in every profile go with the
+    /// numbers. For when Lantern met them the wrong way round.
+    pub fn make_first(&mut self, id: &str) -> bool {
+        let Some(dev) = self.devices().into_iter().find(|d| d.id == id && d.problem.is_none()) else { return false };
+        let mine = self.place(&dev).nth;
+        let first = self.devices().into_iter().find(|d| d.id != id && d.kind == dev.kind && d.pretend == dev.pretend && self.places.get(&d.id).is_some_and(|(_, n)| *n == 1));
+        let Some(first) = first.filter(|_| mine > 1) else { return false };
+        let twins = if dev.pretend { &mut self.demo_twins } else { &mut self.twins };
+        if !twins.swap(dev.kind, &dev.serial, &first.serial) {
+            return false;
+        }
+        self.places.insert(dev.id.clone(), (dev.serial.clone(), 1));
+        self.places.insert(first.id.clone(), (first.serial.clone(), mine));
+        let profile = self.store_for(dev.pretend).active().clone();
+        for d in [dev, first] {
+            if d.writable && profile.has_kind(self.place(&d)) {
+                self.apply_to(&d, &profile);
+            }
+        }
+        true
     }
 
     /// Give every device that says who it is a place, first plugged in
@@ -819,8 +844,26 @@ impl Hub {
         self.ramp.iter().any(|r| r.id == id && hearing::is_headphone_gain(&r.key))
     }
 
-    /// Send one change to its device and remember it in the profile.
+    /// Send one change to its device and remember it in the profile. "Mute
+    /// the mic" goes to every mic there is: it's made in PipeWire for all of
+    /// them at once, so one showing "not muted" while another is muted (or
+    /// the other way round) would be wrong, and unplugging the muted one
+    /// must not unmute the rest.
     fn put_one(&mut self, id: &str, key: &str, value: f64) -> Result<f64, DeviceError> {
+        let stored = self.put_just_one(id, key, value)?;
+        if key == MUTE {
+            let Some(me) = self.devices().into_iter().find(|d| d.id == id) else { return Ok(stored) };
+            for d in self.devices() {
+                let other = d.id != id && d.kind.has_audio() && d.pretend == me.pretend && d.problem.is_none();
+                if other && let Err(e) = self.put_just_one(&d.id, key, value) {
+                    log::warn!("muting {}: {e}", d.id);
+                }
+            }
+        }
+        Ok(stored)
+    }
+
+    fn put_just_one(&mut self, id: &str, key: &str, value: f64) -> Result<f64, DeviceError> {
         let backend: &mut dyn DeviceBackend = match &mut self.demo {
             Some(d) if d.device(id).is_some() => d,
             _ if self.scan.device(id).is_some() => &mut self.scan,
@@ -1343,7 +1386,7 @@ impl Hub {
         let rising: Vec<&str> = self.ramp.iter().filter(|r| r.id == dev.id).map(|r| r.key.as_str()).collect();
         let values: Vec<(&str, f64)> = keys
             .into_iter()
-            .filter(|k| keepable(dev.kind, k))
+            .filter(|k| keepable(dev.kind, k) && *k != MUTE)
             .filter(|k| !(asking && *k == "studio.phantom") && !rising.contains(k) && !self.is_lent(&dev.id, k))
             .filter_map(|k| self.read(&dev.id, k).ok().map(|v| (k, v)))
             .collect();
@@ -1351,6 +1394,17 @@ impl Hub {
         let store = self.store_for(dev.pretend);
         for (k, v) in values {
             store.record(place, k, v);
+        }
+        // The mute is the whole profile's: a device new to it takes it over
+        // rather than bringing its own "not muted" along.
+        let kept = store.active().muted();
+        let now = self.read(&dev.id, MUTE).ok();
+        match (kept, now) {
+            (Some(on), Some(v)) if on != (v > 0.5) => {
+                let _ = self.put_one(&dev.id, MUTE, f64::from(u8::from(on)));
+            }
+            (None, Some(v)) => self.store_for(dev.pretend).record(place, MUTE, v),
+            _ => {}
         }
     }
 
@@ -1571,7 +1625,7 @@ impl Hub {
                 let newer = if d.pretend { None } else { crate::firmware_news::newer_than(d.kind, &d.firmware) };
                 serde_json::json!({
                     "newer": newer.unwrap_or_default(), "newerAsOf": crate::firmware_news::AS_OF,
-                    "id": d.id, "kind": d.kind.code(), "model": d.kind.label(), "name": name, "title": title, "twin": twin,
+                    "id": d.id, "kind": d.kind.code(), "model": d.kind.label(), "name": name, "title": title, "nth": nth, "twin": twin,
                     "serial": d.serial, "firmware": d.firmware, "demo": d.pretend,
                     "writable": d.writable, "error": crate::lang::t(&d.problem.unwrap_or_default()),
                 })
@@ -2700,6 +2754,55 @@ mod tests {
         other.switch_profile("Loud").unwrap();
         assert!(other.shown_profiles().active().values(Place { kind: DeviceKind::Mic, nth: 2 }).contains(&("mic.gain".into(), 16.0)));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn mute_is_one_answer_for_every_mic() {
+        let mut h = two_mics();
+        let both = |h: &Hub| ["usb:1.4", "usb:1.5"].map(|i| h.read(i, "mic.mute").unwrap());
+        h.write("usb:1.5", "mic.mute", 1.0).unwrap();
+        assert_eq!(both(&h), [1.0; 2]);
+        // Another profile, and back: muted for both again.
+        h.create_profile("Open").unwrap();
+        h.write("usb:1.4", "mic.mute", 0.0).unwrap();
+        assert_eq!(both(&h), [0.0; 2]);
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        assert_eq!(both(&h), [1.0; 2]);
+        // Neither unplugging one, nor one coming back or arriving for the
+        // first time with its own "not muted", unmutes anything.
+        h.usb_gone("usb:1.4");
+        assert_eq!(h.read("usb:1.5", "mic.mute"), Ok(1.0));
+        h.usb_found(DeviceInfo { serial: "A".into(), ..real("1.4", DeviceKind::Mic) }, Some(mic_settings()));
+        assert_eq!(both(&h), [1.0; 2]);
+        h.usb_found(DeviceInfo { serial: "C".into(), ..real("1.6", DeviceKind::Mic) }, Some(mic_settings()));
+        assert_eq!(h.read("usb:1.6", "mic.mute"), Ok(1.0));
+        assert_eq!(both(&h), [1.0; 2]);
+    }
+
+    #[test]
+    fn two_mics_met_the_wrong_way_round_can_change_places() {
+        let mut h = two_mics();
+        h.write("usb:1.4", "mic.gain", 5.0).unwrap();
+        h.write("usb:1.5", "mic.gain", 15.0).unwrap();
+        let gains = |h: &Hub| ["usb:1.4", "usb:1.5"].map(|i| h.read(i, "mic.gain").unwrap());
+        assert!(!h.make_first("usb:1.4") && !h.make_first("usb:9"));
+        assert!(h.make_first("usb:1.5"));
+        assert_eq!(gains(&h), [15.0, 5.0]);
+        assert_eq!(h.shown_profiles().active().values(DeviceKind::Mic).iter().find(|(k, _)| k == "mic.gain").unwrap().1, 5.0, "the profile itself is as it was");
+        // It lasts.
+        for id in ["usb:1.4", "usb:1.5"] {
+            h.usb_gone(id);
+        }
+        h.usb_found(DeviceInfo { serial: "A".into(), ..real("1.4", DeviceKind::Mic) }, Some(mic_settings()));
+        h.usb_found(DeviceInfo { serial: "B".into(), ..real("1.5", DeviceKind::Mic) }, Some(mic_settings()));
+        assert_eq!(gains(&h), [15.0, 5.0]);
+        // Headphones rise gently after a swap, never at once.
+        h.write("usb:1.4", "headphones.level", -60.0).unwrap();
+        settle(&mut h);
+        h.write("usb:1.5", "headphones.level", -10.0).unwrap();
+        settle(&mut h);
+        assert!(h.make_first("usb:1.4"));
+        assert!(h.ramping() && h.read("usb:1.4", "headphones.level").unwrap() < -40.0);
     }
 
     #[test]

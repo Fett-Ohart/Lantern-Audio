@@ -1720,6 +1720,15 @@ Item {
             st.twin = DeviceHub.demo_plug("mic")
             var names = win.devices.filter((d) => d.kind === "mic").map((d) => d.title)
             check("two Mics are numbered", names.join() === "Beacn Mic 1,Beacn Mic 2", names.join())
+            DeviceHub.select(first.id); DeviceHub.set_value("mic.gain", 9); DeviceHub.set_value("mic.mute", 1)
+            DeviceHub.select(st.twin)
+            check("mute goes to both", v("mic.mute") === 1)
+            DeviceHub.set_value("mic.gain", 5); DeviceHub.set_value("mic.mute", 0)
+            DeviceHub.select(first.id)
+            check("and so does unmute", v("mic.mute") === 0)
+            check("they can change places", DeviceHub.make_first(st.twin) && win.devices.find((d) => d.id === st.twin).title === "Beacn Mic 1" && v("mic.gain") === 5, v("mic.gain"))
+            check("and back", DeviceHub.make_first(first.id) && !DeviceHub.make_first(first.id) && v("mic.gain") === 9, v("mic.gain"))
+            DeviceHub.set_value("mic.gain", st.twinGain)
             DeviceHub.select(st.twin)
             DeviceHub.set_value("mic.gain", st.twinGain === 9 ? 7 : 9)
             DeviceHub.select(first.id)
@@ -2315,6 +2324,9 @@ Item {
         // Firmware Update button, with a pretend helper and pretend downloads
         // (no network, nothing sent to the device).
         step("firmware update: plug in a Mic", function () {
+            // The Mic another app is using would be a second one, and with
+            // two of a model nothing is updated.
+            DeviceHub.sim_unplug(st.simMic)
             st.simFw = DeviceHub.sim_plug("mic")
             win.page = 1
         })
@@ -2468,6 +2480,7 @@ Item {
             check("the file is gone, as it said", !FirmwareUpdate.pretend_exists(st.fwOwn))
             FirmwareUpdate.dismiss()
             check("the Mic can be unplugged", DeviceHub.sim_unplug(st.simFw))
+            st.simMic = DeviceHub.sim_plug("mic:busy")
         })
         // ---- The welcome tour, and a bug report for the whole app -------
         step("the welcome tour", function () {

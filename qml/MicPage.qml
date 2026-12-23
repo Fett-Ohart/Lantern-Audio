@@ -85,7 +85,13 @@ Item {
                     }
                     VoiceGuide {
                         objectName: "guide"
-                        width: Math.max(240, micKnobs.width); level: page.micLevel
+                        width: Math.max(240, micKnobs.width)
+                        // With two mics the meter hears the mixer's one, so
+                        // it can't say anything about the other.
+                        readonly property var mics: JSON.parse(SoundHub.mics_json || "[]")
+                        readonly property string serial: { const d = page.devices.find((d) => d.id === DeviceHub.current_id); return d ? d.serial : "" }
+                        readonly property bool heard: mics.length < 2 || (serial !== "" && SoundHub.mic_from.indexOf(serial) >= 0)
+                        level: heard ? page.micLevel : -1
                         muted: ({ r: DeviceHub.revision, v: DeviceHub.value("mic.mute") === 1 }).v
                     }
                     Toggle { key: "mic.mute"; label: qsTr("Mute the mic"); helpName: "mute"
@@ -108,7 +114,7 @@ Item {
                         }
                         Info {
                             name: "miclevellock"; anchors.verticalCenter: parent.verticalCenter
-                            text: qsTr("Some voice chat apps turn your mic up and down by themselves. While this is on, Lantern Audio puts your Beacn mic back to full in your computer's sound settings within a few seconds, so only the knobs here decide how loud you are. Experimental: it hasn't been tried on a real Beacn mic yet.")
+                            text: qsTr("Some voice chat apps turn your mic up and down by themselves. While this is on, Lantern Audio puts your Beacn mic back to the level it has now in your computer's sound settings, within a few seconds. A mic turned all the way down stays down. Experimental: it hasn't been tried on a real Beacn mic yet.")
                         }
                     }
                     Toggle { visible: page.studio; key: "studio.phantom"; label: qsTr("Phantom power (48 V)"); helpName: "phantom"

@@ -220,7 +220,7 @@ use std::time::{Duration, Instant};
 /// What the background thread is asked to do.
 enum Job {
     /// Bring the running graph in line with this.
-    Sync { mixer: Box<Mixer>, listen: Listen, apps: std::collections::BTreeMap<String, usize>, mic_muted: bool, port: Port, rate: sg::RateChoice, mic_from: Option<String>, mic_lock: bool },
+    Sync { mixer: Box<Mixer>, listen: Listen, apps: std::collections::BTreeMap<String, usize>, mic_muted: bool, port: Port, rate: sg::RateChoice, mic_from: Option<String>, mic_lock: Option<f32> },
     Change(Change),
     Restart,
 }
@@ -423,7 +423,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
     let mut mic_muted = false;
     let mut unmute = false;
     // "Keep my mic's level".
-    let mut mic_lock = false;
+    let mut mic_lock = None;
     let mut level_lock = sg::MicLevelLock::default();
     let mut mic_pick: Option<String> = None;
     // The cookie of the PipeWire last read: a new one means PipeWire
@@ -521,7 +521,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
         // muted again at once.
         every = Duration::from_secs(if settling && !graph.has_lantern() {
             1
-        } else if graph.has_lantern() || mic_muted || mic_lock || sg::wanted_rate(&graph, rate) != 0 {
+        } else if graph.has_lantern() || mic_muted || mic_lock.is_some() || sg::wanted_rate(&graph, rate) != 0 {
             // (Also while the sound is held at a rate: a Studio's second
             // port plugged in again gets its 96 kHz back at once.)
             2
@@ -658,7 +658,7 @@ impl qobject::SoundHub {
             port: (s.port_out_mix, s.port_in_channel),
             rate: s.rate,
             mic_from: s.mic_from.clone(),
-            mic_lock: s.mic_level_lock,
+            mic_lock: s.mic_level_lock.then(|| s.mic_level_kept.unwrap_or(1.0)),
         }
     }
 
@@ -695,7 +695,7 @@ impl qobject::SoundHub {
             // ones until it restarts.
             Ok(w) => {
                 // An earlier save that failed has now worked.
-                if self.problem().to_string() == NOT_WRITTEN {
+                if self.problem().to_string() == crate::lang::t(NOT_WRITTEN) {
                     self.as_mut().set_problem(QString::default());
                 }
                 if w.device || w.guard {
@@ -1045,6 +1045,10 @@ impl qobject::SoundHub {
         if on == self.rust().saved.mic_level_lock {
             return;
         }
+        if on {
+            let now = self.rust().graph.beacn_mic().and_then(|n| n.level).filter(|l| *l > sg::SILENT && *l <= 1.0);
+            self.as_mut().rs().saved.mic_level_kept = now;
+        }
         self.as_mut().rs().saved.mic_level_lock = on;
         self.as_mut().set_mic_level_lock(on);
         self.save();
@@ -1231,7 +1235,7 @@ mod tests {
     }
 
     fn sync(mic_muted: bool) -> super::Job {
-        super::Job::Sync { mixer: Box::default(), listen: Default::default(), apps: Default::default(), mic_muted, port: (None, None), rate: sg::RateChoice::Auto, mic_from: None, mic_lock: false }
+        super::Job::Sync { mixer: Box::default(), listen: Default::default(), apps: Default::default(), mic_muted, port: (None, None), rate: sg::RateChoice::Auto, mic_from: None, mic_lock: None }
     }
 
     /// The first report whose graph passes `ok`, within a few seconds.
@@ -1263,7 +1267,7 @@ mod tests {
         let rate = |r: &super::Report| r.graph.as_ref().and_then(|g| g.forced_rate);
         jobs.send(sync(false)).unwrap();
         assert!(wait_for(&reports, |r| rate(r) == Some(96000)), "96 kHz while the second port is there, even with Lantern's devices off");
-        let fixed = |r| super::Job::Sync { mixer: Box::default(), listen: Default::default(), apps: Default::default(), mic_muted: false, mic_from: None, mic_lock: false, port: (None, None), rate: r };
+        let fixed = |r| super::Job::Sync { mixer: Box::default(), listen: Default::default(), apps: Default::default(), mic_muted: false, mic_from: None, mic_lock: None, port: (None, None), rate: r };
         jobs.send(fixed(sg::RateChoice::Hz48)).unwrap();
         assert!(wait_for(&reports, |r| rate(r) == Some(48000)), "the person's own pick holds");
     }
@@ -1327,7 +1331,7 @@ mod tests {
         p.restart().unwrap();
         let done = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let (jobs, reports) = run_worker(Box::new(Slow(p, done.clone())));
-        let send = |m: &Mixer| jobs.send(super::Job::Sync { mixer: Box::new(m.clone()), listen: Default::default(), apps: Default::default(), mic_muted: false, mic_from: None, mic_lock: false, port: (None, None), rate: crate::sound_graph::RateChoice::Auto }).unwrap();
+        let send = |m: &Mixer| jobs.send(super::Job::Sync { mixer: Box::new(m.clone()), listen: Default::default(), apps: Default::default(), mic_muted: false, mic_from: None, mic_lock: None, port: (None, None), rate: crate::sound_graph::RateChoice::Auto }).unwrap();
         for i in 0..40 {
             m.you[3] = 0.1 + i as f32 * 0.02;
             send(&m);
@@ -1389,7 +1393,7 @@ mod tests {
         let cookie = std::sync::Arc::new(std::sync::Mutex::new(1u64));
         let moves = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let (jobs, reports) = run_worker(Box::new(Scripted { cookie: cookie.clone(), moves: moves.clone(), stall: 0 }));
-        let job = || super::Job::Sync { mixer: Box::default(), listen: Default::default(), apps: [("Music player".to_string(), 2usize)].into(), mic_muted: false, port: (None, None), rate: sg::RateChoice::Auto, mic_from: None, mic_lock: false };
+        let job = || super::Job::Sync { mixer: Box::default(), listen: Default::default(), apps: [("Music player".to_string(), 2usize)].into(), mic_muted: false, port: (None, None), rate: sg::RateChoice::Auto, mic_from: None, mic_lock: None };
         let next = || reports.recv_timeout(std::time::Duration::from_secs(8)).expect("a report");
         jobs.send(job()).unwrap();
         next();
@@ -1419,7 +1423,7 @@ mod tests {
             let cookie = std::sync::Arc::new(std::sync::Mutex::new(1u64));
             let moves = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
             let (jobs, reports) = run_worker(Box::new(Scripted { cookie, moves: moves.clone(), stall }));
-            let job = || super::Job::Sync { mixer: Box::default(), listen: Default::default(), apps: [("Music player".to_string(), 2usize)].into(), mic_muted: false, port: (None, None), rate: sg::RateChoice::Auto, mic_from: None, mic_lock: false };
+            let job = || super::Job::Sync { mixer: Box::default(), listen: Default::default(), apps: [("Music player".to_string(), 2usize)].into(), mic_muted: false, port: (None, None), rate: sg::RateChoice::Auto, mic_from: None, mic_lock: None };
             for _ in 0..6 {
                 jobs.send(job()).unwrap();
                 reports.recv_timeout(std::time::Duration::from_secs(8)).expect("a report");

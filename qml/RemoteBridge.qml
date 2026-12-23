@@ -9,6 +9,7 @@ import LanternAudio
 Item {
     id: bridge
     property bool demo: false
+    property var devices: []
     signal showWindow()
     visible: false
 
@@ -16,6 +17,8 @@ Item {
     // name wins, so a channel someone named "2" is still that channel.
     function channel(which) {
         const want = String(which).toLowerCase()
+        // "#0" is always the number, whatever the channels are called.
+        if (/^#[0-9]$/.test(want)) return Number(want[1]) < MixState.chans.count ? Number(want[1]) : -1
         for (let i = 0; i < MixState.chans.count; i++) if (MixState.chans.get(i).name.toLowerCase() === want) return i
         const n = /^[0-9]$/.test(want) ? Number(want) : -1
         return n >= 0 && n < MixState.chans.count ? n : -1
@@ -83,6 +86,9 @@ Item {
         if (a.do === "show") { bridge.showWindow(); return "ok" }
         if (a.do === "status") return "ok " + status()
         if (a.do === "mic") {
+            // The mute is made in PipeWire, so without it nothing's muted.
+            if (SoundHub.state === "missing" && bridge.devices.some((d) => !d.demo && (d.kind === "mic" || d.kind === "studio")))
+                return "no Lantern Audio can't mute the mic without PipeWire."
             const now = DeviceHub.mute_mics(a.how === "toggle" ? -1 : a.how === "mute" ? 1 : 0)
             return now < 0 ? "no There's no Beacn mic to mute right now." : now === 1 ? "ok Muted" : "ok Unmuted"
         }
@@ -100,7 +106,9 @@ Item {
             // A second press while it's still rising adds to where it's going.
             const now = a.mix === "you" && rising[i] !== undefined ? rising[i] : c[a.mix]
             const to = MixState.clamp(Math.round(a.by ? now * 100 + a.value : a.value) / 100)
-            if (a.mix === "you") setYou(i, to); else if (i === 0) MixState.setOneLevel(i, "stream", to); else MixState.setLevel(i, "stream", to)
+            // The stream's fader moves alone, linked or not: what the
+            // stream hears must never make the person's own ears jump.
+            if (a.mix === "you") setYou(i, to); else MixState.setOneLevel(i, "stream", to)
             return "ok " + Math.round(to * 100)
         }
         return "no Lantern Audio doesn't know that."

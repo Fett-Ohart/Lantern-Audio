@@ -29,7 +29,7 @@ Item {
     readonly property var port: JSON.parse(DeviceHub.second_port_json || "{}")
     // Driverless mode waiting for a yes: 1 to turn on, 0 to turn off, -1 none.
     property int askDriverless: -1
-    function onOff(key) { return ({ r: DeviceHub.revision, v: DeviceHub.value(key) }).v === 1 ? qsTr("On") : qsTr("Off") }
+    function isOn(key) { return ({ r: DeviceHub.revision, v: DeviceHub.value(key) }).v === 1 }
 
     // Turning "same EQ for both ears" on copies the left ear to the right,
     // so what you see is what both ears get.
@@ -131,7 +131,7 @@ Item {
                         id: driverlessSwitch
                         objectName: "port:driverless"
                         label: qsTr("Driverless mode")
-                        checked: page.onOff("studio.driverless") === "On"
+                        checked: page.isOn("studio.driverless")
                         help: qsTr("On: a console, phone or computer on the second port works without installing anything. Off: a second computer running a Link helper app can show its apps here and send each one to its own channel.")
                         helpName: "driverless"
                         onToggled: (on) => page.askDriverless = on ? 1 : 0
@@ -165,7 +165,7 @@ Item {
                     Row {
                         spacing: 18
                         Toggle { key: "studio.link_monitor"; label: qsTr("Hear the second port in your headphones"); anchors.verticalCenter: parent.verticalCenter }
-                        Knob { key: "studio.link_monitor_volume"; label: qsTr("Its volume"); size: 46; active: page.onOff("studio.link_monitor") === "On" }
+                        Knob { key: "studio.link_monitor_volume"; label: qsTr("Its volume"); size: 46; active: page.isOn("studio.link_monitor") }
                     }
                     PortRoutes { width: parent.width }
                     Txt {

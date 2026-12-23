@@ -54,7 +54,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// The socket this copy took before Qt started, waiting for the window's
@@ -167,7 +167,8 @@ pub fn ask_running_copy_to_show(path: &Path) -> bool {
 pub fn ask(path: &Path, line: &str) -> Option<String> {
     check_folder(path).ok()?;
     let mut s = UnixStream::connect(path).ok()?;
-    let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+    // Longer than the other side ever takes over the one before.
+    let _ = s.set_read_timeout(Some(Duration::from_secs(15)));
     let _ = s.set_write_timeout(Some(Duration::from_secs(2)));
     s.write_all(line.as_bytes()).ok()?;
     let mut answer = String::new();
@@ -217,6 +218,15 @@ fn parse_request(line: &str) -> Option<Option<String>> {
     Some(usable_token(token).then(|| token.to_string()))
 }
 
+/// Whether the program on the other end has hung up.
+fn gone(conn: &UnixStream) -> bool {
+    let _ = conn.set_nonblocking(true);
+    let mut c = conn;
+    let r = c.read(&mut [0u8; 1]);
+    let _ = conn.set_nonblocking(false);
+    matches!(r, Ok(0))
+}
+
 /// Answer other copies until the app exits. Calls `on_show` for each
 /// "show" request, with the desktop's activation token when one came, and
 /// `on_do` for each checked `lantern-audio do` request, which gives the
@@ -232,6 +242,10 @@ pub fn serve(listener: UnixListener, on_show: impl Fn(Option<String>) + Send + '
                 on_show(token);
                 let _ = conn.write_all(b"ok\n");
             } else if let Some(act) = ok.then(|| crate::remote::from_line(&line)).flatten() {
+                if gone(&conn) {
+                    // It gave up waiting its turn and was told so.
+                    continue;
+                }
                 let answer = act.map_or_else(|why| format!("no {why}"), |a| on_do(a.to_string()));
                 // One line, whatever it holds.
                 let answer: String = answer.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
@@ -268,13 +282,27 @@ impl qobject::AppInstance {
                 let ui = self.qt_thread();
                 let on_do = move |act: String| {
                     let (tx, rx) = std::sync::mpsc::channel();
+                    // Told "try again", so it must not happen later too: a
+                    // toggle done twice is a mic switched back on.
+                    let waiting = Arc::new(Mutex::new(true));
+                    let still = waiting.clone();
                     let _ = ui.queue(move |mut me| {
+                        let still = still.lock().unwrap_or_else(|p| p.into_inner());
+                        if !*still {
+                            return;
+                        }
                         me.as_mut().set_answer(QString::default());
                         me.as_mut().asked(&QString::from(&act));
                         let _ = tx.send(me.answer().to_string());
                     });
                     // The window may be busy; the asking program waits a little longer.
-                    match rx.recv_timeout(Duration::from_secs(4)) {
+                    let answer = rx.recv_timeout(Duration::from_secs(4)).or_else(|_| {
+                        // Waits for one being done right now, whose answer
+                        // is then there.
+                        *waiting.lock().unwrap_or_else(|p| p.into_inner()) = false;
+                        rx.try_recv()
+                    });
+                    match answer {
                         Ok(a) if !a.is_empty() => a,
                         _ => "no Lantern Audio is busy. Try again in a moment.".to_string(),
                     }
@@ -430,6 +458,29 @@ mod tests {
         assert_eq!(ask(&["swap"]), "no There's no other device.\n", "always one line");
         assert!(ask(&["phantom", "on"]).starts_with("no "), "checked on this side too");
         assert!(super::ask(&p, "rm -rf /\n").is_none(), "anything else gets no answer");
+    }
+
+    #[test]
+    fn a_program_that_gave_up_waiting_isnt_answered_later() {
+        let p = sock("gaveup");
+        let done = Arc::new(Mutex::new(Vec::new()));
+        let log = done.clone();
+        serve(claim(&p).unwrap(), |_| {}, move |act| {
+            std::thread::sleep(Duration::from_millis(300));
+            log.lock().unwrap().push(act);
+            "ok".into()
+        });
+        let line = |w: &str| crate::remote::to_line(&["mic".to_string(), w.to_string()]);
+        let first = { let (p, l) = (p.clone(), line("mute")); std::thread::spawn(move || super::ask(&p, &l)) };
+        std::thread::sleep(Duration::from_millis(100));
+        // Asks while the first is being done, then hangs up.
+        let mut s = UnixStream::connect(&p).unwrap();
+        s.write_all(line("toggle").as_bytes()).unwrap();
+        drop(s);
+        assert_eq!(first.join().unwrap().as_deref(), Some("ok\n"));
+        assert_eq!(super::ask(&p, &line("unmute")).as_deref(), Some("ok\n"));
+        let done = done.lock().unwrap();
+        assert!(done.len() == 2 && !done.iter().any(|a| a.contains("toggle")), "{done:?}");
     }
 
     #[test]

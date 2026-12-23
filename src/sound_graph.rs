@@ -549,6 +549,9 @@ pub struct SoundSaved {
     pub apps: BTreeMap<String, usize>,
     /// Put the Beacn mic's level back when another app changes it.
     pub mic_level_lock: bool,
+    /// The level it's put back to (what it was when that was turned on);
+    /// full when that isn't known.
+    pub mic_level_kept: Option<f32>,
     /// Sort apps not moved yet into channels by what they are.
     pub sort_apps: bool,
     /// Apps the person took out of the channels: never sorted again.
@@ -682,6 +685,7 @@ pub fn load(path: &Path) -> SoundSaved {
         previous_mic: name("previous_mic"),
         mic_muted: v.get("mic_muted").and_then(|v| v.as_bool()).unwrap_or(false),
         mic_from: name("mic_from"),
+        mic_level_kept: v.get("mic_level_kept").and_then(|v| v.as_f64()).map(|l| l as f32).filter(|l| *l > SILENT && *l <= 1.0),
         mic_level_lock: v.get("mic_level_lock").and_then(|v| v.as_bool()).unwrap_or(false),
         sort_apps: v.get("sort_apps").and_then(|v| v.as_bool()).unwrap_or(false),
         apps_left: v.get("apps_left").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|a| a.as_str()).map(String::from).take(MAX_LEFT).collect(),
@@ -701,7 +705,7 @@ pub fn store(path: &Path, s: &SoundSaved) -> std::io::Result<()> {
                     "default_mic": s.default_mic, "previous_mic": s.previous_mic,
                     "mic_muted": s.mic_muted, "port_out_mix": s.port_out_mix, "port_in_channel": s.port_in_channel,
                     "rate": s.rate.code(), "mic_from": s.mic_from,
-                    "mic_level_lock": s.mic_level_lock, "sort_apps": s.sort_apps, "apps_left": s.apps_left });
+                    "mic_level_lock": s.mic_level_lock, "mic_level_kept": s.mic_level_kept, "sort_apps": s.sort_apps, "apps_left": s.apps_left });
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_string_pretty(&v)?)?;
     std::fs::rename(&tmp, path)
@@ -840,9 +844,13 @@ pub fn plan_mic_mute(g: &Graph, muted: bool, unmute: bool) -> Vec<Change> {
         .collect()
 }
 
+/// At or under this a mic is turned all the way down.
+pub const SILENT: f32 = 0.01;
+
 /// "Keep my mic's level": other apps (voice chat's automatic gain, say) turn
 /// the mic up and down in the computer's sound settings; this puts every
-/// Beacn mic back to full, which is the level the device itself gives.
+/// Beacn mic back to the level it had when the person turned this on. A mic
+/// turned all the way down is left alone: that's a mute, and never undone.
 #[derive(Debug, Default)]
 pub struct MicLevelLock {
     /// By serial: the level it was at when it was last put back, and how
@@ -851,14 +859,14 @@ pub struct MicLevelLock {
 }
 
 impl MicLevelLock {
-    pub fn plan(&mut self, g: &Graph, on: bool) -> Vec<Change> {
-        if !on {
+    pub fn plan(&mut self, g: &Graph, keep: Option<f32>) -> Vec<Change> {
+        let Some(keep) = keep else {
             self.tried.clear();
             return Vec::new();
-        }
+        };
         let mut out = Vec::new();
         for n in beacn_mics(g) {
-            let Some(level) = n.level.filter(|l| !close(Some(*l), 1.0)) else {
+            let Some(level) = n.level.filter(|l| !close(Some(*l), keep) && *l > SILENT) else {
                 self.tried.remove(&n.serial);
                 continue;
             };
@@ -868,7 +876,7 @@ impl MicLevelLock {
             t.1 = if close(Some(t.0), level) { t.1 + 1 } else { 0 };
             t.0 = level;
             if t.1 < 3 {
-                out.push(Change::Level { id: n.id, level: 1.0 });
+                out.push(Change::Level { id: n.id, level: keep });
             }
         }
         self.tried.retain(|s, _| g.nodes.iter().any(|n| n.serial == *s));
@@ -959,7 +967,7 @@ fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String, String
 
 /// What `pw-dump --version` says, for a bug report ("" without PipeWire).
 pub fn tools_version() -> String {
-    run("pw-dump", &["--version"], Duration::from_secs(2)).unwrap_or_default()
+    run("pw-dump", &["--version"], Duration::from_secs(1)).unwrap_or_default()
 }
 
 impl Tools for Real {
@@ -1679,20 +1687,21 @@ mod tests {
         let mic = |level| Node { id: 7, serial: 70, name: "alsa_input.usb-BEACN_Mic_A-00.mono-fallback".into(), class: "Audio/Source".into(), level: Some(level), ..Node::default() };
         let other = Node { id: 8, serial: 80, name: "alsa_input.pci-0000.analog-stereo".into(), class: "Audio/Source".into(), level: Some(0.2), ..Node::default() };
         let g = |level| Graph { nodes: vec![mic(level), other.clone()], ..Graph::default() };
-        let back = vec![Change::Level { id: 7, level: 1.0 }];
-        assert!(lock.plan(&g(0.4), false).is_empty(), "off unless asked");
-        assert!(lock.plan(&g(1.0), true).is_empty());
+        let back = vec![Change::Level { id: 7, level: 0.8 }];
+        assert!(lock.plan(&g(0.4), None).is_empty(), "off unless asked");
+        assert!(lock.plan(&g(0.8), Some(0.8)).is_empty());
         // An app that keeps moving it is always answered, and only for the
         // Beacn mic.
         for l in [0.4, 0.5, 0.4, 0.3, 0.6, 0.2] {
-            assert_eq!(lock.plan(&g(l), true), back, "{l}");
+            assert_eq!(lock.plan(&g(l), Some(0.8)), back, "{l}");
         }
+        assert!(lock.plan(&g(0.0), Some(0.8)).is_empty(), "turned all the way down is a mute");
         // One that can't be moved isn't tried for ever.
-        let tries = (0..20).filter(|_| !lock.plan(&g(0.7), true).is_empty()).count();
+        let tries = (0..20).filter(|_| !lock.plan(&g(0.7), Some(0.8)).is_empty()).count();
         assert_eq!(tries, 3);
-        assert!(lock.plan(&g(1.0), true).is_empty());
-        assert_eq!(lock.plan(&g(0.7), true), back, "and again once it moved");
-        assert!(lock.plan(&Graph { nodes: vec![Node { level: None, ..mic(0.0) }], ..Graph::default() }, true).is_empty(), "a level that isn't known is left alone");
+        assert!(lock.plan(&g(0.8), Some(0.8)).is_empty());
+        assert_eq!(lock.plan(&g(0.7), Some(0.8)), back, "and again once it moved");
+        assert!(lock.plan(&Graph { nodes: vec![Node { level: None, ..mic(0.0) }], ..Graph::default() }, Some(0.8)).is_empty(), "a level that isn't known is left alone");
     }
 
     #[test]

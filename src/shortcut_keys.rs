@@ -54,10 +54,10 @@ use std::sync::Mutex;
 /// Each shortcut: its id, what the desktop calls it, and what it does.
 pub const KEYS: [(&str, &str, &[&str]); 5] = [
     ("mic", "Mute or unmute your Beacn mic", &["mic", "toggle"]),
-    ("louder", "Turn your listening volume up", &["volume", "0", "+5"]),
-    ("quieter", "Turn your listening volume down", &["volume", "0", "-5"]),
+    ("louder", "Turn your listening volume up", &["volume", "#0", "+5"]),
+    ("quieter", "Turn your listening volume down", &["volume", "#0", "-5"]),
     ("swap", "Listen on your other listening device", &["swap"]),
-    ("stream", "Mute or unmute everything on the stream", &["toggle", "0", "stream"]),
+    ("stream", "Mute or unmute everything on the stream", &["toggle", "#0", "stream"]),
 ];
 
 /// What a shortcut does, checked like any other request.

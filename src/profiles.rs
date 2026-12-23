@@ -83,8 +83,18 @@ impl Profile {
     pub fn values(&self, of: impl Into<Place>) -> Vec<(String, f64)> {
         let mut v: Vec<(String, f64)> =
             self.kinds.get(&of.into().code()).map(|m| m.iter().map(|(k, x)| (k.clone(), *x)).collect()).unwrap_or_default();
+        // The mute is the whole profile's (see `muted`).
+        if let (Some(on), Some(m)) = (self.muted(), v.iter_mut().find(|(k, _)| k == "mic.mute")) {
+            m.1 = f64::from(u8::from(on));
+        }
         v.sort_by_key(|(k, _)| !k.ends_with(".mode"));
         v
+    }
+
+    /// Whether this profile mutes the mic: one answer for every mic there
+    /// is, and muted when any of them says so. None when it doesn't say.
+    pub fn muted(&self) -> Option<bool> {
+        self.kinds.values().filter_map(|m| m.get("mic.mute")).map(|v| *v > 0.5).reduce(|a, b| a || b)
     }
 
     /// A snapshot by name, in any mix of capitals.
@@ -433,6 +443,16 @@ impl ProfileStore {
         if slot.get(key) != Some(&v) {
             slot.insert(key.to_string(), v);
             self.dirty = true;
+        }
+        if key == "mic.mute" {
+            // The same for every mic the profile knows, so none is left
+            // muted or unmuted behind the person's back.
+            for m in self.profiles[self.active].kinds.values_mut().filter_map(|k| k.get_mut(key)) {
+                if *m != v {
+                    *m = v;
+                    self.dirty = true;
+                }
+            }
         }
     }
 

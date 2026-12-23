@@ -19,7 +19,7 @@ Flickable {
     // this page sees.
     // The whole list goes at once, so a device missing from it reads as
     // unplugged.
-    onDevicesChanged: FirmwareUpdate.seen_all(devices.filter((d) => d.demo !== true && d.serial).map((d) => d.serial + "\t" + (d.firmware || "") + "\t" + d.model).join("\n"))
+    onDevicesChanged: FirmwareUpdate.seen_all(devices.filter((d) => d.demo !== true).map((d) => d.serial + "\t" + (d.firmware || "") + "\t" + d.model).join("\n"))
     // A pretend Mix's knob or button was used on this page.
     signal mixInput(string id, bool turn, int index, int value)
     readonly property var t: Theme.c
@@ -144,6 +144,12 @@ Flickable {
                             onPressed: nameBox.ask(card.modelData)
                         }
                         CardLink {
+                            objectName: "makefirst:" + card.modelData.id
+                            visible: card.modelData.twin && card.modelData.nth > 1 && card.modelData.error === ""
+                            text: qsTr("Make this number 1"); says: qsTr("Make %1 number 1").arg(card.modelData.title)
+                            onPressed: DeviceHub.make_first(card.modelData.id)
+                        }
+                        CardLink {
                             objectName: "unplug:" + card.modelData.id
                             visible: card.modelData.demo === true
                             text: qsTr("Unplug"); says: qsTr("Unplug the pretend ") + card.modelData.title
@@ -171,7 +177,7 @@ Flickable {
             spacing: 8
             Txt { text: qsTr("Two of the same device? Each one keeps its own settings."); color: page.t.dim; anchors.verticalCenter: parent.verticalCenter }
             Info { name: "twins"; anchors.verticalCenter: parent.verticalCenter
-                text: qsTr("Lantern Audio tells them apart by a scrambled code made from their serial numbers, kept only on this PC. The numbers after their names stay the same whichever port you use. Pick one here, or at the top of the Mic and Headphones pages, to change its settings.") }
+                text: qsTr("Lantern Audio tells them apart by a scrambled code made from their serial numbers, kept only on this PC. The numbers after their names stay the same whichever port you use. If they're the wrong way round, Make this number 1 swaps their numbers and settings. Pick one here, or at the top of the Mic and Headphones pages, to change its settings.") }
         }
         // More than one Beacn mic: which one the mixer's Mic channel hears.
         Row {

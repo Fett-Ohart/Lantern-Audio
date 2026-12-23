@@ -128,11 +128,13 @@ impl Seen {
             // Serial, firmware and model, with tabs between.
             let mut parts = line.splitn(3, '\t');
             let (serial, firmware, model) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+            // One that can't be read (another app has it, say) is still
+            // one more of its model.
+            models.push(model.to_string());
             if serial.is_empty() {
                 continue;
             }
             now.push(serial.to_string());
-            models.push(model.to_string());
             self.reports.push((serial.to_string(), firmware.to_string(), Instant::now()));
         }
         if self.reports.len() > 200 {
@@ -264,6 +266,9 @@ struct FromWindow {
 }
 
 impl SeenAfter for FromWindow {
+    fn two_of(&self, model: &str) -> bool {
+        self.seen.lock().unwrap().two_of(model)
+    }
     fn wait_for(&self, serial: &str, before: &str, timeout: Duration, cancelled: &dyn Fn() -> bool) -> Option<String> {
         let from = Instant::now();
         let mut same = None;
@@ -837,7 +842,9 @@ mod tests {
         seen.lock().unwrap().take_list("A1\t1.2.0.81\tBeacn Mic\nB2\t1.3.0.0\tBeacn Studio");
         assert!(!seen.lock().unwrap().two_of("Beacn Mic"));
         seen.lock().unwrap().take_list("A1\t1.2.0.81\tBeacn Mic\nB2\t1.3.0.0\tBeacn Mic");
-        assert!(seen.lock().unwrap().two_of("Beacn Mic"));
+        assert!(seen.lock().unwrap().two_of("Beacn Mic") && from.two_of("Beacn Mic"));
+        seen.lock().unwrap().take_list("A1\t1.2.0.81\tBeacn Mic\n\t\tBeacn Mic");
+        assert!(from.two_of("Beacn Mic"), "one that can't be read counts too");
         seen.lock().unwrap().take_list("");
         assert!(!from.present("B2"));
         seen.lock().unwrap().take_list("A1\t1.4.0.0");

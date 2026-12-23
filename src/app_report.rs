@@ -118,7 +118,7 @@ fn hide_ids(word: &str) -> String {
     let bare = core.trim_matches(['[', ']']);
     // "192.168.1.20:47800" too.
     let host = bare.rsplit_once(':').map_or(bare, |(h, p)| if p.chars().all(|c| c.is_ascii_digit()) && h.contains('.') { h } else { bare });
-    let v4 = host.parse::<std::net::Ipv4Addr>().is_ok();
+    let v4 = (host.split('.').count() == 4 && host.split('.').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())));
     let v6 = bare.matches(':').count() >= 2 && bare.parse::<std::net::Ipv6Addr>().is_ok();
     let id = bare.len() >= 16 && bare.chars().all(|c| c.is_ascii_alphanumeric()) && bare.chars().any(|c| c.is_ascii_digit());
     if v4 || v6 || id { word.replacen(bare, "(hidden)", 1) } else { word.to_string() }
@@ -196,11 +196,11 @@ mod tests {
     #[test]
     fn holds_nothing_private() {
         let app = json!({ "soundProblem": "couldn't write /home/sam/.config/pipewire/x.conf on sams-pc for sam",
-            "linkProblem": "no answer from 192.168.1.20:47800 or [fe80::1] or 8.8.4.4, or 2001:db8::5",
+            "linkProblem": "no answer from 192.168.1.20:47800 or [fe80::1] or 8.8.4.4, 203.0.113.999 or 2001:db8::5",
             "deviceProblem": "device A1B2C3D4E5F6A7B8C9 is busy", "serial": "SECRET", "profile": "My profile",
             "devices": [{ "model": "Beacn Mic", "firmware": "1.3.2.199", "serial": "0123456789ABCDEF01", "title": "Sam's mic" }] });
         let r = compose("0.1.0", &computer(), &app);
-        for bad in ["sam", "8.8.4.4", "192.168", "fe80", "2001:db8", "A1B2C3", "SECRET", "My profile", "0123456789", "Sam's"] {
+        for bad in ["sam", "8.8.4.4", "203.0", "192.168", "fe80", "2001:db8", "A1B2C3", "SECRET", "My profile", "0123456789", "Sam's"] {
             assert!(!r.contains(bad), "{bad} in\n{r}");
         }
         assert!(r.contains("(private)/.config/pipewire/x.conf"));

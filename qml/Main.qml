@@ -101,7 +101,7 @@ ApplicationWindow {
         onAsked: (act) => answer = settings.remote_control ? remote.act(act)
             : qsTr("no Turn on \"Let other programs on this PC control Lantern Audio\" in Settings first.")
     }
-    RemoteBridge { id: remote; objectName: "remotebridge"; demo: settings.demo; onShowWindow: window.showFromTray() }
+    RemoteBridge { id: remote; objectName: "remotebridge"; demo: settings.demo; devices: window.devices; onShowWindow: window.showFromTray() }
     Connections { target: ShortcutKeys; function onPressed(act) { remote.act(act) } }
     function setShortcutKeys(on) {
         settings.shortcut_keys = on

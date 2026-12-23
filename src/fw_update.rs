@@ -589,6 +589,11 @@ pub trait SeenAfter: Send {
     fn present(&self, _serial: &str) -> bool {
         true
     }
+
+    /// More than one of this model is plugged in right now.
+    fn two_of(&self, _model: &str) -> bool {
+        false
+    }
 }
 
 /// The private work folder, removed when dropped.
@@ -806,6 +811,10 @@ fn run_in(mut job: Job, work: &Path, ui: &dyn Progress) -> Outcome {
 
     if !job.seen.present(&job.target.serial) {
         return Outcome::Failed(Fail::Unplugged);
+    }
+    // Another may have been plugged in during the download.
+    if job.seen.two_of(job.target.kind.label()) {
+        return Outcome::Failed(Fail::TwoAtOnce);
     }
 
     let _holding = Holding::take();
@@ -1280,6 +1289,31 @@ mod tests {
         fn present(&self, _: &str) -> bool {
             self.looks.fetch_add(1, Ordering::SeqCst) < self.after
         }
+    }
+
+    struct TwoNow(PretendSeen);
+
+    impl SeenAfter for TwoNow {
+        fn wait_for(&self, serial: &str, before: &str, timeout: Duration, cancelled: &dyn Fn() -> bool) -> Option<String> {
+            self.0.wait_for(serial, before, timeout, cancelled)
+        }
+        fn two_of(&self, model: &str) -> bool {
+            model == "Beacn Mic"
+        }
+    }
+
+    #[test]
+    fn a_second_one_plugged_in_during_the_download_stops_it() {
+        let cache = tmp("second");
+        let ui = Recorder::default();
+        let mut j = job(&cache, Some("2"), None);
+        let seen = Arc::new(Mutex::new(None));
+        j.driver = Box::new(PretendDriver { new_firmware: Some("2".into()), fail: None, seen: seen.clone(), step_time: Duration::ZERO });
+        j.seen = Box::new(TwoNow(PretendSeen { seen: seen.clone() }));
+        let out = run(j, &ui);
+        failed_safely(&cache, &ui, &out, Fail::TwoAtOnce);
+        assert!(seen.lock().unwrap().is_none(), "the pretend device was never updated");
+        fs::remove_dir_all(&cache).unwrap();
     }
 
     #[test]

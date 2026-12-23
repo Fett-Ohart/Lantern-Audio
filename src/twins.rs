@@ -156,6 +156,20 @@ impl Twins {
     }
 }
 
+impl Twins {
+    /// Two remembered devices change places. False when they aren't both
+    /// remembered.
+    pub fn swap(&mut self, kind: DeviceKind, a: &str, b: &str) -> bool {
+        let (Some(a), Some(b)) = (self.fingerprint(a), self.fingerprint(b)) else { return false };
+        let Some(list) = self.known.get_mut(kind.code()) else { return false };
+        let at = |f: &String| list.iter().position(|k| k == f);
+        let (Some(i), Some(j)) = (at(&a), at(&b)) else { return false };
+        list.swap(i, j);
+        self.save();
+        true
+    }
+}
+
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
