@@ -47,6 +47,7 @@ mod mix_deck;
 mod mix_draw;
 mod mix_link;
 mod mix_surface;
+mod lang;
 mod link_audio;
 pub(crate) use lantern_link::link_udp;
 mod mic_test_hub;
@@ -254,6 +255,7 @@ fn open_window() -> i32 {
     let name = std::ffi::CString::new("Lantern Audio").expect("no zero bytes");
     // SAFETY: made once, on the main thread, before any other Qt object.
     let app = unsafe { lantern_app_new(name.as_ptr()) };
+    lang::start(&app_settings::language());
     // Our own tray icon where the desktop has a tray service (cpp/tray.cpp).
     // SAFETY: the app object exists; main thread.
     unsafe { lantern_tray_prepare() };

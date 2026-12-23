@@ -43,9 +43,9 @@ Item {
     Row {
         anchors.right: parent.right
         anchors.top: parent.top
-        WinButton { objectName: "tb:min"; kind: "min"; tip: "Minimize"; onClicked: bar.minimizeClicked() }
-        WinButton { objectName: "tb:max"; kind: bar.maximized ? "restore" : "max"; tip: bar.maximized ? "Restore" : "Maximize"; onClicked: bar.maximizeClicked() }
-        WinButton { objectName: "tb:close"; kind: "close"; tip: "Close"; danger: true; onClicked: bar.closeClicked() }
+        WinButton { objectName: "tb:min"; kind: "min"; tip: qsTr("Minimize"); onClicked: bar.minimizeClicked() }
+        WinButton { objectName: "tb:max"; kind: bar.maximized ? "restore" : "max"; tip: bar.maximized ? qsTr("Restore") : qsTr("Maximize"); onClicked: bar.maximizeClicked() }
+        WinButton { objectName: "tb:close"; kind: "close"; tip: qsTr("Close"); danger: true; onClicked: bar.closeClicked() }
     }
 
     component WinButton: Rectangle {

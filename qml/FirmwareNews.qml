@@ -41,11 +41,11 @@ Column {
     Txt {
         objectName: "firmwarenews:text"
         width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: news.t.accent2
-        text: "Beacn has newer firmware: " + (news.device.newer || "")
+        text: qsTr("Beacn has newer firmware: ") + (news.device.newer || "")
     }
     LinkText {
         objectName: "firmwarenews:how"
-        text: news.open ? "Hide the steps" : "How to update on Windows"
+        text: news.open ? qsTr("Hide the steps") : qsTr("How to update on Windows")
         onOpened: news.open = !news.open
     }
     Column {
@@ -54,22 +54,22 @@ Column {
         width: parent.width; spacing: 6
         Repeater {
             model: [
-                "Your " + news.device.model + " works fine here as it is, so there's no rush.",
-                "1. On a Windows PC, download Beacn's app from the page below and install it.",
-                "2. Plug your " + news.device.model + " into that PC and open Beacn's app.",
-                "3. When it offers a firmware update, say yes. Don't unplug anything until it says it's done.",
-                "4. Plug it back in here. Lantern Audio puts your settings back by itself."
+                qsTr("Your ") + news.device.model + qsTr(" works fine here as it is, so there's no rush."),
+                qsTr("1. On a Windows PC, download Beacn's app from the page below and install it."),
+                qsTr("2. Plug your ") + news.device.model + qsTr(" into that PC and open Beacn's app."),
+                qsTr("3. When it offers a firmware update, say yes. Don't unplug anything until it says it's done."),
+                qsTr("4. Plug it back in here. Lantern Audio puts your settings back by itself.")
             ]
             Txt { required property string modelData; text: modelData; width: news.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: news.t.dim }
         }
         LinkText {
             objectName: "firmwarenews:link"
-            text: "Beacn's download page"
+            text: qsTr("Beacn's download page")
             onOpened: news.openLink()
         }
         Txt {
             width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: news.t.faint
-            text: "Checked against Beacn's release notes in " + (news.device.newerAsOf || "") + ". Lantern Audio doesn't go online to check."
+            text: qsTr("Checked against Beacn's release notes in ") + (news.device.newerAsOf || "") + qsTr(". Lantern Audio doesn't go online to check.")
         }
     }
 }

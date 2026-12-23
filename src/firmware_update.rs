@@ -341,19 +341,19 @@ impl qobject::FirmwareUpdate {
         let Some(model) = kind_from(&device) else {
             self.as_mut().set_device_id(device_id.clone());
             self.as_mut().set_outcome(QString::from("failed"));
-            self.as_mut().set_message(QString::from(&Fail::WrongModel.message(&device)));
+            self.as_mut().set_message(QString::from(&crate::lang::t(&Fail::WrongModel.message(&device))));
             return;
         };
         if !self.system_ok() {
             self.as_mut().set_device_id(device_id.clone());
             self.as_mut().set_outcome(QString::from("failed"));
-            self.as_mut().set_message(QString::from(&Fail::TooOld.message(&device)));
+            self.as_mut().set_message(QString::from(&crate::lang::t(&Fail::TooOld.message(&device))));
             return;
         }
         if self.rust().seen.lock().unwrap().two_of(&device) {
             self.as_mut().set_device_id(device_id.clone());
             self.as_mut().set_outcome(QString::from("failed"));
-            self.as_mut().set_message(QString::from(&Fail::TwoAtOnce.message(&device)));
+            self.as_mut().set_message(QString::from(&crate::lang::t(&Fail::TwoAtOnce.message(&device))));
             return;
         }
         // A firmware backup or restore may have a device in firmware mode.
@@ -362,7 +362,7 @@ impl qobject::FirmwareUpdate {
         let Some(mode) = crate::firmware_switch::ModeFlag::claim() else {
             self.as_mut().set_device_id(device_id.clone());
             self.as_mut().set_outcome(QString::from("failed"));
-            self.as_mut().set_message(QString::from(&Fail::Busy.message(&device)));
+            self.as_mut().set_message(QString::from(&crate::lang::t(&Fail::Busy.message(&device))));
             return;
         };
         let target = fw_update::Target { device_id: device_id.to_string(), kind: model, serial: serial.to_string(), firmware: firmware.to_string() };
@@ -437,14 +437,14 @@ impl qobject::FirmwareUpdate {
                 me.as_mut().set_step(QString::default());
                 me.as_mut().set_text(QString::default());
                 me.as_mut().set_outcome(QString::from(outcome.key()));
-                me.as_mut().set_message(QString::from(&msg));
+                me.as_mut().set_message(QString::from(&crate::lang::t(&msg)));
             });
         });
         if let Err(e) = spawned {
             log::warn!("couldn't start the firmware update: {e}");
             self.as_mut().set_busy(false);
             self.as_mut().set_outcome(QString::from("failed"));
-            self.as_mut().set_message(QString::from(&Fail::Io(e.to_string()).message(&label)));
+            self.as_mut().set_message(QString::from(&crate::lang::t(&Fail::Io(e.to_string()).message(&label))));
         }
     }
 

@@ -30,7 +30,7 @@ QtObject {
     }
 
     // Apps sending sound to each channel (pretend ones in demo mode).
-    property var demoApps: [["Desk headset", "Speakers"], ["Lantern mic", "Webcam mic"], ["Voice chat"], ["Music player"], ["Web browser"], ["Steam game"], ["Notifications"], [], []]
+    property var demoApps: [[qsTr("Desk headset"), qsTr("Speakers")], [qsTr("Lantern mic"), qsTr("Webcam mic")], [qsTr("Voice chat")], [qsTr("Music player")], [qsTr("Web browser")], [qsTr("Steam game")], [qsTr("Notifications")], [], []]
     property var noApps: [[], [], [], [], [], [], [], [], []]
 
     // Real apps playing sound, from SoundHub: [{id, name, channel}].
@@ -53,11 +53,11 @@ QtObject {
     // everything other people hear: the Stream mix, voice chat and the
     // recordings (on Main Out, only the Stream mix). Main Out has only the
     // first three.
-    readonly property var knobChoices: ["Knob: mute all", "Knob: mute stream", "Knob: mute yours", "Knob: stream only", "Knob: chat only", "Knob: recordings"]
-    readonly property var pressChoices: ["Button: stream", "Button: all", "Button: yours", "Button: stream only", "Button: chat only", "Button: recordings"]
+    readonly property var knobChoices: [qsTr("Knob: mute all"), qsTr("Knob: mute stream"), qsTr("Knob: mute yours"), qsTr("Knob: stream only"), qsTr("Knob: chat only"), qsTr("Knob: recordings")]
+    readonly property var pressChoices: [qsTr("Button: stream"), qsTr("Button: all"), qsTr("Button: yours"), qsTr("Button: stream only"), qsTr("Button: chat only"), qsTr("Button: recordings")]
     readonly property var mainKnob: knobChoices.slice(0, 3)
     readonly property var mainPress: pressChoices.slice(0, 3)
-    readonly property string pressHelp: "What pressing a knob on a Mix or Mix Create mutes, and the button under it on a Mix Create. Stream means everything other people hear: the Stream mix, voice chat and the recordings. Stream only, chat only and recordings mute just that one. On Main Out, mute all silences everything, and stream is just the Stream mix."
+    readonly property string pressHelp: qsTr("What pressing a knob on a Mix or Mix Create mutes, and the button under it on a Mix Create. Stream means everything other people hear: the Stream mix, voice chat and the recordings. Stream only, chat only and recordings mute just that one. On Main Out, mute all silences everything, and stream is just the Stream mix.")
 
     // Each channel's extra mutes, one letter each: everywhere, only the
     // Stream mix, only voice chat, only the recordings.
@@ -83,12 +83,12 @@ QtObject {
     }
     // A few words about a channel's extra mutes, or "".
     function quietText(i) {
-        if (isQuiet(i, 0)) return "Muted everywhere"
+        if (isQuiet(i, 0)) return qsTr("Muted everywhere")
         var out = []
-        if (isQuiet(i, 1)) out.push("Stream")
-        if (isQuiet(i, 2)) out.push("Chat")
-        if (isQuiet(i, 3)) out.push("Recordings")
-        return out.length ? out.join(", ") + " muted" : ""
+        if (isQuiet(i, 1)) out.push(qsTr("Stream"))
+        if (isQuiet(i, 2)) out.push(qsTr("Chat"))
+        if (isQuiet(i, 3)) out.push(qsTr("Recordings"))
+        return out.length ? out.join(", ") + qsTr(" muted") : ""
     }
     // A mute from the hardware (the numbers are src/mix_surface.rs's).
     function pressMute(i, what) {
@@ -165,11 +165,11 @@ QtObject {
     // Mixes the channels can be sent to, and which channels go to each.
     // One letter per channel after Main Out: 1 = sent, 0 = not.
     property ListModel routes: ListModel {
-        ListElement { name: "Your mix"; about: "What you hear"; on: "01111111" }
-        ListElement { name: "Stream mix"; about: "What your audience hears"; on: "11111111" }
-        ListElement { name: "Voice chat mic"; about: "What voice chat apps hear from you"; on: "10000000" }
-        ListElement { name: "Recording 2"; about: "Extra track for recordings"; on: "11011100" }
-        ListElement { name: "Recording 3"; about: "Extra track for recordings"; on: "00010000" }
+        ListElement { name: qsTr("Your mix"); about: qsTr("What you hear"); on: "01111111" }
+        ListElement { name: qsTr("Stream mix"); about: qsTr("What your audience hears"); on: "11111111" }
+        ListElement { name: qsTr("Voice chat mic"); about: qsTr("What voice chat apps hear from you"); on: "10000000" }
+        ListElement { name: qsTr("Recording 2"); about: qsTr("Extra track for recordings"); on: "11011100" }
+        ListElement { name: qsTr("Recording 3"); about: qsTr("Extra track for recordings"); on: "00010000" }
     }
 
     // Which mixes Lantern Link sends to the paired PC, one letter per mix

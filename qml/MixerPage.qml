@@ -82,11 +82,11 @@ Flickable {
     // Listening device, stream output and profile.
     Panel {
         x: 8; y: 470; width: 1370; height: 86; inset: page.t.metal
-        Txt { text: "Your listening device"; x: 14; y: 8; font.weight: Font.DemiBold }
+        Txt { text: qsTr("Your listening device"); x: 14; y: 8; font.weight: Font.DemiBold }
         Drop {
             objectName: "listening"
             x: 14; y: 30; width: 220; textColor: page.t.accent; size: 13
-            model: page.demo ? ["Desk headset", "Speakers"] : (page.outputs.length > 0 ? page.outputs.map(o => o.label) : ["No device yet"])
+            model: page.demo ? [qsTr("Desk headset"), qsTr("Speakers")] : (page.outputs.length > 0 ? page.outputs.map(o => o.label) : [qsTr("No device yet")])
             currentIndex: page.demo ? MixState.demoListen : Math.max(0, page.outputs.findIndex(o => o.name === SoundHub.listen_on))
             onActivated: (i) => { if (page.demo) MixState.demoListen = i; else if (i < page.outputs.length) SoundHub.pick_listening(page.outputs[i].name) }
         }
@@ -95,7 +95,7 @@ Flickable {
         Drop {
             objectName: "listening2"
             x: 14; y: 58; width: 192
-            model: page.demo ? ["Desk headset", "Speakers"] : ["No second device"].concat(page.outputs.map(o => o.label))
+            model: page.demo ? [qsTr("Desk headset"), qsTr("Speakers")] : [qsTr("No second device")].concat(page.outputs.map(o => o.label))
             currentIndex: page.demo ? 1 - MixState.demoListen : 1 + page.outputs.findIndex(o => o.name === SoundHub.listen_second)
             onActivated: (i) => { if (page.demo) MixState.demoListen = 1 - i; else SoundHub.pick_second_listening(i > 0 && i <= page.outputs.length ? page.outputs[i - 1].name : "") }
         }
@@ -110,7 +110,7 @@ Flickable {
             MouseArea { id: swapArea; anchors.fill: parent; anchors.margins: -5; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: swap.go() }
             activeFocusOnTab: can
             Accessible.role: Accessible.Button
-            Accessible.name: "Swap the two listening devices"
+            Accessible.name: qsTr("Swap the two listening devices")
             Accessible.onPressAction: swap.go()
             Keys.onSpacePressed: swap.go()
             Keys.onReturnPressed: swap.go()
@@ -126,7 +126,7 @@ Flickable {
         Slider {
             id: listen; objectName: "listeningvolume"
             x: 250; y: 26; width: 200; from: 0; to: 1; value: page.mainYou
-            Accessible.name: "Listening volume"
+            Accessible.name: qsTr("Listening volume")
             onMoved: MixState.setOneLevel(0, "you", value)
             background: Rectangle { x: listen.leftPadding; y: listen.topPadding + listen.availableHeight / 2 - 2; width: listen.availableWidth; height: 4; radius: 2; color: page.t.track
                 border.color: listen.visualFocus ? page.t.accent : page.t.border; border.width: listen.visualFocus ? 2 : 1
@@ -135,12 +135,12 @@ Flickable {
                 width: 14; height: 14; radius: 7; color: page.t.cap; border.color: page.t.border }
         }
         Meter { x: 352; y: -42; width: 4; height: 196; rotation: 90; level: page.levels[0] || 0 }
-        Txt { text: "Stream output"; x: 520; y: 8; font.weight: Font.DemiBold }
+        Txt { text: qsTr("Stream output"); x: 520; y: 8; font.weight: Font.DemiBold }
         // Pretend only: picking the stream's output isn't made yet.
-        Drop { visible: page.demo; x: 520; y: 34; width: 230; implicitHeight: 32; textColor: page.t.accent; size: 14; model: ["Stream mix", "Recording 2", "Recording 3"] }
+        Drop { visible: page.demo; x: 520; y: 34; width: 230; implicitHeight: 32; textColor: page.t.accent; size: 14; model: [qsTr("Stream mix"), qsTr("Recording 2"), qsTr("Recording 3")] }
         Meter { x: 858; y: -40; width: 4; height: 180; rotation: 90; level: page.demo ? (page.levels[0] || 0) * 0.9 : (page.levels[9] || 0) }
         Icon { name: "stream"; color: page.t.dim; width: 26; height: 26; x: 966; y: 34 }
-        Txt { text: "Profile"; x: 1100; y: 8; font.weight: Font.DemiBold }
+        Txt { text: qsTr("Profile"); x: 1100; y: 8; font.weight: Font.DemiBold }
         ProfileMenu { x: 1100; y: 34; width: 250; height: 32 }
     }
 
@@ -153,7 +153,7 @@ Flickable {
     Row {
         x: 10; y: 566; spacing: 22
         Repeater {
-            model: ["Apps", "Routing"]
+            model: [qsTr("Apps"), qsTr("Routing")]
             Column {
                 id: mixTab
                 required property var modelData; required property int index
@@ -184,9 +184,9 @@ Flickable {
         x: 300; y: 600; width: 800; height: 214; inset: true
         readonly property bool live: !page.demo && page.soundOn && MixState.liveApps.length > 0
         Txt { visible: !parent.live; anchors.centerIn: parent; width: 600; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; color: page.t.dim
-            text: page.demo ? "Pick a channel for an app to send its sound there. (Pretend apps in demo mode.)"
-                : page.soundOn ? "No apps are playing sound right now. They show up here when they do."
-                : "Apps playing sound show up here once Lantern Audio's sound devices are on. You can turn them on in Settings." }
+            text: page.demo ? qsTr("Pick a channel for an app to send its sound there. (Pretend apps in demo mode.)")
+                : page.soundOn ? qsTr("No apps are playing sound right now. They show up here when they do.")
+                : qsTr("Apps playing sound show up here once Lantern Audio's sound devices are on. You can turn them on in Settings.") }
         ListView {
             visible: parent.live
             x: 14; y: 10; width: parent.width - 28; height: parent.height - 20
@@ -208,7 +208,7 @@ Flickable {
                     model: {
                         var out = []
                         for (var i = 2; i < page.chans.count; i++) out.push(page.chans.get(i).name)
-                        out.push("Not a Lantern channel")
+                        out.push(qsTr("Not a Lantern channel"))
                         return out
                     }
                     // Depends on the model too: renaming a channel makes a

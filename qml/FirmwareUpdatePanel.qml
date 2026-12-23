@@ -38,9 +38,9 @@ Column {
     PillButton {
         objectName: "fwupdate:" + fw.device.id
         visible: !fw.running && !fw.done && !FirmwareUpdate.busy && !DeviceHub.checking
-        text: "Update firmware"
+        text: qsTr("Update firmware")
         height: 28
-        Accessible.description: "Checks for newer firmware for this " + fw.device.model + " and installs it"
+        Accessible.description: qsTr("Checks for newer firmware for this ") + fw.device.model + qsTr(" and installs it")
         // On a Linux too old for the updater, say so straight away rather
         // than asking for consent first.
         onClicked: FirmwareUpdate.system_ok() ? consent.open() : FirmwareUpdate.start(fw.device.id, fw.device.model, fw.device.serial, fw.device.firmware)
@@ -64,26 +64,26 @@ Column {
         contentItem: Column {
             spacing: 12
             Txt {
-                text: "Update your " + fw.device.model + "'s firmware"
+                text: qsTr("Update your ") + fw.device.model + qsTr("'s firmware")
                 font.weight: Font.DemiBold; font.pixelSize: 15; width: parent.width; wrapMode: Text.WordWrap
             }
             Txt {
                 objectName: "fwconsent:text"
                 width: parent.width; wrapMode: Text.WordWrap; color: fw.t.dim; font.pixelSize: 12
-                text: consent.ownWay ? "Lantern Audio updates firmware with Beacn's own app. It uses the installer you give it, runs the app out of sight for this one update, then deletes both."
-                                     : "Lantern Audio updates firmware with Beacn's own app. It downloads the app from Beacn's public download link, runs it out of sight for this one update, then deletes it."
+                text: consent.ownWay ? qsTr("Lantern Audio updates firmware with Beacn's own app. It uses the installer you give it, runs the app out of sight for this one update, then deletes both.")
+                                     : qsTr("Lantern Audio updates firmware with Beacn's own app. It downloads the app from Beacn's public download link, runs it out of sight for this one update, then deletes it.")
             }
             Txt {
                 id: link
                 objectName: "fwconsent:link"
-                text: "Beacn's download page"
+                text: qsTr("Beacn's download page")
                 font.pixelSize: 12; font.underline: true
                 color: linkArea.containsMouse || link.activeFocus ? fw.t.text : fw.t.accent
                 MouseArea { id: linkArea; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     onClicked: fw.openLink() }
                 activeFocusOnTab: true
                 Accessible.role: Accessible.Link
-                Accessible.name: "Open Beacn's download page in your browser"
+                Accessible.name: qsTr("Open Beacn's download page in your browser")
                 Accessible.onPressAction: fw.openLink()
                 Keys.onSpacePressed: fw.openLink()
                 Keys.onReturnPressed: fw.openLink()
@@ -92,12 +92,12 @@ Column {
                 spacing: 8
                 Toggle {
                     objectName: "fwconsent:ownway"
-                    label: "I'll download it myself"
+                    label: qsTr("I'll download it myself")
                     checked: consent.ownWay
                     onToggled: (on) => { consent.ownWay = on; FirmwareUpdate.forget_file() }
                 }
                 Info { name: "fwownway"; anchors.verticalCenter: parent.verticalCenter
-                    text: "Use this if you'd rather get the file from Beacn's page yourself, or if Lantern Audio's own download doesn't work. Pick the Mac version there: its name ends in .pkg. Lantern Audio runs it for you, so it works on Linux." }
+                    text: qsTr("Use this if you'd rather get the file from Beacn's page yourself, or if Lantern Audio's own download doesn't work. Pick the Mac version there: its name ends in .pkg. Lantern Audio runs it for you, so it works on Linux.") }
             }
             Rectangle {
                 objectName: "fwconsent:box"
@@ -116,7 +116,7 @@ Column {
                     Txt {
                         objectName: "fwconsent:file"
                         width: parent.width; wrapMode: Text.WrapAnywhere; maximumLineCount: 2; elide: Text.ElideRight; font.pixelSize: 12
-                        text: FirmwareUpdate.own_file !== "" ? "Ready: " + FirmwareUpdate.own_file : "Drop Beacn's Mac installer (.pkg) here"
+                        text: FirmwareUpdate.own_file !== "" ? qsTr("Ready: ") + FirmwareUpdate.own_file : qsTr("Drop Beacn's Mac installer (.pkg) here")
                     }
                     Txt {
                         objectName: "fwconsent:fileproblem"
@@ -124,29 +124,29 @@ Column {
                         width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: fw.t.danger
                         text: FirmwareUpdate.own_file_problem
                     }
-                    PillButton { objectName: "fwconsent:pick"; height: 28; text: FirmwareUpdate.own_file !== "" ? "Pick another file" : "Pick the file"; onClicked: FirmwareUpdate.pick_file() }
+                    PillButton { objectName: "fwconsent:pick"; height: 28; text: FirmwareUpdate.own_file !== "" ? qsTr("Pick another file") : qsTr("Pick the file"); onClicked: FirmwareUpdate.pick_file() }
                     Txt {
                         width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: fw.t.faint
-                        text: "Once the update is done, this file is deleted. If it doesn't finish, the file stays so you can try again."
+                        text: qsTr("Once the update is done, this file is deleted. If it doesn't finish, the file stays so you can try again.")
                     }
                 }
             }
             Txt {
                 width: parent.width; wrapMode: Text.WordWrap; color: fw.t.dim; font.pixelSize: 12
-                text: "This is experimental and hasn't been tried on real gear yet. Keep your " + fw.device.model + " plugged in until it's done."
+                text: qsTr("This is experimental and hasn't been tried on real gear yet. Keep your ") + fw.device.model + qsTr(" plugged in until it's done.")
             }
             Toggle {
                 objectName: "fwconsent:understand"
-                label: "I understand"
+                label: qsTr("I understand")
                 checked: consent.understood
                 onToggled: (on) => consent.understood = on
             }
             Row {
                 spacing: 8; x: parent.width - width
-                PillButton { objectName: "fwconsent:cancel"; text: "Not now"; onClicked: consent.close() }
+                PillButton { objectName: "fwconsent:cancel"; text: qsTr("Not now"); onClicked: consent.close() }
                 PillButton {
                     objectName: "fwconsent:continue"
-                    text: "Continue"; primary: true
+                    text: qsTr("Continue"); primary: true
                     enabled: consent.understood && (!consent.ownWay || FirmwareUpdate.own_file !== "")
                     onClicked: if (enabled) fw.begin()
                 }
@@ -190,12 +190,12 @@ Column {
         id: stop
         objectName: "fwstop:" + fw.device.id
         visible: fw.running && FirmwareUpdate.can_cancel
-        text: "Stop"; font.pixelSize: 11; color: stopArea.containsMouse || stop.activeFocus ? fw.t.accent : fw.t.faint
+        text: qsTr("Stop"); font.pixelSize: 11; color: stopArea.containsMouse || stop.activeFocus ? fw.t.accent : fw.t.faint
         MouseArea { id: stopArea; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
             onClicked: FirmwareUpdate.cancel() }
         activeFocusOnTab: true
         Accessible.role: Accessible.Button
-        Accessible.name: "Stop the firmware update"
+        Accessible.name: qsTr("Stop the firmware update")
         Accessible.onPressAction: FirmwareUpdate.cancel()
         Keys.onSpacePressed: FirmwareUpdate.cancel()
         Keys.onReturnPressed: FirmwareUpdate.cancel()
@@ -216,7 +216,7 @@ Column {
             onClicked: FirmwareUpdate.dismiss() }
         activeFocusOnTab: true
         Accessible.role: Accessible.Button
-        Accessible.name: "Close the firmware update note"
+        Accessible.name: qsTr("Close the firmware update note")
         Accessible.onPressAction: FirmwareUpdate.dismiss()
         Keys.onSpacePressed: FirmwareUpdate.dismiss()
         Keys.onReturnPressed: FirmwareUpdate.dismiss()

@@ -20,6 +20,15 @@ fn pipewire_includes() -> Option<Vec<String>> {
 fn main() {
     println!("cargo::rerun-if-env-changed=LANTERN_BUILD_LABEL");
     let pipewire = pipewire_includes();
+    // The translations there are (docs/TRANSLATING.md).
+    println!("cargo::rerun-if-changed=assets/lang");
+    let mut langs: Vec<String> = std::fs::read_dir("assets/lang")
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok()?.file_name().into_string().ok()?.strip_suffix(".qm").map(String::from))
+        .collect();
+    langs.sort();
+    println!("cargo::rustc-env=LANTERN_LANGS={}", langs.join(","));
     let builder = CxxQtBuilder::new_qml_module(QmlModule::new("LanternAudio")
             .qml_file("qml/Main.qml")
             .qml_file(cxx_qt_build::QmlFile::from("qml/style/Theme.qml").singleton(true))
@@ -87,6 +96,7 @@ fn main() {
             "assets/fonts/manrope/Manrope-Regular.ttf",
             "assets/fonts/manrope/Manrope-SemiBold.ttf",
         ])
+        .qrc_resources(langs.iter().map(|l| format!("assets/lang/{l}.qm")))
         .qt_module("Widgets")
         // For the self-test's whole-window pictures (QQuickWindow).
         .qt_module("Quick")
@@ -99,6 +109,7 @@ fn main() {
         // Shortcut keys through the desktop (see cpp/shortcuts.h).
         .cpp_file("cpp/shortcuts.h")
         .cpp_file("cpp/shortcuts.cpp")
+        .cpp_file("cpp/language.cpp")
         // Sound levels for the meters, and Link sound in and out, through
         // PipeWire (see cpp/pw_meters.cpp and cpp/pw_link_audio.cpp).
         .cpp_file("cpp/pw_meters.cpp")

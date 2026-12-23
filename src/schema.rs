@@ -68,7 +68,7 @@ impl SettingSpec {
     /// The spec as JSON for the window.
     pub fn to_json(&self) -> serde_json::Value {
         let mut j = serde_json::json!({
-            "key": self.key, "label": self.label, "group": self.group, "default": self.default,
+            "key": self.key, "label": crate::lang::t(self.label), "group": self.group, "default": self.default,
         });
         let o = j.as_object_mut().unwrap();
         match self.kind {
@@ -84,7 +84,9 @@ impl SettingSpec {
             }
             SpecKind::Choice(opts) => {
                 o.insert("type".into(), "choice".into());
-                o.insert("options".into(), opts.to_vec().into());
+                // The options as they are in any language, for code.
+                o.insert("codes".into(), opts.to_vec().into());
+                o.insert("options".into(), opts.iter().map(|o| crate::lang::t(o)).collect::<Vec<_>>().into());
             }
             SpecKind::Color => {
                 o.insert("type".into(), "color".into());

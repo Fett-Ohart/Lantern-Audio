@@ -495,7 +495,7 @@ impl qobject::DeviceHub {
         if let Some(note) = self.as_mut().hub_mut().take_notice() {
             // Cleared first so the same note shows again if it happens again.
             self.as_mut().set_notice(QString::default());
-            self.as_mut().set_notice(QString::from(&note));
+            self.as_mut().set_notice(QString::from(&crate::lang::t(&note)));
         }
         let json = self.hub().devices_json();
         let cur = self.hub().current();
@@ -613,12 +613,12 @@ impl qobject::DeviceHub {
                     true
                 }
                 _ => {
-                    self.as_mut().set_last_error(QString::from(NOT_WATCHING));
+                    self.as_mut().set_last_error(QString::from(&crate::lang::t(NOT_WATCHING)));
                     false
                 }
             },
             Err(why) => {
-                self.as_mut().set_last_error(QString::from(why));
+                self.as_mut().set_last_error(QString::from(&crate::lang::t(why)));
                 false
             }
         };
@@ -689,7 +689,7 @@ impl qobject::DeviceHub {
             Err(why) => (false, why, String::new()),
         };
         self.as_mut().set_check_good(good);
-        self.as_mut().set_check_summary(QString::from(&summary));
+        self.as_mut().set_check_summary(QString::from(&crate::lang::t(&summary)));
         self.as_mut().set_check_report(QString::from(&report));
         self.as_mut().set_checking(false);
     }
@@ -702,21 +702,21 @@ impl qobject::DeviceHub {
     pub fn answer_phantom(mut self: Pin<&mut Self>, on: bool) {
         if let Err(e) = self.as_mut().hub_mut().answer_phantom(on) {
             log::warn!("phantom power: {e}");
-            self.as_mut().set_last_error(QString::from(&e.to_string()));
+            self.as_mut().set_last_error(QString::from(&crate::lang::t(&e.to_string())));
         }
         self.publish();
     }
 
     pub fn set_value(mut self: Pin<&mut Self>, key: &QString, value: f64) -> bool {
         let Some(id) = self.current() else {
-            self.as_mut().set_last_error(QString::from("No device is picked"));
+            self.as_mut().set_last_error(QString::from(&crate::lang::t("No device is picked")));
             return false;
         };
         let key = key.to_string();
         // Changes would wait in line behind a check and arrive all at once
         // after it. (The mute isn't sent to the device, so it always works.)
         if *self.checking() && *self.check_id() == QString::from(&id) && key != "mic.mute" {
-            self.as_mut().set_last_error(QString::from(WAIT_FOR_CHECK));
+            self.as_mut().set_last_error(QString::from(&crate::lang::t(WAIT_FOR_CHECK)));
             self.publish();
             return false;
         }
@@ -734,7 +734,7 @@ impl qobject::DeviceHub {
             }
             Err(e) => {
                 log::warn!("setting {key} on {id}: {e}");
-                self.as_mut().set_last_error(QString::from(&e.to_string()));
+                self.as_mut().set_last_error(QString::from(&crate::lang::t(&e.to_string())));
                 false
             }
         }
@@ -774,7 +774,7 @@ impl qobject::DeviceHub {
 
     pub fn eq_presets(&self, which: &QString) -> QString {
         let list = For::from_code(&which.to_string()).map(For::presets).unwrap_or_default();
-        let list: Vec<_> = list.iter().map(|p| serde_json::json!({ "name": p.name, "about": p.about })).collect();
+        let list: Vec<_> = list.iter().map(|p| serde_json::json!({ "name": p.name, "label": crate::lang::t(p.name), "about": crate::lang::t(p.about) })).collect();
         QString::from(&serde_json::Value::Array(list).to_string())
     }
 
@@ -981,7 +981,7 @@ impl qobject::DeviceHub {
             Ok(t) => (true, t),
             Err(e) => (false, e.to_string()),
         };
-        self.as_mut().set_profile_message(QString::from(&text));
+        self.as_mut().set_profile_message(QString::from(&crate::lang::t(&text)));
         self.publish();
         ok
     }

@@ -76,7 +76,7 @@ fn listed(answer: &str) -> String {
             .map(|k| k.chars().filter(|c| !c.is_control()).collect::<String>())
             .unwrap_or_default()
     };
-    json!(KEYS.iter().map(|(id, about, _)| json!({ "id": id, "about": about, "keys": keys_of(id) })).collect::<Vec<_>>()).to_string()
+    json!(KEYS.iter().map(|(id, about, _)| json!({ "id": id, "about": crate::lang::t(about), "keys": keys_of(id) })).collect::<Vec<_>>()).to_string()
 }
 
 unsafe extern "C" {

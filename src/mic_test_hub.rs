@@ -185,7 +185,7 @@ impl qobject::MicTest {
 
     fn fail(mut self: Pin<&mut Self>, why: &str) {
         self.as_mut().quiet();
-        self.set_problem(QString::from(why));
+        self.set_problem(QString::from(&crate::lang::t(why)));
     }
 
     /// Let go of the mic and the headphones; kept recordings stay.

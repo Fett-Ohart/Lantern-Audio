@@ -28,21 +28,21 @@ Column {
         PillButton {
             objectName: "mictest:record"
             primary: !mt.playing; enabled: mt.recording || !mt.muted
-            text: mt.recording ? "Stop and listen" : MicTest.takes > 0 ? "Record again" : "Record"
+            text: mt.recording ? qsTr("Stop and listen") : MicTest.takes > 0 ? qsTr("Record again") : qsTr("Record")
             onClicked: mt.recording ? MicTest.stop() : mt.record()
         }
         PillButton {
             objectName: "mictest:new"
             visible: MicTest.takes > 0; enabled: !mt.recording
             readonly property bool on: mt.playing && MicTest.playing === 0
-            text: on ? "Stop" : "Play"
+            text: on ? qsTr("Stop") : qsTr("Play")
             onClicked: on ? MicTest.stop() : MicTest.play(0)
         }
         PillButton {
             objectName: "mictest:old"
             visible: MicTest.takes > 1; enabled: !mt.recording
             readonly property bool on: mt.playing && MicTest.playing === 1
-            text: on ? "Stop" : "Play the one before"
+            text: on ? qsTr("Stop") : qsTr("Play the one before")
             onClicked: on ? MicTest.stop() : MicTest.play(1)
         }
     }
@@ -56,12 +56,12 @@ Column {
         width: parent.width; height: 34; wrapMode: Text.WordWrap; font.pixelSize: 12
         color: MicTest.problem !== "" ? mt.t.danger : mt.t.dim
         text: MicTest.problem !== "" ? MicTest.problem
-            : mt.recording ? "Recording. Talk the way you normally would, for up to 10 seconds."
-            : mt.muted ? "Your mic is muted. Unmute it to record."
-            : MicTest.takes === 0 ? "Say something and hear how you sound to others."
-            : MicTest.level === "silent" ? "That one is silent. Check that nothing else has muted your mic."
-            : MicTest.level === "quiet" ? "That's very quiet. Try more input gain, or sit closer to the mic."
-            : MicTest.level === "loud" ? "That's too loud in places, which can sound harsh. Try less input gain."
-            : mt.playing ? "Playing in your Beacn headphones, over and over." : "That's a good level."
+            : mt.recording ? qsTr("Recording. Talk the way you normally would, for up to 10 seconds.")
+            : mt.muted ? qsTr("Your mic is muted. Unmute it to record.")
+            : MicTest.takes === 0 ? qsTr("Say something and hear how you sound to others.")
+            : MicTest.level === "silent" ? qsTr("That one is silent. Check that nothing else has muted your mic.")
+            : MicTest.level === "quiet" ? qsTr("That's very quiet. Try more input gain, or sit closer to the mic.")
+            : MicTest.level === "loud" ? qsTr("That's too loud in places, which can sound harsh. Try less input gain.")
+            : mt.playing ? qsTr("Playing in your Beacn headphones, over and over.") : qsTr("That's a good level.")
     }
 }

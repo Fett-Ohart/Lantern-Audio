@@ -19,7 +19,7 @@ Item {
     function flip() { MixState.setRouted(rc.route, rc.chan, !rc.active) }
     activeFocusOnTab: true
     Accessible.role: Accessible.CheckBox
-    Accessible.name: "Send " + rc.chanName + " to " + rc.routeName
+    Accessible.name: qsTr("Send ") + rc.chanName + qsTr(" to ") + rc.routeName
     Accessible.checkable: true
     Accessible.checked: rc.active
     Accessible.onPressAction: rc.flip()

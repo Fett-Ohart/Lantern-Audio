@@ -245,7 +245,7 @@ impl LinkHubRust {
 
 impl qobject::LinkHub {
     fn set_error(self: Pin<&mut Self>, e: impl ToString) {
-        self.set_last_error(QString::from(&e.to_string()));
+        self.set_last_error(QString::from(&crate::lang::t(&e.to_string())));
     }
 
     fn start_demo(mut self: Pin<&mut Self>) -> bool {
@@ -476,7 +476,7 @@ impl qobject::LinkHub {
             Ok(l) => l,
             Err(f) => {
                 self.as_mut().set_net_report(QString::from(&f.report));
-                self.set_live_error(QString::from(if damaged { KEY_DAMAGED } else { &f.plain }));
+                self.set_live_error(QString::from(&crate::lang::t(if damaged { KEY_DAMAGED } else { &f.plain })));
                 return false;
             }
         };
@@ -506,7 +506,7 @@ impl qobject::LinkHub {
                 // Only fixed words go in the report: no addresses or names.
                 let kind = if e.plain().contains("in use") { "Link's network port was already in use" } else { "Link couldn't open its network port" };
                 self.as_mut().set_net_report(QString::from(&crate::link_net::failure_report("starting Link at home", kind, None)));
-                self.set_live_error(QString::from(&e.plain()));
+                self.set_live_error(QString::from(&crate::lang::t(&e.plain())));
                 false
             }
         }
@@ -535,7 +535,7 @@ impl qobject::LinkHub {
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(e) => {
                 log::warn!("couldn't save a new Link key: {e}");
-                self.set_live_error(QString::from(KEY_NOT_SAVED));
+                self.set_live_error(QString::from(&crate::lang::t(KEY_NOT_SAVED)));
                 return false;
             }
         }
@@ -586,7 +586,7 @@ impl qobject::LinkHub {
                 true
             }
             Some(Err(e)) => {
-                self.as_mut().set_live_error(QString::from(&e.plain()));
+                self.as_mut().set_live_error(QString::from(&crate::lang::t(&e.plain())));
                 false
             }
             None => false,
@@ -599,7 +599,7 @@ impl qobject::LinkHub {
         match r {
             Some(Ok(code)) => QString::from(&code),
             Some(Err(e)) => {
-                self.as_mut().set_live_error(QString::from(&e.plain()));
+                self.as_mut().set_live_error(QString::from(&crate::lang::t(&e.plain())));
                 QString::default()
             }
             None => QString::default(),
@@ -649,7 +649,7 @@ impl qobject::LinkHub {
                 true
             }
             Some(Err(why)) => {
-                self.as_mut().set_live_error(QString::from(&why));
+                self.as_mut().set_live_error(QString::from(&crate::lang::t(&why)));
                 false
             }
             None => false,

@@ -32,9 +32,9 @@ Item {
     // same steps as the gain knob.
     activeFocusOnTab: true
     Accessible.role: Accessible.Slider
-    Accessible.name: "EQ band " + picked
-    Accessible.description: (hasGain(values[picked - 1].type) ? values[picked - 1].gain.toFixed(1) + " dB. " : "")
-                            + "Left and right pick a band, up and down change its gain."
+    Accessible.name: qsTr("EQ band ") + picked
+    Accessible.description: (hasGain(values[picked - 1].type) ? values[picked - 1].gain.toFixed(1) + qsTr(" dB. ") : "")
+                            + qsTr("Left and right pick a band, up and down change its gain.")
     Accessible.onIncreaseAction: nudgeGain(1)
     Accessible.onDecreaseAction: nudgeGain(-1)
     Keys.onPressed: (e) => {

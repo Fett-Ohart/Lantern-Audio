@@ -20,6 +20,8 @@ pub mod qobject {
         #[qml_element]
         #[qproperty(bool, fps_meter)]
         #[qproperty(bool, selftest)]
+        /// The self-test only looks at a translation (tools/lang/check.sh).
+        #[qproperty(bool, lang_check)]
         #[qproperty(QString, shot_dir)]
         type Diagnostics = super::DiagnosticsRust;
 
@@ -99,6 +101,7 @@ use std::io::Write;
 pub struct DiagnosticsRust {
     fps_meter: bool,
     selftest: bool,
+    lang_check: bool,
     shot_dir: QString,
 }
 
@@ -108,6 +111,7 @@ impl Default for DiagnosticsRust {
         Self {
             fps_meter: on("LANTERN_FPS_METER"),
             selftest: on("LANTERN_SELFTEST"),
+            lang_check: on("LANTERN_SELFTEST") && std::env::var_os("LANTERN_LANG_FILE").is_some(),
             shot_dir: QString::from(&std::env::var("LANTERN_SHOT_DIR").unwrap_or_default()),
         }
     }

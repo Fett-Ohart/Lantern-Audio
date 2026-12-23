@@ -328,7 +328,43 @@ Item {
     property real levelBefore: 0
 
     // ---- the checks -----------------------------------------------------
+    // ---- A translation, or the made-up one that marks every word --------
+    // Goes through the pages and lists words still in English, and words
+    // that don't fit where they are.
+    property var langSeen: ({})
+    function langLook(where) {
+        step(where, function () {
+            function look(it) {
+                if (!it.visible) return
+                if (it.truncated !== undefined && it.text !== undefined && it.width > 0) {
+                    var text = String(it.text)
+                    if (/[A-Za-z]{3}/.test(text) && text.indexOf("\u27e6") < 0 && !st.langSeen["e" + text]) { st.langSeen["e" + text] = 1; say("LANG english  " + where + ": " + text) }
+                    if (it.truncated && !st.langSeen["t" + text]) { st.langSeen["t" + text] = 1; say("LANG cut  " + where + ": " + text) }
+                }
+                for (var i = 0; i < it.children.length; i++) look(it.children[i])
+            }
+            look(root)
+        })
+    }
+    function langSteps() {
+        var pages = ["mixer", "devices", "channel", "mic", "headphones", "routing", "settings", "link"]
+        pages.forEach(function (name, i) {
+            step("", function () { win.page = i })
+            wait(); wait()
+            langLook(name)
+            shot("lang-" + name)
+        })
+        step("", function () { win.page = 0; pageItem(0).tab = 1 })
+        wait(); langLook("mixer routing")
+        step("", function () { win.page = 3; pageItem(3).tab = 1 })
+        wait(); langLook("mic lighting")
+        step("", function () { win.page = 6; find("makereport").clicked(); find("showtour").clicked() })
+        wait(); langLook("tour")
+        step("the translation is in use", function () { check("the translation is in use", find("tour:title").text.indexOf("\u27e6") === 0, find("tour:title").text) })
+    }
+
     function start() {
+        if (diagnostics.lang_check) { langSteps(); tick.start(); return }
         // Starting point
         step("starts with pretend devices", function () {
             var d = win.devices

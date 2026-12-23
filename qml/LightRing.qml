@@ -13,11 +13,11 @@ Item {
     property real level: 0.5           // pretend voice level for the level styles
     property bool live: false          // level is the real mic level, so don't wobble it
     property real clock: 0
-    readonly property var modes: ({ id: DeviceHub.current_id, v: JSON.parse(DeviceHub.spec("light.mode")).options || [] }).v
+    readonly property var modes: ({ id: DeviceHub.current_id, v: JSON.parse(DeviceHub.spec("light.mode")).codes || [] }).v
     // (revision is passed in so the binding depends on it; see Knob.qml.)
     readonly property var s: ring.readLight(DeviceHub.revision)
     function readLight(rev) {
-        return { mode: ring.modes[Math.round(DeviceHub.value("light.mode"))] || "Solid",
+        return { mode: ring.modes[Math.round(DeviceHub.value("light.mode"))] || qsTr("Solid"),
                  c1: DeviceHub.value("light.color1"), c2: DeviceHub.value("light.color2"),
                  bright: DeviceHub.value("light.brightness") / 100, speed: DeviceHub.value("light.speed") / 10,
                  muted: DeviceHub.value("mic.mute") === 1, onMute: Math.round(DeviceHub.value("light.mute_mode")),
@@ -96,5 +96,5 @@ Item {
             g.beginPath(); g.arc(cx, cy, r - 14, 0, Math.PI * 2); g.stroke()
         }
     }
-    Txt { anchors.centerIn: parent; text: ring.s.muted ? "Muted" : "Preview"; font.pixelSize: 12; color: ring.t.faint }
+    Txt { anchors.centerIn: parent; text: ring.s.muted ? qsTr("Muted") : qsTr("Preview"); font.pixelSize: 12; color: ring.t.faint }
 }

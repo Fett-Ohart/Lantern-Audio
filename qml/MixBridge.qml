@@ -18,15 +18,15 @@ Item {
     readonly property var t: Theme.c
     // Where Your mix plays, by its name for people.
     readonly property string listening: {
-        if (demo) return MixState.demoListen === 0 ? "Desk headset" : "Speakers"
+        if (demo) return MixState.demoListen === 0 ? qsTr("Desk headset") : qsTr("Speakers")
         try {
             var here = JSON.parse(SoundHub.outputs_json).find((o) => o.name === SoundHub.listen_on)
             return here ? String(here.label) : ""
         } catch (e) { return "" }
     }
     readonly property string note: demo || SoundHub.state === "on" ? ""
-        : SoundHub.state === "starting" || SoundHub.state === "restarting" ? "Starting the sound…"
-        : "Turn on sound devices in Lantern Audio's Settings"
+        : SoundHub.state === "starting" || SoundHub.state === "restarting" ? qsTr("Starting the sound…")
+        : qsTr("Turn on sound devices in Lantern Audio's Settings")
 
     // The mixer as the device shows it (src/mix_surface.rs reads this).
     function mixer() {

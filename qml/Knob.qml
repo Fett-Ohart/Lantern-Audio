@@ -53,9 +53,9 @@ Item {
     function text(v) {
         var u = spec.unit || ""
         var d = spec.step >= 1 ? 0 : (spec.step >= 0.1 ? 1 : 2)
-        if (u === "Hz" && v >= 1000) return (v / 1000).toFixed(v >= 10000 ? 0 : 1) + " kHz"
+        if (u === "Hz" && v >= 1000) return (v / 1000).toFixed(v >= 10000 ? 0 : 1) + qsTr(" kHz")
         if (u === ":1") return v.toFixed(1) + ":1"
-        if (k.key === "headphones.balance") return v === 0 ? "Centre" : (v < 0 ? "L " + (-v).toFixed(0) : "R " + v.toFixed(0))
+        if (k.key === "headphones.balance") return v === 0 ? qsTr("Centre") : (v < 0 ? "L " + (-v).toFixed(0) : "R " + v.toFixed(0))
         return v.toFixed(d) + (u ? " " + u : "")
     }
 
@@ -131,7 +131,7 @@ Item {
     activeFocusOnTab: true
     Accessible.role: Accessible.Slider
     Accessible.name: k.label || k.spec.label || k.key
-    Accessible.description: k.enabledHere ? k.text(k.value) : "Not on this device"
+    Accessible.description: k.enabledHere ? k.text(k.value) : qsTr("Not on this device")
     Accessible.onIncreaseAction: nudge(1)
     Accessible.onDecreaseAction: nudge(-1)
 }

@@ -40,7 +40,7 @@ Item {
             visible: dp.current !== undefined && dp.current.demo === true
             anchors.verticalCenter: parent.verticalCenter
             width: tag.width + 16; height: 22; radius: 11; color: Qt.alpha(dp.t.accent2, 0.18)
-            Txt { id: tag; anchors.centerIn: parent; text: "Pretend"; font.pixelSize: 11; color: dp.t.accent2 }
+            Txt { id: tag; anchors.centerIn: parent; text: qsTr("Pretend"); font.pixelSize: 11; color: dp.t.accent2 }
         }
         Drop {
             objectName: "devicepicker"

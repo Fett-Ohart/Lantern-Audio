@@ -15,18 +15,18 @@ Rectangle {
     signal finished()
 
     readonly property var steps: [
-        { page: 0, place: "", title: "Welcome to Lantern Audio",
-          text: "Here's a quick look around, in six short steps. You can use the app while this is open, and nothing changes unless you change it." },
-        { page: 1, place: "", title: "Your Beacn gear",
-          text: "Plug in your Beacn gear and it shows up here by itself. If your computer keeps it locked, a button here asks to allow it. No gear yet? Demo mode in Settings lets you try everything with pretend devices." },
-        { page: 6, place: "sound", title: "Add the channels",
-          text: "Chat, Music, Game and the others can join your computer's sound settings, so each app gets its own fader. Turn on the first switch here when you're ready. Your sound stops for a second or two while they're added." },
-        { page: 5, place: "", title: "Choose who hears what",
-          text: "Each mix has its own list of channels. You could hear your music while your voice chat doesn't. Apps can be moved to another channel here too." },
-        { page: 3, place: "", title: "Your mic",
-          text: "Set how loud and how clear your voice is here. The page next to it does the same for your headphones. The small (?) signs say what each setting does." },
-        { page: 7, place: "", title: "Got a second PC?",
-          text: "Lantern Link sends sound between your own PCs, with no extra cables. That's the whole tour. You'll find it again at the bottom of Settings." }
+        { page: 0, place: "", title: qsTr("Welcome to Lantern Audio"),
+          text: qsTr("Here's a quick look around, in six short steps. You can use the app while this is open, and nothing changes unless you change it.") },
+        { page: 1, place: "", title: qsTr("Your Beacn gear"),
+          text: qsTr("Plug in your Beacn gear and it shows up here by itself. If your computer keeps it locked, a button here asks to allow it. No gear yet? Demo mode in Settings lets you try everything with pretend devices.") },
+        { page: 6, place: "sound", title: qsTr("Add the channels"),
+          text: qsTr("Chat, Music, Game and the others can join your computer's sound settings, so each app gets its own fader. Turn on the first switch here when you're ready. Your sound stops for a second or two while they're added.") },
+        { page: 5, place: "", title: qsTr("Choose who hears what"),
+          text: qsTr("Each mix has its own list of channels. You could hear your music while your voice chat doesn't. Apps can be moved to another channel here too.") },
+        { page: 3, place: "", title: qsTr("Your mic"),
+          text: qsTr("Set how loud and how clear your voice is here. The page next to it does the same for your headphones. The small (?) signs say what each setting does.") },
+        { page: 7, place: "", title: qsTr("Got a second PC?"),
+          text: qsTr("Lantern Link sends sound between your own PCs, with no extra cables. That's the whole tour. You'll find it again at the bottom of Settings.") }
     ]
     readonly property var now: steps[step]
     onStepChanged: if (visible) turnTo(steps[step].page, steps[step].place)
@@ -50,7 +50,7 @@ Rectangle {
             Row {
                 anchors.verticalCenter: parent.verticalCenter; spacing: 6
                 Accessible.role: Accessible.StaticText
-                Accessible.name: "Step " + (tour.step + 1) + " of " + tour.steps.length
+                Accessible.name: qsTr("Step ") + (tour.step + 1) + qsTr(" of ") + tour.steps.length
                 Repeater {
                     model: tour.steps.length
                     Rectangle {
@@ -62,12 +62,12 @@ Rectangle {
             }
             Row {
                 anchors.right: parent.right; spacing: 8
-                PillButton { objectName: "tour:skip"; visible: tour.step === 0; text: "Skip"; onClicked: tour.finished() }
-                PillButton { objectName: "tour:back"; visible: tour.step > 0; text: "Back"; onClicked: tour.step -= 1 }
+                PillButton { objectName: "tour:skip"; visible: tour.step === 0; text: qsTr("Skip"); onClicked: tour.finished() }
+                PillButton { objectName: "tour:back"; visible: tour.step > 0; text: qsTr("Back"); onClicked: tour.step -= 1 }
                 PillButton {
                     objectName: "tour:next"; primary: true
                     readonly property bool last: tour.step === tour.steps.length - 1
-                    text: last ? "Done" : "Next"
+                    text: last ? qsTr("Done") : qsTr("Next")
                     onClicked: if (last) tour.finished(); else tour.step += 1
                 }
             }

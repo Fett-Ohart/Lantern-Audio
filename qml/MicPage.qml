@@ -24,7 +24,7 @@ Item {
     function dropHiddenFocus() { if (Window.activeFocusItem !== null && !Window.activeFocusItem.visible) page.forceActiveFocus() }
     readonly property bool studio: DeviceHub.current_kind === "studio"
 
-    DevicePicker { id: picker; title: "Mic"; kinds: ["mic", "studio"]; devices: page.devices }
+    DevicePicker { id: picker; title: qsTr("Mic"); kinds: ["mic", "studio"]; devices: page.devices }
 
     EmptyState { visible: !picker.ready; anchors.centerIn: parent; onTryDemo: page.tryDemo() }
 
@@ -32,7 +32,7 @@ Item {
         visible: picker.ready
         x: 26; y: 66; spacing: 22
         Repeater {
-            model: ["Voice", "Lighting"]
+            model: [qsTr("Voice"), qsTr("Lighting")]
             Column {
                 id: micTab
                 required property var modelData; required property int index
@@ -72,8 +72,8 @@ Item {
             x: 24; width: voice.width - 48; spacing: 14
 
             Section {
-                title: "Mic"; group: "mic"
-                help: "Input gain is how much sound the mic picks up. To computer is how loud your voice goes to your computer."
+                title: qsTr("Mic"); group: "mic"
+                help: qsTr("Input gain is how much sound the mic picks up. To computer is how loud your voice goes to your computer.")
                 width: implicitWidth; height: implicitHeight
                 Column {
                     spacing: 10
@@ -81,52 +81,52 @@ Item {
                         id: micKnobs
                         spacing: 6
                         Knob { key: "mic.gain" }
-                        Knob { key: "mic.output_gain"; label: "To computer" }
+                        Knob { key: "mic.output_gain"; label: qsTr("To computer") }
                     }
                     VoiceGuide {
                         objectName: "guide"
                         width: Math.max(240, micKnobs.width); level: page.micLevel
                         muted: ({ r: DeviceHub.revision, v: DeviceHub.value("mic.mute") === 1 }).v
                     }
-                    Toggle { key: "mic.mute"; label: "Mute the mic"; helpName: "mute"
-                        help: "While this is on, your computer gets only silence from the mic, so no app and none of Lantern's mixes can hear you. If Lantern Audio is closed while it's on, the mic stays muted until it's plugged in again, you log out, or the computer or its sound restarts." }
+                    Toggle { key: "mic.mute"; label: qsTr("Mute the mic"); helpName: "mute"
+                        help: qsTr("While this is on, your computer gets only silence from the mic, so no app and none of Lantern's mixes can hear you. If Lantern Audio is closed while it's on, the mic stays muted until it's plugged in again, you log out, or the computer or its sound restarts.") }
                     // The mute is made in PipeWire, so without it there's none.
                     Txt {
                         objectName: "mic:mutenote"
                         visible: SoundHub.state === "missing" && DeviceHub.current_id.indexOf("demo:") !== 0
                         width: Math.max(240, micKnobs.width); wrapMode: Text.WordWrap
                         font.pixelSize: 12; color: page.t.danger
-                        text: "Lantern Audio can't mute the mic without PipeWire, so it isn't muted now."
+                        text: qsTr("Lantern Audio can't mute the mic without PipeWire, so it isn't muted now.")
                     }
                     Row {
                         spacing: 8
                         Toggle {
                             objectName: "miclevellock"
-                            label: "Keep my mic's level"
+                            label: qsTr("Keep my mic's level")
                             checked: SoundHub.mic_level_lock
                             onToggled: (on) => SoundHub.set_mic_level_lock_by_user(on)
                         }
                         Info {
                             name: "miclevellock"; anchors.verticalCenter: parent.verticalCenter
-                            text: "Some voice chat apps turn your mic up and down by themselves. While this is on, Lantern Audio puts your Beacn mic back to full in your computer's sound settings within a few seconds, so only the knobs here decide how loud you are. Experimental: it hasn't been tried on a real Beacn mic yet."
+                            text: qsTr("Some voice chat apps turn your mic up and down by themselves. While this is on, Lantern Audio puts your Beacn mic back to full in your computer's sound settings within a few seconds, so only the knobs here decide how loud you are. Experimental: it hasn't been tried on a real Beacn mic yet.")
                         }
                     }
-                    Toggle { visible: page.studio; key: "studio.phantom"; label: "Phantom power (48 V)"; helpName: "phantom"
-                        help: "Power that some microphones need through their cable, mostly condenser mics. Only turn it on if your mic needs it." }
+                    Toggle { visible: page.studio; key: "studio.phantom"; label: qsTr("Phantom power (48 V)"); helpName: "phantom"
+                        help: qsTr("Power that some microphones need through their cable, mostly condenser mics. Only turn it on if your mic needs it.") }
                 }
             }
 
             Section {
-                title: "Hear yourself"; experimental: true
-                help: "Records up to 10 seconds of your mic, the way other people hear it, and plays it back in your Beacn headphones. Change a setting and record again to compare. Recordings are never saved or sent anywhere, and they're wiped when you leave this page. It hasn't been tried on a real Beacn mic yet."
+                title: qsTr("Hear yourself"); experimental: true
+                help: qsTr("Records up to 10 seconds of your mic, the way other people hear it, and plays it back in your Beacn headphones. Change a setting and record again to compare. Recordings are never saved or sent anywhere, and they're wiped when you leave this page. It hasn't been tried on a real Beacn mic yet.")
                 width: implicitWidth; height: implicitHeight
                 MicTestPanel { width: 330; active: page.onScreen && page.tab === 0 && picker.ready }
             }
 
             Section {
                 id: eqSec
-                help: "Turns parts of your voice up or down, from deep to bright."
-                title: "Equaliser"; group: "eq"
+                help: qsTr("Turns parts of your voice up or down, from deep to bright.")
+                title: qsTr("Equaliser"); group: "eq"
                 width: Math.min(voiceFlow.width, 760); height: implicitHeight
                 Column {
                     spacing: 10
@@ -134,16 +134,16 @@ Item {
                         spacing: 22
                         ViewPick { key: "eq.mode" }
                         EqPresets { which: "voice"
-                            help: "Starting points for different voices. Picking one replaces the EQ below; Undo brings yours back. Change anything you like after." }
+                            help: qsTr("Starting points for different voices. Picking one replaces the EQ below; Undo brings yours back. Change anything you like after.") }
                     }
                     EqEditor { prefix: "eq"; width: eqSec.width - 28 }
                 }
             }
 
             Section {
-                help: "Mutes your mic while you're not talking, so quiet background sounds like a fan or keyboard don't get through."
-                title: "Noise gate"; onKey: "gate.on"; group: "gate"; width: implicitWidth; height: implicitHeight
-                hint: "Closes the mic when you're not talking"
+                help: qsTr("Mutes your mic while you're not talking, so quiet background sounds like a fan or keyboard don't get through.")
+                title: qsTr("Noise gate"); onKey: "gate.on"; group: "gate"; width: implicitWidth; height: implicitHeight
+                hint: qsTr("Closes the mic when you're not talking")
                 Column {
                     spacing: 8
                     ViewPick { key: "gate.mode" }
@@ -151,8 +151,8 @@ Item {
                 }
             }
             Section {
-                help: "Evens out your voice, so quiet words are easier to hear and loud ones don't get too loud."
-                title: "Compressor"; onKey: "compressor.on"; group: "compressor"; width: implicitWidth; height: implicitHeight
+                help: qsTr("Evens out your voice, so quiet words are easier to hear and loud ones don't get too loud.")
+                title: qsTr("Compressor"); onKey: "compressor.on"; group: "compressor"; width: implicitWidth; height: implicitHeight
                 Column {
                     spacing: 8
                     ViewPick { key: "compressor.mode" }
@@ -161,43 +161,43 @@ Item {
                 }
             }
             Section {
-                help: "Softens sharp \"s\" and \"sh\" sounds in your voice."
-                title: "De-esser"; onKey: "deesser.on"; group: "deesser"; width: implicitWidth; height: implicitHeight
+                help: qsTr("Softens sharp \"s\" and \"sh\" sounds in your voice.")
+                title: qsTr("De-esser"); onKey: "deesser.on"; group: "deesser"; width: implicitWidth; height: implicitHeight
                 Row { Knob { key: "deesser.amount" } }
             }
             Section {
-                help: "Adds a little brightness and clarity to your voice."
-                title: "Sparkle"; onKey: "exciter.on"; group: "exciter"; width: implicitWidth; height: implicitHeight
+                help: qsTr("Adds a little brightness and clarity to your voice.")
+                title: qsTr("Sparkle"); onKey: "exciter.on"; group: "exciter"; width: implicitWidth; height: implicitHeight
                 Row { spacing: 4; Knob { key: "exciter.amount" } Knob { key: "exciter.freq" } }
             }
             Section {
-                help: "Adds warmth and fullness to the low part of your voice."
-                title: "Low boost"; onKey: "bass.on"; group: "bass"; width: implicitWidth; height: implicitHeight
+                help: qsTr("Adds warmth and fullness to the low part of your voice.")
+                title: qsTr("Low boost"); onKey: "bass.on"; group: "bass"; width: implicitWidth; height: implicitHeight
                 Row {
                     spacing: 8
                     Knob { key: "bass.amount" }
                     Column {
                         visible: ({ r: DeviceHub.revision, v: DeviceHub.has("bass.preset") }).v
                         spacing: 8; anchors.verticalCenter: parent.verticalCenter
-                        Txt { text: "Style"; font.pixelSize: 11; color: page.t.dim }
+                        Txt { text: qsTr("Style"); font.pixelSize: 11; color: page.t.dim }
                         KeyDrop { key: "bass.preset"; width: 110 }
                     }
                 }
             }
             Section {
-                help: "Adds extra-deep bass under your voice for a fuller, radio-style sound."
-                title: "Deep bass"; onKey: "subwoofer.on"; group: "subwoofer"; width: implicitWidth; height: implicitHeight
+                help: qsTr("Adds extra-deep bass under your voice for a fuller, radio-style sound.")
+                title: qsTr("Deep bass"); onKey: "subwoofer.on"; group: "subwoofer"; width: implicitWidth; height: implicitHeight
                 Row { Knob { key: "subwoofer.amount" } }
             }
             Section {
-                help: "Cleans out steady background noise, like a fan or hum, while you talk."
-                title: "Noise removal"; onKey: "suppressor.on"; group: "suppressor"; width: implicitWidth; height: implicitHeight
+                help: qsTr("Cleans out steady background noise, like a fan or hum, while you talk.")
+                title: qsTr("Noise removal"); onKey: "suppressor.on"; group: "suppressor"; width: implicitWidth; height: implicitHeight
                 Row {
                     spacing: 8
                     Knob { key: "suppressor.amount" }
                     Column {
                         spacing: 8; anchors.verticalCenter: parent.verticalCenter
-                        Txt { text: "Style"; font.pixelSize: 11; color: page.t.dim }
+                        Txt { text: qsTr("Style"); font.pixelSize: 11; color: page.t.dim }
                         KeyDrop { key: "suppressor.style"; width: 130 }
                     }
                     Knob { key: "suppressor.sensitivity" }
@@ -218,7 +218,7 @@ Item {
 
         Section {
             id: lightSec
-            x: 24; title: "Light ring"; group: "light"
+            x: 24; title: qsTr("Light ring"); group: "light"
             width: Math.min(page.width - 48, 900); height: implicitHeight
             Row {
                 spacing: 30
@@ -228,29 +228,29 @@ Item {
                     Row {
                         spacing: 16
                         Column { spacing: 6
-                            Txt { text: "Light style"; font.pixelSize: 11; color: page.t.dim }
+                            Txt { text: qsTr("Light style"); font.pixelSize: 11; color: page.t.dim }
                             KeyDrop { key: "light.mode"; width: 210 } }
                         Column { spacing: 6
-                            Txt { text: "Level from"; font.pixelSize: 11; color: page.t.dim }
+                            Txt { text: qsTr("Level from"); font.pixelSize: 11; color: page.t.dim }
                             KeyDrop { key: "light.meter_source"; width: 140 } }
                     }
-                    Txt { text: "Main colour"; font.pixelSize: 11; color: page.t.dim }
+                    Txt { text: qsTr("Main colour"); font.pixelSize: 11; color: page.t.dim }
                     Swatches { key: "light.color1" }
-                    Txt { text: "Second colour"; font.pixelSize: 11; color: page.t.dim }
+                    Txt { text: qsTr("Second colour"); font.pixelSize: 11; color: page.t.dim }
                     Swatches { key: "light.color2" }
-                    Row { spacing: 4; Knob { key: "light.brightness" } Knob { key: "light.speed" } Knob { key: "light.meter_sensitivity"; label: "Level sensitivity" } }
+                    Row { spacing: 4; Knob { key: "light.brightness" } Knob { key: "light.speed" } Knob { key: "light.meter_sensitivity"; label: qsTr("Level sensitivity") } }
                     Row {
                         spacing: 16
                         Column { spacing: 6
-                            Txt { text: "When muted"; font.pixelSize: 11; color: page.t.dim }
+                            Txt { text: qsTr("When muted"); font.pixelSize: 11; color: page.t.dim }
                             KeyDrop { key: "light.mute_mode"; width: 160 } }
                         Column { spacing: 6
-                            Txt { text: "When the computer sleeps"; font.pixelSize: 11; color: page.t.dim }
+                            Txt { text: qsTr("When the computer sleeps"); font.pixelSize: 11; color: page.t.dim }
                             KeyDrop { key: "light.sleep_mode"; width: 160 } }
                     }
-                    Txt { text: "Mute colour"; font.pixelSize: 11; color: page.t.dim }
+                    Txt { text: qsTr("Mute colour"); font.pixelSize: 11; color: page.t.dim }
                     Swatches { key: "light.mute_color" }
-                    Knob { key: "light.sleep_brightness"; label: "Sleep brightness" }
+                    Knob { key: "light.sleep_brightness"; label: qsTr("Sleep brightness") }
                 }
             }
         }

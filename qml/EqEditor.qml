@@ -22,12 +22,12 @@ Column {
         spacing: 14
         Column {
             spacing: 8; anchors.verticalCenter: parent.verticalCenter
-            Txt { text: "Band " + graph.picked; font.weight: Font.DemiBold }
-            Toggle { key: ed.bandKey + "on"; alsoKey: ed.also("on"); label: "On" }
+            Txt { text: qsTr("Band ") + graph.picked; font.weight: Font.DemiBold }
+            Toggle { key: ed.bandKey + "on"; alsoKey: ed.also("on"); label: qsTr("On") }
         }
         Column {
             spacing: 8; anchors.verticalCenter: parent.verticalCenter
-            Txt { text: "Shape"; font.pixelSize: 11; color: ed.t.dim }
+            Txt { text: qsTr("Shape"); font.pixelSize: 11; color: ed.t.dim }
             KeyDrop { key: ed.bandKey + "type"; alsoKey: ed.also("type"); width: 140 }
         }
         Knob { key: ed.bandKey + "freq"; alsoKey: ed.also("freq") }

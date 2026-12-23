@@ -29,7 +29,7 @@ Item {
     readonly property var port: JSON.parse(DeviceHub.second_port_json || "{}")
     // Driverless mode waiting for a yes: 1 to turn on, 0 to turn off, -1 none.
     property int askDriverless: -1
-    function onOff(key) { return ({ r: DeviceHub.revision, v: DeviceHub.value(key) }).v === 1 ? "On" : "Off" }
+    function onOff(key) { return ({ r: DeviceHub.revision, v: DeviceHub.value(key) }).v === 1 ? qsTr("On") : qsTr("Off") }
 
     // Turning "same EQ for both ears" on copies the left ear to the right,
     // so what you see is what both ears get.
@@ -60,7 +60,7 @@ Item {
         function onCurrent_idChanged() { page.freshVisit() }
     }
 
-    DevicePicker { id: picker; title: "Headphones"; kinds: ["mic", "studio"]; devices: page.devices }
+    DevicePicker { id: picker; title: qsTr("Headphones"); kinds: ["mic", "studio"]; devices: page.devices }
     EmptyState { visible: !picker.ready; anchors.centerIn: parent; onTryDemo: page.tryDemo() }
 
     EarTestBox { id: earTest; parent: page; micLevel: page.micLevel; pretend: DeviceHub.current_id.indexOf("demo:") === 0 }
@@ -78,21 +78,21 @@ Item {
             x: 24; spacing: 14; width: body.width - 48
 
             Section {
-                title: "Headphones"; group: "headphones"
+                title: qsTr("Headphones"); group: "headphones"
                 width: Math.min(col.width, 900); height: implicitHeight
                 Row {
                     spacing: 6
-                    Knob { key: "headphones.level"; label: "Volume" }
+                    Knob { key: "headphones.level"; label: qsTr("Volume") }
                     Knob { key: "headphones.monitor" }
                     Knob { key: "headphones.balance" }
                     Item { width: 18; height: 1 }
                     Column {
                         spacing: 12; anchors.verticalCenter: parent.verticalCenter
                         Column { spacing: 6
-                            Txt { text: "Headphone type"; font.pixelSize: 11; color: page.t.dim }
+                            Txt { text: qsTr("Headphone type"); font.pixelSize: 11; color: page.t.dim }
                             KeyDrop { key: "headphones.type"; width: 180 } }
-                        Toggle { key: "headphones.mono"; label: "Mono (same sound in both ears)" }
-                        Toggle { key: "headphones.fx"; label: "Hear your mic with its effects" }
+                        Toggle { key: "headphones.mono"; label: qsTr("Mono (same sound in both ears)") }
+                        Toggle { key: "headphones.fx"; label: qsTr("Hear your mic with its effects") }
                     }
                 }
             }
@@ -108,8 +108,8 @@ Item {
                 id: portSec
                 objectName: "section:secondport"
                 visible: page.hasPort
-                title: "Second port"
-                help: "The Studio's second USB port takes a second computer, a console or a phone. Its sound can play in your headphones, and a second computer can show which of its apps are playing."
+                title: qsTr("Second port")
+                help: qsTr("The Studio's second USB port takes a second computer, a console or a phone. Its sound can play in your headphones, and a second computer can show which of its apps are playing.")
                 width: Math.min(col.width, 900); height: implicitHeight
                 Column {
                     spacing: 10
@@ -119,20 +119,20 @@ Item {
                         Rectangle {
                             objectName: "portexperimental"
                             width: portTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18)
-                            Txt { id: portTag; anchors.centerIn: parent; text: "Experimental"; font.pixelSize: 11; color: page.t.accent2 }
+                            Txt { id: portTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: page.t.accent2 }
                         }
                         Txt {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "Not tried on a real Studio yet. If something here doesn't work, a bug report helps."
+                            text: qsTr("Not tried on a real Studio yet. If something here doesn't work, a bug report helps.")
                             font.pixelSize: 12; color: page.t.dim
                         }
                     }
                     Toggle {
                         id: driverlessSwitch
                         objectName: "port:driverless"
-                        label: "Driverless mode"
+                        label: qsTr("Driverless mode")
                         checked: page.onOff("studio.driverless") === "On"
-                        help: "On: a console, phone or computer on the second port works without installing anything. Off: a second computer running a Link helper app can show its apps here and send each one to its own channel."
+                        help: qsTr("On: a console, phone or computer on the second port works without installing anything. Off: a second computer running a Link helper app can show its apps here and send each one to its own channel.")
                         helpName: "driverless"
                         onToggled: (on) => page.askDriverless = on ? 1 : 0
                     }
@@ -147,35 +147,35 @@ Item {
                             x: 12; y: 12; spacing: 10; width: parent.width - 24
                             Txt {
                                 width: parent.width; wrapMode: Text.Wrap
-                                text: (page.askDriverless === 1 ? "Turn driverless mode on? " : "Turn driverless mode off? ")
-                                      + "Whatever is plugged into the second port loses its sound for a moment while it finds the Studio again."
-                                      + (page.askDriverless === 0 ? " A console or phone may stop working with the Studio until it's turned back on." : "")
+                                text: (page.askDriverless === 1 ? qsTr("Turn driverless mode on? ") : qsTr("Turn driverless mode off? "))
+                                      + qsTr("Whatever is plugged into the second port loses its sound for a moment while it finds the Studio again.")
+                                      + (page.askDriverless === 0 ? qsTr(" A console or phone may stop working with the Studio until it's turned back on.") : "")
                             }
                             Row {
                                 spacing: 8
                                 PillButton {
                                     objectName: "port:driverlessyes"; primary: true
-                                    text: page.askDriverless === 1 ? "Turn it on" : "Turn it off"
+                                    text: page.askDriverless === 1 ? qsTr("Turn it on") : qsTr("Turn it off")
                                     onClicked: { DeviceHub.set_value("studio.driverless", page.askDriverless); page.askDriverless = -1 }
                                 }
-                                PillButton { objectName: "port:driverlessno"; text: "Keep it as it is"; onClicked: page.askDriverless = -1 }
+                                PillButton { objectName: "port:driverlessno"; text: qsTr("Keep it as it is"); onClicked: page.askDriverless = -1 }
                             }
                         }
                     }
                     Row {
                         spacing: 18
-                        Toggle { key: "studio.link_monitor"; label: "Hear the second port in your headphones"; anchors.verticalCenter: parent.verticalCenter }
-                        Knob { key: "studio.link_monitor_volume"; label: "Its volume"; size: 46; active: page.onOff("studio.link_monitor") === "On" }
+                        Toggle { key: "studio.link_monitor"; label: qsTr("Hear the second port in your headphones"); anchors.verticalCenter: parent.verticalCenter }
+                        Knob { key: "studio.link_monitor_volume"; label: qsTr("Its volume"); size: 46; active: page.onOff("studio.link_monitor") === "On" }
                     }
                     PortRoutes { width: parent.width }
                     Txt {
                         objectName: "port:status"
                         font.weight: Font.DemiBold
                         text: page.port.problem ? page.port.problem
-                              : !page.port.known ? "Lantern Audio hasn't asked the Studio about a second computer yet."
-                              : page.port.connected ? (page.port.apps.length === 0 ? "A second computer is connected. Nothing is playing on it right now."
-                                                       : "A second computer is connected. Playing on it:")
-                              : "No second computer is sending app names. A console or phone won't, and that's fine."
+                              : !page.port.known ? qsTr("Lantern Audio hasn't asked the Studio about a second computer yet.")
+                              : page.port.connected ? (page.port.apps.length === 0 ? qsTr("A second computer is connected. Nothing is playing on it right now.")
+                                                       : qsTr("A second computer is connected. Playing on it:"))
+                              : qsTr("No second computer is sending app names. A console or phone won't, and that's fine.")
                         wrapMode: Text.Wrap; width: parent.width
                     }
                     Repeater {
@@ -189,10 +189,10 @@ Item {
                             Drop {
                                 objectName: "portapp:" + portApp.modelData.name
                                 width: 140; implicitHeight: 30; size: 12; textColor: page.t.text
-                                model: ["Main", "Link 1", "Link 2", "Link 3", "Link 4"]
+                                model: [qsTr("Main"), qsTr("Link 1"), qsTr("Link 2"), qsTr("Link 3"), qsTr("Link 4")]
                                 currentIndex: portApp.modelData.channel
                                 onActivated: (i) => DeviceHub.move_port_app(portApp.modelData.name, i)
-                                Accessible.name: "Channel for " + portApp.modelData.name
+                                Accessible.name: qsTr("Channel for ") + portApp.modelData.name
                             }
                         }
                     }
@@ -204,7 +204,7 @@ Item {
                     }
                     PillButton {
                         objectName: "port:check"
-                        text: "Check again"
+                        text: qsTr("Check again")
                         visible: !({ r: DeviceHub.revision, v: DeviceHub.current_id.startsWith("demo:") }).v
                         onClicked: DeviceHub.check_second_port()
                     }
@@ -214,23 +214,23 @@ Item {
             Section {
                 id: eqSec
                 visible: page.earEq
-                title: "Headphone EQ"; group: "headphones.eq"
-                help: "Changes how things sound in your headphones only. It doesn't change what others hear."
+                title: qsTr("Headphone EQ"); group: "headphones.eq"
+                help: qsTr("Changes how things sound in your headphones only. It doesn't change what others hear.")
                 width: Math.min(col.width, 900); height: implicitHeight
                 Column {
                     id: eqParts
                     spacing: 12
                     EqPresets { which: "headphones"
-                        help: "Starting points for what you listen to. Picking one replaces the EQ below for both ears; Undo brings yours back. It changes only your headphones, not what others hear." }
+                        help: qsTr("Starting points for what you listen to. Picking one replaces the EQ below for both ears; Undo brings yours back. It changes only your headphones, not what others hear.") }
                     Toggle {
                         id: linkSwitch
                         objectName: "toggle:headphones.eq.linked"
-                        label: "Same EQ for both ears"
+                        label: qsTr("Same EQ for both ears")
                         checked: page.linked
                         onToggled: (on) => { if (page.eqHasFocus()) linkSwitch.forceActiveFocus(); page.setLinked(on) }
                     }
                     Repeater {
-                        model: page.linked ? [["left", "Both ears"]] : [["left", "Left ear"], ["right", "Right ear"]]
+                        model: page.linked ? [["left", qsTr("Both ears")]] : [["left", qsTr("Left ear")], ["right", qsTr("Right ear")]]
                         Column {
                             id: ear
                             required property var modelData
@@ -248,17 +248,17 @@ Item {
 
             Section {
                 visible: page.oldEq
-                title: "Headphone EQ"; group: "headphones.eq"
-                help: "Changes how things sound in your headphones only. It doesn't change what others hear."
+                title: qsTr("Headphone EQ"); group: "headphones.eq"
+                help: qsTr("Changes how things sound in your headphones only. It doesn't change what others hear.")
                 width: Math.min(col.width, 900); height: implicitHeight
                 Column {
                     spacing: 12
                     EqPresets { which: "headphones"
-                        help: "Starting points for what you listen to. Picking one replaces the EQ below for both ears; Undo brings yours back. It changes only your headphones, not what others hear." }
+                        help: qsTr("Starting points for what you listen to. Picking one replaces the EQ below for both ears; Undo brings yours back. It changes only your headphones, not what others hear.") }
                     Row {
                         spacing: 30
                         Repeater {
-                            model: [["bass", "Bass"], ["mids", "Mids"], ["treble", "Treble"]]
+                            model: [["bass", qsTr("Bass")], ["mids", qsTr("Mids")], ["treble", qsTr("Treble")]]
                             Column {
                                 id: tone
                                 required property var modelData
@@ -291,14 +291,14 @@ Item {
             id: earCol
             x: 14; y: 12; width: parent.width - 28; spacing: 8
             Txt { objectName: "earnote:title"; font.weight: Font.DemiBold; font.pixelSize: 14; width: parent.width; wrapMode: Text.WordWrap
-                text: page.earNote === "gap" ? "Both ears stay close together" : "That's a big boost" }
+                text: page.earNote === "gap" ? qsTr("Both ears stay close together") : qsTr("That's a big boost") }
             Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim
                 text: page.earNote === "gap"
-                    ? "Lantern Audio keeps the same band within 4 dB in your left and right ear, so one of them moved to match. To move both together, turn on \u201cSame EQ for both ears\u201d."
-                    : "Turning up one part of the sound this much makes your headphones louder overall. To look after your hearing, turn the volume down a little." }
+                    ? qsTr("Lantern Audio keeps the same band within 4 dB in your left and right ear, so one of them moved to match. To move both together, turn on \u201cSame EQ for both ears\u201d.")
+                    : qsTr("Turning up one part of the sound this much makes your headphones louder overall. To look after your hearing, turn the volume down a little.") }
             Row {
                 spacing: 8
-                PillButton { objectName: "earnote:quieter"; visible: page.earNote === "boost"; text: "Turn volume down 3 dB"; primary: true
+                PillButton { objectName: "earnote:quieter"; visible: page.earNote === "boost"; text: qsTr("Turn volume down 3 dB"); primary: true
                     onClicked: { earOk.DeviceHub.set_value("headphones.level", Math.max(-70, DeviceHub.value("headphones.level") - 3)); page.closeNote() } }
                 PillButton { id: earOk; objectName: "earnote:ok"; text: "OK"; onClicked: page.closeNote() }
             }

@@ -34,6 +34,10 @@ pub mod qobject {
         #[qproperty(bool, remote_control)]
         /// Shortcut keys that work in any window (src/shortcut_keys.rs).
         #[qproperty(bool, shortcut_keys)]
+        /// The language picked (a code, or "" for the computer's own), and
+        /// the ones there are: [{code, name}].
+        #[qproperty(QString, language)]
+        #[qproperty(QString, languages_json)]
         /// The welcome tour was seen (or skipped).
         #[qproperty(bool, welcome_done)]
         type AppSettings = super::AppSettingsRust;
@@ -79,6 +83,8 @@ pub struct Saved {
     pub link_pc_name: String,
     /// The welcome tour was seen (or skipped).
     pub welcome_done: bool,
+    /// The language picked, or "" for the computer's own.
+    pub language: String,
     /// Other programs on this PC may ask for things (off by default).
     pub remote_control: bool,
     /// Shortcut keys that work in any window (off by default).
@@ -288,10 +294,16 @@ impl Default for Saved {
             link_lock_sound: true,
             link_pc_name: String::new(),
             welcome_done: false,
+            language: String::new(),
             remote_control: false,
             shortcut_keys: false,
         }
     }
+}
+
+/// The language picked in Settings, or "" for the computer's own.
+pub fn language() -> String {
+    settings_path().map(|p| load(&p).language).unwrap_or_default()
 }
 
 pub fn settings_path() -> Option<PathBuf> {
@@ -329,6 +341,7 @@ pub fn load(path: &Path) -> Saved {
         link_lock_sound,
         link_pc_name,
         welcome_done: on("welcome_done"),
+        language: saved.get("language").and_then(|v| v.as_str()).filter(|l| l.len() <= 8 && l.chars().all(|c| c.is_ascii_alphabetic() || c == '_')).unwrap_or("").to_string(),
         remote_control: on("remote_control"),
         shortcut_keys: on("shortcut_keys"),
     }
@@ -350,6 +363,7 @@ pub fn store(path: &Path, s: &Saved) -> std::io::Result<()> {
         "link_lock_sound": s.link_lock_sound,
         "link_pc_name": s.link_pc_name,
         "welcome_done": s.welcome_done,
+        "language": s.language,
         "remote_control": s.remote_control,
         "shortcut_keys": s.shortcut_keys,
     });
@@ -379,6 +393,8 @@ pub struct AppSettingsRust {
     link_lock_sound: bool,
     link_pc_name: QString,
     welcome_done: bool,
+    language: QString,
+    languages_json: QString,
     remote_control: bool,
     shortcut_keys: bool,
     /// Whether the login entry is there (src/autostart.rs). Not kept in
@@ -405,6 +421,8 @@ impl Default for AppSettingsRust {
             link_lock_sound: saved.link_lock_sound,
             link_pc_name: QString::from(&saved.link_pc_name),
             welcome_done: saved.welcome_done,
+            language: QString::from(&saved.language),
+            languages_json: QString::from(&serde_json::json!(crate::lang::choices().into_iter().map(|(code, name)| serde_json::json!({ "code": code, "name": name })).collect::<Vec<_>>()).to_string()),
             remote_control: saved.remote_control,
             shortcut_keys: saved.shortcut_keys,
             start_at_login: crate::autostart::is_on(),
@@ -426,6 +444,7 @@ impl qobject::AppSettings {
             link_lock_sound: *self.link_lock_sound(),
             link_pc_name: clean_pc_name(&self.link_pc_name().to_string()),
             welcome_done: *self.welcome_done(),
+            language: self.language().to_string(),
             remote_control: *self.remote_control(),
             shortcut_keys: *self.shortcut_keys(),
         };
@@ -476,7 +495,7 @@ mod tests {
         let p = tmp("roundtrip");
         for t in THEMES {
             for demo in [false, true] {
-                let s = Saved { theme: t.into(), demo, welcome_done: demo, remote_control: !demo, shortcut_keys: demo, ..Saved::default() };
+                let s = Saved { theme: t.into(), demo, language: "pt_BR".into(), welcome_done: demo, remote_control: !demo, shortcut_keys: demo, ..Saved::default() };
                 store(&p, &s).unwrap();
                 assert_eq!(load(&p), s);
             }

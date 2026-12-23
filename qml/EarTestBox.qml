@@ -46,7 +46,7 @@ Popup {
     function finish() {
         putBack()
         shown = JSON.parse(EarTest.compare(EarTest.results()))
-        nameInput.text = "My ears"; nameError.text = ""
+        nameInput.text = qsTr("My ears"); nameError.text = ""
         step = "done"
         nameInput.forceActiveFocus(); nameInput.selectAll()
     }
@@ -69,11 +69,11 @@ Popup {
     readonly property int roomLength: 40
     // The noise gate and noise removal hide what the room sounds like.
     readonly property bool roomHidden: ({ r: DeviceHub.revision, v: DeviceHub.value("gate.on") === 1 || DeviceHub.value("suppressor.on") === 1 || DeviceHub.value("mic.mute") === 1 }).v
-    readonly property string roomSays: roomHidden ? "" : roomTicks < roomLength ? "Listening to your room…"
-        : roomPeak <= 0 ? "Lantern Audio couldn't hear your mic, so listen for yourself: is it quiet?"
-        : roomPeak < 0.15 ? "Your room is quiet. Good to go."
-        : roomPeak < 0.3 ? "There's a little noise. It'll work, but quieter is better."
-        : "Your room is noisy now. Soft beeps will be hard to hear, so try again when it's quieter."
+    readonly property string roomSays: roomHidden ? "" : roomTicks < roomLength ? qsTr("Listening to your room…")
+        : roomPeak <= 0 ? qsTr("Lantern Audio couldn't hear your mic, so listen for yourself: is it quiet?")
+        : roomPeak < 0.15 ? qsTr("Your room is quiet. Good to go.")
+        : roomPeak < 0.3 ? qsTr("There's a little noise. It'll work, but quieter is better.")
+        : qsTr("Your room is noisy now. Soft beeps will be hard to hear, so try again when it's quieter.")
     Timer { interval: 100; repeat: true; running: box.listening && !box.roomHidden && box.roomTicks < box.roomLength
         onTriggered: { box.roomTicks += 1; if (box.roomTicks > 8) box.roomPeak = Math.max(box.roomPeak, box.micLevel) } }
 
@@ -86,42 +86,42 @@ Popup {
         Txt {
             objectName: "eartest:title"
             width: stack.width; font.pixelSize: 18; font.weight: Font.DemiBold; elide: Text.ElideRight
-            text: ({ fit: "Get comfortable", room: "Is it quiet?", how: "What to listen for", run: "Press when you hear a beep", done: "Your results", view: box.shownName })[box.step]
+            text: ({ fit: qsTr("Get comfortable"), room: qsTr("Is it quiet?"), how: qsTr("What to listen for"), run: qsTr("Press when you hear a beep"), done: qsTr("Your results"), view: box.shownName })[box.step]
         }
 
         // 1. Getting ready
-        Words { visible: box.step === "fit"; text: "Put your headphones on the way you usually wear them, left on the left, and set a volume that's comfortable for music. Leave the volume alone after that, here and on your desktop." }
-        Words { visible: box.step === "fit"; text: "The test takes about six minutes. It isn't a medical hearing test. If you're worried about your hearing, see a doctor or a hearing specialist." }
-        Words { visible: box.step === "fit" && box.pretend; color: box.t.accent2; text: "This is a pretend device, so no sound is played." }
+        Words { visible: box.step === "fit"; text: qsTr("Put your headphones on the way you usually wear them, left on the left, and set a volume that's comfortable for music. Leave the volume alone after that, here and on your desktop.") }
+        Words { visible: box.step === "fit"; text: qsTr("The test takes about six minutes. It isn't a medical hearing test. If you're worried about your hearing, see a doctor or a hearing specialist.") }
+        Words { visible: box.step === "fit" && box.pretend; color: box.t.accent2; text: qsTr("This is a pretend device, so no sound is played.") }
         Buttons {
             visible: box.step === "fit"
-            PillButton { text: "Cancel"; onClicked: box.close() }
-            PillButton { objectName: "eartest:next1"; text: "Next"; primary: true; onClicked: { box.roomPeak = 0; box.roomTicks = 0; box.step = "room" } }
+            PillButton { text: qsTr("Cancel"); onClicked: box.close() }
+            PillButton { objectName: "eartest:next1"; text: qsTr("Next"); primary: true; onClicked: { box.roomPeak = 0; box.roomTicks = 0; box.step = "room" } }
         }
 
         // 2. The room
-        Words { visible: box.step === "room"; text: "Stop music, games and videos, and turn off fans if you can." }
+        Words { visible: box.step === "room"; text: qsTr("Stop music, games and videos, and turn off fans if you can.") }
         Words { objectName: "eartest:room"; visible: box.step === "room"; color: box.t.text
-            text: box.roomHidden ? "Your noise gate, noise removal or mute is on, which hides room noise from Lantern Audio. Listen for yourself: is it quiet?" : box.roomSays }
+            text: box.roomHidden ? qsTr("Your noise gate, noise removal or mute is on, which hides room noise from Lantern Audio. Listen for yourself: is it quiet?") : box.roomSays }
         Buttons {
             visible: box.step === "room"
-            PillButton { visible: !box.roomHidden && box.roomTicks >= box.roomLength; text: "Check again"; onClicked: { box.roomPeak = 0; box.roomTicks = 0 } }
-            PillButton { objectName: "eartest:next2"; text: "Next"; primary: true; onClicked: box.step = "how" }
+            PillButton { visible: !box.roomHidden && box.roomTicks >= box.roomLength; text: qsTr("Check again"); onClicked: { box.roomPeak = 0; box.roomTicks = 0 } }
+            PillButton { objectName: "eartest:next2"; text: qsTr("Next"); primary: true; onClicked: box.step = "how" }
         }
 
         // 3. How it works
-        Words { visible: box.step === "how"; text: "You'll hear soft beeps in one ear at a time, first the left, then the right. Press the button (or the space bar) every time you hear one, even if it's so faint you're only just sure. Many are meant to be too quiet to hear, and nobody hears them all." }
-        Words { visible: box.step === "how"; text: "For the test, Lantern Audio turns off “Hear your mic”, mono and balance. They come back after." }
+        Words { visible: box.step === "how"; text: qsTr("You'll hear soft beeps in one ear at a time, first the left, then the right. Press the button (or the space bar) every time you hear one, even if it's so faint you're only just sure. Many are meant to be too quiet to hear, and nobody hears them all.") }
+        Words { visible: box.step === "how"; text: qsTr("For the test, Lantern Audio turns off “Hear your mic”, mono and balance. They come back after.") }
         Words { visible: box.step === "how" && EarTest.problem !== ""; objectName: "eartest:problem"; color: box.t.danger; text: EarTest.problem }
         Buttons {
             visible: box.step === "how"
-            PillButton { objectName: "eartest:example"; text: "Play an example"; onClicked: box.example() }
-            PillButton { objectName: "eartest:start"; text: "Start the test"; primary: true; onClicked: box.start() }
+            PillButton { objectName: "eartest:example"; text: qsTr("Play an example"); onClicked: box.example() }
+            PillButton { objectName: "eartest:start"; text: qsTr("Start the test"); primary: true; onClicked: box.start() }
         }
 
         // 4. The test
         Repeater {
-            model: [["Left ear", "left"], ["Right ear", "right"]]
+            model: [[qsTr("Left ear"), "left"], [qsTr("Right ear"), "right"]]
             Item {
                 id: bar
                 required property var modelData
@@ -146,12 +146,12 @@ Popup {
             opacity: enabled ? 1 : 0.4
             color: heardArea.pressed ? Qt.alpha(box.t.accent, 0.35) : Qt.alpha(box.t.accent, 0.16)
             border.color: box.t.accent; border.width: activeFocus ? 2 : 1
-            Txt { anchors.centerIn: parent; text: "I heard it"; font.pixelSize: 20; font.weight: Font.DemiBold }
+            Txt { anchors.centerIn: parent; text: qsTr("I heard it"); font.pixelSize: 20; font.weight: Font.DemiBold }
             // On the press, not the release: the moment matters.
             MouseArea { id: heardArea; anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onPressed: { heardButton.forceActiveFocus(); EarTest.heard() } }
             activeFocusOnTab: true
             Accessible.role: Accessible.Button
-            Accessible.name: "I heard it"
+            Accessible.name: qsTr("I heard it")
             Accessible.onPressAction: EarTest.heard()
             Keys.onPressed: (e) => {
                 if (e.key !== Qt.Key_Space && e.key !== Qt.Key_Return && e.key !== Qt.Key_Enter) return
@@ -159,18 +159,18 @@ Popup {
                 e.accepted = true
             }
         }
-        Words { visible: box.step === "run" && EarTest.stray > 5; color: box.t.accent2; text: "Some presses came while nothing was playing. Wait until you're fairly sure you hear a beep." }
+        Words { visible: box.step === "run" && EarTest.stray > 5; color: box.t.accent2; text: qsTr("Some presses came while nothing was playing. Wait until you're fairly sure you hear a beep.") }
         Words { visible: box.step === "run" && EarTest.problem !== ""; color: box.t.danger; text: EarTest.problem }
         Buttons {
             visible: box.step === "run"
-            PillButton { text: "Stop"; onClicked: box.close() }
-            PillButton { objectName: "eartest:pause"; visible: EarTest.state === "running" || EarTest.state === "paused"; text: EarTest.state === "paused" ? "Carry on" : "Pause"
+            PillButton { text: qsTr("Stop"); onClicked: box.close() }
+            PillButton { objectName: "eartest:pause"; visible: EarTest.state === "running" || EarTest.state === "paused"; text: EarTest.state === "paused" ? qsTr("Carry on") : qsTr("Pause")
                 onClicked: { if (EarTest.state === "paused") { EarTest.resume(); heardButton.forceActiveFocus() } else EarTest.pause() } }
-            PillButton { visible: EarTest.state === "idle"; text: "Start again"; primary: true; onClicked: box.start() }
+            PillButton { visible: EarTest.state === "idle"; text: qsTr("Start again"); primary: true; onClicked: box.start() }
         }
 
         // 5. The results
-        Words { visible: box.step === "done" || box.step === "view"; text: "Higher means you hear that pitch better than most of the others, lower means less well. Small ups and downs are normal, and headphones cause some of them." }
+        Words { visible: box.step === "done" || box.step === "view"; text: qsTr("Higher means you hear that pitch better than most of the others, lower means less well. Small ups and downs are normal, and headphones cause some of them.") }
         Item {
             objectName: "eartest:chart"
             visible: box.step === "done" || box.step === "view"
@@ -212,7 +212,7 @@ Popup {
             visible: box.step === "done" || box.step === "view"
             spacing: 18
             Repeater {
-                model: [["Left ear", box.t.accent], ["Right ear", box.t.accent2]]
+                model: [[qsTr("Left ear"), box.t.accent], [qsTr("Right ear"), box.t.accent2]]
                 Row { id: key; required property var modelData; spacing: 6
                     Rectangle { width: 12; height: 12; radius: 6; color: key.modelData[1]; anchors.verticalCenter: parent.verticalCenter }
                     Txt { text: key.modelData[0]; font.pixelSize: 12 } }
@@ -224,16 +224,16 @@ Popup {
             visible: box.step === "done"
             width: stack.width; height: 36; maximumLength: 40
             font.pixelSize: 14; font.family: Theme.font; color: box.t.text; selectByMouse: true
-            Accessible.name: "Name for these results"
+            Accessible.name: qsTr("Name for these results")
             background: Rectangle { radius: Math.min(box.t.radius, 8); color: box.t.panel2; border.color: nameInput.activeFocus ? box.t.accent : box.t.border }
             onAccepted: box.save()
         }
         Txt { id: nameError; objectName: "eartest:nameerror"; visible: box.step === "done" && text !== ""; color: box.t.danger; font.pixelSize: 12 }
         Buttons {
             visible: box.step === "done"
-            PillButton { text: "Take it again"; onClicked: box.start() }
-            PillButton { objectName: "eartest:save"; text: "Save and use"; primary: true; onClicked: box.save() }
+            PillButton { text: qsTr("Take it again"); onClicked: box.start() }
+            PillButton { objectName: "eartest:save"; text: qsTr("Save and use"); primary: true; onClicked: box.save() }
         }
-        Buttons { visible: box.step === "view"; PillButton { objectName: "eartest:close"; text: "Close"; primary: true; onClicked: box.close() } }
+        Buttons { visible: box.step === "view"; PillButton { objectName: "eartest:close"; text: qsTr("Close"); primary: true; onClicked: box.close() } }
     }
 }

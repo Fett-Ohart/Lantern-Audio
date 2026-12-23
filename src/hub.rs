@@ -1573,7 +1573,7 @@ impl Hub {
                     "newer": newer.unwrap_or_default(), "newerAsOf": crate::firmware_news::AS_OF,
                     "id": d.id, "kind": d.kind.code(), "model": d.kind.label(), "name": name, "title": title, "twin": twin,
                     "serial": d.serial, "firmware": d.firmware, "demo": d.pretend,
-                    "writable": d.writable, "error": d.problem.unwrap_or_default(),
+                    "writable": d.writable, "error": crate::lang::t(&d.problem.unwrap_or_default()),
                 })
             })
             .collect();

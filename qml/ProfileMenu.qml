@@ -48,7 +48,7 @@ Item {
         MouseArea { id: gearArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.openMenu(false) }
         activeFocusOnTab: true
         Accessible.role: Accessible.Button
-        Accessible.name: "Manage profiles"
+        Accessible.name: qsTr("Manage profiles")
         Accessible.onPressAction: root.openMenu(true)
         Keys.onSpacePressed: root.openMenu(true)
         Keys.onReturnPressed: root.openMenu(true)
@@ -97,13 +97,13 @@ Item {
             Repeater {
                 id: menuItems
                 model: [
-                    { id: "new", text: "New profile…" },
-                    { id: "rename", text: "Rename “" + root.active + "”…" },
-                    { id: "delete", text: "Delete “" + root.active + "”", off: root.names.length < 2 },
-                    { id: "snap", text: "Save a snapshot…" },
-                    { id: "back", text: "Go back to a snapshot…", off: root.snaps.length === 0 },
-                    { id: "backup", text: "Back up all profiles…", off: DeviceHub.demo },
-                    { id: "restore", text: "Restore from a backup…", off: DeviceHub.demo }
+                    { id: "new", text: qsTr("New profile…") },
+                    { id: "rename", text: qsTr("Rename “") + root.active + "”…" },
+                    { id: "delete", text: qsTr("Delete “") + root.active + "”", off: root.names.length < 2 },
+                    { id: "snap", text: qsTr("Save a snapshot…") },
+                    { id: "back", text: qsTr("Go back to a snapshot…"), off: root.snaps.length === 0 },
+                    { id: "backup", text: qsTr("Back up all profiles…"), off: DeviceHub.demo },
+                    { id: "restore", text: qsTr("Restore from a backup…"), off: DeviceHub.demo }
                 ]
                 Rectangle {
                     id: menuItem
@@ -140,19 +140,19 @@ Item {
             Txt {
                 visible: DeviceHub.demo; width: 248; leftPadding: 10; rightPadding: 10; topPadding: 4
                 wrapMode: Text.WordWrap; font.pixelSize: 11; color: root.t.dim
-                text: "Demo mode has its own pretend profiles. Turn it off to back up your own."
+                text: qsTr("Demo mode has its own pretend profiles. Turn it off to back up your own.")
             }
         }
     }
 
     function choose(what) {
         menu.close()
-        if (what === "new") { nameBox.ask("new", "New profile", "It starts as a copy of “" + active + "”.", "") }
-        else if (what === "rename") { nameBox.ask("rename", "Rename profile", "", active) }
+        if (what === "new") { nameBox.ask("new", qsTr("New profile"), qsTr("It starts as a copy of “") + active + "”.", "") }
+        else if (what === "rename") { nameBox.ask("rename", qsTr("Rename profile"), "", active) }
         else if (what === "delete") { confirmDelete.open() }
         else if (what === "snap") {
             const today = new Date()
-            nameBox.ask("snap", "Save a snapshot", "It keeps “" + active + "” as it is right now, so you can try things and go back.",
+            nameBox.ask("snap", qsTr("Save a snapshot"), qsTr("It keeps “") + active + qsTr("” as it is right now, so you can try things and go back."),
                         Qt.locale().toString(today, "MMM d, ") + Qt.locale().toString(today, Qt.locale().timeFormat(Locale.ShortFormat)))
         }
         else if (what === "back") { snapBox.open() }
@@ -199,8 +199,8 @@ Item {
             // Right-aligned, in reading order, so Tab goes left to right.
             Row {
                 spacing: 8; x: 290 - width
-                PillButton { text: "Cancel"; onClicked: nameBox.close() }
-                PillButton { objectName: "profilename:ok"; text: nameBox.mode === "new" ? "Create" : nameBox.mode === "snap" ? "Save" : "Rename"; primary: true; onClicked: nameBox.done() }
+                PillButton { text: qsTr("Cancel"); onClicked: nameBox.close() }
+                PillButton { objectName: "profilename:ok"; text: nameBox.mode === "new" ? qsTr("Create") : nameBox.mode === "snap" ? qsTr("Save") : qsTr("Rename"); primary: true; onClicked: nameBox.done() }
             }
         }
     }
@@ -214,12 +214,12 @@ Item {
         background: Rectangle { radius: Math.min(root.t.radius, 10); color: root.t.light ? root.t.panel : root.t.bg2; border.color: root.t.border }
         contentItem: Column {
             spacing: 10
-            Txt { text: "Delete “" + root.active + "”?"; font.weight: Font.DemiBold; font.pixelSize: 14; width: 290; elide: Text.ElideRight }
-            Txt { text: "Its settings are gone for good, and your devices switch to “" + (root.names.find(n => n !== root.active) || "") + "”."; color: root.t.dim; width: 290; wrapMode: Text.WordWrap; font.pixelSize: 12 }
+            Txt { text: qsTr("Delete “") + root.active + "”?"; font.weight: Font.DemiBold; font.pixelSize: 14; width: 290; elide: Text.ElideRight }
+            Txt { text: qsTr("Its settings are gone for good, and your devices switch to “") + (root.names.find(n => n !== root.active) || "") + "”."; color: root.t.dim; width: 290; wrapMode: Text.WordWrap; font.pixelSize: 12 }
             Row {
                 spacing: 8; x: 290 - width
-                PillButton { objectName: "profiledelete:keep"; text: "Keep it"; onClicked: confirmDelete.close() }
-                PillButton { objectName: "profiledelete:ok"; text: "Delete"; primary: true
+                PillButton { objectName: "profiledelete:keep"; text: qsTr("Keep it"); onClicked: confirmDelete.close() }
+                PillButton { objectName: "profiledelete:ok"; text: qsTr("Delete"); primary: true
                     onClicked: { confirmDelete.close(); if (!DeviceHub.delete_profile(root.active)) root.say(DeviceHub.profile_message) } }
             }
         }
@@ -237,8 +237,8 @@ Item {
         function back(name) { close(); DeviceHub.go_back(name); root.say(DeviceHub.profile_message) }
         contentItem: Column {
             spacing: 8
-            Txt { text: "Go back to a snapshot"; font.weight: Font.DemiBold; font.pixelSize: 14 }
-            Txt { text: "Your devices change to match. What you have now is kept as a snapshot too."; color: root.t.dim; width: 332; wrapMode: Text.WordWrap; font.pixelSize: 12 }
+            Txt { text: qsTr("Go back to a snapshot"); font.weight: Font.DemiBold; font.pixelSize: 14 }
+            Txt { text: qsTr("Your devices change to match. What you have now is kept as a snapshot too."); color: root.t.dim; width: 332; wrapMode: Text.WordWrap; font.pixelSize: 12 }
             Flickable {
                 id: snapView
                 width: 332; height: Math.min(contentHeight, 236)
@@ -266,11 +266,11 @@ Item {
                             }
                             Row {
                                 anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; spacing: 6
-                                PillButton { id: goBack; text: "Go back"; height: 28; width: 76
-                                    Accessible.name: "Go back to " + snapRow.modelData.name
+                                PillButton { id: goBack; text: qsTr("Go back"); height: 28; width: 76
+                                    Accessible.name: qsTr("Go back to ") + snapRow.modelData.name
                                     onClicked: snapBox.back(snapRow.modelData.name) }
-                                PillButton { id: drop; text: "Delete"; height: 28; width: 64
-                                    Accessible.name: "Delete the snapshot " + snapRow.modelData.name
+                                PillButton { id: drop; text: qsTr("Delete"); height: 28; width: 64
+                                    Accessible.name: qsTr("Delete the snapshot ") + snapRow.modelData.name
                                     // The row goes away: keep keyboard focus in the box.
                                     onClicked: snapBox.remove(snapRow.modelData.name) }
                             }
@@ -278,7 +278,7 @@ Item {
                     }
                 }
             }
-            PillButton { id: closeSnaps; objectName: "snapshots:close"; text: "Close"; x: 332 - width; onClicked: snapBox.close() }
+            PillButton { id: closeSnaps; objectName: "snapshots:close"; text: qsTr("Close"); x: 332 - width; onClicked: snapBox.close() }
         }
         readonly property alias rows: snapRows
     }

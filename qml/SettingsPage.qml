@@ -27,6 +27,9 @@ Flickable {
     signal showTour()
     property bool shortcutKeys: false
     signal shortcutKeysPicked(bool on)
+    property string language: ""
+    property var languages: []
+    signal languagePicked(string code)
     property bool remoteControl: false
     signal remoteControlPicked(bool on)
     // Scroll to a part of the page (the welcome tour uses it).
@@ -55,10 +58,10 @@ Flickable {
     Column {
         id: col
         x: 24; y: 20; spacing: 10; width: page.width - 48
-        Txt { text: "Settings"; font.pixelSize: 24; font.weight: Font.Bold }
+        Txt { text: qsTr("Settings"); font.pixelSize: 24; font.weight: Font.Bold }
         Item { width: 1; height: 6 }
-        Txt { text: "Look"; font.pixelSize: 16; font.weight: Font.DemiBold }
-        Txt { text: "Pick a style. Everything stays in the same place; only the colours and shapes change."; color: page.t.dim }
+        Txt { text: qsTr("Look"); font.pixelSize: 16; font.weight: Font.DemiBold }
+        Txt { text: qsTr("Pick a style. Everything stays in the same place; only the colours and shapes change."); color: page.t.dim }
         Flow {
             width: parent.width; spacing: 14
             Repeater {
@@ -96,7 +99,7 @@ Flickable {
                         x: 14; y: 112; spacing: 2
                         Row { spacing: 8
                             Txt { text: card.s.label; font.pixelSize: 15; font.weight: Font.DemiBold }
-                            Txt { visible: card.modelData === "midnight"; text: "default"; font.pixelSize: 11; color: page.t.faint; anchors.baseline: parent.children[0].baseline } }
+                            Txt { visible: card.modelData === "midnight"; text: qsTr("default"); font.pixelSize: 11; color: page.t.faint; anchors.baseline: parent.children[0].baseline } }
                         Txt { text: card.s.about; font.pixelSize: 11; color: page.t.dim; width: 222; wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight }
                     }
                     Rectangle {
@@ -108,7 +111,7 @@ Flickable {
                     objectName: "stylecard:" + card.modelData
                     activeFocusOnTab: true
                     Accessible.role: Accessible.RadioButton
-                    Accessible.name: card.s.label + " style"
+                    Accessible.name: card.s.label + qsTr(" style")
                     Accessible.description: card.s.about
                     Accessible.checkable: true
                     Accessible.checked: card.chosen
@@ -124,51 +127,70 @@ Flickable {
                 }
             }
         }
+        // Only once there's more than English to pick.
+        Row {
+            objectName: "languagerow"
+            visible: page.languages.length > 1; spacing: 16
+            property string first: ""
+            Component.onCompleted: first = page.language
+            Txt { text: qsTr("Language"); height: 30; verticalAlignment: Text.AlignVCenter }
+            Drop {
+                objectName: "language"
+                width: 280; implicitHeight: 30; size: 12; textColor: page.t.text
+                model: [qsTr("My computer's language")].concat(page.languages.map((l) => l.name))
+                currentIndex: page.languages.findIndex((l) => l.code === page.language) + 1
+                onActivated: (i) => page.languagePicked(i === 0 ? "" : page.languages[i - 1].code)
+            }
+            Txt {
+                visible: page.language !== parent.first; height: 30; verticalAlignment: Text.AlignVCenter; font.pixelSize: 12; color: page.t.dim
+                text: qsTr("Quit Lantern Audio and open it again to change.")
+            }
+        }
         Item { width: 1; height: 14 }
-        Txt { text: "Window and tray"; font.pixelSize: 16; font.weight: Font.DemiBold }
+        Txt { text: qsTr("Window and tray"); font.pixelSize: 16; font.weight: Font.DemiBold }
         Txt { width: parent.width; wrapMode: Text.WordWrap; color: page.t.dim
-            text: "Lantern Audio keeps an icon in the tray, so your devices keep working with the window out of the way. Use Quit in the tray icon's menu to close it for good." }
+            text: qsTr("Lantern Audio keeps an icon in the tray, so your devices keep working with the window out of the way. Use Quit in the tray icon's menu to close it for good.") }
         Grid {
             columns: 2; columnSpacing: 16; rowSpacing: 10
-            Txt { text: "When I close the window"; height: 30; verticalAlignment: Text.AlignVCenter }
+            Txt { text: qsTr("When I close the window"); height: 30; verticalAlignment: Text.AlignVCenter }
             Drop {
                 objectName: "closeaction"
                 width: 280; implicitHeight: 30; size: 12; textColor: page.t.text
-                model: ["Keep running in the tray", "Quit Lantern Audio"]
+                model: [qsTr("Keep running in the tray"), qsTr("Quit Lantern Audio")]
                 currentIndex: page.closeAction === "quit" ? 1 : 0
                 onActivated: (i) => page.closeActionPicked(i === 1 ? "quit" : "tray")
             }
-            Txt { text: "When I minimize the window"; height: 30; verticalAlignment: Text.AlignVCenter }
+            Txt { text: qsTr("When I minimize the window"); height: 30; verticalAlignment: Text.AlignVCenter }
             Drop {
                 objectName: "minimizeaction"
                 width: 280; implicitHeight: 30; size: 12; textColor: page.t.text
-                model: ["Hide it in the tray", "Keep it on the taskbar"]
+                model: [qsTr("Hide it in the tray"), qsTr("Keep it on the taskbar")]
                 currentIndex: page.minimizeAction === "taskbar" ? 1 : 0
                 onActivated: (i) => page.minimizeActionPicked(i === 1 ? "taskbar" : "tray")
             }
-            Txt { text: "When Lantern Audio starts"; height: 30; verticalAlignment: Text.AlignVCenter }
+            Txt { text: qsTr("When Lantern Audio starts"); height: 30; verticalAlignment: Text.AlignVCenter }
             Drop {
                 objectName: "startaction"
                 width: 280; implicitHeight: 30; size: 12; textColor: page.t.text
-                model: ["Open the window", "Start hidden in the tray"]
+                model: [qsTr("Open the window"), qsTr("Start hidden in the tray")]
                 currentIndex: page.startInTray ? 1 : 0
                 onActivated: (i) => page.startInTrayPicked(i === 1)
             }
-            Txt { text: "When I log in"; height: 30; verticalAlignment: Text.AlignVCenter }
+            Txt { text: qsTr("When I log in"); height: 30; verticalAlignment: Text.AlignVCenter }
             Drop {
                 id: loginBox
                 objectName: "loginaction"
                 width: 280; implicitHeight: 30; size: 12; textColor: page.t.text
-                model: ["Don't start Lantern Audio", "Start it in the tray"]
+                model: [qsTr("Don't start Lantern Audio"), qsTr("Start it in the tray")]
                 currentIndex: page.startAtLogin ? 1 : 0
                 // If it couldn't be changed, show what's really set again.
                 onActivated: (i) => { page.startAtLoginPicked(i === 1); loginBox.currentIndex = Qt.binding(() => page.startAtLogin ? 1 : 0) }
             }
-            Txt { text: "Title bar"; height: 30; verticalAlignment: Text.AlignVCenter }
+            Txt { text: qsTr("Title bar"); height: 30; verticalAlignment: Text.AlignVCenter }
             Drop {
                 objectName: "titlebaraction"
                 width: 280; implicitHeight: 30; size: 12; textColor: page.t.text
-                model: ["Lantern Audio's own", "My desktop's"]
+                model: [qsTr("Lantern Audio's own"), qsTr("My desktop's")]
                 currentIndex: page.ownTitleBar ? 0 : 1
                 onActivated: (i) => page.ownTitleBarPicked(i === 0)
             }
@@ -178,31 +200,31 @@ Flickable {
             width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12
             color: page.loginError !== "" ? page.t.danger : page.t.faint
             text: page.loginError !== "" ? page.loginError
-                : "Starting at login keeps your profile on your devices whenever they're plugged in, with the window out of the way."
+                : qsTr("Starting at login keeps your profile on your devices whenever they're plugged in, with the window out of the way.")
         }
         Txt {
             visible: !page.trayWorks
             width: parent.width; wrapMode: Text.WordWrap; color: page.t.danger; font.pixelSize: 12
-            text: "Your desktop isn't showing tray icons right now, so for now closing the window quits and minimizing uses the taskbar."
+            text: qsTr("Your desktop isn't showing tray icons right now, so for now closing the window quits and minimizing uses the taskbar.")
         }
         Txt {
             visible: page.trayWorks && page.wayland && page.minimizeAction === "tray" && !page.ownTitleBar
             width: parent.width; wrapMode: Text.WordWrap; color: page.t.faint; font.pixelSize: 12
-            text: "With your desktop's title bar on Wayland, its minimize button uses the taskbar, because the desktop doesn't tell apps when it's pressed. To hide to the tray, click the tray icon or the tray button at the bottom left, or switch back to Lantern Audio's own title bar."
+            text: qsTr("With your desktop's title bar on Wayland, its minimize button uses the taskbar, because the desktop doesn't tell apps when it's pressed. To hide to the tray, click the tray icon or the tray button at the bottom left, or switch back to Lantern Audio's own title bar.")
         }
         Item { width: 1; height: 14 }
-        Txt { text: "Shortcut keys"; font.pixelSize: 16; font.weight: Font.DemiBold }
+        Txt { text: qsTr("Shortcut keys"); font.pixelSize: 16; font.weight: Font.DemiBold }
         Row {
             spacing: 10
             Toggle {
                 objectName: "shortcutkeys"
-                label: "Use shortcut keys in any window"
+                label: qsTr("Use shortcut keys in any window")
                 checked: page.shortcutKeys
                 onToggled: (on) => page.shortcutKeysPicked(on)
             }
             Info {
                 name: "shortcutkeys"; anchors.verticalCenter: parent.verticalCenter
-                text: "Mute your mic or change your listening volume while a game or another app is in front. Your desktop asks which keys you want and looks after them. Lantern Audio is only told when one of these is pressed, and never sees anything else you type."
+                text: qsTr("Mute your mic or change your listening volume while a game or another app is in front. Your desktop asks which keys you want and looks after them. Lantern Audio is only told when one of these is pressed, and never sees anything else you type.")
             }
         }
         Txt {
@@ -210,9 +232,9 @@ Flickable {
             visible: page.shortcutKeys && ShortcutKeys.state !== "on"
             width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12
             color: ShortcutKeys.state === "asking" ? page.t.dim : page.t.danger
-            text: ShortcutKeys.state === "asking" ? "Your desktop is asking which keys to use. Look for its window."
-                : ShortcutKeys.state === "refused" ? "No keys were picked. Turn this off and on again to be asked once more."
-                : "Your desktop can't set shortcut keys for apps this way. You can still make your own in your desktop's keyboard settings: turn on the switch below, and use the command lantern-audio do mic toggle. (With the AppImage, put its own file name in place of lantern-audio.)"
+            text: ShortcutKeys.state === "asking" ? qsTr("Your desktop is asking which keys to use. Look for its window.")
+                : ShortcutKeys.state === "refused" ? qsTr("No keys were picked. Turn this off and on again to be asked once more.")
+                : qsTr("Your desktop can't set shortcut keys for apps this way. You can still make your own in your desktop's keyboard settings: turn on the switch below, and use the command lantern-audio do mic toggle. (With the AppImage, put its own file name in place of lantern-audio.)")
         }
         Column {
             objectName: "shortcutkeyslist"
@@ -226,44 +248,44 @@ Flickable {
                     objectName: "shortcut:" + modelData.id
                     spacing: 12
                     Txt { width: 330; text: keyRow.modelData.about; font.pixelSize: 12 }
-                    Txt { text: keyRow.modelData.keys || "No key picked"; font.pixelSize: 12; color: keyRow.modelData.keys ? page.t.accent : page.t.faint }
+                    Txt { text: keyRow.modelData.keys || qsTr("No key picked"); font.pixelSize: 12; color: keyRow.modelData.keys ? page.t.accent : page.t.faint }
                 }
             }
             Item { width: 1; height: 2 }
             PillButton {
                 id: changeKeys
-                objectName: "changekeys"; text: "Change the keys"
+                objectName: "changekeys"; text: qsTr("Change the keys")
                 property bool cant: false
                 onClicked: cant = !ShortcutKeys.change_keys()
             }
             Txt {
                 visible: changeKeys.cant; font.pixelSize: 12; color: page.t.dim
-                text: "You can change them in your desktop's own settings, under keyboard shortcuts. Look for Lantern Audio."
+                text: qsTr("You can change them in your desktop's own settings, under keyboard shortcuts. Look for Lantern Audio.")
             }
         }
         Row {
             spacing: 10
             Toggle {
                 objectName: "remotecontrol"
-                label: "Let other programs on this PC control Lantern Audio"
+                label: qsTr("Let other programs on this PC control Lantern Audio")
                 checked: page.remoteControl
                 onToggled: (on) => page.remoteControlPicked(on)
             }
             Info {
                 name: "remotecontrol"; anchors.verticalCenter: parent.verticalCenter
-                text: "For button boxes, macro keys and scripts. They can mute, change volumes, swap your listening device and switch profiles. Only programs you run on this PC can ask, never another PC. They can't turn on phantom power, touch firmware or pair anything. The command lantern-audio do lists it all."
+                text: qsTr("For button boxes, macro keys and scripts. They can mute, change volumes, swap your listening device and switch profiles. Only programs you run on this PC can ask, never another PC. They can't turn on phantom power, touch firmware or pair anything. The command lantern-audio do lists it all.")
             }
         }
         Item { width: 1; height: 14 }
-        Txt { text: "Beacn gear access"; font.pixelSize: 16; font.weight: Font.DemiBold }
+        Txt { text: qsTr("Beacn gear access"); font.pixelSize: 16; font.weight: Font.DemiBold }
         Txt {
             objectName: "accesssettings"
             width: parent.width; wrapMode: Text.WordWrap; color: page.t.dim
             text: UsbAccess.installed === "package"
-                ? "Your Lantern Audio package lets this app use your Beacn gear. Removing the package removes that too."
+                ? qsTr("Your Lantern Audio package lets this app use your Beacn gear. Removing the package removes that too.")
                 : UsbAccess.installed === "app"
-                ? "You allowed Lantern Audio to use your Beacn gear, with one small rule file. Removing it locks your Beacn gear again until you allow it."
-                : "Lantern Audio hasn't added anything. On many systems your Beacn gear works as it is; if it can't be opened, the Devices page offers a button to allow it."
+                ? qsTr("You allowed Lantern Audio to use your Beacn gear, with one small rule file. Removing it locks your Beacn gear again until you allow it.")
+                : qsTr("Lantern Audio hasn't added anything. On many systems your Beacn gear works as it is; if it can't be opened, the Devices page offers a button to allow it.")
         }
         PillButton {
             objectName: "accessremove"
@@ -275,7 +297,7 @@ Flickable {
             }
             visible: UsbAccess.installed === "app"
             enabled: !UsbAccess.asking
-            text: UsbAccess.asking ? "Waiting for your password…" : "Remove the rule"
+            text: UsbAccess.asking ? qsTr("Waiting for your password…") : qsTr("Remove the rule")
             onClicked: UsbAccess.remove()
         }
         Txt {
@@ -286,12 +308,12 @@ Flickable {
             text: UsbAccess.note
         }
         Item { width: 1; height: 14 }
-        Txt { id: soundPart; text: "Sound devices"; font.pixelSize: 16; font.weight: Font.DemiBold }
+        Txt { id: soundPart; text: qsTr("Sound devices"); font.pixelSize: 16; font.weight: Font.DemiBold }
         Txt { width: parent.width; wrapMode: Text.WordWrap; color: page.t.dim
-            text: "Lantern Audio can add its channels to your computer's sound settings, so any app can play into Chat, Music, Game and the others, and its mixes show up as microphones for voice chat and recording. It adds its own small files to your sound settings folders and changes nothing else. Turning it off removes them." }
+            text: qsTr("Lantern Audio can add its channels to your computer's sound settings, so any app can play into Chat, Music, Game and the others, and its mixes show up as microphones for voice chat and recording. It adds its own small files to your sound settings folders and changes nothing else. Turning it off removes them.") }
         Toggle {
             objectName: "soundswitch"
-            label: "Add Lantern Audio's channels to my sound settings"
+            label: qsTr("Add Lantern Audio's channels to my sound settings")
             checked: SoundHub.enabled
             onToggled: (on) => SoundHub.set_enabled_by_user(on)
         }
@@ -304,18 +326,18 @@ Flickable {
                 id: restartCol
                 x: 14; y: 12; width: parent.width - 28; spacing: 10
                 Txt { width: parent.width; wrapMode: Text.WordWrap
-                    text: SoundHub.state === "restarting" ? "Restarting your computer's sound…"
-                        : SoundHub.update_pending && SoundHub.state === "on" ? "Lantern Audio updated its sound devices. Restart your computer's sound to start using the update."
-                        : SoundHub.rename_pending && SoundHub.state === "on" ? "Your new channel names show in your sound settings after a quick restart of your computer's sound. Sound stops for a second or two. Or wait, and they show next time you log in."
-                        : SoundHub.enabled ? "Your computer's sound needs a quick restart to add the channels. Sound stops for a second or two. Or wait, and they appear next time you log in."
-                        : "Your computer's sound needs a quick restart to remove the channels. Sound stops for a second or two. Or wait, and they go next time you log in." }
-                PillButton { objectName: "soundrestart:now"; visible: SoundHub.state !== "restarting"; primary: true; text: "Restart sound now"; onClicked: SoundHub.restart_sound() }
+                    text: SoundHub.state === "restarting" ? qsTr("Restarting your computer's sound…")
+                        : SoundHub.update_pending && SoundHub.state === "on" ? qsTr("Lantern Audio updated its sound devices. Restart your computer's sound to start using the update.")
+                        : SoundHub.rename_pending && SoundHub.state === "on" ? qsTr("Your new channel names show in your sound settings after a quick restart of your computer's sound. Sound stops for a second or two. Or wait, and they show next time you log in.")
+                        : SoundHub.enabled ? qsTr("Your computer's sound needs a quick restart to add the channels. Sound stops for a second or two. Or wait, and they appear next time you log in.")
+                        : qsTr("Your computer's sound needs a quick restart to remove the channels. Sound stops for a second or two. Or wait, and they go next time you log in.") }
+                PillButton { objectName: "soundrestart:now"; visible: SoundHub.state !== "restarting"; primary: true; text: qsTr("Restart sound now"); onClicked: SoundHub.restart_sound() }
             }
         }
         Toggle {
             objectName: "defaultoutputs"
             visible: SoundHub.enabled
-            label: "Use Lantern Audio's System channel as my default output"
+            label: qsTr("Use Lantern Audio's System channel as my default output")
             checked: SoundHub.default_outputs
             onToggled: (on) => SoundHub.set_default_outputs_by_user(on)
         }
@@ -323,50 +345,50 @@ Flickable {
             visible: SoundHub.enabled; spacing: 10
             Toggle {
                 objectName: "defaultmic"
-                label: "Use Lantern Audio's Voice chat mic as my default microphone"
+                label: qsTr("Use Lantern Audio's Voice chat mic as my default microphone")
                 checked: SoundHub.default_mic
                 onToggled: (on) => SoundHub.set_default_mic_by_user(on)
             }
             Info {
                 name: "defaultmic"; anchors.verticalCenter: parent.verticalCenter
-                text: "Voice chat apps that don't let you pick a microphone then hear your Voice chat mix: your mic, and anything else you tick for it on the Routing page. Turning this off puts back the microphone you had before."
+                text: qsTr("Voice chat apps that don't let you pick a microphone then hear your Voice chat mix: your mic, and anything else you tick for it on the Routing page. Turning this off puts back the microphone you had before.")
             }
         }
         Row {
             visible: SoundHub.enabled; spacing: 10
             Toggle {
                 objectName: "sortapps"
-                label: "Sort new apps into channels for me"
+                label: qsTr("Sort new apps into channels for me")
                 checked: SoundHub.sort_apps
                 onToggled: (on) => SoundHub.set_sort_apps_by_user(on)
             }
             Info {
                 name: "sortapps"; anchors.verticalCenter: parent.verticalCenter
-                text: "Voice chat apps go to Chat, music players to Music, browsers to Browser and Windows games to Game, the first time each one plays sound. Apps you move yourself stay where you put them, and a channel you renamed is left alone. Lantern goes by the app's name, so it won't know every app."
+                text: qsTr("Voice chat apps go to Chat, music players to Music, browsers to Browser and Windows games to Game, the first time each one plays sound. Apps you move yourself stay where you put them, and a channel you renamed is left alone. Lantern goes by the app's name, so it won't know every app.")
             }
         }
         Txt {
             visible: SoundHub.enabled
             width: parent.width; wrapMode: Text.WordWrap; color: page.t.faint; font.pixelSize: 12
             text: SoundHub.default_outputs && !page.startAtLogin
-                ? "Apps that don't pick an output now play through the System channel. Tip: set \"When I log in\" above to start Lantern Audio, so your mixer is always running when your sound goes through it."
-                : "Apps that don't pick an output play through the System channel, so you can control them on the mixer. Turning this off puts back the output you had before."
+                ? qsTr("Apps that don't pick an output now play through the System channel. Tip: set \"When I log in\" above to start Lantern Audio, so your mixer is always running when your sound goes through it.")
+                : qsTr("Apps that don't pick an output play through the System channel, so you can control them on the mixer. Turning this off puts back the output you had before.")
         }
         Row {
             spacing: 16
-            Txt { text: "Sample rate"; height: 30; verticalAlignment: Text.AlignVCenter }
+            Txt { text: qsTr("Sample rate"); height: 30; verticalAlignment: Text.AlignVCenter }
             Drop {
                 objectName: "samplerate"
                 readonly property var codes: ["auto", "48000", "96000"]
                 readonly property string choice: ({ r: SoundHub.revision, v: JSON.parse(SoundHub.port_json || "{}").rateChoice || "auto" }).v
                 width: 280; implicitHeight: 30; size: 12; textColor: page.t.text
-                model: ["Automatic", "48 kHz", "96 kHz"]
+                model: [qsTr("Automatic"), qsTr("48 kHz"), qsTr("96 kHz")]
                 currentIndex: Math.max(0, codes.indexOf(choice))
                 onActivated: (i) => SoundHub.set_rate_choice(codes[i])
             }
             Info {
                 name: "samplerate"; anchors.verticalCenter: parent.verticalCenter
-                text: "Automatic runs your computer's sound at 96 kHz while a Beacn Studio's second port is plugged in, because its sound stops at other rates. Otherwise your computer picks, usually 48 kHz. It changes at once, with no restart."
+                text: qsTr("Automatic runs your computer's sound at 96 kHz while a Beacn Studio's second port is plugged in, because its sound stops at other rates. Otherwise your computer picks, usually 48 kHz. It changes at once, with no restart.")
             }
         }
         Txt {
@@ -376,7 +398,7 @@ Flickable {
             text: SoundHub.problem
         }
         Item { width: 1; height: 14 }
-        Txt { text: "Demo mode"; font.pixelSize: 16; font.weight: Font.DemiBold }
+        Txt { text: qsTr("Demo mode"); font.pixelSize: 16; font.weight: Font.DemiBold }
         Row {
             spacing: 14
             Rectangle {
@@ -387,7 +409,7 @@ Flickable {
                 MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: page.demoToggled(!page.demo) }
                 activeFocusOnTab: true
                 Accessible.role: Accessible.CheckBox
-                Accessible.name: "Demo mode"
+                Accessible.name: qsTr("Demo mode")
                 Accessible.checkable: true
                 Accessible.checked: page.demo
                 Accessible.onPressAction: page.demoToggled(!page.demo)
@@ -402,34 +424,34 @@ Flickable {
                 }
             }
             Txt { anchors.verticalCenter: sw.verticalCenter; width: col.width - 70; wrapMode: Text.WordWrap; color: page.t.dim
-                text: "Shows pretend devices and moving meters, so you can try every screen without hardware. Changes to pretend devices go nowhere; real devices still work as usual." }
+                text: qsTr("Shows pretend devices and moving meters, so you can try every screen without hardware. Changes to pretend devices go nowhere; real devices still work as usual.") }
         }
         Item { width: 1; height: 14 }
-        Txt { text: "Help"; font.pixelSize: 16; font.weight: Font.DemiBold }
+        Txt { text: qsTr("Help"); font.pixelSize: 16; font.weight: Font.DemiBold }
         Txt { width: parent.width; wrapMode: Text.WordWrap; color: page.t.dim
-            text: "Something not working? Make a report, copy it, and paste it on the bug page. It lists your versions, your gear and which switches are on. Nothing is sent by itself, and you see all of it first." }
+            text: qsTr("Something not working? Make a report, copy it, and paste it on the bug page. It lists your versions, your gear and which switches are on. Nothing is sent by itself, and you see all of it first.") }
         Row {
             spacing: 10
             PillButton {
-                objectName: "makereport"; text: helpReport.report === "" ? "Make a bug report" : "Make it again"
+                objectName: "makereport"; text: helpReport.report === "" ? qsTr("Make a bug report") : qsTr("Make it again")
                 onClicked: helpReport.report = diagnostics.app_report(page.reportFacts())
             }
-            PillButton { objectName: "showtour"; text: "Show me around again"; onClicked: page.showTour() }
+            PillButton { objectName: "showtour"; text: qsTr("Show me around again"); onClicked: page.showTour() }
         }
         ReportBox { id: helpReport; objectName: "appreport"; visible: report !== ""; width: Math.min(parent.width, 640) }
         Txt {
             visible: helpReport.visible
             width: Math.min(parent.width, 640); wrapMode: Text.WordWrap; color: page.t.dim; font.pixelSize: 12
-            text: "The bug page is on GitHub, where anyone can read what you write. You need a free GitHub account to post. Say what you did, what you expected and what happened instead."
+            text: qsTr("The bug page is on GitHub, where anyone can read what you write. You need a free GitHub account to post. Say what you did, what you expected and what happened instead.")
         }
         PillButton {
-            objectName: "openbugpage"; visible: helpReport.visible; text: "Open the bug page"
+            objectName: "openbugpage"; visible: helpReport.visible; text: qsTr("Open the bug page")
             onClicked: Qt.openUrlExternally("https://github.com/Fett-Ohart/Lantern-Audio/issues/new/choose")
         }
         Item { width: 1; height: 14 }
         Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: page.t.faint
-            text: "Lantern Audio is an independent app. It isn't made by or affiliated with Beacn." }
+            text: qsTr("Lantern Audio is an independent app. It isn't made by or affiliated with Beacn.") }
         Txt { objectName: "credits"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: page.t.faint
-            text: "Icons: Solar icons by 480 Design, CC BY 4.0 (creativecommons.org/licenses/by/4.0), turned into drawing paths for this app. Font: Manrope by The Manrope Project Authors, SIL Open Font License 1.1." }
+            text: qsTr("Icons: Solar icons by 480 Design, CC BY 4.0 (creativecommons.org/licenses/by/4.0), turned into drawing paths for this app. Font: Manrope by The Manrope Project Authors, SIL Open Font License 1.1.") }
     }
 }

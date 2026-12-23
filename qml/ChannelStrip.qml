@@ -33,7 +33,7 @@ Panel {
             MouseArea { id: chevArea; anchors.fill: parent; anchors.margins: -8; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: s.open() }
             activeFocusOnTab: true
             Accessible.role: Accessible.Button
-            Accessible.name: "Open " + s.ch.name
+            Accessible.name: qsTr("Open ") + s.ch.name
             Accessible.onPressAction: s.open()
             Keys.onSpacePressed: s.open()
             Keys.onReturnPressed: s.open()
@@ -62,7 +62,7 @@ Panel {
         MouseArea { id: lockArea; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: lockIcon.flip() }
         activeFocusOnTab: true
         Accessible.role: Accessible.CheckBox
-        Accessible.name: "Keep " + s.ch.name + " on every page of a Mix Create"
+        Accessible.name: qsTr("Keep ") + s.ch.name + qsTr(" on every page of a Mix Create")
         Accessible.checkable: true
         Accessible.checked: on
         Accessible.onPressAction: flip()
@@ -80,14 +80,14 @@ Panel {
         Fader {
             objectName: "fader:" + s.idx + ":you"
             value: s.ch.you; level: s.level; icon: "you"; muted: s.ch.youMuted; chan: s.cc
-            label: s.ch.name + ", your mix"
+            label: s.ch.name + qsTr(", your mix")
             onMoved: (v) => MixState.setLevel(s.idx, "you", v)
             onMuteToggled: MixState.toggleMute(s.idx, "you")
         }
         Fader {
             objectName: "fader:" + s.idx + ":stream"
             value: s.ch.stream; level: s.level * 0.97; icon: "stream"; muted: s.ch.streamMuted; selected: false; chan: s.cc
-            label: s.ch.name + ", stream mix"
+            label: s.ch.name + qsTr(", stream mix")
             onMoved: (v) => MixState.setLevel(s.idx, "stream", v)
             onMuteToggled: MixState.toggleMute(s.idx, "stream")
         }
@@ -99,7 +99,7 @@ Panel {
         MouseArea { anchors.fill: parent; anchors.margins: -6; cursorShape: Qt.PointingHandCursor; onClicked: MixState.setLinked(s.idx, !s.ch.linked) }
         activeFocusOnTab: true
         Accessible.role: Accessible.CheckBox
-        Accessible.name: "Link " + s.ch.name + "'s two mixes"
+        Accessible.name: qsTr("Link ") + s.ch.name + qsTr("'s two mixes")
         Accessible.checkable: true
         Accessible.checked: s.ch.linked
         Accessible.onPressAction: MixState.setLinked(s.idx, !s.ch.linked)
@@ -124,7 +124,7 @@ Panel {
                     color: index === 0 && s.idx <= 1 ? s.t.accent : s.t.dim }
             }
         }
-        Txt { visible: s.ch.apps.length === 0; text: "No apps yet"; font.pixelSize: 11; color: s.t.faint; anchors.centerIn: parent }
+        Txt { visible: s.ch.apps.length === 0; text: qsTr("No apps yet"); font.pixelSize: 11; color: s.t.faint; anchors.centerIn: parent }
     }
     Drop { x: 8; y: 392; width: parent.width - 16; model: s.ch.main ? MixState.mainKnob : MixState.knobChoices
         currentIndex: s.ch.knob; onActivated: (i) => MixState.chans.setProperty(s.idx, "knob", i) }

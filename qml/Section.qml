@@ -33,7 +33,7 @@ Panel {
             visible: sec.experimental
             width: expTag.implicitWidth + 18; height: 22; radius: 11; anchors.verticalCenter: parent.verticalCenter
             color: Qt.alpha(sec.t.accent2, 0.2)
-            Txt { id: expTag; anchors.centerIn: parent; text: "Experimental"; font.pixelSize: 11; color: sec.t.accent2 }
+            Txt { id: expTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: sec.t.accent2 }
         }
         Info { text: sec.help; name: sec.group || sec.title; anchors.verticalCenter: parent.verticalCenter }
     }
@@ -42,11 +42,11 @@ Panel {
         visible: sec.group !== ""
         objectName: "reset:" + sec.group
         anchors.right: parent.right; anchors.rightMargin: 14; y: 14
-        text: "Reset"; font.pixelSize: 11; color: resetArea.containsMouse ? sec.t.accent : sec.t.faint
+        text: qsTr("Reset"); font.pixelSize: 11; color: resetArea.containsMouse ? sec.t.accent : sec.t.faint
         MouseArea { id: resetArea; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: DeviceHub.reset_group(sec.group) }
         activeFocusOnTab: true
         Accessible.role: Accessible.Button
-        Accessible.name: "Reset " + sec.title
+        Accessible.name: qsTr("Reset ") + sec.title
         Accessible.onPressAction: DeviceHub.reset_group(sec.group)
         Keys.onSpacePressed: DeviceHub.reset_group(sec.group)
         Keys.onReturnPressed: DeviceHub.reset_group(sec.group)

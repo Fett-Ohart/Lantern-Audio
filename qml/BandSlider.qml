@@ -29,8 +29,8 @@ Item {
     function nudge(steps) { setValue(value + steps * 0.5) }
     activeFocusOnTab: true
     Accessible.role: Accessible.Slider
-    Accessible.name: bs.label !== "" ? bs.label : (bs.spec.label || "EQ band")
-    Accessible.description: (bs.value > 0 ? "+" : "") + bs.value.toFixed(1) + " dB"
+    Accessible.name: bs.label !== "" ? bs.label : (bs.spec.label || qsTr("EQ band"))
+    Accessible.description: (bs.value > 0 ? "+" : "") + bs.value.toFixed(1) + qsTr(" dB")
     Accessible.onIncreaseAction: nudge(1)
     Accessible.onDecreaseAction: nudge(-1)
     Keys.onUpPressed: nudge(1)

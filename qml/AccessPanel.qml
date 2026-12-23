@@ -30,34 +30,34 @@ Panel {
     Column {
         id: col
         x: 68; y: 20; width: box.width - 92; spacing: 10
-        Txt { objectName: "accesshead"; text: "Let Lantern Audio use your Beacn gear"; font.pixelSize: 17; font.weight: Font.DemiBold; width: parent.width; wrapMode: Text.WordWrap }
+        Txt { objectName: "accesshead"; text: qsTr("Let Lantern Audio use your Beacn gear"); font.pixelSize: 17; font.weight: Font.DemiBold; width: parent.width; wrapMode: Text.WordWrap }
         Txt {
             objectName: "accesswhy"
             width: parent.width; wrapMode: Text.WordWrap; color: box.t.dim
-            text: "Your computer keeps USB devices locked until you let an app use them. Lantern Audio needs this to read and change your Beacn gear's settings, without running as admin."
+            text: qsTr("Your computer keeps USB devices locked until you let an app use them. Lantern Audio needs this to read and change your Beacn gear's settings, without running as admin.")
         }
         Column {
             spacing: 4; width: parent.width
             Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: box.t.dim
-                text: "•  What changes: one small rule file that unlocks Beacn devices for you, and nothing else." }
+                text: qsTr("•  What changes: one small rule file that unlocks Beacn devices for you, and nothing else.") }
             Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: box.t.dim
-                text: "•  Your computer asks for your password once, in its own window." }
+                text: qsTr("•  Your computer asks for your password once, in its own window.") }
             Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: box.t.dim
-                text: "•  You can remove it any time in Settings." }
+                text: qsTr("•  You can remove it any time in Settings.") }
         }
         PillButton {
             objectName: "accessallow"
             visible: !box.ruleIn
             primary: true
             enabled: !UsbAccess.asking
-            text: UsbAccess.asking ? "Waiting for your password…" : "Allow Lantern Audio to use your Beacn gear"
+            text: UsbAccess.asking ? qsTr("Waiting for your password…") : qsTr("Allow Lantern Audio to use your Beacn gear")
             onClicked: UsbAccess.allow()
         }
         Txt {
             objectName: "accessreplug"
             visible: box.ruleIn && UsbAccess.outcome !== "done"
             width: parent.width; wrapMode: Text.WordWrap; color: box.t.text
-            text: "The rule is in place. Unplug your Beacn gear, plug it back in, then press Look again."
+            text: qsTr("The rule is in place. Unplug your Beacn gear, plug it back in, then press Look again.")
         }
         Txt {
             objectName: "accessnote"

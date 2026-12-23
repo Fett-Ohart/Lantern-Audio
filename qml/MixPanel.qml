@@ -53,12 +53,12 @@ Column {
                 Rectangle {
                     objectName: "mixexperimental"
                     width: expTag.width + 16; height: 22; radius: 11; color: Qt.alpha(panel.t.accent2, 0.18)
-                    Txt { id: expTag; anchors.centerIn: parent; text: "Experimental"; font.pixelSize: 11; color: panel.t.accent2 }
+                    Txt { id: expTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: panel.t.accent2 }
                 }
-                Txt { text: "Nobody has tried this on a real " + (panel.create ? "Mix Create" : "Mix") + " yet"; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+                Txt { text: qsTr("Nobody has tried this on a real ") + (panel.create ? qsTr("Mix Create") : qsTr("Mix")) + qsTr(" yet"); font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
             }
             Txt { width: parent.width; wrapMode: Text.WordWrap; color: panel.t.dim; font.pixelSize: 12
-                text: "It was built and tested on a simulated one. If its screen freezes or looks wrong, close Lantern Audio, unplug the device, plug it back in, and send a bug report from Settings. Other apps for it, like Beacn's own, can't use it while Lantern Audio is open." }
+                text: qsTr("It was built and tested on a simulated one. If its screen freezes or looks wrong, close Lantern Audio, unplug the device, plug it back in, and send a bug report from Settings. Other apps for it, like Beacn's own, can't use it while Lantern Audio is open.") }
         }
     }
 
@@ -66,10 +66,10 @@ Column {
     Flow {
         width: panel.width; spacing: 14
         Section {
-            title: "Its screen now"
+            title: qsTr("Its screen now")
             help: panel.create
-                ? "A live copy of the device's screen. Turn a knob for volume. Press it to mute, or hold it for half a second to swap your two listening devices. The button under each knob mutes too. The mix button switches between turning Your mix and the Stream mix, and the half-moon buttons go to the next four channels."
-                : "A live copy of the device's screen. Turn a knob for volume. Press it to mute, or hold it for half a second to swap your two listening devices. A Mix has four knobs, so it shows the first four channels in the list."
+                ? qsTr("A live copy of the device's screen. Turn a knob for volume. Press it to mute, or hold it for half a second to swap your two listening devices. The button under each knob mutes too. The mix button switches between turning Your mix and the Stream mix, and the half-moon buttons go to the next four channels.")
+                : qsTr("A live copy of the device's screen. Turn a knob for volume. Press it to mute, or hold it for half a second to swap your two listening devices. A Mix has four knobs, so it shows the first four channels in the list.")
             width: implicitWidth; height: implicitHeight
             Column {
                 spacing: 8
@@ -102,13 +102,13 @@ Column {
                             width: 120; spacing: 6
                             Row {
                                 anchors.horizontalCenter: parent.horizontalCenter; spacing: 3
-                                Small { text: "−"; name: "Knob " + (knobCol.index + 1) + " left"; objectName: "mixturn:" + knobCol.index + ":-"; onClicked: panel.input(panel.id, true, knobCol.index, -5) }
-                                Small { width: 44; text: "Press"; name: "Press knob " + (knobCol.index + 1); objectName: "mixknob:" + knobCol.index
+                                Small { text: "−"; name: "Knob " + (knobCol.index + 1) + qsTr(" left"); objectName: "mixturn:" + knobCol.index + ":-"; onClicked: panel.input(panel.id, true, knobCol.index, -5) }
+                                Small { width: 44; text: qsTr("Press"); name: "Press knob " + (knobCol.index + 1); objectName: "mixknob:" + knobCol.index
                                     onPushed: (down) => panel.input(panel.id, false, 8 + knobCol.index, down ? 1 : 0)
                                     // From the keyboard there's no holding.
                                     Keys.onSpacePressed: { pushed(true); pushed(false) }
                                     Keys.onReturnPressed: { pushed(true); pushed(false) } }
-                                Small { text: "+"; name: "Knob " + (knobCol.index + 1) + " right"; objectName: "mixturn:" + knobCol.index + ":+"; onClicked: panel.input(panel.id, true, knobCol.index, 5) }
+                                Small { text: "+"; name: "Knob " + (knobCol.index + 1) + qsTr(" right"); objectName: "mixturn:" + knobCol.index + ":+"; onClicked: panel.input(panel.id, true, knobCol.index, 5) }
                             }
                             Small {
                                 visible: panel.create
@@ -126,7 +126,7 @@ Column {
                     anchors.horizontalCenter: parent.horizontalCenter; spacing: 8
                     function tap(b) { panel.input(panel.id, false, b, 1); panel.input(panel.id, false, b, 0) }
                     Small { text: "‹"; name: "Page left"; objectName: "mixpage:left"; enabled: panel.deck.page > 0; onClicked: parent.tap(1) }
-                    Small { width: 130; text: panel.deck.stream ? "Turning: Stream" : "Turning: Yours"; name: "Switch mix"; objectName: "mixswitch"; onClicked: parent.tap(0) }
+                    Small { width: 130; text: panel.deck.stream ? qsTr("Turning: Stream") : qsTr("Turning: Yours"); name: "Switch mix"; objectName: "mixswitch"; onClicked: parent.tap(0) }
                     Small { text: "›"; name: "Page right"; objectName: "mixpage:right"; enabled: panel.deck.page + 1 < panel.deck.pages; onClicked: parent.tap(2) }
                 }
             }
@@ -134,8 +134,8 @@ Column {
 
         // ---- Which channels are on the knobs ----------------------------
         Section {
-            title: "Channels on the knobs"
-            help: "Tick the channels you want on the knobs and put them in order. Four fit at a time" + (panel.create ? "; the half-moon buttons go to the next four" : "") + ". A locked channel keeps its knob on every page (three at most)."
+            title: qsTr("Channels on the knobs")
+            help: qsTr("Tick the channels you want on the knobs and put them in order. Four fit at a time") + (panel.create ? qsTr("; the half-moon buttons go to the next four") : "") + qsTr(". A locked channel keeps its knob on every page (three at most).")
             width: 330; height: implicitHeight
             Column {
                 spacing: 4
@@ -150,15 +150,15 @@ Column {
                         readonly property bool locked: MixState.deckLock[modelData]
                         objectName: "deckrow:" + index
                         spacing: 6
-                        Toggle { objectName: "deckon:" + deckRow.modelData; checked: deckRow.on; helpName: deckName.text + " on the knobs"; onToggled: (on) => MixState.setOnDeck(deckRow.modelData, on); anchors.verticalCenter: parent.verticalCenter }
+                        Toggle { objectName: "deckon:" + deckRow.modelData; checked: deckRow.on; helpName: deckName.text + qsTr(" on the knobs"); onToggled: (on) => MixState.setOnDeck(deckRow.modelData, on); anchors.verticalCenter: parent.verticalCenter }
                         Txt { id: deckName; width: 128; elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter; color: deckRow.on ? panel.t.text : panel.t.faint
                             // The model row changes when a channel is renamed.
                             text: MixState.chans.get(deckRow.modelData).name }
-                        Small { text: "↑"; name: "Move " + deckName.text + " up"; objectName: "deckup:" + deckRow.modelData; enabled: deckRow.on && deckRow.index > 0; onClicked: MixState.moveOnDeck(deckRow.modelData, -1) }
-                        Small { text: "↓"; name: "Move " + deckName.text + " down"; objectName: "deckdown:" + deckRow.modelData; enabled: deckRow.on && deckRow.index + 1 < MixState.deck.length; onClicked: MixState.moveOnDeck(deckRow.modelData, 1) }
+                        Small { text: "↑"; name: "Move " + deckName.text + qsTr(" up"); objectName: "deckup:" + deckRow.modelData; enabled: deckRow.on && deckRow.index > 0; onClicked: MixState.moveOnDeck(deckRow.modelData, -1) }
+                        Small { text: "↓"; name: "Move " + deckName.text + qsTr(" down"); objectName: "deckdown:" + deckRow.modelData; enabled: deckRow.on && deckRow.index + 1 < MixState.deck.length; onClicked: MixState.moveOnDeck(deckRow.modelData, 1) }
                         Small {
                             visible: panel.create
-                            name: (deckRow.locked ? "Unlock " : "Lock ") + deckName.text; objectName: "decklock:" + deckRow.modelData
+                            name: (deckRow.locked ? qsTr("Unlock ") : qsTr("Lock ")) + deckName.text; objectName: "decklock:" + deckRow.modelData
                             enabled: deckRow.on && (deckRow.locked || MixState.lockedCount < MixState.maxLocked)
                             onClicked: MixState.setDeckLock(deckRow.modelData, !deckRow.locked)
                             Icon { anchors.centerIn: parent; name: "lock"; width: 14; height: 14; color: deckRow.locked ? panel.t.accent : panel.t.faint }
@@ -173,41 +173,41 @@ Column {
     Flow {
         width: panel.width; spacing: 14
         Section {
-            title: panel.create ? "Screen and buttons" : "Screen and knobs"; group: "display"; width: implicitWidth; height: implicitHeight
+            title: panel.create ? qsTr("Screen and buttons") : qsTr("Screen and knobs"); group: "display"; width: implicitWidth; height: implicitHeight
             Column {
                 spacing: 10
                 Row {
                     spacing: 10
-                    Knob { key: "display.brightness"; label: "Screen" }
-                    Knob { visible: panel.create; key: "buttons.brightness"; label: "Buttons" }
+                    Knob { key: "display.brightness"; label: qsTr("Screen") }
+                    Knob { visible: panel.create; key: "buttons.brightness"; label: qsTr("Buttons") }
                     Column { spacing: 6; anchors.verticalCenter: parent.verticalCenter
-                        Txt { text: "Dim the screen after"; font.pixelSize: 11; color: panel.t.dim }
+                        Txt { text: qsTr("Dim the screen after"); font.pixelSize: 11; color: panel.t.dim }
                         KeyDrop { key: "display.dim_after"; width: 160 }
-                        Txt { text: "Each step of a knob"; font.pixelSize: 11; color: panel.t.dim }
+                        Txt { text: qsTr("Each step of a knob"); font.pixelSize: 11; color: panel.t.dim }
                         KeyDrop { key: "knobs.speed"; width: 160 } }
                 }
-                Toggle { key: "display.meters"; label: "Show sound levels"; helpName: "mixmeters"
-                    help: "Small moving meters on the device's screen. The Mic's only moves while the Mixer or Mic page is open here, so your desktop doesn't show the mic as in use all day." }
+                Toggle { key: "display.meters"; label: qsTr("Show sound levels"); helpName: "mixmeters"
+                    help: qsTr("Small moving meters on the device's screen. The Mic's only moves while the Mixer or Mic page is open here, so your desktop doesn't show the mic as in use all day.") }
             }
         }
         Section {
             visible: panel.create
-            title: "Button lights"; group: "knobs"; width: implicitWidth; height: implicitHeight
-            help: "The button under a knob is lit in its channel's colour, and turns red while it's muting. Change a channel's colour on the Channel page."
+            title: qsTr("Button lights"); group: "knobs"; width: implicitWidth; height: implicitHeight
+            help: qsTr("The button under a knob is lit in its channel's colour, and turns red while it's muting. Change a channel's colour on the Channel page.")
             Column {
                 spacing: 8
-                Toggle { key: "buttons.follow"; label: "Match the channels' colours" }
+                Toggle { key: "buttons.follow"; label: qsTr("Match the channels' colours") }
                 Column {
                     visible: ({ r: DeviceHub.revision, v: DeviceHub.value("buttons.follow") }).v !== 1
                     spacing: 8
                     Repeater {
                         model: 4
                         Column { required property int index; spacing: 4
-                            Txt { text: "Button " + (parent.index + 1); font.pixelSize: 11; color: panel.t.dim }
+                            Txt { text: qsTr("Button ") + (parent.index + 1); font.pixelSize: 11; color: panel.t.dim }
                             Swatches { key: "knob" + (parent.index + 1) + ".color" } }
                     }
                 }
-                Txt { text: "Mix and page buttons"; font.pixelSize: 11; color: panel.t.dim }
+                Txt { text: qsTr("Mix and page buttons"); font.pixelSize: 11; color: panel.t.dim }
                 Swatches { key: "buttons.color" }
             }
         }

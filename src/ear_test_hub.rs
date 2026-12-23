@@ -159,7 +159,7 @@ impl qobject::EarTest {
 
     fn fail(mut self: Pin<&mut Self>, why: &str) {
         self.as_mut().stop();
-        self.set_problem(QString::from(why));
+        self.set_problem(QString::from(&crate::lang::t(why)));
     }
 
     /// Have a stream to this output, or say why not.

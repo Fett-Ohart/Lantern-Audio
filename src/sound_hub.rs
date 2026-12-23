@@ -708,7 +708,7 @@ impl qobject::SoundHub {
             }
             Err(e) => {
                 log::warn!("couldn't write {}: {e}", path.display());
-                self.as_mut().set_problem(QString::from(NOT_WRITTEN));
+                self.as_mut().set_problem(QString::from(&crate::lang::t(NOT_WRITTEN)));
             }
         }
     }
@@ -720,7 +720,7 @@ impl qobject::SoundHub {
             self.as_mut().rs().remeter = true;
         }
         if let Some(p) = r.problem {
-            self.as_mut().set_problem(QString::from(&p));
+            self.as_mut().set_problem(QString::from(&crate::lang::t(&p)));
         }
         // The restart the person asked for was moments ago (the worker only
         // says so within SETTLE of a restart that worked), so a failed read
@@ -737,7 +737,7 @@ impl qobject::SoundHub {
                 return;
             }
             self.as_mut().set_state(QString::from("missing"));
-            self.as_mut().set_problem(QString::from(NOT_FOUND));
+            self.as_mut().set_problem(QString::from(&crate::lang::t(NOT_FOUND)));
             return;
         };
         if sg::pipewire_restarted(&self.rust().graph, &g) {
@@ -791,7 +791,7 @@ impl qobject::SoundHub {
         self.as_mut().set_mic_from(QString::from(mic_after.as_deref().unwrap_or("")));
         self.as_mut().set_apps_json(QString::from(&serde_json::Value::Array(apps).to_string()));
         self.as_mut().set_port_json(QString::from(&port));
-        if state != "missing" && self.problem().to_string() == NOT_FOUND {
+        if state != "missing" && self.problem().to_string() == crate::lang::t(NOT_FOUND) {
             self.as_mut().set_problem(QString::default());
         }
         if std::mem::take(&mut self.as_mut().rs().remeter) && self.rust().metering && !selftest() {
@@ -838,7 +838,7 @@ impl qobject::SoundHub {
 
     pub fn set_enabled_by_user(mut self: Pin<&mut Self>, on: bool) -> bool {
         let Some(path) = self.rust().config.clone() else {
-            self.as_mut().set_problem(QString::from(NOT_WRITTEN));
+            self.as_mut().set_problem(QString::from(&crate::lang::t(NOT_WRITTEN)));
             return false;
         };
         if !on && *self.default_outputs() {
@@ -859,7 +859,7 @@ impl qobject::SoundHub {
         let ok = matches!(result, Ok(true));
         if !ok {
             self.as_mut().set_enabled(path.exists());
-            self.as_mut().set_problem(QString::from(NOT_WRITTEN));
+            self.as_mut().set_problem(QString::from(&crate::lang::t(NOT_WRITTEN)));
         } else {
             self.as_mut().set_problem(QString::default());
         }

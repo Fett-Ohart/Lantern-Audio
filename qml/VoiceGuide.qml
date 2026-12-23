@@ -47,10 +47,10 @@ Column {
     Txt {
         objectName: "voiceguide"
         width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: guide.word === "loud" ? guide.t.danger : guide.t.dim
-        text: guide.muted ? "Your mic is muted."
-            : guide.word === "quiet" ? "A bit quiet. Turn Input gain up, or sit closer."
-            : guide.word === "good" ? "Good. That's a comfortable level."
-            : guide.word === "loud" ? "Too loud. Turn Input gain down a little."
-            : "Talk normally, and aim for the marked part."
+        text: guide.muted ? qsTr("Your mic is muted.")
+            : guide.word === "quiet" ? qsTr("A bit quiet. Turn Input gain up, or sit closer.")
+            : guide.word === "good" ? qsTr("Good. That's a comfortable level.")
+            : guide.word === "loud" ? qsTr("Too loud. Turn Input gain down a little.")
+            : qsTr("Talk normally, and aim for the marked part.")
     }
 }

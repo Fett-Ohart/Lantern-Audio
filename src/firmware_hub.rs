@@ -284,7 +284,7 @@ impl qobject::FirmwareBackup {
     fn finish(mut self: Pin<&mut Self>, id: &str, outcome: &str, note: &str, folder: &str) {
         self.as_mut().set_for_id(QString::from(id));
         self.as_mut().set_folder_name(QString::from(folder));
-        self.as_mut().set_note(QString::from(note));
+        self.as_mut().set_note(QString::from(&crate::lang::t(note)));
         self.as_mut().set_outcome(QString::from(outcome));
     }
 

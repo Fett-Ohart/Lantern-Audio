@@ -31,7 +31,7 @@ ApplicationWindow {
     minimumWidth: 900
     minimumHeight: 560
     visible: false               // shown once settings are read; see startUp()
-    title: "Lantern Audio" + (diagnostics.build_label() !== "" ? " (" + diagnostics.build_label() + ")" : "")
+    title: qsTr("Lantern Audio") + (diagnostics.build_label() !== "" ? " (" + diagnostics.build_label() + ")" : "")
     // See-through, so our own title bar can draw a soft shadow round the
     // window. Everything inside is painted by `root`.
     color: "transparent"
@@ -99,7 +99,7 @@ ApplicationWindow {
         onShow_requested: window.showFromTray()
         // Another program on this PC, only while Settings allows it.
         onAsked: (act) => answer = settings.remote_control ? remote.act(act)
-            : "no Turn on \"Let other programs on this PC control Lantern Audio\" in Settings first."
+            : qsTr("no Turn on \"Let other programs on this PC control Lantern Audio\" in Settings first.")
     }
     RemoteBridge { id: remote; objectName: "remotebridge"; demo: settings.demo; onShowWindow: window.showFromTray() }
     Connections { target: ShortcutKeys; function onPressed(act) { remote.act(act) } }
@@ -135,7 +135,7 @@ ApplicationWindow {
     // calls the functions below). Elsewhere Qt's tray is used.
     property string trayKind: diagnostics.tray_kind()
     property bool ownTrayHost: diagnostics.tray_host()
-    readonly property string trayToggleText: (window.visible && window.visibility !== Window.Minimized) ? "Hide Lantern Audio" : "Show Lantern Audio"
+    readonly property string trayToggleText: (window.visible && window.visibility !== Window.Minimized) ? qsTr("Hide Lantern Audio") : qsTr("Show Lantern Audio")
     readonly property bool trayDemoOn: settings.demo
     function trayToggleDemo() { window.setDemo(!settings.demo) }
     property bool quitting: false
@@ -209,7 +209,7 @@ ApplicationWindow {
         delegate: Platform.SystemTrayIcon {
             visible: true
             icon.source: "qrc:/qt/qml/LanternAudio/assets/lantern-64.png"
-            tooltip: "Lantern Audio"
+            tooltip: qsTr("Lantern Audio")
             onActivated: (reason) => {
                 if (reason === Platform.SystemTrayIcon.Trigger || reason === Platform.SystemTrayIcon.DoubleClick) window.toggleFromTray()
             }
@@ -219,13 +219,13 @@ ApplicationWindow {
                     onTriggered: window.toggleFromTray()
                 }
                 Platform.MenuItem {
-                    text: "Demo mode"
+                    text: qsTr("Demo mode")
                     checkable: true
                     checked: window.trayDemoOn
                     onTriggered: window.trayToggleDemo()
                 }
                 Platform.MenuSeparator {}
-                Platform.MenuItem { text: "Quit Lantern Audio"; onTriggered: window.quitApp() }
+                Platform.MenuItem { text: qsTr("Quit Lantern Audio"); onTriggered: window.quitApp() }
             }
         }
     }
@@ -308,7 +308,7 @@ ApplicationWindow {
             worst = Math.max(worst, frameTime)
             if (elapsed >= 1.0) {
                 console.info("LANTERN_FPS " + (frames / elapsed).toFixed(1)
-                            + " worst_frame_ms " + (worst * 1000).toFixed(1))
+                            + " worst_frame_ms " + (worst * 1000).toFixed(1)) // not text
                 frames = 0; elapsed = 0; worst = 0
             }
         }
@@ -369,7 +369,7 @@ ApplicationWindow {
                     id: navRep
                     // [icon, name, page number]. Link sits after Routing; its page
                     // number comes after Settings so older page numbers stay put.
-                    model: [["mixer", "Mixer", 0], ["device", "Devices", 1], ["strip", "Channel", 2], ["mic", "Mic", 3], ["headphones", "Headphones", 4], ["route", "Routing", 5], ["link", "Lantern Link", 7], ["gear", "Settings", 6]]
+                    model: [["mixer", qsTr("Mixer"), 0], ["device", qsTr("Devices"), 1], ["strip", qsTr("Channel"), 2], ["mic", qsTr("Mic"), 3], ["headphones", qsTr("Headphones"), 4], ["route", qsTr("Routing"), 5], ["link", qsTr("Lantern Link"), 7], ["gear", qsTr("Settings"), 6]]
                     Rectangle {
                         id: navItem
                         required property var modelData
@@ -418,10 +418,10 @@ ApplicationWindow {
                     color: hideArea.containsMouse ? Qt.alpha(window.t.text, 0.06) : "transparent"
                     Icon { anchors.centerIn: parent; name: "tray"; width: 22; height: 22; lw: 1.8; color: hideArea.containsMouse ? window.t.accent : window.t.faint }
                     MouseArea { id: hideArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: window.hideToTray() }
-                    ToolTip.visible: hideArea.containsMouse || hideButton.activeFocus; ToolTip.delay: 500; ToolTip.text: "Hide to the tray"
+                    ToolTip.visible: hideArea.containsMouse || hideButton.activeFocus; ToolTip.delay: 500; ToolTip.text: qsTr("Hide to the tray")
                     activeFocusOnTab: true
                     Accessible.role: Accessible.Button
-                    Accessible.name: "Hide to the tray"
+                    Accessible.name: qsTr("Hide to the tray")
                     Accessible.onPressAction: window.hideToTray()
                     Keys.onSpacePressed: window.hideToTray()
                     Keys.onReturnPressed: window.hideToTray()
@@ -436,7 +436,7 @@ ApplicationWindow {
                     visible: settings.demo
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: 60; height: 22; radius: 11; color: Qt.alpha(window.t.accent2, 0.2)
-                    Txt { anchors.centerIn: parent; text: "Demo"; font.pixelSize: 11; color: window.t.accent2 }
+                    Txt { anchors.centerIn: parent; text: qsTr("Demo"); font.pixelSize: 11; color: window.t.accent2 }
                 }
             }
         }
@@ -479,6 +479,9 @@ ApplicationWindow {
                 onShowTour: window.tourAgain = true
                 shortcutKeys: settings.shortcut_keys
                 onShortcutKeysPicked: (on) => window.setShortcutKeys(on)
+                language: settings.language
+                languages: JSON.parse(settings.languages_json)
+                onLanguagePicked: (code) => { settings.language = code; settings.save() }
                 remoteControl: settings.remote_control
                 onRemoteControlPicked: (on) => { settings.remote_control = on; settings.save() }
                 demo: settings.demo
@@ -541,14 +544,14 @@ ApplicationWindow {
                     id: askCol
                     x: 18; y: 14; width: parent.width - 36; spacing: 8
                     Txt { width: parent.width; wrapMode: Text.WordWrap; font.weight: Font.DemiBold; font.pixelSize: 14
-                        text: "Turn on phantom power (48 V)?" }
+                        text: qsTr("Turn on phantom power (48 V)?") }
                     Txt { objectName: "phantomask:text"; width: parent.width; wrapMode: Text.WordWrap; color: window.t.dim; font.pixelSize: 12
-                        text: "The profile “" + DeviceHub.phantom_question + "” uses it. Condenser mics need it, but some older ribbon mics can be harmed by it. If you're not sure which mic is plugged in, leave it off." }
+                        text: qsTr("The profile “") + DeviceHub.phantom_question + qsTr("” uses it. Condenser mics need it, but some older ribbon mics can be harmed by it. If you're not sure which mic is plugged in, leave it off.") }
                     // Right-aligned, in reading order, so Tab goes left to right.
                     Row {
                         spacing: 8; x: parent.width - width
-                        PillButton { objectName: "phantomask:off"; text: "Leave it off"; onClicked: { window.focusPast(phantomAsk); DeviceHub.answer_phantom(false) } }
-                        PillButton { objectName: "phantomask:on"; text: "Turn it on"; primary: true; onClicked: { window.focusPast(phantomAsk); DeviceHub.answer_phantom(true) } }
+                        PillButton { objectName: "phantomask:off"; text: qsTr("Leave it off"); onClicked: { window.focusPast(phantomAsk); DeviceHub.answer_phantom(false) } }
+                        PillButton { objectName: "phantomask:on"; text: qsTr("Turn it on"); primary: true; onClicked: { window.focusPast(phantomAsk); DeviceHub.answer_phantom(true) } }
                     }
                 }
             }
@@ -585,7 +588,7 @@ ApplicationWindow {
                     MouseArea { anchors.fill: parent; anchors.margins: -8; cursorShape: Qt.PointingHandCursor; onClicked: noticeClose.hide() }
                     activeFocusOnTab: true
                     Accessible.role: Accessible.Button
-                    Accessible.name: "Hide this note"
+                    Accessible.name: qsTr("Hide this note")
                     Accessible.onPressAction: noticeClose.hide()
                     Keys.onSpacePressed: noticeClose.hide()
                     Keys.onReturnPressed: noticeClose.hide()
