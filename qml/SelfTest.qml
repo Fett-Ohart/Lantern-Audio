@@ -494,6 +494,7 @@ Item {
             check("the listening device list holds only real outputs", outs.length === 2 && outs.indexOf("Speakers") >= 0 && outs.indexOf("Beacn Studio headphones") >= 0, outs.join(", "))
         })
         step("second port routing", function () {
+            check("the Routing page offers the Studio's second port on either computer", find("routingport").found && find("routingport:out") !== null)
             var p = JSON.parse(SoundHub.port_json)
             check("the Studio's second port is found in the computer's sound", p.found && p.outMix === -1 && p.inChannel === -1 && !p.echo, SoundHub.port_json)
             SoundHub.pick_port_out(4)
@@ -519,6 +520,15 @@ Item {
             SoundHub.set_rate_choice("auto")
             check("the second port's sound plays nowhere again", SoundHub.saved_config().indexOf("node.name = \"lantern_audio.portin.out\"\n        target.object = \"lantern_audio.off\"") >= 0)
         })
+        step("", function () { SoundHub.pick_port_out(4); win.page = 5 })
+        wait()
+        step("", function () {
+            check("the Routing page shows the second port outside demo mode", shown(find("routingport")) && find("routingport:out").currentText === "Recording 3")
+            st.pageItem(5).contentY = st.pageItem(5).contentHeight - st.pageItem(5).height
+        })
+        shot("midnight-routing-second-port")
+        step("", function () { SoundHub.pick_port_out(-1); st.pageItem(5).contentY = 0; win.page = 6 })
+        wait()
         step("", function () { var sp = st.pageItem(6); sp.contentY = Math.max(0, find("soundswitch").mapToItem(sp.contentItem, 0, 0).y - 140) })
         shot("midnight-settings-sound-on")
         step("", function () { st.pageItem(6).contentY = 0 })

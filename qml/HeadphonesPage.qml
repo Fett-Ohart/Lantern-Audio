@@ -22,15 +22,6 @@ Item {
     // changed yet; experimental until a real Studio has been tried.
     readonly property bool hasPort: ({ r: DeviceHub.revision, v: DeviceHub.has("studio.driverless") }).v
     readonly property var port: JSON.parse(DeviceHub.second_port_json || "{}")
-    // Where sound goes to and from the second port (Lantern Audio's own
-    // routing through PipeWire; nothing is sent to the Studio for this).
-    readonly property var portRoutes: JSON.parse(SoundHub.port_json || "{}")
-    readonly property var mixNames: ["Your mix", "Stream mix", "Voice chat mic", "Recording 2", "Recording 3"]
-    readonly property var channelNames: {
-        var m = JSON.parse(SoundHub.mixer_json || "{}")
-        var n = (m.names || []).slice(2, 9)
-        return n.length === 7 ? n : ["Chat", "Music", "Browser", "Game", "System", "Extra 1", "Extra 2"]
-    }
     // Driverless mode waiting for a yes: 1 to turn on, 0 to turn off, -1 none.
     property int askDriverless: -1
     onVisibleChanged: if (!visible) askDriverless = -1
@@ -150,43 +141,7 @@ Item {
                         Toggle { key: "studio.link_monitor"; label: "Hear the second port in your headphones"; anchors.verticalCenter: parent.verticalCenter }
                         Knob { key: "studio.link_monitor_volume"; label: "Its volume"; size: 46; active: page.onOff("studio.link_monitor") === "On" }
                     }
-                    Grid {
-                        columns: 2; columnSpacing: 16; rowSpacing: 8
-                        Txt { text: "Send to the second port"; height: 30; verticalAlignment: Text.AlignVCenter }
-                        Drop {
-                            objectName: "port:out"
-                            width: 220; implicitHeight: 30; size: 12; textColor: page.t.text
-                            model: ["Nothing"].concat(page.mixNames)
-                            currentIndex: (page.portRoutes.outMix === undefined ? -1 : page.portRoutes.outMix) + 1
-                            onActivated: (i) => SoundHub.pick_port_out(i - 1)
-                        }
-                        Txt { text: "Play the second port's sound in"; height: 30; verticalAlignment: Text.AlignVCenter }
-                        Drop {
-                            objectName: "port:in"
-                            width: 220; implicitHeight: 30; size: 12; textColor: page.t.text
-                            model: ["Nowhere"].concat(page.channelNames)
-                            // The mixer counts Chat as 2; the list has "Nowhere" first.
-                            currentIndex: page.portRoutes.inChannel > 1 ? page.portRoutes.inChannel - 1 : 0
-                            onActivated: (i) => SoundHub.pick_port_in(i === 0 ? -1 : i + 1)
-                        }
-                    }
-                    Txt {
-                        objectName: "port:routenote"
-                        width: parent.width; wrapMode: Text.Wrap; font.pixelSize: 12
-                        color: page.portRoutes.echo || page.portRoutes.rate === 48000 ? page.t.danger : page.t.dim
-                        visible: text !== ""
-                        text: page.portRoutes.found && page.portRoutes.rate === 48000 ? "Sample rate is set to 48 kHz in Settings, so the second port's sound may stop. Automatic or 96 kHz there fixes it."
-                              : SoundHub.state !== "on" ? "Sending and playing the second port's sound works once Sound devices is on in Settings."
-                              : !page.portRoutes.found ? "Your computer's sound settings don't show the Studio's second port yet. Pick the Studio's \"Link\" profile in your sound settings (older Linux versions don't have it)."
-                              : page.portRoutes.echo ? "The channel the second port plays in is ticked for the mix you send to it, so the second computer hears itself. Untick it on the Routing page, or pick another channel or mix."
-                              : ""
-                    }
-                    Txt {
-                        objectName: "port:rate"
-                        visible: page.portRoutes.found && page.portRoutes.rate === 96000
-                        text: "Your computer's sound runs at 96 kHz while the second port is plugged in, which the Studio needs."
-                        width: parent.width; wrapMode: Text.Wrap; font.pixelSize: 12; color: page.t.dim
-                    }
+                    PortRoutes { width: parent.width }
                     Txt {
                         objectName: "port:status"
                         font.weight: Font.DemiBold

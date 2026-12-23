@@ -22,9 +22,10 @@ Flickable {
         var o = Array.isArray(a) ? a.find(x => x.name === SoundHub.listen_on) : undefined
         return o && o.label ? o.label : SoundHub.listen_on
     }
-    contentWidth: Math.max(width, 1220); contentHeight: Math.max(height, 560)
+    contentWidth: Math.max(width, 1220); contentHeight: Math.max(height, 560, portPanel.visible ? portPanel.y + portPanel.height + 24 : 0)
     clip: true; boundsBehavior: Flickable.StopAtBounds
     ScrollBar.horizontal: ScrollBar { policy: page.contentWidth > page.width ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
+    ScrollBar.vertical: ScrollBar { policy: page.contentHeight > page.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
 
     Txt { x: 24; y: 18; text: "Routing"; font.pixelSize: 24; font.weight: Font.Bold }
     Txt { x: 24; y: 52; text: "Tick a box to send a channel to a mix. Main Out is always the sum of what you tick."; color: page.t.dim }
@@ -76,6 +77,24 @@ Flickable {
                 }
             }
         }
+    }
+    // A Beacn Studio's second port, on either computer: shown when its
+    // sound devices are there.
+    Panel {
+        id: portPanel
+        objectName: "routingport"
+        readonly property bool found: !!JSON.parse(SoundHub.port_json || "{}").found
+        visible: found && !page.demo
+        x: 24; y: 86 + MixState.routes.count * 56 + 124; width: 1180; height: portBox.height + 58
+        Row {
+            x: 16; y: 14; spacing: 8
+            Txt { text: "Beacn Studio second port"; font.pixelSize: 14; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+            Rectangle {
+                width: rTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18); anchors.verticalCenter: parent.verticalCenter
+                Txt { id: rTag; anchors.centerIn: parent; text: "Experimental"; font.pixelSize: 11; color: page.t.accent2 }
+            }
+        }
+        PortRoutes { id: portBox; tag: "routingport"; x: 16; y: 46; width: parent.width - 32 }
     }
     Txt {
         x: 24; y: 86 + MixState.routes.count * 56 + 84; width: 1100; wrapMode: Text.WordWrap; color: page.t.faint; font.pixelSize: 12
