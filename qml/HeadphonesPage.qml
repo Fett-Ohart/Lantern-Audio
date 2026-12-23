@@ -100,6 +100,8 @@ Item {
                 Column {
                     id: eqParts
                     spacing: 12
+                    EqPresets { which: "headphones"
+                        help: "Starting points for what you listen to. Picking one replaces the EQ below for both ears; Undo brings yours back. It changes only your headphones, not what others hear." }
                     Toggle {
                         id: linkSwitch
                         objectName: "toggle:headphones.eq.linked"
@@ -129,18 +131,23 @@ Item {
                 title: "Headphone EQ"; group: "headphones.eq"
                 help: "Changes how things sound in your headphones only. It doesn't change what others hear."
                 width: Math.min(col.width, 900); height: implicitHeight
-                Row {
-                    spacing: 30
-                    Repeater {
-                        model: [["bass", "Bass"], ["mids", "Mids"], ["treble", "Treble"]]
-                        Column {
-                            id: tone
-                            required property var modelData
-                            spacing: 8
-                            Toggle { key: "headphones.eq." + tone.modelData[0] + ".on"; label: tone.modelData[1] }
-                            BandSlider { key: "headphones.eq." + tone.modelData[0] + ".amount" }
+                Column {
+                    spacing: 12
+                    EqPresets { which: "headphones"
+                        help: "Starting points for what you listen to. Picking one replaces the EQ below for both ears; Undo brings yours back. It changes only your headphones, not what others hear." }
+                    Row {
+                        spacing: 30
+                        Repeater {
+                            model: [["bass", "Bass"], ["mids", "Mids"], ["treble", "Treble"]]
+                            Column {
+                                id: tone
+                                required property var modelData
+                                spacing: 8
+                                Toggle { key: "headphones.eq." + tone.modelData[0] + ".on"; label: tone.modelData[1] }
+                                BandSlider { key: "headphones.eq." + tone.modelData[0] + ".amount" }
+                            }
                         }
-                    }
+                }
                 }
             }
         }

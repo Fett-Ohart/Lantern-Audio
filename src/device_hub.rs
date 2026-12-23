@@ -78,6 +78,27 @@ pub mod qobject {
         #[qsignal]
         fn ear_warning(self: Pin<&mut DeviceHub>, what: QString);
 
+        /// The ready-made EQs for "headphones" or "voice", as a JSON list of
+        /// names and what each is for.
+        #[qinvokable]
+        fn eq_presets(self: &DeviceHub, which: &QString) -> QString;
+
+        /// The ready-made EQ the picked device has now, or "" when it's the
+        /// person's own.
+        #[qinvokable]
+        fn eq_preset(self: &DeviceHub, which: &QString) -> QString;
+
+        /// Put a ready-made EQ on the picked device.
+        #[qinvokable]
+        fn use_eq_preset(self: Pin<&mut DeviceHub>, which: &QString, name: &QString) -> bool;
+
+        /// Go back to the EQ from before a ready-made one was picked.
+        #[qinvokable]
+        fn can_undo_eq(self: &DeviceHub, which: &QString) -> bool;
+
+        #[qinvokable]
+        fn undo_eq(self: Pin<&mut DeviceHub>, which: &QString) -> bool;
+
         /// Put a group of settings back to their defaults.
         #[qinvokable]
         fn reset_group(self: Pin<&mut DeviceHub>, group: &QString) -> i32;
@@ -163,6 +184,7 @@ pub mod qobject {
 }
 
 use crate::device_api::DeviceKind;
+use crate::eq_presets::For;
 use crate::hub::{EarNote, Hub};
 use crate::profiles::ProfileStore;
 use std::path::{Path, PathBuf};
@@ -433,6 +455,35 @@ impl qobject::DeviceHub {
                 false
             }
         }
+    }
+
+    pub fn eq_presets(&self, which: &QString) -> QString {
+        let list = For::from_code(&which.to_string()).map(For::presets).unwrap_or_default();
+        let list: Vec<_> = list.iter().map(|p| serde_json::json!({ "name": p.name, "about": p.about })).collect();
+        QString::from(&serde_json::Value::Array(list).to_string())
+    }
+
+    pub fn eq_preset(&self, which: &QString) -> QString {
+        let found = self.current().zip(For::from_code(&which.to_string())).and_then(|(id, w)| self.hub().eq_preset(&id, w));
+        QString::from(found.unwrap_or(""))
+    }
+
+    pub fn use_eq_preset(mut self: Pin<&mut Self>, which: &QString, name: &QString) -> bool {
+        let Some((id, w)) = self.current().zip(For::from_code(&which.to_string())) else { return false };
+        let ok = self.as_mut().hub_mut().use_eq_preset(&id, w, &name.to_string());
+        self.publish();
+        ok
+    }
+
+    pub fn can_undo_eq(&self, which: &QString) -> bool {
+        self.current().zip(For::from_code(&which.to_string())).is_some_and(|(id, w)| self.hub().can_undo_eq(&id, w))
+    }
+
+    pub fn undo_eq(mut self: Pin<&mut Self>, which: &QString) -> bool {
+        let Some((id, w)) = self.current().zip(For::from_code(&which.to_string())) else { return false };
+        let ok = self.as_mut().hub_mut().undo_eq(&id, w);
+        self.publish();
+        ok
     }
 
     pub fn reset_group(mut self: Pin<&mut Self>, group: &QString) -> i32 {

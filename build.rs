@@ -55,6 +55,7 @@ fn main() {
                 "qml/EqEditor.qml",
                 "qml/ViewPick.qml",
                 "qml/EqGraph.qml",
+                "qml/EqPresets.qml",
                 "qml/DevicePicker.qml",
                 "qml/EmptyState.qml",
                 "qml/LightRing.qml",

@@ -1086,6 +1086,16 @@ Item {
             DeviceHub.select(studio)
             st.pageItem(3).tab = 0
         })
+        step("ready-made voice EQ", function () {
+            var d = find("eqpreset:voice")
+            check("ready-made voice EQs show on the Mic page", shown(d) && d.count === 7, d.count)
+            d.activated(1)
+            check("a voice EQ goes on the mic", d.displayText === "Deeper voice" && near(v("eq.band3.gain"), -3) && near(v("eq.band1.freq"), 70), d.displayText)
+            find("knob:eq.band" + find("eqgraph:eq").picked + ".freq").nudge(1)
+            check("changing a band makes it your own again", d.displayText === "Your own")
+            find("eqpreset:undo:voice").go()
+        })
+        wait()
         step("", function () { win.page = 4 })
         wait(); wait()
         step("headphones", function () {
@@ -1110,6 +1120,25 @@ Item {
             st.pageItem(4).setLinked(false)
         })
         wait()
+        // Ready-made EQs (eq_presets.rs).
+        step("ready-made headphone EQ", function () {
+            var d = find("eqpreset:headphones")
+            check("your own EQ isn't called a ready-made one", d.displayText === "Your own" && d.currentIndex === -1, d.displayText)
+            st.gainBefore = v("headphones.eq.left.band4.gain")
+            d.activated(1)
+            check("picking More bass shows it", d.displayText === "More bass" && find("eqpreset:about:headphones").text !== "", d.displayText)
+            check("its bass rises a little at a time", near(v("headphones.eq.left.band1.gain"), 3) && DeviceHub.ramping, v("headphones.eq.left.band1.gain"))
+        })
+        waitFor("the ready-made EQ goes on both ears", function () { return near(v("headphones.eq.left.band1.gain"), 5) && near(v("headphones.eq.right.band1.gain"), 5) })
+        wait()
+        shot("headphones-preset")
+        step("", function () {
+            check("a ready-made EQ can be undone", shown(find("eqpreset:undo:headphones")))
+            find("eqpreset:undo:headphones").go()
+        })
+        waitFor("Undo brings your own EQ back", function () { return near(v("headphones.eq.left.band4.gain"), st.gainBefore) && find("eqpreset:headphones").displayText === "Your own" && !shown(find("eqpreset:undo:headphones")) },
+                function () { return v("headphones.eq.left.band4.gain") + " " + st.gainBefore })
+
         // Looking after the listener's ears (hearing.rs).
         step("hearing notes", function () {
             var hp = st.pageItem(4)

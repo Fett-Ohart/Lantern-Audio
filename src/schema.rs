@@ -101,7 +101,6 @@ pub const EQ_BANDS: usize = 9;
 /// 6) have a gain of their own; `qml/EqGraph.qml` follows the same order.
 pub const EQ_TYPES: &[&str] = &["Not set", "High cut", "Low cut", "Notch", "Bell", "Low shelf", "High shelf"];
 const SIMPLE_ADVANCED: &[&str] = &["Simple", "Advanced"];
-const VOICE_PRESETS: &[&str] = &["Natural", "Broadcast", "Bright", "Warm", "Custom"];
 const MIC_LIGHT_MODES: &[&str] =
     &["Solid", "Spectrum", "Gradient", "Ring follows your voice", "Meter up", "Meter down", "Random sparkle", "Sparkle meter"];
 const STUDIO_LIGHT_MODES: &[&str] = &["Solid", "Peak meter", "Spectrum"];
@@ -172,9 +171,8 @@ fn eq_bands(prefix: &str, group: &'static str) -> Vec<SettingSpec> {
 ///
 /// These follow what the devices themselves hold (from beacn-lib's list of
 /// device messages): the same names, ranges and choices. `crate::beacn_model`
-/// ties each key to the device's own message. A few keys (`mic.preset`,
-/// `mic.mute`) are kept by the app itself, because the device has no such
-/// setting.
+/// ties each key to the device's own message. `mic.mute` is kept by the app
+/// itself, because the device has no such setting.
 fn voice_specs(studio: bool) -> Vec<SettingSpec> {
     let mut v = vec![
         if studio {
@@ -183,7 +181,6 @@ fn voice_specs(studio: bool) -> Vec<SettingSpec> {
             f("mic.gain", "Input gain", "mic", 3.0, 20.0, 1.0, "dB", 12.0)
         },
         f("mic.output_gain", "Level to the computer", "mic", 0.0, 12.0, 0.5, "dB", 0.0),
-        c("mic.preset", "Voice preset", "mic", VOICE_PRESETS, 0),
         b("mic.mute", "Mute", "mic", false),
     ];
     if studio {

@@ -12,6 +12,7 @@
 use crate::beacn_model::{self, APP_KEPT, Change, DeviceSettings, NOT_ON_FIRMWARE, has_key, path_and_value};
 use crate::demo_backend::DemoBackend;
 use crate::device_api::{DeviceBackend, DeviceError, DeviceEvent, DeviceInfo, DeviceKind};
+use crate::eq_presets::{Band, For, as_tones};
 use crate::hearing;
 use crate::profiles::{Profile, ProfileStore, keepable};
 use crate::schema::{spec_for, specs_for};
@@ -309,6 +310,8 @@ pub struct Hub {
     /// True while many settings go on a device at once, so the ears are
     /// brought together once at the end and not half-way through.
     bulk: bool,
+    /// The EQ a ready-made one replaced, for Undo: per device, and per EQ.
+    eq_before: HashMap<(String, For), Vec<(String, f64)>>,
     /// Profiles that want phantom power on: each device and the profile's
     /// name. They wait for the person to say yes in the window. One entry
     /// per device, so a profile put on two Studios asks for both.
@@ -436,6 +439,8 @@ impl Hub {
 
     pub fn usb_gone(&mut self, id: &str) {
         self.scan.remove(id);
+        self.ramp.retain(|r| r.id != id);
+        self.eq_before.retain(|(d, _), _| d != id);
         self.fix_current();
     }
 
@@ -634,6 +639,8 @@ impl Hub {
     fn apply_to(&mut self, dev: &DeviceInfo, profile: &Profile) {
         self.ramp.retain(|r| r.id != dev.id);
         self.phantom_ask.retain(|(id, _)| *id != dev.id);
+        // What was there before belongs to the profile before.
+        self.eq_before.retain(|(id, _), _| *id != dev.id);
         self.put_on(dev, profile, |_| true);
     }
 
@@ -672,6 +679,108 @@ impl Hub {
         }
         self.bulk = was;
         self.close_ear_gaps(&dev.id);
+    }
+
+    // ---- Ready-made EQs (src/eq_presets.rs) ----
+
+    /// Where a setting is heading: the end of its rise, or what it is now.
+    fn aim(&self, id: &str, key: &str) -> Option<f64> {
+        self.ramp.iter().find(|r| r.id == id && r.key == key).map(|r| r.to).or_else(|| self.read(id, key).ok())
+    }
+
+    /// The settings that make up one EQ on this device, empty when it has
+    /// none of them.
+    fn eq_keys(&self, id: &str, which: For) -> Vec<&'static str> {
+        let Ok(keys) = self.backend_for(id).and_then(|b| b.keys(id)) else { return Vec::new() };
+        let mine = |k: &str| match which {
+            For::Voice => k.starts_with("eq.band"),
+            For::Headphones => k != hearing::LINKED && k.starts_with("headphones.eq."),
+        };
+        keys.into_iter().filter(|k| mine(k)).collect()
+    }
+
+    /// The values that put these bands on this device's EQ.
+    fn eq_values(&self, id: &str, which: For, bands: &[Band]) -> Vec<(String, f64)> {
+        let tones = |k: &str, t: [f64; 3]| {
+            let (i, on) = match k.strip_prefix("headphones.eq.")? {
+                "bass.amount" => (0, false),
+                "mids.amount" => (1, false),
+                "treble.amount" => (2, false),
+                "bass.on" => (0, true),
+                "mids.on" => (1, true),
+                "treble.on" => (2, true),
+                _ => return None,
+            };
+            Some(if on { (t[i] != 0.0) as i32 as f64 } else { t[i] })
+        };
+        let whole: Option<&[Band; crate::schema::EQ_BANDS]> = bands.try_into().ok();
+        self.eq_keys(id, which)
+            .into_iter()
+            .filter_map(|k| {
+                let banded = k.split_once(".band").and_then(|(_, rest)| {
+                    let (n, what) = rest.split_once('.')?;
+                    let b = bands.get(n.parse::<usize>().ok()?.checked_sub(1)?)?;
+                    Some(match what {
+                        "on" => 1.0,
+                        "type" => b.shape,
+                        "freq" => b.freq,
+                        "gain" => b.gain,
+                        "q" => b.q,
+                        _ => return None,
+                    })
+                });
+                Some((k.to_string(), banded.or_else(|| tones(k, as_tones(whole?)))?))
+            })
+            .collect()
+    }
+
+    /// Put EQ values on a device: what gets quieter first, then the shapes,
+    /// then what gets louder, so nothing is loud on the way.
+    fn put_eq(&mut self, id: &str, mut values: Vec<(String, f64)>, from: &str) -> bool {
+        let Some(dev) = self.backend_for(id).ok().and_then(|b| b.device(id)).filter(|d| d.writable) else { return false };
+        values.sort_by_key(|(k, v)| match self.read(id, k) {
+            Ok(cur) if k.ends_with(".gain") || k.ends_with(".amount") => if *v <= cur { 0 } else { 2 },
+            _ => 1,
+        });
+        self.put_values(&dev, values, from);
+        true
+    }
+
+    /// The ready-made EQ this device has now, or none when it's the
+    /// person's own.
+    pub fn eq_preset(&self, id: &str, which: For) -> Option<&'static str> {
+        which.presets().iter().find(|p| {
+            let want = self.eq_values(id, which, &p.bands);
+            !want.is_empty() && want.iter().all(|(k, v)| self.aim(id, k).is_some_and(|x| (x - v).abs() < 0.02))
+        }).map(|p| p.name)
+    }
+
+    /// Put a ready-made EQ on a device. The person's own EQ is remembered
+    /// for [`Self::undo_eq`].
+    pub fn use_eq_preset(&mut self, id: &str, which: For, name: &str) -> bool {
+        let Some(p) = which.find(name) else { return false };
+        let values = self.eq_values(id, which, &p.bands);
+        if values.is_empty() {
+            return false;
+        }
+        if self.eq_preset(id, which).is_none() {
+            let own = values.iter().filter_map(|(k, _)| Some((k.clone(), self.aim(id, k)?))).collect();
+            self.eq_before.insert((id.to_string(), which), own);
+        }
+        self.put_eq(id, values, name)
+    }
+
+    /// True while [`Self::undo_eq`] has something to go back to.
+    pub fn can_undo_eq(&self, id: &str, which: For) -> bool {
+        self.eq_before.contains_key(&(id.to_string(), which))
+    }
+
+    /// Go back to the EQ from before a ready-made one was picked.
+    pub fn undo_eq(&mut self, id: &str, which: For) -> bool {
+        match self.eq_before.remove(&(id.to_string(), which)) {
+            Some(own) => self.put_eq(id, own, "Undo"),
+            None => false,
+        }
     }
 
     /// Start raising one setting, and take the first step.
@@ -1000,7 +1109,7 @@ mod tests {
         s.upsert(real("1-1", DeviceKind::Mic), Some(st));
         assert!(s.device("usb:1-1").unwrap().writable);
         assert_eq!(s.read("usb:1-1", "mic.gain"), Ok(17.0));
-        assert_eq!(s.read("usb:1-1", "mic.preset"), Ok(0.0), "kept by the app");
+        assert_eq!(s.read("usb:1-1", "mic.mute"), Ok(0.0), "kept by the app");
         assert_eq!(s.read("usb:1-1", "headphones.eq.bass.amount"), Err(DeviceError::Unsupported(NOT_ON_FIRMWARE.into())));
         assert!(matches!(s.read("usb:1-1", "studio.phantom"), Err(DeviceError::UnknownSetting(_))));
     }
@@ -1091,9 +1200,9 @@ mod tests {
         s.upsert(real("1-1", DeviceKind::Mic), Some(mic_settings()));
         s.upsert(real("1-2", DeviceKind::Mix), None);
         assert!(s.device("usb:1-2").unwrap().writable);
-        assert_eq!(s.write("usb:1-1", "mic.preset", 2.0), Ok(2.0));
+        assert_eq!(s.write("usb:1-1", "mic.mute", 1.0), Ok(1.0));
         assert_eq!(s.write("usb:1-2", "display.brightness", 40.0), Ok(40.0));
-        assert_eq!(s.read("usb:1-1", "mic.preset"), Ok(2.0));
+        assert_eq!(s.read("usb:1-1", "mic.mute"), Ok(1.0));
         assert_eq!(s.read("usb:1-2", "display.brightness"), Ok(40.0));
         assert!(s.take_outbox().is_empty(), "nothing goes to a device");
         s.remove("usb:1-2");
@@ -2118,5 +2227,74 @@ mod tests {
         assert_eq!(gains(&h, 2), (10.0, 0.0));
         h.usb_found(real("1-1", DeviceKind::Mic), Some(st));
         assert!(h.take_outbox().is_empty(), "reading a device never changes it");
+    }
+
+    // ---- Ready-made EQs ----
+
+    fn let_rise(h: &mut Hub) {
+        for _ in 0..60 {
+            if !h.step_ramp() {
+                return;
+            }
+        }
+        panic!("the rise never ended");
+    }
+
+    #[test]
+    fn ready_made_eqs_go_on_are_recognised_and_undo() {
+        for which in [For::Voice, For::Headphones] {
+            let own = if which == For::Voice { "eq.band3.gain" } else { "headphones.eq.left.band3.gain" };
+            for linked in [1.0, 0.0] {
+                let mut h = mic_hub();
+                let id = "usb:1-1";
+                h.write(id, hearing::LINKED, linked).unwrap();
+                h.write(id, own, 3.3).unwrap();
+                assert_eq!(h.eq_preset(id, which), None, "the person's own");
+                assert!(!h.can_undo_eq(id, which));
+                for p in which.presets() {
+                    assert!(h.use_eq_preset(id, which, p.name));
+                    assert_eq!(h.eq_preset(id, which), Some(p.name), "shown at once, while it rises");
+                    let_rise(&mut h);
+                    assert_eq!(h.eq_preset(id, which), Some(p.name), "and after");
+                }
+                assert!(h.can_undo_eq(id, which));
+                assert!(h.undo_eq(id, which));
+                let_rise(&mut h);
+                assert_eq!(h.read(id, own), Ok(3.3), "back to the person's own, not the preset before");
+                assert_eq!(h.eq_preset(id, which), None);
+                assert!(!h.undo_eq(id, which));
+                assert!(!h.use_eq_preset(id, which, "No such"));
+            }
+        }
+    }
+
+    #[test]
+    fn ready_made_headphone_eqs_work_on_older_firmware_and_not_on_a_mix() {
+        let old = beacn_lib::version::VersionNumber(1, 2, 1, 50);
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(crate::beacn_model::default_settings(DeviceKind::Mic, old)));
+        h.usb_found(real("1-2", DeviceKind::Mix), None);
+        assert!(h.use_eq_preset("usb:1-1", For::Headphones, "More bass"));
+        let_rise(&mut h);
+        assert_eq!(h.read("usb:1-1", "headphones.eq.bass.amount"), Ok(4.5));
+        assert_eq!(h.read("usb:1-1", "headphones.eq.bass.on"), Ok(1.0));
+        assert_eq!(h.read("usb:1-1", "headphones.eq.mids.on"), Ok(0.0));
+        assert_eq!(h.eq_preset("usb:1-1", For::Headphones), Some("More bass"));
+        assert!(!h.use_eq_preset("usb:1-2", For::Headphones, "More bass"));
+        assert_eq!(h.eq_preset("usb:1-2", For::Voice), None);
+    }
+
+    #[test]
+    fn unplugging_or_switching_profile_forgets_the_undo() {
+        let mut h = mic_hub();
+        h.write("usb:1-1", "eq.band3.gain", 3.0).unwrap();
+        h.use_eq_preset("usb:1-1", For::Voice, "Radio");
+        assert!(h.can_undo_eq("usb:1-1", For::Voice));
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        assert!(!h.can_undo_eq("usb:1-1", For::Voice));
+        h.write("usb:1-1", "eq.band3.gain", 3.0).unwrap();
+        h.use_eq_preset("usb:1-1", For::Voice, "Warm");
+        h.usb_gone("usb:1-1");
+        assert!(!h.can_undo_eq("usb:1-1", For::Voice));
     }
 }

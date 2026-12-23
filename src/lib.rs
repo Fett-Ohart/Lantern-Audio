@@ -17,6 +17,7 @@ mod device_api;
 mod device_hub;
 mod devices;
 mod diagnostics;
+mod eq_presets;
 mod firmware_backup;
 mod firmware_hub;
 mod firmware_restore;

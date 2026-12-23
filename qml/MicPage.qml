@@ -80,14 +80,6 @@ Item {
                         spacing: 6
                         Knob { key: "mic.gain" }
                         Knob { key: "mic.output_gain"; label: "To computer" }
-                        // Voice presets aren't made yet: they only show
-                        // on pretend devices, where nothing is sent.
-                        Column {
-                            visible: DeviceHub.current_id.indexOf("demo:") === 0
-                            spacing: 8; anchors.verticalCenter: parent.verticalCenter
-                            Txt { text: "Voice preset"; font.pixelSize: 11; color: page.t.dim }
-                            KeyDrop { key: "mic.preset"; width: 170 }
-                        }
                     }
                     Toggle { key: "mic.mute"; label: "Mute the mic"; helpName: "mute"
                         help: "While this is on, your computer gets only silence from the mic, so no app and none of Lantern's mixes can hear you. If Lantern Audio is closed while it's on, the mic stays muted until it's plugged in again, you log out, or the computer or its sound restarts." }
@@ -111,7 +103,12 @@ Item {
                 width: Math.min(voiceFlow.width, 760); height: implicitHeight
                 Column {
                     spacing: 10
-                    ViewPick { key: "eq.mode" }
+                    Row {
+                        spacing: 22
+                        ViewPick { key: "eq.mode" }
+                        EqPresets { which: "voice"
+                            help: "Starting points for different voices. Picking one replaces the EQ below; Undo brings yours back. Change anything you like after." }
+                    }
                     EqEditor { prefix: "eq"; width: eqSec.width - 28 }
                 }
             }
