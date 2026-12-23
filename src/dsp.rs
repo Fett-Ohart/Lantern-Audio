@@ -14,6 +14,7 @@
 //! gate and ducking let back up only ever returns to the channel's own level.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::time::Instant;
 
 pub const BANDS: usize = 6;
 /// Where each band works: a low shelf, four bells and a high shelf.
@@ -69,9 +70,62 @@ pub struct Params {
     pub limit_at: Num,
 }
 
-/// Whether someone is talking: set by the mic's [`Talk`], read by the lanes.
+/// Whether someone is talking: told by the mic's side, heard by the lanes.
+///
+/// A mic can stop giving any sound at all (unplugged, asleep, its program
+/// gone), and then nothing is left to say that the talking has ended. So
+/// every piece of mic sound counts up, and a lane that sees the count stand
+/// still takes it as quiet.
 #[derive(Default)]
-pub struct Talking(pub AtomicBool);
+pub struct Talking {
+    on: AtomicBool,
+    count: AtomicU32,
+    /// A lane gave up waiting: what the mic's side remembers is old.
+    lost: AtomicBool,
+}
+
+impl Talking {
+    /// The mic's side, for each piece of its sound.
+    pub fn tell(&self, talk: &mut Talk, samples: &[f32], rate: f32) {
+        if self.lost.swap(false, Relaxed) {
+            *talk = Talk::default();
+        }
+        self.on.store(talk.hear(samples, rate), Relaxed);
+        self.count.fetch_add(1, Relaxed);
+    }
+    /// Nobody's listening to a mic any more.
+    pub fn hush(&self) {
+        self.on.store(false, Relaxed);
+    }
+}
+
+/// A lane's side of [`Talking`].
+#[derive(Default)]
+pub struct Hears {
+    count: u32,
+    still_for: f32,
+    last: Option<Instant>,
+}
+
+impl Hears {
+    /// Whether someone is talking, `secs` of sound after the last time. (Or
+    /// longer by the clock: a channel with nothing playing isn't asked.)
+    pub fn talking(&mut self, t: &Talking, secs: f32, now: Instant) -> bool {
+        let secs = self.last.replace(now).map_or(secs, |l| secs.max(now.saturating_duration_since(l).as_secs_f32()));
+        let count = t.count.load(Relaxed);
+        if count != self.count {
+            (self.count, self.still_for) = (count, 0.0);
+        } else {
+            // (Held at the limit, so it can't run away.)
+            self.still_for = (self.still_for + secs).min(TALK_HOLD_S * 2.0);
+            if self.still_for > TALK_HOLD_S {
+                t.lost.store(true, Relaxed);
+                return false;
+            }
+        }
+        t.on.load(Relaxed)
+    }
+}
 
 /// Hears whether the mic has a voice on it. Off again only after a short
 /// quiet, so music doesn't jump up between words.
@@ -472,6 +526,23 @@ mod tests {
         let mut quiet = tone(120.0, gain(-55.0), 1.0);
         l.run(&mut quiet, &p, false);
         assert!(end_level(&quiet) < -100.0);
+    }
+
+    #[test]
+    fn a_mic_that_stopped_counts_as_quiet_also_after_a_silent_channel() {
+        let (t, mut h, mut talk) = (Talking::default(), Hears::default(), Talk::default());
+        let now = Instant::now();
+        let after = |s: f32| now + std::time::Duration::from_secs_f32(s);
+        let voice: Vec<f32> = tone(300.0, 0.3, 0.2).iter().step_by(2).copied().collect();
+        t.tell(&mut talk, &voice, RATE);
+        assert!(h.talking(&t, 0.02, now) && h.talking(&t, 0.02, after(0.5)));
+        // The channel was silent for a while, and so was the mic.
+        assert!(!h.talking(&t, 0.02, after(30.0)));
+        // The mic wakes up quiet: what it last heard doesn't count again.
+        t.tell(&mut talk, &[0.0; 480], RATE);
+        assert!(!h.talking(&t, 0.02, after(30.1)));
+        t.tell(&mut talk, &voice, RATE);
+        assert!(h.talking(&t, 0.02, after(30.2)), "and a voice is heard again");
     }
 
     #[test]

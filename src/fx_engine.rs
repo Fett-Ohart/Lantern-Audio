@@ -9,14 +9,13 @@
 //! It opens no files and no network, keeps no sound, and does only what
 //! Lantern Audio's own process tells it, one line at a time.
 
-use crate::dsp::{Lane, Params, Talk, Talking};
+use crate::dsp::{Hears, Lane, Params, Talk, Talking};
 use crate::fx::{self, LaneSet, Orders};
 use crate::sound_graph::{self as sg, Tools};
 use std::collections::BTreeMap;
 use std::ffi::{CString, c_char, c_void};
 use std::io::{BufRead, Write};
 use std::sync::Arc;
-use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -36,6 +35,7 @@ struct LaneCtx {
     lane: Lane,
     params: Arc<Params>,
     talking: Arc<Talking>,
+    hears: Hears,
 }
 struct EarCtx {
     talk: Talk,
@@ -51,7 +51,7 @@ unsafe extern "C" fn run_lane(ctx: *mut c_void, samples: *mut f32, frames: usize
     if c.lane.rate() != (rate as f32).clamp(8000.0, 192_000.0) {
         c.lane = Lane::new(rate as f32);
     }
-    let talking = c.talking.0.load(Relaxed);
+    let talking = c.hears.talking(&c.talking, frames as f32 / c.lane.rate(), Instant::now());
     c.lane.run(sound, &c.params, talking);
 }
 
@@ -60,8 +60,7 @@ unsafe extern "C" fn run_lane(ctx: *mut c_void, samples: *mut f32, frames: usize
 unsafe extern "C" fn run_ear(ctx: *mut c_void, samples: *mut f32, frames: usize, rate: u32) {
     // SAFETY: as above.
     let (c, sound) = unsafe { (&mut *ctx.cast::<EarCtx>(), std::slice::from_raw_parts(samples, frames)) };
-    let talking = c.talk.hear(sound, rate as f32);
-    c.talking.0.store(talking, Relaxed);
+    c.talking.tell(&mut c.talk, sound, rate as f32);
 }
 
 /// A lane or an ear: its streams, and what they work with.
@@ -128,7 +127,7 @@ impl Engine {
             set(&params, l);
             let (from, to) = fx::way(id);
             let (Ok(name), Ok(from), Ok(to)) = (CString::new(id.as_str()), CString::new(from), CString::new(to)) else { return false };
-            let ctx = Box::into_raw(Box::new(LaneCtx { lane: Lane::new(48000.0), params: params.clone(), talking: self.talking.clone() }));
+            let ctx = Box::into_raw(Box::new(LaneCtx { lane: Lane::new(48000.0), params: params.clone(), talking: self.talking.clone(), hears: Hears::default() }));
             // SAFETY: valid C strings, and a context that outlives the streams.
             let handle = unsafe { lantern_fx_lane(self.fx, name.as_ptr(), from.as_ptr(), to.as_ptr(), run_lane, ctx.cast()) };
             if handle.is_null() {
@@ -141,7 +140,7 @@ impl Engine {
         // An ear that ended (its mic was unplugged) is let go of too.
         if self.ear.as_ref().is_some_and(|(m, p)| Some(m) != o.mic.as_ref() || !p.alive()) {
             self.ear = None;
-            self.talking.0.store(false, Relaxed);
+            self.talking.hush();
         }
         if self.ear.is_none()
             && let Some(m) = &o.mic
@@ -543,6 +542,72 @@ mod tests {
     impl Drop for Voice {
         fn drop(&mut self) {
             self.stop();
+        }
+    }
+
+    /// The very functions PipeWire calls, with a mic that ends its voice in
+    /// every way a mic can. The dip must always let go, in small steps.
+    #[test]
+    fn a_dip_always_lets_go_whatever_the_mic_does() {
+        const BEAT: usize = 1024;
+        let hum = |amp: f32, ears: usize| -> Vec<f32> { (0..BEAT).flat_map(|i| vec![amp * (std::f32::consts::TAU * 0.0234375 * i as f32).sin(); ears]).collect() };
+        #[derive(Debug, Clone, Copy, PartialEq)]
+        enum End {
+            Quiet,
+            Nothing,
+            /// Nothing for a while, then a quiet mic again.
+            NothingThenQuiet,
+            /// The mic's listener is taken away, as for one that's
+            /// unplugged or swapped for another.
+            Gone,
+            TurnedOff,
+        }
+        for end in [End::Quiet, End::Nothing, End::NothingThenQuiet, End::Gone, End::TurnedOff] {
+            let (params, talking) = (Arc::new(Params::default()), Arc::new(Talking::default()));
+            let dip = |by| set(&params, &LaneSet { duck: by, ..LaneSet::default() });
+            dip(Some(12.0));
+            let mut ear = EarCtx { talk: Talk::default(), talking: talking.clone() };
+            let mut lane = LaneCtx { lane: Lane::new(48000.0), params: params.clone(), talking: talking.clone(), hears: Hears::default() };
+            let mut mic = |amp: f32| {
+                let mut s = hum(amp, 1);
+                // SAFETY: a live context, and as many samples as it says.
+                unsafe { run_ear((&raw mut ear).cast(), s.as_mut_ptr(), BEAT, 48000) };
+            };
+            // One beat of music: how loud it comes out, in dB.
+            let mut music = || {
+                let mut s = hum(0.5, 2);
+                // SAFETY: as above.
+                unsafe { run_lane((&raw mut lane).cast(), s.as_mut_ptr(), BEAT, 48000) };
+                20.0 * s.iter().fold(1e-6f32, |a, x| a.max(x.abs())).log10()
+            };
+            // Two seconds with a voice.
+            let mut last = 0.0;
+            for _ in 0..94 {
+                mic(0.3);
+                last = music();
+            }
+            assert!((last + 18.0).abs() < 0.3, "{end:?}: it dips to start with ({last})");
+            match end {
+                End::Gone => talking.hush(),
+                End::TurnedOff => dip(None),
+                _ => {}
+            }
+            // Three seconds after it.
+            let mut out = vec![last];
+            for i in 0..141 {
+                match end {
+                    End::Quiet => mic(0.0),
+                    End::NothingThenQuiet if i > 90 => mic(0.0),
+                    End::TurnedOff => mic(0.3),
+                    _ => {}
+                }
+                out.push(music());
+            }
+            let back = out.iter().position(|l| *l > -6.3).unwrap_or(usize::MAX);
+            assert!(back < 71, "{end:?}: back within a second and a half ({back} beats)");
+            assert!(out[back..].iter().all(|l| *l > -6.3), "{end:?}: and it stays: {out:?}");
+            // 3 dB in 120 ms, and a beat's more for how it's measured.
+            assert!(out.windows(7).all(|w| w[6] - w[0] < 3.7), "{end:?}: a little at a time: {out:?}");
         }
     }
 
