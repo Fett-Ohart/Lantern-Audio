@@ -1443,6 +1443,20 @@ Item {
         shot("eartest-2-room", true)
         step("", function () {
             var b = st.pageItem(4).earTestBox
+            b.pretend = false; b.micLevel = -1; b.listenAgain()
+            for (var n = 0; n < 60; n++) b.roomTick()
+            check("a mic that isn't heard yet doesn't make the room quiet", b.roomTicks === 0)
+            b.micLevel = 0.05
+            for (n = 0; n < 30; n++) b.roomTick()
+            b.micLevel = -1
+            for (n = 0; n < 100; n++) b.roomTick()
+            check("nor one lost half-way", b.roomTicks === b.roomLength && b.roomPeak === 0)
+            b.listenAgain(); b.micLevel = 0.05
+            for (n = 0; n < 40; n++) b.roomTick()
+            check("a mic that is heard does", b.roomTicks === b.roomLength && b.roomPeak > 0)
+            b.listenAgain()
+            b.micLevel = Qt.binding(function () { return st.pageItem(4).micLevel })
+            b.pretend = Qt.binding(function () { return DeviceHub.current_id.indexOf("demo:") === 0 })
             check("a noise gate that hides the room is said plainly", b.roomHidden && findIn(b.contentItem, "eartest:room").text.indexOf("Listen for yourself") >= 0)
             findIn(b.contentItem, "eartest:next2").clicked()
             findIn(b.contentItem, "eartest:start").clicked()

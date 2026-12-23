@@ -234,6 +234,7 @@ pub fn run() -> Result<()> {
         back_within: Duration::from_secs(1),
         need_space: fw_update::NEED_SPACE,
         system: fw_update::system_libc(),
+        updating: &fw_update::UPDATING,
     };
     let outcome = fw_update::run(job, &Say(stop));
     let ended = match &outcome {

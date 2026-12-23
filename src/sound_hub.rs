@@ -145,7 +145,8 @@ pub mod qobject {
         #[qinvokable]
         fn set_mix_metering(self: Pin<&mut SoundHub>, on: bool);
 
-        /// Meter positions (0 to 1) since the last call, as a JSON list:
+        /// Meter positions (0 to 1) since the last call, as a JSON list (-1
+        /// for one that isn't listening to its device yet):
         /// Main Out (Your mix), Mic, Chat to Extra 2, then the Stream mix.
         #[qinvokable]
         fn levels(self: Pin<&mut SoundHub>) -> QString;

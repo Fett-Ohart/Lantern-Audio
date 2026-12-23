@@ -105,7 +105,7 @@ Item {
             else {
                 var got
                 try { got = JSON.parse(SoundHub.levels()) } catch (e) { got = [] }
-                for (i = 0; i < 9; i++) out.push(Math.max(Number(got[i]) || 0, (bridge.held[i] || 0) - 0.08))
+                for (i = 0; i < 9; i++) out.push(Math.max(0, Number(got[i]) || 0, (bridge.held[i] || 0) - 0.08))
             }
             bridge.held = out
             MixDeck.set_levels(JSON.stringify(out))

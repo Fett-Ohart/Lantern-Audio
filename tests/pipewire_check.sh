@@ -19,7 +19,7 @@ for t in pipewire wireplumber pw-dump dbus-run-session python3; do
 done
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
-trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/meters.txt "$work"/linksound.txt "$work"/capture.txt "$work"/player.txt "$work"/mictest.txt "$work"/dump.json "$work"/gone.json "$work"/nothing.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
+trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/meters.txt "$work"/ownmeter.txt "$work"/linksound.txt "$work"/capture.txt "$work"/player.txt "$work"/mictest.txt "$work"/dump.json "$work"/gone.json "$work"/nothing.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
 mkdir -p "$work/run" "$work/cfg/pipewire/pipewire.conf.d" "$work/cfg/wireplumber"
 chmod 700 "$work/run"
 # WirePlumber's Bluetooth part stops it where there's no login manager.
@@ -109,11 +109,12 @@ timeout 400 dbus-run-session -- sh -c '
     fi
     if [ -n "$LIVE" ]; then
         "$LIVE" --ignored --exact --nocapture sound_graph::tests::live_control_on_a_real_pipewire > live.txt 2>&1 || true
-        # Forty seconds of the tone: the Link checks may need to open a
-        # capture again, and the tone must last through all of them.
-        python3 -c "import wave; r = wave.open(\"tone.wav\"); d = r.readframes(r.getnframes()); w = wave.open(\"tone40.wav\", \"wb\"); w.setparams(r.getparams()); w.writeframes(d * 4); w.close()"
-        pw-play --target lantern_audio.channel.chat tone40.wav > /dev/null 2>&1 & T=$!
+        # A minute and a half of the tone: the meters and the Link checks may
+        # need to be opened again, and the tone must last through all of them.
+        python3 -c "import wave; r = wave.open(\"tone.wav\"); d = r.readframes(r.getnframes()); w = wave.open(\"tone90.wav\", \"wb\"); w.setparams(r.getparams()); w.writeframes(d * 9); w.close()"
+        pw-play --target lantern_audio.channel.chat tone90.wav > /dev/null 2>&1 & T=$!
         "$LIVE" --ignored --exact --nocapture meters::tests::live_meters_on_a_real_pipewire > meters.txt 2>&1 || true
+        "$LIVE" --ignored --exact --nocapture meters::tests::live_meters_show_only_their_own_node > ownmeter.txt 2>&1 || true
         "$LIVE" --ignored --exact --nocapture link_audio::tests::live_link_sound_on_a_real_pipewire > linksound.txt 2>&1 || true
         "$LIVE" --ignored --exact --nocapture link_audio::tests::live_capture_keeps_only_its_own_node > capture.txt 2>&1 || true
         kill $T 2>/dev/null || true
@@ -226,7 +227,8 @@ if os.path.exists("linksound.txt"):
     check("Link reads Chat in 5 ms blocks and plays it out of a Link mic", "LINKSOUND PASSED" in m, m.splitlines()[-6:])
 else:
     check("Link sound test ran", False, "no linksound.txt")
-for f, mark, what in [("capture.txt", "CAPTURE PASSED", "a capture keeps sound only from its own node, and ends if it's linked elsewhere"),
+for f, mark, what in [("ownmeter.txt", "OWNMETER PASSED", "a meter shows only its own node, and finds it again by itself"),
+                      ("capture.txt", "CAPTURE PASSED", "a capture keeps sound only from its own node, and ends if it's linked elsewhere"),
                       ("player.txt", "PLAYER PASSED", "a listening-test beep reaches the left ear only, and never moves to another output"),
                       ("mictest.txt", "MICTEST PASSED", "a mic test records the mic")]:
     m = open(f).read() if os.path.exists(f) else ""

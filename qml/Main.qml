@@ -53,6 +53,9 @@ ApplicationWindow {
     // nothing listens, so the mic isn't held open. Order: Main Out, Mic,
     // Chat..Extra 2, Stream.
     property var levels: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    // The mic's meter is really on the mic. Until it is, its level isn't
+    // silence, it just isn't known.
+    property bool micHeard: false
     readonly property bool metering: !settings.demo && window.visible && window.visibility !== Window.Minimized
                                      && window.drawn && (window.page === 0 || window.page === 3 || (window.page === 4 && headphonesPage.listening))
     // On Wayland a minimized window still reads as visible and not
@@ -72,6 +75,7 @@ ApplicationWindow {
     onVisibleChanged: if (visible) drawn = !pretendNotDrawn
     onMeteringChanged: {
         SoundHub.set_metering(metering)
+        micHeard = false
         if (!metering) levels = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     }
     Timer {
@@ -89,6 +93,7 @@ ApplicationWindow {
                 out.push(target >= prev ? target : Math.max(target, prev - 0.025))
             }
             window.levels = out
+            window.micHeard = got.length > 1 && Number(got[1]) >= 0
         }
     }
     // A Mix's or Mix Create's screen, lights, knobs and buttons.
@@ -452,8 +457,8 @@ ApplicationWindow {
                 onMixInput: (id, turn, index, value) => mixBridge.input(id, turn, index, value)
             }
             ChannelPage { anchors.fill: parent; visible: window.page === 2; demo: settings.demo }
-            MicPage { anchors.fill: parent; visible: window.page === 3; onScreen: visible && window.visible && window.drawn; devices: window.devices; micLevel: window.metering ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
-            HeadphonesPage { id: headphonesPage; anchors.fill: parent; visible: window.page === 4; devices: window.devices; micLevel: window.metering ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
+            MicPage { anchors.fill: parent; visible: window.page === 3; onScreen: visible && window.visible && window.drawn; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
+            HeadphonesPage { id: headphonesPage; anchors.fill: parent; visible: window.page === 4; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
             RoutingPage { anchors.fill: parent; visible: window.page === 5; demo: settings.demo }
             SettingsPage {
                 anchors.fill: parent; visible: window.page === 6
