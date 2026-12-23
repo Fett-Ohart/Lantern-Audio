@@ -316,6 +316,8 @@ pub struct Hub {
     phantom_ask: Vec<(String, String)>,
     /// What each real Studio last said about its second port, by device id.
     ports: HashMap<String, SecondPort>,
+    /// The pretend second computers of pretend Studios, once changed.
+    demo_ports: HashMap<String, SecondPort>,
 }
 
 /// How much louder headphones get per step when a profile raises them.
@@ -421,12 +423,32 @@ impl Hub {
             return second_port::unknown_json().to_string();
         };
         if dev.pretend {
-            return second_port::demo().to_json().to_string();
+            return self.demo_ports.get(id).cloned().unwrap_or_else(second_port::demo).to_json().to_string();
         }
         match self.ports.get(id) {
             Some(p) if dev.problem.is_none() => p.to_json().to_string(),
             _ => second_port::unknown_json().to_string(),
         }
+    }
+
+    /// Move an app on a Studio's second computer to another channel (0
+    /// main, 1 to 4 Link 1 to 4). A pretend Studio's moves happen here; for
+    /// a real one this gives the name to send, and shows the move at once
+    /// until the Studio is read again.
+    pub fn move_port_app(&mut self, id: &str, shown: &str, channel: u8) -> Result<Option<String>, &'static str> {
+        let dev = self.devices().into_iter().find(|d| d.id == id && d.kind == DeviceKind::Studio).ok_or(second_port::APP_GONE)?;
+        if second_port::channel_from(channel).is_none() || dev.problem.is_some() {
+            return Err(second_port::NOT_MOVED);
+        }
+        if dev.pretend {
+            let p = self.demo_ports.entry(id.to_string()).or_insert_with(second_port::demo);
+            return if p.moved(shown, channel) { Ok(None) } else { Err(second_port::APP_GONE) };
+        }
+        let p = self.ports.get_mut(id).ok_or(second_port::APP_GONE)?;
+        let raw = p.app_to_move(shown).ok_or(second_port::APP_GONE)?.raw.clone();
+        p.moved(shown, channel);
+        p.note = None;
+        Ok(Some(raw))
     }
 
     pub fn usb_gone(&mut self, id: &str) {
@@ -1254,12 +1276,23 @@ mod tests {
         h.usb_found(real("1-1", DeviceKind::Studio), None);
         let again: Value = serde_json::from_str(&h.second_port_json("usb:1-1")).unwrap();
         assert_eq!(again["known"], false);
-        // A pretend Studio shows a pretend second computer.
+        // A pretend Studio shows a pretend second computer, whose apps move.
         h.set_demo(true);
         let id = h.demo_mut().unwrap().plug(DeviceKind::Studio);
         let demo: Value = serde_json::from_str(&h.second_port_json(&id)).unwrap();
         assert_eq!(demo["connected"], true);
         assert_eq!(demo["apps"].as_array().unwrap().len(), 3);
+        assert_eq!(h.move_port_app(&id, "Game", 4), Ok(None));
+        let demo: Value = serde_json::from_str(&h.second_port_json(&id)).unwrap();
+        assert_eq!(demo["apps"][0]["channelName"], "Link 4");
+        assert!(h.move_port_app(&id, "Game", 5).is_err() && h.move_port_app(&id, "Nobody", 1).is_err());
+        // A real Studio: the name to send is the one the second computer
+        // sent; the move shows at once.
+        h.usb_second_port("usb:1-1", p.clone());
+        assert_eq!(h.move_port_app("usb:1-1", "Game", 3), Ok(Some("Game".to_string())));
+        let j: Value = serde_json::from_str(&h.second_port_json("usb:1-1")).unwrap();
+        assert_eq!(j["apps"][0]["channel"], 3);
+        assert!(h.move_port_app("usb:1-2", "Game", 1).is_err(), "a Mic has no second port");
     }
 
     #[test]

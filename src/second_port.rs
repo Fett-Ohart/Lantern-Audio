@@ -27,13 +27,19 @@ use serde_json::{Value, json};
 pub const MAX_APPS: usize = 64;
 /// The most characters of a name shown.
 pub const MAX_NAME: usize = 60;
+/// The longest name (in bytes) the Studio's move message can carry.
+pub const MAX_RAW: usize = 249;
 
 /// One app playing on the second computer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PortApp {
+    /// The name as shown (cleaned).
     pub name: String,
     /// 0 is the main channel, 1 to 4 are Link 1 to Link 4.
     pub channel: u8,
+    /// The name exactly as the second computer sent it, which the Studio
+    /// needs to move the app. Never shown.
+    pub raw: String,
 }
 
 /// What the Studio said about its second port.
@@ -44,7 +50,14 @@ pub struct SecondPort {
     pub apps: Vec<PortApp>,
     /// Set when the Studio couldn't be asked. A plain sentence.
     pub problem: Option<String>,
+    /// Set when moving an app didn't work. A plain sentence.
+    pub note: Option<String>,
 }
+
+/// Shown when the Studio didn't take an app's move.
+pub const NOT_MOVED: &str = "The Studio didn't move that app. Press Check again, then try once more.";
+/// Shown when the app went away before it could be moved.
+pub const APP_GONE: &str = "That app isn't playing on the second computer any more.";
 
 /// Shown when the Studio didn't answer about its second port.
 pub const NOT_READ: &str = "Lantern Audio couldn't ask the Studio about its second port. Press Check again in a moment.";
@@ -57,6 +70,18 @@ pub fn channel_number(c: LinkChannel) -> u8 {
         LinkChannel::Link2 => 2,
         LinkChannel::Link3 => 3,
         LinkChannel::Link4 => 4,
+    }
+}
+
+/// The Studio's channel for a number (0 main, 1 to 4 Link 1 to 4).
+pub fn channel_from(n: u8) -> Option<LinkChannel> {
+    match n {
+        0 => Some(LinkChannel::System),
+        1 => Some(LinkChannel::Link1),
+        2 => Some(LinkChannel::Link2),
+        3 => Some(LinkChannel::Link3),
+        4 => Some(LinkChannel::Link4),
+        _ => None,
     }
 }
 
@@ -105,18 +130,36 @@ impl SecondPort {
             if name.is_empty() || apps.iter().any(|a| a.name == name) {
                 continue;
             }
-            apps.push(PortApp { name, channel: channel_number(l.channel) });
+            apps.push(PortApp { name, channel: channel_number(l.channel), raw: l.name });
             if apps.len() >= MAX_APPS {
                 break;
             }
         }
         apps.sort_by_key(|a| a.name.to_lowercase());
-        Self { connected: true, apps, problem: None }
+        Self { connected: true, apps, problem: None, note: None }
+    }
+
+    /// The app shown with this name, for moving it. A name the Studio
+    /// couldn't take (empty or too long) isn't offered.
+    pub fn app_to_move(&self, shown: &str) -> Option<&PortApp> {
+        self.apps.iter().find(|a| a.name == shown && !a.raw.is_empty() && a.raw.len() <= MAX_RAW)
+    }
+
+    /// The window's own copy, after moving an app (pretend devices, and
+    /// until the Studio is read again).
+    pub fn moved(&mut self, shown: &str, channel: u8) -> bool {
+        match self.apps.iter_mut().find(|a| a.name == shown) {
+            Some(a) if channel <= 4 => {
+                a.channel = channel;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// The Studio couldn't be asked.
     pub fn unread() -> Self {
-        Self { connected: false, apps: vec![], problem: Some(NOT_READ.to_string()) }
+        Self { connected: false, apps: vec![], problem: Some(NOT_READ.to_string()), note: None }
     }
 
     pub fn to_json(&self) -> Value {
@@ -130,6 +173,7 @@ impl SecondPort {
             "connected": self.connected,
             "apps": apps,
             "problem": self.problem.clone().unwrap_or_default(),
+            "note": self.note.clone().unwrap_or_default(),
         })
     }
 }
@@ -139,15 +183,15 @@ impl SecondPort {
 pub fn demo() -> SecondPort {
     let apps = [("Game", 1), ("Music player", 0), ("Voice chat", 2)]
         .iter()
-        .map(|(n, c)| PortApp { name: n.to_string(), channel: *c })
+        .map(|(n, c)| PortApp { name: n.to_string(), channel: *c, raw: n.to_string() })
         .collect();
-    SecondPort { connected: true, apps, problem: None }
+    SecondPort { connected: true, apps, problem: None, note: None }
 }
 
 /// JSON for a device with nothing known about a second port (not a Studio,
 /// or not read yet).
 pub fn unknown_json() -> Value {
-    json!({ "known": false, "connected": false, "apps": [], "problem": "" })
+    json!({ "known": false, "connected": false, "apps": [], "problem": "", "note": "" })
 }
 
 #[cfg(test)]
@@ -169,7 +213,7 @@ mod tests {
     fn apps_come_sorted_with_their_channel() {
         let p = SecondPort::from_links(Some(vec![link(LinkChannel::Link3, "zoom"), link(LinkChannel::System, "Alpha")]));
         assert!(p.connected);
-        assert_eq!(p.apps, vec![PortApp { name: "Alpha".into(), channel: 0 }, PortApp { name: "zoom".into(), channel: 3 }]);
+        assert_eq!(p.apps, vec![PortApp { name: "Alpha".into(), channel: 0, raw: "Alpha".into() }, PortApp { name: "zoom".into(), channel: 3, raw: "zoom".into() }]);
         let j = p.to_json();
         assert_eq!(j["apps"][1]["channelName"], "Link 3");
         assert_eq!(j["apps"][0]["channelName"], "Main");
@@ -203,6 +247,23 @@ mod tests {
         assert_eq!(p.apps.len(), MAX_APPS);
         assert_eq!(p.apps.iter().filter(|a| a.name == "Game").count(), 1);
         assert!(p.apps.iter().all(|a| !a.name.is_empty()));
+    }
+
+    #[test]
+    fn an_app_is_moved_by_the_name_the_second_computer_sent() {
+        let mut p = SecondPort::from_links(Some(vec![link(LinkChannel::Link1, "Bad\u{202e}name"), link(LinkChannel::Link1, &"y".repeat(300))]));
+        // Shown cleaned, moved by its own name.
+        assert_eq!(p.app_to_move("Badname").unwrap().raw, "Bad\u{202e}name");
+        // A name too long for the Studio's move message isn't offered.
+        let long = p.apps.iter().find(|a| a.name.starts_with('y')).unwrap().name.clone();
+        assert!(p.app_to_move(&long).is_none());
+        assert!(p.app_to_move("Nobody").is_none());
+        assert!(p.moved("Badname", 4) && p.apps.iter().any(|a| a.name == "Badname" && a.channel == 4));
+        assert!(!p.moved("Badname", 5) && !p.moved("Nobody", 1));
+        for (n, c) in [(0, LinkChannel::System), (3, LinkChannel::Link3)] {
+            assert_eq!(channel_from(n), Some(c));
+        }
+        assert_eq!(channel_from(5), None);
     }
 
     #[test]

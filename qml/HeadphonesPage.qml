@@ -197,9 +197,22 @@ Item {
                             id: portApp
                             required property var modelData
                             spacing: 10
-                            Txt { width: 260; elide: Text.ElideRight; text: portApp.modelData.name }
-                            Txt { text: portApp.modelData.channelName; color: page.t.dim }
+                            Txt { width: 260; height: 30; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight; text: portApp.modelData.name }
+                            Drop {
+                                objectName: "portapp:" + portApp.modelData.name
+                                width: 140; implicitHeight: 30; size: 12; textColor: page.t.text
+                                model: ["Main", "Link 1", "Link 2", "Link 3", "Link 4"]
+                                currentIndex: portApp.modelData.channel
+                                onActivated: (i) => DeviceHub.move_port_app(portApp.modelData.name, i)
+                                Accessible.name: "Channel for " + portApp.modelData.name
+                            }
                         }
+                    }
+                    Txt {
+                        objectName: "port:note"
+                        visible: !!page.port.note
+                        text: page.port.note || ""
+                        color: page.t.danger; width: parent.width; wrapMode: Text.Wrap
                     }
                     PillButton {
                         objectName: "port:check"

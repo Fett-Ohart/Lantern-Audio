@@ -56,6 +56,12 @@ pub mod qobject {
         #[qinvokable]
         fn check_second_port(self: Pin<&mut DeviceHub>);
 
+        /// Move an app on the picked Studio's second computer (by the name
+        /// shown) to a channel: 0 main, 1 to 4 Link 1 to 4. False with
+        /// `last_error` when it can't be. Experimental.
+        #[qinvokable]
+        fn move_port_app(self: Pin<&mut DeviceHub>, name: &QString, channel: i32) -> bool;
+
         /// Turn demo mode (pretend devices) on or off.
         #[qinvokable]
         fn set_demo_mode(self: Pin<&mut DeviceHub>, on: bool);
@@ -389,6 +395,34 @@ impl qobject::DeviceHub {
             w.check_second_port(&id);
         }
         self.publish();
+    }
+
+    pub fn move_port_app(mut self: Pin<&mut Self>, name: &QString, channel: i32) -> bool {
+        let Some(id) = self.current() else { return false };
+        let Ok(channel) = u8::try_from(channel) else { return false };
+        let result = self.as_mut().hub_mut().move_port_app(&id, &name.to_string(), channel);
+        let ok = match result {
+            Ok(None) => true,
+            Ok(Some(raw)) => match &self.rust().usb {
+                Some(w) if w.running() => {
+                    w.move_port_app(&id, &raw, channel);
+                    true
+                }
+                _ => {
+                    self.as_mut().set_last_error(QString::from(NOT_WATCHING));
+                    false
+                }
+            },
+            Err(why) => {
+                self.as_mut().set_last_error(QString::from(why));
+                false
+            }
+        };
+        if ok {
+            self.as_mut().set_last_error(QString::default());
+        }
+        self.publish();
+        ok
     }
 
     pub fn set_demo_mode(mut self: Pin<&mut Self>, on: bool) {
