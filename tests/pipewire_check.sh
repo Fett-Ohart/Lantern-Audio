@@ -79,7 +79,7 @@ export XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/cfg"
 unset PIPEWIRE_REMOTE PULSE_SERVER || true
 cd "$work"
 export LIVE="$live" APP="$app"
-timeout 600 dbus-run-session -- sh -c '
+timeout 900 dbus-run-session -- sh -c '
     # Take a pretend device away and wait until PipeWire says it has gone
     # (asks again if the first try missed it), so a later snapshot never
     # still sees it.
@@ -119,7 +119,7 @@ timeout 600 dbus-run-session -- sh -c '
         "$LIVE" --ignored --exact --nocapture link_audio::tests::live_link_sound_on_a_real_pipewire > linksound.txt 2>&1 || true
         kill $T 2>/dev/null || true
         # The channels'"'"' extras (EQ, limiter), with a fresh tone in Chat.
-        python3 -c "import wave; r = wave.open(\"tone.wav\"); d = r.readframes(r.getnframes()); w = wave.open(\"longtone.wav\", \"wb\"); w.setparams(r.getparams()); w.writeframes(d * 36); w.close()"
+        python3 -c "import wave; r = wave.open(\"tone.wav\"); d = r.readframes(r.getnframes()); w = wave.open(\"longtone.wav\", \"wb\"); w.setparams(r.getparams()); w.writeframes(d * 60); w.close()"
         pw-play --target lantern_audio.channel.chat longtone.wav > /dev/null 2>&1 & T=$!
         sleep 1
         LANTERN_FX_PROGRAM="$APP" "$LIVE" --ignored --exact --nocapture fx_engine::tests::live_extras_on_a_real_pipewire > extras.txt 2>&1 || true

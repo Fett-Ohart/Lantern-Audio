@@ -242,7 +242,7 @@ impl qobject::MicTest {
                 self.fail(NO_OUTPUT);
                 return false;
             }
-            let Some(c) = (!mic.is_empty()).then(|| Capture::new(&mic, false)).flatten() else {
+            let Some(c) = (!mic.is_empty()).then(|| Capture::named(&mic, false, crate::link_audio::HEAR_YOURSELF)).flatten() else {
                 self.fail(NO_MIC);
                 return false;
             };

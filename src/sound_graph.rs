@@ -614,6 +614,9 @@ pub struct SoundSaved {
     pub apps_left: Vec<String>,
     /// Mixers kept under names (src/setups.rs).
     pub setups: crate::setups::Setups,
+    /// The ways through the extras' helper that were used once and so stay in
+    /// place (names as in src/fx.rs), whichever setup is in use.
+    pub fx_kept: Vec<String>,
     /// A short fade when a channel is muted or unmuted.
     pub fade: bool,
     /// "Make Lantern channels my default outputs".
@@ -657,6 +660,17 @@ impl SoundSaved {
     }
 
     /// Whether the person has this channel (the device file's numbering).
+    /// Remember the ways the extras in use need. True when that's news.
+    pub fn keep_ways(&mut self) -> bool {
+        let new: Vec<String> = self.mixer.in_use().fx.lanes().into_keys().filter(|id| !self.fx_kept.contains(id)).collect();
+        self.fx_kept.extend_from_slice(&new);
+        !new.is_empty()
+    }
+    /// The ways to keep in place now: none for a channel that's gone.
+    pub fn ways(&self) -> Vec<String> {
+        self.fx_kept.iter().filter(|id| CHANNELS.iter().position(|c| c == id).is_none_or(|c| self.has_channel(c))).cloned().collect()
+    }
+
     /// Where sound from a channel that was taken away plays: System, else
     /// the first one there is (the device file's numbering).
     pub fn stand_in(&self) -> Option<usize> {
@@ -792,6 +806,7 @@ pub fn load(path: &Path) -> SoundSaved {
         mic_level_lock: v.get("mic_level_lock").and_then(|v| v.as_bool()).unwrap_or(false),
         sort_apps: v.get("sort_apps").and_then(|v| v.as_bool()).unwrap_or(false),
         apps_left: v.get("apps_left").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|a| a.as_str()).map(String::from).take(MAX_LEFT).collect(),
+        fx_kept: v.get("fx_kept").and_then(|v| v.as_array()).map(|a| crate::fx::all_ids().filter(|id| a.iter().any(|x| x == id)).map(String::from).collect()).unwrap_or_default(),
         setups: crate::setups::Setups::from_json(v.get("setups").unwrap_or(&Value::Null)),
         fade: v.get("fade").and_then(|v| v.as_bool()).unwrap_or(false),
         port_out_mix: v.get("port_out_mix").and_then(|v| v.as_u64()).map(|m| m as usize).filter(|m| *m < MIXES.len()),
@@ -827,7 +842,7 @@ pub fn store(path: &Path, s: &SoundSaved) -> std::io::Result<()> {
                     "mic_muted": s.mic_muted, "port_out_mix": s.port_out_mix, "port_in_channel": s.port_in_channel, "inputs": s.inputs,
                     "rate": s.rate.code(), "mic_from": s.mic_from,
                     "mic_level_lock": s.mic_level_lock, "mic_levels": s.mic_levels, "sort_apps": s.sort_apps, "apps_left": s.apps_left,
-                    "setups": s.setups.to_json(), "fade": s.fade });
+                    "setups": s.setups.to_json(), "fx_kept": s.fx_kept, "fade": s.fade });
     // Device names in it hold serial numbers, so only this user can read it.
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
@@ -2129,6 +2144,25 @@ mod tests {
         let want = [m.you[0], 0.6, 0.9, 0.3, system];
         assert!(was.iter().zip(want).all(|(a, b)| (a - b).abs() < 0.01), "{was:?}");
         assert!(sync(&mut p, &m).is_empty());
+    }
+
+    #[test]
+    fn a_way_used_once_is_kept_over_a_restart_but_not_for_a_gone_channel() {
+        let d = std::env::temp_dir().join(format!("lantern-ways-{}", std::process::id()));
+        let file = d.join("sound.json");
+        let mut s = SoundSaved::default();
+        assert!(!s.keep_ways() && s.ways().is_empty(), "nothing for someone who uses none");
+        (s.mixer.fx.ch[3].gate, s.mixer.fx.limit) = (true, true);
+        assert!(s.keep_ways() && !s.keep_ways());
+        s.mixer.fx = Default::default();
+        store(&file, &s).unwrap();
+        let mut s = load(&file);
+        assert_eq!(s.ways(), ["music", "stream"]);
+        s.mixer.gone[3] = true;
+        assert_eq!(s.ways(), ["stream"]);
+        std::fs::write(&file, r#"{"fx_kept":["mic","x",7,"game"]}"#).unwrap();
+        assert_eq!(load(&file).ways(), ["game"]);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

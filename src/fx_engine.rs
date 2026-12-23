@@ -385,13 +385,14 @@ mod tests {
         let read = |t: &mut sg::Real| {
             (0..20).find_map(|_| Some(sg::parse(&t.dump().ok()?)).filter(|g| !g.nodes.is_empty()).or_else(|| { std::thread::sleep(Duration::from_millis(100)); None })).expect("EXTRAS: pw-dump never read")
         };
-        // The worker's round, until it settles.
+        // The worker's round, until it settles, and what it keeps in place.
+        let kept = std::cell::RefCell::new(Vec::<String>::new());
         let mut settle = |t: &mut sg::Real, m: &sg::Mixer, what: &str| {
             let from = Instant::now();
             let mut last = String::new();
             while from.elapsed() < Duration::from_secs(20) {
                 let mut g = read(t);
-                let look = r.look(&g, &m.fx, Instant::now());
+                let look = r.look(&g, &m.fx, &kept.borrow(), Instant::now());
                 if let Err(e) = t.extras(&look.orders) { last = e }
                 g.through = look.through.clone();
                 let c = sg::plan(&g, m, Some("pretend_mic"), Some("pretend_headphones"));
@@ -427,7 +428,9 @@ mod tests {
         // What turning each one on and off does to a steady tone, as the app
         // does it (each set so that it leaves the tone alone).
         for (what, ch, limit) in [("EQ", Some(0), false), ("gate", Some(1), false), ("dip", Some(2), false), ("limiter", None, true)] {
-            for on in [true, false] {
+            // First as someone who never used it, then as the app does from
+            // then on, with its way through kept in place.
+            for (turn, on) in [("first on", true), ("off", false), ("on", true), ("off again", false)] {
                 m.fx = Default::default();
                 if on {
                     m.fx.limit = limit;
@@ -438,6 +441,7 @@ mod tests {
                         Some(_) => (m.fx.ch[2].duck, m.fx.ch[2].duck_by) = (true, 12.0),
                         None => {}
                     }
+                    *kept.borrow_mut() = vec![if limit { fx::STREAM } else { "chat" }.to_string()];
                 }
                 let ears = Listen::start(if limit { &stream_mix } else { &you });
                 std::thread::sleep(Duration::from_millis(500));
@@ -449,12 +453,16 @@ mod tests {
                 let low: Vec<usize> = (0..l.len()).filter(|i| l[*i] < -12.0).collect();
                 let (silent, loudest) = (l.iter().filter(|x| **x < -80.0).count(), l.iter().copied().fold(-200.0, f32::max));
                 println!(
-                    "EXTRAS gap  {what} {}: {} ms more than 6 dB down ({} ms silent), from {} to {} ms of {}; loudest {loudest:.1} dB",
-                    if on { "on" } else { "off" }, low.len() * 5, silent * 5, low.first().unwrap_or(&0) * 5, low.last().unwrap_or(&0) * 5, l.len() * 5
+                    "EXTRAS gap  {what} {turn}: {} ms more than 6 dB down ({} ms silent), from {} to {} ms of {}; loudest {loudest:.1} dB",
+                    low.len() * 5, silent * 5, low.first().unwrap_or(&0) * 5, low.last().unwrap_or(&0) * 5, l.len() * 5
                 );
-                assert!(loudest < -4.0, "EXTRAS: turning the {what} on or off jumps to {loudest} dB");
-                assert!(low.len() * 5 <= 500, "EXTRAS: turning the {what} on or off leaves a hole of {} ms", low.len() * 5);
+                assert!(loudest < -4.0, "EXTRAS: turning the {what} {turn} jumps to {loudest} dB");
+                let most = if turn == "first on" { 500 } else { 10 };
+                assert!(low.len() * 5 <= most, "EXTRAS: turning the {what} {turn} leaves a hole of {} ms", low.len() * 5);
             }
+            // Back to someone who never used any.
+            kept.borrow_mut().clear();
+            settle(&mut t, &m, "never used");
         }
         // The tone is 440 Hz: cut the bands around it.
         m.fx.ch[2].eq = [-12.0, -12.0, -12.0, 0.0, 0.0, 0.0];
@@ -511,20 +519,29 @@ mod tests {
         assert!(g.nodes.iter().any(|n| n.name == "lantern_audio.route.chat.stream.out" && n.sends_to == [fx::sink(fx::STREAM)]), "EXTRAS: Chat doesn't go through the limiter");
         let stream = level(&stream_mix);
         // A sudden loud sound after a quiet spell, from its very first bit,
-        // and then held: nothing may get past, whenever it falls.
+        // and then held: not one sample may get past. This is recorded at the
+        // sound system's own rate. At any other rate it would be converted,
+        // and converting a tone that starts at once pushes its first bit up
+        // to half a dB over its own peak, which isn't what the limiter let
+        // through (it's 96 kHz here, and Lantern's own listening is 48).
+        let rate = g.forced_rate.unwrap_or(48_000);
         let chat = g.by_name("lantern_audio.channel.chat").expect("EXTRAS: Chat").id;
         for turn in 1..=3 {
             t.apply(&sg::Change::Mute { id: chat, on: true }).unwrap();
             std::thread::sleep(Duration::from_millis(1500));
-            let ears = Listen::start(&stream_mix);
-            std::thread::sleep(Duration::from_millis(500));
+            let ears = [Exact::start("before", &fx::sink(fx::STREAM), rate), Exact::start("after", &stream_mix, rate)];
+            std::thread::sleep(Duration::from_millis(1000));
             t.apply(&sg::Change::Mute { id: chat, on: false }).unwrap();
             std::thread::sleep(Duration::from_millis(2000));
-            let l = ears.stop();
-            let starts = l.iter().position(|x| *x > -40.0).expect("EXTRAS: the tone never came back");
-            let over: Vec<String> = l.iter().enumerate().filter(|(_, x)| **x > -19.5).map(|(i, x)| format!("{x:.1} dB at {} ms", (i as i64 - starts as i64) * 5)).collect();
-            println!("EXTRAS burst {turn}: quiet for {} ms, then at most {:.1} dB; over the limit: {over:?}", starts * 5, l.iter().copied().fold(-200.0, f32::max));
-            assert!(starts > 40 && over.is_empty(), "EXTRAS: a sudden sound got past the limiter: {over:?} (0 ms is where it starts)");
+            let [before, after] = ears.map(Exact::stop);
+            let most = |s: &[f32]| crate::dsp::db(s.iter().fold(0.0f32, |a, x| a.max(x.abs())));
+            let over = after.iter().position(|x| crate::dsp::db(x.abs()) > -19.99);
+            println!(
+                "EXTRAS burst {turn} at {rate} Hz: into the limiter {:.2} dB at most, sound at {}; out of it {:.3} dB at most, sound at {}; first sample over the limit: {:?}",
+                most(&before), spans(&before, rate), most(&after), spans(&after, rate), over.map(|i| i as u64 / 2 * 1000 / u64::from(rate))
+            );
+            assert!(most(&before) > -7.0 && most(&after) > -20.6, "EXTRAS: the burst never came");
+            assert!(over.is_none(), "EXTRAS: a sudden sound got past the limiter");
         }
         m.fx.limit_at = -1.0;
         settle(&mut t, &m, "limiter over the tone");
@@ -556,6 +573,71 @@ mod tests {
         assert!(fx::straighten(&read(&mut t)).is_empty(), "EXTRAS: the helper left without putting the sound straight");
         println!("EXTRAS ok   when Lantern Audio stops, the sound goes straight by itself");
         println!("EXTRAS PASSED");
+    }
+
+    /// What a sink plays, sample by sample, at the sound system's own rate:
+    /// recorded by PipeWire's own recorder, so nothing of ours touches it.
+    struct Exact(std::process::Child, String);
+
+    impl Exact {
+        fn start(name: &str, node: &str, rate: u32) -> Self {
+            let file = format!("exact-{name}.wav");
+            let _ = std::fs::remove_file(&file);
+            let c = std::process::Command::new("pw-record")
+                .args(["--target", node, "--rate", &rate.to_string(), "--channels", "2", "--format", "f32"])
+                .args(["-P", "{ stream.capture.sink = true node.dont-fallback = true }", &file])
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .expect("EXTRAS: pw-record");
+            Exact(c, file)
+        }
+        fn stop(mut self) -> Vec<f32> {
+            let _ = std::process::Command::new("kill").arg(self.0.id().to_string()).status();
+            let _ = self.0.wait();
+            samples(&std::fs::read(&self.1).expect("EXTRAS: the recording"))
+        }
+    }
+
+    /// The samples of a 32-bit float WAV file.
+    fn samples(b: &[u8]) -> Vec<f32> {
+        let mut at = 12;
+        while at + 8 <= b.len() {
+            let size = u32::from_le_bytes(b[at + 4..at + 8].try_into().unwrap()) as usize;
+            if &b[at..at + 4] == b"data" {
+                let end = if size == 0 { b.len() } else { (at + 8).saturating_add(size).min(b.len()) };
+                return b[at + 8..end].chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
+            }
+            at += 8 + size + size % 2;
+        }
+        panic!("EXTRAS: the recording has no sound in it")
+    }
+
+    /// When there's sound in it (over -60 dB), as "from-to ms (loudest)".
+    fn spans(s: &[f32], rate: u32) -> String {
+        let block = rate as usize / 1000 * 2 * 5;
+        let l: Vec<f32> = s.chunks(block).map(|c| crate::dsp::db(c.iter().fold(0.0f32, |a, x| a.max(x.abs())))).collect();
+        let mut out: Vec<(usize, usize, f32)> = Vec::new();
+        for (i, x) in l.iter().enumerate().filter(|(_, x)| **x > -60.0) {
+            match out.last_mut() {
+                Some(o) if o.1 == i => (o.1, o.2) = (i + 1, o.2.max(*x)),
+                _ => out.push((i, i + 1, *x)),
+            }
+        }
+        out.iter().map(|(a, b, x)| format!("{}-{} ms ({x:.2})", a * 5, b * 5)).collect::<Vec<_>>().join(", ")
+    }
+
+    #[test]
+    fn the_live_tests_own_reading_is_right() {
+        let mut wav = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+        wav.extend([16u32.to_le_bytes().as_slice(), &[0; 16], b"fact", &4u32.to_le_bytes(), &[0; 4], b"data", &16u32.to_le_bytes()].concat());
+        for x in [0.0f32, 0.5, -1.0, 0.25] {
+            wav.extend(x.to_le_bytes());
+        }
+        assert_eq!(samples(&wav), [0.0, 0.5, -1.0, 0.25]);
+        let mut s = vec![0.0f32; 96 * 2 * 100];
+        s[96 * 2 * 10..96 * 2 * 15].fill(0.1);
+        s[96 * 2 * 50..96 * 2 * 100].fill(-0.5);
+        assert_eq!(spans(&s, 96_000), "10-15 ms (-20.00), 50-100 ms (-6.02)");
     }
 
     /// The loudest of every 5 ms a sink plays, one after another.

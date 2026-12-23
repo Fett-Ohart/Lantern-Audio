@@ -12,7 +12,7 @@
 //! sound system's own clock (from whichever channel does give sound) is the
 //! time all of them keep, so a long recording never drifts apart.
 
-use crate::link_audio::Capture;
+use crate::link_audio::{Capture, RECORDING, REPLAY};
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{BufWriter, Seek, SeekFrom, Write};
@@ -89,11 +89,12 @@ impl Source for Capture {
     }
 }
 
-/// Opens a node (true: what plays into it; false: a mic).
-pub type Open = Box<dyn Fn(&str, bool) -> Option<Box<dyn Source>> + Send>;
+/// Opens a node (true: what plays into it; false: a mic), under this name.
+pub type Open = Box<dyn Fn(&str, bool, Who) -> Option<Box<dyn Source>> + Send>;
+type Who = (&'static str, &'static str);
 
 pub fn real() -> Open {
-    Box::new(|node, sink| Capture::new(node, sink).map(|c| Box::new(c) as Box<dyn Source>))
+    Box::new(|node, sink, who| Capture::named(node, sink, who).map(|c| Box::new(c) as Box<dyn Source>))
 }
 
 /// For the self-test: a quiet hum that isn't heard anywhere.
@@ -113,7 +114,7 @@ pub fn pretend() -> Open {
             true
         }
     }
-    Box::new(|_, _| Some(Box::new(Hum(Instant::now(), 0))))
+    Box::new(|_, _, _| Some(Box::new(Hum(Instant::now(), 0))))
 }
 
 /// The time everything keeps: frames since it began, by the sound system's
@@ -136,6 +137,7 @@ impl Clock {
 struct Feed {
     node: String,
     sink: bool,
+    who: Who,
     source: Option<Box<dyn Source>>,
     retry: Option<Instant>,
     frames: u64,
@@ -144,8 +146,8 @@ struct Feed {
 }
 
 impl Feed {
-    fn new(node: &str, sink: bool, open: &Open) -> Self {
-        Feed { node: node.into(), sink, source: open(node, sink), retry: None, frames: 0, fresh: true }
+    fn new(node: &str, sink: bool, who: Who, open: &Open) -> Self {
+        Feed { node: node.into(), sink, who, source: open(node, sink, who), retry: None, frames: 0, fresh: true }
     }
 
     /// Hand over what came in since last time (silence while `muted`, and
@@ -156,7 +158,7 @@ impl Feed {
         if self.source.as_ref().is_none_or(|s| !s.alive()) {
             self.source = None;
             if self.retry.is_none_or(|r| now >= r) {
-                self.source = open(&self.node, self.sink);
+                self.source = open(&self.node, self.sink, self.who);
                 self.retry = Some(now + Duration::from_secs(1));
             }
             self.fresh = true;
@@ -293,7 +295,7 @@ impl Recorder {
 
     pub fn start(&mut self, folder: &Path, what: &[What], now: Instant) -> Result<(), &'static str> {
         self.stop();
-        std::fs::create_dir_all(folder).map_err(|_| NO_FOLDER)?;
+        private_folder(folder).map_err(|_| NO_FOLDER)?;
         if (self.room)(folder).is_some_and(|r| r < KEEP_FREE) {
             let _ = std::fs::remove_dir(folder);
             return Err(FULL);
@@ -305,7 +307,7 @@ impl Recorder {
                 name.push_str(" 2");
             }
             let wav = Wav::create(&folder.join(format!("{name}.wav"))).map_err(|_| NO_FOLDER)?;
-            tracks.push(Track { name, chan: w.chan, feed: Feed::new(&w.node, w.sink, &self.open), wav, part: 1 });
+            tracks.push(Track { name, chan: w.chan, feed: Feed::new(&w.node, w.sink, RECORDING, &self.open), wav, part: 1 });
         }
         self.taking = Some(Taking { folder: folder.into(), tracks, clock: Clock::new(now), settled: now });
         Ok(())
@@ -337,13 +339,13 @@ impl Recorder {
                 (r.ring, r.most) = (new, most);
                 r
             }
-            _ => Replay { feed: Feed::new(node, true, &self.open), clock: Clock::new(now), ring: ring(), most },
+            _ => Replay { feed: Feed::new(node, true, REPLAY, &self.open), clock: Clock::new(now), ring: ring(), most },
         });
     }
 
     pub fn save_replay(&self, folder: &Path, name: &str) -> Result<PathBuf, &'static str> {
         let r = self.replay.as_ref().filter(|r| !r.ring.is_empty()).ok_or(NOTHING_YET)?;
-        std::fs::create_dir_all(folder).map_err(|_| NO_FOLDER)?;
+        private_folder(folder).map_err(|_| NO_FOLDER)?;
         if (self.room)(folder).is_some_and(|x| x < KEEP_FREE) {
             return Err(FULL);
         }
@@ -471,6 +473,23 @@ pub fn run(mut rec: Recorder, jobs: &mpsc::Receiver<Job>, tell: impl Fn(News)) {
     }
 }
 
+/// Make a folder that only this user can look into: the names in it say when
+/// and what was recorded. (Their Music folder itself, if it isn't there yet,
+/// is made the usual way.)
+fn private_folder(folder: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    if let Some(music) = music_folder().filter(|m| folder.starts_with(m)) {
+        std::fs::create_dir_all(music)?;
+    }
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
+    // (One left by an earlier version could be open to others.)
+    let now = std::fs::metadata(folder)?.permissions();
+    if now.mode() & 0o077 != 0 {
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
 /// A channel's name as a file's: no slashes or other signs that mean
 /// something in a path.
 pub fn file_name(name: &str) -> String {
@@ -538,7 +557,7 @@ mod tests {
             }
         }
         let d = desk.clone();
-        Box::new(move |n, _| d.lock().unwrap().get(n).is_some_and(Option::is_some).then(|| Box::new(S(d.clone(), n.into())) as Box<dyn Source>))
+        Box::new(move |n, _, _| d.lock().unwrap().get(n).is_some_and(Option::is_some).then(|| Box::new(S(d.clone(), n.into())) as Box<dyn Source>))
     }
     fn what(name: &str, node: &str, chan: Option<usize>) -> What {
         What { name: name.into(), node: node.into(), sink: true, chan }
@@ -673,6 +692,16 @@ mod tests {
         }
         let mut r = Recorder::new(pretend(), full);
         let t0 = Instant::now();
+        // Folders are the person's own, all the way down, also one that was
+        // there and open.
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        private_folder(&d.join("a/b")).unwrap();
+        assert_eq!((mode(&d), mode(&d.join("a")), mode(&d.join("a/b"))), (0o700, 0o700, 0o700));
+        std::fs::set_permissions(d.join("a"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        private_folder(&d.join("a")).unwrap();
+        assert_eq!(mode(&d.join("a")), 0o700);
+        std::fs::remove_dir_all(&d).unwrap();
         assert_eq!(r.start(&d, &[what("A", "a", None)], t0), Err(FULL));
         assert!(!d.exists() && r.taking.is_none());
         r.room = plenty;

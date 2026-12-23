@@ -94,7 +94,7 @@ impl Fx {
     }
 
     /// The lanes these settings need, by name.
-    fn lanes(&self) -> BTreeMap<String, LaneSet> {
+    pub fn lanes(&self) -> BTreeMap<String, LaneSet> {
         let mut out = BTreeMap::new();
         // (Not Main Out or the mic.)
         for (i, name) in CHANNELS.iter().enumerate().skip(1) {
@@ -125,6 +125,13 @@ pub struct LaneSet {
 }
 
 impl LaneSet {
+    /// A lane that's kept in place with nothing turned on. The limiter's own
+    /// few milliseconds stay in, at full scale, so that they never have to be
+    /// put in or taken out while something plays.
+    fn kept(id: &str) -> LaneSet {
+        LaneSet { limit: (id == STREAM).then_some(0.0), ..LaneSet::default() }
+    }
+
     /// The same lane doing nothing: what it starts and ends with, so sound
     /// moves over to it, and back, without a change in loudness.
     fn flat(&self) -> LaneSet {
@@ -269,8 +276,16 @@ pub struct Look {
 }
 
 impl Runner {
-    pub fn look(&mut self, g: &Graph, fx: &Fx, now: Instant) -> Look {
+    /// `kept`: the lanes that stay in place whatever is turned on or off.
+    /// Moving sound to another way leaves a hole of up to a third of a
+    /// second (measured on a real PipeWire: the old link goes before the new
+    /// one carries sound). So a lane that was used once stays, and turning
+    /// extras on and off only eases their work in and out.
+    pub fn look(&mut self, g: &Graph, fx: &Fx, kept: &[String], now: Instant) -> Look {
         let mut wanted = fx.lanes();
+        for id in kept {
+            wanted.entry(id.clone()).or_insert_with(|| LaneSet::kept(id));
+        }
         // Without its sink (a device file from before the extras) a lane
         // has to wait for the next sound restart.
         wanted.retain(|id, _| g.by_name(&sink(id)).is_some());
@@ -364,7 +379,7 @@ mod tests {
     /// One look, the helper told, and the mixer's changes made.
     fn go(p: &mut Pretend, r: &mut Runner, m: &Mixer, now: Instant) -> Look {
         let mut g = parse(&p.dump().unwrap());
-        let look = r.look(&g, &m.fx, now);
+        let look = r.look(&g, &m.fx, &[], now);
         let _ = p.extras(&look.orders);
         g.through = look.through.clone();
         let mic = g.beacn_mic().map(|n| n.name.clone());
@@ -480,7 +495,7 @@ mod tests {
             for n in g.nodes.iter_mut().filter(|n| resting.contains(&n.name)) {
                 n.resting = true;
             }
-            let look = r.look(&g, &m.fx, now);
+            let look = r.look(&g, &m.fx, &[], now);
             p.extras(&look.orders).unwrap();
             look
         };
@@ -500,6 +515,37 @@ mod tests {
         look(&mut p, &mut r, &asleep, t);
         assert!(look(&mut p, &mut r, &asleep, t).through.is_empty());
         assert_eq!(look(&mut p, &mut r, &asleep, t + WARM_UP).through, ["chat", STREAM]);
+    }
+
+    #[test]
+    fn a_lane_thats_kept_moves_no_sound_when_extras_go_on_and_off() {
+        let (mut p, mut m, mut r) = (loaded("kept"), Mixer::default(), Runner::default());
+        let kept = ["chat".to_string(), STREAM.to_string()];
+        let t = Instant::now();
+        let mut look = |p: &mut Pretend, m: &Mixer| {
+            let mut g = parse(&p.dump().unwrap());
+            let look = r.look(&g, &m.fx, &kept, t + EASE_OFF * 9);
+            p.extras(&look.orders).unwrap();
+            g.through = look.through.clone();
+            let c = plan(&g, m, g.beacn_mic().map(|n| n.name.clone()).as_deref(), None);
+            for c in &c {
+                p.apply(c).unwrap();
+            }
+            (look, c.len())
+        };
+        for _ in 0..4 {
+            look(&mut p, &m);
+        }
+        let (idle, moved) = look(&mut p, &m);
+        assert!(idle.through == ["chat", STREAM] && !idle.soon && moved == 0);
+        assert!(idle.orders.mic.is_none(), "nobody listens to the mic for nothing");
+        assert_eq!(idle.orders.lanes["chat"], LaneSet::default());
+        for on in [true, false, true, false] {
+            (m.fx.ch[2].duck, m.fx.ch[2].eq[1], m.fx.limit) = (on, if on { -6.0 } else { 0.0 }, on);
+            let (l, moved) = look(&mut p, &m);
+            assert!(moved == 0 && l.through == ["chat", STREAM] && !l.soon && l.orders.mic.is_some() == on);
+            assert_eq!((l.orders.lanes["chat"].duck.is_some(), l.orders.lanes[STREAM].limit), (on, Some(if on { -6.0 } else { 0.0 })));
+        }
     }
 
     #[test]

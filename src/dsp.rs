@@ -34,7 +34,7 @@ const LOOK_S: f32 = 0.003;
 /// Enough for `LOOK_S` at 192 kHz.
 const LOOK_MAX: usize = 600;
 
-fn db(g: f32) -> f32 {
+pub fn db(g: f32) -> f32 {
     20.0 * g.max(1e-9).log10()
 }
 fn gain(db: f32) -> f32 {

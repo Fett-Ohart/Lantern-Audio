@@ -14,7 +14,7 @@ use crate::link_api::BLOCK_SAMPLES;
 use std::ffi::{CString, c_char, c_void};
 
 unsafe extern "C" {
-    fn lantern_link_capture_new(target: *const c_char, capture_sink: i32) -> *mut c_void;
+    fn lantern_link_capture_new(target: *const c_char, capture_sink: i32, node_name: *const c_char, description: *const c_char) -> *mut c_void;
     fn lantern_link_capture_take(handle: *mut c_void, out: *mut i16, samples: usize) -> usize;
     fn lantern_link_capture_alive(handle: *mut c_void) -> i32;
     fn lantern_link_capture_dropped(handle: *mut c_void) -> u64;
@@ -25,6 +25,13 @@ unsafe extern "C" {
     fn lantern_link_source_alive(handle: *mut c_void) -> i32;
     fn lantern_link_source_free(handle: *mut c_void);
 }
+
+/// Who's listening, as a node's name and the words people see: anyone who
+/// looks at their sound settings can tell a recording from Link.
+pub const LINK: (&str, &str) = ("lantern_audio.link_send", "Lantern Link (sending)");
+pub const RECORDING: (&str, &str) = ("lantern_audio.recording", "Recording (Lantern Audio)");
+pub const REPLAY: (&str, &str) = ("lantern_audio.replay", "Instant replay (Lantern Audio)");
+pub const HEAR_YOURSELF: (&str, &str) = ("lantern_audio.hear_yourself", "Hear yourself (Lantern Audio)");
 
 /// A name PipeWire can take: no NUL or control characters, not too long.
 fn clean(name: &str, max: usize) -> Option<CString> {
@@ -48,9 +55,14 @@ unsafe impl Send for Capture {}
 impl Capture {
     /// None if PipeWire isn't there or the name can't be used.
     pub fn new(node: &str, sink: bool) -> Option<Self> {
-        let name = clean(node, 200)?;
-        // SAFETY: a valid C string; returns null or a handle we own.
-        let handle = unsafe { lantern_link_capture_new(name.as_ptr(), sink as i32) };
+        Self::named(node, sink, LINK)
+    }
+
+    /// The same, shown in the computer's sound settings as what it's for.
+    pub fn named(node: &str, sink: bool, (name, about): (&str, &str)) -> Option<Self> {
+        let (node, name, about) = (clean(node, 200)?, clean(name, 200)?, clean(about, 200)?);
+        // SAFETY: valid C strings; returns null or a handle we own.
+        let handle = unsafe { lantern_link_capture_new(node.as_ptr(), sink as i32, name.as_ptr(), about.as_ptr()) };
         (!handle.is_null()).then_some(Capture { handle })
     }
 

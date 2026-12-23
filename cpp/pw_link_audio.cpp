@@ -24,7 +24,7 @@
 #include <vector>
 
 extern "C" {
-void *lantern_link_capture_new(const char *target, int capture_sink);
+void *lantern_link_capture_new(const char *target, int capture_sink, const char *node_name, const char *description);
 std::size_t lantern_link_capture_take(void *handle, std::int16_t *out, std::size_t samples);
 int lantern_link_capture_alive(void *handle);
 std::uint64_t lantern_link_capture_dropped(void *handle);
@@ -39,7 +39,7 @@ void lantern_link_source_free(void *handle);
 
 #ifndef LANTERN_HAVE_PIPEWIRE
 
-void *lantern_link_capture_new(const char *, int) { return nullptr; }
+void *lantern_link_capture_new(const char *, int, const char *, const char *) { return nullptr; }
 std::size_t lantern_link_capture_take(void *, std::int16_t *, std::size_t) { return 0; }
 int lantern_link_capture_alive(void *) { return 0; }
 std::uint64_t lantern_link_capture_dropped(void *) { return 0; }
@@ -257,9 +257,9 @@ Stream *open_stream(pw_properties *props, const pw_stream_events &events, pw_dir
 
 } // namespace
 
-void *lantern_link_capture_new(const char *target, int capture_sink) {
+void *lantern_link_capture_new(const char *target, int capture_sink, const char *node_name, const char *description) {
     auto &a = api();
-    if (!a.ok || !target || !*target) return nullptr;
+    if (!a.ok || !target || !*target || !node_name || !*node_name || !description) return nullptr;
     pw_properties *props = a.props_new(
         PW_KEY_MEDIA_TYPE, "Audio",
         PW_KEY_MEDIA_CATEGORY, "Capture",
@@ -272,8 +272,10 @@ void *lantern_link_capture_new(const char *target, int capture_sink) {
         PW_KEY_TARGET_OBJECT, target,
         PW_KEY_STREAM_CAPTURE_SINK, capture_sink ? "true" : "false",
         PW_KEY_APP_NAME, "Lantern Audio",
-        PW_KEY_NODE_NAME, "lantern_audio.link_send",
-        PW_KEY_NODE_DESCRIPTION, "Lantern Link (sending)",
+        // What the computer's sound settings show it as.
+        PW_KEY_NODE_NAME, node_name,
+        PW_KEY_NODE_DESCRIPTION, description,
+        PW_KEY_MEDIA_NAME, description,
         PW_KEY_NODE_LATENCY, "240/48000",
         nullptr);
     auto flags = static_cast<pw_stream_flags>(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS);
