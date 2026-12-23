@@ -45,8 +45,10 @@ mod link_audio;
 pub(crate) use lantern_link::link_udp;
 mod profiles;
 mod pw_config;
+mod remote;
 mod schema;
 mod second_port;
+mod shortcut_keys;
 mod sound_graph;
 mod sound_hub;
 mod twins;
@@ -63,6 +65,8 @@ USAGE:
     lantern-audio             Open the Lantern Audio window
     lantern-audio demo        Open the window with pretend devices (no hardware needed)
     lantern-audio login       Start hidden in the tray (what Settings, When I log in, uses)
+    lantern-audio do          Mute, change volumes, switch profiles and more in the running copy
+                              ('lantern-audio do' alone lists it all)
     lantern-audio list        Find connected Beacn devices and show model, serial and firmware
     lantern-audio settings    Read and print every current setting on a Mic or Studio
     lantern-audio check       Check a connected Mic or Studio by itself, looking only.
@@ -163,6 +167,7 @@ pub fn run() -> Result<()> {
             let secs: u64 = a.get(3).and_then(|s| s.parse().ok()).unwrap_or(30);
             link_net::listen_for_tests(port, &sound, &code_file, secs)
         }
+        "do" => std::process::exit(remote::run(&std::env::args().skip(2).collect::<Vec<_>>())),
         "list" => devices::list(),
         "settings" => devices::settings(),
         "check" => devices::check(std::env::args().nth(2).as_deref().unwrap_or("")),

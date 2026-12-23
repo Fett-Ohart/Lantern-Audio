@@ -115,6 +115,13 @@ pub mod qobject {
         #[qinvokable]
         fn set_value(self: Pin<&mut DeviceHub>, key: &QString, value: f64) -> bool;
 
+        /// Mute (1), unmute (0) or toggle (-1) every Beacn mic that's plugged
+        /// in, whichever device the pages show; pretend ones in demo mode
+        /// when there's no real one. Returns 1 for muted now, 0 for not, or
+        /// -1 when there's no mic to mute (or it didn't take it).
+        #[qinvokable]
+        fn mute_mics(self: Pin<&mut DeviceHub>, how: i32) -> i32;
+
         /// Put a group of settings back to their defaults.
         #[qinvokable]
         fn reset_group(self: Pin<&mut DeviceHub>, group: &QString) -> i32;
@@ -331,6 +338,26 @@ fn real_mic_mute(hub: &Hub) -> i32 {
         }
     }
     out
+}
+
+/// See `mute_mics` above.
+fn mute_every_mic(hub: &mut Hub, how: i32) -> i32 {
+    let mut mics: Vec<_> = hub.devices().into_iter().filter(|d| d.kind.has_audio() && d.problem.is_none()).collect();
+    let real = mics.iter().any(|d| !d.pretend);
+    mics.retain(|d| d.pretend != real);
+    let on = match how {
+        0 => false,
+        1 => true,
+        _ => !mics.iter().any(|d| hub.read(&d.id, "mic.mute").is_ok_and(|v| v > 0.5)),
+    };
+    // A mic whose settings weren't read yet can be muted (that's the safe
+    // way), but isn't unmuted unseen.
+    mics.retain(|d| on || d.writable);
+    let mut done = !mics.is_empty();
+    for d in &mics {
+        done &= hub.write(&d.id, "mic.mute", f64::from(u8::from(on))).is_ok();
+    }
+    if done { i32::from(on) } else { -1 }
 }
 
 impl qobject::DeviceHub {
@@ -599,6 +626,12 @@ impl qobject::DeviceHub {
         }
     }
 
+    pub fn mute_mics(mut self: Pin<&mut Self>, how: i32) -> i32 {
+        let now = mute_every_mic(self.as_mut().hub_mut(), how);
+        self.publish();
+        now
+    }
+
     pub fn reset_group(mut self: Pin<&mut Self>, group: &QString) -> i32 {
         let Some(id) = self.current() else { return 0 };
         let n = self.as_mut().hub_mut().reset_group(&id, &group.to_string()).unwrap_or(0);
@@ -843,6 +876,33 @@ mod tests {
         // A mute kept for the unread mic still counts: muting is safe.
         h.write("usb:1-3", "mic.mute", 1.0).unwrap();
         assert_eq!(real_mic_mute(&h), 1);
+    }
+
+    #[test]
+    fn a_shortcut_key_mutes_every_real_mic() {
+        use crate::device_api::{DeviceInfo, DeviceKind};
+        let real = |loc: &str, kind| DeviceInfo { id: format!("usb:{loc}"), kind, serial: format!("S{loc}"), firmware: "1".into(), pretend: false, writable: false, problem: None };
+        let settings = |k| crate::beacn_model::default_settings(k, beacn_lib::version::VersionNumber(1, 3, 2, 40));
+        let mut h = Hub::default();
+        assert_eq!(mute_every_mic(&mut h, 1), -1, "nothing to mute");
+        h.set_demo(true);
+        assert_eq!(mute_every_mic(&mut h, -1), 1, "pretend ones when there's nothing else");
+        assert_eq!(mute_every_mic(&mut h, -1), 0);
+        h.usb_found(real("1-1", DeviceKind::Mix), None);
+        h.usb_found(real("1-2", DeviceKind::Mic), Some(settings(DeviceKind::Mic)));
+        h.usb_found(real("1-3", DeviceKind::Studio), Some(settings(DeviceKind::Studio)));
+        let now = |h: &Hub| ["usb:1-2", "usb:1-3"].map(|i| h.read(i, "mic.mute").unwrap());
+        assert_eq!(mute_every_mic(&mut h, -1), 1);
+        assert_eq!(now(&h), [1.0, 1.0]);
+        h.write("usb:1-3", "mic.mute", 0.0).unwrap();
+        assert_eq!(mute_every_mic(&mut h, -1), 0, "one muted counts as muted");
+        assert_eq!(now(&h), [0.0, 0.0]);
+        // One that isn't read yet can be muted, never unmuted.
+        h.usb_found(real("1-4", DeviceKind::Mic), None);
+        assert_eq!(mute_every_mic(&mut h, 1), 1);
+        assert_eq!(h.read("usb:1-4", "mic.mute"), Ok(1.0));
+        assert_eq!(mute_every_mic(&mut h, 0), 0);
+        assert_eq!(h.read("usb:1-4", "mic.mute"), Ok(1.0));
     }
 
     #[test]

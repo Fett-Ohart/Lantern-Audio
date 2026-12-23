@@ -25,6 +25,10 @@ Flickable {
     signal ownTitleBarPicked(bool on)
     property var devices: []
     signal showTour()
+    property bool shortcutKeys: false
+    signal shortcutKeysPicked(bool on)
+    property bool remoteControl: false
+    signal remoteControlPicked(bool on)
     // Scroll to a part of the page (the welcome tour uses it).
     function bring(place) {
         const it = place === "sound" ? soundPart : null
@@ -185,6 +189,70 @@ Flickable {
             visible: page.trayWorks && page.wayland && page.minimizeAction === "tray" && !page.ownTitleBar
             width: parent.width; wrapMode: Text.WordWrap; color: page.t.faint; font.pixelSize: 12
             text: "With your desktop's title bar on Wayland, its minimize button uses the taskbar, because the desktop doesn't tell apps when it's pressed. To hide to the tray, click the tray icon or the tray button at the bottom left, or switch back to Lantern Audio's own title bar."
+        }
+        Item { width: 1; height: 14 }
+        Txt { text: "Shortcut keys"; font.pixelSize: 16; font.weight: Font.DemiBold }
+        Row {
+            spacing: 10
+            Toggle {
+                objectName: "shortcutkeys"
+                label: "Use shortcut keys in any window"
+                checked: page.shortcutKeys
+                onToggled: (on) => page.shortcutKeysPicked(on)
+            }
+            Info {
+                name: "shortcutkeys"; anchors.verticalCenter: parent.verticalCenter
+                text: "Mute your mic or change your listening volume while a game or another app is in front. Your desktop asks which keys you want and looks after them. Lantern Audio is only told when one of these is pressed, and never sees anything else you type."
+            }
+        }
+        Txt {
+            objectName: "shortcutkeysnote"
+            visible: page.shortcutKeys && ShortcutKeys.state !== "on"
+            width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12
+            color: ShortcutKeys.state === "asking" ? page.t.dim : page.t.danger
+            text: ShortcutKeys.state === "asking" ? "Your desktop is asking which keys to use. Look for its window."
+                : ShortcutKeys.state === "refused" ? "No keys were picked. Turn this off and on again to be asked once more."
+                : "Your desktop can't set shortcut keys for apps this way. You can still make your own in your desktop's keyboard settings: turn on the switch below, and use the command lantern-audio do mic toggle. (With the AppImage, put its own file name in place of lantern-audio.)"
+        }
+        Column {
+            objectName: "shortcutkeyslist"
+            visible: page.shortcutKeys && ShortcutKeys.state === "on"
+            spacing: 6
+            Repeater {
+                model: JSON.parse(ShortcutKeys.keys_json || "[]")
+                Row {
+                    id: keyRow
+                    required property var modelData
+                    objectName: "shortcut:" + modelData.id
+                    spacing: 12
+                    Txt { width: 330; text: keyRow.modelData.about; font.pixelSize: 12 }
+                    Txt { text: keyRow.modelData.keys || "No key picked"; font.pixelSize: 12; color: keyRow.modelData.keys ? page.t.accent : page.t.faint }
+                }
+            }
+            Item { width: 1; height: 2 }
+            PillButton {
+                id: changeKeys
+                objectName: "changekeys"; text: "Change the keys"
+                property bool cant: false
+                onClicked: cant = !ShortcutKeys.change_keys()
+            }
+            Txt {
+                visible: changeKeys.cant; font.pixelSize: 12; color: page.t.dim
+                text: "You can change them in your desktop's own settings, under keyboard shortcuts. Look for Lantern Audio."
+            }
+        }
+        Row {
+            spacing: 10
+            Toggle {
+                objectName: "remotecontrol"
+                label: "Let other programs on this PC control Lantern Audio"
+                checked: page.remoteControl
+                onToggled: (on) => page.remoteControlPicked(on)
+            }
+            Info {
+                name: "remotecontrol"; anchors.verticalCenter: parent.verticalCenter
+                text: "For button boxes, macro keys and scripts. They can mute, change volumes, swap your listening device and switch profiles. Only programs you run on this PC can ask, never another PC. They can't turn on phantom power, touch firmware or pair anything. The command lantern-audio do lists it all."
+            }
         }
         Item { width: 1; height: 14 }
         Txt { text: "Beacn gear access"; font.pixelSize: 16; font.weight: Font.DemiBold }

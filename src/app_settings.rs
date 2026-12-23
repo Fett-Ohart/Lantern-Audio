@@ -30,6 +30,10 @@ pub mod qobject {
         #[qproperty(QString, link_pc_name)]
         #[qproperty(bool, start_at_login)]
         #[qproperty(bool, started_at_login)]
+        /// Other programs on this PC may ask for things (src/remote.rs).
+        #[qproperty(bool, remote_control)]
+        /// Shortcut keys that work in any window (src/shortcut_keys.rs).
+        #[qproperty(bool, shortcut_keys)]
         /// The welcome tour was seen (or skipped).
         #[qproperty(bool, welcome_done)]
         type AppSettings = super::AppSettingsRust;
@@ -75,6 +79,10 @@ pub struct Saved {
     pub link_pc_name: String,
     /// The welcome tour was seen (or skipped).
     pub welcome_done: bool,
+    /// Other programs on this PC may ask for things (off by default).
+    pub remote_control: bool,
+    /// Shortcut keys that work in any window (off by default).
+    pub shortcut_keys: bool,
 }
 
 /// The name other PCs see when this one has none of its own.
@@ -280,6 +288,8 @@ impl Default for Saved {
             link_lock_sound: true,
             link_pc_name: String::new(),
             welcome_done: false,
+            remote_control: false,
+            shortcut_keys: false,
         }
     }
 }
@@ -304,6 +314,7 @@ pub fn load(path: &Path) -> Saved {
     let pick = |key: &str, allowed: &[&str]| -> String {
         saved.get(key).and_then(|v| v.as_str()).filter(|v| allowed.contains(v)).unwrap_or(allowed[0]).to_string()
     };
+    let on = |key: &str| saved.get(key).and_then(|v| v.as_bool()).unwrap_or(false);
     let start_in_tray = saved.get("start_in_tray").and_then(|v| v.as_bool()).unwrap_or(false);
     let own_title_bar = saved.get("own_title_bar").and_then(|v| v.as_bool()).unwrap_or(true);
     let link_lock_sound = saved.get("link_lock_sound").and_then(|v| v.as_bool()).unwrap_or(true);
@@ -317,7 +328,9 @@ pub fn load(path: &Path) -> Saved {
         own_title_bar,
         link_lock_sound,
         link_pc_name,
-        welcome_done: saved.get("welcome_done").and_then(|v| v.as_bool()).unwrap_or(false),
+        welcome_done: on("welcome_done"),
+        remote_control: on("remote_control"),
+        shortcut_keys: on("shortcut_keys"),
     }
 }
 
@@ -337,6 +350,8 @@ pub fn store(path: &Path, s: &Saved) -> std::io::Result<()> {
         "link_lock_sound": s.link_lock_sound,
         "link_pc_name": s.link_pc_name,
         "welcome_done": s.welcome_done,
+        "remote_control": s.remote_control,
+        "shortcut_keys": s.shortcut_keys,
     });
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_string_pretty(&json)?)?;
@@ -364,6 +379,8 @@ pub struct AppSettingsRust {
     link_lock_sound: bool,
     link_pc_name: QString,
     welcome_done: bool,
+    remote_control: bool,
+    shortcut_keys: bool,
     /// Whether the login entry is there (src/autostart.rs). Not kept in
     /// the settings file: the entry itself is the setting.
     start_at_login: bool,
@@ -388,6 +405,8 @@ impl Default for AppSettingsRust {
             link_lock_sound: saved.link_lock_sound,
             link_pc_name: QString::from(&saved.link_pc_name),
             welcome_done: saved.welcome_done,
+            remote_control: saved.remote_control,
+            shortcut_keys: saved.shortcut_keys,
             start_at_login: crate::autostart::is_on(),
             started_at_login: std::env::var("LANTERN_LOGIN").is_ok_and(|v| v == "1"),
         }
@@ -407,6 +426,8 @@ impl qobject::AppSettings {
             link_lock_sound: *self.link_lock_sound(),
             link_pc_name: clean_pc_name(&self.link_pc_name().to_string()),
             welcome_done: *self.welcome_done(),
+            remote_control: *self.remote_control(),
+            shortcut_keys: *self.shortcut_keys(),
         };
         if let Err(e) = store(&path, &s) {
             log::warn!("couldn't save settings to {}: {e}", path.display());
@@ -455,7 +476,7 @@ mod tests {
         let p = tmp("roundtrip");
         for t in THEMES {
             for demo in [false, true] {
-                let s = Saved { theme: t.into(), demo, ..Saved::default() };
+                let s = Saved { theme: t.into(), demo, welcome_done: demo, remote_control: !demo, shortcut_keys: demo, ..Saved::default() };
                 store(&p, &s).unwrap();
                 assert_eq!(load(&p), s);
             }

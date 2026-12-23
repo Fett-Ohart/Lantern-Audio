@@ -68,10 +68,11 @@ fn main() {
                 "qml/FirmwareUpdatePanel.qml",
                 "qml/GearCheckPanel.qml",
                 "qml/Welcome.qml",
+                "qml/RemoteBridge.qml",
                 "qml/MixBridge.qml",
                 "qml/MixPanel.qml",
             ]))
-        .files(["src/app_instance.rs", "src/app_settings.rs", "src/device_hub.rs", "src/diagnostics.rs", "src/firmware_hub.rs", "src/firmware_update.rs", "src/link_hub.rs", "src/mix_deck.rs", "src/sound_hub.rs", "src/usb_access.rs"])
+        .files(["src/app_instance.rs", "src/app_settings.rs", "src/device_hub.rs", "src/diagnostics.rs", "src/firmware_hub.rs", "src/firmware_update.rs", "src/link_hub.rs", "src/shortcut_keys.rs", "src/mix_deck.rs", "src/sound_hub.rs", "src/usb_access.rs"])
         // The tray icon (PNG, so it shows even where Qt's SVG support isn't
         // installed) and the app's font.
         .qrc_resources([
@@ -90,6 +91,9 @@ fn main() {
         // Our own tray icon over D-Bus (see cpp/tray.cpp).
         .qt_module("DBus")
         .cpp_file("cpp/tray.cpp")
+        // Shortcut keys through the desktop (see cpp/shortcuts.h).
+        .cpp_file("cpp/shortcuts.h")
+        .cpp_file("cpp/shortcuts.cpp")
         // Sound levels for the meters, and Link sound in and out, through
         // PipeWire (see cpp/pw_meters.cpp and cpp/pw_link_audio.cpp).
         .cpp_file("cpp/pw_meters.cpp")

@@ -2221,6 +2221,33 @@ Item {
         step("", function () { pageItem(6).contentY = pageItem(6).contentHeight - pageItem(6).height })
         shot("midnight-bug-report")
         step("", function () { pageItem(6).contentY = 0; win.page = st.pageBefore })
+        // ---- Shortcut keys and other programs --------------------------
+        step("what other programs may ask for", function () {
+            var r = findIn(win.contentItem, "remotebridge")
+            function ask(o) { return r.act(JSON.stringify(o)) }
+            check("both switches start off", !settings.remote_control && !settings.shortcut_keys && ShortcutKeys.state === "off")
+            check("nothing waits for a desktop when it's off", !shown(find("shortcutkeyslist")) && JSON.parse(ShortcutKeys.keys_json).length === 5)
+            var before = MixState.snapshot(), was = JSON.stringify(before)
+            check("a volume by number", ask({ do: "volume", channel: "Chat", mix: "you", by: false, value: 30 }) === "ok 30" && Math.abs(MixState.chans.get(2).you - 0.3) < 0.001)
+            check("a step up", ask({ do: "volume", channel: "chat", mix: "you", by: true, value: 5 }) === "ok 35")
+            check("never past the top", ask({ do: "volume", channel: "2", mix: "you", by: true, value: 100 }) === "ok 100")
+            var stream = MixState.chans.get(0).stream
+            ask({ do: "volume", channel: "0", mix: "you", by: true, value: -10 })
+            check("your listening volume moves alone", MixState.chans.get(0).stream === stream)
+            check("a channel that isn't there", ask({ do: "mute", channel: "Nope", how: "mute", mix: "all" }).indexOf("no There's no channel called Nope") === 0)
+            ask({ do: "mute", channel: "Game", how: "mute", mix: "all" }); ask({ do: "mute", channel: "Game", how: "mute", mix: "all" })
+            check("muting twice stays muted", MixState.mutedIn(5, "you") && MixState.mutedIn(5, "stream"))
+            ask({ do: "mute", channel: "Game", how: "unmute", mix: "all" })
+            check("and unmutes", !MixState.mutedIn(5, "you") && !MixState.mutedIn(5, "stream"))
+            ask({ do: "mute", channel: "Game", how: "toggle", mix: "stream" })
+            check("one mix alone", !MixState.mutedIn(5, "you") && MixState.mutedIn(5, "stream"))
+            check("a profile that isn't there", ask({ do: "profile", name: "Nope" }).indexOf("no ") === 0)
+            var s = JSON.parse(ask({ do: "status" }).substring(3))
+            check("the status is all there", s.channels.length === 9 && s.channels[5].streamMuted === true && s.profile === DeviceHub.active_profile, JSON.stringify(s))
+            check("anything else is turned down", ask({ do: "phantom" }).indexOf("no ") === 0 && r.act("junk").indexOf("no ") === 0)
+            MixState.load(was)
+            check("the mixer is as it was", JSON.stringify(MixState.snapshot()) === was)
+        })
         step("older firmware plugged in", function () {
             st.simOld = DeviceHub.sim_plug("studio:old")
         })

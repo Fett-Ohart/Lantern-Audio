@@ -94,7 +94,20 @@ ApplicationWindow {
     // A Mix's or Mix Create's screen, lights, knobs and buttons.
     MixBridge { id: mixBridge; objectName: "mixbridge"; demo: settings.demo; windowMeters: window.metering; windowLevels: window.levels }
     Diagnostics { id: diagnostics }
-    AppInstance { id: instance; onShow_requested: window.showFromTray() }
+    AppInstance {
+        id: instance
+        onShow_requested: window.showFromTray()
+        // Another program on this PC, only while Settings allows it.
+        onAsked: (act) => answer = settings.remote_control ? remote.act(act)
+            : "no Turn on \"Let other programs on this PC control Lantern Audio\" in Settings first."
+    }
+    RemoteBridge { id: remote; objectName: "remotebridge"; demo: settings.demo; onShowWindow: window.showFromTray() }
+    Connections { target: ShortcutKeys; function onPressed(act) { remote.act(act) } }
+    function setShortcutKeys(on) {
+        settings.shortcut_keys = on
+        settings.save()
+        if (on) ShortcutKeys.turn_on(); else ShortcutKeys.turn_off()
+    }
 
     Connections {
         target: Theme
@@ -222,6 +235,7 @@ ApplicationWindow {
         DeviceHub.set_demo_mode(settings.demo)
         DeviceHub.refresh()
         if (!diagnostics.selftest) instance.listen()
+        if (!diagnostics.selftest && settings.shortcut_keys) ShortcutKeys.turn_on()
         // Started at login: wait in the tray (or minimized, with no tray).
         const quiet = !diagnostics.selftest && (settings.start_in_tray || settings.started_at_login)
         if (quiet && trayWorks) hiddenToTray = true
@@ -463,6 +477,10 @@ ApplicationWindow {
                 anchors.fill: parent; visible: window.page === 6
                 devices: window.devices
                 onShowTour: window.tourAgain = true
+                shortcutKeys: settings.shortcut_keys
+                onShortcutKeysPicked: (on) => window.setShortcutKeys(on)
+                remoteControl: settings.remote_control
+                onRemoteControlPicked: (on) => { settings.remote_control = on; settings.save() }
                 demo: settings.demo
                 onDemoToggled: (on) => window.setDemo(on)
                 closeAction: settings.close_action
