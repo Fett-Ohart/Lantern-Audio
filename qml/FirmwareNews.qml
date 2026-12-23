@@ -54,11 +54,11 @@ Column {
         width: parent.width; spacing: 6
         Repeater {
             model: [
-                "1. Your " + news.device.model + " works fine here as it is, so there's no rush.",
-                "2. On a Windows PC, download Beacn's app from the page below and install it.",
-                "3. Plug your " + news.device.model + " into that PC and open Beacn's app.",
-                "4. When it offers a firmware update, say yes. Don't unplug anything until it says it's done.",
-                "5. Plug it back in here. Lantern Audio puts your settings back by itself."
+                "Your " + news.device.model + " works fine here as it is, so there's no rush.",
+                "1. On a Windows PC, download Beacn's app from the page below and install it.",
+                "2. Plug your " + news.device.model + " into that PC and open Beacn's app.",
+                "3. When it offers a firmware update, say yes. Don't unplug anything until it says it's done.",
+                "4. Plug it back in here. Lantern Audio puts your settings back by itself."
             ]
             Txt { required property string modelData; text: modelData; width: news.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: news.t.dim }
         }

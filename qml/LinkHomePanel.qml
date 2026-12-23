@@ -18,6 +18,7 @@ Panel {
     property string pcName: ""
     signal pcNamePicked(string name)
     property bool renaming: false
+    property bool askingNewKey: false
     signal tryDemo()
     readonly property var t: Theme.c
     readonly property var l: LinkHub.live_json ? JSON.parse(LinkHub.live_json) : ({ on: false })
@@ -121,6 +122,28 @@ Panel {
             visible: LinkHub.live_error !== ""
             width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: home.t.danger
             text: LinkHub.live_error
+        }
+        // The key file is damaged: a new key is the way out, and it always
+        // asks first, because every pairing goes with the old one.
+        Row {
+            visible: !home.on && LinkHub.live_key_damaged && !home.askingNewKey
+            spacing: 10
+            PillButton { objectName: "livenewkey"; text: "Make a new key"; onClicked: { home.askingNewKey = true; Qt.callLater(newKeyNo.forceActiveFocus) } }
+            Info { name: "livenewkey"; anchors.verticalCenter: parent.verticalCenter
+                text: "Each PC has its own secret key, made the first time Lantern Link starts. Your other PCs know this PC by it, and it locks the sound between you." }
+        }
+        Column {
+            objectName: "livenewkeyask"
+            visible: !home.on && LinkHub.live_key_damaged && home.askingNewKey
+            width: parent.width; spacing: 10
+            Txt { width: parent.width; wrapMode: Text.WordWrap; color: home.t.text
+                text: "Your paired PCs won't know this PC any more. The list here is cleared, and you pair each one again with a six-digit code. On those PCs, remove the old entry for this PC." }
+            Row {
+                spacing: 10
+                PillButton { objectName: "livenewkeyyes"; text: "Make a new key"; primary: true
+                    onClicked: { home.askingNewKey = false; if (LinkHub.live_new_key()) LinkHub.live_start() } }
+                PillButton { id: newKeyNo; objectName: "livenewkeyno"; text: "Not now"; onClicked: home.askingNewKey = false }
+            }
         }
         ReportBox { visible: !home.on && LinkHub.live_error !== "" && LinkHub.net_report !== ""; report: LinkHub.net_report }
 

@@ -33,6 +33,8 @@ pub mod qobject {
         #[qproperty(bool, live_running)]
         #[qproperty(QString, live_json)]
         #[qproperty(QString, live_error)]
+        /// This PC's Link key file is damaged, so a new key is offered.
+        #[qproperty(bool, live_key_damaged)]
         type LinkHub = super::LinkHubRust;
 
         /// Start the pretend copies (demo mode).
@@ -121,6 +123,15 @@ pub mod qobject {
         #[qinvokable]
         fn live_stop(self: Pin<&mut LinkHub>);
 
+        /// Put a new key in place of a damaged one and forget the paired
+        /// PCs, which know only the old key. Only after a yes.
+        #[qinvokable]
+        fn live_new_key(self: Pin<&mut LinkHub>) -> bool;
+
+        /// Self-test only: damage this (throwaway) install's key file.
+        #[qinvokable]
+        fn live_test_damage_key(self: &LinkHub) -> bool;
+
         /// Start again if running, so a new name for this PC is used.
         #[qinvokable]
         fn live_restart(self: Pin<&mut LinkHub>);
@@ -188,6 +199,10 @@ use core::pin::Pin;
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::QString;
 
+/// Shown when this PC's key file is damaged.
+const KEY_DAMAGED: &str = "This PC's secret key for locking the sound is damaged, so Lantern Link isn't connecting. Nothing was sent. A new key fixes it, but you'll need to pair your PCs again.";
+const KEY_NOT_SAVED: &str = "Lantern Audio couldn't save a new key in its settings folder, so Lantern Link isn't connecting. Nothing was sent. Check that your disk isn't full, then try again.";
+
 #[derive(Default)]
 pub struct LinkHubRust {
     running: bool,
@@ -210,6 +225,7 @@ pub struct LinkHubRust {
     live_running: bool,
     live_json: QString,
     live_error: QString,
+    live_key_damaged: bool,
     live: Option<LinkLive>,
     live_last_note: String,
     /// Self-test only: a pretend second PC.
@@ -453,11 +469,14 @@ impl qobject::LinkHub {
         // A report left from an earlier try (or the test listener) isn't
         // about this start.
         self.as_mut().set_net_report(QString::default());
-        let lock = match crate::link_net::app_lock() {
+        let lock = crate::link_net::app_lock();
+        let damaged = lock.is_err() && crate::link_net::key_path().is_some_and(|p| lantern_lock::key_file::is_damaged(&p));
+        self.as_mut().set_live_key_damaged(damaged);
+        let lock = match lock {
             Ok(l) => l,
             Err(f) => {
                 self.as_mut().set_net_report(QString::from(&f.report));
-                self.set_live_error(QString::from(&f.plain));
+                self.set_live_error(QString::from(if damaged { KEY_DAMAGED } else { &f.plain }));
                 return false;
             }
         };
@@ -499,6 +518,35 @@ impl qobject::LinkHub {
         self.as_mut().set_live_running(false);
         self.as_mut().set_live_error(QString::default());
         self.set_live_json(QString::from("{\"on\":false}"));
+    }
+
+    fn live_new_key(mut self: Pin<&mut Self>) -> bool {
+        let Some(path) = crate::link_net::key_path().filter(|_| *self.live_key_damaged() && self.rust().live.is_none()) else { return false };
+        match lantern_lock::key_file::replace_damaged(&path) {
+            Ok(()) => {
+                if let Some(p) = crate::link_live::saved_path()
+                    && p.exists()
+                    && let Err(e) = crate::link_live::store_saved(&p, &[])
+                {
+                    log::warn!("couldn't clear the list of paired PCs: {e}");
+                }
+            }
+            // Put right meanwhile: the key works, so nothing is forgotten.
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => {
+                log::warn!("couldn't save a new Link key: {e}");
+                self.set_live_error(QString::from(KEY_NOT_SAVED));
+                return false;
+            }
+        }
+        self.as_mut().set_live_key_damaged(false);
+        self.as_mut().set_live_error(QString::default());
+        self.set_net_report(QString::default());
+        true
+    }
+
+    fn live_test_damage_key(&self) -> bool {
+        std::env::var("LANTERN_SELFTEST").is_ok() && crate::link_net::key_path().is_some_and(|p| std::fs::write(p, b"half a key").is_ok())
     }
 
     fn live_restart(mut self: Pin<&mut Self>) {

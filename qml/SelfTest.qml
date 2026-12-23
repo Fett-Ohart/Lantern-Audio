@@ -928,6 +928,24 @@ Item {
             find("livenamesave").clicked()
             check("an empty name goes back to the neutral one", st.settings.link_pc_name === "")
         })
+        step("link home: a damaged key", function () {
+            check("no new key is offered while the key works", !shown(find("livenewkey")) && !LinkHub.live_new_key())
+            find("livetoggle").flip()
+            check("(the key is damaged for this test)", LinkHub.live_test_damage_key())
+            find("livetoggle").flip()
+            check("a damaged key stops Link and says so", !LinkHub.live_running && LinkHub.live_error.indexOf("damaged") > 0, LinkHub.live_error)
+            check("a new key is offered", shown(find("livenewkey")) && !shown(find("livenewkeyask")))
+            find("livenewkey").clicked()
+            check("it asks first and says to pair again", shown(find("livenewkeyask")) && !LinkHub.live_running)
+        })
+        shot("midnight-link-new-key")
+        step("link home: a new key", function () {
+            find("livenewkeyno").clicked()
+            check("Not now changes nothing", LinkHub.live_key_damaged && !shown(find("livenewkeyask")))
+            find("livenewkey").clicked()
+            find("livenewkeyyes").clicked()
+            check("a yes makes the key and Link starts", LinkHub.live_running && !LinkHub.live_key_damaged && LinkHub.live_error === "", LinkHub.live_error)
+        })
         waitFor("and other PCs see that again", function () { LinkHub.live_refresh(); return find("livethispc").text === "Gaming PC (pretend)" }, function () { return find("livethispc").text })
         // A PC in another home, with a pretend router that lets Link in.
         step("link away", function () {
