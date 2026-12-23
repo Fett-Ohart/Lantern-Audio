@@ -53,16 +53,27 @@ for l in sys.stdin:
 # The app itself: the channels' extras run in a helper it starts.
 (cd "$here" && cargo build $rel --quiet)
 app=$(cd "$here" && cargo metadata --no-deps --format-version 1 | python3 -c "import json,sys; print(json.load(sys.stdin)['target_directory'])")/$([ -n "$rel" ] && echo release || echo debug)/lantern-audio
-# Ten seconds of silence for a pretend game to play.
-python3 -c "import wave; w = wave.open('$work/silence.wav', 'wb'); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000); w.writeframes(bytes(48000 * 4 * 10)); w.close()"
+# Two minutes of silence for a pretend game to play: the live-control test
+# needs the game the whole way through, and it has grown past ten seconds.
+python3 -c "import wave; w = wave.open('$work/silence.wav', 'wb'); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000); w.writeframes(bytes(48000 * 4 * 120)); w.close()"
 # Ten seconds of a tone at half volume (-6 dB) for the meters to hear.
 python3 -c "import wave, math, struct; w = wave.open('$work/tone.wav', 'wb'); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000); w.writeframes(b''.join(struct.pack('<hh', v, v) for v in (int(16384 * math.sin(2 * math.pi * 440 * i / 48000)) for i in range(48000 * 10)))); w.close()"
 cat > "$work/idof.py" <<'PY'
-import json, subprocess, sys
-for o in json.loads(subprocess.run(["pw-dump"], capture_output=True, text=True).stdout):
-    if o["type"].endswith("Node") and o["info"]["props"].get("node.name") == sys.argv[1]:
-        print(o["id"])
-        break
+# Prints the node's id, nothing if it isn't there, or "unknown" if PipeWire
+# couldn't be read (so a failed read is never taken as "it has gone").
+import json, subprocess, sys, time
+for _ in range(5):
+    try:
+        d = json.loads(subprocess.run(["pw-dump"], capture_output=True, text=True, timeout=20).stdout)
+    except Exception:
+        time.sleep(0.3)
+        continue
+    for o in d:
+        if o.get("type", "").endswith("Node") and o.get("info", {}).get("props", {}).get("node.name") == sys.argv[1]:
+            print(o["id"])
+            break
+    sys.exit(0)
+print("unknown")
 PY
 export XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/cfg"
 unset PIPEWIRE_REMOTE PULSE_SERVER || true
@@ -77,7 +88,7 @@ timeout 300 dbus-run-session -- sh -c '
             for i in 1 2 3 4 5 6 7 8 9 10; do
                 id=$(python3 idof.py "$n")
                 [ -z "$id" ] && break
-                pw-cli destroy "$id" > /dev/null 2>&1
+                [ "$id" != unknown ] && pw-cli destroy "$id" > /dev/null 2>&1
                 sleep 0.5
             done
         done
