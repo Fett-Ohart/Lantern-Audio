@@ -26,6 +26,11 @@ mod firmware_hub;
 mod firmware_restore;
 mod firmware_switch;
 mod hearing;
+mod firmware_update;
+mod fw_darling;
+mod fw_unpack;
+mod fw_update;
+mod gear_check;
 mod hub;
 pub(crate) use lantern_link::link_api;
 mod link_demo;
@@ -43,6 +48,7 @@ mod pw_config;
 mod schema;
 mod sound_graph;
 mod sound_hub;
+mod updater_look;
 mod usb_access;
 mod usb_backend;
 
@@ -57,6 +63,9 @@ USAGE:
     lantern-audio login       Start hidden in the tray (what Settings, When I log in, uses)
     lantern-audio list        Find connected Beacn devices and show model, serial and firmware
     lantern-audio settings    Read and print every current setting on a Mic or Studio
+    lantern-audio check       Check a connected Mic or Studio by itself, looking only.
+                              'lantern-audio check settings' also tries each setting and puts it back;
+                              'lantern-audio check undo' puts settings back if that was interrupted
     lantern-audio watch       Show plug/unplug events and Mix / Mix Create dial and button input
     lantern-audio selftest    Click through every screen in every style with pretend devices and
                               report problems (add a folder name to also save screenshots there)
@@ -64,6 +73,20 @@ USAGE:
     lantern-audio version     Show which version this is
 
 Set RUST_LOG=debug for more detail.";
+
+/// The version, with the label of a test build after it (set at build time
+/// with LANTERN_BUILD_LABEL, for example "Mic test 1").
+pub fn version_text() -> String {
+    match build_label() {
+        "" => env!("CARGO_PKG_VERSION").to_string(),
+        l => format!("{} ({l})", env!("CARGO_PKG_VERSION")),
+    }
+}
+
+/// The label of a test build, or "".
+pub fn build_label() -> &'static str {
+    option_env!("LANTERN_BUILD_LABEL").unwrap_or("")
+}
 
 /// Everything `lantern-audio` does, by command. `src/main.rs` just calls this.
 pub fn run() -> Result<()> {
@@ -140,9 +163,12 @@ pub fn run() -> Result<()> {
         }
         "list" => devices::list(),
         "settings" => devices::settings(),
+        "check" => devices::check(std::env::args().nth(2).as_deref().unwrap_or("")),
+        // The updater's real-device check (see updater_look.rs).
+        "updater-look" => updater_look::run(),
         "watch" => devices::watch(),
         "version" | "-V" | "--version" => {
-            println!("Lantern Audio {}", env!("CARGO_PKG_VERSION"));
+            println!("Lantern Audio {}", version_text());
             Ok(())
         }
         "help" | "-h" | "--help" => {

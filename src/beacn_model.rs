@@ -391,6 +391,11 @@ impl DeviceSettings {
         Some(path)
     }
 
+    /// The device's path for a key, in the view the device is in.
+    pub fn path_of(&self, key: &str) -> Option<String> {
+        self.current_path(&entries(self.kind, self.firmware).into_iter().find(|en| en.key == key)?)
+    }
+
     /// One setting's value, if the device gave it.
     pub fn read(&self, key: &str) -> Option<f64> {
         let en = entries(self.kind, self.firmware).into_iter().find(|en| en.key == key)?;
@@ -398,10 +403,10 @@ impl DeviceSettings {
     }
 }
 
-/// Everything to ask a device of this kind and firmware for, as "get"
-/// messages. Both views of the EQ, gate and compressor are asked for, so
-/// switching views later needs no new reads.
-pub fn fetch_list(kind: DeviceKind, v: VersionNumber) -> Vec<Message> {
+/// Every device path to ask a device of this kind and firmware for. Both
+/// views of the EQ, gate and compressor are asked for, so switching views
+/// later needs no new reads.
+pub fn fetch_paths(kind: DeviceKind, v: VersionNumber) -> Vec<String> {
     let mut paths: Vec<String> = vec![];
     for en in entries(kind, v) {
         for p in expand(&en.path) {
@@ -410,7 +415,46 @@ pub fn fetch_list(kind: DeviceKind, v: VersionNumber) -> Vec<Message> {
             }
         }
     }
-    paths.iter().filter_map(|p| getter(p)).collect()
+    paths
+}
+
+/// Everything to ask a device of this kind and firmware for, as "get"
+/// messages (see [`fetch_paths`]).
+pub fn fetch_list(kind: DeviceKind, v: VersionNumber) -> Vec<Message> {
+    fetch_paths(kind, v).iter().filter_map(|p| getter(p)).collect()
+}
+
+/// The change that puts one path back to exactly what `s` holds for it,
+/// unrounded, or None if that can't be checked. For a value the device gave
+/// us itself, so it may sit between the app's own steps; the message still
+/// has to be one this device has, at an address we read from it.
+pub fn put_back_path(s: &DeviceSettings, path: &str) -> Option<Change> {
+    let en = entries(s.kind, s.firmware).into_iter().find(|en| expand(&en.path).iter().any(|p| p == path))?;
+    let value = s.values.get(path)?;
+    let message = setter(path, value.clone())?;
+    if !message.is_device_message_set() || !message.is_valid_for(device_type(s.kind), s.firmware) {
+        return None;
+    }
+    // beacn-lib stops the program on a value outside the device's range.
+    let spec = spec_for(s.kind, en.key)?;
+    if spec.validate(to_app(en.conv, value)?).is_err() {
+        return None;
+    }
+    let (back_path, back) = path_and_value(&message)?;
+    if back_path != path || (to_app(en.conv, &back)? - to_app(en.conv, value)?).abs() > 1e-3 {
+        return None;
+    }
+    let addr = message.to_beacn_key(s.firmware);
+    if !fetch_list(s.kind, s.firmware).iter().any(|m| m.to_beacn_key(s.firmware) == addr) {
+        return None;
+    }
+    Some(Change { key: en.key.to_string(), path: path.to_string(), message })
+}
+
+/// [`put_back_path`] for a key, in the view the device is in.
+pub fn put_back_change(s: &DeviceSettings, key: &str) -> Option<Change> {
+    let en = entries(s.kind, s.firmware).into_iter().find(|en| en.key == key)?;
+    put_back_path(s, &s.current_path(&en)?)
 }
 
 /// The "set" message that puts a key to a value, in the view the device is

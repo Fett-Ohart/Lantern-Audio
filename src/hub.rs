@@ -198,6 +198,22 @@ impl ScanBackend {
         self.notice.take()
     }
 
+    /// True while a change to this setting is on its way to the device.
+    fn waiting(&self, id: &str, key: &str) -> bool {
+        self.settings.get(id).and_then(|st| st.path_of(key)).is_some_and(|p| self.in_flight.contains_key(&(id.to_string(), p)))
+    }
+
+    /// Something may have been left changed on this device: show nothing of
+    /// it until it's read again, and then put the profile on it.
+    pub fn distrust(&mut self, id: &str) {
+        self.settings.remove(id);
+        self.in_flight.retain(|(d, _), _| d != id);
+        self.outbox.retain(|o| o.id != id);
+        if let Some(d) = self.devices.iter_mut().find(|d| d.id == id) {
+            d.writable = false;
+        }
+    }
+
     /// Changes sent and not yet answered.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn in_flight(&self) -> usize {
@@ -306,7 +322,7 @@ pub struct Hub {
     /// one (a working Mic or Studio) that shows up later is picked instead.
     picked_by_hand: bool,
     /// Headphone settings on their way up, a few dB at a time (see
-    /// `step_ramp`): the volume, and headphone EQ gains. One entry per
+    /// `step_ramp`): the volume, "Hear your mic", and headphone EQ gains. One entry per
     /// device and setting, so a profile put on two devices raises both.
     ramp: Vec<Rise>,
     /// True while many settings go on a device at once, so the ears are
@@ -333,6 +349,15 @@ pub const RAMP_STEP_DB: f64 = 3.0;
 /// The headphone volume setting.
 const LEVEL: &str = "headphones.level";
 
+/// The settings that make headphones louder all at once, so a profile or a
+/// reset only ever raises them in steps.
+pub const RISES: [&str; 2] = [LEVEL, "headphones.monitor"];
+
+/// How far the volume goes down first when a profile changes something else
+/// that can make headphones louder at once (their type, or an EQ band going
+/// on). EQ gains rise in steps of their own.
+const DIP_DB: f64 = 24.0;
+
 /// The settings that say which listening test is used, and how much of it.
 const TUNING_KEYS: [&str; 3] = ["headphones.tuning", "headphones.tuning.low", "headphones.tuning.high"];
 
@@ -353,9 +378,9 @@ struct Rise {
 }
 
 /// Settings that only ever go up a few dB at a time when Lantern changes
-/// them by itself: the headphone volume and the headphone EQ's gains.
+/// them by itself: [`RISES`] and the headphone EQ's gains.
 fn rises_gently(key: &str) -> bool {
-    key == LEVEL || hearing::is_headphone_gain(key)
+    RISES.contains(&key) || hearing::is_headphone_gain(key)
 }
 
 /// A change made by hand that the window should say something about.
@@ -548,6 +573,17 @@ impl Hub {
         Ok(hearing::big_boost(key, before, stored).then_some(EarNote::Boost))
     }
 
+    /// Put a setting back to what it was before Lantern moved it. What makes
+    /// headphones louder comes back a little at a time.
+    pub fn ease_back(&mut self, id: &str, key: &str, value: f64) -> Result<(), DeviceError> {
+        let cur = self.read(id, key)?;
+        if rises_gently(key) && value > cur + RAMP_STEP_DB {
+            self.start_rise(id, key, value);
+            return Ok(());
+        }
+        self.write_by_hand(id, key, value).map(|_| ())
+    }
+
     pub fn write(&mut self, id: &str, key: &str, value: f64) -> Result<f64, DeviceError> {
         let stored = self.put_one(id, key, value)?;
         self.after_change(id, key);
@@ -601,7 +637,7 @@ impl Hub {
     }
 
     fn eq_rising(&self, id: &str) -> bool {
-        self.ramp.iter().any(|r| r.id == id && r.key != LEVEL)
+        self.ramp.iter().any(|r| r.id == id && hearing::is_headphone_gain(&r.key))
     }
 
     /// Send one change to its device and remember it in the profile.
@@ -688,7 +724,32 @@ impl Hub {
             return;
         }
         let was = std::mem::replace(&mut self.bulk, true);
+        // Another headphone type, or an EQ band going on, can be much louder
+        // at the same volume. Turn the volume down first, then let it rise.
+        let louder = values.iter().any(|(k, v)| {
+            self.read(&dev.id, k).is_ok_and(|cur| match k.as_str() {
+                "headphones.type" => (cur - v).abs() > 1e-9,
+                k => k.starts_with("headphones.eq.") && k.ends_with(".on") && *v > cur,
+            })
+        });
+        let mut dipped = false;
+        if louder && let Ok(cur) = self.read(&dev.id, LEVEL) {
+            // A rise under way was heading somewhere: still go there.
+            let to = values.iter().find(|(k, _)| k == LEVEL).map(|(_, v)| *v).or_else(|| self.aim(&dev.id, LEVEL)).unwrap_or(cur);
+            let least = spec_for(dev.kind, LEVEL).map_or(cur, |s| match s.kind {
+                crate::schema::SpecKind::Float { min, .. } => min,
+                _ => cur,
+            });
+            self.stop_rise(&dev.id, LEVEL);
+            if self.put_one(&dev.id, LEVEL, (cur.min(to) - DIP_DB).max(least)).is_ok() {
+                self.start_rise(&dev.id, LEVEL, to);
+                dipped = true;
+            }
+        }
         for (key, v) in values {
+            if dipped && key == LEVEL {
+                continue;
+            }
             if rises_gently(&key) {
                 self.stop_rise(&dev.id, &key);
             }
@@ -969,6 +1030,12 @@ impl Hub {
         self.stop_rise(id, key);
         self.ramp.push(Rise { id: id.into(), key: key.into(), to, wrote: None });
         self.step_one(id, key);
+        // While it waits, the profile still wants where it's heading.
+        if self.ramp.iter().any(|r| r.id == id && r.key == key)
+            && let Some(dev) = self.backend_for(id).ok().and_then(|b| b.device(id))
+        {
+            self.store_for(dev.pretend).record(dev.kind, key, to);
+        }
     }
 
     fn stop_rise(&mut self, id: &str, key: &str) {
@@ -1022,7 +1089,7 @@ impl Hub {
     /// Every device that is rising takes one step.
     pub fn step_ramp(&mut self) -> bool {
         let rises: Vec<(String, String)> = self.ramp.iter().map(|r| (r.id.clone(), r.key.clone())).collect();
-        let eq: Vec<String> = self.ramp.iter().filter(|r| r.key != LEVEL).map(|r| r.id.clone()).collect();
+        let eq: Vec<String> = self.ramp.iter().filter(|r| hearing::is_headphone_gain(&r.key)).map(|r| r.id.clone()).collect();
         for (id, key) in rises {
             self.step_one(&id, &key);
         }
@@ -1035,14 +1102,21 @@ impl Hub {
     }
 
     /// One step for one setting; it leaves the list once it gets there or a
-    /// step fails.
+    /// step fails. Each step waits until the device has confirmed the one
+    /// before, so steps never pile up (while the device is busy, say) and
+    /// arrive as one jump.
     fn step_one(&mut self, id: &str, key: &str) {
         let Some(i) = self.ramp.iter().position(|r| r.id == id && r.key == key) else { return };
+        if self.scan.waiting(id, key) {
+            return;
+        }
         let Rise { to, wrote, .. } = self.ramp[i].clone();
         let done = match self.read(id, key) {
             // The device didn't take the last step (it put the old level
-            // back): stop, rather than ask again every step for ever.
-            Ok(cur) if wrote.is_some_and(|w| cur < w - 1e-6) => true,
+            // back): stop, rather than ask again every step for ever. A
+            // device's own rounding doesn't count.
+            Ok(cur) if wrote.is_some_and(|w| cur < w - 0.3) => true,
+            Ok(cur) if cur >= to => true,
             Ok(cur) => {
                 let next = (cur + RAMP_STEP_DB).min(to);
                 match self.put_one(id, key, next) {
@@ -1068,10 +1142,17 @@ impl Hub {
         !self.ramp.is_empty()
     }
 
-    /// Stop one device's headphone volume rise. Other devices keep rising.
+    /// Stop one setting of one device from rising. Others keep rising.
     #[cfg(test)]
-    pub fn stop_ramp(&mut self, id: &str) {
-        self.stop_rise(id, LEVEL);
+    pub fn stop_ramp(&mut self, id: &str, key: &str) {
+        self.stop_rise(id, key);
+    }
+
+    /// A check of this device ended without everything being back as it was
+    /// (see [`ScanBackend::distrust`]).
+    pub fn distrust(&mut self, id: &str) {
+        self.ramp.retain(|r| r.id != id);
+        self.scan.distrust(id);
     }
 
     /// The profile waiting to turn phantom power on, if any.
@@ -1617,12 +1698,13 @@ mod tests {
         let mut h = studio_hub();
         let spec = specs_for(DeviceKind::Studio).iter().find(|s| s.key == "headphones.level").unwrap();
         h.write("usb:1-1", "headphones.level", spec.default - 40.0).unwrap();
+        settle(&mut h);
         h.reset_group("usb:1-1", spec.group).unwrap();
         let first = h.read("usb:1-1", "headphones.level").unwrap();
         assert!(first <= spec.default - 40.0 + RAMP_STEP_DB + 1e-9, "no jump: {first}");
         assert!(h.ramping());
         let mut steps = 0;
-        while h.step_ramp() {
+        while step(&mut h) {
             steps += 1;
             assert!(steps < 100);
         }
@@ -1638,6 +1720,7 @@ mod tests {
         h.create_profile("Loud").unwrap();
         h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
         h.write("usb:1-1", "headphones.level", spec.default - 1.0).unwrap();
+        settle(&mut h);
         h.switch_profile("Loud").unwrap();
         assert!(h.ramping());
         let mid = h.read("usb:1-1", "headphones.level").unwrap();
@@ -1936,6 +2019,101 @@ mod tests {
         assert_eq!(h.scan.in_flight(), 0, "every change sent got its answer");
     }
 
+    /// The device takes everything sent to it so far.
+    fn settle(h: &mut Hub) {
+        for o in h.take_outbox() {
+            h.usb_sent(&o.id, vec![answer(&o)]);
+        }
+    }
+
+    /// The device answers, then the window's timer ticks.
+    fn step(h: &mut Hub) -> bool {
+        settle(h);
+        h.step_ramp()
+    }
+
+    /// The USB thread sends only the newest of the changes waiting for it.
+    /// While the device is busy, steps must not pile up into one jump.
+    #[test]
+    fn a_rise_waits_for_the_device() {
+        let mut h = studio_hub();
+        h.write("usb:1-1", "headphones.level", -6.0).unwrap();
+        h.create_profile("Loud").unwrap();
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        h.write("usb:1-1", "headphones.level", -40.0).unwrap();
+        settle(&mut h);
+        h.switch_profile("Loud").unwrap();
+        for _ in 0..50 {
+            assert!(h.step_ramp(), "still rising");
+        }
+        assert_eq!(h.read("usb:1-1", "headphones.level"), Ok(-37.0), "one step, however often the timer ticks");
+        while step(&mut h) {}
+        assert_eq!(h.read("usb:1-1", "headphones.level"), Ok(-6.0));
+    }
+
+    #[test]
+    fn hearing_your_mic_rises_gently_too() {
+        let mut h = studio_hub();
+        h.write("usb:1-1", "headphones.monitor", 0.0).unwrap();
+        h.create_profile("Loud").unwrap();
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        h.write("usb:1-1", "headphones.monitor", -50.0).unwrap();
+        settle(&mut h);
+        h.switch_profile("Loud").unwrap();
+        assert_eq!(h.read("usb:1-1", "headphones.monitor"), Ok(-47.0));
+        let mut last = -47.0;
+        while step(&mut h) {
+            let now = h.read("usb:1-1", "headphones.monitor").unwrap();
+            assert!(now - last <= RAMP_STEP_DB + 1e-9);
+            last = now;
+        }
+        assert_eq!(h.read("usb:1-1", "headphones.monitor"), Ok(0.0));
+        assert!(h.shown_profiles().active().values(DeviceKind::Studio).contains(&("headphones.monitor".into(), 0.0)));
+    }
+
+    /// Another headphone type, or an EQ band going on, can be much louder at
+    /// the same volume. (EQ gains rise in steps of their own.)
+    #[test]
+    fn a_profile_with_another_headphone_type_dips_the_volume_first() {
+        for (key, v) in [("headphones.type", 2.0), ("headphones.eq.left.band3.on", 1.0)] {
+            let mut h = studio_hub();
+            h.write("usb:1-1", "headphones.level", -20.0).unwrap();
+            h.write("usb:1-1", key, v).unwrap();
+            h.create_profile("Loud").unwrap();
+            h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+            h.write("usb:1-1", key, if key == "headphones.type" { 1.0 } else { 0.0 }).unwrap();
+            settle(&mut h);
+            h.switch_profile("Loud").unwrap();
+            let out = h.take_outbox();
+            assert_eq!(out[0].change.key, "headphones.level", "the volume goes down before anything else");
+            assert!(out.iter().any(|o| o.change.key == key));
+            assert_eq!(h.read("usb:1-1", "headphones.level"), Ok(-44.0));
+            assert!(h.step_ramp(), "waits for that to arrive");
+            assert_eq!(h.read("usb:1-1", "headphones.level"), Ok(-44.0));
+            for o in &out {
+                h.usb_sent(&o.id, vec![answer(o)]);
+            }
+            while step(&mut h) {}
+            assert_eq!(h.read("usb:1-1", "headphones.level"), Ok(-20.0), "and comes back");
+            assert_eq!(h.read("usb:1-1", key), Ok(v));
+            assert!(h.shown_profiles().active().values(DeviceKind::Studio).contains(&("headphones.level".into(), -20.0)));
+        }
+    }
+
+    /// After a check that couldn't put everything back, what the device
+    /// holds never gets into the profile; the profile goes onto the device.
+    #[test]
+    fn a_device_left_changed_by_a_check_gets_its_profile_back() {
+        let mut h = studio_hub();
+        h.write("usb:1-1", "mic.gain", 22.0).unwrap();
+        settle(&mut h);
+        h.distrust("usb:1-1");
+        assert!(h.read("usb:1-1", "mic.gain").is_err());
+        let v = beacn_lib::version::VersionNumber(1, 3, 2, 40);
+        h.usb_found(real("1-1", DeviceKind::Studio), Some(crate::beacn_model::default_settings(DeviceKind::Studio, v)));
+        assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(22.0), "the profile's value, not the one left behind");
+    }
+
     fn studio_hub() -> Hub {
         let mut h = Hub::default();
         let studio = real("1-1", DeviceKind::Studio);
@@ -1970,6 +2148,7 @@ mod tests {
         for o in h.take_outbox() {
             h.usb_sent(&o.id, vec![answer(&o)]);
         }
+        settle(&mut h);
         h.switch_profile("Loud").unwrap();
         let mut steps = 0;
         while h.ramping() && steps < 50 {
@@ -1991,10 +2170,11 @@ mod tests {
         h.create_profile("Loud").unwrap();
         h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
         h.write("usb:1-1", "headphones.level", -40.0).unwrap();
+        settle(&mut h);
         h.switch_profile("Loud").unwrap();
         assert!(h.ramping());
         let mut seen = vec![h.read("usb:1-1", "headphones.level").unwrap()];
-        while h.step_ramp() {
+        while step(&mut h) {
             seen.push(h.read("usb:1-1", "headphones.level").unwrap());
         }
         seen.push(h.read("usb:1-1", "headphones.level").unwrap());
@@ -2004,8 +2184,9 @@ mod tests {
         // Turning the volume by hand stops a rise.
         h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
         assert_eq!(h.read("usb:1-1", "headphones.level"), Ok(-40.0));
+        settle(&mut h);
         h.switch_profile("Loud").unwrap();
-        h.stop_ramp("usb:1-1");
+        h.stop_ramp("usb:1-1", "headphones.level");
         assert!(!h.step_ramp());
         assert!(h.read("usb:1-1", "headphones.level").unwrap() < -30.0);
     }
@@ -2072,10 +2253,11 @@ mod tests {
         h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
         h.write("usb:1-1", "headphones.level", -40.0).unwrap();
         h.write("usb:1-2", "headphones.level", -40.0).unwrap();
+        settle(&mut h);
         h.switch_profile("Loud").unwrap();
         assert!(h.ramping());
         let mut steps = 0;
-        while h.step_ramp() {
+        while step(&mut h) {
             steps += 1;
             assert!(steps < 100);
         }
@@ -2093,6 +2275,7 @@ mod tests {
         h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
         h.write("usb:1-1", "headphones.level", -40.0).unwrap();
         h.write("usb:1-1", "studio.phantom", 0.0).unwrap();
+        settle(&mut h);
         h.switch_profile("Loud").unwrap();
         assert!(h.ramping());
         assert_eq!(h.phantom_question(), Some("Loud"));
@@ -2192,13 +2375,14 @@ mod tests {
         h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
         h.write("usb:1-1", "headphones.level", -40.0).unwrap();
         h.write("usb:1-2", "headphones.level", -40.0).unwrap();
+        settle(&mut h);
         h.switch_profile("Loud").unwrap();
         assert!(h.ramping());
         // The person turns the Studio's volume by hand.
-        h.stop_ramp("usb:1-1");
+        h.stop_ramp("usb:1-1", "headphones.level");
         h.write("usb:1-1", "headphones.level", -30.0).unwrap();
         let mut steps = 0;
-        while h.step_ramp() {
+        while step(&mut h) {
             steps += 1;
             assert!(steps < 100);
         }
@@ -2403,10 +2587,13 @@ mod tests {
         assert_eq!(gains(&h, 3), (0.0, 0.0), "quieter at once");
         h.write("usb:1-1", hearing::LINKED, 0.0).unwrap();
         h.write("usb:1-1", "headphones.eq.right.band3.gain", -4.0).unwrap();
+        settle(&mut h);
         h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
         assert_eq!(gains(&h, 3), (3.0, -1.0));
+        assert!(h.step_ramp());
+        assert_eq!(gains(&h, 3), (3.0, -1.0), "the next step waits for the device");
         let mut last = gains(&h, 3);
-        while h.step_ramp() {
+        while step(&mut h) {
             let now = gains(&h, 3);
             assert!(now.0 - last.0 <= RAMP_STEP_DB + 1e-9 && now.1 - last.1 <= RAMP_STEP_DB + 1e-9, "{last:?} to {now:?}");
             last = now;
@@ -2417,8 +2604,22 @@ mod tests {
         h.create_profile("Lopsided").unwrap();
         h.shown_profiles_mut().record(DeviceKind::Mic, "headphones.eq.right.band3.gain", -9.0);
         h.switch_profile("Lopsided").unwrap();
-        while h.step_ramp() {}
+        while step(&mut h) {}
         assert_eq!(gains(&h, 3), (11.0, 7.0));
+    }
+
+    #[test]
+    fn your_own_voice_comes_back_gently_after_a_listening_test() {
+        let mut h = mic_hub();
+        let id = "usb:1-1";
+        h.write_by_hand(id, "headphones.monitor", -100.0).unwrap();
+        settle(&mut h);
+        h.ease_back(id, "headphones.monitor", -10.0).unwrap();
+        assert_eq!(h.read(id, "headphones.monitor"), Ok(-97.0));
+        let_rise(&mut h);
+        assert_eq!(h.read(id, "headphones.monitor"), Ok(-10.0));
+        h.ease_back(id, "headphones.mono", 1.0).unwrap();
+        assert_eq!(h.read(id, "headphones.mono"), Ok(1.0));
     }
 
     #[test]
@@ -2437,7 +2638,7 @@ mod tests {
 
     fn let_rise(h: &mut Hub) {
         for _ in 0..60 {
-            if !h.step_ramp() {
+            if !step(h) {
                 return;
             }
         }
@@ -2511,6 +2712,7 @@ mod tests {
         h.take_snapshot("Nice").unwrap();
         h.write(id, "headphones.level", -40.0).unwrap();
         h.write(id, "mic.gain", 5.0).unwrap();
+        settle(&mut h);
         h.go_back("Nice").unwrap();
         assert_eq!(h.read(id, "mic.gain"), Ok(15.0));
         assert_eq!(h.read(id, "headphones.level"), Ok(-40.0 + RAMP_STEP_DB), "never a jump");

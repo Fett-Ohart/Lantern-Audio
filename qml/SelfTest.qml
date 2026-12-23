@@ -36,6 +36,9 @@ Item {
     property string fwMic: ""
     property string fwMicFolder: ""
     property string fwKept: ""
+    property string simFw: ""
+    property string gearWas: ""
+    property var fwDev: null
     property string simLocked: ""
     property real gainBefore: 0
     property real micLightBefore: 0
@@ -134,6 +137,14 @@ Item {
     }
     function link() { return LinkHub.state_json ? JSON.parse(LinkHub.state_json) : ({ running: false }) }
     function wait() { step("", function () {}) }
+    // Press a device's Update firmware button, tick I understand in the
+    // consent window and press Continue.
+    function fwConsentAndGo(id) {
+        find("fwupdate:" + id).clicked()
+        var c = find("firmware:" + id).consent
+        c.understood = true
+        findIn(c.contentItem, "fwconsent:continue").clicked()
+    }
     // withPopups: grab the whole window, so open popups show too.
     function shot(file, withPopups) {
         step("screenshot " + file, function () {
@@ -346,6 +357,11 @@ Item {
             // Keyboard focus far down the page scrolls it into sight.
             var far = findIn(st.pageItem(3), "knob:gate.threshold")
             check("a control far down starts out of sight", far.mapToItem(fl, 0, 0).y > fl.height, far.mapToItem(fl, 0, 0).y)
+            // The drag and wheel steps above used the real mouse. On a slow
+            // run the page can still count this as just after a click and not
+            // scroll (it fails now and then on main too), so start afresh.
+            win.pointerAt = 0
+            win.lastShown = null
             far.forceActiveFocus(Qt.TabFocusReason)
             // Wide ranges: Home goes to the bottom; a level in dB never jumps
             // up more than 3 dB on one key, so End can't blast the sound.
@@ -1214,10 +1230,10 @@ Item {
         step("", function () {
             var b = st.pageItem(4).earTestBox
             check("the results show when it's done", b.step === "done" && b.shown[1][6] < b.shown[0][6], JSON.stringify(b.shown))
-            check("mono and your own mic are back", v("headphones.mono") === 1 && v("headphones.monitor") === -30)
+            check("mono is back, and your own mic is coming back gently", v("headphones.mono") === 1 && v("headphones.monitor") < -90, v("headphones.monitor"))
             DeviceHub.set_value("headphones.mono", 0)
         })
-        wait()
+        waitFor("your own mic is back as it was", function () { return v("headphones.monitor") === -30 && !DeviceHub.ramping }, function () { return v("headphones.monitor") })
         shot("eartest-4-results", true)
         step("", function () {
             var b = st.pageItem(4).earTestBox
@@ -1867,7 +1883,8 @@ Item {
             check("a profile makes headphones quieter at once", near(v("headphones.level"), -40) && !DeviceHub.ramping, v("headphones.level"))
             check("nothing is asked when phantom power goes off", !shown(find("phantomask")))
             DeviceHub.switch_profile("Loud")
-            check("a profile raises headphones a little at a time", DeviceHub.ramping && v("headphones.level") > -40 && v("headphones.level") < -30, v("headphones.level"))
+            // The first step waits for the Studio to confirm the volume it has now.
+            check("a profile raises headphones a little at a time", DeviceHub.ramping && v("headphones.level") >= -40 && v("headphones.level") < -30, v("headphones.level"))
             check("a profile asks before turning phantom power on", DeviceHub.phantom_question === "Loud" && near(v("studio.phantom"), 0), DeviceHub.phantom_question)
         })
         waitFor("the headphones reach the profile's volume", function () { return !DeviceHub.ramping && near(v("headphones.level"), -6) },
@@ -1931,6 +1948,135 @@ Item {
             DeviceHub.delete_profile("My settings (2)")
             DeviceHub.save_profiles()
             check("the restored profiles are saved", diagnostics.saved_profiles().indexOf("\"Loud\"") >= 0)
+        })
+        // Firmware Update button, with a pretend helper and pretend downloads
+        // (no network, nothing sent to the device).
+        step("firmware update: plug in a Mic", function () {
+            st.simFw = DeviceHub.sim_plug("mic")
+            win.page = 1
+        })
+        waitFor("a Mic for the firmware update shows up", function () {
+            return win.devices.some((d) => d.serial === st.simFw && d.error === "") && !DeviceHub.scanning
+        }, function () { return JSON.stringify(win.devices) })
+        wait()
+        // "Check this device" on the simulated Mic.
+        step("check this device: look", function () {
+            DeviceHub.select(win.devices.find((d) => d.serial === st.simFw).id)
+            st.gearWas = DeviceHub.settings_json()
+            check("a real Mic can be checked", shown(find("gearcheck")) && find("gearlook").enabled)
+            check("trying settings waits for a look first", !find("geartry").enabled)
+            find("gearlook").clicked()
+        })
+        waitFor("the look is done", function () { return !DeviceHub.checking && DeviceHub.check_summary !== "" })
+        step("check this device: try", function () {
+            check("the look went well and changed nothing", DeviceHub.check_good && find("gearsummary").text.indexOf("Nothing on it was changed") > 0, DeviceHub.check_report)
+            check("the check's details leave out the serial", DeviceHub.check_report.indexOf("firmware") > 0 && DeviceHub.check_report.indexOf(st.simFw) < 0, DeviceHub.check_report)
+            check("trying settings is offered now", find("geartry").enabled)
+            find("geartry").clicked()
+        })
+        waitFor("every setting was tried", function () { return !DeviceHub.checking && DeviceHub.check_summary !== "" })
+        step("check this device: done", function () {
+            check("every setting is back as it was", DeviceHub.check_good && DeviceHub.check_report.indexOf("Every setting is back as it was") > 0, DeviceHub.check_report)
+            check("the pages still show the same settings", DeviceHub.settings_json() === st.gearWas)
+        })
+        shot("midnight-gear-check")
+        wait()
+        step("firmware update: press Update", function () {
+            st.fwDev = win.devices.find((d) => d.serial === st.simFw)
+            check("each real device has an Update firmware button", shown(find("fwupdate:" + st.fwDev.id)))
+            FirmwareUpdate.pretend("9.9.9.9", "")
+            find("fwupdate:" + st.fwDev.id).clicked()
+        })
+        wait()
+        shot("midnight-firmware-consent", true)
+        step("firmware update: the consent window", function () {
+            var c = find("firmware:" + st.fwDev.id).consent
+            check("pressing Update first opens Lantern's own small window", c.opened, c.visible)
+            check("nothing starts before Continue", !FirmwareUpdate.busy)
+            check("it says the app is downloaded and deleted afterwards", findIn(c.contentItem, "fwconsent:text").text.indexOf("deletes it") >= 0)
+            var l = findIn(c.contentItem, "fwconsent:link")
+            check("it links to Beacn's own download page", shown(l) && find("firmware:" + st.fwDev.id).beacnPage === "https://beacn.com/pages/downloads")
+            l.forceActiveFocus(Qt.TabFocusReason)
+            diagnostics.key(Qt.Key_Return)
+            check("the link opens Beacn's page (not in the self-test's browser)", find("firmware:" + st.fwDev.id).openedLink === "https://beacn.com/pages/downloads")
+            var go = findIn(c.contentItem, "fwconsent:continue")
+            check("Continue is greyed out until I understand is ticked", !go.enabled)
+            go.clicked()
+            check("pressing it greyed out does nothing", c.opened && !FirmwareUpdate.busy)
+            findIn(c.contentItem, "fwconsent:cancel").clicked()
+        })
+        wait()
+        step("", function () {
+            var c = find("firmware:" + st.fwDev.id).consent
+            check("Not now closes it and nothing starts", !c.visible && !FirmwareUpdate.busy && FirmwareUpdate.outcome === "")
+            find("fwupdate:" + st.fwDev.id).clicked()
+        })
+        wait()
+        step("", function () {
+            var c = find("firmware:" + st.fwDev.id).consent
+            check("it opens unticked again", c.opened && !c.understood)
+            diagnostics.key(Qt.Key_Escape)
+        })
+        wait()
+        step("", function () {
+            var c = find("firmware:" + st.fwDev.id).consent
+            check("Escape closes it and nothing starts", !c.visible && !FirmwareUpdate.busy)
+            find("fwupdate:" + st.fwDev.id).clicked()
+        })
+        wait()
+        step("", function () {
+            var c = find("firmware:" + st.fwDev.id).consent
+            var u = findIn(c.contentItem, "fwconsent:understand")
+            check("I understand can be ticked", u.flip() && c.understood)
+            var go = findIn(c.contentItem, "fwconsent:continue")
+            check("ticking it makes Continue pressable", go.enabled)
+            go.clicked()
+        })
+        waitFor("pressing it shows a bar and plain words, not a window", function () {
+            return FirmwareUpdate.busy && shown(find("fwbar:" + st.fwDev.id)) && find("fwtext:" + st.fwDev.id).text !== "" && !shown(find("fwupdate:" + st.fwDev.id))
+        }, function () { return FirmwareUpdate.text })
+        waitFor("the pretend update finishes and the new firmware is checked", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome !== "" },
+                function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
+        step("firmware update: done", function () {
+            check("it says the new firmware in plain words", FirmwareUpdate.outcome === "updated" && find("fwmessage:" + st.fwDev.id).text === "Done. Your Beacn Mic now has firmware 9.9.9.9.", FirmwareUpdate.message)
+            FirmwareUpdate.dismiss()
+        })
+        wait()
+        step("firmware update: offline", function () {
+            check("after OK the button is back", shown(find("fwupdate:" + st.fwDev.id)) && !shown(find("fwmessage:" + st.fwDev.id)))
+            FirmwareUpdate.pretend("9.9.9.9", "offline")
+            st.fwConsentAndGo(st.fwDev.id)
+        })
+        waitFor("with no internet it stops and says so", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome === "failed" },
+                function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
+        step("firmware update: too old", function () {
+            check("the offline words are plain and say nothing changed", FirmwareUpdate.message.indexOf("internet") >= 0 && FirmwareUpdate.message.indexOf("Nothing was changed") >= 0, FirmwareUpdate.message)
+            FirmwareUpdate.dismiss()
+            FirmwareUpdate.pretend("9.9.9.9", "tooold")
+            find("fwupdate:" + st.fwDev.id).clicked()
+            check("on a too-old Linux the consent window doesn't open", !find("firmware:" + st.fwDev.id).consent.opened)
+            check("it says so at once in plain words", !FirmwareUpdate.busy && FirmwareUpdate.outcome === "failed" && FirmwareUpdate.message.indexOf("newer version of Linux") >= 0 && FirmwareUpdate.message.indexOf("Nothing was changed") >= 0, FirmwareUpdate.message)
+            check("the words show under the device", shown(find("fwmessage:" + st.fwDev.id)) && find("fwmessage:" + st.fwDev.id).text === FirmwareUpdate.message)
+        })
+        step("firmware update: up to date", function () {
+            FirmwareUpdate.dismiss()
+            FirmwareUpdate.pretend("", "")
+            st.fwConsentAndGo(st.fwDev.id)
+        })
+        waitFor("with nothing newer it says it's up to date", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome === "uptodate" },
+                function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
+        step("firmware update: stop", function () {
+            FirmwareUpdate.dismiss()
+            FirmwareUpdate.pretend("9.9.9.9", "")
+            st.fwConsentAndGo(st.fwDev.id)
+        })
+        waitFor("Stop shows while stopping is safe", function () { return FirmwareUpdate.can_cancel && shown(find("fwstop:" + st.fwDev.id)) })
+        step("", function () { FirmwareUpdate.cancel() })
+        waitFor("Stop stops it and nothing changes", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome === "cancelled" },
+                function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
+        step("firmware update: finished", function () {
+            FirmwareUpdate.dismiss()
+            check("the Mic can be unplugged", DeviceHub.sim_unplug(st.simFw))
         })
         step("older firmware plugged in", function () {
             st.simOld = DeviceHub.sim_plug("studio:old")

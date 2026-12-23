@@ -53,7 +53,7 @@ Popup {
         if (before === null || DeviceHub.current_id !== beforeId) return
         const b = before
         before = null
-        for (const k in b) DeviceHub.set_value(k, b[k])
+        for (const k in b) DeviceHub.ease_back(k, b[k])
     }
     function example() { prepare(); EarTest.example(SoundHub.beacn_output(), DeviceHub.ear_eq(), pretend) }
     function start() { prepare(); if (EarTest.start(SoundHub.beacn_output(), DeviceHub.ear_eq(), pretend)) { step = "run"; heardButton.forceActiveFocus() } }

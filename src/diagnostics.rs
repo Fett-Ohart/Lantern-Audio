@@ -68,6 +68,10 @@ pub mod qobject {
         #[qinvokable]
         fn key(self: &Diagnostics, key: i32) -> bool;
 
+        /// The label of a test build ("Mic test 1"), or "" for a release.
+        #[qinvokable]
+        fn build_label(self: &Diagnostics) -> QString;
+
         /// Whether the desktop is drawing the window right now. Not only
         /// for the self-test: the meters stop while it isn't (a minimized
         /// window on Wayland still reads as visible).
@@ -105,6 +109,10 @@ impl Default for DiagnosticsRust {
 }
 
 impl qobject::Diagnostics {
+    pub fn build_label(&self) -> QString {
+        QString::from(crate::build_label())
+    }
+
     pub fn report(&self, line: &QString) {
         let mut out = std::io::stdout().lock();
         let _ = writeln!(out, "{line}");

@@ -31,7 +31,7 @@ ApplicationWindow {
     minimumWidth: 900
     minimumHeight: 560
     visible: false               // shown once settings are read; see startUp()
-    title: "Lantern Audio"
+    title: "Lantern Audio" + (diagnostics.build_label() !== "" ? " (" + diagnostics.build_label() + ")" : "")
     // See-through, so our own title bar can draw a soft shadow round the
     // window. Everything inside is painted by `root`.
     color: "transparent"

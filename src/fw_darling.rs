@@ -1,0 +1,340 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lantern Audio contributors
+//
+// Firmware updater: runs Beacn's Mac app inside our own Darling copy, with
+// nothing on the person's screen and no root. Everything it makes lives in
+// the updater's work folder, which is deleted afterwards:
+//
+//   <work>/darling-home    HOME for the session
+//   <work>/darling-prefix  Darling's Mac file system (DPREFIX)
+//   <work>/darling-tmp     TMPDIR
+//   <work>/darling.log     Darling's own output, for a bug report while it runs
+//
+// The screen is a hidden X server (Xvfb) of its own; the person's DISPLAY and
+// WAYLAND_DISPLAY are never passed on, so no window can show up for them.
+
+use std::fs;
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+/// Why a hidden session couldn't start.
+#[derive(Debug, PartialEq)]
+pub enum StartError {
+    /// The kit has no `bin/darling`.
+    NoDarling,
+    /// No hidden screen program (Xvfb) in the kit or on the system.
+    NoHiddenScreen,
+    /// The hidden screen didn't come up.
+    HiddenScreen(String),
+    /// Darling or Beacn's app didn't start.
+    Launch(String),
+}
+
+/// The hidden screen: an Xvfb that only this session uses.
+struct HiddenScreen {
+    child: Child,
+    display: String,
+}
+
+/// Where the hidden screen program is.
+#[derive(Debug, PartialEq)]
+struct ScreenProgram {
+    program: PathBuf,
+    /// The kit's own copy brings its libraries and keyboard data (most
+    /// desktops don't have Xvfb installed).
+    libs: Option<PathBuf>,
+    xkb: Option<PathBuf>,
+}
+
+impl HiddenScreen {
+    fn find(kit: &Path) -> Option<ScreenProgram> {
+        let ours = kit.join("xvfb");
+        if ours.join("bin/Xvfb").is_file() {
+            return Some(ScreenProgram {
+                program: ours.join("bin/Xvfb"),
+                libs: Some(ours.join("lib")).filter(|d| d.is_dir()),
+                xkb: Some(ours.join("share/xkb")).filter(|d| d.is_dir()),
+            });
+        }
+        for dir in ["/usr/bin", "/usr/local/bin", "/bin"] {
+            let p = Path::new(dir).join("Xvfb");
+            if p.is_file() {
+                return Some(ScreenProgram { program: p, libs: None, xkb: None });
+            }
+        }
+        None
+    }
+
+    fn start(screen: &ScreenProgram, work: &Path) -> Result<HiddenScreen, StartError> {
+        // -displayfd 1: Xvfb picks a free display number and writes it on
+        // its standard output once it is ready.
+        let mut cmd = Command::new(&screen.program);
+        cmd.args(["-displayfd", "1", "-screen", "0", "1280x800x24", "-nolisten", "tcp", "-noreset"]);
+        if let Some(xkb) = &screen.xkb {
+            cmd.arg("-xkbdir").arg(xkb);
+        }
+        cmd.env_clear();
+        if let Some(libs) = &screen.libs {
+            cmd.env("LD_LIBRARY_PATH", libs);
+        }
+        let mut child = cmd
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", work.join("darling-home"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| StartError::HiddenScreen(e.to_string()))?;
+        let out = child.stdout.take().expect("piped");
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            let _ = BufReader::new(out).read_line(&mut line);
+            let _ = tx.send(line);
+        });
+        match rx.recv_timeout(Duration::from_secs(15)) {
+            Ok(line) if line.trim().parse::<u32>().is_ok() => {
+                Ok(HiddenScreen { child, display: format!(":{}", line.trim()) })
+            }
+            other => {
+                let _ = child.kill();
+                let _ = child.wait();
+                Err(StartError::HiddenScreen(format!("{other:?}")))
+            }
+        }
+    }
+}
+
+impl Drop for HiddenScreen {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// How long Darling gets to shut down by itself.
+const SHUTDOWN_WITHIN: Duration = Duration::from_secs(15);
+
+/// Darling running Beacn's app on a hidden screen. Dropping it stops
+/// everything it started.
+pub struct HiddenSession {
+    darling: PathBuf,
+    work: PathBuf,
+    app: Option<Child>,
+    screen: Option<HiddenScreen>,
+}
+
+impl HiddenSession {
+    /// Starts Darling with Beacn's app (`program` is the app's executable,
+    /// `BEACN.app/Contents/MacOS/<name>`), all inside `work`.
+    pub fn start(kit: &Path, work: &Path, program: &Path) -> Result<HiddenSession, StartError> {
+        let darling = kit.join("bin/darling");
+        if !darling.is_file() {
+            return Err(StartError::NoDarling);
+        }
+        let xvfb = HiddenScreen::find(kit).ok_or(StartError::NoHiddenScreen)?;
+        for d in ["darling-home", "darling-prefix", "darling-tmp"] {
+            fs::create_dir_all(work.join(d)).map_err(|e| StartError::Launch(e.to_string()))?;
+        }
+        let screen = HiddenScreen::start(&xvfb, work)?;
+        let mut session = HiddenSession { darling, work: work.to_path_buf(), app: None, screen: Some(screen) };
+        let log = fs::File::create(work.join("darling.log")).map_err(|e| StartError::Launch(e.to_string()))?;
+        let log2 = log.try_clone().map_err(|e| StartError::Launch(e.to_string()))?;
+        let child = session
+            .command()
+            .arg(program)
+            .stdin(Stdio::null())
+            .stdout(log)
+            .stderr(log2)
+            .spawn()
+            .map_err(|e| StartError::Launch(e.to_string()))?;
+        session.app = Some(child);
+        Ok(session)
+    }
+
+    /// The display number of the hidden screen (for driving the app).
+    pub fn display(&self) -> &str {
+        self.screen.as_ref().map(|s| s.display.as_str()).unwrap_or("")
+    }
+
+    /// A command for the `darling` launcher with this session's settings
+    /// and nothing else from Lantern's own environment.
+    fn command(&self) -> Command {
+        let mut c = Command::new(&self.darling);
+        c.env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", self.work.join("darling-home"))
+            .env("DPREFIX", self.work.join("darling-prefix"))
+            .env("TMPDIR", self.work.join("darling-tmp"))
+            .env("DARLING_NONROOT", "1")
+            .env("DISPLAY", self.display())
+            .env("LANG", "C.UTF-8");
+        if let Ok(user) = std::env::var("USER") {
+            c.env("USER", &user).env("LOGNAME", &user);
+        }
+        c
+    }
+
+    /// True while Beacn's app is still running.
+    pub fn running(&mut self) -> bool {
+        match self.app.as_mut() {
+            Some(c) => matches!(c.try_wait(), Ok(None)),
+            None => false,
+        }
+    }
+
+    /// Darling's own output so far (stays in the work folder).
+    pub fn log(&self) -> String {
+        fs::read_to_string(self.work.join("darling.log")).unwrap_or_default()
+    }
+
+    /// Stops the app, Darling and the hidden screen, and makes sure no
+    /// process of this session is left. Returns how many leftovers had to
+    /// be stopped by force (0 when Darling shut down cleanly).
+    pub fn stop(&mut self) -> usize {
+        // Darling's own shutdown, with a time limit: if Darling itself is
+        // frozen it would wait forever, and the leftovers are stopped below
+        // anyway.
+        if let Ok(mut c) = self.command().arg("shutdown").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+            let deadline = Instant::now() + SHUTDOWN_WITHIN;
+            while matches!(c.try_wait(), Ok(None)) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        if let Some(mut c) = self.app.take() {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while matches!(c.try_wait(), Ok(None)) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        let forced = stop_leftovers(&self.work.join("darling-prefix"));
+        self.screen = None;
+        forced
+    }
+}
+
+impl Drop for HiddenSession {
+    fn drop(&mut self) {
+        if self.app.is_some() || self.screen.is_some() {
+            self.stop();
+        }
+    }
+}
+
+/// Our processes whose environment names `prefix` as DPREFIX: anything the
+/// session started (darlingserver, the app and its helpers).
+pub fn session_processes(prefix: &Path) -> Vec<u32> {
+    let want = format!("DPREFIX={}", prefix.display());
+    let me = std::process::id();
+    let mut found = Vec::new();
+    let Ok(dir) = fs::read_dir("/proc") else { return found };
+    for entry in dir.flatten() {
+        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else { continue };
+        if pid == me {
+            continue;
+        }
+        // Only processes we are allowed to read, which means our own.
+        let Ok(env) = fs::read(entry.path().join("environ")) else { continue };
+        if env.split(|b| *b == 0).any(|v| v == want.as_bytes()) {
+            found.push(pid);
+        }
+    }
+    found
+}
+
+fn stop_leftovers(prefix: &Path) -> usize {
+    let mut forced = 0;
+    for round in 0..3 {
+        let left = session_processes(prefix);
+        if left.is_empty() {
+            break;
+        }
+        let signal = if round == 0 { "-TERM" } else { "-KILL" };
+        for pid in &left {
+            let _ = Command::new("kill").args([signal, &pid.to_string()]).stderr(Stdio::null()).status();
+        }
+        forced = forced.max(left.len());
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    forced
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_kit_without_darling_is_refused() {
+        let work = std::env::temp_dir().join(format!("lantern-fw-darling-{}", std::process::id()));
+        let kit = work.join("kit");
+        fs::create_dir_all(&kit).unwrap();
+        let r = HiddenSession::start(&kit, &work, Path::new("/nothing"));
+        assert!(matches!(r, Err(StartError::NoDarling)));
+        fs::remove_dir_all(&work).unwrap();
+    }
+
+    #[test]
+    fn the_kits_own_hidden_screen_comes_first_with_its_libraries() {
+        let kit = std::env::temp_dir().join(format!("lantern-fw-screen-{}", std::process::id()));
+        fs::create_dir_all(kit.join("xvfb/bin")).unwrap();
+        fs::create_dir_all(kit.join("xvfb/lib")).unwrap();
+        fs::create_dir_all(kit.join("xvfb/share/xkb")).unwrap();
+        fs::write(kit.join("xvfb/bin/Xvfb"), b"").unwrap();
+        let found = HiddenScreen::find(&kit).unwrap();
+        assert_eq!(found.program, kit.join("xvfb/bin/Xvfb"));
+        assert_eq!(found.libs, Some(kit.join("xvfb/lib")));
+        assert_eq!(found.xkb, Some(kit.join("xvfb/share/xkb")));
+        fs::remove_dir_all(&kit).unwrap();
+    }
+
+    #[test]
+    fn leftovers_are_found_by_their_prefix_only() {
+        let prefix = std::env::temp_dir().join(format!("lantern-fw-prefix-{}", std::process::id()));
+        let mut c = Command::new("sleep").arg("30").env("DPREFIX", &prefix).spawn().unwrap();
+        let other = Command::new("sleep").arg("30").env("DPREFIX", "/somewhere/else").spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(session_processes(&prefix), vec![c.id()]);
+        assert_eq!(stop_leftovers(&prefix), 1);
+        let _ = c.wait();
+        assert!(session_processes(&prefix).is_empty());
+        let mut other = other;
+        let _ = other.kill();
+        let _ = other.wait();
+    }
+
+    /// Runs Beacn's real Mac app in our Darling for a short while, on a
+    /// hidden screen, then stops it and checks nothing is left. Needs
+    /// LANTERN_TEST_DARLING_KIT (an installed Darling) and
+    /// LANTERN_TEST_BEACN_APP (an unpacked BEACN.app), so it is not part of
+    /// the normal test run.
+    #[test]
+    #[ignore]
+    fn beacn_app_runs_hidden_and_leaves_nothing() {
+        let kit = PathBuf::from(std::env::var("LANTERN_TEST_DARLING_KIT").unwrap());
+        let app = PathBuf::from(std::env::var("LANTERN_TEST_BEACN_APP").unwrap());
+        let plist = fs::read_to_string(app.join("Contents/Info.plist")).unwrap();
+        let exe = crate::fw_unpack::plist_string(&plist, "CFBundleExecutable").unwrap();
+        let work = std::env::temp_dir().join(format!("lantern-fw-run-{}", std::process::id()));
+        fs::create_dir_all(&work).unwrap();
+        let started = Instant::now();
+        let mut s = HiddenSession::start(&kit, &work, &app.join("Contents/MacOS").join(exe)).unwrap();
+        assert!(s.display().starts_with(':'));
+        assert_ne!(Some(s.display().to_string()), std::env::var("DISPLAY").ok(), "never the person's screen");
+        std::thread::sleep(Duration::from_secs(40));
+        assert!(s.running(), "Beacn's app should still be running:\n{}", s.log());
+        let prefix = work.join("darling-prefix");
+        assert!(!session_processes(&prefix).is_empty());
+        let forced = s.stop();
+        eprintln!("ran {:?}, leftovers stopped by force: {forced}", started.elapsed());
+        assert!(session_processes(&prefix).is_empty());
+        drop(s);
+        fs::remove_dir_all(&work).unwrap();
+        assert!(!work.exists());
+    }
+}

@@ -33,6 +33,8 @@ use beacn_lib::manager::{DeviceLocation, DeviceType, HotPlugMessage, HotPlugThre
 use beacn_lib::{BeacnError, MaybeFuture, UsbError};
 use std::collections::HashMap;
 use std::collections::VecDeque;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -60,12 +62,21 @@ pub fn device_id(loc: &DeviceLocation) -> String {
     format!("usb:{loc}")
 }
 
+/// True when the device was unplugged. While a message is on its way that
+/// comes back as a transfer error rather than a USB one.
+pub fn is_gone(e: &BeacnError) -> bool {
+    match e {
+        BeacnError::Usb(k) => matches!(k, UsbError::Disconnected | UsbError::NotFound),
+        BeacnError::Other(o) => matches!(o.downcast_ref::<beacn_lib::UsbTransferError>(), Some(beacn_lib::UsbTransferError::Disconnected)),
+    }
+}
+
 /// What went wrong, in words the person can act on.
 pub fn plain_problem(e: &BeacnError) -> &'static str {
     match e {
         BeacnError::Usb(UsbError::PermissionDenied) => PROBLEM_PERMISSION,
         BeacnError::Usb(UsbError::Busy) => PROBLEM_BUSY,
-        BeacnError::Usb(UsbError::Disconnected | UsbError::NotFound) => PROBLEM_GONE,
+        e if is_gone(e) => PROBLEM_GONE,
         _ => PROBLEM_NO_ANSWER,
     }
 }
@@ -130,7 +141,7 @@ fn read_settings(d: &dyn BeacnAudioDevice, kind: DeviceKind) -> Option<DeviceSet
                 s.missing += 1;
                 in_a_row += 1;
                 log::debug!("couldn't read {m:?}: {e}");
-                let unplugged = matches!(e, BeacnError::Usb(UsbError::Disconnected | UsbError::NotFound));
+                let unplugged = is_gone(&e);
                 let limit = if s.values.is_empty() { GIVE_UP_AT_START } else { GIVE_UP_LATER };
                 if unplugged || in_a_row >= limit {
                     s.missing += list.len() - i - 1;
@@ -161,6 +172,10 @@ pub enum UsbEvent {
     Stopped,
     /// Changes were sent to a device: what it said about each.
     Sent(String, Vec<Sent>),
+    /// "Check this device" is under way: how far, from 0 to 1.
+    Checking(String, f64),
+    /// "Check this device" is over: what it found, or why it couldn't start.
+    Checked(String, Result<crate::gear_check::Report, String>),
 }
 
 /// Watches for Beacn devices until dropped.
@@ -168,6 +183,7 @@ pub struct UsbWatcher {
     mgmt: beacn_lib::flume::Sender<HotPlugThreadManagement>,
     work: beacn_lib::flume::Sender<Work>,
     hotplug: Option<JoinHandle<()>>,
+    stop_check: Arc<AtomicBool>,
 }
 
 /// Jobs for the USB thread, in the order they came.
@@ -175,6 +191,7 @@ enum Work {
     Hot(HotPlugMessage),
     Recheck,
     Write(Vec<Outgoing>),
+    Check { id: String, try_settings: bool },
 }
 
 /// How long the plug-in watcher must be quiet before the first round of
@@ -186,6 +203,8 @@ const KEEP_OPEN: Duration = Duration::from_secs(2);
 
 /// Why a change didn't reach a device that was unplugged or vanished.
 pub const NOT_SENT_GONE: &str = "It was unplugged before the change reached it.";
+/// A firmware update is running, so Lantern leaves every device alone.
+pub const NOT_SENT_UPDATING: &str = "Lantern Audio is updating firmware. Try again when the update is done.";
 /// The device answered but kept its old value.
 pub const NOT_KEPT: &str = "Try again, and if it keeps happening, unplug it and plug it back in.";
 
@@ -218,6 +237,8 @@ impl UsbWatcher {
             })
             .expect("start the USB plug thread");
 
+        let stop_check = Arc::new(AtomicBool::new(false));
+        let stop = stop_check.clone();
         std::thread::Builder::new()
             .name("lantern-usb".into())
             .spawn(move || {
@@ -225,12 +246,22 @@ impl UsbWatcher {
                 let mut open: HashMap<DeviceLocation, Open> = HashMap::new();
                 let mut queued: VecDeque<Work> = VecDeque::new();
                 let mut settled = false;
+                // A device came or went during a firmware update and wasn't read.
+                let mut skipped = false;
                 loop {
+                    if skipped && !crate::fw_update::updating() {
+                        skipped = false;
+                        queued.push_back(Work::Recheck);
+                    }
                     let next = match queued.pop_front() {
                         Some(w) => Ok(w),
                         None => work_rx.recv_timeout(if open.is_empty() { SETTLE } else { KEEP_OPEN / 4 }),
                     };
                     match next {
+                        Ok(Work::Recheck) if crate::fw_update::updating() => {
+                            open.clear();
+                            skipped = true;
+                        }
                         Ok(Work::Recheck) => {
                             // Several presses of Look again count as one.
                             let rest: Vec<Work> = work_rx.try_iter().collect();
@@ -241,6 +272,13 @@ impl UsbWatcher {
                                 on_event(UsbEvent::Found(info, settings));
                             }
                             on_event(UsbEvent::Settled);
+                        }
+                        Ok(Work::Hot(HotPlugMessage::DeviceAttached(loc, t, _health))) if crate::fw_update::updating() => {
+                            // Mid-update a device may come and go; don't open
+                            // it. It is read again once the update is over.
+                            open.clear();
+                            known.insert(loc, t);
+                            skipped = true;
                         }
                         Ok(Work::Hot(HotPlugMessage::DeviceAttached(loc, t, _health))) => {
                             open.remove(&loc);
@@ -271,6 +309,11 @@ impl UsbWatcher {
                                 on_event(UsbEvent::Sent(id, answers));
                             }
                         }
+                        Ok(Work::Check { id, try_settings }) => {
+                            open.clear();
+                            let result = check_device(&known, &id, try_settings, &stop, &mut |p| on_event(UsbEvent::Checking(id.clone(), p)));
+                            on_event(UsbEvent::Checked(id, result));
+                        }
                         Err(beacn_lib::flume::RecvTimeoutError::Timeout) => {
                             open.retain(|_, o| o.used.elapsed() < KEEP_OPEN);
                             if !settled {
@@ -283,7 +326,7 @@ impl UsbWatcher {
             })
             .expect("start the USB thread");
 
-        UsbWatcher { mgmt: mgmt_tx, work: work_tx, hotplug: Some(hotplug) }
+        UsbWatcher { mgmt: mgmt_tx, work: work_tx, hotplug: Some(hotplug), stop_check }
     }
 
     /// Read every known device again (after the person closed another app,
@@ -299,10 +342,40 @@ impl UsbWatcher {
         }
     }
 
+    /// Check one Mic or Studio (see [`crate::gear_check`]). Answers come
+    /// back as `Checking` events and one `Checked`.
+    pub fn check(&self, id: &str, try_settings: bool) {
+        self.stop_check.store(false, Ordering::SeqCst);
+        let _ = self.work.send(Work::Check { id: id.to_string(), try_settings });
+    }
+
+    /// Stop a check early. Settings it was trying are still put back.
+    pub fn stop_check(&self) {
+        self.stop_check.store(true, Ordering::SeqCst);
+    }
+
     /// False once the watcher has stopped.
     pub fn running(&self) -> bool {
         self.hotplug.as_ref().is_some_and(|h| !h.is_finished())
     }
+}
+
+/// A firmware backup, restore or update has the device right now.
+pub const CHECK_FIRMWARE_BUSY: &str = "Lantern Audio is working on firmware right now. Try the check again when that's done.";
+
+/// Open a device and check it, on the USB thread.
+fn check_device(known: &HashMap<DeviceLocation, DeviceType>, id: &str, try_settings: bool, stop: &AtomicBool, progress: &mut dyn FnMut(f64)) -> Result<crate::gear_check::Report, String> {
+    if crate::fw_update::updating() || crate::firmware_switch::device_in_firmware_mode() {
+        return Err(CHECK_FIRMWARE_BUSY.into());
+    }
+    let (loc, t) = known
+        .iter()
+        .find(|(loc, t)| device_id(loc) == id && matches!(t, DeviceType::BeacnMic | DeviceType::BeacnStudio))
+        .ok_or(PROBLEM_GONE)?;
+    let dev = beacn_lib::audio::open_audio_device(loc.clone()).wait().map_err(|e| plain_problem(&e).to_string())?;
+    // The active profile holds these settings too, so a check that's cut
+    // short is put right when the device is plugged back in.
+    Ok(crate::gear_check::run(&*dev, kind_of(*t), try_settings, &mut |_| true, &|| stop.load(Ordering::SeqCst), progress))
 }
 
 /// Keep only the newest change to each setting of each device, in the order
@@ -327,6 +400,10 @@ fn send_changes(
     batch: Vec<Outgoing>,
 ) -> Vec<(String, Vec<Sent>)> {
     let batch = newest_only(batch);
+    let updating = crate::fw_update::updating();
+    if updating {
+        open.clear();
+    }
     let mut ids: Vec<String> = vec![];
     for o in &batch {
         if !ids.contains(&o.id) {
@@ -338,6 +415,10 @@ fn send_changes(
         let changes: Vec<&Outgoing> = batch.iter().filter(|o| o.id == id).collect();
         let fail_all = |why: &str| changes.iter().map(|o| Sent { seq: o.seq, path: o.change.path.clone(), result: Err(why.to_string()) }).collect();
         let target = known.iter().find(|(loc, t)| device_id(loc) == id && matches!(t, DeviceType::BeacnMic | DeviceType::BeacnStudio));
+        if updating {
+            out.push((id, fail_all(NOT_SENT_UPDATING)));
+            continue;
+        }
         let Some((loc, _)) = target else {
             out.push((id, fail_all(NOT_SENT_GONE)));
             continue;
@@ -368,7 +449,7 @@ fn send_changes(
                         Ok(reply) => Ok(reply),
                         Err(e) => {
                             log::warn!("{id} didn't take {}: {e}", c.change.key);
-                            gone = matches!(e, BeacnError::Usb(UsbError::Disconnected | UsbError::NotFound));
+                            gone = is_gone(&e);
                             Err(if gone { NOT_SENT_GONE } else { NOT_KEPT }.to_string())
                         }
                     }
@@ -387,6 +468,7 @@ fn send_changes(
 
 impl Drop for UsbWatcher {
     fn drop(&mut self) {
+        self.stop_check.store(true, Ordering::SeqCst);
         let _ = self.mgmt.send(HotPlugThreadManagement::Quit);
         if let Some(h) = self.hotplug.take() {
             let _ = h.join();

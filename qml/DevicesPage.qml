@@ -15,6 +15,11 @@ Flickable {
     property bool demo: false
     signal rescan()
     signal tryDemo()
+    // Lantern checks a device's firmware itself after an update, from what
+    // this page sees.
+    // The whole list goes at once, so a device missing from it reads as
+    // unplugged.
+    onDevicesChanged: FirmwareUpdate.seen_all(devices.filter((d) => d.demo !== true && d.serial).map((d) => d.serial + "\t" + (d.firmware || "")).join("\n"))
     readonly property var t: Theme.c
     // A device that can't be opened for lack of permission brings up the
     // allow button; it stays up afterwards to show how it went, until the
@@ -113,6 +118,10 @@ Flickable {
                         Txt { visible: card.modelData.name !== ""; text: card.modelData.model; color: page.t.dim; font.pixelSize: 12 }
                         Txt { visible: card.modelData.error === ""; text: "Serial " + (card.modelData.serial !== "" ? card.modelData.serial : "unreadable"); color: page.t.dim; font.pixelSize: 12 }
                         Txt { visible: card.modelData.error === ""; text: "Firmware " + card.modelData.firmware; color: page.t.dim; font.pixelSize: 12 }
+                        FirmwareUpdatePanel {
+                            visible: card.modelData.error === "" && card.modelData.demo !== true && card.modelData.serial !== ""
+                            device: card.modelData
+                        }
                         Txt { visible: card.modelData.error !== ""; objectName: "problem:" + card.modelData.id; text: card.modelData.error; color: page.t.danger; font.pixelSize: 12; width: parent.width; wrapMode: Text.WordWrap }
                         Txt { visible: card.modelData.error === "" && !card.modelData.writable; text: "Press Look again to read its settings"; color: page.t.faint; font.pixelSize: 11 }
                     }
@@ -153,6 +162,14 @@ Flickable {
                 model: [["mic", "Mic"], ["studio", "Studio"], ["mix", "Mix"], ["mixcreate", "Mix Create"]]
                 PillButton { required property var modelData; objectName: "plug:" + modelData[0]; text: modelData[1]; onClicked: DeviceHub.demo_plug(modelData[0]) }
             }
+        }
+
+        // "Check this device" for a picked real Mic or Studio.
+        GearCheckPanel {
+            readonly property var picked: page.devices.find((d) => d.id === DeviceHub.current_id) || null
+            visible: picked !== null && picked.demo !== true && picked.error === "" && (picked.kind === "mic" || picked.kind === "studio")
+            device: picked
+            width: Math.min(parent.width, 760)
         }
 
         // Firmware backup for the picked device (read-only). It stays while
