@@ -1901,8 +1901,22 @@ Item {
                   DeviceHub.has("headphones.eq.bass.amount") && !DeviceHub.has("headphones.eq.left.band1.on"))
             check("the deep bass part shows on older firmware", DeviceHub.has("subwoofer.on"))
             st.pageBefore = win.page
-            win.page = 4
+            win.page = 1
         })
+        wait()
+        step("a note about newer firmware", function () {
+            var old = win.devices.find((d) => d.serial === st.simOld)
+            var news = find("firmwarenews:" + old.id)
+            check("older firmware says there's a newer one", shown(news) && findIn(news, "firmwarenews:text").text.indexOf(old.newer) > 0, old.newer)
+            check("the steps stay folded away until asked for", !shown(findIn(news, "firmwarenews:steps")))
+            findIn(news, "firmwarenews:how").opened()
+            check("the steps open", shown(findIn(news, "firmwarenews:steps")))
+            findIn(news, "firmwarenews:link").opened()
+            check("the link is Beacn's own page", news.openedLink === "https://beacn.com/pages/downloads", news.openedLink)
+            check("pretend devices never get the note", win.devices.every((d) => !d.demo || d.newer === ""))
+        })
+        shot("midnight-firmware-news")
+        step("", function () { win.page = 4 })
         wait(); wait()
         step("", function () {
             var b = find("band:headphones.eq.treble.amount")

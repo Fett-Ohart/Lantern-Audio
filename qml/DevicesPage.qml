@@ -104,6 +104,7 @@ Flickable {
                         Txt { objectName: "devicetitle:" + card.modelData.id; text: card.modelData.title; font.pixelSize: 17; font.weight: Font.DemiBold; width: parent.width; elide: Text.ElideRight }
                         Txt { visible: card.modelData.error === ""; text: "Serial " + (card.modelData.serial !== "" ? card.modelData.serial : "unreadable"); color: page.t.dim; font.pixelSize: 12 }
                         Txt { visible: card.modelData.error === ""; text: "Firmware " + card.modelData.firmware; color: page.t.dim; font.pixelSize: 12 }
+                        FirmwareNews { device: card.modelData }
                         FirmwareUpdatePanel {
                             visible: card.modelData.error === "" && card.modelData.demo !== true && card.modelData.serial !== ""
                             device: card.modelData

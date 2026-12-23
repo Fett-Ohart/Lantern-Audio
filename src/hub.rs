@@ -911,7 +911,9 @@ impl Hub {
                 let nth = self.places.get(&d.id).map_or(1, |(_, n)| *n);
                 let twin = nth > 1 || all.iter().any(|o| o.id != d.id && o.kind == d.kind && o.pretend == d.pretend && self.places.contains_key(&o.id));
                 let title = if twin && self.places.contains_key(&d.id) { format!("{} {nth}", d.kind.label()) } else { d.kind.label().to_string() };
+                let newer = if d.pretend { None } else { crate::firmware_news::newer_than(d.kind, &d.firmware) };
                 serde_json::json!({
+                    "newer": newer.unwrap_or_default(), "newerAsOf": crate::firmware_news::AS_OF,
                     "id": d.id, "kind": d.kind.code(), "model": d.kind.label(), "title": title, "twin": twin,
                     "serial": d.serial, "firmware": d.firmware, "demo": d.pretend,
                     "writable": d.writable, "error": d.problem.unwrap_or_default(),

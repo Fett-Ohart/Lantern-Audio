@@ -19,6 +19,7 @@ mod devices;
 mod diagnostics;
 mod firmware_backup;
 mod firmware_hub;
+mod firmware_news;
 mod firmware_restore;
 mod firmware_switch;
 mod firmware_update;

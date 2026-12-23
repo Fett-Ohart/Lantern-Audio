@@ -49,6 +49,7 @@ fn main() {
                 "qml/Info.qml",
                 "qml/AccessPanel.qml",
                 "qml/FirmwarePanel.qml",
+                "qml/FirmwareNews.qml",
                 "qml/Section.qml",
                 "qml/KeyDrop.qml",
                 "qml/Swatches.qml",
