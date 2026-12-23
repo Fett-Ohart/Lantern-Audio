@@ -36,6 +36,7 @@ mod link_router;
 mod meters;
 mod link_audio;
 pub(crate) use lantern_link::link_udp;
+mod mic_test_hub;
 mod player;
 mod profiles;
 mod pw_config;

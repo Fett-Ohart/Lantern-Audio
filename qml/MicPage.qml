@@ -14,6 +14,8 @@ Item {
     property var devices: []
     // The real mic level from 0 to 1, or -1 when none is being read.
     property real micLevel: -1
+    // The page is on screen; a mic test ends when it isn't.
+    property bool onScreen: visible
     signal tryDemo()
     readonly property var t: Theme.c
     property int tab: 0
@@ -94,6 +96,13 @@ Item {
                     Toggle { visible: page.studio; key: "studio.phantom"; label: "Phantom power (48 V)"; helpName: "phantom"
                         help: "Power that some microphones need through their cable, mostly condenser mics. Only turn it on if your mic needs it." }
                 }
+            }
+
+            Section {
+                title: "Hear yourself"; experimental: true
+                help: "Records up to 10 seconds of your mic, the way other people hear it, and plays it back in your Beacn headphones. Change a setting and record again to compare. Recordings are never saved or sent anywhere, and they're wiped when you leave this page. It hasn't been tried on a real Beacn mic yet."
+                width: implicitWidth; height: implicitHeight
+                MicTestPanel { width: 330; active: page.onScreen && page.tab === 0 && picker.ready }
             }
 
             Section {

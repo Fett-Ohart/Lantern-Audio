@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Lantern Audio contributors
 //
 // Plays a short sound the app made itself (a soft beep for the ear tuning
-// test) on one output, through PipeWire.
+// test) or recorded for the person (the mic test) on one output, through
+// PipeWire.
 //
 // The stream goes to the output it was opened for and nowhere else: if that
 // output is unplugged, the stream ends rather than play on another one. A

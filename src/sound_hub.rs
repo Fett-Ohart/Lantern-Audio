@@ -109,6 +109,11 @@ pub mod qobject {
         #[qinvokable]
         fn beacn_output(self: &SoundHub) -> QString;
 
+        /// The Beacn mic as PipeWire names it, or "" when there's none: what
+        /// a mic test records.
+        #[qinvokable]
+        fn beacn_mic(self: &SoundHub) -> QString;
+
         /// The device file as it is on disk (for the self-test).
         #[qinvokable]
         fn saved_config(self: &SoundHub) -> QString;
@@ -744,6 +749,10 @@ impl qobject::SoundHub {
 
     pub fn beacn_output(&self) -> QString {
         QString::from(self.rust().graph.beacn_output().map_or("", |n| n.name.as_str()))
+    }
+
+    pub fn beacn_mic(&self) -> QString {
+        QString::from(self.rust().graph.beacn_mic().map_or("", |n| n.name.as_str()))
     }
 
     pub fn saved_config(&self) -> QString {

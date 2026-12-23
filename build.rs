@@ -40,6 +40,7 @@ fn main() {
                 "qml/LinkHomePanel.qml",
                 "qml/ChannelPage.qml",
                 "qml/MicPage.qml",
+                "qml/MicTestPanel.qml",
                 "qml/HeadphonesPage.qml",
                 "qml/RoutingPage.qml",
                 "qml/RouteCell.qml",
@@ -66,7 +67,7 @@ fn main() {
                 "qml/LinkPage.qml",
                 "qml/ProfileMenu.qml",
             ]))
-        .files(["src/app_instance.rs", "src/app_settings.rs", "src/device_hub.rs", "src/diagnostics.rs", "src/ear_test_hub.rs", "src/firmware_hub.rs", "src/link_hub.rs", "src/sound_hub.rs", "src/usb_access.rs"])
+        .files(["src/app_instance.rs", "src/app_settings.rs", "src/device_hub.rs", "src/diagnostics.rs", "src/ear_test_hub.rs", "src/firmware_hub.rs", "src/link_hub.rs", "src/mic_test_hub.rs", "src/sound_hub.rs", "src/usb_access.rs"])
         // The tray icon (PNG, so it shows even where Qt's SVG support isn't
         // installed) and the app's font.
         .qrc_resources([

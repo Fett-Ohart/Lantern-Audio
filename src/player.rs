@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Lantern Audio contributors
 //! Plays short sounds the app made itself on one output, from
-//! cpp/pw_player.cpp: the soft beeps of the ear tuning test.
+//! cpp/pw_player.cpp: the soft beeps of the ear tuning test, and
+//! the person's own mic test recording.
 
 use std::ffi::{CString, c_char, c_void};
 

@@ -1294,6 +1294,43 @@ Item {
             fl.contentY = 0
         })
 
+        // Hear yourself, on a pretend device: nothing is listened to
+        step("", function () { win.page = 3; st.pageItem(3).tab = 0 })
+        wait()
+        step("mic test", function () {
+            check("with no recording there's nothing to play", !shown(find("mictest:new")) && !shown(find("mictest:old")) && MicTest.takes === 0)
+            find("mictest:record").clicked()
+            check("Record starts one", MicTest.state === "recording" && find("mictest:record").text === "Stop and listen", MicTest.state)
+        })
+        waitFor("the bar fills while it records", function () { return MicTest.filled > 0.05 }, function () { return MicTest.filled })
+        shot("midnight-mic-test-recording")
+        step("", function () {
+            find("mictest:record").clicked()
+            check("stopping plays it back", MicTest.state === "playing" && MicTest.playing === 0 && MicTest.takes === 1 && shown(find("mictest:new")), MicTest.state)
+            find("mictest:record").clicked()
+        })
+        waitFor("a second one records", function () { return MicTest.filled > 0.05 }, function () { return MicTest.filled })
+        step("", function () {
+            find("mictest:record").clicked()
+            check("two are kept to compare", MicTest.takes === 2 && shown(find("mictest:old")), MicTest.takes)
+            find("mictest:old").clicked()
+            check("the one before can be played", MicTest.playing === 1 && find("mictest:old").text === "Stop")
+        })
+        shot("midnight-mic-test")
+        step("", function () {
+            find("mictest:old").clicked()
+            check("and stopped, without losing them", MicTest.state === "idle" && MicTest.takes === 2, MicTest.state)
+            DeviceHub.set_value("mic.mute", 1)
+            check("a muted mic can't be recorded", !find("mictest:record").enabled && find("mictest:note").text.indexOf("muted") > 0)
+            DeviceHub.set_value("mic.mute", 0)
+            MicTest.play(0)
+            win.page = 0
+            check("leaving the page stops it and wipes the recordings", MicTest.state === "idle" && MicTest.takes === 0, MicTest.state + " " + MicTest.takes)
+            check("a mic or headphones that aren't there are refused in plain words", !MicTest.record("", "", false) && MicTest.problem.indexOf("headphones") > 0
+                  && !MicTest.record("", "x", false) && MicTest.problem.indexOf("Beacn mic") > 0, MicTest.problem)
+            MicTest.forget()
+        })
+
         // A name for a device
         step("", function () { win.page = 1 })
         wait()

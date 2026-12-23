@@ -449,7 +449,7 @@ ApplicationWindow {
                 onTryDemo: window.setDemo(true)
             }
             ChannelPage { anchors.fill: parent; visible: window.page === 2; demo: settings.demo }
-            MicPage { anchors.fill: parent; visible: window.page === 3; devices: window.devices; micLevel: window.metering ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
+            MicPage { anchors.fill: parent; visible: window.page === 3; onScreen: visible && window.visible && window.drawn; devices: window.devices; micLevel: window.metering ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
             HeadphonesPage { id: headphonesPage; anchors.fill: parent; visible: window.page === 4; devices: window.devices; micLevel: window.metering ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
             RoutingPage { anchors.fill: parent; visible: window.page === 5; demo: settings.demo }
             SettingsPage {
