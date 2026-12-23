@@ -664,6 +664,27 @@ Item {
                 function () { return SoundHub.apps_json })
         waitFor("the listening device follows the pick", function () { return SoundHub.listen_on === "alsa_output.pci-0000_00_1f.3.analog-stereo" },
                 function () { return SoundHub.listen_on })
+        step("two listening devices", function () {
+            st.levelBefore = MixState.chans.get(0).you
+            SoundHub.pick_second_listening("alsa_output.usb-Beacn_Studio_LA0001-00.analog-stereo")
+            check("the second device box shows it", find("listening2").currentText === "Beacn Studio headphones", find("listening2").currentText)
+            MixState.setOneLevel(0, "you", 0.9)
+            SoundHub.update_mixer(JSON.stringify(MixState.snapshot()))
+            find("swaplistening").go()
+            check("the headphones get their own volume back, not the speakers'", near(MixState.chans.get(0).you, st.levelBefore), MixState.chans.get(0).you)
+            check("the speakers are now the second one", find("listening2").currentText === "Speakers", find("listening2").currentText)
+        })
+        waitFor("your mix moves to the headphones", function () { return SoundHub.listen_on === "alsa_output.usb-Beacn_Studio_LA0001-00.analog-stereo" },
+                function () { return SoundHub.listen_on })
+        step("", function () {
+            SoundHub.pick_listening("alsa_output.pci-0000_00_1f.3.analog-stereo")
+            check("picking the second device swaps the two", find("listening2").currentText === "Beacn Studio headphones" && near(MixState.chans.get(0).you, 0.9), find("listening2").currentText + " " + MixState.chans.get(0).you)
+            SoundHub.pick_second_listening("")
+            check("no second device, nothing to swap to", !find("swaplistening").can && !MixState.swapListening(false))
+            MixState.setOneLevel(0, "you", st.levelBefore)
+        })
+        waitFor("and it moves back", function () { return SoundHub.listen_on === "alsa_output.pci-0000_00_1f.3.analog-stereo" },
+                function () { return SoundHub.listen_on })
         step("apps on the mixer", function () {
             var i = MixState.liveApps.findIndex((a) => a.name === "Music player")
             check("the app's channel box shows the channel's name", find("appchannel:" + i).currentText === MixState.chans.get(3).name, find("appchannel:" + i).currentText)

@@ -246,6 +246,9 @@ pub struct Faults {
     /// Lantern Audio change: a Mix's screen is slow, so now and then a piece
     /// of a picture times out (the library then starts that picture again).
     pub slow_screen: bool,
+    /// Lantern Audio change: asking a Mix with newer firmware for its knobs
+    /// and buttons times out.
+    pub input_fails: bool,
 }
 
 /// One simulated device, as a test sees it.
@@ -701,6 +704,7 @@ impl Dev {
     /// A packet for a Mix or Mix Create that isn't part of opening it.
     fn mix_receive(&self, s: &mut DevState, data: &[u8]) -> Result<(), TransferError> {
         match data {
+            [0, 0, 0, 5] if s.faults.input_fails => return Err(TransferError::Cancelled),
             [0, 0, 0, 5] => {
                 let r = s.mix.input();
                 s.inbox.push_back(r);
@@ -1112,6 +1116,67 @@ mod tests {
         health.recv_timeout(std::time::Duration::from_secs(5)).expect("the thread stopped");
         assert!(d.handle_message(Message::ButtonBrightness(3)).wait().is_err());
         only_safe_packets(&dev);
+        uninstall();
+    }
+
+    /// A picture too big to go out between two input polls.
+    fn big_picture() -> crate::controller::messages::Message {
+        // A real 1x1 baseline JPEG with a long comment in it.
+        let mut jpeg = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/dot.jpg")).unwrap();
+        for _ in 0..12 {
+            let mut comment = vec![0xff, 0xfe, 0xff, 0x00];
+            comment.resize(2 + 0xff00, b'x');
+            jpeg.splice(2..2, comment);
+        }
+        crate::controller::messages::Message::Image(0, 0, Arc::new(jpeg))
+    }
+
+    #[test]
+    fn a_failed_input_poll_never_cuts_a_picture_off() {
+        let _t = turn();
+        let bus = install();
+        for n in 0..6u64 {
+            let dev = bus.plug(SimSpec::new(DeviceType::BeacnMixCreate).firmware(VersionNumber(1, 2, 1, 84)));
+            let (d, health) = open_mix(&dev, None);
+            wait_for("awake", || dev.mix().button_brightness == 8);
+            let sending = d.clone();
+            let picture = std::thread::spawn(move || {
+                for _ in 0..20 {
+                    if sending.handle_message(big_picture()).wait().is_err() {
+                        break;
+                    }
+                }
+            });
+            std::thread::sleep(std::time::Duration::from_millis(280 + n * 9));
+            dev.set_faults(Faults { input_fails: true, ..Faults::default() });
+            health.recv_timeout(std::time::Duration::from_secs(10)).expect("it gives up on the device");
+            picture.join().unwrap();
+            let m = dev.mix();
+            assert!(m.shown > 0 && !m.locked_up && m.broken == 0, "run {n}: {} shown, locked up: {}, {} broken", m.shown, m.locked_up, m.broken);
+            drop(d);
+            dev.unplug();
+        }
+        uninstall();
+    }
+
+    #[test]
+    fn unplugged_while_waking_up_nothing_is_left_waiting() {
+        use crate::controller::messages::Message;
+        let _t = turn();
+        let bus = install();
+        for wait in [0, 60, 150, 300] {
+            let dev = bus.plug(SimSpec::new(DeviceType::BeacnMix));
+            let (d, health) = open_mix(&dev, None);
+            let (tx, rx) = flume::unbounded();
+            let sender = std::thread::spawn(move || {
+                let _ = tx.send(d.handle_message(Message::ButtonBrightness(3)).wait().is_ok());
+            });
+            std::thread::sleep(std::time::Duration::from_millis(wait));
+            dev.unplug();
+            health.recv_timeout(std::time::Duration::from_secs(5)).expect("the thread stopped");
+            rx.recv_timeout(std::time::Duration::from_secs(5)).expect("the message was answered or given up on");
+            sender.join().unwrap();
+        }
         uninstall();
     }
 

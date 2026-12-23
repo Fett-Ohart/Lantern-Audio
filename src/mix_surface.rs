@@ -278,6 +278,12 @@ impl Surface {
         Surface { create: kind == DeviceKind::MixCreate, page: 0, stream: false, settings, down: [None; 4], done: [false; 4] }
     }
 
+    /// The device was opened again: no knob counts as held any more.
+    pub fn let_go(&mut self) {
+        self.down = [None; 4];
+        self.done = [false; 4];
+    }
+
     fn pages(&self, m: &Mixer) -> Vec<[Option<usize>; 4]> {
         let mut p = m.pages();
         if !self.create {

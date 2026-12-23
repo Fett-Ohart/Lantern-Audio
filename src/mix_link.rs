@@ -19,7 +19,7 @@ use beacn_lib::controller::{BeacnControlDevice, ButtonLighting, ButtonState, Int
 use beacn_lib::flume::{Receiver, unbounded};
 use beacn_lib::manager::DeviceLocation;
 use beacn_lib::types::RGBA;
-use beacn_lib::{BeacnError, MaybeFuture};
+use beacn_lib::{BeacnError, MaybeFuture, UsbError};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -112,9 +112,11 @@ impl MixOut {
         self.changed.notify_all();
     }
 
-    fn wait_closed(&self) {
+    /// False if it's still open after the longest wait.
+    fn wait_closed(&self) -> bool {
         let w = lock(&self.wanted);
-        drop(self.changed.wait_timeout_while(w, CLOSE_LIMIT, |w| !w.closed));
+        let (w, _) = self.changed.wait_timeout_while(w, CLOSE_LIMIT, |w| !w.closed).unwrap_or_else(|p| p.into_inner());
+        w.closed
     }
 
     fn is_closed(&self) -> bool {
@@ -123,13 +125,18 @@ impl MixOut {
 }
 
 /// Longest wait for a device to finish its picture and let go. beacn-lib
-/// itself gives up on one picture after 10 seconds.
-const CLOSE_LIMIT: Duration = Duration::from_secs(12);
+/// itself gives up on one picture after 10 seconds, then takes up to 5 to
+/// finish one that was cut off.
+const CLOSE_LIMIT: Duration = Duration::from_secs(20);
 /// Tell the device this often that the app is still there.
 const PING_EVERY: Duration = Duration::from_secs(10);
 
 /// The open devices, by the app's id for them.
 static OPEN: Mutex<BTreeMap<String, Arc<MixOut>>> = Mutex::new(BTreeMap::new());
+
+/// Held while a device is being opened, so letting go of them all can't miss
+/// one that's halfway.
+static OPENING: Mutex<()> = Mutex::new(());
 
 /// The connection to a device, if it's open.
 pub fn out(id: &str) -> Option<Arc<MixOut>> {
@@ -137,11 +144,15 @@ pub fn out(id: &str) -> Option<Arc<MixOut>> {
 }
 
 /// Close every Mix and wait until they're free, so a firmware backup can
-/// have the device to itself. The USB thread opens them again afterwards.
-pub fn let_go_of_all() {
+/// have the device to itself. Raise the firmware flag first: with it up, no
+/// Mix is opened. The USB thread opens them again afterwards. False if one
+/// wouldn't close in time.
+pub fn let_go_of_all() -> bool {
+    drop(lock(&OPENING));
     let all: Vec<Arc<MixOut>> = lock(&OPEN).values().cloned().collect();
     all.iter().for_each(|o| o.ask_to_close());
-    all.iter().for_each(|o| o.wait_closed());
+    // Every one is waited for, even after one that wouldn't close.
+    all.iter().filter(|o| !o.wait_closed()).count() == 0
 }
 
 /// An open Mix. Dropping it closes the device, screen and lights off.
@@ -151,12 +162,17 @@ pub struct MixLink {
     id: String,
     out: Arc<MixOut>,
     thread: Option<JoinHandle<()>>,
+    opened: Instant,
 }
 
 impl MixLink {
     /// Open the device and start listening to it. `on_input` is called on a
     /// thread of this connection's own.
     pub fn open(loc: &DeviceLocation, id: &str, on_input: impl Fn(MixInput) + Send + 'static) -> Result<MixLink, BeacnError> {
+        let _opening = lock(&OPENING);
+        if crate::firmware_switch::device_in_firmware_mode() {
+            return Err(BeacnError::Usb(UsbError::Busy));
+        }
         let (input_tx, input_rx) = unbounded();
         let (health_tx, health) = unbounded();
         let dev = open_controller(loc.clone(), Some(input_tx), health_tx).wait()?;
@@ -183,13 +199,18 @@ impl MixLink {
             })
             .map_err(|e| BeacnError::Other(e.into()))?;
         lock(&OPEN).insert(id.to_string(), out.clone());
-        Ok(MixLink { serial, firmware, id: id.to_string(), out, thread: Some(thread) })
+        Ok(MixLink { serial, firmware, id: id.to_string(), out, thread: Some(thread), opened: Instant::now() })
     }
 
     /// True once the connection has ended: the device stopped answering, was
     /// unplugged, or was let go of for a firmware backup.
     pub fn ended(&self) -> bool {
         self.out.is_closed()
+    }
+
+    /// How long ago it was opened.
+    pub fn age(&self) -> Duration {
+        self.opened.elapsed()
     }
 
     /// Whether it ended because the app asked it to.
@@ -437,7 +458,7 @@ mod tests {
         let _t = sim_turn();
         sim::install();
         let (dev, link, _rx) = open(SimSpec::new(DeviceType::BeacnMix));
-        let_go_of_all();
+        assert!(let_go_of_all());
         assert!(link.ended() && link.was_let_go() && !dev.is_claimed());
         sim::uninstall();
     }

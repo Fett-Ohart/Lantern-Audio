@@ -32,7 +32,12 @@ pub fn draw(keep_as: &str, json: &str) -> Option<Vec<u8>> {
     let (mut p, mut len) = (std::ptr::null_mut(), 0);
     // SAFETY: both strings outlive the call; `p` and `len` are ours.
     let ok = unsafe { lantern_mix_draw(keep_as.as_ptr(), json.as_ptr(), &mut p, &mut len) };
-    take(ok, p, len)
+    let got = take(ok, p, len);
+    if got.is_none() {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| log::warn!("couldn't draw the Mix's screen: Qt's JPEG plugin may be missing"));
+    }
+    got
 }
 
 /// Forget the kept pictures of a device that's gone.

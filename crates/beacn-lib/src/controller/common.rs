@@ -102,12 +102,21 @@ pub trait BeacnControlAPI:
         // Wrap the message up in a oneshot, then send it to the control thread.
         let (tx, rx) = oneshot::channel();
 
-        self.get_sender()?
+        let sender = self.get_sender()?;
+        sender
             .send_async(ControlThreadSender::SendMessage(message.clone(), tx))
             .await
             .map_err(Error::from)?;
 
-        rx.await.map_err(Error::from)?;
+        // Lantern Audio change: a message queued just as the thread ends is never answered, so
+        // stop waiting once the thread is gone.
+        futures_lite::future::or(async { rx.await.map_err(Error::from) }, async {
+            while !sender.is_disconnected() {
+                crate::timers::sleep(Duration::from_millis(250)).await;
+            }
+            Err(anyhow!("The device's thread has ended"))
+        })
+        .await?;
 
         // This is mostly for consistencies sake, settings don't persist, and outside general
         // device errors, we don't actually KNOW if this applied correctly, but it's nicer to read.

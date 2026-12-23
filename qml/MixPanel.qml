@@ -12,7 +12,9 @@ Column {
     readonly property string id: DeviceHub.current_id
     readonly property bool create: DeviceHub.current_kind === "mixcreate"
     readonly property bool pretend: id.indexOf("demo:") === 0
-    readonly property var deck: ({ r: MixDeck.revision, v: visible ? JSON.parse(MixDeck.state_json(panel.id)) : {} }).v
+    // Hidden in the tray, there's no need to follow the device's screen.
+    readonly property bool onScreen: visible && Window.window !== null && Window.window.visible && Window.window.visibility !== Window.Minimized
+    readonly property var deck: ({ r: MixDeck.revision, v: onScreen ? JSON.parse(MixDeck.state_json(panel.id)) : {} }).v
     signal input(string id, bool turn, int index, int value)
     spacing: 14
 

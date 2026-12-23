@@ -81,6 +81,8 @@ struct Deck {
     generation: u64,
     /// Those pictures, to send to a new connection without drawing again.
     pictures: [Option<Arc<Vec<u8>>>; PARTS],
+    /// The connection its knobs were last heard on.
+    link: u64,
     /// Drawn since it was last sent.
     waiting: [bool; PARTS],
 }
@@ -112,6 +114,7 @@ impl Deck {
             look: Look::default(),
             drawn: [0; PARTS],
             generation: 0,
+            link: 0,
             pictures: Default::default(),
             waiting: [false; PARTS],
         }
@@ -218,11 +221,15 @@ impl qobject::MixDeck {
             let Some(id) = d["id"].as_str() else { continue };
             keep.push(id.to_string());
             let settings = Settings::from_json(kind, &d["settings"]);
-            match me.decks.get_mut(id) {
-                Some(deck) if deck.surface.create == (kind == DeviceKind::MixCreate) => deck.surface.settings = settings,
-                _ => {
-                    me.decks.insert(id.to_string(), Deck::new(kind, settings));
-                }
+            if me.decks.get(id).is_none_or(|d| d.surface.create != (kind == DeviceKind::MixCreate)) {
+                me.decks.insert(id.to_string(), Deck::new(kind, Settings::from_json(kind, &d["settings"])));
+            }
+            let Some(deck) = me.decks.get_mut(id) else { continue };
+            deck.surface.settings = settings;
+            let link = d["link"].as_u64().unwrap_or(0);
+            if link != deck.link {
+                deck.link = link;
+                deck.surface.let_go();
             }
         }
         me.decks.retain(|id, _| {

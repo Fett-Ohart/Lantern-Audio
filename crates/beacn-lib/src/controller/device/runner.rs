@@ -61,6 +61,10 @@ async fn send_image_with_interrupts(
     let overall_started = Instant::now();
     let chunk_retry = Duration::from_millis(300);
     let chunks = Messenger::build_image_chunks(x, y, img);
+    // Lantern Audio change: a picture is never dropped halfway because of a failed input poll;
+    // polling stops for the rest of it, and the main loop finds out at its next poll.
+    let mut polling = true;
+    let mut started = false;
 
     'attempt: loop {
         if overall_started.elapsed() >= overall_budget {
@@ -77,19 +81,24 @@ async fn send_image_with_interrupts(
             }
 
             // If a poll is due, handle it.
-            if poll_tick.is_due()
+            if polling
+                && poll_tick.is_due()
                 && let Some(in_ep) = polled_in_ep.as_mut()
             {
                 match run_poll_cycle(messenger, in_ep, event_tx, timeout).await {
                     Ok(()) => poll_tick.advance(),
                     Err(e) => {
                         error!("Failed to Poll Inputs while sending Image: {}", e);
-                        return Err(e);
+                        polling = false;
                     }
                 }
             }
 
             match messenger.send_chunk(chunk, chunk_retry).await {
+                Ok(()) if !started => {
+                    started = true;
+                    messenger.set_unfinished(Some(chunks.clone()));
+                }
                 Ok(()) => {}
                 Err(TransferError::Cancelled) => {
                     sleep(Duration::from_millis(10)).await;
@@ -99,6 +108,7 @@ async fn send_image_with_interrupts(
             }
         }
 
+        messenger.set_unfinished(None);
         sleep(Duration::from_millis(10)).await;
         return Ok(());
     }
@@ -134,6 +144,34 @@ pub(crate) trait BeacnControlDeviceRunner: Sealed {
     async fn spawn_event_handler(
         control: Weak<Box<dyn BeacnControlDevice>>,
         rx: Receiver<ControlThreadSender>,
+        handler: BeacnDeviceHandle,
+        interaction: Option<Sender<Interactions>>,
+        poll_timer: Duration,
+    ) where
+        Self: Sized,
+    {
+        // Lantern Audio change: the event loop is its own function, so that however it ends (while
+        // still waking the device up, say) the queue is always emptied below.
+        Self::run_events(&rx, handler, interaction, poll_timer).await;
+
+        // Before we exit, we should drain the remaining receiver queue and make sure all
+        // senders it contains are also dropped. This prevents code locking up between end
+        // and health send.
+        let control = control.upgrade();
+        if let Some(control) = &control {
+            control.set_sender_enabled(false);
+        }
+        while let Ok(msg) = rx.try_recv() {
+            drop(msg);
+        }
+        drop(control);
+
+        debug!("Event Handler Terminated");
+    }
+
+    /// Runs until told to stop or the device fails.
+    async fn run_events(
+        rx: &Receiver<ControlThreadSender>,
         handler: BeacnDeviceHandle,
         interaction: Option<Sender<Interactions>>,
         poll_timer: Duration,
@@ -404,19 +442,8 @@ pub(crate) trait BeacnControlDeviceRunner: Sealed {
             }
         }
 
-        // Before we exit, we should drain the remaining receiver queue and make sure all
-        // senders it contains are also dropped. This prevents code locking up between end
-        // and health send.
-        let control = control.upgrade();
-        if let Some(control) = &control {
-            control.set_sender_enabled(false);
-        }
-        while let Ok(msg) = rx.try_recv() {
-            drop(msg);
-        }
-        drop(control);
-
-        debug!("Event Handler Terminated");
+        // Lantern Audio change: never leave a picture half sent.
+        messenger.finish_picture(Duration::from_secs(5)).await;
     }
 
     fn on_interaction(

@@ -51,12 +51,13 @@ QtObject {
     // What pressing a knob, and the button under it on a Mix Create, mutes.
     // src/mix_surface.rs holds the same lists in the same order. "Stream" is
     // everything other people hear: the Stream mix, voice chat and the
-    // recordings. Main Out has only the first three.
+    // recordings (on Main Out, only the Stream mix). Main Out has only the
+    // first three.
     readonly property var knobChoices: ["Knob: mute all", "Knob: mute stream", "Knob: mute yours", "Knob: stream only", "Knob: chat only", "Knob: recordings"]
     readonly property var pressChoices: ["Button: stream", "Button: all", "Button: yours", "Button: stream only", "Button: chat only", "Button: recordings"]
     readonly property var mainKnob: knobChoices.slice(0, 3)
     readonly property var mainPress: pressChoices.slice(0, 3)
-    readonly property string pressHelp: "What pressing a knob on a Mix or Mix Create mutes, and the button under it on a Mix Create. Stream means everything other people hear: the Stream mix, voice chat and the recordings. Stream only, chat only and recordings mute just that one."
+    readonly property string pressHelp: "What pressing a knob on a Mix or Mix Create mutes, and the button under it on a Mix Create. Stream means everything other people hear: the Stream mix, voice chat and the recordings. Stream only, chat only and recordings mute just that one. On Main Out, mute all silences everything, and stream is just the Stream mix."
 
     // Each channel's extra mutes, one letter each: everywhere, only the
     // Stream mix, only voice chat, only the recordings.
@@ -128,6 +129,13 @@ QtObject {
         if (level < 0) return false
         setOneLevel(0, "you", level)
         return true
+    }
+
+    // Your mix moved to another device by itself (one was plugged in or
+    // unplugged) or by a pick, and that one has its own level.
+    property Connections listenWatch: Connections {
+        target: SoundHub
+        function onListening_level(level) { mix.setOneLevel(0, "you", level) }
     }
 
     // The knobs' list: add or take out a channel, move it, lock it.

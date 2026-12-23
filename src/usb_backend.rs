@@ -184,11 +184,17 @@ struct Mixes {
     links: HashMap<DeviceLocation, MixLink>,
     /// To open when it's time, and how often that failed in a row.
     later: HashMap<DeviceLocation, (Instant, u32)>,
+    /// How often in a row its connection ended by itself soon after opening.
+    drops: HashMap<DeviceLocation, u32>,
 }
 
 /// Tries to open a Mix again after its connection ended, before leaving it to
 /// "Look again".
 const MIX_TRIES: u32 = 4;
+/// A connection that lasted this long was fine, so the count starts again.
+const MIX_STEADY: Duration = Duration::from_secs(60);
+/// It opens each time but doesn't stay open.
+pub const PROBLEM_KEEPS_STOPPING: &str = "Lantern Audio keeps losing its connection to this device. Unplug it, wait a few seconds, plug it back in, then press Look again.";
 
 type Tell = Arc<Mutex<dyn FnMut(UsbEvent) + Send>>;
 
@@ -228,6 +234,11 @@ impl Mixes {
                 self.links.insert(loc.clone(), l);
                 i
             }
+            // A firmware job began this very moment.
+            Err(_) if crate::firmware_switch::device_in_firmware_mode() => {
+                self.later.insert(loc.clone(), (Instant::now(), 0));
+                identify(loc, t).0
+            }
             Err(e) => {
                 log::warn!("couldn't open the {} at {loc}: {e}", kind_of(t).label());
                 info("", "", Some(plain_problem(&e).to_string()))
@@ -238,6 +249,7 @@ impl Mixes {
     fn remove(&mut self, loc: &DeviceLocation) {
         self.links.remove(loc);
         self.later.remove(loc);
+        self.drops.remove(loc);
     }
 
     /// Notice connections that ended, and open again those due. Called when
@@ -248,10 +260,34 @@ impl Mixes {
         }
         let ended: Vec<DeviceLocation> = self.links.iter().filter(|(_, l)| l.ended()).map(|(loc, _)| loc.clone()).collect();
         for loc in ended {
-            // Let go of for a backup: open again at once. Ended by itself:
-            // give it a moment (it may be about to show as unplugged).
-            let wait = if self.links.remove(&loc).is_some_and(|l| l.was_let_go()) { Duration::ZERO } else { Duration::from_secs(1) };
-            self.later.insert(loc, (Instant::now() + wait, 0));
+            let Some(link) = self.links.remove(&loc) else { continue };
+            if link.was_let_go() {
+                // For a backup: open it again at once.
+                self.later.insert(loc, (Instant::now(), 0));
+                continue;
+            }
+            // Ended by itself: give it a moment (it may be about to show as
+            // unplugged), longer each time, and don't go on forever.
+            let n = if link.age() >= MIX_STEADY { 0 } else { self.drops.get(&loc).copied().unwrap_or(0) };
+            if n >= MIX_TRIES {
+                self.drops.remove(&loc);
+                log::warn!("the Mix at {loc} keeps stopping; leaving it alone until it's plugged in again or looked for");
+                if let Some(t) = known.get(&loc) {
+                    let info = DeviceInfo {
+                        id: device_id(&loc),
+                        kind: kind_of(*t),
+                        serial: link.serial.clone(),
+                        firmware: link.firmware.clone(),
+                        pretend: false,
+                        writable: false,
+                        problem: Some(PROBLEM_KEEPS_STOPPING.into()),
+                    };
+                    tell(to, UsbEvent::Found(info, None));
+                }
+                continue;
+            }
+            self.drops.insert(loc.clone(), n + 1);
+            self.later.insert(loc, (Instant::now() + Duration::from_secs(1 << n), 0));
         }
         let due: Vec<(DeviceLocation, u32)> =
             self.later.iter().filter(|(_, (at, _))| *at <= Instant::now()).map(|(loc, (_, n))| (loc.clone(), *n)).collect();
@@ -282,7 +318,7 @@ const SETTLE: Duration = Duration::from_millis(300);
 const KEEP_OPEN: Duration = Duration::from_secs(2);
 
 /// The longest quitting waits for the devices to be let go of.
-const QUIT_LIMIT: Duration = Duration::from_secs(15);
+const QUIT_LIMIT: Duration = Duration::from_secs(25);
 
 /// Why a change didn't reach a device that was unplugged or vanished.
 pub const NOT_SENT_GONE: &str = "It was unplugged before the change reached it.";
@@ -1181,6 +1217,37 @@ pub(crate) mod tests {
         wait("open again", || mix.is_claimed());
         mix.turn(0, 1);
         assert!(matches!(next_event(&rx), UsbEvent::Mix(_, MixInput::Turn(0, 1))));
+        sim::uninstall();
+    }
+
+    #[test]
+    fn a_mix_that_keeps_stopping_is_left_alone_until_looked_for() {
+        let _t = sim_turn();
+        let bus = sim::install();
+        let mix = bus.plug(
+            SimSpec::new(DeviceType::BeacnMixCreate)
+                .firmware(beacn_lib::version::VersionNumber(1, 2, 1, 84))
+                .faults(Faults { input_fails: true, ..Faults::default() }),
+        );
+        let (w, rx) = watch();
+        let until_problem = Instant::now();
+        loop {
+            let ev = rx.recv_timeout(Duration::from_secs(20)).expect("an answer in the end");
+            if let UsbEvent::Found(d, _) = ev
+                && d.problem.as_deref() == Some(PROBLEM_KEEPS_STOPPING)
+            {
+                break;
+            }
+            assert!(until_problem.elapsed() < Duration::from_secs(40), "never gave up");
+        }
+        let opens = mix.opens();
+        assert_eq!(opens as u32, 1 + MIX_TRIES);
+        std::thread::sleep(Duration::from_secs(2));
+        assert_eq!(mix.opens(), opens, "left alone");
+        assert!(!mix.is_claimed() && !mix.mix().locked_up);
+        mix.set_faults(Faults::default());
+        w.recheck();
+        wait("Look again opens it", || mix.is_claimed());
         sim::uninstall();
     }
 

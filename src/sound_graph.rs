@@ -328,6 +328,12 @@ impl Mixer {
         pick("colors", [COLORS, COLORS], &mut m.colors);
         pick("knob", KNOB_CHOICES, &mut m.knob);
         pick("press", PRESS_CHOICES, &mut m.press);
+        if v.get("quiet").is_none() {
+            // Saved before the finer mutes: Main Out's lists held other
+            // choices then, so it starts from the default.
+            let d = Mixer::default();
+            (m.knob[0], m.press[0]) = (d.knob[0], d.press[0]);
+        }
         if let Some(a) = v.get("quiet").and_then(|v| v.as_array()) {
             for (i, q) in a.iter().take(9).enumerate() {
                 if let Some(s) = q.as_str().filter(|s| s.len() == 4 && s.chars().all(|c| c == '0' || c == '1')) {
@@ -380,7 +386,12 @@ impl Mixer {
             2 => 2,
             _ => 3,
         };
-        (level, muted || self.is_quiet(ch, 0) || (only > 0 && self.is_quiet(ch, only)))
+        // Main Out muted everywhere silences voice chat and the recordings
+        // too. That's done on the channels going into them, not on those
+        // mics themselves: a mic muted in the desktop's own sound settings
+        // must stay muted. (Your mix and the Stream mix are muted in `plan`.)
+        let main = mix >= 2 && self.is_quiet(0, 0) && self.routed(mix, ch);
+        (level, muted || main || self.is_quiet(ch, 0) || (only > 0 && self.is_quiet(ch, only)))
     }
 
     fn is_quiet(&self, ch: usize, which: usize) -> bool {
@@ -396,8 +407,10 @@ pub struct SoundSaved {
     pub listen_on: Option<String>,
     /// A second one to swap to (by holding a knob on a Mix, say).
     pub listen_second: Option<String>,
-    /// How loud Your mix was on each of the two when last swapped away from.
+    /// How loud Your mix was on a device when it last stopped playing there.
     pub listen_levels: BTreeMap<String, f32>,
+    /// The device Main Out's level now belongs to.
+    pub listen_level_of: Option<String>,
     /// Which channel each app plays into, by app name.
     pub apps: BTreeMap<String, usize>,
     /// "Make Lantern channels my default outputs".
@@ -407,6 +420,52 @@ pub struct SoundSaved {
     /// "Mute the mic" for a real Mic or Studio. The device has no mute of
     /// its own, so the Beacn mic is muted in PipeWire.
     pub mic_muted: bool,
+}
+
+impl SoundSaved {
+    /// Your mix now plays on this device, whether it was picked, swapped to,
+    /// or is standing in for one that was unplugged. Keeps the old device's
+    /// level and puts back this one's, so nobody gets the speakers' level in
+    /// their headphones. Gives the new level when it changed.
+    pub fn follow_listening(&mut self, now: &str) -> Option<f32> {
+        if self.listen_level_of.as_deref() == Some(now) {
+            return None;
+        }
+        let before = self.listen_level_of.replace(now.to_string());
+        if let Some(b) = &before {
+            self.listen_levels.insert(b.clone(), self.mixer.you[0]);
+        }
+        // Only the devices in use are remembered.
+        let keep = [before.as_deref(), Some(now), self.listen_on.as_deref(), self.listen_second.as_deref()];
+        self.listen_levels.retain(|k, _| keep.contains(&Some(k.as_str())));
+        let level = self.listen_levels.get(now).copied().filter(|l| *l != self.mixer.you[0])?;
+        self.mixer.you[0] = level;
+        Some(level)
+    }
+
+    pub fn listen(&self) -> Listen {
+        Listen { on: self.listen_on.clone(), level_of: self.listen_level_of.clone(), levels: self.listen_levels.clone() }
+    }
+}
+
+/// Where Your mix should play, and the levels for each device.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Listen {
+    pub on: Option<String>,
+    pub level_of: Option<String>,
+    pub levels: BTreeMap<String, f32>,
+}
+
+impl Listen {
+    /// The level for a device: the mixer's, unless that belongs to another
+    /// device and this one has its own (a device came or went a moment ago,
+    /// and `follow_listening` hasn't run yet).
+    pub fn level(&self, device: Option<&str>, mixer: f32) -> f32 {
+        match device {
+            Some(d) if self.level_of.is_some() && self.level_of.as_deref() != Some(d) => self.levels.get(d).copied().unwrap_or(mixer),
+            _ => mixer,
+        }
+    }
 }
 
 pub fn sound_path() -> Option<PathBuf> {
@@ -431,6 +490,7 @@ pub fn load(path: &Path) -> SoundSaved {
         mixer: Mixer::from_json(v.get("mixer").unwrap_or(&Value::Null)),
         listen_on: name("listen_on"),
         listen_second: name("listen_second"),
+        listen_level_of: name("listen_level_of"),
         listen_levels: v
             .get("listen_levels")
             .and_then(|v| v.as_object())
@@ -452,7 +512,7 @@ pub fn store(path: &Path, s: &SoundSaved) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     let v = json!({ "mixer": s.mixer.to_json(), "listen_on": s.listen_on, "apps": s.apps,
-                    "listen_second": s.listen_second, "listen_levels": s.listen_levels,
+                    "listen_second": s.listen_second, "listen_levels": s.listen_levels, "listen_level_of": s.listen_level_of,
                     "default_outputs": s.default_outputs, "previous_default": s.previous_default,
                     "mic_muted": s.mic_muted });
     let tmp = path.with_extension("json.tmp");
@@ -1020,16 +1080,64 @@ mod tests {
     }
 
     #[test]
-    fn main_out_muted_everywhere_silences_both_its_faders() {
+    fn main_out_muted_everywhere_leaves_nothing_audible() {
         let (mut p, mut m) = loaded("main-quiet");
-        apply_all(&mut p, &[]);
         sync(&mut p, &m);
+        // Someone muted the voice chat mic in the desktop's sound settings.
+        let mic = parse(&p.dump().unwrap()).by_name(&pw_config::mix_mic_node(2)).unwrap().id;
+        p.apply(&Change::Mute { id: mic, on: true }).unwrap();
         m.quiet[0] = "1000".into();
-        let mutes = sync(&mut p, &m).iter().filter(|c| matches!(c, Change::Mute { on: true, .. })).count();
-        assert_eq!(mutes, 2);
+        sync(&mut p, &m);
+        let g = parse(&p.dump().unwrap());
+        let muted = |name: &str| g.by_name(name).unwrap().muted == Some(true);
+        assert!(muted(&format!("{PREFIX}listen.out")) && muted(&pw_config::mix_mic_node(1)));
+        for (mix, name) in MIXES.iter().enumerate().skip(2) {
+            for (ch, ch_name) in CHANNELS.iter().enumerate().filter(|(ch, _)| m.routed(mix, ch + 1)) {
+                assert!(muted(&format!("{PREFIX}route.{ch_name}.{name}.out")), "channel {ch} into {name}");
+            }
+        }
         m.quiet[0] = "0000".into();
-        let mutes = sync(&mut p, &m).iter().filter(|c| matches!(c, Change::Mute { on: false, .. })).count();
-        assert_eq!(mutes, 2);
+        sync(&mut p, &m);
+        let g = parse(&p.dump().unwrap());
+        let muted = |name: &str| g.by_name(name).unwrap().muted == Some(true);
+        assert!(!muted(&format!("{PREFIX}listen.out")) && !muted(&format!("{PREFIX}route.mic.voicechat.out")));
+        assert!(muted(&pw_config::mix_mic_node(2)), "the desktop's own mute stays");
+    }
+
+    #[test]
+    fn each_listening_device_keeps_its_own_level() {
+        let mut s = SoundSaved { listen_on: Some("phones".into()), ..SoundSaved::default() };
+        s.mixer.you[0] = 0.2;
+        assert_eq!(s.follow_listening("phones"), None);
+        // The headphones are unplugged and the speakers turned up.
+        assert_eq!(s.follow_listening("speakers"), None, "nothing known of the speakers yet");
+        s.mixer.you[0] = 0.9;
+        // Until the window hears of it, the sound thread already knows.
+        assert_eq!(s.listen().level(Some("phones"), 0.9), 0.2);
+        assert_eq!(s.listen().level(Some("speakers"), 0.9), 0.9);
+        assert_eq!(s.listen().level(Some("new"), 0.9), 0.9);
+        assert_eq!(s.follow_listening("phones"), Some(0.2));
+        assert_eq!(s.mixer.you[0], 0.2);
+        assert_eq!(s.follow_listening("phones"), None);
+        assert_eq!(s.follow_listening("speakers"), Some(0.9));
+        // Only devices in use are remembered.
+        for i in 0..50 {
+            s.follow_listening(&format!("other{i}"));
+        }
+        assert!(s.listen_levels.len() <= 4 && s.listen_levels.contains_key("phones"));
+        let path = tmpdir("levels").join("sound.json");
+        store(&path, &s).unwrap();
+        assert_eq!(load(&path), s);
+    }
+
+    #[test]
+    fn main_out_choices_from_before_the_finer_mutes_start_again() {
+        let old = json!({ "knob": [2, 1, 0], "press": [1, 1, 0] });
+        let m = Mixer::from_json(&old);
+        assert_eq!((m.knob[0], m.press[0], m.knob[1], m.press[1]), (0, 0, 1, 1));
+        let new = json!({ "knob": [2, 1, 0], "press": [1, 1, 0], "quiet": [] });
+        let m = Mixer::from_json(&new);
+        assert_eq!((m.knob[0], m.press[0]), (2, 1));
     }
 
     #[test]
@@ -1194,6 +1302,7 @@ mod tests {
             "colors": [9, 8, -1, 2.5, "3", null, 255, 0, 100000, 4],
             "linked": [false, 1, "no", null, true],
             // Main Out has three choices for each, the others six.
+            "quiet": [],
             "knob": [3, 2, 6, 1, -1, 5],
             "press": [3, 2, 6, 1, 1.0, 5],
         });

@@ -795,7 +795,10 @@ impl Hub {
             .map(|d| {
                 let settings: serde_json::Map<String, Value> =
                     specs_for(d.kind).iter().filter_map(|s| Some((s.key.to_string(), self.read(&d.id, s.key).ok()?.into()))).collect();
-                serde_json::json!({ "id": d.id, "kind": d.kind.code(), "settings": settings })
+                // Which connection this is: one opened again knows nothing
+                // of what was sent before, and the change here says so.
+                let link = crate::mix_link::out(&d.id).map_or(0, |o| o.generation);
+                serde_json::json!({ "id": d.id, "kind": d.kind.code(), "link": link, "settings": settings })
             })
             .collect();
         Value::Array(list).to_string()
