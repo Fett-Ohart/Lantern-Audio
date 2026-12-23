@@ -225,7 +225,8 @@ mod tests {
             "LINKSOUND sent {sent} blocks (peak {sent_peak}), heard {heard_blocks} blocks (peak {heard_peak}) from {} ms, opened {opened} time(s); first sound {first_peak} with {queued_then} queued, at most {most_queued_after} queued after",
             at.as_millis()
         );
-        assert!(sent > 300, "Chat's sound comes in as blocks");
+        // (The loop stops at 300 heard, so that's all there may be to send.)
+        assert!(sent >= heard_blocks, "Chat's sound comes in as blocks: {sent} sent, {heard_blocks} heard");
         assert!(sent_peak > 8000, "the tone in Chat is there at about half volume");
         assert!(heard_blocks >= 300, "the Link source plays");
         assert!(at < Duration::from_secs(5), "heard within one reopening: {} ms", at.as_millis());
