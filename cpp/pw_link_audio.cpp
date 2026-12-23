@@ -139,6 +139,10 @@ struct Stream {
     // Captures only: where the sound comes from (see pw_watch.h).
     bool watching = false;
     lantern_pw::Watch watch;
+    // Link sources only: a silent mic of their own, just above them (see
+    // lantern_link_source_new). It's made on the stream's own connection,
+    // so PipeWire takes it away with the stream, even if Lantern crashes.
+    pw_proxy *stand_in = nullptr;
 };
 
 const spa_pod *s16_stereo(spa_pod_builder *b) {
@@ -228,6 +232,8 @@ void free_stream(Stream *s) {
     if (s->loop) {
         a.lock(s->loop);
         s->watch.stop();
+        if (s->stand_in) a.proxy_destroy(s->stand_in);
+        s->stand_in = nullptr;
         if (s->stream) a.stream_destroy(s->stream);
         s->stream = nullptr;
         a.unlock(s->loop);
@@ -325,6 +331,14 @@ std::uint64_t lantern_link_capture_dropped(void *handle) {
 
 void lantern_link_capture_free(void *handle) { free_stream(static_cast<Stream *>(handle)); }
 
+// A Link source is a mic that plays what another PC sends. It must never
+// become this PC's default mic by itself (then every app that uses the
+// default mic would hear the other PC): only when the person picks it. The
+// session manager makes the device with the highest priority.session the
+// default, and with no other mic about, that's whichever is left. So the
+// source comes last (-2), and a silent mic of its own comes just above it
+// (-1), below every real mic and Lantern Audio's own no-mic (5). A mic the
+// person picks as the default still wins, the Link source included.
 void *lantern_link_source_new(const char *node_name, const char *description) {
     auto &a = api();
     if (!a.ok || !node_name || !*node_name) return nullptr;
@@ -335,9 +349,32 @@ void *lantern_link_source_new(const char *node_name, const char *description) {
         PW_KEY_NODE_NAME, node_name,
         PW_KEY_NODE_DESCRIPTION, description && *description ? description : "Lantern Link",
         PW_KEY_NODE_LATENCY, "240/48000",
+        PW_KEY_PRIORITY_SESSION, "-2",
         nullptr);
     auto flags = static_cast<pw_stream_flags>(PW_STREAM_FLAG_MAP_BUFFERS);
-    return open_stream(props, source_events(), PW_DIRECTION_OUTPUT, flags);
+    Stream *s = open_stream(props, source_events(), PW_DIRECTION_OUTPUT, flags);
+    if (!s) return nullptr;
+    const std::string name = std::string(node_name) + ".none";
+    const spa_dict_item items[] = {
+        {"factory.name", "support.null-audio-sink"},
+        {PW_KEY_NODE_NAME, name.c_str()},
+        {PW_KEY_NODE_DESCRIPTION, "No mic (Lantern Link)"},
+        {PW_KEY_MEDIA_CLASS, "Audio/Source/Virtual"},
+        {PW_KEY_NODE_VIRTUAL, "true"},
+        {PW_KEY_PRIORITY_SESSION, "-1"},
+        {"audio.position", "[ FL FR ]"},
+    };
+    const spa_dict dict = SPA_DICT_INIT_ARRAY(items);
+    a.lock(s->loop);
+    pw_core *core = a.stream_core(s->stream);
+    if (core) s->stand_in = static_cast<pw_proxy *>(pw_core_create_object(core, "adapter", PW_TYPE_INTERFACE_Node, PW_VERSION_NODE, &dict, 0));
+    a.unlock(s->loop);
+    if (!s->stand_in) {
+        // Without it the source could be the default all by itself.
+        free_stream(s);
+        return nullptr;
+    }
+    return s;
 }
 
 void lantern_link_source_push(void *handle, const std::int16_t *samples, std::size_t count) {
