@@ -74,7 +74,7 @@ impl fw_update::Driver for LookDriver {
         let plist = std::fs::read_to_string(env.app.join("Contents/Info.plist")).map_err(|e| Some(Fail::from_io(&e)))?;
         let exe = crate::fw_unpack::plist_string(&plist, "CFBundleExecutable").ok_or_else(|| Some(Fail::Helper("the app has no program name".into())))?;
         ui.step(Step::Start);
-        let mut session = crate::fw_darling::HiddenSession::start(env.kit, env.work, &env.app.join("Contents/MacOS").join(exe))
+        let mut session = crate::fw_darling::HiddenSession::start(env.kit, env.work, &env.app.join("Contents/MacOS").join(exe), env.writing.clone())
             .map_err(|e| Some(Fail::Helper(format!("{e:?}"))))?;
         let from = Instant::now();
         let mut early = None;
@@ -230,11 +230,14 @@ pub fn run() -> Result<()> {
         fetcher: Box::new(LocalKit(kit)),
         driver: Box::new(LookDriver { trace: trace.clone() }),
         seen: Box::new(StillThere(loc.clone())),
-        backup: None,
+        // This kit can't write, so there's nothing to back up for.
+        backup: fw_update::BeforeUpdate::Skip(fw_update::SkipBackup::look_only()),
         back_within: Duration::from_secs(1),
         need_space: fw_update::NEED_SPACE,
         system: fw_update::system_libc(),
         updating: &fw_update::UPDATING,
+        log_dir: None,
+        keep_awake: false,
     };
     let outcome = fw_update::run(job, &Say(stop));
     let ended = match &outcome {
@@ -292,7 +295,7 @@ mod tests {
                 None
             }
         }
-        let env = DriverEnv { work: &dir, kit: &dir, app: &dir, target: &target, seen: &Here };
+        let env = DriverEnv { work: &dir, kit: &dir, app: &dir, target: &target, seen: &Here, writing: Arc::default() };
         let r = fw_update::Driver::run(&mut LookDriver { trace: Arc::default() }, &env, &Say(Arc::default()));
         assert!(matches!(&r, Err(Some(Fail::Helper(w))) if w.contains("look-only")), "{r:?}");
         // The file alone isn't enough: the USB parts must be look-only too.

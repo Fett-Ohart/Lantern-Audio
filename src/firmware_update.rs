@@ -64,7 +64,8 @@ pub mod qobject {
 
         /// Self-test only: what the pretend helper does next. `firmware` is
         /// what the device comes back with ("" for nothing newer); `fail` is
-        /// a failure to act out ("", "offline", "notfound", "tooold").
+        /// a failure to act out ("", "offline", "notfound", "tooold",
+        /// "nobackup").
         #[qinvokable]
         fn pretend(self: Pin<&mut FirmwareUpdate>, firmware: &QString, fail: &QString);
     }
@@ -77,6 +78,7 @@ use crate::fw_update::{self, Fail, Job, Outcome, Progress, SeenAfter, Step};
 use core::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -160,6 +162,25 @@ struct ToWindow {
     cancel: Arc<AtomicBool>,
     device: String,
     current: Mutex<Step>,
+    /// Where the backup went and, after a failure, where the log went.
+    backed_up: Mutex<Option<PathBuf>>,
+    kept: Mutex<Option<PathBuf>>,
+}
+
+impl ToWindow {
+    /// The ending's words, with where the backup and the log are.
+    fn words(&self, outcome: &Outcome) -> String {
+        let mut msg = outcome.message(&self.device);
+        if matches!(outcome, Outcome::Updated(_)) {
+            if let Some(b) = self.backed_up.lock().unwrap().as_ref().and_then(|b| b.parent()) {
+                msg.push_str(&format!(" A copy of its old firmware is saved in {}.", fw_update::shown_path(b)));
+            }
+        }
+        if let Some(k) = self.kept.lock().unwrap().as_ref() {
+            msg.push_str(&format!(" A log of what happened is saved in {}.", fw_update::shown_path(k)));
+        }
+        msg
+    }
 }
 
 impl Progress for ToWindow {
@@ -183,6 +204,14 @@ impl Progress for ToWindow {
 
     fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::SeqCst) && self.current.lock().unwrap().can_cancel()
+    }
+
+    fn kept_log(&self, at: &Path) {
+        *self.kept.lock().unwrap() = Some(at.to_path_buf());
+    }
+
+    fn backed_up(&self, at: &Path) {
+        *self.backed_up.lock().unwrap() = Some(at.to_path_buf());
     }
 }
 
@@ -216,6 +245,14 @@ impl SeenAfter for FromWindow {
             None => true,
         }
     }
+
+    fn serials(&self) -> Vec<String> {
+        let seen = self.seen.lock().unwrap();
+        let mut all: Vec<String> = seen.reports.iter().map(|(s, _, _)| s.clone()).chain(seen.now.iter().flatten().cloned()).collect();
+        all.sort();
+        all.dedup();
+        all
+    }
 }
 
 /// The real helper: Beacn's Mac app in our Darling kit, on a screen nobody
@@ -234,7 +271,9 @@ impl fw_update::Driver for DarlingDriver {
             .ok_or_else(|| Some(Fail::Helper("the app has no program name".into())))?;
         ui.step(fw_update::Step::Start);
         ui.progress(None);
-        let mut session = crate::fw_darling::HiddenSession::start(env.kit, env.work, &env.app.join("Contents/MacOS").join(exe))
+        // With env.writing: once the update says Step::Update, stopping or
+        // dropping the session waits for Beacn's app to end by itself.
+        let mut session = crate::fw_darling::HiddenSession::start(env.kit, env.work, &env.app.join("Contents/MacOS").join(exe), env.writing.clone())
             .map_err(|e| Some(Fail::Helper(format!("{e:?}"))))?;
         let from = Instant::now();
         while from.elapsed() < APP_START {
@@ -256,8 +295,83 @@ impl fw_update::Driver for DarlingDriver {
         // isn't written yet: what the app shows and asks only shows up with
         // a real device, which is checked last. Until then the update stops
         // here, before anything could reach the device's firmware.
+        //
+        // When it is written: say `ui.step(Step::Update)` before pressing
+        // Update in Beacn's app. From then on Stop is refused, the device
+        // counts as there while it restarts, and `session.stop()` (and a
+        // drop, after an early return or a `?`) waits for the app to finish
+        // by itself; `session.wait_while_writing(WRITING_SLOW, ..)` can tell
+        // the window when it's taking long. Any error then ends as
+        // `Fail::Interrupted`, never "Nothing was changed".
         session.stop();
         Err(Some(Fail::HelperNotReady))
+    }
+}
+
+/// A real update: Beacn's app in our Darling, after a backup of the
+/// device's current firmware that must be made and check out first.
+fn real_job(target: fw_update::Target, seen: SeenList) -> Job {
+    Job {
+        target,
+        cache: fw_update::cache_dir(),
+        kit: fw_update::HELPER_KIT,
+        installer: fw_update::BEACN_MAC_INSTALLER,
+        fetcher: Box::new(fw_update::CurlFetcher),
+        driver: Box::new(DarlingDriver),
+        seen: Box::new(FromWindow { seen }),
+        backup: fw_update::BeforeUpdate::Backup(Box::new(|t, stop| {
+            crate::firmware_hub::backup_for_update(&t.device_id, t.kind, &t.firmware, &fw_update::backup_dir(), stop)
+        })),
+        back_within: Duration::from_secs(120),
+        need_space: fw_update::NEED_SPACE,
+        system: fw_update::system_libc(),
+        updating: &fw_update::UPDATING,
+        log_dir: Some(fw_update::log_dir()),
+        keep_awake: true,
+    }
+}
+
+/// The self-test's update: pretend downloads and helper, and a pretend
+/// backup saved in the self-test's own folder (it goes through the same
+/// save and check as a real one).
+fn pretend_job(target: fw_update::Target, new: &str, fail: &str) -> Job {
+    let (kit, installer, mut fetcher) = fw_update::pretend::downloads();
+    fetcher.offline = fail == "offline";
+    let seen = Arc::new(Mutex::new(None));
+    // The self-test's own throwaway folder.
+    let cache: PathBuf = std::env::var_os("XDG_CONFIG_HOME").map(Into::into).unwrap_or_else(std::env::temp_dir);
+    let backups = cache.join("lantern-audio-selftest-backups");
+    let backup = if fail == "nobackup" {
+        fw_update::BeforeUpdate::Backup(Box::new(|_, _| Err("the pretend backup failed".into())))
+    } else {
+        fw_update::BeforeUpdate::Backup(Box::new(move |t, _| {
+            std::fs::create_dir_all(&backups).map_err(|e| e.to_string())?;
+            let bt = crate::firmware_backup::Target { id: t.device_id.clone(), kind: t.kind, firmware: t.firmware.clone() };
+            let image = vec![0x5a; 8 * 1024];
+            let info = crate::firmware_backup::BackupInfo::new(&bt, &image, true, &crate::firmware_backup::now_utc());
+            crate::firmware_backup::save(&backups, &image, &info).map_err(|e| e.to_string())
+        }))
+    };
+    Job {
+        target,
+        cache: cache.clone(),
+        kit: Some(kit),
+        installer,
+        fetcher: Box::new(fetcher),
+        driver: Box::new(fw_update::PretendDriver {
+            new_firmware: (!new.is_empty()).then(|| new.to_string()),
+            fail: (fail == "notfound").then_some(Fail::DeviceNotFound),
+            seen: seen.clone(),
+            step_time: Duration::from_millis(150),
+        }),
+        seen: Box::new(fw_update::PretendSeen { seen }),
+        backup,
+        back_within: Duration::from_secs(5),
+        need_space: 0,
+        system: None,
+        updating: &fw_update::UPDATING,
+        log_dir: None,
+        keep_awake: false,
     }
 }
 
@@ -297,47 +411,17 @@ impl qobject::FirmwareUpdate {
         self.as_mut().set_progress(-1.0);
 
         let job = match self.rust().pretend.clone() {
-            Some((new, fail)) => {
-                let (kit, installer, mut fetcher) = fw_update::pretend::downloads();
-                fetcher.offline = fail == "offline";
-                let seen = Arc::new(Mutex::new(None));
-                Job {
-                    target,
-                    // The self-test's own throwaway folder.
-                    cache: std::env::var_os("XDG_CONFIG_HOME").map(Into::into).unwrap_or_else(std::env::temp_dir),
-                    kit: Some(kit),
-                    installer,
-                    fetcher: Box::new(fetcher),
-                    driver: Box::new(fw_update::PretendDriver {
-                        new_firmware: (!new.is_empty()).then_some(new),
-                        fail: (fail == "notfound").then_some(Fail::DeviceNotFound),
-                        seen: seen.clone(),
-                        step_time: Duration::from_millis(150),
-                    }),
-                    seen: Box::new(fw_update::PretendSeen { seen }),
-                    backup: None,
-                    back_within: Duration::from_secs(5),
-                    need_space: 0,
-                    system: None,
-                    updating: &fw_update::UPDATING,
-                }
-            }
-            None => Job {
-                target,
-                cache: fw_update::cache_dir(),
-                kit: fw_update::HELPER_KIT,
-                installer: fw_update::BEACN_MAC_INSTALLER,
-                fetcher: Box::new(fw_update::CurlFetcher),
-                driver: Box::new(DarlingDriver),
-                seen: Box::new(FromWindow { seen: self.rust().seen.clone() }),
-                backup: None,
-                back_within: Duration::from_secs(120),
-                need_space: fw_update::NEED_SPACE,
-                system: fw_update::system_libc(),
-                updating: &fw_update::UPDATING,
-            },
+            Some((new, fail)) => pretend_job(target, &new, &fail),
+            None => real_job(target, self.rust().seen.clone()),
         };
-        let ui = ToWindow { qt: self.qt_thread(), cancel: self.rust().cancel.clone(), device: device.clone(), current: Mutex::new(Step::Ready) };
+        let ui = ToWindow {
+            qt: self.qt_thread(),
+            cancel: self.rust().cancel.clone(),
+            device: device.clone(),
+            current: Mutex::new(Step::Ready),
+            backed_up: Mutex::new(None),
+            kept: Mutex::new(None),
+        };
         let qt = self.qt_thread();
         let label = device.clone();
         let spawned = std::thread::Builder::new().name("lantern-firmware-update".into()).spawn(move || {
@@ -349,7 +433,7 @@ impl qobject::FirmwareUpdate {
                 Outcome::Failed(f) => log::warn!("firmware update didn't finish: {}", f.detail()),
                 other => log::info!("firmware update ended: {}", other.key()),
             }
-            let msg = outcome.message(&device);
+            let msg = ui.words(&outcome);
             let _ = qt.queue(move |mut me| {
                 me.as_mut().set_busy(false);
                 me.as_mut().set_can_cancel(false);
@@ -527,11 +611,13 @@ mod tests {
             fetcher: Box::new(LocalFiles { kit, installer }),
             driver: Box::new(DarlingDriver),
             seen: Box::new(TestSeen { gone: gone.clone() }),
-            backup: None,
+            backup: fw_update::BeforeUpdate::Skip(fw_update::SkipBackup::for_tests()),
             back_within: Duration::from_secs(1),
             need_space: 0,
             system: None,
             updating: &fw_update::UPDATING,
+            log_dir: Some(cache.join("kept-logs")),
+            keep_awake: false,
         };
         let pretend_log = std::env::var_os("LANTERN_TEST_PRETEND_LOG").map(PathBuf::from);
         if let Some(l) = &pretend_log {
@@ -676,6 +762,17 @@ mod tests {
     fn hidden_run_full_disk_fails_safely() {
         let (outcome, _, _) = end_to_end(Trouble::None);
         assert_eq!(outcome, Outcome::Failed(Fail::NoSpace));
+    }
+
+    #[test]
+    fn a_real_update_always_backs_up_first_keeps_its_log_and_keeps_the_computer_awake() {
+        let t = fw_update::Target { device_id: "usb:1.2".into(), kind: DeviceKind::Mic, serial: "S".into(), firmware: "1.2".into() };
+        let j = real_job(t.clone(), Arc::default());
+        assert!(matches!(j.backup, fw_update::BeforeUpdate::Backup(_)), "a real update never skips the backup");
+        assert_eq!(j.log_dir, Some(fw_update::log_dir()));
+        assert!(j.keep_awake);
+        // The self-test's update makes its (pretend) backup too.
+        assert!(matches!(pretend_job(t, "9", "").backup, fw_update::BeforeUpdate::Backup(_)));
     }
 
     #[test]

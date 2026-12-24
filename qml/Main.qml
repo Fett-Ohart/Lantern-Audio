@@ -170,7 +170,18 @@ ApplicationWindow {
     function toggleFromTray() {
         if (window.visible && window.visibility !== Window.Minimized) hideToTray(); else showFromTray()
     }
+    // Lantern Audio doesn't close while a firmware update runs: Beacn's app
+    // is working out of sight, and stopping it halfway could leave the
+    // device without working firmware. Says so instead (true = blocked).
+    function blockedByUpdate() {
+        if (!FirmwareUpdate.busy) return false
+        if (hiddenToTray || !window.visible) showFromTray()
+        closeBlocked.visible = true
+        closeBlockedTimer.restart()
+        return true
+    }
     function quitApp() {
+        if (blockedByUpdate()) return
         quitting = true
         settings.save()
         DeviceHub.save_profiles()
@@ -182,6 +193,7 @@ ApplicationWindow {
 
     onClosing: (close) => {
         if (closeDecision() === "hide") { close.accepted = false; hideToTray() }
+        else if (blockedByUpdate()) close.accepted = false
         else quitting = true
     }
     onVisibilityChanged: (v) => {
@@ -523,6 +535,34 @@ ApplicationWindow {
             }
             // A profile raising headphone volume does it a little at a time.
             Timer { interval: 120; repeat: true; running: DeviceHub.ramping; onTriggered: DeviceHub.step_ramp() }
+
+            // Shown when closing or quitting is refused during a firmware
+            // update.
+            Rectangle {
+                id: closeBlocked
+                objectName: "closeblocked"
+                visible: false
+                z: 6
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.top: parent.top; anchors.topMargin: 20
+                width: Math.min(parent.width - 48, 460)
+                height: closeBlockedText.height + 28
+                radius: Math.min(window.t.radius, 12)
+                color: window.t.bg; border.color: window.t.danger
+                Txt {
+                    id: closeBlockedText
+                    objectName: "closeblocked:text"
+                    x: 18; y: 14; width: parent.width - 36; wrapMode: Text.WordWrap
+                    text: FirmwareUpdate.can_cancel
+                          ? "Lantern Audio stays open while it's updating firmware. Press Stop first if you want to close it."
+                          : "Lantern Audio stays open until the firmware update is done. Closing it now could leave your device without working firmware."
+                }
+                Timer { id: closeBlockedTimer; interval: 9000; onTriggered: closeBlocked.visible = false }
+                Connections {
+                    target: FirmwareUpdate
+                    function onBusyChanged() { if (!FirmwareUpdate.busy) closeBlocked.visible = false }
+                }
+            }
 
             // A short note when a device didn't take a change. The setting
             // has already gone back to what the device holds.

@@ -87,6 +87,11 @@ Column {
                 width: parent.width; wrapMode: Text.WordWrap; color: fw.t.dim; font.pixelSize: 12
                 text: "This is experimental and hasn't been tried on real gear yet. Keep your " + fw.device.model + " plugged in until it's done."
             }
+            Txt {
+                objectName: "fwconsent:backup"
+                width: parent.width; wrapMode: Text.WordWrap; color: fw.t.dim; font.pixelSize: 12
+                text: "First it saves a copy of your " + fw.device.model + "'s current firmware on this computer, and it won't update without one. Lantern Audio stays open and keeps the computer awake until the update is done."
+            }
             Toggle {
                 objectName: "fwconsent:understand"
                 label: "I understand"
