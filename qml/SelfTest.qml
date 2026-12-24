@@ -1415,11 +1415,15 @@ Item {
             check("and that's saved, to stay muted after a restart", st.settings.link_send_muted && diagnostics.saved_settings().indexOf("\"link_send_muted\": true") >= 0)
             find("livemutereceive").clicked()
             check("playing too, and it says both", LinkHub.live_receive_muted && JSON.parse(LinkHub.live_json).receiveMuted === true && find("livemuted").text.indexOf("both ways") > 0)
-            find("livemutesend").clicked()
-            check("and unmuted", !LinkHub.live_send_muted && JSON.parse(LinkHub.live_json).sendMuted === false && find("livemuted").text.indexOf("Playing is muted") === 0)
+            var r = findIn(win.contentItem, "remotebridge")
+            check("a shortcut can unmute it", r.act(JSON.stringify({ do: "link", how: "unmute", way: "send" })) === "ok Unmuted" && !LinkHub.live_send_muted
+                  && JSON.parse(LinkHub.live_json).sendMuted === false && find("livemuted").text.indexOf("Playing is muted") === 0)
+            check("muting twice stays muted", r.act(JSON.stringify({ do: "link", how: "mute", way: "receive" })) === "ok Muted" && LinkHub.live_receive_muted)
             find("livemutereceive").clicked()
             check("unmuted both ways", !LinkHub.live_receive_muted && !shown(find("livemuted")) && !st.settings.link_receive_muted
                   && diagnostics.saved_settings().indexOf("\"link_receive_muted\": false") >= 0)
+            check("the Link keys are listed", ["linksend", "linkreceive"].every((id) => JSON.parse(ShortcutKeys.keys_json).some((k) => k.id === id && k.group === "Lantern Link")))
+            check("nothing else is turned down", r.act(JSON.stringify({ do: "link", how: "mute", way: "both" })).indexOf("no ") === 0 && !LinkHub.live_send_muted)
         })
         step("link home hide", function () {
             find("liveshow:Streaming PC (pretend)").clicked()

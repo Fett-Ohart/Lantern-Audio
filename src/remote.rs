@@ -25,6 +25,8 @@ First turn on \"Let other programs on this PC control Lantern Audio\" in Setting
     lantern-audio do next profile      The one after this one in your list
     lantern-audio do swap              Listen on your other listening device
     lantern-audio do view yours|stream|toggle  Which mix a Mix Create's knobs turn
+    lantern-audio do link mute|unmute|toggle send|receive
+                                       Lantern Link: what this PC sends or plays
     lantern-audio do sound <1-8>|stop  Press a sound button, or stop them all
     lantern-audio do bleep             Bleep your mic for a second
     lantern-audio do replay            Save the instant replay, when it's on
@@ -63,6 +65,7 @@ pub fn parse(words: &[String]) -> Result<Value, String> {
         ["next", "profile"] => Ok(json!({ "do": "nextprofile" })),
         ["swap"] => Ok(json!({ "do": "swap" })),
         ["view", how @ ("yours" | "stream" | "toggle")] => Ok(json!({ "do": "view", "how": how })),
+        ["link", how @ ("mute" | "unmute" | "toggle"), way @ ("send" | "receive")] => Ok(json!({ "do": "link", "how": how, "way": way })),
         ["bleep"] => Ok(json!({ "do": "bleep" })),
         ["replay"] => Ok(json!({ "do": "replay" })),
         ["sound", "stop"] => Ok(json!({ "do": "sound", "pad": 0 })),
@@ -166,6 +169,8 @@ mod tests {
         assert_eq!(p("next|profile").unwrap(), json!({ "do": "nextprofile" }));
         assert_eq!(p("view|stream").unwrap(), json!({ "do": "view", "how": "stream" }));
         assert_eq!(p("view|toggle").unwrap()["how"], "toggle");
+        assert_eq!(p("link|mute|send").unwrap(), json!({ "do": "link", "how": "mute", "way": "send" }));
+        assert_eq!(p("link|toggle|receive").unwrap(), json!({ "do": "link", "how": "toggle", "way": "receive" }));
         // A profile can still be called "number" or "next".
         assert_eq!(p("profile|number").unwrap()["name"], "number");
         assert_eq!(p("profile|next").unwrap()["name"], "next");
@@ -179,7 +184,7 @@ mod tests {
     #[test]
     fn turns_everything_else_down() {
         for s in ["", "quit", "mic", "mic|on", "mute", "mute|", "mute|a|b", "volume|Music", "volume|Music|101", "volume|Music|1000", "volume|Music|5.5",
-                  "volume|Music|--5", "volume|Music|+", "volume|Music|NaN", "volume|Music|50|all", "mute|Chat|Chat", "mute|Chat|streamonly", "toggle|Chat|chosen|x", "volume|Chat|5|chosen", "profile", "profile| ", "profile|number|0", "profile|number|9", "profile|number|x", "profile|number|1|2", "next", "next|profiles", "profile|next|x", "view", "view|you", "view|all", "view|stream|x", "phantom|on", "swap|x", "sound", "sound|0", "sound|9", "sound|x", "record", "record|start", "replay|on"] {
+                  "volume|Music|--5", "volume|Music|+", "volume|Music|NaN", "volume|Music|50|all", "mute|Chat|Chat", "mute|Chat|streamonly", "toggle|Chat|chosen|x", "volume|Chat|5|chosen", "profile", "profile| ", "profile|number|0", "profile|number|9", "profile|number|x", "profile|number|1|2", "next", "next|profiles", "profile|next|x", "view", "view|you", "view|all", "view|stream|x", "link", "link|mute", "link|mute|both", "link|on|send", "link|mute|send|x", "link|pair|send", "phantom|on", "swap|x", "sound", "sound|0", "sound|9", "sound|x", "record", "record|start", "replay|on"] {
             assert!(p(s).is_err(), "{s:?}");
         }
         assert!(parse(&[]).is_err());

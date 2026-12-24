@@ -30,7 +30,7 @@ wait_for 'grep -q ready "$d/portal.log"'
 wait_for 'grep -q "^bind" "$d/portal.log"'
 grep -q '^register io.github.fett_ohart.LanternAudio' "$d/portal.log"; check "tells the desktop which app it is" $?
 # Every shortcut in src/shortcut_keys.rs's list.
-want=35
+want=37
 grep -q "^bind $want oa(sa{sv})sa{sv} mine" "$d/portal.log"; check "asks for its $want shortcuts in the right shape" $?
 wait_for '"$app" do status > /dev/null 2>&1'; check "lantern-audio do status answers" $?
 sleep 0.5
@@ -52,6 +52,10 @@ wait_for '"$app" do status | grep -q "\"profile\":\"$first\""'; check "the profi
 # Demo mode has a pretend Mix Create.
 [ "$("$app" do view yours)" = "Your mix" ] && echo "press view" >&7 && wait_for '"$app" do status | grep -q "\"mixCreateKnobs\":\"stream\""'; check "the knobs' key switches a Mix Create to the Stream mix" $?
 [ "$("$app" do view toggle)" = "Your mix" ]; check "do view toggle" $?
+echo "press linksend" >&7; wait_for '"$app" do status | grep -q "\"sendMuted\":true"'; check "the Link key mutes what this PC sends" $?
+grep -q '"link_send_muted": true' "$XDG_CONFIG_HOME/lantern-audio/settings.json"; check "and it stays muted after a restart" $?
+"$app" do link unmute send | grep -q "^Unmuted" && "$app" do status | grep -q '"sendMuted":false'; check "do link unmute send" $?
+"$app" do link toggle receive | grep -q "^Muted" && "$app" do link toggle receive | grep -q "^Unmuted"; check "do link toggle receive" $?
 [ "$(stat -c %a "$LANTERN_INSTANCE_SOCKET")" = 600 ]; check "only this user can ask" $?
 for _ in $(seq 40); do "$app" do toggle Chat > /dev/null & done; wait_for '[ -z "$(jobs -r | grep toggle)" ]'; "$app" do status > /dev/null; check "forty at once" $?
 # The portal restarts: the keys are set up again by themselves.

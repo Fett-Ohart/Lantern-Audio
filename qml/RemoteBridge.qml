@@ -67,7 +67,8 @@ Item {
         const mic = DeviceHub.real_mic_mute
         const create = JSON.parse(DeviceHub.mixes_json || "[]").find((d) => d.kind === "mixcreate")
         const knobs = create ? (JSON.parse(MixDeck.state_json(create.id)).stream === true ? "stream" : "yours") : null
-        return JSON.stringify({ channels: chans, profile: DeviceHub.active_profile, micMuted: mic < 0 ? null : mic === 1, mixCreateKnobs: knobs, demo: bridge.demo })
+        return JSON.stringify({ channels: chans, profile: DeviceHub.active_profile, micMuted: mic < 0 ? null : mic === 1, mixCreateKnobs: knobs,
+                               link: { sendMuted: LinkHub.live_send_muted, receiveMuted: LinkHub.live_receive_muted }, demo: bridge.demo })
     }
 
     // A key or a program can ask for a lot more volume at once, with nobody
@@ -154,6 +155,12 @@ Item {
             const stream = a.how === "toggle" ? !now[0] : a.how === "stream"
             creates.forEach((d, n) => { if (now[n] !== stream) { MixDeck.input(d.id, false, 0, 1); MixDeck.input(d.id, false, 0, 0) } })
             return "ok " + (stream ? "Stream mix" : "Your mix")
+        }
+        // Lantern Link's mutes, for every paired PC (kept while Link is off).
+        if (a.do === "link") {
+            const m = LinkHub.live_mute(a.way, a.how)
+            if (m < 0) return "no Lantern Audio doesn't know that."
+            return "ok " + (m === 1 ? "Muted" : "Unmuted") + (LinkHub.live_running ? "" : " (Link with your PCs at home is off right now)")
         }
         if (a.do === "swap") return MixState.swapListening(bridge.demo) ? "ok" : "no There's no second listening device to swap to."
         if (a.do === "profile") {
