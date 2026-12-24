@@ -1,0 +1,393 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lantern Audio contributors
+//! Noticing that the computer slept and woke up.
+//!
+//! While a computer sleeps, its USB gear may lose power or forget what it
+//! was set to, and the sound system may come back changed. Nothing tells an
+//! app that directly, so this watches two things:
+//!
+//! - the clocks: the kernel's "boot time" clock keeps counting while the
+//!   computer sleeps, its "monotonic" clock doesn't, so the gap between them
+//!   grows only across a sleep. Looked at every [`LOOK_EVERY`]. This needs
+//!   nothing but the C library, so it always works.
+//! - logind's `PrepareForSleep` signal on the system bus, where there is
+//!   one (see cpp/sleep_watch.cpp): it says so the moment the computer
+//!   wakes, so nothing waits for the next look at the clocks.
+//!
+//! Either way, once things have had [`SETTLE`] to come back, everyone who
+//! asked ([`on_wake`]) is told once. Someone who can't act just then (a
+//! firmware job has the devices) says [`Heard::NotNow`] and is asked again
+//! at the next look, for up to [`KEEP_ASKING`].
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
+
+/// How often the clocks are looked at.
+pub const LOOK_EVERY: Duration = Duration::from_secs(2);
+/// The gap between the clocks has to grow at least this much to count as a
+/// sleep. A busy computer slows both clocks' readers alike, so even a small
+/// growth means the computer was asleep; this only leaves room for rounding.
+pub const SLEPT_AT_LEAST: Duration = Duration::from_secs(2);
+/// How long after waking before anything is looked at again: USB gear is
+/// found again and the sound system picks its devices up in this time.
+pub const SETTLE: Duration = Duration::from_secs(4);
+/// How long someone who said "not now" keeps being asked.
+pub const KEEP_ASKING: Duration = Duration::from_secs(10 * 60);
+
+/// Reads the two clocks: (boot time, monotonic), both since boot.
+pub trait Clocks {
+    fn read(&self) -> Option<(Duration, Duration)>;
+}
+
+/// The computer's own clocks.
+pub struct SystemClocks;
+
+#[repr(C)]
+struct Timespec {
+    tv_sec: std::ffi::c_long,
+    tv_nsec: std::ffi::c_long,
+}
+
+unsafe extern "C" {
+    // From the C library every Linux program is linked with.
+    fn clock_gettime(clock: std::ffi::c_int, now: *mut Timespec) -> std::ffi::c_int;
+}
+
+/// Linux's clock numbers (linux/time.h).
+const CLOCK_MONOTONIC: std::ffi::c_int = 1;
+const CLOCK_BOOTTIME: std::ffi::c_int = 7;
+
+fn read_clock(clock: std::ffi::c_int) -> Option<Duration> {
+    let mut t = Timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: `t` is a valid, writable timespec for the call.
+    if unsafe { clock_gettime(clock, &mut t) } != 0 {
+        return None;
+    }
+    Some(Duration::new(u64::try_from(t.tv_sec).ok()?, u32::try_from(t.tv_nsec).ok()?))
+}
+
+impl Clocks for SystemClocks {
+    fn read(&self) -> Option<(Duration, Duration)> {
+        Some((read_clock(CLOCK_BOOTTIME)?, read_clock(CLOCK_MONOTONIC)?))
+    }
+}
+
+/// Works out from what it's shown when a wake has settled. Plain logic with
+/// no clock of its own, so tests can give it any time.
+#[derive(Debug, Default)]
+pub struct Watch {
+    /// Boot time minus monotonic time at the last look.
+    gap: Option<Duration>,
+    /// When to tell everyone, after a wake.
+    due: Option<Instant>,
+    /// Wakes noticed, for the log and the tests.
+    pub wakes: u32,
+}
+
+impl Watch {
+    /// Look at the clocks (None when they can't be read). True when
+    /// everyone should be told now.
+    pub fn look(&mut self, now: Instant, clocks: Option<(Duration, Duration)>) -> bool {
+        if let Some((boot, mono)) = clocks {
+            let gap = boot.saturating_sub(mono);
+            if let Some(old) = self.gap
+                && gap > old + SLEPT_AT_LEAST
+            {
+                log::info!("the computer slept for about {} s", (gap - old).as_secs());
+                self.woke(now);
+            }
+            self.gap = Some(gap);
+        }
+        if self.due.is_some_and(|d| now >= d) {
+            self.due = None;
+            return true;
+        }
+        false
+    }
+
+    /// The computer woke up just now (logind said so, or the clocks did).
+    /// A second notice of the same wake only gives things a little longer.
+    pub fn woke(&mut self, now: Instant) {
+        if self.due.is_none() {
+            self.wakes += 1;
+        }
+        self.due = Some(now + SETTLE);
+    }
+
+    /// True while a wake is waiting to settle.
+    #[cfg(test)]
+    pub fn settling(&self) -> bool {
+        self.due.is_some()
+    }
+}
+
+/// What someone told of a wake says back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Heard {
+    /// Done (or at least started).
+    Done,
+    /// Can't act just now: ask again at the next look.
+    NotNow,
+    /// Gone for good (its window closed): never ask again.
+    Gone,
+}
+
+type Listener = Box<dyn FnMut() -> Heard + Send>;
+
+struct Listeners {
+    all: Vec<(u64, Listener)>,
+    next: u64,
+    /// Those who said "not now", and until when to keep asking them.
+    later: Vec<(u64, Instant)>,
+}
+
+static LISTENERS: Mutex<Listeners> = Mutex::new(Listeners { all: Vec::new(), next: 1, later: Vec::new() });
+/// logind said the computer woke up; the watcher takes it at its next look.
+static LOGIND_WOKE: AtomicBool = AtomicBool::new(false);
+/// Pokes the watcher so a logind notice isn't kept waiting for a look.
+static POKE: OnceLock<std::sync::mpsc::Sender<()>> = OnceLock::new();
+
+fn listeners() -> MutexGuard<'static, Listeners> {
+    LISTENERS.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Ask to be told when the computer has woken up and things have settled.
+/// `f` is called on the watcher's own thread, so it should only pass the
+/// news on (to a window's thread, say).
+pub fn on_wake(f: impl FnMut() -> Heard + Send + 'static) {
+    let mut l = listeners();
+    let id = l.next;
+    l.next += 1;
+    l.all.push((id, Box::new(f)));
+}
+
+/// Tell everyone (`which` None) or only those listed; gives back who said
+/// "not now".
+fn tell(l: &mut Listeners, which: Option<&[u64]>) -> Vec<u64> {
+    let mut not_now = Vec::new();
+    let mut gone = Vec::new();
+    for (id, f) in l.all.iter_mut() {
+        if which.is_some_and(|w| !w.contains(id)) {
+            continue;
+        }
+        match f() {
+            Heard::Done => {}
+            Heard::NotNow => not_now.push(*id),
+            Heard::Gone => gone.push(*id),
+        }
+    }
+    l.all.retain(|(id, _)| !gone.contains(id));
+    not_now
+}
+
+/// Tell everyone now, as if the computer had just woken and settled. For
+/// the self-test, which can't put the computer to sleep.
+pub fn tell_now() {
+    let mut l = listeners();
+    let later = tell(&mut l, None);
+    let until = Instant::now() + KEEP_ASKING;
+    l.later = later.into_iter().map(|id| (id, until)).collect();
+}
+
+/// Ask again those who said "not now", while there's time.
+fn ask_again(now: Instant) {
+    let mut l = listeners();
+    l.later.retain(|(_, until)| now < *until);
+    if l.later.is_empty() {
+        return;
+    }
+    let ids: Vec<u64> = l.later.iter().map(|(id, _)| *id).collect();
+    let still = tell(&mut l, Some(&ids));
+    l.later.retain(|(id, _)| still.contains(id));
+}
+
+/// logind's word: the computer is going to sleep (true) or just woke (false).
+pub fn logind_said(going: bool) {
+    if going {
+        log::debug!("the computer is going to sleep");
+        return;
+    }
+    LOGIND_WOKE.store(true, Ordering::SeqCst);
+    if let Some(p) = POKE.get() {
+        let _ = p.send(());
+    }
+}
+
+unsafe extern "C" {
+    fn lantern_sleep_watch_start(said: extern "C" fn(std::ffi::c_int)) -> bool;
+}
+
+extern "C" fn on_logind(going: std::ffi::c_int) {
+    logind_said(going != 0);
+}
+
+/// Start watching, once. Call from the window's thread once the app object
+/// exists (logind's signal comes through Qt's D-Bus there).
+pub fn start() {
+    if POKE.get().is_some() {
+        return;
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    if POKE.set(tx).is_err() {
+        return;
+    }
+    // The self-test runs where there may be no system bus to listen to.
+    let selftest = std::env::var("LANTERN_SELFTEST").is_ok_and(|v| v == "1");
+    // SAFETY: called on the window's thread after the app object is made;
+    // `on_logind` lives for the whole program.
+    if !selftest && !unsafe { lantern_sleep_watch_start(on_logind) } {
+        log::debug!("no logind to tell of sleep; watching the clocks only");
+    }
+    let spawned = std::thread::Builder::new().name("lantern-wake".into()).spawn(move || {
+        let mut w = Watch::default();
+        let clocks = SystemClocks;
+        loop {
+            match rx.recv_timeout(LOOK_EVERY) {
+                Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+            }
+            let now = Instant::now();
+            if LOGIND_WOKE.swap(false, Ordering::SeqCst) {
+                log::info!("the computer woke up");
+                w.woke(now);
+            }
+            let settled = w.look(now, clocks.read());
+            if settled {
+                log::info!("looking at everything again after the computer woke up");
+                tell_now();
+            } else {
+                ask_again(now);
+            }
+        }
+    });
+    if let Err(e) = spawned {
+        log::warn!("couldn't watch for the computer waking up: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A pretend pair of clocks: monotonic time stops while "asleep".
+    struct Pretend {
+        boot: Duration,
+        mono: Duration,
+    }
+    impl Pretend {
+        fn awake(&mut self, d: Duration) {
+            self.boot += d;
+            self.mono += d;
+        }
+        fn asleep(&mut self, d: Duration) {
+            self.boot += d;
+        }
+        fn now(&self) -> Option<(Duration, Duration)> {
+            Some((self.boot, self.mono))
+        }
+    }
+
+    #[test]
+    fn the_real_clocks_read_and_boot_time_is_never_behind() {
+        let (boot, mono) = SystemClocks.read().expect("both clocks");
+        assert!(boot + Duration::from_millis(50) >= mono, "{boot:?} {mono:?}");
+    }
+
+    #[test]
+    fn a_sleep_is_noticed_from_the_clocks_and_told_once_settled() {
+        let mut c = Pretend { boot: Duration::from_secs(100), mono: Duration::from_secs(100) };
+        let mut w = Watch::default();
+        let t0 = Instant::now();
+        let mut t = t0;
+        // Awake for a while: nothing.
+        for _ in 0..30 {
+            assert!(!w.look(t, c.now()));
+            c.awake(LOOK_EVERY);
+            t += LOOK_EVERY;
+        }
+        // An hour asleep. (The app's own clock doesn't count it either.)
+        c.asleep(Duration::from_secs(3600));
+        assert!(!w.look(t, c.now()), "not told until things have settled");
+        assert!(w.settling() && w.wakes == 1);
+        c.awake(Duration::from_secs(2));
+        assert!(!w.look(t + Duration::from_secs(2), c.now()));
+        c.awake(Duration::from_secs(2));
+        assert!(w.look(t + SETTLE, c.now()), "told once settled");
+        assert!(!w.look(t + SETTLE + LOOK_EVERY, c.now()), "and only once");
+        assert_eq!(w.wakes, 1);
+    }
+
+    #[test]
+    fn a_slow_look_is_not_a_sleep() {
+        let mut c = Pretend { boot: Duration::ZERO, mono: Duration::ZERO };
+        let mut w = Watch::default();
+        let t = Instant::now();
+        w.look(t, c.now());
+        // A very busy computer: a minute between looks, but awake.
+        c.awake(Duration::from_secs(60));
+        assert!(!w.look(t + Duration::from_secs(60), c.now()));
+        // A short sleep, below the line, also isn't.
+        c.asleep(Duration::from_millis(1500));
+        assert!(!w.look(t + Duration::from_secs(62), c.now()));
+        assert_eq!(w.wakes, 0);
+        // Clocks that can't be read change nothing.
+        assert!(!w.look(t + Duration::from_secs(64), None));
+        assert_eq!(w.wakes, 0);
+    }
+
+    #[test]
+    fn logind_and_the_clocks_together_count_as_one_wake() {
+        let mut c = Pretend { boot: Duration::from_secs(5), mono: Duration::from_secs(5) };
+        let mut w = Watch::default();
+        let t = Instant::now();
+        w.look(t, c.now());
+        c.asleep(Duration::from_secs(600));
+        // logind says so first...
+        w.woke(t);
+        // ...then the clocks a moment later.
+        assert!(!w.look(t + Duration::from_secs(1), c.now()));
+        assert_eq!(w.wakes, 1, "one wake, not two");
+        assert!(!w.look(t + SETTLE, c.now()), "the later notice gives things a little longer");
+        assert!(w.look(t + Duration::from_secs(1) + SETTLE, c.now()));
+        assert!(!w.settling());
+    }
+
+    #[test]
+    fn without_logind_or_clocks_logind_alone_still_works() {
+        let mut w = Watch::default();
+        let t = Instant::now();
+        w.woke(t);
+        assert!(!w.look(t, None));
+        assert!(w.look(t + SETTLE, None));
+    }
+
+    #[test]
+    fn listeners_are_told_and_asked_again_when_they_said_not_now() {
+        let mut l = Listeners { all: Vec::new(), next: 1, later: Vec::new() };
+        let told = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let busy = std::sync::Arc::new(AtomicBool::new(true));
+        let (t1, t2, b) = (told.clone(), told.clone(), busy.clone());
+        l.all.push((1, Box::new(move || {
+            t1.fetch_add(1, Ordering::SeqCst);
+            Heard::Done
+        })));
+        l.all.push((2, Box::new(move || {
+            if b.load(Ordering::SeqCst) {
+                return Heard::NotNow;
+            }
+            t2.fetch_add(10, Ordering::SeqCst);
+            Heard::Done
+        })));
+        l.all.push((3, Box::new(|| Heard::Gone)));
+        let later = tell(&mut l, None);
+        assert_eq!(later, vec![2]);
+        assert_eq!(told.load(Ordering::SeqCst), 1);
+        assert_eq!(l.all.len(), 2, "a closed window's listener is dropped");
+        // Asked again: only the one who said "not now".
+        assert_eq!(tell(&mut l, Some(&later)), vec![2]);
+        busy.store(false, Ordering::SeqCst);
+        assert!(tell(&mut l, Some(&later)).is_empty());
+        assert_eq!(told.load(Ordering::SeqCst), 11, "the first one wasn't told twice");
+    }
+}

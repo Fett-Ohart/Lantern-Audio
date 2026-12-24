@@ -70,6 +70,7 @@ mod twins;
 mod updater_look;
 mod usb_access;
 mod usb_backend;
+mod wake;
 
 use anyhow::Result;
 

@@ -117,6 +117,9 @@ fn main() {
         .cpp_file("cpp/shortcuts.h")
         .cpp_file("cpp/shortcuts.cpp")
         .cpp_file("cpp/language.cpp")
+        // Hearing the computer go to sleep and wake (see src/wake.rs).
+        .cpp_file("cpp/sleep_watch.h")
+        .cpp_file("cpp/sleep_watch.cpp")
         // Sound levels for the meters, and Link sound in and out, through
         // PipeWire (see cpp/pw_meters.cpp and cpp/pw_link_audio.cpp).
         .cpp_file("cpp/pw_meters.cpp")
