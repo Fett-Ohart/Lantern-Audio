@@ -263,6 +263,12 @@ pub mod qobject {
         #[qinvokable]
         fn switch_profile(self: Pin<&mut DeviceHub>, name: &QString) -> bool;
 
+        /// The profile the "next profile" key goes to: the one after the
+        /// active one, passing over kept "On device" ones nobody picked.
+        /// "" when there's no other.
+        #[qinvokable]
+        fn next_profile(&self) -> QString;
+
         /// Make a new profile (a copy of the active one) and pick it.
         /// False with `profile_message` saying why when it can't.
         #[qinvokable]
@@ -1139,6 +1145,10 @@ impl qobject::DeviceHub {
     pub fn switch_profile(mut self: Pin<&mut Self>, name: &QString) -> bool {
         let r = self.as_mut().hub_mut().switch_profile(&name.to_string()).map(|_| String::new());
         self.profile_done(r)
+    }
+
+    pub fn next_profile(&self) -> QString {
+        QString::from(self.hub().shown_profiles().next_after_active().unwrap_or_default())
     }
 
     pub fn create_profile(mut self: Pin<&mut Self>, name: &QString) -> bool {

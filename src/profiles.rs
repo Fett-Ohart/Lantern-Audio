@@ -403,6 +403,16 @@ impl ProfileStore {
         Ok(&self.profiles[i])
     }
 
+    /// The profile after the active one in the list, for the "next profile"
+    /// key, going round to the start. Kept "On device" profiles nobody has
+    /// picked are passed over: cycling through isn't choosing one, and
+    /// landing on one would make it the person's own. None when there's no
+    /// other profile to go to.
+    pub fn next_after_active(&self) -> Option<&str> {
+        let n = self.profiles.len();
+        (1..n).map(|i| &self.profiles[(self.active + i) % n]).find(|p| p.from_device.is_none()).map(|p| p.name.as_str())
+    }
+
     /// The active profile is the person's own (picked, or changed by hand):
     /// a kept "On device" one is never replaced after this.
     pub fn make_active_own(&mut self) {
@@ -904,6 +914,33 @@ mod tests {
         other.restore(&file).unwrap();
         assert!(other.from_device(DeviceKind::Mic).is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_next_profile_passes_over_ones_kept_from_a_device() {
+        let mut s = ProfileStore::in_memory(&[FIRST_PROFILE, "Games"]);
+        assert_eq!(s.next_after_active(), Some("Games"));
+        s.keep_from_device(DeviceKind::Mic, &[("mic.gain", 9.0)]).unwrap();
+        s.keep_from_device(DeviceKind::Studio, &[("mic.gain", 40.0)]).unwrap();
+        s.switch("Games").unwrap();
+        assert_eq!(s.next_after_active(), Some(FIRST_PROFILE), "round to the start, past both kept ones");
+        // One the person picked is theirs, and comes in turn.
+        s.switch("On device: Studio").unwrap();
+        s.switch("Games").unwrap();
+        assert_eq!(s.next_after_active(), Some("On device: Studio"), "past the Mic's, which nobody picked");
+        s.switch("On device: Studio").unwrap();
+        assert_eq!(s.next_after_active(), Some(FIRST_PROFILE));
+        // Going round from a kept one that's active (nobody picked it: the
+        // active one was deleted) still goes on to the next.
+        s.switch("Games").unwrap();
+        s.delete("Games").unwrap();
+        s.delete(FIRST_PROFILE).unwrap();
+        assert_eq!(s.next_after_active(), Some("On device: Studio"));
+        // Nothing else to go to.
+        let mut one = ProfileStore::in_memory(&[FIRST_PROFILE]);
+        assert_eq!(one.next_after_active(), None);
+        one.keep_from_device(DeviceKind::Mic, &[("mic.gain", 9.0)]).unwrap();
+        assert_eq!(one.next_after_active(), None, "only a kept one");
     }
 
     #[test]

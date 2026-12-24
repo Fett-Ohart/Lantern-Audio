@@ -167,13 +167,15 @@ Item {
             if (JSON.parse(DeviceHub.profiles_json || "[]").indexOf(a.name) < 0) return "no There's no profile called " + a.name + "."
             return loadProfile(a.name) ? "ok" : "no That profile couldn't be switched to right now."
         }
-        // By its place in the list of profiles, or the one after this one.
+        // By its place in the list of profiles, or the one after this one
+        // (passing over "On device" ones kept from a device: going round
+        // isn't picking one).
         if (a.do === "profileat" || a.do === "nextprofile") {
             const names = JSON.parse(DeviceHub.profiles_json || "[]")
             if (a.do === "profileat" && a.place > names.length)
                 return "no There's no profile " + a.place + ": your list has " + names.length + "."
-            if (a.do === "nextprofile" && names.length < 2) return "no There's no other profile to go to."
-            const name = a.do === "profileat" ? names[a.place - 1] : names[(names.indexOf(DeviceHub.active_profile) + 1) % names.length]
+            const name = a.do === "profileat" ? names[a.place - 1] : DeviceHub.next_profile()
+            if (name === "") return "no There's no other profile to go to."
             return loadProfile(name) ? "ok " + name : "no That profile couldn't be switched to right now."
         }
         const i = channel(a.channel)
