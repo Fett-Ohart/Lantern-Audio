@@ -171,7 +171,12 @@ void start_slot(Meters *m, Slot *s) {
     info.format = SPA_AUDIO_FORMAT_F32;
     info.channels = 1;
     const spa_pod *params[1] = {spa_format_audio_raw_build(&b, SPA_PARAM_EnumFormat, &info)};
-    auto flags = static_cast<pw_stream_flags>(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS);
+    // RT_PROCESS: PipeWire's sound thread reads the meter itself, so no call
+    // is queued on the meters' shared loop. A queued call could run after
+    // its stream was freed (PipeWire before 1.5.85), and the meters' many
+    // sound threads would all write to that one loop's queue, which only
+    // one thread may. on_process uses only atomics.
+    auto flags = static_cast<pw_stream_flags>(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS | PW_STREAM_FLAG_RT_PROCESS);
     if (a.stream_connect(s->stream, PW_DIRECTION_INPUT, PW_ID_ANY, flags, params, 1) < 0 || !s->watch.start(s->stream, s->name.c_str())) stop_slot(s);
 }
 

@@ -431,4 +431,85 @@ mod tests {
         assert!(came && crash_gone, "LINKMIC: after a crash the stand-in should go too");
         println!("LINKMIC PASSED");
     }
+
+    /// Runs only with a real PipeWire (tests/pipewire_check.sh, which runs it
+    /// with MALLOC_PERTURB_ so freed memory is spoiled at once): streams of
+    /// every kind opened and closed over and over while sound flows. A call
+    /// PipeWire queued for a stream just before it closed must never run on
+    /// a freed stream (PipeWire before 1.5.85 doesn't clear them itself).
+    #[test]
+    #[ignore]
+    fn live_streams_open_and_close_while_sound_flows() {
+        use crate::meters::{Meters, Target};
+        use std::time::{Duration, Instant};
+        let from = Instant::now();
+        let (mut closed, mut flowing) = (0usize, 0usize);
+        let mut meters = Meters::new().expect("PipeWire should be there");
+        let mut turn = 0usize;
+        let tone: Vec<i16> = (0..960).map(|i| (8000.0 * (std::f64::consts::TAU * f64::from(i) / 96.0).sin()) as i16).flat_map(|v| [v; 2]).collect();
+        while from.elapsed() < Duration::from_secs(25) && flowing < 15 {
+            turn += 1;
+            // Five at a time, all with sound running: captures of a channel and
+            // a mix that play, a Link mic with sound going in and something
+            // listening to it, and a player.
+            let mut caps: Vec<Capture> = ["lantern_audio.channel.chat", "lantern_audio.mix.you"].iter().filter_map(|n| Capture::new(n, true)).collect();
+            let mic_name = format!("lantern_audio.link.churn{}", turn % 3);
+            let mut mic = LinkSource::new(&mic_name, "Lantern Link: churn").expect("a Link source");
+            // Something listens to the Link mic, so its sound runs too.
+            if let Some(c) = Capture::named(&mic_name, false, ("lantern_audio.test_churn", "Lantern Audio test")) {
+                caps.push(c);
+            }
+            let mut player = crate::player::Player::new("lantern_audio.channel.system", "Lantern Audio churn");
+            let beep: Vec<f32> = (0..4800).map(|i| (0.1 * (std::f64::consts::TAU * f64::from(i) / 96.0).sin()) as f32).flat_map(|v| [v, v]).collect();
+            if let Some(p) = player.as_mut() {
+                p.play(&beep, true);
+            }
+            // The meters change every round, to nodes that are playing, so
+            // each closes while its sound runs.
+            let first = if turn % 2 == 0 { "lantern_audio.channel.chat" } else { "lantern_audio.mix.you" };
+            meters.set(&[Target { node: first.into(), sink: true }, Target { node: mic_name.clone(), sink: false }]);
+            // Each round waits until sound runs (up to 2 s), then closes
+            // everything a little later, while it still runs.
+            let extra = Duration::from_millis(30 + (turn as u64 * 137) % 300);
+            let t = Instant::now();
+            let (mut heard, mut since) = (0usize, None::<Instant>);
+            while t.elapsed() < Duration::from_secs(2) && since.is_none_or(|at| at.elapsed() < extra) {
+                mic.push(&tone);
+                for c in caps.iter_mut() {
+                    while c.take_block().is_some() {
+                        heard += 1;
+                    }
+                }
+                let _ = meters.read();
+                if since.is_none() && (heard > 0 || player.as_ref().is_some_and(|p| p.ready())) {
+                    since = Some(Instant::now());
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            // A round counts only if sound was really running in it.
+            if since.is_some() {
+                flowing += 1;
+            }
+            if std::env::var_os("LANTERN_CHURN_DEBUG").is_some() {
+                println!("CHURN round {turn}: {} ms, {heard} blocks heard, {} captures", t.elapsed().as_millis(), caps.len());
+            }
+            closed += caps.len() + 1 + usize::from(player.is_some());
+            // Every other round the Link mic goes first, while it's still
+            // being listened to.
+            if turn % 2 == 0 {
+                drop(mic);
+                drop(caps);
+            } else {
+                drop(caps);
+                drop(mic);
+            }
+            drop(player);
+        }
+        drop(meters);
+        println!("CHURN {turn} rounds ({flowing} closed while sound ran), {closed} streams closed");
+        // (Under this much coming and going the session manager can take more
+        // than a round to link things up, so a round may get no sound.)
+        assert!(flowing >= 10, "CHURN: too few rounds had sound running to tell");
+        println!("CHURN PASSED");
+    }
 }
