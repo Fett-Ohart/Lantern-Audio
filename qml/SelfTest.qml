@@ -947,10 +947,10 @@ Item {
             check("and can be turned on", SoundHub.crossfade)
             MixState.setOneLevel(3, "you", 0.3)
             MixState.addSetup("Fade test")
-            MixState.setOneLevel(3, "you", 0.9)
+            MixState.setOneLevel(3, "you", 0.5)
             MixState.switchSetup("Main")
             const v = MixState.chans.get(3).you
-            check("switching goes down over a few steps, not at once", MixState.fader.running && v < 0.9 && v > 0.35, v)
+            check("switching goes down over a few steps, not at once", MixState.fader.running && v < 0.5 && v > 0.35, v)
         })
         waitFor("and gets there", function () { return !MixState.fader.running && near(MixState.chans.get(3).you, 0.3) }, function () { return MixState.chans.get(3).you })
         step("", function () {
@@ -961,7 +961,7 @@ Item {
         })
         waitFor("each step only a little louder", function () { const v = MixState.chans.get(3).you; return v > st.fadeAt && v <= st.fadeAt + 0.051 },
                 function () { return st.fadeAt + " " + MixState.chans.get(3).you })
-        waitFor("up to where that setup had it", function () { return !MixState.fader.running && near(MixState.chans.get(3).you, 0.9) }, function () { return MixState.chans.get(3).you })
+        waitFor("up to where that setup had it", function () { return !MixState.fader.running && near(MixState.chans.get(3).you, 0.5) }, function () { return MixState.chans.get(3).you })
         // A mute or tick changed while it glides (by hand, a knob, a key or
         // another program) wins, and the next step doesn't undo it.
         step("", function () {
@@ -981,22 +981,19 @@ Item {
             check("the mute and tick are still as they were put", MixState.chans.get(4).streamMuted === !st.fadeMuted && MixState.routed(4, 6) === st.fadeTick)
             MixState.toggleMute(4, "stream")
             MixState.setRouted(4, 6, !st.fadeTick)
+            // (From here, on to the other setup.)
             MixState.switchSetup("Fade test")
-        })
-        waitFor("and back to the other setup", function () { return !MixState.fader.running && near(MixState.chans.get(3).you, 0.9) }, function () { return MixState.chans.get(3).you })
-        step("", function () {
-            MixState.switchSetup("Main")
             const kept = JSON.parse(MixState.meant())
-            check("a setup half way there is kept where it was going", near(kept.you[3], 0.3), kept.you[3])
+            check("a setup half way there is kept where it was going", MixState.fader.running && near(kept.you[3], 0.5) && !near(MixState.chans.get(3).you, 0.5), kept.you[3])
         })
         step("", function () { MixState.setOneLevel(3, "you", 0.6) })
         wait(); wait(); wait()
         step("", function () {
             check("a fader moved by hand while it glides stays put", !MixState.fader.running && near(MixState.chans.get(3).you, 0.6), MixState.chans.get(3).you)
-            MixState.switchSetup("Fade test")
             MixState.deleteSetup()
+            check("deleting a setup crossfades too", MixState.fader.running && SoundHub.setup === "Main", SoundHub.setup)
         })
-        waitFor("deleting a setup crossfades too", function () { return !MixState.fader.running && SoundHub.setup === "Main" && near(MixState.chans.get(3).you, 0.6) },
+        waitFor("to the setup left", function () { return !MixState.fader.running && SoundHub.setup === "Main" && near(MixState.chans.get(3).you, 0.3) },
                 function () { return SoundHub.setup + " " + MixState.chans.get(3).you })
         step("the sound extras are marked experimental", function () {
             const tags = ["extras", "channels", "inputs", "addchannel", "setups", "record", "replay", "pads", "miclevellock", "soundextras"]
@@ -1217,8 +1214,10 @@ Item {
         })
         waitFor("with it off, another default is left alone", function () { return SoundHub.default_output() === "alsa_output.pci-0000_00_1f.3.analog-stereo" },
                 function () { return SoundHub.default_output() })
-        step("", function () { st.keepRev = SoundHub.revision })
-        waitFor("and stays", function () { return SoundHub.revision >= st.keepRev + 2 && SoundHub.default_output() === "alsa_output.pci-0000_00_1f.3.analog-stereo" },
+        // A report after a look asked for now comes after anything that was
+        // done about the change (put back, wrongly): enough to see it stays.
+        step("", function () { st.keepRev = SoundHub.revision; SoundHub.selftest_look() })
+        waitFor("and stays", function () { return SoundHub.revision >= st.keepRev + 1 && SoundHub.default_output() === "alsa_output.pci-0000_00_1f.3.analog-stereo" },
                 function () { return SoundHub.default_output() }, 140)
         step("", function () { find("keepdefaults").flip(); check("it can be turned on", SoundHub.keep_defaults) })
         waitFor("turned on, the System channel comes back by itself", function () { return SoundHub.default_output() === "lantern_audio.channel.system" },
@@ -1229,8 +1228,8 @@ Item {
         step("", function () { find("keepdefaults").flip(); SoundHub.selftest_outside_default(false, "alsa_output.pci-0000_00_1f.3.analog-stereo") })
         waitFor("turned off again, it stops", function () { return !SoundHub.keep_defaults && SoundHub.default_output() === "alsa_output.pci-0000_00_1f.3.analog-stereo" },
                 function () { return SoundHub.default_output() })
-        step("", function () { st.keepRev = SoundHub.revision })
-        waitFor("and leaves it be", function () { return SoundHub.revision >= st.keepRev + 2 && SoundHub.default_output() === "alsa_output.pci-0000_00_1f.3.analog-stereo" && SoundHub.problem === "" },
+        step("", function () { st.keepRev = SoundHub.revision; SoundHub.selftest_look() })
+        waitFor("and leaves it be", function () { return SoundHub.revision >= st.keepRev + 1 && SoundHub.default_output() === "alsa_output.pci-0000_00_1f.3.analog-stereo" && SoundHub.problem === "" },
                 function () { return SoundHub.default_output() + " " + SoundHub.problem }, 140)
         step("", function () { find("defaultoutputs").flip(); find("defaultoutputs").flip() })
         waitFor("on again for the next check", function () { return SoundHub.default_output() === "lantern_audio.channel.system" })

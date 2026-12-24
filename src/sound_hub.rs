@@ -242,6 +242,11 @@ pub mod qobject {
         #[qinvokable]
         fn selftest_outside_default(self: Pin<&mut SoundHub>, mic: bool, name: &QString) -> bool;
 
+        /// Self-test only: read PipeWire again now, rather than at the next
+        /// idle look. False outside the self-test.
+        #[qinvokable]
+        fn selftest_look(self: Pin<&mut SoundHub>) -> bool;
+
         /// The computer's default mic as PipeWire last reported it (for the
         /// self-test).
         #[qinvokable]
@@ -1841,6 +1846,14 @@ impl qobject::SoundHub {
         }
         let name = Some(name.to_string()).filter(|n| !n.is_empty());
         self.as_mut().send(Job::Change(if mic { Change::DefaultMic(name) } else { Change::Default(name) }));
+        self.send(Job::Look);
+        true
+    }
+
+    pub fn selftest_look(self: Pin<&mut Self>) -> bool {
+        if !selftest() {
+            return false;
+        }
         self.send(Job::Look);
         true
     }
