@@ -112,9 +112,12 @@ Flickable {
         Drop {
             objectName: "listening"
             x: 14; y: 30; width: 220; textColor: page.t.accent; size: 13
-            model: page.demo ? [qsTr("Desk headset"), qsTr("Speakers")] : (page.outputs.length > 0 ? page.outputs.map(o => o.label) : [qsTr("No device yet")])
-            currentIndex: page.demo ? MixState.demoListen : Math.max(0, page.outputs.findIndex(o => o.name === SoundHub.listen_on))
-            onActivated: (i) => { if (page.demo) MixState.demoListen = i; else if (i < page.outputs.length) SoundHub.pick_listening(page.outputs[i].name) }
+            // While the picked one is unplugged it's shown as such, first,
+            // and the others can still be picked.
+            readonly property bool gone: !page.demo && SoundHub.listen_gone
+            model: page.demo ? [qsTr("Desk headset"), qsTr("Speakers")] : gone ? [qsTr("Not plugged in")].concat(page.outputs.map(o => o.label)) : (page.outputs.length > 0 ? page.outputs.map(o => o.label) : [qsTr("No device yet")])
+            currentIndex: page.demo ? MixState.demoListen : gone ? 0 : Math.max(0, page.outputs.findIndex(o => o.name === SoundHub.listen_on))
+            onActivated: (i) => { const k = gone ? i - 1 : i; if (page.demo) MixState.demoListen = i; else if (k >= 0 && k < page.outputs.length) SoundHub.pick_listening(page.outputs[k].name) }
         }
         // The second device to listen on. Holding a knob on a Mix or Mix
         // Create for half a second, or the button here, swaps the two.
@@ -161,6 +164,12 @@ Flickable {
                 width: 14; height: 14; radius: 7; color: page.t.cap; border.color: page.t.border }
         }
         Meter { x: 352; y: -42; width: 4; height: 196; rotation: 90; level: page.levels[0] || 0 }
+        Txt {
+            objectName: "listengone"
+            visible: !page.demo && SoundHub.listen_gone
+            x: 250; y: 60; width: 260; elide: Text.ElideRight; color: page.t.dim; font.pixelSize: 11
+            text: qsTr("Your mix is silent until it's back.")
+        }
         Txt { text: qsTr("Stream output"); x: 520; y: 8; font.weight: Font.DemiBold }
         // Pretend only: picking the stream's output isn't made yet.
         Drop { visible: page.demo; x: 520; y: 34; width: 230; implicitHeight: 32; textColor: page.t.accent; size: 14; model: [qsTr("Stream mix"), qsTr("Recording 2"), qsTr("Recording 3")] }

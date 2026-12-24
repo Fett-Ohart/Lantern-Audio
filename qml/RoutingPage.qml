@@ -16,6 +16,7 @@ Flickable {
     // Outside demo mode only Your mix plays on a device: the listening
     // device picked on the Mixer page. The other mixes are mics for apps.
     readonly property string listenLabel: {
+        if (SoundHub.listen_gone) return qsTr("Not plugged in")
         if (SoundHub.listen_on === "") return qsTr("No device yet")
         var a = []
         try { a = JSON.parse(SoundHub.outputs_json) } catch (e) {}

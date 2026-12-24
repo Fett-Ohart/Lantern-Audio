@@ -48,6 +48,9 @@ pub mod qobject {
         /// The mixer's mic is unplugged and another Beacn mic is there: the
         /// mixer hears neither until the person picks it.
         #[qproperty(bool, mic_gone)]
+        /// The picked listening device is unplugged: Your mix is silent
+        /// until it's back or another one is picked.
+        #[qproperty(bool, listen_gone)]
         /// The mixer setups' names (a JSON list), and the one in use.
         #[qproperty(QString, setups_json)]
         #[qproperty(QString, setup)]
@@ -496,6 +499,7 @@ pub struct SoundHubRust {
     mic_level_lock: bool,
     extras: QString,
     mic_gone: bool,
+    listen_gone: bool,
     setups_json: QString,
     setup: QString,
     fade: bool,
@@ -556,6 +560,7 @@ impl Default for SoundHubRust {
             mic_level_lock: saved.mic_level_lock,
             extras: QString::default(),
             mic_gone: false,
+            listen_gone: false,
             setups_json: QString::from(&json!(saved.setups.names()).to_string()),
             setup: QString::from(&saved.setups.active()),
             fade: saved.fade,
@@ -629,6 +634,11 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
     // The cookie of the PipeWire last read: a new one means PipeWire
     // restarted (maybe not from here), so apps' serials start again.
     let mut cookie: Option<u64> = None;
+    // The picked listening device is unplugged: Your mix waits in silence.
+    let mut listen_gone = false;
+    // Main Out's way out, who's picked and where it was to go, when planned:
+    // looked at again right before it moves (see below).
+    let mut listen_check: Option<(u32, Option<String>, Option<String>)> = None;
     // The channels' extras, whether their helper has work, and its last
     // trouble (told once).
     let mut extras = crate::fx::Runner::default();
@@ -799,6 +809,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             problem = Some(n.to_string());
         }
         let mut fades = Vec::new();
+        listen_check = None;
         let mut silenced: Vec<String> = Vec::new();
         // Lantern Audio was closed and opened again at once: the helper from
         // before is still letting go of the sound. It's left to finish that,
@@ -856,14 +867,30 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             && graph.has_lantern()
         {
             let mic = graph.beacn_mic().map(|n| n.name.clone());
-            let device = sg::listening_device(&graph, listen.on.as_deref());
+            let picked = listen.on.clone();
+            let device = sg::listening_device(&graph, picked.as_deref());
             let surround = mixer.surround_channel();
             let mut mixer = mixer.clone();
             mixer.you[0] = listen.level(device.as_deref(), mixer.you[0]);
+            // While the picked device is gone, Main Out rests at silence, so
+            // however it comes back (here, or by the sound system itself
+            // linking it again) it climbs from there.
+            if device.is_none() && picked.is_some() {
+                mixer.you[0] = 0.0;
+            }
             if hushed() {
                 mixer.hush_mic();
             }
             let listen = device;
+            // Back after being unplugged: Your mix comes up from silence in
+            // small steps, as anything that returns does.
+            if listen.is_none() && picked.is_some() {
+                listen_gone = true;
+            } else if listen.is_some() && std::mem::take(&mut listen_gone) {
+                climbing = Some(Instant::now());
+                climbs = 0;
+            }
+            listen_check = graph.by_name(&format!("{}listen.out", pw_config::PREFIX)).map(|n| (n.id, picked, listen.clone()));
             let mut mix_changes = sg::plan(&graph, &mixer, mic.as_deref(), listen.as_deref());
             if sg::hold_raise(&graph, &mut mix_changes, listen.as_deref()) {
                 // Moving takes PipeWire a moment; look again soon.
@@ -907,6 +934,8 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
         // round, so a device never gets a level meant for another one. A
         // mute always goes through.
         let mut failed: Vec<u32> = vec![];
+        // Main Out's move, and what goes with it, waits for the next round.
+        let mut listen_waits = false;
         if !fades.is_empty() {
             // Mutes that don't fade, like the mic's, don't wait for it, and
             // a fade in waits for what gets quieter.
@@ -935,6 +964,27 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             };
             if node.is_some_and(|id| failed.contains(&id)) {
                 continue;
+            }
+            // Before Your mix moves, the devices are read again: a device
+            // that went or came since this was planned (a wake, a cable)
+            // must not get a move meant for before.
+            if let Some((lo, picked, chose)) = &listen_check
+                && node == Some(*lo)
+            {
+                if !listen_waits
+                    && matches!(c, sg::Change::Target { .. })
+                    && let Ok(text) = tools.dump()
+                {
+                    let now = sg::parse(&text);
+                    listen_waits = !now.nodes.is_empty() && sg::listening_device(&now, picked.as_deref()) != *chose;
+                    if listen_waits {
+                        log::debug!("the listening device changed while Your mix's move was planned; planning it again");
+                        every = Duration::from_millis(300);
+                    }
+                }
+                if listen_waits {
+                    continue;
+                }
             }
             // A bleep began since this was planned.
             if hushed() && matches!(c, sg::Change::Mute { id, on: false } if graph.nodes.iter().any(|n| n.id == *id && is_mic_out(&n.name))) {
@@ -1170,6 +1220,7 @@ impl qobject::SoundHub {
         let apps: Vec<_> = g.apps().iter().map(|a| json!({ "id": a.id, "name": if a.app.is_empty() { &a.name } else { &a.app }, "channel": sg::app_heard_in(a, &self.rust().saved.mixer).map_or(0, |c| c + 1) })).collect();
         let mics: Vec<_> = sg::beacn_mics(g).map(|n| json!({ "name": n.name, "label": if n.description.is_empty() { &n.name } else { &n.description } })).collect();
         let mic_gone = g.beacn_mic().is_none() && !mics.is_empty();
+        let listen_gone = loaded && self.rust().saved.listen_on.as_ref().is_some_and(|p| !g.outputs().iter().any(|n| n.name == *p));
         let mic_after = g.beacn_mic().map(|n| n.name.clone());
         let port_after = self.rust().saved.port_routes(g);
         let port = port_json(g, &self.rust().saved);
@@ -1198,6 +1249,7 @@ impl qobject::SoundHub {
         self.as_mut().set_listen_on(QString::from(listen.as_deref().unwrap_or("")));
         self.as_mut().set_mics_json(QString::from(&serde_json::Value::Array(mics).to_string()));
         self.as_mut().set_mic_gone(mic_gone);
+        self.as_mut().set_listen_gone(listen_gone);
         self.as_mut().set_mic_from(QString::from(mic_after.as_deref().unwrap_or("")));
         self.as_mut().set_apps_json(QString::from(&serde_json::Value::Array(apps).to_string()));
         self.as_mut().set_port_json(QString::from(&port));
@@ -1384,6 +1436,8 @@ impl qobject::SoundHub {
         me.saved.listen_on = Some(name);
         let second = QString::from(me.saved.listen_second.as_deref().unwrap_or(""));
         self.as_mut().set_listen_second(second);
+        // (Only a device that's there can be picked.)
+        self.as_mut().set_listen_gone(false);
         self.as_mut().follow_listening();
         self.save();
         self.as_mut().rewrite();
@@ -2143,6 +2197,157 @@ mod tests {
         fn restart(&mut self) -> Result<(), String> {
             Ok(())
         }
+    }
+
+    /// A pretend PipeWire whose listening device can be unplugged and
+    /// plugged in again (as a new node, like after a wake), and whose next
+    /// reads can be set one by one (there or not). Every change is kept.
+    struct Plugs {
+        p: Pretend,
+        state: std::sync::Arc<std::sync::Mutex<PlugState>>,
+    }
+
+    #[derive(Default)]
+    struct PlugState {
+        gone: bool,
+        next_reads: std::collections::VecDeque<bool>,
+        log: Vec<crate::sound_graph::Change>,
+        kept: Option<crate::sound_graph::Node>,
+    }
+
+    const PHONES: &str = "alsa_output.usb-Beacn_Studio_LA0001-00.analog-stereo";
+
+    impl Tools for Plugs {
+        fn extras(&mut self, o: &crate::fx::Orders) -> Result<(), String> {
+            self.p.extras(o)
+        }
+        fn dump(&mut self) -> Result<String, String> {
+            let mut st = self.state.lock().unwrap();
+            let gone = st.next_reads.pop_front().unwrap_or(st.gone);
+            let there = self.p.graph.by_name(PHONES).is_some();
+            if gone && there {
+                let i = self.p.graph.nodes.iter().position(|n| n.name == PHONES).unwrap();
+                st.kept = Some(self.p.graph.nodes.remove(i));
+                // (WirePlumber leaves what played there with nowhere to go.)
+                self.p.graph.nodes.iter_mut().for_each(|n| n.sends_to.retain(|t| t != PHONES));
+            } else if !gone && !there {
+                let mut n = st.kept.take().expect("the headphones from before");
+                // Back as a new node, as after a wake.
+                n.id += 500;
+                n.serial += 500;
+                self.p.graph.nodes.push(n);
+            }
+            drop(st);
+            self.p.dump()
+        }
+        fn apply(&mut self, c: &crate::sound_graph::Change) -> Result<(), String> {
+            self.state.lock().unwrap().log.push(c.clone());
+            self.p.apply(c)
+        }
+        fn restart(&mut self) -> Result<(), String> {
+            self.p.restart()
+        }
+    }
+
+    fn plugs(name: &str) -> (std::sync::mpsc::Sender<super::Job>, std::sync::mpsc::Receiver<super::Report>, std::sync::Arc<std::sync::Mutex<PlugState>>, std::path::PathBuf) {
+        use crate::sound_graph::{Mixer, listening_device};
+        let dir = std::env::temp_dir().join(format!("lantern-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let conf = dir.join("50-lantern-audio.conf");
+        let mut p = Pretend::new(Some(conf.clone()));
+        let g = parse(&p.dump().unwrap());
+        crate::pw_config::write_at(&conf, &Mixer::default().layout(None, listening_device(&g, None))).unwrap();
+        p.restart().unwrap();
+        let state = std::sync::Arc::new(std::sync::Mutex::new(PlugState::default()));
+        let (jobs, reports) = run_worker(Box::new(Plugs { p, state: state.clone() }));
+        (jobs, reports, state, dir)
+    }
+
+    fn listen_on_phones() -> super::Job {
+        let super::Job::Sync { mixer, apps, mic_muted, port, rate, mic_lock, fade, mic_from, .. } = sync(false) else { unreachable!() };
+        let listen = crate::sound_graph::Listen { on: Some(PHONES.into()), ..Default::default() };
+        super::Job::Sync { gentle: Default::default(), ways: vec![], mixer, listen, apps, mic_muted, port, rate, mic_lock, fade, mic_from }
+    }
+
+    /// Where Main Out plays in a report.
+    fn main_out(r: &super::Report) -> Option<Vec<String>> {
+        r.graph.as_ref().and_then(|g| g.by_name("lantern_audio.listen.out")).map(|n| n.sends_to.clone())
+    }
+
+    /// Main Out's node, once it plays on the picked headphones.
+    fn main_out_id(reports: &std::sync::mpsc::Receiver<super::Report>) -> u32 {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while std::time::Instant::now() < end {
+            if let Ok(r) = reports.recv_timeout(std::time::Duration::from_secs(8))
+                && let Some(n) = r.graph.as_ref().and_then(|g| g.by_name("lantern_audio.listen.out"))
+                && n.sends_to == [PHONES.to_string()]
+            {
+                return n.id;
+            }
+        }
+        panic!("Your mix should play on the picked headphones")
+    }
+
+    /// The moves Main Out was given, by the device's name.
+    fn main_out_moves(state: &std::sync::Arc<std::sync::Mutex<PlugState>>, out: u32) -> Vec<String> {
+        state.lock().unwrap().log.iter().filter_map(|c| match c {
+            crate::sound_graph::Change::Target { id, to } if *id == out => Some(to.clone()),
+            _ => None,
+        }).collect()
+    }
+
+    #[test]
+    fn unplugged_listening_headphones_leave_your_mix_silent_and_it_comes_back_in_steps() {
+        use crate::sound_graph::Change;
+        let (jobs, reports, state, dir) = plugs("unplug");
+        jobs.send(listen_on_phones()).unwrap();
+        let out = main_out_id(&reports);
+        // Unplugged: silence, never the speakers.
+        state.lock().unwrap().gone = true;
+        let off = crate::pw_config::off_node();
+        assert!(wait_for(&reports, |r| main_out(r) == Some(vec![off.clone()])), "Your mix should go silent while the headphones are gone");
+        let rests = |r: &super::Report| r.graph.as_ref().and_then(|g| g.by_name("lantern_audio.listen.out")).is_some_and(|n| n.level.is_some_and(|l| l < 0.01));
+        assert!(wait_for(&reports, rests), "Main Out should rest at silence while they're gone");
+        for _ in 0..3 {
+            jobs.send(super::Job::Look).unwrap();
+            assert!(reports.recv_timeout(std::time::Duration::from_secs(8)).is_ok_and(|r| main_out(&r) == Some(vec![off.clone()])), "still silent");
+        }
+        let moves = main_out_moves(&state, out);
+        assert!(moves.iter().all(|m| *m == off || m == PHONES) && moves.contains(&off), "Main Out went somewhere nobody picked: {moves:?}");
+        // Plugged in again (a new node): back on them, from silence in steps.
+        state.lock().unwrap().log.clear();
+        state.lock().unwrap().gone = false;
+        jobs.send(super::Job::Look).unwrap();
+        assert!(wait_for(&reports, |r| main_out(r) == Some(vec![PHONES.into()])), "Your mix should come back on the headphones");
+        assert!(wait_for(&reports, |r| r.graph.as_ref().and_then(|g| g.by_name("lantern_audio.listen.out")).is_some_and(|n| n.level.is_some_and(|l| (l - 0.72).abs() < 0.01))), "Main Out should get back to its level");
+        let levels: Vec<f32> = state.lock().unwrap().log.iter().filter_map(|c| match c {
+            Change::Level { id, level } if *id == out => Some(*level),
+            _ => None,
+        }).collect();
+        assert!(levels.len() > 5 && levels[0] <= 0.06, "Main Out should start from silence: {levels:?}");
+        assert!(levels.windows(2).all(|w| w[1] <= w[0] + 0.051), "and come up in small steps: {levels:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_move_planned_while_the_headphones_were_gone_waits_once_they_are_back() {
+        let (jobs, reports, state, dir) = plugs("wake");
+        jobs.send(listen_on_phones()).unwrap();
+        let out = main_out_id(&reports);
+        state.lock().unwrap().log.clear();
+        // A wake: the read the sound thread plans from comes while the
+        // headphones are still away; by the time it would move Your mix
+        // they're back, as a new node.
+        state.lock().unwrap().next_reads = [true, false].into();
+        jobs.send(super::Job::Look).unwrap();
+        assert!(wait_for(&reports, |r| main_out(r) == Some(vec![PHONES.into()])), "Your mix should stay on the headphones");
+        for _ in 0..3 {
+            jobs.send(super::Job::Look).unwrap();
+            let _ = reports.recv_timeout(std::time::Duration::from_secs(8));
+        }
+        let moves = main_out_moves(&state, out);
+        assert!(moves.iter().all(|m| m == PHONES), "Main Out moved on an old reading: {moves:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
