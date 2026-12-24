@@ -987,6 +987,7 @@ impl Hub {
         }
         let before = self.read(id, key).unwrap_or(0.0);
         let stored = self.put_one(id, key, value)?;
+        self.by_hand(id);
         if self.after_change(id, key) {
             return Ok(Some(EarNote::Gap));
         }
@@ -1006,12 +1007,19 @@ impl Hub {
 
     pub fn write(&mut self, id: &str, key: &str, value: f64) -> Result<f64, DeviceError> {
         let stored = self.put_one(id, key, value)?;
-        // Changed by hand: the active profile is the person's own now.
+        self.by_hand(id);
+        self.after_change(id, key);
+        Ok(stored)
+    }
+
+    /// The person changed a real device (a control in the window, a
+    /// ready-made EQ, a reset...): the active profile is theirs now, so a
+    /// kept "On device" one is never replaced by the next device's own
+    /// settings. Not while a profile itself is going on.
+    fn by_hand(&mut self, id: &str) {
         if !self.bulk && self.scan.device(id).is_some() {
             self.profiles.make_active_own();
         }
-        self.after_change(id, key);
-        Ok(stored)
     }
 
     /// Keep the ears together after a change to the headphone EQ. True when
@@ -1389,6 +1397,7 @@ impl Hub {
         if self.eq_preset(id, which).is_none() {
             self.remember_eq(id, which);
         }
+        self.by_hand(id);
         self.put_eq(id, values, name)
     }
 
@@ -1410,7 +1419,10 @@ impl Hub {
     /// Go back to the EQ from before a ready-made one was picked.
     pub fn undo_eq(&mut self, id: &str, which: For) -> bool {
         match self.eq_before.remove(&(id.to_string(), which)) {
-            Some(own) => self.put_eq(id, own, "Undo"),
+            Some(own) => {
+                self.by_hand(id);
+                self.put_eq(id, own, "Undo")
+            }
             None => false,
         }
     }
@@ -1536,6 +1548,7 @@ impl Hub {
         // in both, one for both again.
         let apart = base[0].iter().zip(&base[1]).any(|(l, r)| (l - r).abs() > 0.05);
         values.push((hearing::LINKED.to_string(), if tuning == 0 && !apart { 1.0 } else { 0.0 }));
+        self.by_hand(id);
         self.put_eq(id, values, "Tuned to your ears")
     }
 
@@ -1560,6 +1573,7 @@ impl Hub {
                 }
             }
         }
+        self.by_hand(id);
         self.put_eq(id, values, "Same EQ for both ears")
     }
 
@@ -1892,6 +1906,9 @@ impl Hub {
             .map(|s| (s.key.to_string(), s.default))
             .collect();
         let changed = values.len();
+        if changed > 0 {
+            self.by_hand(id);
+        }
         self.put_values(&dev, values, "Reset");
         Ok(changed)
     }
@@ -2633,8 +2650,39 @@ mod tests {
         assert_eq!(h.shown_profiles().active_name(), "On device: Mic (2)");
         take_all(&mut h, "usb:1-3");
         assert!(h.shown_profiles().from_device(DeviceKind::Mic).is_some());
-        h.write("usb:1-3", "mic.gain", 7.0).unwrap();
+        // (The window's own controls go through write_by_hand.)
+        h.write_by_hand("usb:1-3", "mic.gain", 7.0).unwrap();
         assert!(h.shown_profiles().from_device(DeviceKind::Mic).is_none(), "changed by hand, it's the person's own");
+    }
+
+    #[test]
+    fn every_change_the_person_makes_in_the_window_makes_a_kept_profile_theirs() {
+        // A kept "On device" profile becomes the active one without being
+        // picked (the active one was deleted), then the person changes it.
+        let kept_and_active = || {
+            let mut h = Hub::default();
+            h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+            h.usb_gone("usb:1-1");
+            h.usb_found(real("1-2", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 17.0), ("eq.band2.gain", 3.0)])));
+            assert!(h.take_kept().is_some());
+            h.delete_profile("My settings").unwrap();
+            assert_eq!(h.shown_profiles().active_name(), "On device: Mic");
+            take_all(&mut h, "usb:1-2");
+            assert!(h.shown_profiles().from_device(DeviceKind::Mic).is_some());
+            h
+        };
+        let ways: [(&str, fn(&mut Hub)); 3] = [
+            ("a control", |h| {
+                h.write_by_hand("usb:1-2", "compressor.ratio", 5.0).unwrap();
+            }),
+            ("a ready-made EQ", |h| assert!(h.use_eq_preset("usb:1-2", For::Voice, For::Voice.presets()[0].name))),
+            ("a reset", |h| assert!(h.reset_group("usb:1-2", "eq").unwrap() > 0)),
+        ];
+        for (what, change) in ways {
+            let mut h = kept_and_active();
+            change(&mut h);
+            assert!(h.shown_profiles().from_device(DeviceKind::Mic).is_none(), "{what}: it's the person's own now");
+        }
     }
 
     #[test]
