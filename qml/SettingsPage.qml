@@ -224,7 +224,7 @@ Flickable {
             }
             Info {
                 name: "wake"; anchors.verticalCenter: parent.verticalCenter
-                text: qsTr("Some devices forget their settings while a computer sleeps. Lantern Audio only puts back what a device forgot, so anything you changed after waking stays. Headphones come back up a little at a time, phantom power asks first, and a Mix gets its screen and lights again. You only hear about it if something couldn't be put back.")
+                text: qsTr("Some devices forget their settings while a computer sleeps. Lantern Audio puts your profile back on a device that forgot it. If you turned the headphone volume down on the device itself, that stays. Headphones come back up a little at a time, phantom power asks first, and a Mix gets its screen and lights again. You only hear about it if something couldn't be put back.")
             }
         }
         // Light rings off at closing (src/lights_out.rs).
