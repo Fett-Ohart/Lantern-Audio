@@ -6,8 +6,8 @@
 #
 # The folder gets Lantern Audio's own license (GPL-3.0-or-later), the
 # notices, and the license texts of everything copied into the program:
-# beacn-lib, CXX-Qt, CXX, snow, spake2, the Manrope font, the Solar icons,
-# and every Rust library (rust-crates.txt, made by gather.py). Nothing is
+# beacn-lib, CXX-Qt, CXX, snow, spake2, nnnoiseless, the SADIE II ear data,
+# the Manrope font, the Solar icons, and every Rust library (rust-crates.txt, made by gather.py). Nothing is
 # downloaded, so it works in offline package builds.
 set -eu
 here=$(cd "$(dirname "$0")/../.." && pwd)
@@ -28,6 +28,9 @@ put crates/snow/LICENSE-MIT licenses/snow/LICENSE-MIT
 put crates/snow/LICENSE-APACHE licenses/snow/LICENSE-APACHE
 put crates/spake2/LICENSE-MIT licenses/spake2/LICENSE-MIT
 put crates/spake2/LICENSE-APACHE licenses/spake2/LICENSE-APACHE
+put crates/nnnoiseless/COPYING licenses/nnnoiseless/COPYING
+put assets/surround/LICENSE-APACHE licenses/sadie-ii/LICENSE-APACHE
+put assets/surround/UPSTREAM.md licenses/sadie-ii/README.md
 put assets/fonts/manrope/OFL.txt licenses/manrope-font/OFL.txt
 put assets/vendor/solar/LICENSE licenses/solar-icons/LICENSE
 put packaging/licenses/rust-crates.txt licenses/rust-crates.txt

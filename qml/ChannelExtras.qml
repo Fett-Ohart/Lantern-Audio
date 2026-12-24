@@ -14,7 +14,7 @@ Panel {
     // The mic's own come from the device itself.
     readonly property bool mic: chan === 1
     readonly property bool main: chan === 0
-    height: 240
+    height: 290
 
     Row {
         x: 20; y: 16; spacing: 8
@@ -52,7 +52,7 @@ Panel {
 
     // A channel: the EQ, then the gate and the dipping.
     Item {
-        visible: !box.main && !box.mic; x: 20; y: 60; width: box.width - 40; height: 170
+        visible: !box.main && !box.mic; x: 20; y: 60; width: box.width - 40; height: 220
         Row {
             spacing: 10
             Txt { text: "EQ"; color: box.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
@@ -77,8 +77,24 @@ Panel {
                 }
             }
         }
+        // The surround output comes and goes with a restart of the sound: the
+        // same as in Settings.
+        Column {
+            objectName: "fx:restart"
+            visible: SoundHub.rename_pending && SoundHub.state === "on"
+            x: 760; y: 148; width: 300; spacing: 8
+            Txt { width: parent.width; font.pixelSize: 12; color: box.t.dim; elide: Text.ElideRight
+                text: qsTr("This needs a quick restart of your computer's sound.") }
+            PillButton { objectName: "fx:restart:now"; text: qsTr("Restart sound now"); onClicked: SoundHub.restart_sound() }
+        }
         Column {
             x: 420; spacing: 8
+            Toggle {
+                objectName: "fx:clean"
+                label: qsTr("Remove background noise"); checked: box.f.clean
+                help: qsTr("Takes fans, hiss and keyboard noise out of a voice, like a friend's in a voice chat. Only for channels with just voices: it takes music and game sounds for noise. It plays this channel a tiny bit later, and that stays after you turn it off, until Lantern Audio opens again."); helpName: "clean"
+                onToggled: (on) => MixState.setFx(box.chan, "clean", on)
+            }
             Toggle {
                 objectName: "fx:gate"
                 label: qsTr("Noise gate"); checked: box.f.gate
@@ -101,6 +117,13 @@ Panel {
                 objectName: "fx:duckBy"
                 label: qsTr("Quieter by"); from: 3; to: 30; value: box.f.duckBy; dim: !box.f.duck
                 onMoved: (v) => MixState.setFx(box.chan, "duckBy", v)
+            }
+            Item { width: 1; height: 4 }
+            Toggle {
+                objectName: "fx:surround"
+                label: qsTr("Surround sound for headphones"); checked: MixState.surround && MixState.surroundAt === box.chan
+                help: qsTr("For games with 5.1 or 7.1 sound, so you hear where things are in plain headphones. It adds an output called Surround (Lantern Audio), which plays into this channel. Pick it in the game, or as your computer's output before you start the game, and set the game to 7.1. Music and videos are better on a normal channel. Turning it on or off needs a quick restart of your computer's sound. Your stream hears it the same way."); helpName: "surround"
+                onToggled: (on) => MixState.setSurround(box.chan, on)
             }
         }
     }

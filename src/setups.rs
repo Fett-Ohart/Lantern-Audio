@@ -5,7 +5,8 @@
 //! profiles. Like those they're live: a change goes into the setup in use.
 //!
 //! Which channels there are, their names and colours are the same in every
-//! setup (changing them needs the sound restarted), and so is the listening
+//! setup (changing them needs the sound restarted), and so are the surround
+//! output and the listening
 //! volume, which belongs to the listening device.
 
 use crate::sound_graph::{Mixer, clean_name};
@@ -14,7 +15,7 @@ use serde_json::{Value, json};
 pub const MAX: usize = 20;
 const FIRST: &str = "Main";
 /// What stays the same whichever setup is in use.
-const SHARED: [&str; 3] = ["names", "colors", "gone"];
+const SHARED: [&str; 5] = ["names", "colors", "gone", "surround", "surroundTo"];
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Setups {
@@ -153,9 +154,11 @@ mod tests {
         m.routes[1] = "10000000".into();
         m.names[2] = "Friends".into();
         m.you[0] = 0.2;
+        (m.fx.surround, m.surround_to, m.fx.ch[2].clean) = (true, 4, true);
         let main = s.switch("main", &m).unwrap();
         assert!(main.stream[2] == 0.9 && !main.fx.limit && main.routes[1] == "11111111");
         assert!(main.names[2] == "Friends" && main.you[0] == 0.2, "shared");
+        assert!(main.fx.surround && main.surround_to == 4 && !main.fx.ch[2].clean, "the surround output is shared, the rest of the extras aren't");
         // Saved and read back, the other one is as it was left.
         let mut s = Setups::from_json(&serde_json::from_str(&s.to_json().to_string()).unwrap());
         assert_eq!(s.active(), "Main");

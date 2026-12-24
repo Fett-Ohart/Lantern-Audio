@@ -173,10 +173,20 @@ QtObject {
     ]
     function plainFx() {
         var ch = []
-        for (var i = 0; i < 9; i++) ch.push({ eq: [0, 0, 0, 0, 0, 0], gate: false, gateAt: -45, duck: false, duckBy: 12 })
+        for (var i = 0; i < 9; i++) ch.push({ clean: false, eq: [0, 0, 0, 0, 0, 0], gate: false, gateAt: -45, duck: false, duckBy: 12 })
         return { ch: ch, limit: false, limitAt: -6 }
     }
     property var fx: plainFx()
+    // The surround output, and the channel it plays into (the same in every
+    // setup).
+    property bool surround: false
+    property int surroundTo: 5
+    onSurroundChanged: changed()
+    onSurroundToChanged: changed()
+    // Where it's heard: System or the first there is, once that one is gone
+    // (as src/sound_graph.rs has it).
+    readonly property int surroundAt: !gone[surroundTo] ? surroundTo : !gone[6] ? 6 : here.find((i) => i > 1) ?? 0
+    function setSurround(i, on) { if (on) surroundTo = i; surround = on }
     onFxChanged: changed()
     // Change one of a channel's extras (i from 1), or the limiter's (i 0).
     function setFx(i, key, v) {
@@ -301,6 +311,8 @@ QtObject {
         o.deck = deck
         o.deckLock = deckLock
         o.fx = fx
+        o.surround = surround
+        o.surroundTo = surroundTo
         o.gone = gone
         // Not kept: tells SoundHub to take what gets louder in small steps.
         o.gentle = helped || Object.keys(goals).length > 0
@@ -327,6 +339,8 @@ QtObject {
         if (Array.isArray(o.deckLock) && o.deckLock.length === 9) deckLock = o.deckLock
         if (o.fx && Array.isArray(o.fx.ch) && o.fx.ch.length === 9) fx = o.fx
         if (Array.isArray(o.gone) && o.gone.length === 9) gone = o.gone
+        if (typeof o.surroundTo === "number" && o.surroundTo > 1 && o.surroundTo < 9) surroundTo = o.surroundTo
+        if (typeof o.surround === "boolean") surround = o.surround
         for (var r = 0; r < routes.count; r++)
             if (o.routes && typeof o.routes[r] === "string") routes.setProperty(r, "on", o.routes[r])
     }

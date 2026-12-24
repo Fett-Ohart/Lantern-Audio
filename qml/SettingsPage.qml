@@ -466,6 +466,6 @@ Flickable {
         Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: page.t.faint
             text: qsTr("Lantern Audio is an independent app. It isn't made by or affiliated with Beacn.") }
         Txt { objectName: "credits"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: page.t.faint
-            text: qsTr("Icons: Solar icons by 480 Design, CC BY 4.0 (creativecommons.org/licenses/by/4.0), turned into drawing paths for this app. Font: Manrope by The Manrope Project Authors, SIL Open Font License 1.1.") }
+            text: qsTr("Icons: Solar icons by 480 Design, CC BY 4.0 (creativecommons.org/licenses/by/4.0), turned into drawing paths for this app. Font: Manrope by The Manrope Project Authors, SIL Open Font License 1.1. Surround sound: the SADIE II Database, University of York, Apache License 2.0.") }
     }
 }

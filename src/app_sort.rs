@@ -4,7 +4,7 @@
 //! by the kind of app it is. Off until the person turns it on, and only for
 //! apps they haven't moved themselves.
 
-use crate::sound_graph::{Graph, Mixer, Node, app_channel};
+use crate::sound_graph::{Graph, Mixer, Node, app_heard_in};
 use std::collections::BTreeMap;
 
 /// Channels by their place in `pw_config::CHANNELS`.
@@ -50,13 +50,13 @@ pub fn plan<'a>(g: &'a Graph, m: &Mixer, kept: &BTreeMap<String, usize>, left: &
         // On a channel already (moved in the desktop's sound settings):
         // that's a choice too, unless it's System, where the default output
         // puts everything.
-        if app_channel(a).is_some_and(|c| c != ch && c != 5) {
+        if app_heard_in(a, m).is_some_and(|c| c != ch && c != 5) {
             continue;
         }
         // Sent to an output of its own there, away from the default one:
         // a choice as well. (With the default unplugged there's no telling.)
         if let Some(d) = g.configured_default.as_deref().filter(|d| g.by_name(d).is_some())
-            && app_channel(a).is_none()
+            && app_heard_in(a, m).is_none()
             && !a.sends_to.iter().any(|t| t == d)
             && a.sends_to.iter().any(|t| g.outputs().iter().any(|o| o.name == *t))
         {

@@ -19,7 +19,7 @@ for t in pipewire wireplumber pw-dump dbus-run-session python3; do
 done
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
-trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/meters.txt "$work"/linksound.txt "$work"/capture.txt "$work"/player.txt "$work"/mictest.txt "$work"/extras.txt "$work"/record.txt "$work"/sounds.txt "$work"/dump.json "$work"/gone.json "$work"/nothing.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
+trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/meters.txt "$work"/linksound.txt "$work"/capture.txt "$work"/player.txt "$work"/mictest.txt "$work"/extras.txt "$work"/surround.txt "$work"/record.txt "$work"/sounds.txt "$work"/dump.json "$work"/gone.json "$work"/nothing.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
 mkdir -p "$work/run" "$work/cfg/pipewire/pipewire.conf.d" "$work/cfg/wireplumber"
 chmod 700 "$work/run"
 # WirePlumber's Bluetooth part stops it where there's no login manager.
@@ -58,6 +58,18 @@ app=$(cd "$here" && cargo metadata --no-deps --format-version 1 | python3 -c "im
 python3 -c "import wave; w = wave.open('$work/silence.wav', 'wb'); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000); w.writeframes(bytes(48000 * 4 * 120)); w.close()"
 # Ten seconds of a tone at half volume (-6 dB) for the meters to hear.
 python3 -c "import wave, math, struct; w = wave.open('$work/tone.wav', 'wb'); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000); w.writeframes(b''.join(struct.pack('<hh', v, v) for v in (int(16384 * math.sin(2 * math.pi * 440 * i / 48000)) for i in range(48000 * 10)))); w.close()"
+# The same tone from one of 7.1's speakers at a time, and half a minute of
+# hiss at about -29 dB, for the surround output and noise removal.
+python3 - "$work" <<'PY'
+import array, math, random, sys, wave
+def save(name, channels, samples):
+    w = wave.open(sys.argv[1] + "/" + name, "wb"); w.setnchannels(channels); w.setsampwidth(2); w.setframerate(48000); w.writeframes(array.array("h", samples).tobytes()); w.close()
+tone = [int(16384 * math.sin(2 * math.pi * 440 * i / 48000)) for i in range(48000)] * 40
+for place in (0, 2, 3, 5, 6):
+    a = array.array("h", bytes(len(tone) * 16)); a[place::8] = array.array("h", tone); save("speaker%d.wav" % place, 8, a)
+random.seed(1)
+save("hiss.wav", 2, [v for _ in range(48000 * 60) for v in [int(random.uniform(-2000, 2000))] * 2])
+PY
 cat > "$work/idof.py" <<'PY'
 # Prints the node's id, nothing if it isn't there, or "unknown" if PipeWire
 # couldn't be read (so a failed read is never taken as "it has gone").
@@ -79,7 +91,7 @@ export XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/cfg"
 unset PIPEWIRE_REMOTE PULSE_SERVER || true
 cd "$work"
 export LIVE="$live" APP="$app"
-timeout 900 dbus-run-session -- sh -c '
+timeout 1200 dbus-run-session -- sh -c '
     # Take a pretend device away and wait until PipeWire says it has gone
     # (asks again if the first try missed it), so a later snapshot never
     # still sees it.
@@ -103,7 +115,7 @@ timeout 900 dbus-run-session -- sh -c '
     # The rate a Beacn Studio'"'"'s second port needs, set live the way the app does.
     sleep 1; pw-metadata -n settings 0 clock.force-rate 96000 > /dev/null 2>&1 || true
     for i in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 1; pw-dump > dump.json 2>/dev/null || true
-        python3 -c "import json,sys; d=json.load(open(\"dump.json\")); sys.exit(0 if sum(o[\"type\"].endswith(\"Link\") for o in d) >= 186 else 1)" 2>/dev/null && break
+        python3 -c "import json,sys; d=json.load(open(\"dump.json\")); sys.exit(0 if sum(o[\"type\"].endswith(\"Link\") for o in d) >= 188 else 1)" 2>/dev/null && break
     done
     pw-play -P "{ application.name = \"Pretend game\" }" silence.wav > /dev/null 2>&1 & G=$!
     sleep 1
@@ -127,6 +139,7 @@ timeout 900 dbus-run-session -- sh -c '
         pw-play --target lantern_audio.channel.chat longtone.wav > /dev/null 2>&1 & T=$!
         sleep 1
         LANTERN_FX_PROGRAM="$APP" "$LIVE" --ignored --exact --nocapture fx_engine::tests::live_extras_on_a_real_pipewire > extras.txt 2>&1 || true
+        LANTERN_FX_PROGRAM="$APP" "$LIVE" --ignored --exact --nocapture fx_engine::tests::live_surround_and_noise_removal_on_a_real_pipewire > surround.txt 2>&1 || true
         # Recording, while the tone still plays into Chat.
         "$LIVE" --ignored --exact --nocapture recorder::tests::live_recording_on_a_real_pipewire > record.txt 2>&1 || true
         kill $T 2>/dev/null || true
@@ -203,6 +216,9 @@ check("a mix goes out of the Studio's second port", links.count(("lantern_audio.
       and links.count(("lantern_audio.mix.stream", "lantern_audio.portout.in")) == 2)
 check("the Studio's second port plays into a channel", links.count(("pretend_studio_link_in", "lantern_audio.portin.in")) == 2
       and links.count(("lantern_audio.portin.out", "lantern_audio.channel.extra2")) == 2)
+check("the surround output plays into its channel",
+      any(a == "lantern_audio.surround" and b == "lantern_audio.route.surround.in" for a, b in links)
+      and links.count(("lantern_audio.route.surround.out", "lantern_audio.channel.game")) == 2)
 check("another input (a capture card) plays into a channel, and the spare one hears nothing",
       links.count(("pretend_capture_card", "lantern_audio.input1.in")) == 2
       and links.count(("lantern_audio.input1.out", "lantern_audio.channel.extra1")) == 2
@@ -221,8 +237,8 @@ import os
 if os.path.exists("sinks.txt") and os.path.getsize("sinks.txt") > 0:
     sinks = [l.split("\t")[1] for l in open("sinks.txt") if "\t" in l]
     sources = [l.split("\t")[1] for l in open("sources.txt") if "\t" in l]
-    want = {"lantern_audio.channel." + c for c in chans} | {"lantern_audio.nooutput", "pretend_headphones", "pretend_studio_link_out"}
-    check("the desktop's output list has the channels, the silent no-output and nothing else of ours", set(sinks) == want, sinks)
+    want = {"lantern_audio.channel." + c for c in chans} | {"lantern_audio.surround", "lantern_audio.nooutput", "pretend_headphones", "pretend_studio_link_out"}
+    check("the desktop's output list has the channels, the surround output, the silent no-output and nothing else of ours", set(sinks) == want, sinks)
     ours = {s for s in sources if s.startswith("lantern_audio.") and not s.endswith(".monitor")}
     check("the desktop's mic list has the four mix mics and the silent no-mic", ours == set(mics) | {"lantern_audio.nomic"}, sorted(ours))
 else:
@@ -249,13 +265,14 @@ else:
 for f, mark, what in [("capture.txt", "CAPTURE PASSED", "a capture keeps sound only from its own node, and ends if it's linked elsewhere"),
                       ("player.txt", "PLAYER PASSED", "a listening-test beep reaches the left ear only, and never moves to another output"),
                       ("extras.txt", "EXTRAS PASSED", "the channels' extras: an EQ, a limiter, and straight sound when their helper stops"),
+                      ("surround.txt", "SURROUND PASSED", "surround sound for two ears, a plain mixdown without it, and noise removal"),
                       ("record.txt", "RECORD PASSED", "channels record into their own files, in step and without holes, and the replay keeps the last seconds"),
                       ("sounds.txt", "SOUNDS PASSED", "a sound button plays into its own channel only, and a bleep reaches the stream"),
                       ("mictest.txt", "MICTEST PASSED", "a mic test records the mic")]:
     m = open(f).read() if os.path.exists(f) else ""
     for line in m.splitlines():
-        if line.startswith(("EXTRAS gap", "EXTRAS steady", "EXTRAS burst", "EXTRAS closing")):
-            print("PIPEWIRE note  " + line[7:])
+        if line.startswith(("EXTRAS gap", "EXTRAS steady", "EXTRAS burst", "EXTRAS closing", "SURROUND ok")):
+            print("PIPEWIRE note  " + line.split(None, 1)[1])
     check(what, mark in m, m.splitlines()[-6:])
 if os.path.exists("gone.json"):
     g = json.load(open("gone.json"))

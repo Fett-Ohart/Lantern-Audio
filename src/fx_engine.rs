@@ -9,9 +9,11 @@
 //! It opens no files and no network, keeps no sound, and does only what
 //! Lantern Audio's own process tells it, one line at a time.
 
+use crate::clean::Cleaner;
 use crate::dsp::{Hears, Lane, Params, Talk, Talking};
 use crate::fx::{self, LaneSet, Orders};
 use crate::sound_graph::{self as sg, Tools};
+use crate::surround::{self, Surround};
 use std::collections::BTreeMap;
 use std::ffi::{CString, c_char, c_void};
 use std::io::{BufRead, Write};
@@ -24,7 +26,7 @@ type Run = unsafe extern "C" fn(*mut c_void, *mut f32, usize, u32);
 unsafe extern "C" {
     fn lantern_fx_new() -> *mut c_void;
     fn lantern_fx_free(fx: *mut c_void);
-    fn lantern_fx_lane(fx: *mut c_void, id: *const c_char, from: *const c_char, to: *const c_char, run: Run, ctx: *mut c_void) -> *mut c_void;
+    fn lantern_fx_lane(fx: *mut c_void, id: *const c_char, from: *const c_char, to: *const c_char, channels: u32, run: Run, ctx: *mut c_void) -> *mut c_void;
     fn lantern_fx_ear(fx: *mut c_void, from: *const c_char, hear: Run, ctx: *mut c_void) -> *mut c_void;
     fn lantern_fx_alive(piece: *mut c_void) -> i32;
     fn lantern_fx_drop(fx: *mut c_void, piece: *mut c_void);
@@ -32,6 +34,9 @@ unsafe extern "C" {
 
 /// What the sound thread has to itself for one lane.
 struct LaneCtx {
+    /// Only on the surround output's lane.
+    surround: Option<Surround>,
+    cleaner: Cleaner,
     lane: Lane,
     params: Arc<Params>,
     talking: Arc<Talking>,
@@ -44,14 +49,28 @@ struct EarCtx {
 
 /// # Safety
 /// `ctx` is a live `LaneCtx` only this thread uses, and `samples` holds
-/// `frames` stereo frames.
+/// `frames` stereo frames, or frames of eight channels when it has
+/// `surround`. Stereo ones are left at its start.
 unsafe extern "C" fn run_lane(ctx: *mut c_void, samples: *mut f32, frames: usize, rate: u32) {
     // SAFETY: as above.
-    let (c, sound) = unsafe { (&mut *ctx.cast::<LaneCtx>(), std::slice::from_raw_parts_mut(samples, frames * 2)) };
+    let c = unsafe { &mut *ctx.cast::<LaneCtx>() };
+    let channels = if c.surround.is_some() { surround::CHANNELS } else { 2 };
+    // SAFETY: as above.
+    let sound = unsafe { std::slice::from_raw_parts_mut(samples, frames * channels) };
     if c.lane.rate() != (rate as f32).clamp(8000.0, 192_000.0) {
         c.lane = c.lane.at_rate(rate as f32);
+        c.cleaner.set_rate(c.lane.rate());
+        if let Some(s) = &mut c.surround {
+            s.set_rate(c.lane.rate());
+        }
     }
     let talking = c.hears.talking(&c.talking, frames as f32 / c.lane.rate(), Instant::now());
+    if let Some(s) = &mut c.surround {
+        s.run(sound, c.params.surround.load(std::sync::atomic::Ordering::Relaxed));
+    }
+    let sound = &mut sound[..frames * 2];
+    // The noise goes first, so an EQ or a gate only hears the voice.
+    c.cleaner.run(sound, c.params.clean.load(std::sync::atomic::Ordering::Relaxed));
     c.lane.run(sound, &c.params, talking);
 }
 
@@ -98,6 +117,8 @@ fn set(p: &Params, l: &LaneSet) {
     for (to, v) in p.bands.iter().zip(l.eq) {
         to.set(v);
     }
+    p.surround.store(l.surround, std::sync::atomic::Ordering::Relaxed);
+    p.clean.store(l.clean, std::sync::atomic::Ordering::Relaxed);
     // The number before the switch, so the sound thread never sees a gate
     // that's on with an old number.
     for (v, num, on) in [(l.gate, &p.gate_at, &p.gate_on), (l.duck, &p.duck_by, &p.duck_on), (l.limit, &p.limit_at, &p.limit_on)] {
@@ -127,9 +148,10 @@ impl Engine {
             set(&params, l);
             let (from, to) = fx::way(id);
             let (Ok(name), Ok(from), Ok(to)) = (CString::new(id.as_str()), CString::new(from), CString::new(to)) else { return false };
-            let ctx = Box::into_raw(Box::new(LaneCtx { lane: Lane::new(48000.0), params: params.clone(), talking: self.talking.clone(), hears: Hears::default() }));
+            let ctx = Box::into_raw(Box::new(LaneCtx { surround: (id == fx::SURROUND).then(Surround::default), cleaner: Cleaner::default(), lane: Lane::new(48000.0), params: params.clone(), talking: self.talking.clone(), hears: Hears::default() }));
+            let channels = if id == fx::SURROUND { surround::CHANNELS as u32 } else { 2 };
             // SAFETY: valid C strings, and a context that outlives the streams.
-            let handle = unsafe { lantern_fx_lane(self.fx, name.as_ptr(), from.as_ptr(), to.as_ptr(), run_lane, ctx.cast()) };
+            let handle = unsafe { lantern_fx_lane(self.fx, name.as_ptr(), from.as_ptr(), to.as_ptr(), channels, run_lane, ctx.cast()) };
             if handle.is_null() {
                 // SAFETY: nothing took it.
                 drop(unsafe { Box::from_raw(ctx) });
@@ -445,6 +467,120 @@ mod tests {
     /// Runs only with a real PipeWire (tests/pipewire_check.sh): the real
     /// helper, started by the real worker's own tools, with a tone playing
     /// into Chat.
+    fn read(t: &mut sg::Real) -> sg::Graph {
+        (0..20).find_map(|_| Some(sg::parse(&t.dump().ok()?)).filter(|g| !g.nodes.is_empty()).or_else(|| { std::thread::sleep(Duration::from_millis(100)); None })).expect("EXTRAS: pw-dump never read")
+    }
+
+    /// The worker's round, until it settles.
+    fn settle(t: &mut sg::Real, r: &mut fx::Runner, m: &sg::Mixer, kept: &[String], what: &str) {
+        let from = Instant::now();
+        let mut last = String::new();
+        while from.elapsed() < Duration::from_secs(20) {
+            let mut g = read(t);
+            let look = r.look(&g, &m.fx, kept, false, Instant::now());
+            if let Err(e) = t.extras(&look.orders) { last = e }
+            g.through = look.through.clone();
+            let c = sg::plan(&g, m, Some("pretend_mic"), Some("pretend_headphones"));
+            for x in &c {
+                if let Err(e) = t.apply(x) { last = e }
+            }
+            if c.is_empty() && !look.soon {
+                return;
+            }
+            last = format!("{last} {:?} {c:?}", look.through);
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        panic!("EXTRAS: never settled ({what}): {last}")
+    }
+
+    /// The surround output on a real PipeWire: each speaker's sound, mixed
+    /// down plainly without the helper and turned for two ears with it. And
+    /// noise removal: hiss goes, and comes back when it's off.
+    #[test]
+    #[ignore = "needs PipeWire; run by tests/pipewire_check.sh"]
+    fn live_surround_and_noise_removal_on_a_real_pipewire() {
+        use std::process::{Command, Stdio};
+        let mut t = sg::Real::default();
+        let mut r = fx::Runner::default();
+        let mut m = sg::Mixer::default();
+        let rate = read(&mut t).forced_rate.unwrap_or(48_000);
+        let play = |to: &str, file: &str, more: &[&str]| {
+            Command::new("pw-play").args(["--target", to]).args(more).arg(file).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("SURROUND: pw-play")
+        };
+        // Each ear's loudness (RMS, dB) over the last second of a recording.
+        let ears = |node: &str, wait: u64| {
+            let e = Exact::start("ears", node, rate);
+            std::thread::sleep(Duration::from_millis(wait));
+            let s = e.stop();
+            let s = &s[s.len().saturating_sub(rate as usize * 2)..];
+            assert!(s.len() > rate as usize, "SURROUND: too short a recording of {node}");
+            [0, 1].map(|ear| crate::dsp::db((s.iter().skip(ear).step_by(2).map(|x| x * x).sum::<f32>() / (s.len() / 2) as f32).sqrt()))
+        };
+        let near = |a: [f32; 2], b: [f32; 2]| (0..2).all(|i| (a[i] - b[i]).abs() < 0.7 || (a[i] < -80.0 && b[i] < -80.0));
+        let game = crate::pw_config::channel_node(4);
+        let places = "FL,FR,FC,LFE,RL,RR,SL,SR";
+        for (name, place) in [("front left", 0), ("centre", 2), ("bass", 3), ("rear right", 5), ("side left", 6)] {
+            // What src/surround.rs makes of the same tone.
+            let want = |on: bool| {
+                let mut s = Surround::default();
+                s.set_rate(rate as f32);
+                let mut out = Vec::new();
+                for block in 0..rate as usize * 3 / 256 {
+                    let mut b = vec![0.0f32; 256 * 8];
+                    for i in 0..256 {
+                        b[i * 8 + place] = 0.5 * ((block * 256 + i) as f32 % rate as f32 / rate as f32 * 440.0 * std::f32::consts::TAU).sin();
+                    }
+                    s.run(&mut b, on);
+                    out.extend_from_slice(&b[..512]);
+                }
+                let s = &out[out.len() - rate as usize * 2..];
+                [0, 1].map(|ear| crate::dsp::db((s.iter().skip(ear).step_by(2).map(|x| x * x).sum::<f32>() / rate as f32).sqrt()))
+            };
+            m.fx.surround = false;
+            settle(&mut t, &mut r, &m, &[], "surround off");
+            let mut p = play(&crate::pw_config::surround_node(), &format!("speaker{place}.wav"), &["--channel-map", places]);
+            std::thread::sleep(Duration::from_millis(700));
+            let plain = ears(&game, 1800);
+            m.fx.surround = true;
+            settle(&mut t, &mut r, &m, &[], "surround on");
+            // (It eases in over a second.)
+            std::thread::sleep(Duration::from_millis(1300));
+            let turned = ears(&game, 1800);
+            let _ = p.kill();
+            let _ = p.wait();
+            println!("SURROUND ok   {name}: plain {plain:.1?} dB, for two ears {turned:.1?} dB (worked out: {:.1?} and {:.1?})", want(false), want(true));
+            // (PipeWire's own mixdown may keep the bass; ours has its place.)
+            assert!(place == 3 || near(plain, want(false)), "SURROUND: {name} mixed down plainly");
+            assert!(near(turned, want(true)), "SURROUND: {name} for two ears");
+        }
+        // Off, and nothing of it is left.
+        m.fx.surround = false;
+        settle(&mut t, &mut r, &m, &[], "surround off at the end");
+        assert!(read(&mut t).nodes.iter().all(|n| !n.name.contains("fxrun")), "SURROUND: the helper stayed");
+
+        // Noise removal, in Music.
+        let mut p = play(&crate::pw_config::channel_node(2), "hiss.wav", &[]);
+        std::thread::sleep(Duration::from_millis(700));
+        m.fx.ch[3].eq[5] = 0.5;
+        settle(&mut t, &mut r, &m, &[], "a lane for Music");
+        let music = fx::sink("music");
+        let before = ears(&music, 2000);
+        m.fx.ch[3].clean = true;
+        settle(&mut t, &mut r, &m, &[], "noise removal on");
+        // (It takes some seconds to be sure of plain hiss.)
+        let cleaned = ears(&music, 9000);
+        m.fx.ch[3].clean = false;
+        settle(&mut t, &mut r, &m, &[], "noise removal off");
+        let after = ears(&music, 3000);
+        let _ = p.kill();
+        let _ = p.wait();
+        println!("SURROUND ok   noise removal takes hiss from {before:.1?} to {cleaned:.1?} dB, and off it's {after:.1?} dB again");
+        assert!(before[0] > -40.0 && cleaned[0] < before[0] - 10.0 && cleaned[1] < before[1] - 10.0 && near(before, after), "SURROUND: noise removal");
+        m.fx = Default::default();
+        settle(&mut t, &mut r, &m, &[], "all off");
+        println!("SURROUND PASSED");
+    }
+
     #[test]
     #[ignore = "needs PipeWire; run by tests/pipewire_check.sh"]
     fn live_extras_on_a_real_pipewire() {
@@ -453,31 +589,9 @@ mod tests {
         // (Only a Beacn mic is ever listened to; this one isn't.)
         r.ear_on = Some("pretend_mic".into());
         let mut m = sg::Mixer::default();
-        let read = |t: &mut sg::Real| {
-            (0..20).find_map(|_| Some(sg::parse(&t.dump().ok()?)).filter(|g| !g.nodes.is_empty()).or_else(|| { std::thread::sleep(Duration::from_millis(100)); None })).expect("EXTRAS: pw-dump never read")
-        };
-        // The worker's round, until it settles, and what it keeps in place.
+        // What the app keeps in place.
         let kept = std::cell::RefCell::new(Vec::<String>::new());
-        let mut settle = |t: &mut sg::Real, m: &sg::Mixer, what: &str| {
-            let from = Instant::now();
-            let mut last = String::new();
-            while from.elapsed() < Duration::from_secs(20) {
-                let mut g = read(t);
-                let look = r.look(&g, &m.fx, &kept.borrow(), false, Instant::now());
-                if let Err(e) = t.extras(&look.orders) { last = e }
-                g.through = look.through.clone();
-                let c = sg::plan(&g, m, Some("pretend_mic"), Some("pretend_headphones"));
-                for x in &c {
-                    if let Err(e) = t.apply(x) { last = e }
-                }
-                if c.is_empty() && !look.soon {
-                    return;
-                }
-                last = format!("{last} {:?} {c:?}", look.through);
-                std::thread::sleep(Duration::from_millis(200));
-            }
-            panic!("EXTRAS: never settled ({what}): {last}")
-        };
+        let mut settle = |t: &mut sg::Real, m: &sg::Mixer, what: &str| settle(t, &mut r, m, &kept.borrow(), what);
         let level = |node: &str| {
             let mut c = crate::link_audio::Capture::new(node, true).expect("a capture");
             std::thread::sleep(Duration::from_millis(1800));
@@ -865,7 +979,7 @@ mod tests {
             let dip = |by| set(&params, &LaneSet { duck: by, ..LaneSet::default() });
             dip(Some(12.0));
             let mut ear = EarCtx { talk: Talk::default(), talking: talking.clone() };
-            let mut lane = LaneCtx { lane: Lane::new(48000.0), params: params.clone(), talking: talking.clone(), hears: Hears::default() };
+            let mut lane = LaneCtx { surround: None, cleaner: Cleaner::default(), lane: Lane::new(48000.0), params: params.clone(), talking: talking.clone(), hears: Hears::default() };
             let mut mic = |amp: f32| {
                 let mut s = hum(amp, 1);
                 // SAFETY: a live context, and as many samples as it says.
