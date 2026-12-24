@@ -2334,6 +2334,8 @@ Item {
             check("a note says so in plain words", shown(find("devicekept")) && find("devicekept:text").text.indexOf("“On device: Mic”") >= 0
                   && find("devicekept:text").text.indexOf("“My settings”") >= 0, find("devicekept:text").text)
             check("the note is tagged experimental", shown(find("devicekept:experimental")))
+            check("it says deleting it changes nothing only while another profile is in use",
+                  find("devicekept:text").text.indexOf("you're using another profile") > 0, find("devicekept:text").text)
             DeviceHub.select(win.devices.find((d) => d.serial === st.ownMic).id)
             check("the active profile still went on the Mic", near(v("mic.gain"), 12) && near(v("light.color1"), 0x3fe0ff), v("mic.gain"))
             find("devicekept:use").clicked()
