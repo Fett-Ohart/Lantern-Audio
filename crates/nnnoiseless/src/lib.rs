@@ -188,6 +188,23 @@ mod tests {
         }
     }
 
+    /// Once a sound has ended, only true silence is left to work on: the very
+    /// smallest numbers would take the processor far too long.
+    #[test]
+    fn nothing_tiny_is_left_after_a_sound_ends() {
+        let mut f = DenoiseFeatures::new();
+        let mut seed = 9;
+        let mut out = [0.0; FRAME_SIZE];
+        for turn in 0..220 {
+            let sound: Vec<f32> = (0..FRAME_SIZE).map(|_| if turn < 20 { noise(&mut seed) * 8000.0 } else { 0.0 }).collect();
+            f.shift_and_filter_input(&sound);
+            f.compute_frame_features();
+            f.frame_synthesis(&mut out);
+        }
+        assert!(f.is_silent());
+        assert!(out.iter().all(|x| *x == 0.0));
+    }
+
     #[test]
     fn steady_noise_goes_and_clear_starts_again() {
         let mut seed = 3;

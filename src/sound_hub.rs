@@ -1194,6 +1194,7 @@ impl qobject::SoundHub {
             return;
         }
         let went: Vec<usize> = (1..pw_config::CHANNELS.len()).filter(|i| m.gone[i + 1] && !self.rust().saved.mixer.gone[i + 1]).collect();
+        let surround_went = self.rust().saved.mixer.fx.surround && !m.fx.surround && self.rust().graph.by_name(&pw_config::surround_node()).is_some();
         self.as_mut().rs().saved.mixer = m;
         self.as_mut().rs().saved.keep_ways();
         self.save();
@@ -1204,12 +1205,35 @@ impl qobject::SoundHub {
         // Apps from a channel that went play in another one, which comes up
         // from silence: they may be louder there.
         let to = if went.is_empty() { None } else { self.rust().saved.stand_in() };
+        let surround_to = self.rust().saved.mixer.surround_channel();
+        let on_it = surround_went && self.rust().graph.apps().iter().any(|a| sg::on_surround(a));
         let mut job = self.sync_job();
         if let Job::Sync { gentle, .. } = &mut job {
-            *gentle = Gentle { climb, from_silence: to.into_iter().collect() };
+            *gentle = Gentle { climb, from_silence: to.into_iter().chain(surround_to.filter(|_| on_it)).collect() };
         }
         self.as_mut().send(job);
-        self.let_go(&went, to);
+        self.as_mut().let_go(&went, to);
+        if surround_went {
+            self.let_go_of_surround(surround_to);
+        }
+    }
+
+    /// The surround output was turned off: what plays into it goes to the
+    /// channel it was heard in, rather than straight to a device once the
+    /// output is gone.
+    fn let_go_of_surround(mut self: Pin<&mut Self>, to: Option<usize>) {
+        let g = &self.rust().graph;
+        let mut changes = Vec::new();
+        if g.configured_default == Some(pw_config::surround_node()) {
+            changes.push(Change::Default(Some(pw_config::channel_node(SYSTEM)).filter(|_| self.rust().saved.default_outputs)));
+        }
+        changes.extend(g.apps().iter().filter(|a| sg::on_surround(a)).map(|a| match to {
+            Some(c) => Change::Target { id: a.id, to: pw_config::channel_node(c) },
+            None => Change::Forget { id: a.id },
+        }));
+        for c in changes {
+            self.as_mut().send(Job::Change(c));
+        }
     }
 
     /// These channels were taken away: what plays into them moves to `to`,

@@ -4,7 +4,8 @@
 //! by the kind of app it is. Off until the person turns it on, and only for
 //! apps they haven't moved themselves.
 
-use crate::sound_graph::{Graph, Mixer, Node, app_heard_in};
+use crate::pw_config::surround_node;
+use crate::sound_graph::{Graph, Mixer, Node, app_channel, on_surround};
 use std::collections::BTreeMap;
 
 /// Channels by their place in `pw_config::CHANNELS`.
@@ -47,16 +48,21 @@ pub fn plan<'a>(g: &'a Graph, m: &Mixer, kept: &BTreeMap<String, usize>, left: &
         if m.names.get(ch + 1) != own.names.get(ch + 1) {
             continue;
         }
+        // On the surround output: where a game wants to be. Only the default
+        // output puts anything else there.
+        if on_surround(a) && (m.surround_channel() == Some(ch) || ch == GAME || g.configured_default != Some(surround_node())) {
+            continue;
+        }
         // On a channel already (moved in the desktop's sound settings):
         // that's a choice too, unless it's System, where the default output
         // puts everything.
-        if app_heard_in(a, m).is_some_and(|c| c != ch && c != 5) {
+        if app_channel(a).is_some_and(|c| c != ch && c != 5) {
             continue;
         }
         // Sent to an output of its own there, away from the default one:
         // a choice as well. (With the default unplugged there's no telling.)
         if let Some(d) = g.configured_default.as_deref().filter(|d| g.by_name(d).is_some())
-            && app_heard_in(a, m).is_none()
+            && app_channel(a).is_none()
             && !a.sends_to.iter().any(|t| t == d)
             && a.sends_to.iter().any(|t| g.outputs().iter().any(|o| o.name == *t))
         {
@@ -112,5 +118,18 @@ mod tests {
         assert!(sorted(&app, "alsa_output.unplugged"));
         app.sends_to.clear();
         assert!(sorted(&app, "alsa_output.speakers"));
+        // The surround output is a choice too, unless it's where everything
+        // goes.
+        app.sends_to = vec![surround_node()];
+        assert!(!sorted(&app, "alsa_output.speakers"));
+        let g = |app: &Node| Graph { nodes: vec![out(1, &surround_node()), app.clone()], configured_default: Some(surround_node()), ..Graph::default() };
+        let mut m = Mixer::default();
+        m.fx.surround = true;
+        assert_eq!(plan(&g(&app), &m, &BTreeMap::new(), &[]).len(), 1, "music isn't for the surround output");
+        app.app = "Game.exe".into();
+        for to in [5, 7] {
+            m.surround_to = to;
+            assert!(plan(&g(&app), &m, &BTreeMap::new(), &[]).is_empty(), "a game stays, wherever that's heard");
+        }
     }
 }

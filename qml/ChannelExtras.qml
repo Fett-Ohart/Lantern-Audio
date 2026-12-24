@@ -14,7 +14,7 @@ Panel {
     // The mic's own come from the device itself.
     readonly property bool mic: chan === 1
     readonly property bool main: chan === 0
-    height: 290
+    height: 310
 
     Row {
         x: 20; y: 16; spacing: 8
@@ -52,7 +52,7 @@ Panel {
 
     // A channel: the EQ, then the gate and the dipping.
     Item {
-        visible: !box.main && !box.mic; x: 20; y: 60; width: box.width - 40; height: 220
+        visible: !box.main && !box.mic; x: 20; y: 60; width: box.width - 40; height: 240
         Row {
             spacing: 10
             Txt { text: "EQ"; color: box.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
@@ -82,8 +82,8 @@ Panel {
         Column {
             objectName: "fx:restart"
             visible: SoundHub.rename_pending && SoundHub.state === "on"
-            x: 760; y: 148; width: 300; spacing: 8
-            Txt { width: parent.width; font.pixelSize: 12; color: box.t.dim; elide: Text.ElideRight
+            y: 174; width: 390; spacing: 8
+            Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: box.t.dim
                 text: qsTr("This needs a quick restart of your computer's sound.") }
             PillButton { objectName: "fx:restart:now"; text: qsTr("Restart sound now"); onClicked: SoundHub.restart_sound() }
         }
@@ -122,7 +122,7 @@ Panel {
             Toggle {
                 objectName: "fx:surround"
                 label: qsTr("Surround sound for headphones"); checked: MixState.surround && MixState.surroundAt === box.chan
-                help: qsTr("For games with 5.1 or 7.1 sound, so you hear where things are in plain headphones. It adds an output called Surround (Lantern Audio), which plays into this channel. Pick it in the game, or as your computer's output before you start the game, and set the game to 7.1. Music and videos are better on a normal channel. Turning it on or off needs a quick restart of your computer's sound. Your stream hears it the same way."); helpName: "surround"
+                help: qsTr("For games with 5.1 or 7.1 sound, so you hear where things are in plain headphones. It adds an output called Surround (Lantern Audio), which plays into this channel. Pick it in the game, or as your computer's output before you start the game, and set the game to 7.1. Music and videos are better on a normal channel, so if you make it your computer's output, put those apps on theirs. Turning it on or off needs a quick restart of your computer's sound. Your stream hears it the same way."); helpName: "surround"
                 onToggled: (on) => MixState.setSurround(box.chan, on)
             }
         }

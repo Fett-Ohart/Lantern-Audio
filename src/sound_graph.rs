@@ -948,7 +948,10 @@ pub fn plan(g: &Graph, m: &Mixer, mic: Option<&str>, listen: Option<&str>) -> Ve
     }
     // The surround output into its channel, for two ears or only mixed down.
     if let Some(n) = g.by_name(&format!("{}.out", pw_config::surround_route())) {
-        let to = m.surround_channel().map_or(off.clone(), pw_config::channel_node);
+        // (A channel that was only just added isn't there until the sound is
+        // restarted: another one until then, System if it can be.)
+        let there = |c: &usize| m.has_channel(*c) && g.by_name(&pw_config::channel_node(*c)).is_some();
+        let to = m.surround_channel().into_iter().chain([5]).chain(1..CHANNELS.len()).find(there).map_or(off.clone(), pw_config::channel_node);
         if n.sends_to != [to.clone()] {
             out.push(Change::Target { id: n.id, to });
         }
@@ -1272,17 +1275,24 @@ impl MicLevelLock {
 /// holds the apps already handled (by serial, as PipeWire hands a gone
 /// app's id to the next new node at once), so a move made elsewhere (say in
 /// KDE's sound settings) is left alone afterwards. An app on the surround
-/// output is in the channel that plays into (`surround`) already.
+/// output stays: it, or the person, picked that one for its 7.1 sound. Only
+/// what the default output put there goes to its own channel, unless that's
+/// the one the surround output plays into (`surround`) anyway.
 pub fn plan_apps(g: &Graph, apps: &BTreeMap<String, usize>, surround: Option<usize>, moved: &mut Vec<u64>) -> Vec<Change> {
     let mut out = Vec::new();
     for a in g.apps() {
         if moved.contains(&a.serial) {
             continue;
         }
+        // Not linked yet, so there's no telling if it's for the surround
+        // output: the next look will.
+        if a.sends_to.is_empty() && apps.contains_key(&a.app) && g.by_name(&pw_config::surround_node()).is_some() {
+            continue;
+        }
         moved.push(a.serial);
         if let Some(&ch) = apps.get(&a.app) {
             let to = pw_config::channel_node(ch);
-            if a.sends_to != [to.clone()] && !(on_surround(a) && surround == Some(ch)) {
+            if a.sends_to != [to.clone()] && !(on_surround(a) && (surround == Some(ch) || g.configured_default != Some(pw_config::surround_node()))) {
                 out.push(Change::Target { id: a.id, to });
             }
         }
@@ -1304,7 +1314,7 @@ pub fn retry_app_moves(g: &Graph, not_made: &[Change], moved: &mut Vec<u64>) {
 }
 
 /// An app that plays into the surround output.
-fn on_surround(a: &Node) -> bool {
+pub fn on_surround(a: &Node) -> bool {
     a.sends_to.iter().any(|t| *t == pw_config::surround_node())
 }
 
@@ -2080,8 +2090,21 @@ mod tests {
         assert_eq!((app_channel(a), app_heard_in(a, &m)), (None, Some(4)));
         let apps = |c| BTreeMap::from([("Steam game".to_string(), c)]);
         assert!(plan_apps(&g, &apps(4), m.surround_channel(), &mut vec![]).is_empty());
-        // One kept on another channel goes there.
+        // One kept on another channel stays too, unless only the default
+        // output put it there.
+        assert!(plan_apps(&g, &apps(2), m.surround_channel(), &mut vec![]).is_empty());
+        p.apply(&Change::Default(Some(pw_config::surround_node()))).unwrap();
+        let g = parse(&p.dump().unwrap());
+        assert!(plan_apps(&g, &apps(4), m.surround_channel(), &mut vec![]).is_empty());
         assert_eq!(plan_apps(&g, &apps(2), m.surround_channel(), &mut vec![]), [Change::Target { id: game, to: pw_config::channel_node(2) }]);
+        // Not linked anywhere yet: it waits for the next look.
+        let mut early = g.clone();
+        early.nodes.iter_mut().find(|n| n.id == game).unwrap().sends_to.clear();
+        let mut moved = vec![];
+        assert!(plan_apps(&early, &apps(2), m.surround_channel(), &mut moved).is_empty() && !moved.contains(&g.nodes.iter().find(|n| n.id == game).unwrap().serial));
+        // Its channel was added back and isn't loaded yet: another one.
+        p.graph.nodes.retain(|n| n.name != pw_config::channel_node(4));
+        assert_eq!(go(&mut p, &m), [pw_config::channel_node(5)]);
         let _ = std::fs::remove_file(&conf);
         // It comes back as saved, and an odd channel is left out.
         m.surround_to = 7;

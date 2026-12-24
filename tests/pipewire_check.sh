@@ -90,7 +90,7 @@ PY
 export XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/cfg"
 unset PIPEWIRE_REMOTE PULSE_SERVER || true
 cd "$work"
-export LIVE="$live" APP="$app"
+export LIVE="$live" APP="$app" REL="$rel"
 timeout 1200 dbus-run-session -- sh -c '
     # Take a pretend device away and wait until PipeWire says it has gone
     # (asks again if the first try missed it), so a later snapshot never
@@ -139,7 +139,8 @@ timeout 1200 dbus-run-session -- sh -c '
         pw-play --target lantern_audio.channel.chat longtone.wav > /dev/null 2>&1 & T=$!
         sleep 1
         LANTERN_FX_PROGRAM="$APP" "$LIVE" --ignored --exact --nocapture fx_engine::tests::live_extras_on_a_real_pipewire > extras.txt 2>&1 || true
-        LANTERN_FX_PROGRAM="$APP" "$LIVE" --ignored --exact --nocapture fx_engine::tests::live_surround_and_noise_removal_on_a_real_pipewire > surround.txt 2>&1 || true
+        # (Too slow for the sound thread in a debug build.)
+        [ -n "$REL" ] && LANTERN_FX_PROGRAM="$APP" "$LIVE" --ignored --exact --nocapture fx_engine::tests::live_surround_and_noise_removal_on_a_real_pipewire > surround.txt 2>&1 || true
         # Recording, while the tone still plays into Chat.
         "$LIVE" --ignored --exact --nocapture recorder::tests::live_recording_on_a_real_pipewire > record.txt 2>&1 || true
         kill $T 2>/dev/null || true
@@ -269,6 +270,9 @@ for f, mark, what in [("capture.txt", "CAPTURE PASSED", "a capture keeps sound o
                       ("record.txt", "RECORD PASSED", "channels record into their own files, in step and without holes, and the replay keeps the last seconds"),
                       ("sounds.txt", "SOUNDS PASSED", "a sound button plays into its own channel only, and a bleep reaches the stream"),
                       ("mictest.txt", "MICTEST PASSED", "a mic test records the mic")]:
+    if f == "surround.txt" and not os.environ.get("REL"):
+        print("PIPEWIRE note  surround and noise removal weren't checked: that needs the release build")
+        continue
     m = open(f).read() if os.path.exists(f) else ""
     for line in m.splitlines():
         if line.startswith(("EXTRAS gap", "EXTRAS steady", "EXTRAS burst", "EXTRAS closing", "SURROUND ok")):

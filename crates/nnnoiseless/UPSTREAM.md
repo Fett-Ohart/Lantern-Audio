@@ -25,5 +25,8 @@ compare with upstream when pulling in their newer fixes.
   takes the place of once_cell.
 - `DenoiseState::clear` forgets what was heard without asking for memory, and
   the tables are made when a state is, not at the first sound.
-- Upstream's tests need sound files that aren't in the release; there are two
+- `Biquad::filter` rounds numbers under 1e-15 to 0: after a sound ended it
+  went on giving ever smaller ones, which made every frame of the silence
+  after it some twenty times as slow on common processors.
+- Upstream's tests need sound files that aren't in the release; there are three
   small ones of our own in `src/lib.rs`, and one in `src/fft.rs`.

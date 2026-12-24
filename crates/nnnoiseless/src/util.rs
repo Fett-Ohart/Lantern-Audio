@@ -64,6 +64,16 @@ where
         .map(|(x, (y, z))| (x, y, z))
 }
 
+/// Numbers far too small to hear become plain silence: many processors take a hundred times as
+/// long over the very smallest ones, and after a sound ends a filter would go on giving those.
+fn no_dust(x: f32) -> f32 {
+    if x.abs() < 1e-15 {
+        0.0
+    } else {
+        x
+    }
+}
+
 /// A basic high-pass filter.
 pub const BIQUAD_HP: Biquad = Biquad {
     a: [-1.99599, 0.99600],
@@ -100,9 +110,9 @@ impl Biquad {
         for (&x, y) in input.iter().zip(output) {
             let x64 = x as f64;
             let y64 = x64 + mem[0] as f64;
-            mem[0] = (mem[1] as f64 + (b0 * x64 - a0 * y64)) as f32;
-            mem[1] = (b1 * x64 - a1 * y64) as f32;
-            *y = y64 as f32;
+            mem[0] = no_dust((mem[1] as f64 + (b0 * x64 - a0 * y64)) as f32);
+            mem[1] = no_dust((b1 * x64 - a1 * y64) as f32);
+            *y = no_dust(y64 as f32);
         }
     }
 

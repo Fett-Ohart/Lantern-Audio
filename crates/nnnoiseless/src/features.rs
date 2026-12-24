@@ -54,6 +54,12 @@ const fn max(a: usize, b: usize) -> usize {
 }
 
 impl DenoiseFeatures {
+    /// Nothing but true silence is remembered of what was heard.
+    #[cfg(test)]
+    pub(crate) fn is_silent(&self) -> bool {
+        self.input_mem.iter().chain(&self.mem_hp_x).chain(&self.synthesis_mem).all(|x| *x == 0.0)
+    }
+
     /// Creates a new, empty, `DenoiseFeatures`.
     pub fn new() -> DenoiseFeatures {
         DenoiseFeatures {

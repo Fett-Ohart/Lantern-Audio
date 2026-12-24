@@ -569,6 +569,14 @@ mod tests {
         settle(&mut t, &mut r, &m, &[], "noise removal on");
         // (It takes some seconds to be sure of plain hiss.)
         let cleaned = ears(&music, 9000);
+        // The sound ends for a while (silence must not be hard work), and
+        // comes back.
+        let _ = p.kill();
+        let _ = p.wait();
+        std::thread::sleep(Duration::from_millis(4000));
+        assert!(t.extras_ok(), "SURROUND: the helper stopped in the silence");
+        let mut p = play(&crate::pw_config::channel_node(2), "hiss.wav", &[]);
+        std::thread::sleep(Duration::from_millis(700));
         m.fx.ch[3].clean = false;
         settle(&mut t, &mut r, &m, &[], "noise removal off");
         let after = ears(&music, 3000);

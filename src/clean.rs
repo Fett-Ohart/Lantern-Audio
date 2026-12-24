@@ -210,9 +210,10 @@ impl Cleaner {
 }
 
 /// Nothing but ordinary numbers reaches the model, and nothing far louder
-/// than sound can be.
+/// than sound can be. (Numbers too small to hear are silence: they'd take the
+/// processor many times as long.)
 fn clean(x: f32) -> f32 {
-    if x.is_finite() { x.clamp(-16.0, 16.0) } else { 0.0 }
+    if x.is_finite() && x.abs() > 1e-15 { x.clamp(-16.0, 16.0) } else { 0.0 }
 }
 
 #[cfg(test)]

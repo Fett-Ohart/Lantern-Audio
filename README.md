@@ -51,7 +51,9 @@ Linux.
   gets louder than you set.
 - **Surround sound for headphones:** an output for games with 5.1 or 7.1
   sound, turned into two ears so you hear where things are. Off until you
-  turn it on for a channel.
+  turn it on for a channel and restart your computer's sound (there's a
+  button). Then pick "Surround (Lantern Audio)" as the game's output, or as
+  your computer's before the game starts.
 - **Mixer setups:** keep the whole mixer under a name, like one for streaming
   and one for just you, and switch in one pick. What gets louder in your ears
   comes up in small steps.
