@@ -44,6 +44,9 @@ pub mod qobject {
         #[qproperty(QString, languages_json)]
         /// The welcome tour was seen (or skipped).
         #[qproperty(bool, welcome_done)]
+        /// Turn the light ring of every Mic and Studio off when Lantern
+        /// Audio closes (src/lights_out.rs). Off by default.
+        #[qproperty(bool, lights_out)]
         type AppSettings = super::AppSettingsRust;
 
         /// Write the current settings to disk.
@@ -96,6 +99,8 @@ pub struct Saved {
     /// Lantern Link's mutes (off by default).
     pub link_send_muted: bool,
     pub link_receive_muted: bool,
+    /// Light rings off when Lantern Audio closes (off by default).
+    pub lights_out: bool,
 }
 
 /// The name other PCs see when this one has none of its own.
@@ -306,6 +311,7 @@ impl Default for Saved {
             shortcut_keys: false,
             link_send_muted: false,
             link_receive_muted: false,
+            lights_out: false,
         }
     }
 }
@@ -355,6 +361,7 @@ pub fn load(path: &Path) -> Saved {
         shortcut_keys: on("shortcut_keys"),
         link_send_muted: on("link_send_muted"),
         link_receive_muted: on("link_receive_muted"),
+        lights_out: on("lights_out"),
     }
 }
 
@@ -379,6 +386,7 @@ pub fn store(path: &Path, s: &Saved) -> std::io::Result<()> {
         "shortcut_keys": s.shortcut_keys,
         "link_send_muted": s.link_send_muted,
         "link_receive_muted": s.link_receive_muted,
+        "lights_out": s.lights_out,
     });
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_string_pretty(&json)?)?;
@@ -412,6 +420,7 @@ pub struct AppSettingsRust {
     shortcut_keys: bool,
     link_send_muted: bool,
     link_receive_muted: bool,
+    lights_out: bool,
     /// Whether the login entry is there (src/autostart.rs). Not kept in
     /// the settings file: the entry itself is the setting.
     start_at_login: bool,
@@ -442,6 +451,7 @@ impl Default for AppSettingsRust {
             shortcut_keys: saved.shortcut_keys,
             link_send_muted: saved.link_send_muted,
             link_receive_muted: saved.link_receive_muted,
+            lights_out: saved.lights_out,
             start_at_login: crate::autostart::is_on(),
             started_at_login: std::env::var("LANTERN_LOGIN").is_ok_and(|v| v == "1"),
         }
@@ -466,6 +476,7 @@ impl qobject::AppSettings {
             shortcut_keys: *self.shortcut_keys(),
             link_send_muted: *self.link_send_muted(),
             link_receive_muted: *self.link_receive_muted(),
+            lights_out: *self.lights_out(),
         };
         if let Err(e) = store(&path, &s) {
             log::warn!("couldn't save settings to {}: {e}", path.display());
@@ -514,7 +525,7 @@ mod tests {
         let p = tmp("roundtrip");
         for t in THEMES {
             for demo in [false, true] {
-                let s = Saved { theme: t.into(), demo, language: "pt_BR".into(), welcome_done: demo, remote_control: !demo, shortcut_keys: demo, link_send_muted: demo, link_receive_muted: !demo, ..Saved::default() };
+                let s = Saved { theme: t.into(), demo, language: "pt_BR".into(), welcome_done: demo, remote_control: !demo, shortcut_keys: demo, link_send_muted: demo, link_receive_muted: !demo, lights_out: demo, ..Saved::default() };
                 store(&p, &s).unwrap();
                 assert_eq!(load(&p), s);
             }

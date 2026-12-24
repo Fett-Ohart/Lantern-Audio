@@ -47,6 +47,9 @@ pub mod qobject {
         #[qproperty(QString, mixes_json)]
         /// How often the devices were looked over after the computer woke.
         #[qproperty(i32, wakes)]
+        /// A device's own settings kept as a profile when it came in, once,
+        /// as JSON (see src/device_kept.rs); "" when there's nothing to say.
+        #[qproperty(QString, kept_json)]
         type DeviceHub = super::DeviceHubRust;
 
         /// "Check this device" on the picked Mic or Studio: looking only, or
@@ -307,6 +310,42 @@ pub mod qobject {
         /// seconds and on quit).
         #[qinvokable]
         fn save_profiles(self: Pin<&mut DeviceHub>);
+
+        // ---- src/device_kept.rs ----
+
+        /// Hide the note about a device's own settings kept as a profile.
+        #[qinvokable]
+        fn clear_kept(self: Pin<&mut DeviceHub>);
+
+        /// Self-test only: change a setting stored on a simulated Mic or
+        /// Studio, as another computer or app would. Only settings with one
+        /// view (not the EQ, gate or compressor). False without simulated
+        /// USB or for an unknown setting.
+        #[qinvokable]
+        fn sim_set_setting(self: Pin<&mut DeviceHub>, serial: &QString, key: &QString, value: f64) -> bool;
+
+        /// Self-test only: unplug a simulated device and plug it straight
+        /// back in, holding what it holds (and anything `sim_set_setting`
+        /// changed).
+        #[qinvokable]
+        fn sim_replug(self: Pin<&mut DeviceHub>, serial: &QString) -> bool;
+
+        // ---- src/lights_out.rs ----
+
+        /// The person's choice: light rings off when Lantern Audio closes.
+        #[qinvokable]
+        fn set_lights_out(self: Pin<&mut DeviceHub>, on: bool);
+
+        /// Lantern Audio is closing (Quit, or logging out): turn the light
+        /// rings off if that was chosen, never during a firmware job. How
+        /// many were turned off.
+        #[qinvokable]
+        fn lights_out_now(self: Pin<&mut DeviceHub>) -> i32;
+
+        /// Self-test only: whether a simulated Mic or Studio holds this
+        /// value for a setting (settings with one view only).
+        #[qinvokable]
+        fn sim_holds(self: &DeviceHub, serial: &QString, key: &QString, value: f64) -> bool;
     }
 
     impl cxx_qt::Threading for DeviceHub {}
@@ -380,6 +419,7 @@ pub struct DeviceHubRust {
     second_port_json: QString,
     mixes_json: QString,
     wakes: i32,
+    kept_json: QString,
     hub: Hub,
     usb: Option<UsbWatcher>,
     /// Listening for the computer waking up (see src/wake.rs).
@@ -419,6 +459,7 @@ impl Default for DeviceHubRust {
             second_port_json: QString::from("{\"known\":false,\"connected\":false,\"apps\":[],\"problem\":\"\"}"),
             mixes_json: QString::from("[]"),
             wakes: 0,
+            kept_json: QString::default(),
             hub: {
                 let mut hub = Hub::default();
                 if let Some(path) = crate::profiles::profiles_path() {
@@ -485,18 +526,18 @@ fn mute_every_mic(hub: &mut Hub, how: i32) -> i32 {
 }
 
 impl qobject::DeviceHub {
-    fn hub(&self) -> &Hub {
+    pub(crate) fn hub(&self) -> &Hub {
         &self.rust().hub
     }
 
-    fn hub_mut(self: Pin<&mut Self>) -> &mut Hub {
+    pub(crate) fn hub_mut(self: Pin<&mut Self>) -> &mut Hub {
         // SAFETY: Hub is Unpin; only the Qt side needs a stable address.
         unsafe { &mut self.rust_mut().get_unchecked_mut().hub }
     }
 
     /// Copy the hub's state into the Qt properties and bump `revision`.
     /// Changes waiting for a real device go to the USB thread here.
-    fn publish(mut self: Pin<&mut Self>) {
+    pub(crate) fn publish(mut self: Pin<&mut Self>) {
         let _ = self.as_mut().hub_mut().poll();
         self.as_mut().hub_mut().settle_places();
         let out = self.as_mut().hub_mut().take_outbox();
@@ -511,6 +552,10 @@ impl qobject::DeviceHub {
                     }
                 }
             }
+        }
+        if let Some(k) = self.as_mut().hub_mut().take_kept() {
+            let json = crate::device_kept::kept_json(&k);
+            self.as_mut().set_kept_json(QString::from(&json));
         }
         if let Some(note) = self.as_mut().hub_mut().take_notice() {
             // Cleared first so the same note shows again if it happens again.

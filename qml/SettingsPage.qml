@@ -23,6 +23,8 @@ Flickable {
     signal startAtLoginPicked(bool on)
     property bool ownTitleBar: true
     signal ownTitleBarPicked(bool on)
+    property bool lightsOut: false
+    signal lightsOutPicked(bool on)
     property var devices: []
     signal showTour()
     property bool shortcutKeys: false
@@ -224,6 +226,33 @@ Flickable {
                 name: "wake"; anchors.verticalCenter: parent.verticalCenter
                 text: qsTr("Some devices forget their settings while a computer sleeps. Lantern Audio only puts back what a device forgot, so anything you changed after waking stays. Headphones come back up a little at a time, phantom power asks first, and a Mix gets its screen and lights again. You only hear about it if something couldn't be put back.")
             }
+        }
+        // Light rings off at closing (src/lights_out.rs).
+        Row {
+            spacing: 8
+            width: parent.width
+            Toggle {
+                objectName: "lightsout"
+                anchors.verticalCenter: parent.verticalCenter
+                label: qsTr("Turn the light ring off when Lantern Audio closes")
+                checked: page.lightsOut
+                onToggled: (on) => page.lightsOutPicked(on)
+            }
+            Rectangle {
+                objectName: "lightsoutexperimental"
+                anchors.verticalCenter: parent.verticalCenter
+                width: lightsTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18)
+                Txt { id: lightsTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: page.t.accent2 }
+            }
+            Info {
+                name: "lightsout"; anchors.verticalCenter: parent.verticalCenter
+                text: qsTr("For a Beacn Mic or Studio. When you quit Lantern Audio or log out, their light rings go dark. Your profile keeps their brightness, so the lights come back when Lantern Audio starts again. Nothing changes while firmware is being updated or backed up.")
+            }
+        }
+        Txt {
+            objectName: "lightsoutnote"
+            width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.faint
+            text: qsTr("Not tried on real gear yet. If the lights stay on or don't come back, a bug report helps.")
         }
         Txt {
             visible: !page.trayWorks

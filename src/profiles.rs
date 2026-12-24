@@ -43,6 +43,9 @@ pub const MAX_ALL_SNAPSHOTS: usize = 100;
 /// The snapshot made by itself before going back to another one, so going
 /// back never loses anything. There's one, replaced each time.
 pub const BEFORE_GOING_BACK: &str = "Before going back";
+/// The start of a profile's name kept from a device's own settings ("On
+/// device: Mic"). One per kind of device, replaced each time.
+pub const ON_DEVICE: &str = "On device: ";
 
 /// What a backup file says it is, so a wrong file is turned down.
 const BACKUP_KIND: &str = "lantern-audio-profiles";
@@ -60,6 +63,11 @@ pub struct Profile {
     pub kinds: Kinds,
     /// Saved moments of this profile to go back to, oldest first.
     pub snapshots: Vec<Snapshot>,
+    /// Kept by itself from the settings a device of this kind ("mic",
+    /// "studio") held when it was plugged in (see
+    /// [`ProfileStore::keep_from_device`]). Renaming it makes it the
+    /// person's own, so it's never replaced after that.
+    pub from_device: Option<DeviceKind>,
 }
 
 /// A profile's settings as they were at one moment. The profile itself
@@ -202,11 +210,12 @@ fn kind_from_code(code: &str) -> Option<DeviceKind> {
 /// (the project owner's choice, Dec 16 2026). src/hub.rs raises headphones gently and
 /// asks before a profile turns phantom power on.
 ///
-/// Driverless mode on the Studio's second port isn't kept: it changes how
-/// the port shows up on the other computer, not how anything sounds, so a
-/// profile switch must never flip it.
+/// Driverless mode on the Studio's second port and the Mic's no-driver mode
+/// aren't kept (`beacn_model::USB_MODES`): they change how the device shows
+/// up over USB, not how anything sounds, so a profile switch must never
+/// flip them.
 pub fn keepable(kind: DeviceKind, key: &str) -> bool {
-    spec_for(kind, key).is_some() && !crate::beacn_model::SHOW_ONLY.contains(&key) && key != "studio.driverless"
+    spec_for(kind, key).is_some() && !crate::beacn_model::SHOW_ONLY.contains(&key) && !crate::beacn_model::USB_MODES.contains(&key)
 }
 
 /// Read one profile from JSON, keeping only known settings with valid
@@ -218,6 +227,7 @@ fn profile_from_json(v: &Value) -> Option<Profile> {
     }
     let mut p = Profile::new(&name);
     p.kinds = kinds_from_json(v);
+    p.from_device = v.get("from_device").and_then(Value::as_str).and_then(kind_from_code).filter(|k| k.has_audio());
     for snap in v.get("snapshots").and_then(Value::as_array).into_iter().flatten() {
         let Some(name) = snap.get("name").and_then(Value::as_str).map(clean_name) else { continue };
         let kinds = kinds_from_json(snap);
@@ -263,6 +273,9 @@ fn kinds_to_json(kinds: &Kinds) -> Value {
 
 fn profile_to_json(p: &Profile) -> Value {
     let mut j = json!({ "name": p.name, "settings": kinds_to_json(&p.kinds) });
+    if let Some(k) = p.from_device {
+        j["from_device"] = json!(k.code());
+    }
     if !p.snapshots.is_empty() {
         let list = p.snapshots.iter().map(|s| json!({ "name": s.name, "made": s.made, "settings": kinds_to_json(&s.kinds) }));
         j["snapshots"] = Value::Array(list.collect());
@@ -395,8 +408,10 @@ impl ProfileStore {
         let name = self.check_new_name(raw, None)?;
         let mut p = self.active().clone();
         p.name = name.clone();
-        // Snapshots are the old profile's own story.
+        // Snapshots are the old profile's own story, and a copy is the
+        // person's own.
         p.snapshots.clear();
+        p.from_device = None;
         self.profiles.push(p);
         self.active = self.profiles.len() - 1;
         self.dirty = true;
@@ -406,6 +421,10 @@ impl ProfileStore {
     pub fn rename(&mut self, old: &str, raw: &str) -> Result<String, &'static str> {
         let i = self.position(old).ok_or(msg::NO_SUCH)?;
         let name = self.check_new_name(raw, Some(i))?;
+        if self.profiles[i].name != name {
+            // Renamed, it's the person's own: never replaced by itself.
+            self.profiles[i].from_device = None;
+        }
         self.profiles[i].name = name.clone();
         self.dirty = true;
         Ok(name)
@@ -456,6 +475,70 @@ impl ProfileStore {
                 }
             }
         }
+    }
+
+    /// The name itself if it's free, else "Name (2)" and so on: cut so the
+    /// whole fits, and cleaned again (the cut can leave a space or half an
+    /// emoji). None when every number is taken.
+    fn free_name(&self, name: &str) -> Option<String> {
+        if self.position(name).is_none() {
+            return Some(name.to_string());
+        }
+        let numbered = |n: usize| {
+            let tail = format!(" ({n})");
+            let base: String = name.chars().take(MAX_NAME.saturating_sub(tail.chars().count())).collect();
+            clean_name(&format!("{}{tail}", clean_name(&base)))
+        };
+        (2..=MAX_PROFILES + 1).map(numbered).find(|n| self.position(n).is_none())
+    }
+
+    /// The profile kept from a kind of device's own settings, if there is
+    /// one.
+    #[cfg(test)]
+    pub fn from_device(&self, kind: DeviceKind) -> Option<&Profile> {
+        self.profiles.iter().find(|p| p.from_device == Some(kind))
+    }
+
+    /// Keep the settings a device held when it was plugged in, so nothing
+    /// is lost when the active profile goes on it. There's one such profile
+    /// for each kind of device ("On device: Mic"); its part for this device
+    /// is replaced each time, and the active profile stays active. It holds
+    /// only setting values, never a serial number, like every profile. The
+    /// mute is left out: it belongs to the whole profile, and keeping it
+    /// here would mute or unmute every mic when this profile is picked.
+    /// Returns the profile's name.
+    pub fn keep_from_device(&mut self, of: impl Into<Place>, values: &[(&str, f64)]) -> Result<String, &'static str> {
+        let place = of.into();
+        let kind = place.kind;
+        let mut kept = BTreeMap::new();
+        for (k, x) in values {
+            if *k == "mic.mute" || !keepable(kind, k) {
+                continue;
+            }
+            if let Some(Ok(v)) = spec_for(kind, k).map(|s| s.validate(*x)) {
+                kept.insert(k.to_string(), v);
+            }
+        }
+        if kept.is_empty() || !kind.has_audio() {
+            return Err(msg::SNAPSHOT_EMPTY);
+        }
+        let i = match self.profiles.iter().position(|p| p.from_device == Some(kind)) {
+            Some(i) => i,
+            None => {
+                if self.profiles.len() >= MAX_PROFILES {
+                    return Err(msg::TOO_MANY);
+                }
+                let short = kind.label().trim_start_matches("Beacn ");
+                let name = self.free_name(&format!("{ON_DEVICE}{short}")).ok_or(msg::TOO_MANY)?;
+                let mut p = Profile::new(&name);
+                p.from_device = Some(kind);
+                self.profiles.push(p);
+                self.profiles.len() - 1
+            }
+        };
+        self.profiles[i].kinds.insert(place.code(), kept);
+        self.dirty = true;
+        Ok(self.profiles[i].name.clone())
     }
 
     // ---- Snapshots of the active profile ----
@@ -561,22 +644,15 @@ impl ProfileStore {
                 left_out += 1;
                 continue;
             }
-            if self.position(&p.name).is_some() {
-                // "Name (2)": cut the name so the whole fits, and clean it
-                // again (the cut can leave a space or half an emoji).
-                let numbered = |n: usize| {
-                    let tail = format!(" ({n})");
-                    let base: String = p.name.chars().take(MAX_NAME.saturating_sub(tail.chars().count())).collect();
-                    clean_name(&format!("{}{tail}", clean_name(&base)))
-                };
-                match (2..=MAX_PROFILES + 1).map(numbered).find(|n| self.position(n).is_none()) {
-                    Some(n) => p.name = n,
-                    None => {
-                        left_out += 1;
-                        continue;
-                    }
+            match self.free_name(&p.name) {
+                Some(n) => p.name = n,
+                None => {
+                    left_out += 1;
+                    continue;
                 }
             }
+            // A restored copy is the person's own.
+            p.from_device = None;
             // Snapshots come along while there's room for them.
             let have: usize = self.profiles.iter().map(|p| p.snapshots.len()).sum();
             p.snapshots.truncate(MAX_ALL_SNAPSHOTS.saturating_sub(have));
@@ -737,7 +813,7 @@ mod tests {
             full.insert(kind.code().into(), all);
         }
         let snap = Snapshot { name: "x".repeat(MAX_NAME), made: u64::MAX, kinds: full.clone() };
-        let p = Profile { name: "x".repeat(MAX_NAME), kinds: full, snapshots: vec![snap] };
+        let p = Profile { name: "x".repeat(MAX_NAME), kinds: full, snapshots: vec![snap], from_device: None };
         let one = serde_json::to_string_pretty(&json!([[profile_to_json(&p)]])).unwrap().len() as u64;
         // `one` holds one profile and one snapshot, and there are at most as
         // many snapshots as profiles.
@@ -783,6 +859,48 @@ mod tests {
         s.switch("C").unwrap();
         assert_eq!(s.delete("B"), Ok(None));
         assert_eq!(s.active_name(), "C");
+    }
+
+    #[test]
+    fn a_device_s_own_settings_go_into_one_profile_per_kind_that_survives_a_restart_but_not_a_backup() {
+        let dir = tmp();
+        let path = dir.join("profiles.json");
+        let mut s = ProfileStore::load(path.clone());
+        s.record(DeviceKind::Mic, "mic.gain", 14.0);
+        let name = s.keep_from_device(DeviceKind::Mic, &[("mic.gain", 17.0), ("mic.mute", 1.0), ("studio.phantom", 1.0), ("light.brightness", 500.0)]).unwrap();
+        assert_eq!(name, "On device: Mic");
+        assert_eq!(s.active_name(), FIRST_PROFILE, "the active profile stays");
+        let kept = s.from_device(DeviceKind::Mic).unwrap();
+        assert_eq!(kept.values(DeviceKind::Mic), vec![("mic.gain".to_string(), 17.0)], "only known, valid settings, and no mute");
+        // A Studio gets its own; a second Mic its own part of the Mic's.
+        assert_eq!(s.keep_from_device(DeviceKind::Studio, &[("mic.gain", 40.0)]).unwrap(), "On device: Studio");
+        let second = Place { kind: DeviceKind::Mic, nth: 2 };
+        s.keep_from_device(second, &[("mic.gain", 6.0)]).unwrap();
+        assert_eq!(s.names().len(), 3);
+        assert!(s.keep_from_device(DeviceKind::Mic, &[("mic.mute", 1.0)]).is_err(), "nothing to keep");
+        assert!(s.keep_from_device(DeviceKind::Mix, &[("display.brightness", 40.0)]).is_err(), "a Mix keeps nothing of its own");
+        s.save().unwrap();
+        let back = ProfileStore::load(path.clone());
+        assert_eq!(back.from_device(DeviceKind::Mic).map(|p| p.name.as_str()), Some("On device: Mic"));
+        assert_eq!(back.from_device(DeviceKind::Mic).unwrap().values(second), vec![("mic.gain".to_string(), 6.0)]);
+        // A backup brings it back as the person's own profile.
+        let file = dir.join("backup.json");
+        back.backup(&file).unwrap();
+        let mut other = ProfileStore::in_memory(&[FIRST_PROFILE]);
+        other.restore(&file).unwrap();
+        assert!(other.from_device(DeviceKind::Mic).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_taken_name_or_a_full_list_is_handled_when_keeping_a_device_s_settings() {
+        let mut s = ProfileStore::in_memory(&[FIRST_PROFILE, "On device: Mic"]);
+        assert_eq!(s.keep_from_device(DeviceKind::Mic, &[("mic.gain", 9.0)]).unwrap(), "On device: Mic (2)", "the person's own profile isn't replaced");
+        assert!(!s.profiles[1].has_kind(DeviceKind::Mic));
+        let names: Vec<String> = (0..MAX_PROFILES).map(|i| format!("P{i}")).collect();
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut full = ProfileStore::in_memory(&refs);
+        assert_eq!(full.keep_from_device(DeviceKind::Mic, &[("mic.gain", 9.0)]), Err(msg::TOO_MANY));
     }
 
     #[test]

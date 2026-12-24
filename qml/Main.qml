@@ -188,7 +188,8 @@ ApplicationWindow {
     }
     // Recordings get finished and a bleeped mic comes back, however Lantern
     // Audio ends (logging out and "kill" come by onAboutToQuit).
-    function letGo() { MixState.settle(); SoundHub.finish(); Recording.finish() }
+    // Light rings off too, if that was chosen (src/lights_out.rs).
+    function letGo() { DeviceHub.lights_out_now(); MixState.settle(); SoundHub.finish(); Recording.finish() }
     Connections { target: Qt.application; function onAboutToQuit() { window.letGo() } }
     function quitApp() {
         quitting = true
@@ -242,6 +243,7 @@ ApplicationWindow {
 
     function startUp() {
         if (Theme.order.indexOf(settings.theme) >= 0) Theme.name = settings.theme
+        DeviceHub.set_lights_out(settings.lights_out)
         DeviceHub.set_demo_mode(settings.demo)
         DeviceHub.refresh()
         if (!diagnostics.selftest) instance.listen()
@@ -541,6 +543,8 @@ ApplicationWindow {
                 onStartInTrayPicked: (on) => { settings.start_in_tray = on; settings.save() }
                 ownTitleBar: settings.own_title_bar
                 onOwnTitleBarPicked: (on) => { settings.own_title_bar = on; settings.save() }
+                lightsOut: settings.lights_out
+                onLightsOutPicked: (on) => { settings.lights_out = on; settings.save(); DeviceHub.set_lights_out(on) }
             }
             LinkPage {
                 anchors.fill: parent; visible: window.page === 7
@@ -600,6 +604,15 @@ ApplicationWindow {
                         PillButton { objectName: "phantomask:on"; text: qsTr("Turn it on"); primary: true; onClicked: { window.focusPast(phantomAsk); DeviceHub.answer_phantom(true) } }
                     }
                 }
+            }
+            // A device came in with settings of its own: kept as a profile.
+            DeviceKept {
+                id: deviceKept
+                z: 5
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.top: parent.top; anchors.topMargin: 20
+                width: Math.min(parent.width - 48, 480)
+                onLeaving: window.focusPast(deviceKept)
             }
             // A profile raising headphone volume does it a little at a time.
             Timer { interval: 120; repeat: true; running: DeviceHub.ramping; onTriggered: DeviceHub.step_ramp() }

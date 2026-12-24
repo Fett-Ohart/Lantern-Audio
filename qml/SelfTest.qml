@@ -185,6 +185,8 @@ Item {
     property string simMix: ""
     // The computer sleeping and waking.
     property string wakeMic: ""
+    property string ownMic: ""
+    property real ringWas: 0
     property int wakesBefore: 0
     property var mixBefore: ({})
     function deck() { return JSON.parse(MixDeck.state_json(DeviceHub.current_id)) }
@@ -2149,6 +2151,7 @@ Item {
         waitFor("it shows up and is read", function () { var d = win.devices.find((d) => d.serial === st.wakeMic); return d && d.error === "" && d.writable && !DeviceHub.scanning },
                 function () { return JSON.stringify(win.devices) })
         step("", function () {
+            check("a Mic the profile has nothing for fills it, and nothing is kept", DeviceHub.kept_json === "" && !shown(find("devicekept")), DeviceHub.kept_json)
             DeviceHub.select(win.devices.find((d) => d.serial === st.wakeMic).id)
             check("its settings can be changed", DeviceHub.set_value("mic.gain", 17) && DeviceHub.set_value("light.mode", 1))
         })
@@ -2176,6 +2179,100 @@ Item {
         wait(); wait()
         step("", function () { check("the Mic can be unplugged", DeviceHub.sim_unplug(st.wakeMic)) })
         waitFor("and it's gone", function () { return !win.devices.some((d) => d.serial === st.wakeMic) })
+
+        // A Mic that comes in holding settings of its own keeps them as a
+        // profile before the active one goes on it (src/hub.rs keep_own).
+        step("a Mic with settings of its own", function () { st.ownMic = DeviceHub.sim_plug("mic") })
+        waitFor("it shows up and is read", function () { var d = win.devices.find((d) => d.serial === st.ownMic); return d && d.writable && !DeviceHub.scanning })
+        wait(); wait()
+        step("", function () {
+            check("a new Mic with its own light style is kept again", DeviceHub.kept_json !== "" && shown(find("devicekept")), DeviceHub.kept_json)
+            find("devicekept:ok").clicked()
+            check("OK closes the note", DeviceHub.kept_json === "" && !shown(find("devicekept")))
+            check("still one kept profile for Mics", JSON.parse(DeviceHub.profiles_json).filter((n) => n.indexOf("On device") === 0).length === 1, DeviceHub.profiles_json)
+            check("its gain can be changed as another computer would", DeviceHub.sim_set_setting(st.ownMic, "mic.gain", 5)
+                  && DeviceHub.sim_set_setting(st.ownMic, "light.color1", 0x123456) && !DeviceHub.sim_set_setting(st.ownMic, "eq.band1.gain", 1))
+            check("and it's plugged in again", DeviceHub.sim_replug(st.ownMic))
+        })
+        waitFor("its own settings are kept as a profile", function () { return DeviceHub.kept_json !== "" && !DeviceHub.scanning }, function () { return DeviceHub.kept_json })
+        wait(); wait()
+        step("", function () {
+            var names = JSON.parse(DeviceHub.profiles_json)
+            check("the kept profile is in the list", names.indexOf("On device: Mic") >= 0 && DeviceHub.active_profile === "My settings", DeviceHub.profiles_json)
+            check("a note says so in plain words", shown(find("devicekept")) && find("devicekept:text").text.indexOf("“On device: Mic”") >= 0
+                  && find("devicekept:text").text.indexOf("“My settings”") >= 0, find("devicekept:text").text)
+            check("the note is tagged experimental", shown(find("devicekept:experimental")))
+            DeviceHub.select(win.devices.find((d) => d.serial === st.ownMic).id)
+            check("the active profile still went on the Mic", near(v("mic.gain"), 12) && near(v("light.color1"), 0x3fe0ff), v("mic.gain"))
+            find("devicekept:use").clicked()
+            check("using those settings picks the kept profile and closes the note", DeviceHub.active_profile === "On device: Mic" && !shown(find("devicekept"))
+                  && near(v("mic.gain"), 5) && near(v("light.color1"), 0x123456), DeviceHub.active_profile + " " + v("mic.gain"))
+            check("going back to your own profile", DeviceHub.switch_profile("My settings") && near(v("mic.gain"), 12))
+        })
+        waitFor("the profile has finished going on", function () { return !DeviceHub.ramping })
+        wait(); wait()
+        step("plugged in again as the profile left it", function () { DeviceHub.sim_replug(st.ownMic) })
+        waitFor("it's read again", function () { var d = win.devices.find((d) => d.serial === st.ownMic); return d && d.writable && !DeviceHub.scanning })
+        wait(); wait()
+        step("", function () {
+            check("a device that matches the profile says nothing", DeviceHub.kept_json === "" && !shown(find("devicekept")), DeviceHub.kept_json)
+            check("the kept profile can be deleted", DeviceHub.delete_profile("On device: Mic"))
+            DeviceHub.select(win.devices.find((d) => d.serial === st.ownMic).id)
+            win.page = 3; st.pageItem(3).tab = 0
+        })
+        wait(); wait()
+        // The Mic's no-driver mode (USB compliance mode).
+        step("no-driver mode on the Mic page", function () {
+            var mp = st.pageItem(3), sec = findIn(mp, "section:nodriver"), sw = findIn(mp, "nodriver:switch")
+            check("the Mic offers no-driver mode, tagged experimental", shown(sec) && sec.experimental && shown(findIn(mp, "nodriver:note")))
+            check("it's off, the Mic's own way", sw && !sw.checked && v("mic.driverless") === 0)
+            sw.flip()
+            check("turning it on asks first and changes nothing yet", shown(findIn(mp, "nodriver:ask")) && v("mic.driverless") === 0)
+            findIn(mp, "nodriver:no").clicked()
+            check("keeping it as it is changes nothing", !shown(findIn(mp, "nodriver:ask")) && v("mic.driverless") === 0)
+            sw.flip()
+            findIn(mp, "nodriver:yes").clicked()
+            check("saying yes turns it on", v("mic.driverless") === 1 && !shown(findIn(mp, "nodriver:ask")) && sw.checked)
+            check("a Reset of the Mic's settings leaves it", DeviceHub.reset_group("usb") === 0 && v("mic.driverless") === 1)
+            DeviceHub.save_profiles()
+            check("profiles never keep it", diagnostics.saved_profiles().indexOf("mic.driverless") < 0)
+        })
+        wait(); wait()
+        step("", function () {
+            var mp = st.pageItem(3)
+            findIn(mp, "nodriver:switch").flip()
+            findIn(mp, "nodriver:yes").clicked()
+            check("and off again", v("mic.driverless") === 0)
+            DeviceHub.select(win.devices.find((d) => d.kind === "studio").id)
+            check("a Studio doesn't show it", !shown(findIn(mp, "section:nodriver")))
+            win.page = 1
+            check("the Mic can be unplugged", DeviceHub.sim_unplug(st.ownMic))
+        })
+        waitFor("and it's gone", function () { return !win.devices.some((d) => d.serial === st.ownMic) })
+
+        // Light rings off when Lantern Audio closes (src/lights_out.rs).
+        step("light rings off at closing", function () {
+            DeviceHub.select(win.devices.find((d) => d.kind === "studio").id)
+            st.ringWas = v("light.brightness")
+            check("the Studio's ring is lit", st.ringWas > 0 && DeviceHub.sim_holds(st.simStudio, "light.brightness", st.ringWas), st.ringWas)
+            check("nothing goes dark unless it's chosen", DeviceHub.lights_out_now() === 0)
+            DeviceHub.set_lights_out(true)
+            check("closing turns the Studio's ring off", DeviceHub.lights_out_now() === 1)
+        })
+        waitFor("the Studio's ring is dark", function () { return DeviceHub.sim_holds(st.simStudio, "light.brightness", 0) })
+        step("Lantern Audio starts again", function () {
+            DeviceHub.save_profiles()
+            check("the profile keeps the ring's brightness", diagnostics.saved_profiles().indexOf("\"light.brightness\": " + st.ringWas) >= 0)
+            check("the Studio is plugged in afresh", DeviceHub.sim_replug(st.simStudio))
+        })
+        waitFor("the ring comes back as the profile says", function () { return DeviceHub.sim_holds(st.simStudio, "light.brightness", st.ringWas) && !DeviceHub.scanning })
+        wait(); wait()
+        step("", function () {
+            check("a ring Lantern Audio turned off isn't kept as the device's own", DeviceHub.kept_json === "", DeviceHub.kept_json)
+            DeviceHub.select(win.devices.find((d) => d.kind === "studio").id)
+            check("and it shows lit again", near(v("light.brightness"), st.ringWas))
+            DeviceHub.set_lights_out(false)
+        })
 
         // Firmware backup (read-only) from the simulated Studio.
         step("firmware backup", function () {
@@ -2545,6 +2642,12 @@ Item {
 
         // Profiles with a (simulated) real Studio
         step("profiles with a real device", function () {
+            // The Mics the firmware checks plugged in came with their own
+            // light style, so their settings were kept.
+            var kept = JSON.parse(DeviceHub.profiles_json).filter((n) => n.indexOf("On device: ") === 0)
+            check("new Mics' own settings went into one kept profile", kept.length === 1, DeviceHub.profiles_json)
+            kept.forEach((n) => DeviceHub.delete_profile(n))
+            DeviceHub.clear_kept()
             var names = JSON.parse(DeviceHub.profiles_json)
             check("your own profiles start with one", names.length === 1 && DeviceHub.active_profile === "My settings", DeviceHub.profiles_json)
             DeviceHub.save_profiles()
@@ -3325,6 +3428,15 @@ Item {
             check("window button choices are saved", saved.indexOf("\"close_action\": \"quit\"") >= 0
                   && saved.indexOf("\"minimize_action\": \"taskbar\"") >= 0 && saved.indexOf("\"start_in_tray\": true") >= 0, saved)
             check("the Settings page shows the choices", find("closeaction").currentIndex === 1 && find("minimizeaction").currentIndex === 1)
+        })
+        step("light rings at closing", function () {
+            var lo = find("lightsout")
+            check("turning the light ring off at closing is offered, off by default, tagged experimental",
+                  shown(lo) && !lo.checked && !settings.lights_out && shown(find("lightsoutexperimental")) && shown(find("lightsoutnote")))
+            lo.flip()
+            check("it can be turned on, and is saved", settings.lights_out && lo.checked && diagnostics.saved_settings().indexOf("\"lights_out\": true") >= 0)
+            lo.flip()
+            check("and off again", !settings.lights_out && diagnostics.saved_settings().indexOf("\"lights_out\": false") >= 0)
         })
         shot("midnight-settings-tray-options")
         step("maximize", function () { find("tb:max").clicked() })
