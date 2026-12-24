@@ -183,6 +183,9 @@ Item {
 
     // ---- Mix and Mix Create ----------------------------------------------
     property string simMix: ""
+    // The computer sleeping and waking.
+    property string wakeMic: ""
+    property int wakesBefore: 0
     property var mixBefore: ({})
     function deck() { return JSON.parse(MixDeck.state_json(DeviceHub.current_id)) }
     function simState() { return JSON.parse(DeviceHub.sim_mix_state(simMix)) }
@@ -286,7 +289,7 @@ Item {
         step("", function () { DeviceHub.demo_unplug(DeviceHub.current_id); win.setDemo(false) })
 
         // A simulated Mix Create, through the whole USB path.
-        step("simulated Mix Create", function () { st.simMix = DeviceHub.sim_plug("mixcreate") })
+        step("simulated Mix Create", function () { st.simMix = DeviceHub.sim_plug("mixcreate:forgets") })
         waitFor("a Mix Create is found and stays open", function () { return win.devices.some((d) => d.serial === st.simMix && d.error === "") && simState().open },
                 function () { return JSON.stringify(win.devices) })
         step("", function () { DeviceHub.select(win.devices.find((d) => d.serial === st.simMix).id) })
@@ -315,6 +318,25 @@ Item {
         waitFor("brightness and your own light colours reach it", function () { var s = simState(); return s.brightness === 35 && s.buttons === 2 && closeTo(s.lights[0], "#102030") },
                 function () { return JSON.stringify(simState()) })
         shot("midnight-mix-simulated")
+        // The computer sleeps, and the Mix Create forgets its screen.
+        step("the computer sleeps", function () {
+            st.wakesBefore = DeviceHub.wakes
+            check("the simulated Mix Create forgets its screen and lights", DeviceHub.sim_sleep() === 1)
+            var s = simState()
+            check("it's dark after the sleep", !s.on && s.brightness === 0 && s.buttons === 0 && s.bands.every((b) => closeTo(b, "#000000")), JSON.stringify(s))
+        })
+        waitFor("after waking, its screen, lights and brightness come back by themselves", function () {
+            var s = simState()
+            return DeviceHub.wakes > st.wakesBefore && s.on && s.brightness === 35 && s.buttons === 2 && closeTo(s.lights[0], "#102030")
+                && [0, 1, 2, 3].every((k) => closeTo(s.bands[k], chanColor(4 + k)))
+        }, function () { return JSON.stringify(simState()) })
+        waitFor("it's read again", function () { return !DeviceHub.scanning })
+        step("after the wake", function () {
+            check("nothing is said about a normal wake", DeviceHub.notice === "" && !shown(find("devicenotice")), DeviceHub.notice)
+            check("Settings says it's experimental, with a (?)", find("wakeexperimental") !== null && find("info:wake") !== null
+                  && find("wakenote").text.indexOf("wakes from sleep") > 0)
+            check("its own settings stay as they were", near(v("display.brightness"), 35), v("display.brightness"))
+        })
         step("", function () {
             check("the simulated device got no broken pictures", simState().broken === 0 && !simState().locked, JSON.stringify(simState()))
             MixState.chans.setProperty(2, "you", st.mixBefore.you[2]); MixState.chans.setProperty(2, "stream", st.mixBefore.stream[2])
@@ -2098,6 +2120,39 @@ Item {
             check("the Studio takes changes again", DeviceHub.set_value("mic.gain", 30))
         })
         wait(); wait()
+
+        // After the computer sleeps: a Mic that forgot gets its settings back.
+        step("a Mic that forgets while the computer sleeps", function () { st.wakeMic = DeviceHub.sim_plug("mic:forgets") })
+        waitFor("it shows up and is read", function () { var d = win.devices.find((d) => d.serial === st.wakeMic); return d && d.error === "" && d.writable && !DeviceHub.scanning },
+                function () { return JSON.stringify(win.devices) })
+        step("", function () {
+            DeviceHub.select(win.devices.find((d) => d.serial === st.wakeMic).id)
+            check("its settings can be changed", DeviceHub.set_value("mic.gain", 17) && DeviceHub.set_value("light.mode", 1))
+        })
+        wait(); wait(); wait()
+        step("the computer sleeps", function () {
+            st.wakesBefore = DeviceHub.wakes
+            check("only the Mic that forgets forgot", DeviceHub.sim_sleep() === 1)
+        })
+        waitFor("after waking, the devices are read again by themselves", function () { return DeviceHub.wakes > st.wakesBefore && !DeviceHub.scanning })
+        wait(); wait()
+        step("read again after the wake", function () { DeviceHub.refresh() })
+        waitFor("Look again reads them afresh", function () { return !DeviceHub.scanning })
+        step("the Mic has its settings back", function () {
+            check("the Mic shown is the one that forgot", DeviceHub.current_kind === "mic" && win.devices.find((d) => d.id === DeviceHub.current_id).serial === st.wakeMic)
+            check("its settings are on the Mic itself again", near(v("mic.gain"), 17) && near(v("light.mode"), 1), v("mic.gain") + " " + v("light.mode"))
+            check("nothing is said about a normal wake", DeviceHub.notice === "", DeviceHub.notice)
+            DeviceHub.select(win.devices.find((d) => d.kind === "studio").id)
+            check("the Studio, which didn't forget, is as it was", near(v("mic.gain"), 30) && near(v("light.mode"), 1), v("mic.gain"))
+            // Back as it was, so the Mics plugged in later get the same
+            // profile as before.
+            DeviceHub.select(win.devices.find((d) => d.serial === st.wakeMic).id)
+            DeviceHub.set_value("mic.gain", 12); DeviceHub.set_value("light.mode", 0)
+        })
+        waitFor("its voice in the headphones has come back up", function () { return !DeviceHub.ramping })
+        wait(); wait()
+        step("", function () { check("the Mic can be unplugged", DeviceHub.sim_unplug(st.wakeMic)) })
+        waitFor("and it's gone", function () { return !win.devices.some((d) => d.serial === st.wakeMic) })
 
         // Firmware backup (read-only) from the simulated Studio.
         step("firmware backup", function () {

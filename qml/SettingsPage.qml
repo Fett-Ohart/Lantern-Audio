@@ -202,6 +202,29 @@ Flickable {
             text: page.loginError !== "" ? page.loginError
                 : qsTr("Starting at login keeps your profile on your devices whenever they're plugged in, with the window out of the way.")
         }
+        // Coming back after the computer sleeps (src/wake.rs). Nothing to
+        // set: it's said here because it changes the devices by itself.
+        Row {
+            spacing: 8
+            width: parent.width
+            Rectangle {
+                objectName: "wakeexperimental"
+                anchors.verticalCenter: parent.verticalCenter
+                width: wakeTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18)
+                Txt { id: wakeTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: page.t.accent2 }
+            }
+            Txt {
+                objectName: "wakenote"
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(parent.width - wakeTag.width - 16 - 40, 620)
+                wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.faint
+                text: qsTr("When your computer wakes from sleep, Lantern Audio puts your profile back on your Beacn gear by itself. Not tried on real gear yet.")
+            }
+            Info {
+                name: "wake"; anchors.verticalCenter: parent.verticalCenter
+                text: qsTr("Some devices forget their settings while a computer sleeps. Lantern Audio only puts back what a device forgot, so anything you changed after waking stays. Headphones come back up a little at a time, phantom power asks first, and a Mix gets its screen and lights again. You only hear about it if something couldn't be put back.")
+            }
+        }
         Txt {
             visible: !page.trayWorks
             width: parent.width; wrapMode: Text.WordWrap; color: page.t.danger; font.pixelSize: 12

@@ -45,6 +45,8 @@ pub mod qobject {
         /// The Mix and Mix Creates that work now, with their settings
         /// (see `Hub::mixes_json`), for MixDeck.
         #[qproperty(QString, mixes_json)]
+        /// How often the devices were looked over after the computer woke.
+        #[qproperty(i32, wakes)]
         type DeviceHub = super::DeviceHubRust;
 
         /// "Check this device" on the picked Mic or Studio: looking only, or
@@ -243,6 +245,13 @@ pub mod qobject {
         #[qinvokable]
         fn sim_ignore_changes(self: Pin<&mut DeviceHub>, serial: &QString, on: bool) -> bool;
 
+        /// Self-test only: the computer sleeps and wakes. Simulated devices
+        /// with the "forgets" fault forget their settings, then everyone is
+        /// told at once, as after a real wake once things have settled.
+        /// The number of devices that forgot, or -1 without simulated USB.
+        #[qinvokable]
+        fn sim_sleep(self: Pin<&mut DeviceHub>) -> i32;
+
         /// Hide the note about a change a device didn't take.
         #[qinvokable]
         fn clear_notice(self: Pin<&mut DeviceHub>);
@@ -370,8 +379,11 @@ pub struct DeviceHubRust {
     check_report: QString,
     second_port_json: QString,
     mixes_json: QString,
+    wakes: i32,
     hub: Hub,
     usb: Option<UsbWatcher>,
+    /// Listening for the computer waking up (see src/wake.rs).
+    wake_heard: bool,
 }
 
 impl Drop for DeviceHubRust {
@@ -406,6 +418,7 @@ impl Default for DeviceHubRust {
             check_report: QString::default(),
             second_port_json: QString::from("{\"known\":false,\"connected\":false,\"apps\":[],\"problem\":\"\"}"),
             mixes_json: QString::from("[]"),
+            wakes: 0,
             hub: {
                 let mut hub = Hub::default();
                 if let Some(path) = crate::profiles::profiles_path() {
@@ -423,6 +436,7 @@ impl Default for DeviceHubRust {
                 hub
             },
             usb: None,
+            wake_heard: false,
         }
     }
 }
@@ -594,6 +608,61 @@ impl qobject::DeviceHub {
         });
         // SAFETY: as above.
         unsafe { self.as_mut().rust_mut().get_unchecked_mut().usb = Some(watcher) };
+        self.as_mut().hear_wakes();
+        self.publish();
+    }
+
+    /// Be told when the computer wakes up (once; the watcher starts here,
+    /// on the window's thread).
+    fn hear_wakes(mut self: Pin<&mut Self>) {
+        if self.rust().wake_heard {
+            return;
+        }
+        // SAFETY: a plain field; only the Qt side needs a stable address.
+        unsafe { self.as_mut().rust_mut().get_unchecked_mut().wake_heard = true };
+        let qt_thread = self.qt_thread();
+        crate::wake::on_wake(move || {
+            // A firmware job has the devices: nothing is read or redrawn
+            // until it's done.
+            if crate::fw_update::updating() || crate::firmware_switch::device_in_firmware_mode() {
+                return crate::wake::Heard::NotNow;
+            }
+            match qt_thread.queue(|hub| hub.woke()) {
+                Ok(()) => crate::wake::Heard::Done,
+                Err(_) => crate::wake::Heard::Gone,
+            }
+        });
+        crate::wake::start();
+    }
+
+    /// The computer woke up and things have settled. Every device is read
+    /// again at once: a Mic or Studio that forgot settings gets the active
+    /// profile's back (see `Hub::woke`), a Studio is asked about its second
+    /// port, and each Mix is sent its screen and lights again. Nothing is
+    /// said unless something couldn't be put back.
+    fn woke(mut self: Pin<&mut Self>) {
+        if crate::fw_update::updating() || crate::firmware_switch::device_in_firmware_mode() {
+            // Began in the meantime: once it's done, the devices are read
+            // again anyway.
+            return;
+        }
+        self.as_mut().hub_mut().woke();
+        let mixes = crate::mix_link::start_over_all();
+        log::info!("after waking: reading the devices again ({mixes} Mix screens to draw again)");
+        let n = *self.wakes();
+        self.as_mut().set_wakes(n.wrapping_add(1));
+        let running = self.rust().usb.as_ref().is_some_and(|w| w.running());
+        if !running {
+            // Starting to watch again reads them all.
+            self.refresh();
+            return;
+        }
+        // "Looking…" while they're read, as for Look again. A device check
+        // under way finishes first: the USB thread reads them only after it.
+        self.as_mut().set_scanning(true);
+        if let Some(w) = &self.rust().usb {
+            w.recheck();
+        }
         self.publish();
     }
 
@@ -951,6 +1020,13 @@ impl qobject::DeviceHub {
             .map(|d| d.set_faults(beacn_lib::sim::Faults { ignore_changes: on, ..Default::default() }))
             .count()
             > 0
+    }
+
+    pub fn sim_sleep(self: Pin<&mut Self>) -> i32 {
+        let Some(bus) = beacn_lib::sim::current() else { return -1 };
+        let forgot = bus.sleep_and_wake();
+        crate::wake::tell_now();
+        i32::try_from(forgot).unwrap_or(i32::MAX)
     }
 
     pub fn sim_mix_input(self: Pin<&mut Self>, serial: &QString, turn: bool, index: i32, value: i32) -> bool {
