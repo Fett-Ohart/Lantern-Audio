@@ -919,8 +919,9 @@ impl Hub {
     /// across the sleep, not unplugged by the person. A sleep not woken from
     /// (or that never happened) has no "after waking". While a device check
     /// runs the USB thread hears nothing else, so a reset at a wake that
-    /// came during a check is heard only once the check ends: the first
-    /// moments after waking are counted from then.
+    /// came during a check, or just before one began, is heard only once
+    /// the check ends: the first moments after waking are counted from
+    /// then.
     fn gone_across_sleep(&mut self, id: &str) -> bool {
         // Kept from when it was heard: it may have waited a long while
         // behind a device check.
@@ -928,7 +929,8 @@ impl Hub {
         let Some(slept) = self.sleep.began else { return false };
         let Some(woke) = self.sleep.woke.filter(|w| *w >= slept) else { return false };
         let heard = match self.check {
-            Some((from, until)) if from <= woke && until.is_none_or(|u| u >= woke) => until.unwrap_or_else(Instant::now).max(woke),
+            // Running at some time from the wake to the end of its first moments.
+            Some((from, until)) if from <= woke + RESET_AFTER_WAKE && until.is_none_or(|u| u >= woke) => until.unwrap_or_else(Instant::now).max(woke),
             _ => woke,
         };
         if heard.elapsed() >= WAKE_LOOK {
@@ -3192,6 +3194,34 @@ mod tests {
         h.check = ago(300).map(|from| (from, ago(200)));
         h.sleep_seen(crate::wake::Sleep { began: ago(40), woke: ago(30) });
         h.usb_gone("usb:1-2");
+        h.usb_found(real("1-2", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 9.0)])));
+        assert!(h.take_kept().is_some(), "its own settings are kept");
+    }
+
+    #[test]
+    fn a_reset_heard_after_a_check_started_just_after_waking_keeps_nothing() {
+        let ago = |s| Instant::now().checked_sub(Duration::from_secs(s));
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.usb_found(real("1-2", DeviceKind::Mic), Some(mic_settings()));
+        h.write("usb:1-1", "mic.gain", 15.0).unwrap();
+        take_all(&mut h, "usb:1-1");
+        // Woke 130 s ago; 2 s later the person started a check of the other
+        // Mic, and a second after that the first Mic lost power. Its going
+        // and coming back wait for the check, which ends now.
+        h.check = ago(128).map(|from| (from, None));
+        h.check_ended();
+        h.sleep_seen(crate::wake::Sleep { began: ago(131), woke: ago(130) });
+        h.usb_gone_at("usb:1-1", ago(127).unwrap());
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[("compressor.ratio", 7.0)])));
+        assert_eq!(h.take_kept(), None, "not settings of its own");
+        assert!(take_all(&mut h, "usb:1-1").contains(&"mic.gain".to_string()), "the profile goes on");
+        // A check started well after waking changes nothing: a swap during
+        // it is an ordinary plug-in.
+        h.check = ago(100).map(|from| (from, None));
+        h.check_ended();
+        h.sleep_seen(crate::wake::Sleep { began: ago(131), woke: ago(130) });
+        h.usb_gone_at("usb:1-2", ago(90).unwrap());
         h.usb_found(real("1-2", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 9.0)])));
         assert!(h.take_kept().is_some(), "its own settings are kept");
     }
