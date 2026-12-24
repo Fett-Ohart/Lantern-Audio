@@ -1856,10 +1856,11 @@ impl qobject::SoundHub {
         if !s.keep_defaults || !*self.enabled() {
             return;
         }
-        let output = (s.default_outputs && s.has_channel(SYSTEM)).then(|| pw_config::channel_node(SYSTEM));
-        let mic = s.default_mic.then(|| pw_config::mix_mic_node(VOICE_CHAT));
+        // The surround output, while it's on, is one of ours the person may
+        // pick: left alone (see `SoundSaved::keep_wants`).
+        let (output, also_output, mic) = s.keep_wants();
         let mut keep = std::mem::take(&mut self.as_mut().rs().keep);
-        let (changes, gave_up) = keep.plan(&self.rust().graph, output.as_deref(), mic.as_deref(), Instant::now());
+        let (changes, gave_up) = keep.plan_allowing(&self.rust().graph, output.as_deref(), also_output.as_deref(), mic.as_deref(), Instant::now());
         self.as_mut().rs().keep = keep;
         for c in changes {
             log::info!("putting back the {} Lantern Audio was asked to keep", c.kind());

@@ -1267,6 +1267,50 @@ Item {
         step("", function () { SoundHub.selftest_outside_default(true, "alsa_input.usb-Beacn_Studio_LA0001-00.Link__Line1__source") })
         waitFor("and so does the Voice chat mic, never the Link mic", function () { return SoundHub.default_mic_now() === "lantern_audio.mic.voicechat" },
                 function () { return SoundHub.default_mic_now() }, 140)
+        // With surround on too, the person picking its output as the
+        // computer's output is left alone; something else picking the
+        // speakers still isn't.
+        step("keeping the defaults with surround on", function () {
+            st.pageBefore = win.page
+            win.page = 2
+            MixState.selected = 5
+            find("fx:surround").flip()
+            check("surround goes on with keeping the defaults on", MixState.surround && SoundHub.keep_defaults && SoundHub.default_outputs)
+            check("the help for keeping the defaults says Surround is left alone", find("info:keepdefaults").text.indexOf("Surround (Lantern Audio), while it's on") > 0, find("info:keepdefaults").text)
+        })
+        waitFor("surround asks for a restart", function () { return SoundHub.rename_pending }, function () { return SoundHub.rename_pending + " " + SoundHub.state })
+        step("", function () { SoundHub.restart_sound() })
+        waitFor("and works after it, the System channel still the output", function () {
+            return SoundHub.state === "on" && !SoundHub.rename_pending && SoundHub.extras === "surround" && SoundHub.default_output() === "lantern_audio.channel.system"
+        }, function () { return SoundHub.state + " " + SoundHub.extras + " " + SoundHub.default_output() }, 140)
+        step("", function () { SoundHub.selftest_outside_default(false, "lantern_audio.surround") })
+        waitFor("the person picks Surround as the computer's output", function () { return SoundHub.default_output() === "lantern_audio.surround" },
+                function () { return SoundHub.default_output() })
+        // As above: a report after a look asked for now comes after anything
+        // done about the change.
+        step("", function () { st.keepRev = SoundHub.revision; SoundHub.selftest_look() })
+        waitFor("it isn't put back", function () {
+            return SoundHub.revision >= st.keepRev + 1 && SoundHub.default_output() === "lantern_audio.surround"
+        }, function () { return SoundHub.default_output() }, 140)
+        step("", function () { st.keepRev = SoundHub.revision; SoundHub.selftest_look() })
+        waitFor("nor at the next look, and nothing is said", function () {
+            return SoundHub.revision >= st.keepRev + 1 && SoundHub.default_output() === "lantern_audio.surround" && SoundHub.problem === ""
+        }, function () { return SoundHub.default_output() + " " + SoundHub.problem }, 140)
+        step("", function () { SoundHub.selftest_outside_default(false, "alsa_output.pci-0000_00_1f.3.analog-stereo") })
+        waitFor("but the speakers picked by something else still give way to System", function () { return SoundHub.default_output() === "lantern_audio.channel.system" },
+                function () { return SoundHub.default_output() }, 140)
+        step("", function () {
+            check("and the default mic is still the Voice chat mic, never the Link mic", SoundHub.default_mic_now() === "lantern_audio.mic.voicechat", SoundHub.default_mic_now())
+            MixState.selected = 5
+            find("fx:surround").flip()
+            check("surround off again", !MixState.surround)
+        })
+        waitFor("which asks for a restart too", function () { return SoundHub.rename_pending && SoundHub.extras === "" }, function () { return SoundHub.rename_pending + " " + SoundHub.extras })
+        step("", function () { SoundHub.restart_sound() })
+        waitFor("and then the surround output is gone", function () {
+            return SoundHub.state === "on" && !SoundHub.rename_pending && SoundHub.saved_config().indexOf("Surround (Lantern Audio)") < 0 && SoundHub.default_output() === "lantern_audio.channel.system"
+        }, function () { return SoundHub.state + " " + SoundHub.rename_pending + " " + SoundHub.default_output() }, 140)
+        step("", function () { win.page = st.pageBefore })
         step("", function () { find("keepdefaults").flip(); SoundHub.selftest_outside_default(false, "alsa_output.pci-0000_00_1f.3.analog-stereo") })
         waitFor("turned off again, it stops", function () { return !SoundHub.keep_defaults && SoundHub.default_output() === "alsa_output.pci-0000_00_1f.3.analog-stereo" },
                 function () { return SoundHub.default_output() })

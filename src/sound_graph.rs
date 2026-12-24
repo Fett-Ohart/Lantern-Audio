@@ -820,6 +820,19 @@ impl SoundSaved {
     pub fn has_channel(&self, c: usize) -> bool {
         self.mixer.has_channel(c)
     }
+
+    /// What "Keep putting them back" keeps, as node names: the output to
+    /// put back (the System channel), another output left alone when the
+    /// person picks it (the surround output, while it's on), and the mic to
+    /// put back (the Voice chat mix's; never the Link mic).
+    pub fn keep_wants(&self) -> (Option<String>, Option<String>, Option<String>) {
+        const SYSTEM: usize = 5;
+        const VOICE_CHAT: usize = 2;
+        let output = (self.default_outputs && self.has_channel(SYSTEM)).then(|| pw_config::channel_node(SYSTEM));
+        let surround = output.as_ref().and(self.mixer.layout(None, None).surround).map(|_| pw_config::surround_node());
+        let mic = self.default_mic.then(|| pw_config::mix_mic_node(VOICE_CHAT));
+        (output, surround, mic)
+    }
 }
 
 /// Inputs that can be played into a channel: real ones, but never the mic
@@ -917,14 +930,29 @@ impl KeepDefaults {
     /// What to put back now, for the output (`output`: the System channel's
     /// node name, when that choice is on) and the mic (`mic`: the Voice chat
     /// mic's). The second answer is true when one was just let be.
+    #[cfg(test)]
     pub fn plan(&mut self, g: &Graph, output: Option<&str>, mic: Option<&str>, now: Instant) -> (Vec<Change>, bool) {
+        self.plan_allowing(g, output, None, mic, now)
+    }
+
+    /// The same, with another output that's left alone when the person
+    /// picks it (`also_output`: the surround output, while it's on). It's
+    /// one of Lantern Audio's own, so picking it isn't something else
+    /// changing the default.
+    pub fn plan_allowing(&mut self, g: &Graph, output: Option<&str>, also_output: Option<&str>, mic: Option<&str>, now: Instant) -> (Vec<Change>, bool) {
         let mut out = Vec::new();
         let mut gave_up = false;
+        let also_fine = |now_is: Option<&str>| {
+            also_output.is_some_and(|a| now_is == Some(a) && g.by_name(a).is_some_and(|n| n.class == "Audio/Sink"))
+        };
         let wants = [(output, g.configured_default.as_deref(), "Audio/Sink"), (mic, g.configured_mic.as_deref(), "Audio/Source")];
         for (i, (want, now_is, class)) in wants.into_iter().enumerate() {
             let Some(want) = want else { continue };
             // Not there yet (sound devices still starting): nothing to point at.
             if self.stopped[i] || now_is == Some(want) || g.by_name(want).is_none_or(|n| n.class != class) {
+                continue;
+            }
+            if i == 0 && also_fine(now_is) {
                 continue;
             }
             let put = &mut self.put[i];
@@ -3049,6 +3077,56 @@ mod tests {
         // Before Lantern Audio's devices are loaded there's nothing to point at.
         let mut bare = Pretend::new(None);
         assert!(KeepDefaults::default().plan(&graph(&mut bare), Some(&out), Some(&mic), t).0.is_empty());
+    }
+
+    /// "Keep putting them back" with surround on: the person picking the
+    /// surround output as the computer's output is left alone.
+    #[test]
+    fn kept_defaults_leave_the_surround_output_alone_while_its_on() {
+        let d = tmpdir("keepsurround");
+        let conf = d.join("50-lantern-audio.conf");
+        let mut s = SoundSaved { default_outputs: true, default_mic: true, keep_defaults: true, ..SoundSaved::default() };
+        s.mixer.fx.surround = true;
+        let mut p = Pretend::new(Some(conf.clone()));
+        let g = parse(&p.dump().unwrap());
+        pw_config::write_at(&conf, &s.mixer.layout(g.beacn_mic().map(|n| n.name.clone()), listening_device(&g, None))).unwrap();
+        p.restart().unwrap();
+        let graph = |p: &mut Pretend| parse(&p.dump().unwrap());
+        assert!(graph(&mut p).by_name(&pw_config::surround_node()).is_some(), "the surround output is there");
+        let (out, also, mic) = s.keep_wants();
+        assert_eq!((out.as_deref(), also.as_deref()), (Some(pw_config::channel_node(5).as_str()), Some(pw_config::surround_node().as_str())));
+        let plan = |k: &mut KeepDefaults, p: &mut Pretend, t| k.plan_allowing(&graph(p), out.as_deref(), also.as_deref(), mic.as_deref(), t);
+        let t = Instant::now();
+        let mut k = KeepDefaults::default();
+        // The person picks Surround again and again: never put back, never
+        // counted as something fighting.
+        p.apply(&Change::DefaultMic(Some(mic.clone().unwrap()))).unwrap();
+        for i in 0..20 {
+            p.apply(&Change::Default(Some(pw_config::surround_node()))).unwrap();
+            assert_eq!(plan(&mut k, &mut p, t + KEEP_WAIT * i), (vec![], false), "try {i}");
+        }
+        assert!(!k.stopped[0]);
+        // Something else picks the speakers: the System channel goes back.
+        p.apply(&Change::Default(Some("alsa_output.pci-0000_00_1f.3.analog-stereo".into()))).unwrap();
+        let (c, _) = plan(&mut k, &mut p, t + KEEP_WAIT * 21);
+        assert_eq!(c, [Change::Default(out.clone())]);
+        apply_all(&mut p, &c);
+        // The Link mic is still never the default: the Voice chat mic goes back.
+        p.apply(&Change::DefaultMic(Some("alsa_input.usb-Beacn_Studio_LA0001-00.Link__Line1__source".into()))).unwrap();
+        assert_eq!(plan(&mut k, &mut p, t + KEEP_WAIT * 22).0, [Change::DefaultMic(mic.clone())]);
+        // Allowing only ever covers an output: a mic named there isn't one.
+        let link_mic = "alsa_input.usb-Beacn_Studio_LA0001-00.Link__Line1__source";
+        p.apply(&Change::Default(Some(link_mic.into()))).unwrap();
+        let (c, _) = KeepDefaults::default().plan_allowing(&graph(&mut p), out.as_deref(), Some(link_mic), None, t);
+        assert_eq!(c, [Change::Default(out.clone())]);
+        // Surround off: nothing else is allowed.
+        s.mixer.fx.surround = false;
+        assert_eq!(s.keep_wants().1, None);
+        // Nor without the System channel kept as the output.
+        s.mixer.fx.surround = true;
+        s.default_outputs = false;
+        assert_eq!(s.keep_wants(), (None, None, mic.clone()));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
