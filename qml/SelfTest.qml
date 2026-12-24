@@ -971,6 +971,12 @@ Item {
         })
         waitFor("deleting a setup crossfades too", function () { return !MixState.fader.running && SoundHub.setup === "Main" && near(MixState.chans.get(3).you, 0.6) },
                 function () { return SoundHub.setup + " " + MixState.chans.get(3).you })
+        step("the sound extras are marked experimental", function () {
+            const tags = ["extras", "channels", "inputs", "addchannel", "setups", "record", "replay", "pads", "miclevellock", "soundextras"]
+            const missing = tags.filter((n) => { const x = find("exp:" + n); return x === null || x.children[0].text !== "Experimental" })
+            check("each sound extra has its Experimental tag", missing.length === 0, missing.join(" "))
+            check("the mixer setups say so too", shown(find("exp:setups")))
+        })
         step("", function () {
             find("crossfade").flip()
             check("the crossfade turns off", !SoundHub.crossfade && find("setuppick").count === 1)

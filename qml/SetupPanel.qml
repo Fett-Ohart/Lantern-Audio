@@ -30,7 +30,12 @@ Column {
         Txt { text: qsTr("Mixer setup"); font.weight: Font.DemiBold }
         Info {
             name: "setups"; anchors.verticalCenter: parent.verticalCenter
-            text: qsTr("Keeps the mixer's faders, mutes, routing and channel extras under a name, like one for streaming and one for just you. Changes you make go into the one you're using. Switching changes mutes too, so check your Mic channel after. Your devices' own settings are in Profile, and channel names stay the same everywhere.")
+            text: qsTr("Keeps the mixer's faders, mutes, routing and channel extras under a name, like one for streaming and one for just you. Changes you make go into the one you're using. Switching changes mutes too, so check your Mic channel after. Your devices' own settings are in Profile, and channel names stay the same everywhere. Experimental: only tried on a test sound system so far.")
+        }
+        Rectangle {
+            objectName: "exp:setups"
+            width: setTag.width + 16; height: 22; radius: 11; color: Qt.alpha(sp.t.accent2, 0.18); anchors.verticalCenter: parent.verticalCenter
+            Txt { id: setTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: sp.t.accent2 }
         }
     }
     Drop {

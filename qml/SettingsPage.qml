@@ -393,6 +393,16 @@ Flickable {
             }
         }
         Row {
+            visible: SoundHub.enabled; spacing: 8
+            Txt { text: qsTr("Extras"); font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+            Rectangle {
+                objectName: "exp:soundextras"
+                width: sndTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18); anchors.verticalCenter: parent.verticalCenter
+                Txt { id: sndTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: page.t.accent2 }
+            }
+            Txt { anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 11; color: page.t.dim; text: qsTr("Only tried on a test sound system so far, so give it a listen before you go live.") }
+        }
+        Row {
             visible: SoundHub.enabled; spacing: 10
             Toggle {
                 objectName: "keepdefaults"
