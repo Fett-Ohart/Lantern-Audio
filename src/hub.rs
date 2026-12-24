@@ -216,6 +216,11 @@ impl ScanBackend {
         }
     }
 
+    /// The number of the newest change queued so far.
+    fn last_seq(&self) -> u64 {
+        self.next_seq
+    }
+
     /// Changes sent and not yet answered.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn in_flight(&self) -> usize {
@@ -360,7 +365,17 @@ pub struct Hub {
     ports: HashMap<String, SecondPort>,
     /// The pretend second computers of pretend Studios, once changed.
     demo_ports: HashMap<String, SecondPort>,
+    /// Mics and Studios to look over when they're next read, because the
+    /// computer slept (see [`Hub::woke`]).
+    after_wake: Vec<String>,
+    /// The changes that put settings back after a wake: device, and the
+    /// first and last change number. One the device didn't take gets its
+    /// own note.
+    wake_sent: Vec<(String, u64, u64)>,
 }
+
+/// Said when a device didn't take back a setting after the computer woke.
+pub const NOT_BACK_AFTER_WAKE: &str = "After your computer woke up, a Beacn device didn't take back all of its settings. Pick your profile again, or unplug the device and plug it back in.";
 
 /// How much louder headphones get per step when a profile raises them.
 pub const RAMP_STEP_DB: f64 = 3.0;
@@ -567,13 +582,25 @@ impl Hub {
         // before ("Press Look again to read it again") still gets the
         // profile's value when it's read now.
         let known: Vec<&'static str> = if was_shown { self.scan.keys(&id).unwrap_or_default() } else { Vec::new() };
+        // Read for the first time since the computer woke up.
+        let woke = settings.is_some() && self.after_wake.contains(&id);
+        if settings.is_some() {
+            self.after_wake.retain(|d| *d != id);
+        }
         self.scan.upsert(info, settings);
         if let Some(dev) = self.scan.device(&id).filter(|d| d.writable) {
             let profile = self.profiles.active().clone();
             let place = self.place(&dev);
             if was_shown {
                 if profile.has_kind(place) {
-                    self.put_on(&dev, &profile, |k| !known.contains(&k));
+                    // After a sleep: what the device forgot comes back too.
+                    let forgot = if woke { self.forgotten(&dev, &profile) } else { Vec::new() };
+                    let from = self.scan.last_seq();
+                    self.put_on(&dev, &profile, |k| !known.contains(&k) || forgot.iter().any(|f| f == k));
+                    if woke && self.scan.last_seq() > from {
+                        self.wake_sent.retain(|(d, ..)| *d != id);
+                        self.wake_sent.push((id.clone(), from + 1, self.scan.last_seq()));
+                    }
                 }
                 self.snapshot(&dev);
             } else if profile.has_kind(place) {
@@ -593,7 +620,18 @@ impl Hub {
 
     /// The USB thread's answers about changes it sent to one device.
     pub fn usb_sent(&mut self, id: &str, answers: Vec<Sent>) {
+        let wake = |seq: u64| self.wake_sent.iter().any(|(d, from, to)| d == id && (*from..=*to).contains(&seq));
+        let after_wake = answers.iter().any(|a| a.result.is_err() && wake(a.seq));
+        let last = answers.iter().map(|a| a.seq).max();
         self.scan.sent(id, answers);
+        if after_wake {
+            // Said once, in words about the wake rather than about a change
+            // the person made.
+            self.scan.notice = Some(NOT_BACK_AFTER_WAKE.to_string());
+        }
+        if let Some(last) = last {
+            self.wake_sent.retain(|(d, _, to)| d != id || *to > last);
+        }
         // A change the device didn't take was put back: keep the profile
         // matching what the device really holds, so it isn't tried again at
         // the next plug-in.
@@ -650,6 +688,8 @@ impl Hub {
     }
 
     pub fn usb_gone(&mut self, id: &str) {
+        self.after_wake.retain(|d| d != id);
+        self.wake_sent.retain(|(d, ..)| d != id);
         self.ports.remove(id);
         self.scan.remove(id);
         self.forget_places();
@@ -1483,6 +1523,46 @@ impl Hub {
         self.stop_rise(id, key);
     }
 
+    /// The computer slept and woke up. Every Mic and Studio showing its
+    /// settings is looked over when it's next read (the window reads them
+    /// all again at once): a setting it forgot, which reads as its default
+    /// while the profile says otherwise, gets the profile's value back, with
+    /// the same care as at a plug-in. Anything else that differs was changed
+    /// on the device after it woke, so it's kept and goes into the profile.
+    /// A device plugged in again across the sleep gets the whole profile, as
+    /// at any plug-in. Pretend devices never forget.
+    pub fn woke(&mut self) {
+        let shown: Vec<String> = self.scan.devices().into_iter().filter(|d| d.kind.has_audio() && d.writable && d.problem.is_none()).map(|d| d.id).collect();
+        for id in shown {
+            if !self.after_wake.contains(&id) {
+                self.after_wake.push(id);
+            }
+        }
+    }
+
+    /// True while some device is still to be looked over after a wake.
+    #[cfg(test)]
+    pub fn waking(&self) -> bool {
+        !self.after_wake.is_empty()
+    }
+
+    /// The settings a device forgot: they read as the device's own default
+    /// now, and the profile has something else for them.
+    fn forgotten(&mut self, dev: &DeviceInfo, profile: &Profile) -> Vec<String> {
+        let place = self.place(dev);
+        profile
+            .values(place)
+            .into_iter()
+            .filter(|(k, want)| {
+                let Some(spec) = spec_for(dev.kind, k) else { return false };
+                !APP_KEPT.contains(&k.as_str())
+                    && (want - spec.default).abs() > 1e-9
+                    && self.read(&dev.id, k).is_ok_and(|now| (now - spec.default).abs() <= 1e-9)
+            })
+            .map(|(k, _)| k)
+            .collect()
+    }
+
     /// A check of this device ended without everything being back as it was
     /// (see [`ScanBackend::distrust`]).
     pub fn distrust(&mut self, id: &str) {
@@ -2215,6 +2295,136 @@ mod tests {
         assert!(!h.take_outbox().is_empty());
     }
 
+    /// A Mic or Studio as it is after forgetting everything (its defaults),
+    /// with some settings changed on the device itself.
+    fn forgot(kind: DeviceKind, changed: &[(&str, f64)]) -> DeviceSettings {
+        let mut st = crate::beacn_model::default_settings(kind, beacn_lib::version::VersionNumber(1, 3, 2, 40));
+        for (k, v) in changed {
+            st.record(&crate::beacn_model::set_message(&st, k, *v).unwrap());
+        }
+        st
+    }
+
+    /// Answer every change waiting, as a device that takes them all.
+    fn take_all(h: &mut Hub, id: &str) -> Vec<String> {
+        let out = h.take_outbox();
+        let keys = out.iter().map(|o| o.change.key.clone()).collect();
+        h.usb_sent(id, out.iter().map(answer).collect());
+        keys
+    }
+
+    #[test]
+    fn after_a_sleep_what_a_device_forgot_comes_back_gently() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        for (k, v) in [("mic.gain", 15.0), ("eq.mode", 1.0), ("headphones.level", -8.0), ("mic.mute", 1.0)] {
+            h.write("usb:1-1", k, v).unwrap();
+        }
+        take_all(&mut h, "usb:1-1");
+        h.woke();
+        assert!(h.waking());
+        // Read again after waking: it forgot it all.
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[])));
+        assert!(!h.waking());
+        let sent = take_all(&mut h, "usb:1-1");
+        assert_eq!(sent.first().map(String::as_str), Some("eq.mode"), "the view first: {sent:?}");
+        assert!(sent.iter().any(|s| s == "mic.gain"), "the gain is put back: {sent:?}");
+        assert!(h.read("usb:1-1", "headphones.level").unwrap() <= -20.0 + RAMP_STEP_DB, "the headphones don't jump back up");
+        assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(15.0));
+        // (The mute is the app's own, kept through the sleep.)
+        assert_eq!(h.read("usb:1-1", "mic.mute"), Ok(1.0));
+        assert!(h.ramping(), "the headphones climb back a step at a time");
+        let mut steps = 0;
+        while h.ramping() {
+            let before = h.read("usb:1-1", "headphones.level").unwrap();
+            h.step_ramp();
+            take_all(&mut h, "usb:1-1");
+            let after = h.read("usb:1-1", "headphones.level").unwrap();
+            assert!(after - before <= RAMP_STEP_DB + 1e-9, "{before} to {after}");
+            steps += 1;
+            assert!(steps < 20);
+        }
+        assert_eq!(h.read("usb:1-1", "headphones.level"), Ok(-8.0));
+        let p = h.shown_profiles().active().values(DeviceKind::Mic);
+        assert!(p.contains(&("headphones.level".into(), -8.0)) && p.contains(&("mic.gain".into(), 15.0)), "the profile is unchanged");
+        assert_eq!(h.take_notice(), None, "nothing to say about a normal wake");
+    }
+
+    #[test]
+    fn after_a_sleep_a_change_made_on_the_device_is_kept() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.write("usb:1-1", "mic.gain", 15.0).unwrap();
+        h.write("usb:1-1", "headphones.level", -30.0).unwrap();
+        take_all(&mut h, "usb:1-1");
+        h.woke();
+        // Its headphone level was turned on the device after it woke, and
+        // its gain was forgotten.
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[("headphones.level", -45.0)])));
+        let sent = take_all(&mut h, "usb:1-1");
+        assert_eq!(sent, vec!["mic.gain".to_string()], "only what it forgot");
+        assert_eq!(h.read("usb:1-1", "headphones.level"), Ok(-45.0), "the person's own change stays");
+        assert!(h.shown_profiles().active().values(DeviceKind::Mic).contains(&("headphones.level".into(), -45.0)), "and goes into the profile");
+        // Only the first read after waking is looked over: later ones keep
+        // what the device holds, as Look again always does.
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[("headphones.level", -45.0)])));
+        assert!(h.take_outbox().is_empty(), "no fight with the device");
+        assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(12.0));
+    }
+
+    #[test]
+    fn after_a_sleep_nothing_is_sent_to_a_device_that_remembered() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.write("usb:1-1", "mic.gain", 15.0).unwrap();
+        take_all(&mut h, "usb:1-1");
+        h.woke();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[("mic.gain", 15.0)])));
+        assert!(h.take_outbox().is_empty());
+        assert!(!h.waking());
+    }
+
+    #[test]
+    fn after_a_sleep_phantom_power_asks_first_and_a_refusal_says_so_once() {
+        let mut h = Hub::default();
+        let studio = || real("1-5", DeviceKind::Studio);
+        h.usb_found(studio(), Some(forgot(DeviceKind::Studio, &[])));
+        h.write("usb:1-5", "studio.phantom", 1.0).unwrap();
+        h.write("usb:1-5", "mic.gain", 40.0).unwrap();
+        take_all(&mut h, "usb:1-5");
+        h.woke();
+        h.usb_found(studio(), Some(forgot(DeviceKind::Studio, &[])));
+        assert!(h.phantom_question().is_some(), "phantom power going on asks first, as at a plug-in");
+        assert_eq!(h.read("usb:1-5", "studio.phantom"), Ok(0.0));
+        let out = h.take_outbox();
+        assert!(out.iter().all(|o| o.change.key != "studio.phantom"));
+        // The Studio doesn't take its gain back.
+        let refused = out.iter().map(|o| Sent { seq: o.seq, path: o.change.path.clone(), result: Err("no".into()) }).collect();
+        h.usb_sent("usb:1-5", refused);
+        assert_eq!(h.take_notice().as_deref(), Some(NOT_BACK_AFTER_WAKE));
+        assert_eq!(h.take_notice(), None, "said once");
+        // A later change by hand that isn't taken has the usual words.
+        h.write("usb:1-5", "mic.gain", 41.0).unwrap();
+        let out = h.take_outbox();
+        h.usb_sent("usb:1-5", out.iter().map(|o| Sent { seq: o.seq, path: o.change.path.clone(), result: Err("no".into()) }).collect());
+        assert!(h.take_notice().is_some_and(|n| n.starts_with("The Beacn Studio didn't take that change")));
+    }
+
+    #[test]
+    fn a_device_plugged_in_again_across_a_sleep_gets_the_whole_profile() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.write("usb:1-1", "mic.gain", 15.0).unwrap();
+        take_all(&mut h, "usb:1-1");
+        h.woke();
+        // USB was reset while asleep: it went and came back.
+        h.usb_gone("usb:1-1");
+        assert!(!h.waking());
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[])));
+        assert_eq!(take_all(&mut h, "usb:1-1"), vec!["mic.gain".to_string()]);
+        assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(15.0));
+    }
+
     #[test]
     fn a_device_read_for_the_first_time_after_a_problem_gets_the_profile() {
         let mut h = Hub::default();
@@ -2291,6 +2501,11 @@ mod tests {
         let mut waiting: Vec<Outgoing> = Vec::new();
         let names = ["Stream", "Quiet", "  Late night  ", "\u{1F3AE} Games", "A very long profile name that goes on and on"];
         for round in 0..10_000u32 {
+            // Now and then the computer sleeps (without using up a number,
+            // so the rest of the session stays the same).
+            if round % 97 == 13 {
+                h.woke();
+            }
             match rnd() % 16 {
                 0 => {
                     let k = kinds[(rnd() % 4) as usize];

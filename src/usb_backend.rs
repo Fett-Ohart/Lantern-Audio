@@ -1244,6 +1244,71 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_device_that_forgot_its_settings_in_a_sleep_gets_them_back() {
+        let _t = sim_turn();
+        let bus = sim::install();
+        let mic = bus.plug(parse_sim_list("mic:forgets").remove(0));
+        let other = bus.plug(parse_sim_list("studio").remove(0));
+        let (w, rx) = watch();
+        let mut hub = crate::hub::Hub::default();
+        let feed = |hub: &mut crate::hub::Hub, ev: Vec<UsbEvent>| {
+            for (d, st) in found_with_settings(&ev) {
+                hub.usb_found(d, st);
+            }
+        };
+        let send = |hub: &mut crate::hub::Hub| {
+            let out = hub.take_outbox();
+            let n = out.iter().map(|o| o.id.clone()).collect::<std::collections::HashSet<_>>().len();
+            w.write(out);
+            for _ in 0..n {
+                let (id, a) = next_sent(&rx);
+                hub.usb_sent(&id, a);
+            }
+        };
+        feed(&mut hub, until_settled(&rx));
+        let ids: Vec<(DeviceKind, String)> = hub.devices().into_iter().map(|d| (d.kind, d.id)).collect();
+        let id_of = |k: DeviceKind| ids.iter().find(|(kind, _)| *kind == k).unwrap().1.clone();
+        let (m, st) = (id_of(DeviceKind::Mic), id_of(DeviceKind::Studio));
+        hub.write(&m, "mic.gain", 17.0).unwrap();
+        hub.write(&m, "light.mode", 1.0).unwrap();
+        hub.write(&st, "mic.gain", 44.0).unwrap();
+        send(&mut hub);
+        // Where the simulated Mic keeps its gain.
+        let gain = {
+            let s = crate::beacn_model::default_settings(DeviceKind::Mic, mic.firmware());
+            beacn_model::set_message(&s, "mic.gain", 12.0).unwrap().to_beacn_key(mic.firmware())
+        };
+        let held = mic.register(gain);
+
+        // Asleep and awake: the Mic forgot, the Studio didn't.
+        assert_eq!(bus.sleep_and_wake(), 1);
+        assert_ne!(mic.register(gain), held, "the simulated Mic forgot its gain");
+        assert!(mic.is_plugged() && other.is_plugged(), "nothing was unplugged");
+        hub.woke();
+        w.recheck();
+        feed(&mut hub, until_settled(&rx));
+        let out = hub.take_outbox();
+        assert!(out.iter().all(|o| o.id == m), "nothing is sent to the Studio, which remembered: {out:?}");
+        let keys: Vec<&str> = out.iter().map(|o| o.change.key.as_str()).collect();
+        assert!(keys.contains(&"mic.gain") && keys.contains(&"light.mode"), "{keys:?}");
+        w.write(out);
+        let (id, a) = next_sent(&rx);
+        assert_eq!(id, m);
+        assert!(a.iter().all(|x| x.result.is_ok()), "{a:?}");
+        hub.usb_sent(&id, a);
+        assert_eq!(mic.register(gain), held, "the Mic holds its gain again");
+        // Read once more: it all stays, and nothing more is sent.
+        w.recheck();
+        feed(&mut hub, until_settled(&rx));
+        assert!(hub.take_outbox().is_empty());
+        assert_eq!(hub.read(&m, "mic.gain"), Ok(17.0));
+        assert_eq!(hub.read(&m, "light.mode"), Ok(1.0));
+        assert_eq!(hub.read(&st, "mic.gain"), Ok(44.0));
+        assert_eq!(hub.take_notice(), None);
+        sim::uninstall();
+    }
+
+    #[test]
     fn older_firmware_gives_the_older_headphone_eq() {
         let _t = sim_turn();
         let bus = sim::install();
