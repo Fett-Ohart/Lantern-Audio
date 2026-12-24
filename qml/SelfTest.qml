@@ -557,6 +557,14 @@ Item {
             check("a ready-made EQ goes on", MixState.eqPresetOf(2) === 2 && MixState.fx.ch[2].eq[3] === 4)
             find("fx:gate").flip(); find("fx:duck").flip(); find("fx:clean").flip()
             check("background noise comes out of only this channel", MixState.fx.ch[2].clean && !MixState.fx.ch[3].clean)
+            // As the helper does (src/clean.rs, src/fx.rs): every extra's way
+            // stays until the sound devices are off, noise removal's own
+            // part only until the helper starts again with Lantern Audio.
+            var eh = find("info:extras").text, ch = find("info:clean").text
+            check("the panel's help says which delay goes when", eh.indexOf("until the sound devices are turned off in Settings") > 0
+                  && eh.indexOf("Removing background noise adds a little more delay of its own, and that part goes sooner, when Lantern Audio opens again") > 0, eh)
+            check("and noise removal's help says the same of its own part", ch.indexOf("a little later than the other extras do") > 0
+                  && ch.indexOf("That extra bit stays after you turn it off, until Lantern Audio opens again") > 0, ch)
             check("surround starts off", !MixState.surround && !find("fx:surround").checked && !shown(find("fx:restart")))
             find("fx:gateAt").setValue(-52); find("fx:duckBy").setValue(100)
             check("the gate and the dip are kept, within limits", MixState.fx.ch[2].gate && MixState.fx.ch[2].duck && MixState.fx.ch[2].gateAt === -52 && MixState.fx.ch[2].duckBy === 30)
