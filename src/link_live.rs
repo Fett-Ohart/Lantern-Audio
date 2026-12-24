@@ -406,6 +406,12 @@ pub const UNMUTE_BLOCKS: u32 = 200;
 /// within the block (so it doesn't click) and stays silent; unmuted, it's a
 /// step louder each block (smoothly within the block) until it's back where
 /// it was.
+/// A mute's gain for one stream: one seen for the first time starts where
+/// the mute is (silent while muted), so not a bit of it gets through.
+pub fn mute_gain<K: std::hash::Hash + Eq>(gains: &mut HashMap<K, f32>, key: K, muted: bool) -> &mut f32 {
+    gains.entry(key).or_insert(if muted { 0.0 } else { 1.0 })
+}
+
 pub fn through_mute(gain: &mut f32, muted: bool, samples: &mut [i16]) {
     let from = *gain;
     // (The last step is rounded up: adding up the steps comes a hair short.)
@@ -769,7 +775,7 @@ impl LiveState {
                     self.mix_trouble = None;
                 }
                 let mut samples = samples;
-                through_mute(self.send_gain.entry(key.clone()).or_insert(1.0), self.mutes.send, &mut samples);
+                through_mute(mute_gain(&mut self.send_gain, key.clone(), self.mutes.send), self.mutes.send, &mut samples);
                 for (id, way, mix, _) in &plans {
                     // The block count only goes on for blocks that go, so
                     // the other PC sees no gap when it starts playing again.
@@ -791,6 +797,8 @@ impl LiveState {
         // PC drop the new blocks as late (nothing is sent meanwhile; the
         // loop above sends only to PCs set to get sound).
         self.out.retain(|id, _| plans.iter().any(|(p, _, _, _)| p == id));
+        // (Mute gains only for what's still there.)
+        self.send_gain.retain(|k, _| self.mixes.contains_key(k));
         // Play what paired PCs send, if this PC is set to receive from them.
         // A Link device that stopped (PipeWire restarted) is made again in a
         // moment.
@@ -800,6 +808,7 @@ impl LiveState {
             self.retry_out.insert(id, soon);
         }
         self.retry_out.retain(|_, at| *at > Instant::now());
+        self.play_gain.retain(|id, _| plans.iter().any(|(p, way, _, _)| p == id && way.receives()));
         for (id, way, _, name) in &plans {
             if !way.receives() || !self.paired_here(*id) {
                 self.playing.remove(id);
@@ -826,7 +835,7 @@ impl LiveState {
                 }
                 if let Some(o) = self.playing.get_mut(id) {
                     let mut samples = b.samples;
-                    through_mute(self.play_gain.entry(*id).or_insert(1.0), self.mutes.receive, &mut samples);
+                    through_mute(mute_gain(&mut self.play_gain, *id, self.mutes.receive), self.mutes.receive, &mut samples);
                     o.push(&samples);
                 }
             }
@@ -1273,14 +1282,18 @@ mod tests {
         down: Arc<AtomicBool>,
         /// The loudest sample of the last block played.
         peak: Arc<AtomicUsize>,
+        /// The loudest sample ever played.
+        loudest: Arc<AtomicUsize>,
     }
-    struct Out(Arc<AtomicUsize>, Arc<AtomicBool>, Arc<AtomicUsize>);
+    struct Out(Arc<AtomicUsize>, Arc<AtomicBool>, Arc<AtomicUsize>, Arc<AtomicUsize>);
     impl SoundOut for Out {
         fn push(&mut self, s: &[i16]) {
             assert_eq!(s.len(), BLOCK_SAMPLES);
             if self.alive() {
                 self.0.fetch_add(1, Ordering::Relaxed);
-                self.2.store(s.iter().map(|v| v.unsigned_abs() as usize).max().unwrap_or(0), Ordering::Relaxed);
+                let peak = s.iter().map(|v| v.unsigned_abs() as usize).max().unwrap_or(0);
+                self.2.store(peak, Ordering::Relaxed);
+                self.3.fetch_max(peak, Ordering::Relaxed);
             }
         }
         fn alive(&self) -> bool {
@@ -1289,7 +1302,7 @@ mod tests {
     }
 
     fn fake(h: &Heard) -> SoundSystem {
-        let (m, o, b, pk) = (h.mixes.clone(), h.opened.clone(), h.blocks.clone(), h.peak.clone());
+        let (m, o, b, pk, top) = (h.mixes.clone(), h.opened.clone(), h.blocks.clone(), h.peak.clone(), h.loudest.clone());
         let (d1, d2) = (h.down.clone(), h.down.clone());
         SoundSystem {
             open_mix: Box::new(move |node| {
@@ -1298,7 +1311,7 @@ mod tests {
             }),
             open_out: Box::new(move |node, label| {
                 o.lock().unwrap().push((node.to_string(), label.to_string()));
-                Some(Box::new(Out(b.clone(), d2.clone(), pk.clone())) as Box<dyn SoundOut>)
+                Some(Box::new(Out(b.clone(), d2.clone(), pk.clone(), top.clone())) as Box<dyn SoundOut>)
             }),
         }
     }
@@ -1683,6 +1696,38 @@ mod tests {
         assert!(wait(|| peak() > 0));
         assert!(peak() < loud / 2, "it comes back a little at a time: {}", peak());
         assert!(wait(|| peak() > loud * 9 / 10));
+    }
+
+    /// Muted from the start (saved so, say): not a bit of sound goes out or
+    /// is played, even in the first block of a new stream.
+    #[test]
+    fn link_muted_from_the_start_is_silent_from_the_first_block() {
+        let (a, b) = two(None);
+        a.live.set_mutes(Mutes { send: true, receive: false });
+        let (a_id, _) = pair(&a, &b);
+        b.live.set_way(&a_id, Way::Receive).unwrap();
+        let blocks = || b.heard.blocks.load(Ordering::Relaxed);
+        assert!(wait(|| blocks() > 40), "the blocks still go");
+        assert_eq!(b.heard.loudest.load(Ordering::Relaxed), 0, "nothing of what a sends is heard");
+        // And what b plays, muted before a new PC's sound starts.
+        let (c, d) = two(None);
+        d.live.set_mutes(Mutes { send: false, receive: true });
+        let (c_id, _) = pair(&c, &d);
+        d.live.set_way(&c_id, Way::Receive).unwrap();
+        assert!(wait(|| d.heard.blocks.load(Ordering::Relaxed) > 40));
+        assert_eq!(d.heard.loudest.load(Ordering::Relaxed), 0, "nothing is played");
+    }
+
+    #[test]
+    fn a_mute_gain_starts_where_the_mute_is() {
+        let mut gains: HashMap<u8, f32> = HashMap::new();
+        let tone = demo_block(7, 0).samples;
+        let mut s = tone.clone();
+        through_mute(mute_gain(&mut gains, 1, true), true, &mut s);
+        assert!(s.iter().all(|v| *v == 0), "muted: silent from the first sample");
+        let mut s = tone.clone();
+        through_mute(mute_gain(&mut gains, 2, false), false, &mut s);
+        assert_eq!(s, tone, "unmuted: as it is");
     }
 
     /// When the other PC is renamed, the saved list and the Link device's
