@@ -827,7 +827,7 @@ mod tests {
             full.insert(kind.code().into(), all);
         }
         let snap = Snapshot { name: "x".repeat(MAX_NAME), made: u64::MAX, kinds: full.clone() };
-        let p = Profile { name: "x".repeat(MAX_NAME), kinds: full, snapshots: vec![snap], from_device: None };
+        let p = Profile { name: "x".repeat(MAX_NAME), kinds: full, snapshots: vec![snap], from_device: Some(DeviceKind::Studio) };
         let one = serde_json::to_string_pretty(&json!([[profile_to_json(&p)]])).unwrap().len() as u64;
         // `one` holds one profile and one snapshot, and there are at most as
         // many snapshots as profiles.
