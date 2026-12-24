@@ -366,6 +366,10 @@ Item {
             check("nothing is said about a normal wake", DeviceHub.notice === "" && !shown(find("devicenotice")), DeviceHub.notice)
             check("Settings says it's experimental, with a (?)", find("wakeexperimental") !== null && find("info:wake") !== null
                   && find("wakenote").text.indexOf("wakes from sleep") > 0)
+            // As src/hub.rs `forgotten` does: quieter stays, the starting
+            // volume or louder goes back to the profile's.
+            check("its help says which headphone volumes stay", find("info:wake").text.indexOf("quieter than your profile") > 0
+                  && find("info:wake").text.indexOf("starting volume, or louder") > 0, find("info:wake").text)
             check("its own settings stay as they were", near(v("display.brightness"), 35), v("display.brightness"))
         })
         step("", function () {
