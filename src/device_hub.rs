@@ -643,8 +643,14 @@ impl qobject::DeviceHub {
                         return;
                     }
                     UsbEvent::Checked(_, result) => hub.as_mut().check_done(result),
-                    UsbEvent::Found(info, settings) => hub.as_mut().hub_mut().usb_found(info, settings),
-                    UsbEvent::Gone(id) => hub.as_mut().hub_mut().usb_gone(&id),
+                    UsbEvent::Found(info, settings) => {
+                        hub.as_mut().hub_mut().sleep_seen(crate::wake::slept_after());
+                        hub.as_mut().hub_mut().usb_found(info, settings);
+                    }
+                    UsbEvent::Gone(id) => {
+                        hub.as_mut().hub_mut().sleep_seen(crate::wake::slept_after());
+                        hub.as_mut().hub_mut().usb_gone(&id);
+                    }
                     UsbEvent::Sent(id, answers) => hub.as_mut().hub_mut().usb_sent(&id, answers),
                     UsbEvent::SecondPort(id, port) => hub.as_mut().hub_mut().usb_second_port(&id, port),
                     UsbEvent::Settled => hub.as_mut().set_scanning(false),

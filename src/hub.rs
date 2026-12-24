@@ -409,6 +409,14 @@ pub struct Hub {
     /// profile goes on again, the device is plugged in again, the setting
     /// is changed, or the device holds the person's value after all.
     not_back: Vec<(String, String, f64)>,
+    /// Roughly when the computer last went to sleep (see
+    /// [`crate::wake::slept_after`]), as told before each USB event.
+    slept_after: Option<Instant>,
+    /// Mics and Studios that went, and when: one that comes back within
+    /// [`WAKE_LOOK`] of a sleep, having gone after it began, was reset
+    /// across the sleep (usually in the first moments after waking, before
+    /// [`Hub::woke`]), so what it comes back with isn't its own.
+    gone_at: Vec<(String, Instant)>,
 }
 
 /// A firmware job has the devices.
@@ -643,6 +651,7 @@ impl Hub {
     /// included, and that goes into the profile.
     pub fn usb_found(&mut self, info: DeviceInfo, settings: Option<DeviceSettings>) {
         let id = info.id.clone();
+        let across_sleep = self.gone_across_sleep(&id);
         let was_shown = self.scan.device(&id).is_some_and(|d| d.writable);
         // Settings the window could already show; one that wasn't read
         // before ("Press Look again to read it again") still gets the
@@ -657,10 +666,11 @@ impl Hub {
         if firmware_job() && !self.unsure.contains(&id) {
             self.unsure.push(id.clone());
         }
-        let not_its_own = woke || self.unsure.contains(&id) || self.slept_gone.iter().any(|(d, _)| *d == id);
+        let not_its_own = woke || across_sleep || self.unsure.contains(&id) || self.slept_gone.iter().any(|(d, _)| *d == id);
         if settings.is_some() {
             self.after_wake.retain(|(d, _)| *d != id);
             self.slept_gone.retain(|(d, _)| *d != id);
+            self.gone_at.retain(|(d, _)| *d != id);
             if !firmware_job() {
                 self.unsure.retain(|d| *d != id);
             }
@@ -886,7 +896,25 @@ impl Hub {
         Ok(Some(raw))
     }
 
+    /// What the wake watcher says about the latest sleep, told before each
+    /// USB event (see [`Self::gone_at`]).
+    pub fn sleep_seen(&mut self, slept_after: Option<Instant>) {
+        self.slept_after = slept_after;
+    }
+
+    /// The device went after the latest sleep began, and that sleep was
+    /// lately: it was reset across the sleep, not unplugged by the person.
+    fn gone_across_sleep(&mut self, id: &str) -> bool {
+        self.gone_at.retain(|(_, at)| at.elapsed() < WAKE_LOOK);
+        let Some(slept) = self.slept_after.filter(|s| s.elapsed() < WAKE_LOOK) else { return false };
+        self.gone_at.iter().any(|(d, at)| d == id && *at >= slept)
+    }
+
     pub fn usb_gone(&mut self, id: &str) {
+        if self.scan.device(id).is_some_and(|d| d.kind.has_audio() && d.writable) {
+            self.gone_at.retain(|(d, _)| d != id);
+            self.gone_at.push((id.to_string(), Instant::now()));
+        }
         if let Some(kind) = self.scan.device(id).map(|d| d.kind) {
             let rising: Vec<String> = self.ramp.iter().filter(|r| r.id == id).map(|r| r.key.clone()).collect();
             self.rose.retain(|(k, _)| *k != kind);
@@ -3098,6 +3126,50 @@ mod tests {
         h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[])));
         assert_eq!(take_all(&mut h, "usb:1-1"), vec!["mic.gain".to_string()]);
         assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(15.0));
+    }
+
+    #[test]
+    fn a_device_reset_in_the_first_moments_after_waking_gets_the_profile_and_keeps_nothing() {
+        // The usual order on a real computer: the Mic loses power while
+        // asleep, goes and is found again straight after waking, and only
+        // then (once things have settled) is the hub told of the wake.
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.write("usb:1-1", "mic.gain", 15.0).unwrap();
+        take_all(&mut h, "usb:1-1");
+        h.sleep_seen(Some(Instant::now()));
+        h.usb_gone("usb:1-1");
+        // Back with its factory values, which aren't the spec's defaults.
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[("compressor.ratio", 7.0), ("eq.band3.gain", 4.0)])));
+        h.woke();
+        assert_eq!(h.take_kept(), None, "not settings of its own");
+        assert!(h.shown_profiles().from_device(DeviceKind::Mic).is_none());
+        let sent = take_all(&mut h, "usb:1-1");
+        assert!(sent.contains(&"mic.gain".to_string()) && sent.contains(&"compressor.ratio".to_string()), "the profile goes on: {sent:?}");
+        // The read after the wake has nothing left to do.
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[("mic.gain", 15.0)])));
+        assert!(h.take_outbox().is_empty());
+        let p = h.shown_profiles().active().values(DeviceKind::Mic);
+        assert!(p.contains(&("mic.gain".into(), 15.0)) && p.contains(&("compressor.ratio".into(), 3.0)), "{p:?}");
+    }
+
+    #[test]
+    fn a_device_unplugged_before_a_sleep_or_long_after_it_is_an_ordinary_plug_in() {
+        let own = || Some(mic_with(&[("mic.gain", 9.0)]));
+        // Unplugged before the computer went to sleep.
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+        h.usb_gone("usb:1-1");
+        h.sleep_seen(Some(Instant::now()));
+        h.usb_found(real("1-1", DeviceKind::Mic), own());
+        assert!(h.take_kept().is_some(), "its own settings are kept");
+        // A sleep long ago.
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+        h.sleep_seen(Instant::now().checked_sub(WAKE_LOOK * 2));
+        h.usb_gone("usb:1-1");
+        h.usb_found(real("1-1", DeviceKind::Mic), own());
+        assert!(h.take_kept().is_some());
     }
 
     #[test]
