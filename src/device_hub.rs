@@ -813,6 +813,8 @@ impl qobject::DeviceHub {
     }
 
     fn check_done(mut self: Pin<&mut Self>, result: Result<crate::gear_check::Report, String>) {
+        // A wake during the check is read only now.
+        self.as_mut().hub_mut().check_ended();
         if result.as_ref().is_ok_and(|r| r.left_off) {
             // Read again and put the profile back on it before showing or
             // keeping any of its settings.

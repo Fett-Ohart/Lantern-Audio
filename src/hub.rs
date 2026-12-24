@@ -1815,6 +1815,17 @@ impl Hub {
         }
     }
 
+    /// A device check just ended. A wake that came while it ran waited for
+    /// it (the USB thread reads the devices only after the check), so its
+    /// [`WAKE_LOOK`] starts now: however long the check took, the read
+    /// that follows is still the one after waking.
+    pub fn check_ended(&mut self) {
+        let now = Instant::now();
+        for w in self.after_wake.iter_mut().chain(self.slept_gone.iter_mut()) {
+            w.1 = now;
+        }
+    }
+
     /// True while some device is still to be looked over after a wake.
     #[cfg(test)]
     pub fn waking(&self) -> bool {
@@ -3052,6 +3063,24 @@ mod tests {
         h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[])));
         assert!(h.take_outbox().is_empty(), "read as Look again always does");
         assert!(!h.waking());
+    }
+
+    #[test]
+    fn a_wake_that_waited_for_a_long_device_check_is_still_looked_over() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.write("usb:1-1", "mic.gain", 15.0).unwrap();
+        take_all(&mut h, "usb:1-1");
+        h.woke();
+        // A device check under way took longer than the wake look...
+        for w in h.after_wake.iter_mut() {
+            w.1 = std::time::Instant::now().checked_sub(WAKE_LOOK * 2).unwrap_or(w.1);
+        }
+        // ...and the read after waking comes only once it ends.
+        h.check_ended();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[])));
+        assert_eq!(take_all(&mut h, "usb:1-1"), vec!["mic.gain".to_string()], "what it forgot comes back");
+        assert!(h.shown_profiles().active().values(DeviceKind::Mic).contains(&("mic.gain".into(), 15.0)));
     }
 
     #[test]
