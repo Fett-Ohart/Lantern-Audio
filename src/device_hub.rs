@@ -553,7 +553,10 @@ impl qobject::DeviceHub {
                 }
             }
         }
-        if let Some(k) = self.as_mut().hub_mut().take_kept() {
+        // One note at a time: the next shows once this one is closed.
+        if self.kept_json().is_empty()
+            && let Some(k) = self.as_mut().hub_mut().take_kept()
+        {
             let json = crate::device_kept::kept_json(&k);
             self.as_mut().set_kept_json(QString::from(&json));
         }

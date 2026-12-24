@@ -17,12 +17,14 @@ use std::pin::Pin;
 /// the profile that went on it anyway.
 pub fn kept_json(k: &Kept) -> String {
     let device = k.kind.label().trim_start_matches("Beacn ");
-    serde_json::json!({ "profile": k.profile, "device": device, "active": k.active }).to_string()
+    serde_json::json!({ "profile": k.profile, "device": device, "active": k.active, "full": k.full }).to_string()
 }
 
 impl qobject::DeviceHub {
-    pub fn clear_kept(self: Pin<&mut Self>) {
-        self.set_kept_json(QString::default());
+    /// The note was closed: the next one waiting, if any, shows.
+    pub fn clear_kept(mut self: Pin<&mut Self>) {
+        let next = self.as_mut().hub_mut().take_kept().map(|k| kept_json(&k)).unwrap_or_default();
+        self.set_kept_json(QString::from(&next));
     }
 
     pub fn sim_set_setting(self: Pin<&mut Self>, serial: &QString, key: &QString, value: f64) -> bool {
@@ -58,8 +60,8 @@ mod tests {
 
     #[test]
     fn the_note_names_the_kind_and_the_profiles_only() {
-        let k = Kept { profile: "On device: Mic".into(), kind: DeviceKind::Mic, active: "My settings".into() };
+        let k = Kept { profile: "On device: Mic".into(), kind: DeviceKind::Mic, active: "My settings".into(), full: false };
         let v: serde_json::Value = serde_json::from_str(&kept_json(&k)).unwrap();
-        assert_eq!(v, serde_json::json!({ "profile": "On device: Mic", "device": "Mic", "active": "My settings" }));
+        assert_eq!(v, serde_json::json!({ "profile": "On device: Mic", "device": "Mic", "active": "My settings", "full": false }));
     }
 }

@@ -383,7 +383,7 @@ pub struct Hub {
     wake_sent: Vec<(String, u64, u64, Vec<(String, f64)>)>,
     /// A device that came in holding settings of its own, kept as a
     /// profile before the active one went on it: said once in the window.
-    kept: Option<Kept>,
+    kept: Vec<Kept>,
     /// The person's choice to turn the light ring off when Lantern Audio
     /// closes (see [`Hub::lights_out_changes`]). A ring that reads as off
     /// when a device comes in then doesn't count as a setting of its own.
@@ -413,11 +413,13 @@ fn firmware_job() -> bool {
 /// [`Hub::usb_found`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Kept {
-    /// The profile they're in now.
+    /// The profile they're in now (empty when they couldn't be kept).
     pub profile: String,
     pub kind: DeviceKind,
     /// The profile that went on the device anyway.
     pub active: String,
+    /// The profile list was full, so they couldn't be kept.
+    pub full: bool,
 }
 
 /// Said when a device didn't take back a setting after the computer woke.
@@ -723,18 +725,30 @@ impl Hub {
             return;
         }
         let own: Vec<(&str, f64)> = own.into_iter().filter(|(k, v)| !(self.lights_out && *k == LIGHT && *v == 0.0)).collect();
-        match self.profiles.keep_from_device(place, &own) {
+        let kept = match self.profiles.keep_from_device(place, &own) {
             Ok(name) => {
                 log::info!("a {} came in with settings of its own; kept them as a profile", dev.kind.code());
-                self.kept = Some(Kept { profile: name, kind: dev.kind, active: profile.name.clone() });
+                Kept { profile: name, kind: dev.kind, active: profile.name.clone(), full: false }
             }
-            Err(e) => log::warn!("a {}'s own settings couldn't be kept as a profile: {e}", dev.kind.code()),
-        }
+            Err(e) => {
+                log::warn!("a {}'s own settings couldn't be kept as a profile: {e}", dev.kind.code());
+                if e != crate::profiles::msg::TOO_MANY {
+                    return;
+                }
+                // Said, so the person knows they're gone and why.
+                Kept { profile: String::new(), kind: dev.kind, active: profile.name.clone(), full: true }
+            }
+        };
+        // One note each (two devices can come in together); the same one
+        // again replaces the one still waiting.
+        self.kept.retain(|k| !(k.kind == kept.kind && k.profile == kept.profile && k.full == kept.full));
+        self.kept.push(kept);
     }
 
-    /// Said once: a device's own settings were kept as a profile.
+    /// Said once: a device's own settings were kept as a profile (or
+    /// couldn't be). The oldest first, one at a time.
     pub fn take_kept(&mut self) -> Option<Kept> {
-        self.kept.take()
+        (!self.kept.is_empty()).then(|| self.kept.remove(0))
     }
 
     /// The person's choice about the light ring at closing (settings.json).
@@ -2491,7 +2505,7 @@ mod tests {
         // Used on another computer in the meantime.
         h.usb_found(real("1-2", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 17.0), ("light.color1", 0x123456 as f64)])));
         let kept = h.take_kept().expect("said once");
-        assert_eq!(kept, Kept { profile: "On device: Mic".into(), kind: DeviceKind::Mic, active: "My settings".into() });
+        assert_eq!(kept, Kept { profile: "On device: Mic".into(), kind: DeviceKind::Mic, active: "My settings".into(), full: false });
         assert_eq!(h.take_kept(), None, "only once");
         let store = h.shown_profiles();
         assert_eq!(store.active_name(), "My settings", "the active profile stays active");
@@ -2621,6 +2635,35 @@ mod tests {
         assert!(h.shown_profiles().from_device(DeviceKind::Mic).is_some());
         h.write("usb:1-3", "mic.gain", 7.0).unwrap();
         assert!(h.shown_profiles().from_device(DeviceKind::Mic).is_none(), "changed by hand, it's the person's own");
+    }
+
+    #[test]
+    fn two_devices_coming_in_together_each_get_their_note() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+        h.usb_found(real("1-5", DeviceKind::Studio), Some(forgot(DeviceKind::Studio, &[("mic.gain", 40.0)])));
+        h.usb_gone("usb:1-1");
+        h.usb_gone("usb:1-5");
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 9.0)])));
+        h.usb_found(real("1-5", DeviceKind::Studio), Some(forgot(DeviceKind::Studio, &[("mic.gain", 50.0)])));
+        let a = h.take_kept().map(|k| k.kind);
+        let b = h.take_kept().map(|k| k.kind);
+        assert_eq!((a, b), (Some(DeviceKind::Mic), Some(DeviceKind::Studio)));
+        assert_eq!(h.take_kept(), None);
+    }
+
+    #[test]
+    fn a_full_profile_list_says_a_device_s_own_settings_couldnt_be_kept() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+        while h.shown_profiles().names().len() < crate::profiles::MAX_PROFILES {
+            let n = h.shown_profiles().names().len();
+            h.create_profile(&format!("P{n}")).unwrap();
+        }
+        h.usb_gone("usb:1-1");
+        h.usb_found(real("1-2", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 9.0)])));
+        let k = h.take_kept().expect("said");
+        assert!(k.full && k.kind == DeviceKind::Mic && k.profile.is_empty(), "{k:?}");
     }
 
     #[test]

@@ -31,12 +31,14 @@ Rectangle {
                 Txt { id: keptTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: kept.t.accent2 }
             }
             Txt { anchors.verticalCenter: parent.verticalCenter; font.weight: Font.DemiBold; font.pixelSize: 14
-                text: qsTr("Settings kept from your device") }
+                text: kept.note !== null && kept.note.full ? qsTr("Couldn't keep your device's settings") : qsTr("Settings kept from your device") }
         }
         Txt {
             objectName: "devicekept:text"
             width: parent.width; wrapMode: Text.WordWrap; color: kept.t.dim; font.pixelSize: 12
             text: kept.note === null ? ""
+                : kept.note.full ? qsTr("Your %1 had its own settings on it, but your list of profiles is full, so Lantern Audio couldn't save them before putting “%2” on it. Delete a profile you don't need to make room for next time.")
+                    .arg(kept.note.device).arg(kept.note.active)
                 : qsTr("Your %1 had its own settings on it, so Lantern Audio saved them as the profile “%2” before putting “%3” on it. Pick that profile any time to use them.")
                     .arg(kept.note.device).arg(kept.note.profile).arg(kept.note.active)
         }
@@ -47,7 +49,7 @@ Rectangle {
         // Right-aligned, in reading order, so Tab goes left to right.
         Row {
             spacing: 8; x: parent.width - width
-            PillButton { objectName: "devicekept:use"; text: qsTr("Use those settings"); onClicked: { const n = kept.note.profile; kept.close(); DeviceHub.switch_profile(n) } }
+            PillButton { objectName: "devicekept:use"; visible: kept.note !== null && !kept.note.full; text: qsTr("Use those settings"); onClicked: { const n = kept.note.profile; kept.close(); DeviceHub.switch_profile(n) } }
             PillButton { objectName: "devicekept:ok"; text: qsTr("OK"); primary: true; onClicked: kept.close() }
         }
     }

@@ -28,6 +28,8 @@ Item {
     property real fadeAt: 0
     property bool fadeMuted: false
     property bool fadeTick: false
+    property int fullBefore: 0
+    property var fullMade: []
     property string remoteBefore: ""
     property real twinGain: 0
     property string fwOwn: ""
@@ -2335,6 +2337,32 @@ Item {
             DeviceHub.select(win.devices.find((d) => d.serial === st.ownMic).id)
             win.page = 3; st.pageItem(3).tab = 0
         })
+        wait(); wait()
+        // A full list of profiles: a device's own settings can't be kept,
+        // and the note says so.
+        step("a full list of profiles", function () {
+            st.fullBefore = JSON.parse(DeviceHub.profiles_json).length
+            st.fullMade = []
+            for (let n = 0; n < 200 && JSON.parse(DeviceHub.profiles_json).length < 100; n++) {
+                if (!DeviceHub.create_profile("Full " + n)) break
+                st.fullMade.push("Full " + n)
+            }
+            check("the list fills up", JSON.parse(DeviceHub.profiles_json).length === 100 && DeviceHub.switch_profile("My settings"), DeviceHub.profiles_json.length)
+            check("the Mic gets settings of its own and is plugged in again", DeviceHub.sim_set_setting(st.ownMic, "mic.gain", 6) && DeviceHub.sim_replug(st.ownMic))
+        })
+        waitFor("it's read again", function () { var d = win.devices.find((d) => d.serial === st.ownMic); return d && d.writable && !DeviceHub.scanning && DeviceHub.kept_json !== "" },
+                function () { return DeviceHub.kept_json })
+        step("", function () {
+            check("the note says they couldn't be kept, and why", shown(find("devicekept")) && find("devicekept:text").text.indexOf("full") >= 0
+                  && !shown(find("devicekept:use")), find("devicekept:text").text)
+            find("devicekept:ok").clicked()
+            check("and closes", DeviceHub.kept_json === "" && !shown(find("devicekept")))
+            st.fullMade.forEach((n) => DeviceHub.delete_profile(n))
+            check("the list is as it was", JSON.parse(DeviceHub.profiles_json).length === st.fullBefore && DeviceHub.active_profile === "My settings", DeviceHub.profiles_json)
+            DeviceHub.select(win.devices.find((d) => d.serial === st.ownMic).id)
+            win.page = 3; st.pageItem(3).tab = 0
+        })
+        waitFor("the profile has finished going on", function () { return !DeviceHub.ramping })
         wait(); wait()
         // The Mic's no-driver mode (USB compliance mode).
         step("no-driver mode on the Mic page", function () {
