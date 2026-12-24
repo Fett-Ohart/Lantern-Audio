@@ -1288,7 +1288,19 @@ pub fn climb(g: &Graph, changes: &mut Vec<Change>, silent: &[String], waiting: &
 /// there (one only taken out of some mixes stays heard in the rest). The mic isn't faded at all (a voice mustn't fade in, nor linger):
 /// its mutes, ticks and levels change at the first step. Main Out's
 /// listening level belongs to the listening device and isn't touched.
+#[cfg(test)]
 pub fn crossfade(from: &Mixer, to: &Mixer) -> Vec<Mixer> {
+    crossfade_on(from, to, 0).0
+}
+
+/// A crossfade planned again part-way, from where the mixer is now (the
+/// person changed something while it glided), after `done` steps of going
+/// down already. Going down takes what's left of its steps (at least one;
+/// going down at once is always safe), and a crossfade planned again goes
+/// straight on to its first step up, so someone who keeps dragging a fader,
+/// with every step planned again, doesn't hold everything else down for
+/// ever. Also gives how many of the steps go down.
+pub fn crossfade_on(from: &Mixer, to: &Mixer, done: usize) -> (Vec<Mixer>, usize) {
     const MIC: usize = 1;
     // The mixes a fader is heard in, one bit each: Your mix for a "you"
     // fader; the Stream mix, voice chat and the recordings for a channel's
@@ -1333,25 +1345,30 @@ pub fn crossfade(from: &Mixer, to: &Mixer) -> Vec<Mixer> {
         }
     };
     let mut out = Vec::new();
+    let downs = CROSSFADE_DOWN.saturating_sub(done).max(1);
     if faders.iter().any(|&(s, i)| heard(from, s, i) != 0 && low(s, i) < level(from, s, i) - 0.005) {
-        for k in 1..=CROSSFADE_DOWN {
+        for k in 1..=downs {
             let mut m = from.clone();
             mic_now(&mut m);
             for &(s, i) in &faders {
                 if heard(from, s, i) != 0 {
                     let (a, b) = (level(from, s, i), low(s, i));
-                    set(&mut m, s, i, if k == CROSSFADE_DOWN { b } else { a + (b - a) * k as f32 / CROSSFADE_DOWN as f32 });
+                    set(&mut m, s, i, if k == downs { b } else { a + (b - a) * k as f32 / downs as f32 });
                 }
             }
             out.push(m);
         }
     }
+    let down = out.len();
     // Then up from there.
     let start = |s: bool, i: usize| if heard(from, s, i) == heard(to, s, i) || kept_in(s, i) { low(s, i) } else { 0.0 };
     let rises: Vec<(bool, usize, f32, f32)> = faders.iter().filter(|&&(s, i)| heard(to, s, i) != 0 && level(to, s, i) > start(s, i) + 0.005).map(|&(s, i)| (s, i, start(s, i), level(to, s, i))).collect();
     let most = rises.iter().map(|(.., a, b)| b - a).fold(0.0f32, f32::max);
     let n = if rises.is_empty() { 0 } else { CROSSFADE_UP.max((most / RISE).ceil() as usize) };
-    for k in 0..n {
+    // Planned again with nothing to go down: the first step up already
+    // rises (its ticks and mutes are the ones in use now).
+    let first = usize::from(done > 0 && down == 0);
+    for k in first..n {
         let mut m = to.clone();
         for &(s, i, a, b) in &rises {
             set(&mut m, s, i, a + (b - a) * k as f32 / n as f32);
@@ -1359,7 +1376,7 @@ pub fn crossfade(from: &Mixer, to: &Mixer) -> Vec<Mixer> {
         out.push(m);
     }
     out.push(to.clone());
-    out
+    (out, down)
 }
 
 /// The time between a crossfade's steps, and the fewest steps each half
@@ -2736,6 +2753,41 @@ mod tests {
             was = now;
         }
         assert!(sync(&mut p, &to).is_empty(), "it ends on the new setup");
+    }
+
+    #[test]
+    fn a_crossfade_planned_again_at_every_step_still_gets_there_without_jumping() {
+        // While the person keeps dragging a fader, each step is planned
+        // again from where the mixer is: the rest still goes down and comes
+        // up, a step at a time.
+        let from = Mixer::default();
+        let mut to = from.clone();
+        to.you[2] = 0.95; // Chat louder for you
+        to.stream[3] = 0.1; // Music quieter on stream
+        to.routes[0] = "11011111".into(); // Music out of Your mix
+        let mut now = from.clone();
+        let (mut done, mut steps) = (0, 0);
+        let mut drag = 0.2f32;
+        while now != to {
+            let (plan, down) = crossfade_on(&now, &to, done);
+            let next = plan[0].clone();
+            for i in 0..9 {
+                assert!(next.you[i] <= now.you[i] + RISE + 1e-4 || !next.routed(0, i), "you {i}: {} to {}", now.you[i], next.you[i]);
+                assert!(next.stream[i] <= now.stream[i] + RISE + 1e-4, "stream {i}");
+            }
+            done += usize::from(down > 0);
+            now = next;
+            // The dragged fader (Browser, for you) moves every step, and
+            // the setup keeps it where it was put.
+            drag = (drag + 0.01).min(0.6);
+            now.you[4] = drag;
+            to.you[4] = drag;
+            steps += 1;
+            assert!(steps < 40, "stuck: chat {} music {}", now.you[2], now.stream[3]);
+        }
+        assert!(done <= CROSSFADE_DOWN, "down no longer than a whole crossfade's: {done}");
+        // A plan from the start is as it always was.
+        assert_eq!(crossfade_on(&from, &to, 0).0, crossfade(&from, &to));
     }
 
     #[test]

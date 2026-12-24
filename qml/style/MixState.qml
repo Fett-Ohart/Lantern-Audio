@@ -383,20 +383,25 @@ QtObject {
     property var fadeSteps: []
     property string fadeTo: ""
     property var fadeShown: null
-    function goToSetup(text, before) {
+    // Steps down still to come in this plan, and taken so far in this
+    // crossfade (planned again part-way, it doesn't start going down anew).
+    property int fadeDown: 0
+    property int fadeDone: 0
+    function goToSetup(text, before, done) {
         if (text === "") return false
         if (!SoundHub.crossfade) return showSetup(text)
         let plan
-        try { plan = JSON.parse(SoundHub.crossfade_steps(before, text)) } catch (e) { plan = null }
+        try { plan = JSON.parse(SoundHub.crossfade_steps(before, text, done || 0)) } catch (e) { plan = null }
         if (!plan || !plan.steps || plan.steps.length < 2) { endFade(); return showSetup(text) }
         goals = ({}); glide.stop(); sender.stop()
         fadeTo = text; fadeShown = null; fadeSteps = plan.steps
+        fadeDown = plan.down || 0; fadeDone = done || 0
         fader.interval = plan.every
         fadeStep()
         fader.start()
         return true
     }
-    function endFade() { fader.stop(); fadeSteps = []; fadeTo = ""; fadeShown = null }
+    function endFade() { fader.stop(); fadeSteps = []; fadeTo = ""; fadeShown = null; fadeDown = 0; fadeDone = 0 }
     // Copy into `goal` whatever is different now from `mark`: a fader to
     // where it was put, one letter of a tick or mute at a time. True if
     // anything was.
@@ -438,9 +443,10 @@ QtObject {
         const [goal, handled] = fadeGoal()
         // Changed meanwhile: that wins at once and is kept. The rest still
         // glides there from where it is now (never jumping up, in any mix).
-        if (handled) { goToSetup(JSON.stringify(goal), JSON.stringify(snapshot())); return }
+        if (handled) { goToSetup(JSON.stringify(goal), JSON.stringify(snapshot()), fadeDone); return }
         const m = fadeSteps[0]
         fadeSteps = fadeSteps.slice(1)
+        if (fadeDown > 0) { fadeDown--; fadeDone++ }
         load(JSON.stringify(m))
         // (A copy: the mixer's own lists may be changed in place later.)
         fadeShown = JSON.parse(JSON.stringify(snapshot()))

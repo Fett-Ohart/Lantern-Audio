@@ -173,10 +173,12 @@ pub mod qobject {
         fn set_crossfade_by_user(self: Pin<&mut SoundHub>, on: bool);
 
         /// The mixers to show one after another to go from one setup to
-        /// another: {"every": ms, "steps": [mixer, ...]}. Empty if either
-        /// doesn't read.
+        /// another: {"every": ms, "steps": [mixer, ...], "down": how many
+        /// of them go down}. `done`: steps down already taken, when it's
+        /// planned again part-way (see `sound_graph::crossfade_on`). Empty
+        /// if either doesn't read.
         #[qinvokable]
-        fn crossfade_steps(self: &SoundHub, from: &QString, to: &QString) -> QString;
+        fn crossfade_steps(self: &SoundHub, from: &QString, to: &QString, done: i32) -> QString;
 
         /// Use another mixer setup, or delete the one in use. `mixer` is the
         /// mixer as it is now, only to keep: the sound changes when the page
@@ -1644,10 +1646,11 @@ impl qobject::SoundHub {
         self.save();
     }
 
-    pub fn crossfade_steps(&self, from: &QString, to: &QString) -> QString {
+    pub fn crossfade_steps(&self, from: &QString, to: &QString, done: i32) -> QString {
         let (Some(a), Some(b)) = (read_mixer(from), read_mixer(to)) else { return QString::default() };
-        let steps: Vec<_> = sg::crossfade(&a, &b).iter().map(Mixer::to_json).collect();
-        QString::from(&json!({ "every": sg::CROSSFADE_STEP.as_millis() as u64, "steps": steps }).to_string())
+        let (plan, down) = sg::crossfade_on(&a, &b, usize::try_from(done).unwrap_or(0));
+        let steps: Vec<_> = plan.iter().map(Mixer::to_json).collect();
+        QString::from(&json!({ "every": sg::CROSSFADE_STEP.as_millis() as u64, "steps": steps, "down": down }).to_string())
     }
 
     fn setups_changed(mut self: Pin<&mut Self>) {
