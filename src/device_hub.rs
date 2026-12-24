@@ -329,6 +329,23 @@ pub mod qobject {
         /// changed).
         #[qinvokable]
         fn sim_replug(self: Pin<&mut DeviceHub>, serial: &QString) -> bool;
+
+        // ---- src/lights_out.rs ----
+
+        /// The person's choice: light rings off when Lantern Audio closes.
+        #[qinvokable]
+        fn set_lights_out(self: Pin<&mut DeviceHub>, on: bool);
+
+        /// Lantern Audio is closing (Quit, or logging out): turn the light
+        /// rings off if that was chosen, never during a firmware job. How
+        /// many were turned off.
+        #[qinvokable]
+        fn lights_out_now(self: Pin<&mut DeviceHub>) -> i32;
+
+        /// Self-test only: whether a simulated Mic or Studio holds this
+        /// value for a setting (settings with one view only).
+        #[qinvokable]
+        fn sim_holds(self: &DeviceHub, serial: &QString, key: &QString, value: f64) -> bool;
     }
 
     impl cxx_qt::Threading for DeviceHub {}

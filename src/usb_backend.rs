@@ -1401,6 +1401,23 @@ pub(crate) mod tests {
         assert!(!beacn_model::has_key(DeviceKind::Studio, beacn_lib::MIC_CLASS_COMPLIANT_VERSION, "mic.driverless"));
     }
 
+    /// What's queued when the app closes still goes out: dropping the
+    /// watcher waits for it (the light rings at closing, src/lights_out.rs).
+    #[test]
+    fn a_change_queued_as_the_app_closes_still_reaches_the_device() {
+        let _t = sim_turn();
+        let bus = sim::install();
+        let mic = bus.plug(parse_sim_list("mic").remove(0));
+        let (w, rx) = watch();
+        let (d, st) = found_with_settings(&until_settled(&rx)).remove(0);
+        let st = st.unwrap();
+        w.write(vec![change(&st, &d.id, "light.brightness", 0.0, 1)]);
+        drop(w);
+        let key = beacn_model::sim_register_for(DeviceKind::Mic, st.firmware, "light.brightness", 0.0).unwrap();
+        assert_eq!(mic.register(key.0), Some(key.1), "the ring is dark");
+        sim::uninstall();
+    }
+
     #[test]
     fn changes_reach_the_device_and_are_confirmed() {
         let _t = sim_turn();

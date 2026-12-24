@@ -186,6 +186,7 @@ Item {
     // The computer sleeping and waking.
     property string wakeMic: ""
     property string ownMic: ""
+    property real ringWas: 0
     property int wakesBefore: 0
     property var mixBefore: ({})
     function deck() { return JSON.parse(MixDeck.state_json(DeviceHub.current_id)) }
@@ -2249,6 +2250,30 @@ Item {
         })
         waitFor("and it's gone", function () { return !win.devices.some((d) => d.serial === st.ownMic) })
 
+        // Light rings off when Lantern Audio closes (src/lights_out.rs).
+        step("light rings off at closing", function () {
+            DeviceHub.select(win.devices.find((d) => d.kind === "studio").id)
+            st.ringWas = v("light.brightness")
+            check("the Studio's ring is lit", st.ringWas > 0 && DeviceHub.sim_holds(st.simStudio, "light.brightness", st.ringWas), st.ringWas)
+            check("nothing goes dark unless it's chosen", DeviceHub.lights_out_now() === 0)
+            DeviceHub.set_lights_out(true)
+            check("closing turns the Studio's ring off", DeviceHub.lights_out_now() === 1)
+        })
+        waitFor("the Studio's ring is dark", function () { return DeviceHub.sim_holds(st.simStudio, "light.brightness", 0) })
+        step("Lantern Audio starts again", function () {
+            DeviceHub.save_profiles()
+            check("the profile keeps the ring's brightness", diagnostics.saved_profiles().indexOf("\"light.brightness\": " + st.ringWas) >= 0)
+            check("the Studio is plugged in afresh", DeviceHub.sim_replug(st.simStudio))
+        })
+        waitFor("the ring comes back as the profile says", function () { return DeviceHub.sim_holds(st.simStudio, "light.brightness", st.ringWas) && !DeviceHub.scanning })
+        wait(); wait()
+        step("", function () {
+            check("a ring Lantern Audio turned off isn't kept as the device's own", DeviceHub.kept_json === "", DeviceHub.kept_json)
+            DeviceHub.select(win.devices.find((d) => d.kind === "studio").id)
+            check("and it shows lit again", near(v("light.brightness"), st.ringWas))
+            DeviceHub.set_lights_out(false)
+        })
+
         // Firmware backup (read-only) from the simulated Studio.
         step("firmware backup", function () {
             st.fwStudio = win.devices.find((d) => d.kind === "studio")
@@ -3403,6 +3428,15 @@ Item {
             check("window button choices are saved", saved.indexOf("\"close_action\": \"quit\"") >= 0
                   && saved.indexOf("\"minimize_action\": \"taskbar\"") >= 0 && saved.indexOf("\"start_in_tray\": true") >= 0, saved)
             check("the Settings page shows the choices", find("closeaction").currentIndex === 1 && find("minimizeaction").currentIndex === 1)
+        })
+        step("light rings at closing", function () {
+            var lo = find("lightsout")
+            check("turning the light ring off at closing is offered, off by default, tagged experimental",
+                  shown(lo) && !lo.checked && !settings.lights_out && shown(find("lightsoutexperimental")) && shown(find("lightsoutnote")))
+            lo.flip()
+            check("it can be turned on, and is saved", settings.lights_out && lo.checked && diagnostics.saved_settings().indexOf("\"lights_out\": true") >= 0)
+            lo.flip()
+            check("and off again", !settings.lights_out && diagnostics.saved_settings().indexOf("\"lights_out\": false") >= 0)
         })
         shot("midnight-settings-tray-options")
         step("maximize", function () { find("tb:max").clicked() })

@@ -383,6 +383,9 @@ pub struct Hub {
     /// was unplugged: the device holds a step on the way, not a setting of
     /// its own, so they don't count when it comes back.
     rose: Vec<(DeviceKind, String)>,
+    /// Lantern Audio is closing and has turned the light rings off: what
+    /// the devices say from now on isn't kept in the profile.
+    closing: bool,
 }
 
 /// A device's own settings, kept as a profile when it was plugged in (see
@@ -612,6 +615,11 @@ impl Hub {
             self.after_wake.retain(|d| *d != id);
         }
         self.scan.upsert(info, settings);
+        if !was_shown && self.scan.device(&id).is_some_and(|d| d.writable) {
+            // Still running after all (the self-test does this): what the
+            // devices say counts again.
+            self.closing = false;
+        }
         if let Some(dev) = self.scan.device(&id).filter(|d| d.writable) {
             let profile = self.profiles.active().clone();
             let place = self.place(&dev);
@@ -684,6 +692,28 @@ impl Hub {
     /// The person's choice about the light ring at closing (settings.json).
     pub fn set_lights_out(&mut self, on: bool) {
         self.lights_out = on;
+    }
+
+    /// Lantern Audio is closing: turn the light ring off on every real Mic
+    /// and Studio that works, if the person chose that in Settings. The
+    /// profile keeps the brightness it had, so the next start puts the
+    /// lights back as the profile says. Never while a firmware job has the
+    /// devices. Returns how many rings were turned off.
+    pub fn lights_out(&mut self, firmware_busy: bool) -> usize {
+        if !self.lights_out || firmware_busy {
+            return 0;
+        }
+        // From here on nothing a device says goes into the profile.
+        self.closing = true;
+        self.ramp.clear();
+        let devs: Vec<DeviceInfo> = self.scan.devices().into_iter().filter(|d| d.kind.has_audio() && d.writable && d.problem.is_none()).collect();
+        let mut n = 0;
+        for d in devs {
+            if self.read(&d.id, LIGHT).is_ok_and(|v| v > 0.0) && self.scan.write(&d.id, LIGHT, 0.0).is_ok() {
+                n += 1;
+            }
+        }
+        n
     }
 
     /// A device the live watcher saw unplugged.
@@ -1500,6 +1530,9 @@ impl Hub {
     /// while they are still rising. Otherwise the half-way state would replace what the
     /// profile asked for.
     fn snapshot(&mut self, dev: &DeviceInfo) {
+        if self.closing {
+            return;
+        }
         let Ok(keys) = self.backend_for(&dev.id).and_then(|b| b.keys(&dev.id)) else { return };
         let asking = self.phantom_ask.iter().any(|(id, _)| *id == dev.id);
         let rising: Vec<&str> = self.ramp.iter().filter(|r| r.id == dev.id).map(|r| r.key.as_str()).collect();
@@ -2442,6 +2475,30 @@ mod tests {
         h.usb_gone("usb:1-2");
         h.usb_found(real("1-3", DeviceKind::Mic), Some(mic_with(&[("headphones.level", -37.0)])));
         assert_eq!(h.take_kept(), None, "the step on the way doesn't count");
+    }
+
+    #[test]
+    fn closing_turns_the_rings_off_only_when_chosen_and_keeps_the_profile() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.usb_found(real("1-2", DeviceKind::Studio), Some(crate::beacn_model::default_settings(DeviceKind::Studio, beacn_lib::version::VersionNumber(1, 3, 2, 40))));
+        h.usb_found(DeviceInfo { problem: Some("busy".into()), ..real("1-3", DeviceKind::Mic) }, None);
+        h.usb_found(real("1-4", DeviceKind::Mix), None);
+        let _ = h.take_outbox();
+        assert_eq!(h.lights_out(false), 0, "off unless chosen");
+        assert!(h.take_outbox().is_empty());
+        h.set_lights_out(true);
+        assert_eq!(h.lights_out(true), 0, "never during a firmware job");
+        assert!(h.take_outbox().is_empty());
+        assert_eq!(h.lights_out(false), 2, "the Mic and the Studio that work");
+        let out = h.take_outbox();
+        assert!(out.iter().all(|o| o.change.key == LIGHT) && out.len() == 2, "{out:?}");
+        for o in &out {
+            h.usb_sent(&o.id, vec![answer(o)]);
+        }
+        for kind in [DeviceKind::Mic, DeviceKind::Studio] {
+            assert!(h.shown_profiles().active().values(kind).contains(&(LIGHT.into(), 70.0)), "the profile keeps its brightness");
+        }
     }
 
     #[test]
