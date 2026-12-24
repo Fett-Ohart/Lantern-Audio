@@ -212,6 +212,8 @@ pub struct MicTestRust {
     pretend: bool,
     began: Instant,
     ceiling: f32,
+    /// The limit the take playing now was made with.
+    played_with: f32,
 }
 
 impl Default for MicTestRust {
@@ -233,6 +235,7 @@ impl Default for MicTestRust {
             pretend: false,
             began: Instant::now(),
             ceiling: FIRST_CEILING,
+            played_with: FIRST_CEILING,
         }
     }
 }
@@ -379,12 +382,12 @@ impl qobject::MicTest {
         if !level.is_finite() {
             return;
         }
-        let was = self.rust().ceiling;
         let now = ceiling_for(level);
         self.as_mut().rs().ceiling = now;
-        // Turned down while it plays: it's played again at once at the new
-        // limit (by about a decibel or more), never left louder.
-        if now < was * 0.9 && self.is("playing") {
+        // Turned down while it plays, slowly or at once: it's played again
+        // at the new limit once that's about a decibel or more below the
+        // one it was made with, so it's never left louder.
+        if now < self.rust().played_with * 0.9 && self.is("playing") {
             let which = *self.playing();
             self.play(which);
         }
@@ -395,6 +398,8 @@ impl qobject::MicTest {
             return false;
         }
         let Some(sound) = usize::try_from(which).ok().and_then(|i| self.rust().kept.0.get(i)).map(|t| for_playing(t, self.rust().ceiling)) else { return false };
+        let with = self.rust().ceiling;
+        self.as_mut().rs().played_with = with;
         self.as_mut().set_problem(QString::default());
         if !self.rust().pretend {
             // From one recording to the other, the stream is kept.
@@ -518,7 +523,8 @@ mod tests {
         assert!(peak(&for_playing(&quiet, ceiling_for(1.0))) <= 300.0 / 32768.0 + 1e-6);
         // Before the window has said, it's as if Main Out were at half.
         assert!(peak(&for_playing(&clipped, FIRST_CEILING)) <= ceiling_for(0.5) + 1e-6);
-        assert_eq!(ceiling_for(f64::NAN.max(2.0)), 1.0);
+        assert_eq!(ceiling_for(2.0), 1.0);
+        assert_eq!(ceiling_for(-1.0), 0.0);
     }
 
     #[test]

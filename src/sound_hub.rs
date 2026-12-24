@@ -370,8 +370,8 @@ fn selftest() -> bool {
 const YOU_STEP: f32 = 0.05;
 const YOU_EVERY: Duration = Duration::from_millis(150);
 /// A climb that hasn't got there by then (Your mix held elsewhere, say by a
-/// link made by hand) is let go of, and Main Out is planned as usual.
-const YOU_GIVE_UP: Duration = Duration::from_secs(20);
+/// link made by hand) goes on, only looked at at the usual pace.
+const YOU_QUICKLY: Duration = Duration::from_secs(20);
 
 /// The background thread: runs the tools, and every two seconds reads the
 /// graph and puts right anything that drifted (a new app, a device that
@@ -560,7 +560,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                     .filter(|n| device.as_ref().is_some_and(|d| n.sends_to.contains(d)))
                     .and_then(|n| n.level)
                     .unwrap_or(0.0);
-                if at >= to - 0.01 || rising.is_some_and(|t| t.elapsed() > YOU_GIVE_UP) {
+                if at >= to - 0.01 {
                     rising = None;
                 } else {
                     let step = if stepped.elapsed() >= YOU_EVERY {
@@ -570,7 +570,11 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                         at
                     };
                     mixer.you[0] = step;
-                    every = every.min(YOU_EVERY);
+                    // (One held up for long, say by a link made by hand,
+                    // still never jumps; it's only looked at less often.)
+                    if rising.is_some_and(|t| t.elapsed() < YOU_QUICKLY) {
+                        every = every.min(YOU_EVERY);
+                    }
                 }
             }
             heard_on = now;
