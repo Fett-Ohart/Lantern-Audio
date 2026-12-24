@@ -39,7 +39,7 @@ Rectangle {
             text: kept.note === null ? ""
                 : kept.note.full ? qsTr("Your %1 had its own settings on it, but your list of profiles is full, so Lantern Audio couldn't save them before putting “%2” on it. Delete a profile you don't need to make room for next time.")
                     .arg(kept.note.device).arg(kept.note.active)
-                : qsTr("Your %1 had its own settings on it, so Lantern Audio saved them as the profile “%2” before putting “%3” on it. Pick that profile any time to use them. You can delete it in the profile menu once you don't need it.")
+                : qsTr("Your %1 had its own settings on it, so Lantern Audio saved them as the profile “%2” before putting “%3” on it. Pick that profile any time to use them. When you don't need it any more, choose “Delete another profile…” in the profile menu: deleting it doesn't change your %1.")
                     .arg(kept.note.device).arg(kept.note.profile).arg(kept.note.active)
         }
         Txt {

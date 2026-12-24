@@ -2348,8 +2348,25 @@ Item {
         wait(); wait()
         step("", function () {
             check("a device that matches the profile says nothing", DeviceHub.kept_json === "" && !shown(find("devicekept")), DeviceHub.kept_json)
-            check("the kept profile can be deleted", DeviceHub.delete_profile("On device: Mic"))
+            win.page = 0
+        })
+        wait()
+        // The kept profile is deleted from the profile menu without going
+        // on the Mic first (the note says how).
+        step("delete the kept profile", function () {
+            var pm = find("profilemenu")
             DeviceHub.select(win.devices.find((d) => d.serial === st.ownMic).id)
+            pm.choose("deleteother")
+            var rows = pm.othersPopup.rows, names = []
+            for (var i = 0; i < rows.count; i++) names.push(rows.itemAt(i).name)
+            check("the menu lists the profiles not in use", pm.othersPopup.visible && names.indexOf("On device: Mic") >= 0 && names.indexOf(DeviceHub.active_profile) < 0, names.join(", "))
+            rows.itemAt(names.indexOf("On device: Mic")).deleteButton.clicked()
+            check("it asks first, and says nothing changes on the devices", pm.deletePopup.visible && !pm.othersPopup.visible
+                  && findIn(pm.deletePopup.contentItem, "profiledelete:text").text.indexOf("Nothing changes") >= 0, findIn(pm.deletePopup.contentItem, "profiledelete:text").text)
+            findIn(pm.deletePopup.contentItem, "profiledelete:ok").clicked()
+            check("the kept profile is gone and the one in use stays", JSON.parse(DeviceHub.profiles_json).indexOf("On device: Mic") < 0
+                  && DeviceHub.active_profile === "My settings", DeviceHub.profiles_json + " " + DeviceHub.active_profile)
+            check("and nothing went on the Mic", near(v("mic.gain"), 12) && near(v("light.color1"), 0x3fe0ff) && !DeviceHub.ramping && DeviceHub.phantom_question === "", v("mic.gain"))
             win.page = 3; st.pageItem(3).tab = 0
         })
         wait(); wait()

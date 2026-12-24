@@ -2646,6 +2646,22 @@ mod tests {
     }
 
     #[test]
+    fn a_kept_profile_not_in_use_is_deleted_without_going_on_the_device() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+        h.usb_gone("usb:1-1");
+        h.usb_found(real("1-2", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 17.0)])));
+        assert!(h.take_kept().is_some());
+        take_all(&mut h, "usb:1-2");
+        // (The profile menu's "Delete another profile".)
+        h.delete_profile("On device: Mic").unwrap();
+        assert!(h.take_outbox().is_empty(), "nothing goes on the Mic");
+        assert_eq!(h.shown_profiles().active_name(), "My settings");
+        assert_eq!(h.shown_profiles().names(), vec!["My settings".to_string()]);
+        assert_eq!(h.read("usb:1-2", "mic.gain"), Ok(14.0));
+    }
+
+    #[test]
     fn nothing_is_kept_when_the_device_already_matches_or_only_its_mute_differs() {
         let mut h = Hub::default();
         h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
