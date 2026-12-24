@@ -1075,15 +1075,19 @@ pub fn store(path: &Path, s: &SoundSaved) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
-/// Where Your mix plays: the device the user picked, else the Beacn
-/// headphones, else the first other output.
+/// Where Your mix plays: the device the user picked (none while it's
+/// unplugged), or with nothing picked the Beacn headphones, else the first
+/// output.
 pub fn listening_device(g: &Graph, picked: Option<&str>) -> Option<String> {
     let outs = g.outputs();
-    picked
-        .and_then(|p| outs.iter().find(|n| n.name == p).copied())
-        .or_else(|| g.beacn_output())
-        .or_else(|| outs.first().copied())
-        .map(|n| n.name.clone())
+    match picked {
+        // The one picked, or none while it's unplugged: Your mix is silent
+        // until it's back or another is picked, never moved to a device
+        // nobody picked (speakers could play it out loud), as with the mic.
+        Some(p) => outs.iter().find(|n| n.name == p).map(|n| n.name.clone()),
+        // Nothing picked yet: a Beacn device's headphones, or the first one.
+        None => g.beacn_output().or_else(|| outs.first().copied()).map(|n| n.name.clone()),
+    }
 }
 
 fn close(a: Option<f32>, b: f32) -> bool {
@@ -2107,7 +2111,8 @@ mod tests {
         assert_eq!(g.outputs().len(), 2, "only real outputs, never Lantern's channels");
         assert_eq!(listening_device(&g, None).as_deref(), Some("alsa_output.usb-Beacn_Studio_LA0001-00.analog-stereo"));
         assert_eq!(listening_device(&g, Some("alsa_output.pci-0000_00_1f.3.analog-stereo")).as_deref(), Some("alsa_output.pci-0000_00_1f.3.analog-stereo"));
-        assert_eq!(listening_device(&g, Some("gone")).as_deref(), Some("alsa_output.usb-Beacn_Studio_LA0001-00.analog-stereo"));
+        // The picked one unplugged: none, never another device.
+        assert_eq!(listening_device(&g, Some("gone")), None);
         assert_eq!(g.apps().len(), 4);
         assert_eq!(g.configured_default.as_deref(), Some("alsa_output.pci-0000_00_1f.3.analog-stereo"));
         assert_eq!(parse("not json"), Graph::default());
