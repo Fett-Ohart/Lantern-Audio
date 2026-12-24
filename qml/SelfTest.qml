@@ -2783,7 +2783,15 @@ Item {
             check("a program can't start a recording, only save a replay that's on", ask({ do: "record" }).indexOf("no ") === 0 && ask({ do: "replay" }).indexOf("no The instant replay is off") === 0 && !Recording.recording)
             check("an empty sound button says so", ask({ do: "sound", pad: 3 }).indexOf("no ") === 0 && ask({ do: "sound", pad: 0 }) === "ok")
             check("both switches start off", !settings.remote_control && !settings.shortcut_keys && ShortcutKeys.state === "off")
-            check("nothing waits for a desktop when it's off", !shown(find("shortcutkeyslist")) && JSON.parse(ShortcutKeys.keys_json).length === 11)
+            var keyList = JSON.parse(ShortcutKeys.keys_json)
+            check("nothing waits for a desktop when it's off", !shown(find("shortcutkeyslist")) && keyList.length >= 11 && keyList.every((k) => k.keys === ""))
+            var groups = []
+            keyList.forEach((k) => { if (groups.indexOf(k.group) < 0) groups.push(k.group) })
+            var heads = keyList.filter((k, n) => find("shortcutkeyslist").startsGroup(n)).length
+            check("the shortcuts are listed under a heading for each kind, each heading once", heads === groups.length && groups[0] === "Mic and listening"
+                  && keyList.every((k) => k.about !== "" && k.group !== "" && find("shortcut:" + k.id) !== null), JSON.stringify(groups) + " " + heads)
+            check("the shortcuts have plain names and an id each", keyList.every((k) => k.about.length <= 80 && /^[a-z0-9]+$/i.test(k.id)
+                  && keyList.filter((o) => o.id === k.id || o.about === k.about).length === 1))
             var before = MixState.snapshot(), was = JSON.stringify(before)
             check("a volume by number", ask({ do: "volume", channel: "Chat", mix: "you", by: false, value: 30 }) === "ok 30" && Math.abs(MixState.chans.get(2).you - 0.3) < 0.001)
             check("a step up", ask({ do: "volume", channel: "chat", mix: "you", by: true, value: 5 }) === "ok 35")

@@ -21,7 +21,7 @@ pub mod qobject {
         /// the desktop's question).
         #[qproperty(QString, state)]
         /// The shortcuts and the keys the person picked, as JSON:
-        /// [{id, about, keys}].
+        /// [{id, about, group, keys}], in the order Settings lists them.
         #[qproperty(QString, keys_json)]
         type ShortcutKeys = super::ShortcutKeysRust;
 
@@ -51,25 +51,47 @@ use std::ffi::{CStr, CString, c_char, c_int};
 use std::pin::Pin;
 use std::sync::Mutex;
 
-/// Each shortcut: its id, what the desktop calls it, and what it does.
-pub const KEYS: [(&str, &str, &[&str]); 11] = [
-    ("mic", "Mute or unmute your Beacn mic", &["mic", "toggle"]),
-    ("louder", "Turn your listening volume up", &["volume", "#0", "+5"]),
-    ("quieter", "Turn your listening volume down", &["volume", "#0", "-5"]),
-    ("swap", "Listen on your other listening device", &["swap"]),
-    ("stream", "Mute or unmute everything on the stream", &["toggle", "#0", "stream"]),
-    ("bleep", "Bleep your mic for a second", &["bleep"]),
-    ("replay", "Save the instant replay", &["replay"]),
-    ("sound1", "Press sound button 1", &["sound", "1"]),
-    ("sound2", "Press sound button 2", &["sound", "2"]),
-    ("sound3", "Press sound button 3", &["sound", "3"]),
-    ("sound4", "Press sound button 4", &["sound", "4"]),
-];
+/// One shortcut: its id (the desktop keeps the person's key by it, so it
+/// never changes), what the desktop calls it, the heading it's under in
+/// Settings, and the words it does, as `lantern-audio do` takes them.
+pub struct Key {
+    pub id: String,
+    pub about: String,
+    pub group: &'static str,
+    pub words: Vec<String>,
+}
+
+fn key(id: &str, about: &str, group: &'static str, words: &[&str]) -> Key {
+    Key { id: id.into(), about: about.into(), group, words: words.iter().map(|w| (*w).to_string()).collect() }
+}
+
+const LISTENING: &str = "Mic and listening";
+const SOUNDS: &str = "Sound buttons";
+
+/// Every shortcut, in the order Settings lists them.
+pub fn keys() -> &'static [Key] {
+    static KEYS: std::sync::LazyLock<Vec<Key>> = std::sync::LazyLock::new(|| {
+        vec![
+            key("mic", "Mute or unmute your Beacn mic", LISTENING, &["mic", "toggle"]),
+            key("bleep", "Bleep your mic for a second", LISTENING, &["bleep"]),
+            key("louder", "Turn your listening volume up", LISTENING, &["volume", "#0", "+5"]),
+            key("quieter", "Turn your listening volume down", LISTENING, &["volume", "#0", "-5"]),
+            key("swap", "Listen on your other listening device", LISTENING, &["swap"]),
+            key("stream", "Mute or unmute everything on the stream", LISTENING, &["toggle", "#0", "stream"]),
+            key("sound1", "Press sound button 1", SOUNDS, &["sound", "1"]),
+            key("sound2", "Press sound button 2", SOUNDS, &["sound", "2"]),
+            key("sound3", "Press sound button 3", SOUNDS, &["sound", "3"]),
+            key("sound4", "Press sound button 4", SOUNDS, &["sound", "4"]),
+            key("replay", "Save the instant replay", SOUNDS, &["replay"]),
+        ]
+    });
+    &KEYS
+}
 
 /// What a shortcut does, checked like any other request.
 fn act_for(id: &str) -> Option<Value> {
-    let (_, _, words) = KEYS.iter().find(|(k, _, _)| *k == id)?;
-    crate::remote::parse(&words.iter().map(|w| (*w).to_string()).collect::<Vec<_>>()).ok()
+    let k = keys().iter().find(|k| k.id == id)?;
+    crate::remote::parse(&k.words).ok()
 }
 
 /// The desktop's answer joined with our list, in our order.
@@ -82,7 +104,7 @@ fn listed(answer: &str) -> String {
             .map(|k| k.chars().filter(|c| !c.is_control()).collect::<String>())
             .unwrap_or_default()
     };
-    json!(KEYS.iter().map(|(id, about, _)| json!({ "id": id, "about": crate::lang::t(about), "keys": keys_of(id) })).collect::<Vec<_>>()).to_string()
+    json!(keys().iter().map(|k| json!({ "id": k.id, "about": crate::lang::t(&k.about), "group": crate::lang::t(k.group), "keys": keys_of(&k.id) })).collect::<Vec<_>>()).to_string()
 }
 
 unsafe extern "C" {
@@ -139,14 +161,14 @@ impl qobject::ShortcutKeys {
     pub fn turn_on(self: Pin<&mut Self>) {
         *WINDOW.lock().unwrap_or_else(|p| p.into_inner()) = Some(self.qt_thread());
         let c = |s: &str| CString::new(s).unwrap_or_default();
-        let ids: Vec<CString> = KEYS.iter().map(|k| c(k.0)).collect();
-        let about: Vec<CString> = KEYS.iter().map(|k| c(k.1)).collect();
+        let ids: Vec<CString> = keys().iter().map(|k| c(&k.id)).collect();
+        let about: Vec<CString> = keys().iter().map(|k| c(&k.about)).collect();
         let ptrs = |v: &[CString]| v.iter().map(|s| s.as_ptr()).collect::<Vec<_>>();
         let (ids_p, about_p) = (ptrs(&ids), ptrs(&about));
         // SAFETY: main thread; both arrays hold `count` texts that outlive
         // the call (the C++ side copies them); the callbacks are plain
         // functions that are always there.
-        unsafe { lantern_keys_start(ids_p.as_ptr(), about_p.as_ptr(), KEYS.len() as c_int, on_state, on_pressed) };
+        unsafe { lantern_keys_start(ids_p.as_ptr(), about_p.as_ptr(), keys().len() as c_int, on_state, on_pressed) };
     }
 
     pub fn turn_off(mut self: Pin<&mut Self>) {
@@ -169,9 +191,22 @@ mod tests {
 
     #[test]
     fn every_shortcut_does_something_we_know() {
-        for (id, about, _) in KEYS {
-            assert!(act_for(id).is_some(), "{id}");
-            assert!(!about.is_empty());
+        for k in keys() {
+            assert!(act_for(&k.id).is_some(), "{}", k.id);
+            assert!(!k.about.is_empty() && !k.group.is_empty());
+            // Plain names the desktop can show in one line.
+            assert!(k.about.chars().count() <= 80 && !k.about.chars().any(char::is_control), "{}", k.about);
+            assert!(k.id.bytes().all(|b| b.is_ascii_alphanumeric()), "{}", k.id);
+            assert_eq!(keys().iter().filter(|o| o.id == k.id).count(), 1, "{} twice", k.id);
+            assert_eq!(keys().iter().filter(|o| o.about == k.about).count(), 1, "{} twice", k.about);
+        }
+        // Each heading comes once, its shortcuts together.
+        let mut seen: Vec<&str> = Vec::new();
+        for k in keys() {
+            if seen.last() != Some(&k.group) {
+                assert!(!seen.contains(&k.group), "{} comes twice", k.group);
+                seen.push(k.group);
+            }
         }
         assert_eq!(act_for("mic").unwrap(), json!({ "do": "mic", "how": "toggle" }));
         assert!(act_for("quit").is_none());
@@ -180,9 +215,12 @@ mod tests {
     #[test]
     fn the_desktops_keys_are_joined_to_ours() {
         let l: Value = serde_json::from_str(&listed("[{\"id\":\"swap\",\"keys\":\"Meta+S\"},{\"id\":\"other\",\"keys\":\"X\"}]")).unwrap();
-        assert_eq!(l.as_array().unwrap().len(), KEYS.len());
-        assert_eq!(l[3]["keys"], "Meta+S");
+        let l = l.as_array().unwrap();
+        assert_eq!(l.len(), keys().len());
+        let swap = l.iter().find(|k| k["id"] == "swap").unwrap();
+        assert_eq!(swap["keys"], "Meta+S");
+        assert_eq!(swap["group"], "Mic and listening");
         assert_eq!(l[0]["keys"], "");
-        assert_eq!(serde_json::from_str::<Value>(&listed("junk")).unwrap().as_array().unwrap().len(), KEYS.len());
+        assert_eq!(serde_json::from_str::<Value>(&listed("junk")).unwrap().as_array().unwrap().len(), keys().len());
     }
 }
