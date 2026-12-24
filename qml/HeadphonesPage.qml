@@ -57,7 +57,7 @@ Item {
             page.earSeen[what] = true
             page.earNote = what
         }
-        function onCurrent_idChanged() { page.freshVisit() }
+        function onCurrent_idChanged() { page.freshVisit(); page.askDriverless = -1 }
     }
 
     DevicePicker { id: picker; title: "Headphones"; kinds: ["mic", "studio"]; devices: page.devices }
@@ -299,7 +299,7 @@ Item {
             Row {
                 spacing: 8
                 PillButton { objectName: "earnote:quieter"; visible: page.earNote === "boost"; text: "Turn volume down 3 dB"; primary: true
-                    onClicked: { earOk.DeviceHub.set_value("headphones.level", Math.max(-70, DeviceHub.value("headphones.level") - 3)); page.closeNote() } }
+                    onClicked: { DeviceHub.set_value("headphones.level", Math.max(-70, DeviceHub.value("headphones.level") - 3)); page.closeNote() } }
                 PillButton { id: earOk; objectName: "earnote:ok"; text: "OK"; onClicked: page.closeNote() }
             }
         }

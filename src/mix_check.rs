@@ -131,10 +131,11 @@ fn screen(dev: &Device, stop: &dyn Fn() -> bool, look: Duration) -> Result<()> {
         }
         let at = |i: u32| (i % 30) * 24 + 40;
         last = last.max(send(dev, "a small picture", Message::Image(at(i), 232, on.clone()))?);
+        sent += 1;
         if i > 0 {
             last = last.max(send(dev, "a small picture", Message::Image(at(i - 1), 232, off.clone()))?);
+            sent += 1;
         }
-        sent += 2;
         std::thread::sleep((Duration::from_millis(50) * (i + 1)).saturating_sub(started.elapsed()));
     }
     println!("OK    A small bar moved across it: {sent} pictures in {:.1} s, the slowest took {} ms.", started.elapsed().as_secs_f64(), last.as_millis());

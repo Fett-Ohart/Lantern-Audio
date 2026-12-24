@@ -53,17 +53,28 @@ pub struct Report {
     pub lines: Vec<(Mark, String)>,
     /// Something may not be back as it was.
     pub left_off: bool,
+    /// The person stopped it before it was done.
+    pub stopped: bool,
 }
 
 impl Report {
-    /// Nothing went wrong.
+    /// It ended early.
+    fn halted(&mut self, h: Halt) {
+        self.stopped |= h == Halt::Stopped;
+        self.lines.push((if h == Halt::Stopped { Mark::Note } else { Mark::Bad }, h.text().into()));
+    }
+
+    /// It ran to the end, and nothing went wrong.
     pub fn good(&self) -> bool {
-        self.lines.iter().all(|(m, _)| *m != Mark::Bad)
+        !self.stopped && self.lines.iter().all(|(m, _)| *m != Mark::Bad)
     }
 
     /// One plain sentence for the window.
     pub fn summary(&self) -> String {
         let name = self.kind.label();
+        if self.stopped && self.lines.iter().all(|(m, _)| *m != Mark::Bad) {
+            return "You stopped the check before it was done. Everything is as it was.".into();
+        }
         match (self.good(), self.tried) {
             (true, false) => format!("Your {name} answered everything. Nothing on it was changed."),
             (true, true) => format!("Your {name} took every change, and everything is back as it was."),
@@ -238,7 +249,7 @@ pub fn run(
     progress: &mut dyn FnMut(f64),
 ) -> Report {
     let v = d.get_version();
-    let mut r = Report { kind, firmware: v.to_string(), tried: try_settings, lines: vec![], left_off: false };
+    let mut r = Report { kind, firmware: v.to_string(), tried: try_settings, lines: vec![], left_off: false, stopped: false };
     let all = steps(kind, v, try_settings).max(1);
     let mut done = 0;
     let mut tick = || {
@@ -257,7 +268,7 @@ pub fn run(
         r.lines.push((Mark::Bad, format!("{} of {asked} settings gave no answer: {}.", missing.len(), some_of(&missing))));
     }
     if let Some(h) = halt {
-        r.lines.push((if h == Halt::Stopped { Mark::Note } else { Mark::Bad }, h.text().into()));
+        r.halted(h);
         return r;
     }
     let mut odd = vec![];
@@ -281,7 +292,7 @@ pub fn run(
 
     let (second, _, halt) = read_all(d, kind, stop, &mut tick);
     if let Some(h) = halt {
-        r.lines.push((if h == Halt::Stopped { Mark::Note } else { Mark::Bad }, h.text().into()));
+        r.halted(h);
         return r;
     }
     let changed = differ(&first, &second);
@@ -296,6 +307,11 @@ pub fn run(
     }
 
     // Part 2: trying each setting. What was read last is what goes back.
+    // How much of the mic is heard has to be known, to turn it down first.
+    if second.read(QUIET.0).is_none() {
+        r.lines.push((Mark::Bad, "\"Hear your mic\" couldn't be read, so nothing was changed.".into()));
+        return r;
+    }
     if !before(&second) {
         r.lines.push((Mark::Bad, "Your settings couldn't be saved first, so nothing was changed.".into()));
         return r;
@@ -412,7 +428,7 @@ pub fn run(
     }
     r.lines.push((Mark::Note, format!("Slowest answer: {} ms.", slowest.as_millis())));
     if let Some(h) = halt {
-        r.lines.push((if h == Halt::Stopped { Mark::Note } else { Mark::Bad }, h.text().into()));
+        r.halted(h);
     }
     finish(d, &start, &mut r, &mut tick);
     r
@@ -456,9 +472,11 @@ pub fn put_back(d: &dyn BeacnAudioDevice, want: &DeviceSettings, tick: &mut dyn 
     off.sort_by_key(|(p, _)| p.ends_with("HeadphoneLevel") || p.ends_with("MicMonitor") || p.ends_with("StudioMonitorLink1Volume"));
     for (path, (was, is)) in &off {
         let Some(c) = beacn_model::put_back_path(want, path) else { continue };
-        if crate::hub::RISES.contains(&c.key.as_str())
-            && let (Some(from), Some(to)) = (is.as_f64(), was.as_f64())
-        {
+        if crate::hub::RISES.contains(&c.key.as_str()) {
+            // A level that wasn't read is asked for again. Without it the
+            // volume stays as it is: going back could be a loud jump.
+            let Some(from) = is.as_f64().or_else(|| level_now(d, path)) else { continue };
+            let Some(to) = was.as_f64() else { continue };
             let mut x = from;
             let mut fine = true;
             while fine && to - x > crate::hub::RAMP_STEP_DB {
@@ -479,6 +497,14 @@ pub fn put_back(d: &dyn BeacnAudioDevice, want: &DeviceSettings, tick: &mut dyn 
         return vec![h.text().trim_end_matches('.').to_string()];
     }
     differ(want, &now).into_iter().map(|(p, (a, b))| format!("{p} was {a}, is {b}")).collect()
+}
+
+/// Ask a few times for one level.
+fn level_now(d: &dyn BeacnAudioDevice, path: &str) -> Option<f64> {
+    (0..3).find_map(|_| {
+        let reply = d.handle_message(beacn_model::getter(path)?).wait().ok()?;
+        beacn_model::path_and_value(&reply).filter(|(p, _)| p == path)?.1.as_f64()
+    })
 }
 
 #[cfg(test)]
@@ -564,6 +590,7 @@ mod tests {
             let at = std::cell::Cell::new(0.0);
             let r = run(&*d, kind, true, &mut |_| true, &|| at.get() > after, &mut |p| at.set(p));
             assert!(r.text().contains("You stopped the check."), "{}", r.text());
+            assert!(!r.good() && r.summary().contains("before it was done"), "{}", r.summary());
             assert_eq!(now(&*d, kind), was);
         }
         sim::uninstall();

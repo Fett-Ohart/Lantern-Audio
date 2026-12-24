@@ -125,6 +125,16 @@ pub mod qobject {
         #[qinvokable]
         fn lend_for_test(self: Pin<&mut DeviceHub>);
 
+        /// Whether the headphones are set up for it yet: 1 for yes, -1
+        /// while the device is still changing, 0 when it didn't take one.
+        #[qinvokable]
+        fn test_ready(self: &DeviceHub) -> i32;
+
+        /// The picked device's own serial, "" when it isn't known: tells
+        /// its sound apart from another Beacn device's.
+        #[qinvokable]
+        fn current_serial(self: &DeviceHub) -> QString;
+
         /// The listening test on this device is over: put back what
         /// `lend_for_test` changed, louder things a little at a time.
         #[qinvokable]
@@ -313,6 +323,11 @@ fn restore_message(r: crate::profiles::Restored) -> String {
         0 => {}
         1 => text.push_str(" 1 more didn't fit, because you have 100 profiles now, the most Lantern Audio keeps."),
         n => text.push_str(&format!(" {n} more didn't fit, because you have 100 profiles now, the most Lantern Audio keeps.")),
+    }
+    match r.snapshots_left_out {
+        0 => {}
+        1 => text.push_str(" 1 of their snapshots didn't fit, so keep the backup file."),
+        n => text.push_str(&format!(" {n} of their snapshots didn't fit, so keep the backup file.")),
     }
     text
 }
@@ -537,6 +552,7 @@ impl qobject::DeviceHub {
                         hub.as_mut().set_check_progress(p);
                         return;
                     }
+                    UsbEvent::BeforeCheck(id, now) => hub.as_mut().hub_mut().usb_before_check(&id, now),
                     UsbEvent::Checked(_, result) => hub.as_mut().check_done(result),
                     UsbEvent::Found(info, settings) => hub.as_mut().hub_mut().usb_found(info, settings),
                     UsbEvent::Gone(id) => hub.as_mut().hub_mut().usb_gone(&id),
@@ -711,6 +727,12 @@ impl qobject::DeviceHub {
 
     pub fn ease_back(mut self: Pin<&mut Self>, key: &QString, value: f64) {
         let Some(id) = self.current() else { return };
+        // As for a change by hand: not while the device is being checked.
+        if *self.checking() && *self.check_id() == QString::from(&id) {
+            self.as_mut().set_last_error(QString::from(WAIT_FOR_CHECK));
+            self.publish();
+            return;
+        }
         if let Err(e) = self.as_mut().hub_mut().ease_back(&id, &key.to_string(), value) {
             log::warn!("putting {key} back on {id}: {e}");
         }
@@ -721,6 +743,17 @@ impl qobject::DeviceHub {
         let Some(id) = self.current() else { return };
         self.as_mut().hub_mut().lend_for_test(&id);
         self.publish();
+    }
+
+    pub fn current_serial(&self) -> QString {
+        QString::from(self.hub().current().map_or(String::new(), |d| d.serial).as_str())
+    }
+
+    pub fn test_ready(&self) -> i32 {
+        match self.current().and_then(|id| self.hub().test_ready(&id)) {
+            Some(ready) => ready.into(),
+            None => -1,
+        }
     }
 
     pub fn end_test(mut self: Pin<&mut Self>, id: &QString) {
@@ -802,7 +835,9 @@ impl qobject::DeviceHub {
 
     pub fn delete_tuning(mut self: Pin<&mut Self>, tuning: f64) {
         if let Some(id) = self.current() {
-            self.as_mut().hub_mut().delete_tuning(&id, tuning as u32);
+            if let Err(why) = self.as_mut().hub_mut().delete_tuning(&id, tuning as u32) {
+                self.as_mut().set_last_error(QString::from(why));
+            }
         }
         self.publish();
     }
@@ -1088,10 +1123,11 @@ mod tests {
 
     #[test]
     fn restore_says_how_many_were_left_out() {
-        assert_eq!(restore_message(Restored { added: 2, left_out: 0 }), "Added 2 profiles. Pick one from the Profile list to use it.");
-        let partial = restore_message(Restored { added: 1, left_out: 3 });
+        assert_eq!(restore_message(Restored { added: 2, left_out: 0, snapshots_left_out: 0 }), "Added 2 profiles. Pick one from the Profile list to use it.");
+        let partial = restore_message(Restored { added: 1, left_out: 3, snapshots_left_out: 0 });
         assert!(partial.starts_with("Added 1 profile."), "{partial}");
         assert!(partial.contains("3 more didn't fit"), "{partial}");
-        assert!(restore_message(Restored { added: 4, left_out: 1 }).contains(" 1 more didn't fit"));
+        assert!(restore_message(Restored { added: 1, left_out: 0, snapshots_left_out: 2 }).contains("2 of their snapshots didn't fit"));
+        assert!(restore_message(Restored { added: 4, left_out: 1, snapshots_left_out: 0 }).contains(" 1 more didn't fit"));
     }
 }

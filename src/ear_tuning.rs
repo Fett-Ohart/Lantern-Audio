@@ -371,6 +371,7 @@ pub mod msg {
     pub const NAME_LONG: &str = "That name is too long. Keep it to 40 characters or fewer.";
     pub const NAME_TAKEN: &str = "There's already one with that name.";
     pub const TOO_MANY: &str = "You have as many as Lantern Audio keeps (30). Delete one first.";
+    pub const NOT_SAVED: &str = "Lantern Audio couldn't save that in your settings folder. Is the disk full? Try again.";
     pub const GONE: &str = "That one isn't there any more.";
     pub const NOT_DONE: &str = "The listening test isn't finished yet.";
 }
@@ -459,30 +460,37 @@ impl Tunings {
         while id == 0 || self.get(id).is_some() {
             id = id.wrapping_mul(0x9E37_79B1).wrapping_add(0x7F4A_7C15);
         }
-        self.list.push(Tuning { id, name, made, ears });
-        self.save();
+        self.keep(|list| list.push(Tuning { id, name, made, ears }))?;
         Ok(id)
     }
 
     pub fn rename(&mut self, id: u32, raw: &str) -> Result<(), &'static str> {
         let name = self.check(raw, Some(id))?;
-        self.list.iter_mut().find(|t| t.id == id).ok_or(msg::GONE)?.name = name;
-        self.save();
-        Ok(())
+        let i = self.list.iter().position(|t| t.id == id).ok_or(msg::GONE)?;
+        self.keep(|list| list[i].name = name)
     }
 
-    pub fn delete(&mut self, id: u32) {
-        self.list.retain(|t| t.id != id);
-        self.save();
+    pub fn delete(&mut self, id: u32) -> Result<(), &'static str> {
+        self.keep(|list| list.retain(|t| t.id != id))
     }
 
-    fn save(&self) {
-        let Some(path) = &self.path else { return };
+    /// Make a change and save it. One that can't be saved isn't made, so it
+    /// can be tried again.
+    fn keep(&mut self, change: impl FnOnce(&mut Vec<Tuning>)) -> Result<(), &'static str> {
+        let before = self.list.clone();
+        change(&mut self.list);
+        self.save().map_err(|e| {
+            log::warn!("couldn't save the ear tunings: {e}");
+            self.list = before;
+            msg::NOT_SAVED
+        })
+    }
+
+    fn save(&self) -> std::io::Result<()> {
+        let Some(path) = &self.path else { return Ok(()) };
         let list: Vec<Value> = self.list.iter().map(to_json).collect();
         let text = serde_json::to_string_pretty(&json!({ "kind": FILE_KIND, "version": 1, "tunings": list })).unwrap_or_default();
-        if let Err(e) = write_private(path, &text) {
-            log::warn!("couldn't save the ear tunings: {e}");
-        }
+        write_private(path, &text)
     }
 }
 
@@ -531,6 +539,25 @@ mod tests {
     use crate::eq_presets::{HEADPHONE_BANDS, headphone_curve};
 
     const FLAT: [[f64; 7]; 2] = [[0.0; 7]; 2];
+
+    #[test]
+    fn a_result_that_cant_be_saved_says_so_and_can_be_tried_again() {
+        let dir = std::env::temp_dir().join(format!("lantern-tunings-full-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("ear-tunings.json");
+        let mut t = Tunings::load(path.clone());
+        let kept = t.add("Mine", [[Some(-60.0); 7]; 2], 1, 1).unwrap();
+        // Something in the way of the file being written.
+        let block = path.with_extension("json.saving");
+        std::fs::create_dir_all(block.join("x")).unwrap();
+        assert_eq!(t.add("Other", [[Some(-60.0); 7]; 2], 2, 2), Err(msg::NOT_SAVED));
+        assert_eq!(t.rename(kept, "New"), Err(msg::NOT_SAVED));
+        assert_eq!(t.delete(kept), Err(msg::NOT_SAVED));
+        assert_eq!(t.all().iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["Mine"]);
+        std::fs::remove_dir_all(&block).unwrap();
+        assert!(t.add("Other", [[Some(-60.0); 7]; 2], 2, 2).is_ok());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     /// A pretend listener who hears a beep when it's at or above their own
     /// level at that pitch. Returns the test, the time it took and the
@@ -718,7 +745,7 @@ mod tests {
         assert_eq!(again.rename(id, "Other"), Err(msg::NAME_TAKEN));
         again.rename(id, "Mine").unwrap();
         assert_eq!(again.rename(12345, "x"), Err(msg::GONE));
-        again.delete(other);
+        again.delete(other).unwrap();
         assert_eq!(Tunings::load(path.clone()).all().len(), 1);
         for bad in [
             "nonsense",

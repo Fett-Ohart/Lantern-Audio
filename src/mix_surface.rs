@@ -270,7 +270,8 @@ pub struct Surface {
     /// The knobs move the Stream mix instead of Your mix.
     pub stream: bool,
     pub settings: Settings,
-    down: [Option<Instant>; 4],
+    /// When each knob was pushed in, and the channel it had then.
+    down: [Option<(Instant, Option<usize>)>; 4],
     /// A held knob has already done its job, so letting go does nothing.
     done: [bool; 4],
 }
@@ -328,14 +329,16 @@ impl Surface {
             }
             MixInput::Button(b @ 8..=11, true) => {
                 let k = b as usize - 8;
-                self.down[k] = Some(now);
+                self.down[k] = Some((now, chans[k]));
                 self.done[k] = false;
             }
             MixInput::Button(b @ 8..=11, false) => {
                 let k = b as usize - 8;
-                let pressed = self.down[k].take().is_some();
-                if pressed && !std::mem::take(&mut self.done[k])
-                    && let Some(chan) = chans[k]
+                // The page may have changed since: it's the channel it was
+                // pressed on.
+                let pressed = self.down[k].take().and_then(|(_, chan)| chan);
+                if !std::mem::take(&mut self.done[k])
+                    && let Some(chan) = pressed.filter(|c| *c < m.chans.len())
                 {
                     acts.push(Act::Mute { chan, what: choice(&KNOB_MUTES, m.chans[chan].knob) });
                 }
@@ -357,7 +360,7 @@ impl Surface {
     /// devices, once.
     pub fn tick(&mut self, now: Instant) -> Vec<Act> {
         for k in 0..4 {
-            if !self.done[k] && self.down[k].is_some_and(|t| now.saturating_duration_since(t) >= HOLD) {
+            if !self.done[k] && self.down[k].is_some_and(|(t, _)| now.saturating_duration_since(t) >= HOLD) {
                 self.done[k] = true;
                 return vec![Act::Swap];
             }
@@ -550,6 +553,13 @@ mod tests {
         // The hold is noticed even if nobody asked in time.
         s.input(MixInput::Button(9, true), t, &m);
         assert_eq!(s.input(MixInput::Button(9, false), t + HOLD * 2, &m), [Act::Swap]);
+        // The page changes while it's held in: the channel it was pressed on.
+        let m = mixer(9);
+        s.input(MixInput::Button(9, true), t, &m);
+        press(&mut s, 2, &m);
+        assert_eq!(s.page, 1);
+        assert_eq!(s.input(MixInput::Button(9, false), t + HOLD / 2, &m), [Act::Mute { chan: 1, what: Mute::All }]);
+        press(&mut s, 1, &m);
         // Let go without being pushed (plugged in while held): nothing.
         assert!(s.input(MixInput::Button(9, false), t, &m).is_empty());
     }

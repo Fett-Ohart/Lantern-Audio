@@ -126,9 +126,17 @@ impl SecondPort {
         let Some(links) = links else { return Self::default() };
         let mut apps: Vec<PortApp> = vec![];
         for l in links {
-            let name = clean_name(&l.name);
-            if name.is_empty() || apps.iter().any(|a| a.name == name) {
+            let shown = clean_name(&l.name);
+            if shown.is_empty() || apps.iter().any(|a| a.raw == l.name) {
                 continue;
+            }
+            // Two apps whose names look the same get a number, so moving one
+            // never moves the other.
+            let mut name = shown.clone();
+            let mut n = 2;
+            while apps.iter().any(|a| a.name == name) {
+                name = format!("{shown} ({n})");
+                n += 1;
             }
             apps.push(PortApp { name, channel: channel_number(l.channel), raw: l.name });
             if apps.len() >= MAX_APPS {
@@ -217,6 +225,14 @@ mod tests {
         let j = p.to_json();
         assert_eq!(j["apps"][1]["channelName"], "Link 3");
         assert_eq!(j["apps"][0]["channelName"], "Main");
+    }
+
+    #[test]
+    fn two_apps_that_look_the_same_stay_two() {
+        let p = SecondPort::from_links(Some(vec![link(LinkChannel::Link1, "Game"), link(LinkChannel::Link2, "Ga\u{200b}me"), link(LinkChannel::Link3, "Game")]));
+        assert_eq!(p.apps.len(), 2, "the very same name is one app");
+        assert_eq!(p.app_to_move("Game").unwrap().raw, "Game");
+        assert_eq!(p.app_to_move("Game (2)").unwrap().raw, "Ga\u{200b}me");
     }
 
     #[test]

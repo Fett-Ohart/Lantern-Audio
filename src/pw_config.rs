@@ -75,7 +75,8 @@ impl PortRoutes {
     pub fn out_ends(&self) -> (String, String) {
         match (self.out_mix.filter(|m| *m < MIXES.len()), self.out_to.as_deref().filter(|n| usable_node_name(n))) {
             (Some(m), Some(to)) => (mix_node(m), to.to_string()),
-            _ => (off_node(), off_node()),
+            // Not from the node it goes to: its sound would go round.
+            _ => (no_output_node(), off_node()),
         }
     }
     /// Where the second computer's sound comes from and which channel it
@@ -183,6 +184,12 @@ pub fn quoted(s: &str) -> String {
     out
 }
 
+/// A node's name, quoted whole: cut short, it would be another node's, or
+/// none's.
+fn quoted_node(name: &str) -> String {
+    format!("\"{}\"", name.replace(|c: char| !(c.is_ascii_alphanumeric() || "._:-".contains(c)), ""))
+}
+
 /// A node name from PipeWire itself (for the mic and the listening device).
 /// Only plain names are used, and never one of Lantern Audio's own.
 pub fn usable_node_name(name: &str) -> bool {
@@ -231,12 +238,12 @@ fn loopback(name: &str, description: &str, from: &str, from_is_sink: bool, to: &
     format!(
         "  {{ name = libpipewire-module-loopback\n    args = {{\n      node.description = {}\n      capture.props = {{\n        node.name = {}\n        target.object = {}\n        stream.capture.sink = {from_is_sink}\n        node.passive = true\n        node.dont-fallback = true\n        audio.position = [ FL FR ]\n        application.id = {}\n      }}\n      playback.props = {{\n        node.name = {}\n        target.object = {}\n        node.dont-fallback = true\n        audio.position = [ FL FR ]\n        application.id = {}\n      }}\n    }}\n  }}\n",
         quoted(description),
-        quoted(&input),
-        quoted(from),
-        quoted(&input),
-        quoted(&output),
-        quoted(to),
-        quoted(&output),
+        quoted_node(&input),
+        quoted_node(from),
+        quoted_node(&input),
+        quoted_node(&output),
+        quoted_node(to),
+        quoted_node(&output),
     )
 }
 
@@ -706,6 +713,13 @@ mod tests {
     }
 
     #[test]
+    fn a_long_device_name_is_never_cut_short() {
+        let long = format!("alsa_output.usb-{}-00.analog-stereo", "Some_Very_Long_Headphone_Name_".repeat(4));
+        let conf = render(&Layout::from_routes(&[], &[], None, Some(long.clone())));
+        assert!(conf.contains(&format!("target.object = \"{long}\"")), "{conf}");
+    }
+
+    #[test]
     fn the_studios_second_port_is_parked_until_picked() {
         let mut l = Layout::from_routes(&[], &[], None, None);
         let conf = render(&l);
@@ -723,7 +737,7 @@ mod tests {
             PortRoutes { out_to: Some("lantern_audio.channel.chat".into()), in_from: Some("lantern_audio.mix.you".into()), ..l.port.clone() },
             PortRoutes { out_to: Some("x\" } ] context.exec = [ \"rm".into()), in_from: Some("".into()), in_channel: Some(8), ..l.port.clone() },
         ] {
-            assert_eq!(bad.out_ends(), (off_node(), off_node()), "{bad:?}");
+            assert_eq!(bad.out_ends(), (no_output_node(), off_node()), "{bad:?}");
             assert_eq!(bad.in_ends(), (no_mic_node(), off_node()), "{bad:?}");
         }
     }
@@ -760,9 +774,9 @@ mod tests {
         assert!(t.contains("node.name = \"lantern_audio.route.game.stream.out\"\n        target.object = \"lantern_audio.mix.stream\""));
         assert!(t.contains("node.name = \"lantern_audio.route.mic.you.out\"\n        target.object = \"lantern_audio.off\""), "the mic isn't in Your mix by default");
         let ticks: usize = l.sends.iter().map(|s| s.iter().filter(|b| **b).count()).sum();
-        // Plus the parked second port: the mix going out (both ends) and
-        // where its sound plays.
-        assert_eq!(count(&t, "target.object = \"lantern_audio.off\""), 8 * 5 - ticks + 3);
+        // Plus the parked second port: where the mix going out and its sound
+        // play. (Taking the mix from "off" too would send sound round.)
+        assert_eq!(count(&t, "target.object = \"lantern_audio.off\""), 8 * 5 - ticks + 2);
         assert!(t.contains("target.object = \"alsa_input.usb-Beacn_Mic-00.mono-fallback\"\n        stream.capture.sink = false"));
     }
 
@@ -810,7 +824,7 @@ mod tests {
         let five: u32 = STAND_IN_PRIORITY.rsplit(' ').next().unwrap().parse().unwrap();
         assert!(five > 0 && five < 100, "above nothing, below any real device");
         // Nothing of ours plays into the no-output stand-in.
-        assert!(!t.contains(&format!("target.object = \"{}\"", no_output_node())));
+        assert!(!t.contains(&format!(".out\"\n        target.object = \"{}\"", no_output_node())));
         assert!(!usable_node_name(&no_output_node()), "never a listening device");
     }
 

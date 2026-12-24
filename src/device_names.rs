@@ -17,6 +17,7 @@ const MOST: usize = 200;
 
 pub const NAME_LONG: &str = "That name is too long. Use 40 letters or fewer.";
 pub const NO_SERIAL: &str = "This device's serial number couldn't be read, so a name for it can't be kept.";
+pub const NOT_SAVED: &str = "Lantern Audio couldn't save that in your settings folder. Is the disk full? Try again.";
 const TOO_MANY: &str = "That's as many device names as Lantern Audio can keep.";
 
 pub fn names_path() -> Option<PathBuf> {
@@ -74,6 +75,7 @@ impl DeviceNames {
         if name == self.get(serial) {
             return Ok(());
         }
+        let before = self.names.clone();
         if name.is_empty() || name == model {
             if self.names.remove(serial).is_none() {
                 return Ok(());
@@ -87,6 +89,9 @@ impl DeviceNames {
             let text = serde_json::to_string_pretty(&json!({ "kind": FILE_KIND, "version": 1, "names": self.names })).unwrap_or_default();
             if let Err(e) = write_private(path, &text) {
                 log::warn!("couldn't save the device names: {e}");
+                // Not kept, so it can be tried again.
+                self.names = before;
+                return Err(NOT_SAVED);
             }
         }
         Ok(())
@@ -118,6 +123,11 @@ mod tests {
         std::fs::write(&path, "{ nonsense").unwrap();
         assert_eq!(DeviceNames::load(path.clone()).get("A1"), "");
         assert!(path.with_extension("json.broken").exists());
+        // One that can't be saved isn't kept, and says so.
+        std::fs::create_dir_all(path.with_extension("json.saving").join("in the way")).unwrap();
+        let mut n = DeviceNames::load(path.clone());
+        assert_eq!(n.set("A1", "Beacn Mic", "Desk"), Err(NOT_SAVED));
+        assert_eq!(n.get("A1"), "");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

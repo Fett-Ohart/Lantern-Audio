@@ -76,6 +76,12 @@ async fn send_image_with_interrupts(
         }
 
         for chunk in &chunks {
+            // Lantern Audio change: the time is for the whole picture, so a slow device can't
+            // hold up Stop. What's cut off is finished when the device is let go of.
+            if overall_started.elapsed() >= overall_budget {
+                continue 'attempt;
+            }
+
             if let Some(Some(input)) = poll_once(notify_reads.next()).await {
                 let _ = event_tx.send(Event::ProcessInputs(input));
             }

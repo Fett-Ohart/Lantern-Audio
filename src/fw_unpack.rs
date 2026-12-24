@@ -379,7 +379,18 @@ pub fn extract_cpio_gz<R: Read>(packed: R, keep: &str, dest: &Path, limits: Limi
         let rel = relative_under(&h.name, keep)?;
         let kind = h.mode & S_IFMT;
         let Some(rel) = rel else {
-            io::copy(&mut (&mut r).take(h.size), &mut io::sink())?;
+            let mut left = h.size;
+            while left > 0 {
+                if cancelled() {
+                    return Err(UnpackError::Cancelled);
+                }
+                let want = left.min(buf.len() as u64) as usize;
+                let n = r.read(&mut buf[..want])?;
+                if n == 0 {
+                    return Err(UnpackError::NotExpected("archive cut short".into()));
+                }
+                left -= n as u64;
+            }
             continue;
         };
         found = true;
@@ -388,6 +399,8 @@ pub fn extract_cpio_gz<R: Read>(packed: R, keep: &str, dest: &Path, limits: Limi
             return Err(UnpackError::TooBig);
         }
         let out = dest.join(&rel);
+        // Before anything is made or changed on the way there.
+        refuse_links_on_the_way(dest, &rel)?;
         match kind {
             S_IFDIR => {
                 fs::create_dir_all(&out)?;
@@ -401,7 +414,7 @@ pub fn extract_cpio_gz<R: Read>(packed: R, keep: &str, dest: &Path, limits: Limi
                 if let Some(p) = out.parent() {
                     fs::create_dir_all(p)?;
                 }
-                refuse_link_in_the_way(dest, &out)?;
+                refuse_twice(&out)?;
                 let mut f = fs::File::create(&out)?;
                 let mut left = h.size;
                 while left > 0 {
@@ -433,7 +446,7 @@ pub fn extract_cpio_gz<R: Read>(packed: R, keep: &str, dest: &Path, limits: Limi
                 if let Some(p) = out.parent() {
                     fs::create_dir_all(p)?;
                 }
-                refuse_link_in_the_way(dest, &out)?;
+                refuse_twice(&out)?;
                 symlink(&t, &out)?;
             }
             _ => return Err(UnpackError::NotExpected(format!("unusual entry in archive: {}", h.name))),
@@ -445,19 +458,29 @@ pub fn extract_cpio_gz<R: Read>(packed: R, keep: &str, dest: &Path, limits: Limi
     Ok(written)
 }
 
-/// Before writing `out`, make sure no folder on the way to it (inside
-/// `dest`) is a link, so a link written earlier can't send a later file
-/// somewhere else, and that `out` itself doesn't exist yet.
-fn refuse_link_in_the_way(dest: &Path, out: &Path) -> Result<(), UnpackError> {
-    let rel = out.strip_prefix(dest).map_err(|_| UnpackError::NotExpected("name outside the folder".into()))?;
+/// Make sure nothing on the way to `rel` (inside `dest`) is a link, so a link
+/// written earlier can't send a later folder or file somewhere else. What
+/// isn't there yet can't be one.
+fn refuse_links_on_the_way(dest: &Path, rel: &Path) -> Result<(), UnpackError> {
     let mut at = dest.to_path_buf();
-    let comps: Vec<_> = rel.components().collect();
-    for c in &comps[..comps.len().saturating_sub(1)] {
+    let mut parts = rel.components().peekable();
+    while let Some(c) = parts.next() {
         at.push(c);
-        if fs::symlink_metadata(&at)?.file_type().is_symlink() {
-            return Err(UnpackError::NotExpected("archive writes through a link".into()));
+        match fs::symlink_metadata(&at) {
+            Ok(m) if m.file_type().is_symlink() => {
+                let last = parts.peek().is_none();
+                return Err(UnpackError::NotExpected(if last { "archive names the same file twice" } else { "archive writes through a link" }.into()));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => break,
+            Err(e) => return Err(e.into()),
         }
     }
+    Ok(())
+}
+
+/// Make sure `out` itself doesn't exist yet.
+fn refuse_twice(out: &Path) -> Result<(), UnpackError> {
     if fs::symlink_metadata(out).is_ok() {
         return Err(UnpackError::NotExpected("archive names the same file twice".into()));
     }
@@ -707,6 +730,38 @@ mod tests {
         assert!(link_stays_inside(Path::new("app/x/l"), "../y"));
         assert!(!link_stays_inside(Path::new("app/l"), "../y"));
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_folder_cant_be_made_or_changed_through_a_link() {
+        let d = tmp("dirlink");
+        let limits = Limits { max_bytes: 1000, max_files: 10, guest_links: true };
+        let outside = d.join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        fs::set_permissions(&outside, fs::Permissions::from_mode(0o700)).unwrap();
+        let there = outside.to_str().unwrap().as_bytes();
+        for name in ["kit/a", "kit/a/new"] {
+            let to = d.join(name.replace('/', "-"));
+            let gz = cpio_gz(&[("kit", 0o040755, b""), ("kit/a", 0o120755, there), (name, 0o040755, b"")]);
+            let r = extract_cpio_gz(&gz[..], "kit", &to, limits, &never);
+            assert!(matches!(r, Err(UnpackError::NotExpected(_))), "{name}: {r:?}");
+        }
+        assert!(!outside.join("new").exists());
+        assert_eq!(fs::metadata(&outside).unwrap().permissions().mode() & 0o777, 0o700);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn stopping_works_inside_a_big_file_that_isnt_kept() {
+        let d = tmp("skipstop");
+        let gz = cpio_gz(&[("other/big", 0o100644, &vec![0u8; 5 << 20])]);
+        let asked = std::cell::Cell::new(0);
+        let r = extract_cpio_gz(&gz[..], "kit", &d, Limits { max_bytes: 1000, max_files: 10, guest_links: false }, &|| {
+            asked.set(asked.get() + 1);
+            asked.get() > 3
+        });
+        assert!(matches!(r, Err(UnpackError::Cancelled)), "{r:?}");
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]

@@ -154,6 +154,9 @@ if [ -n "$LIVE" ]; then
     # No real sound cards either, so a PC's own mic can't be found.
     mkdir -p "$work/bare/cfg/wireplumber/main.lua.d"
     echo "alsa_monitor.enabled = false" > "$work/bare/cfg/wireplumber/main.lua.d/51-no-cards.lua"
+    # The same for WirePlumber 0.5, which reads no Lua settings.
+    mkdir -p "$work/bare/cfg/wireplumber/wireplumber.conf.d"
+    echo 'wireplumber.profiles = { main = { monitor.alsa = disabled, monitor.bluez = disabled, monitor.v4l2 = disabled, monitor.libcamera = disabled } }' > "$work/bare/cfg/wireplumber/wireplumber.conf.d/51-no-cards.conf"
     XDG_RUNTIME_DIR="$work/bare/run" XDG_CONFIG_HOME="$work/bare/cfg" XDG_STATE_HOME="$work/bare/state" \
     timeout 120 dbus-run-session -- sh -c '
         pipewire > /dev/null 2>&1 & P=$!
@@ -258,9 +261,6 @@ for f, mark, what in [("churn.txt", "CHURN PASSED", "streams of every kind open 
                       ("player.txt", "PLAYER PASSED", "a listening-test beep reaches the left ear only, and never moves to another output"),
                       ("mictest.txt", "MICTEST PASSED", "a mic test records the mic")]:
     m = open(f).read() if os.path.exists(f) else ""
-    if f == "linkmic.txt" and "LINKMIC SKIPPED" in m:
-        print("PIPEWIRE note  the Link mic check was skipped: " + [l for l in m.splitlines() if "LINKMIC SKIPPED" in l][0][17:])
-        continue
     check(what, mark in m, m.splitlines()[-6:])
 if os.path.exists("gone.json"):
     g = json.load(open("gone.json"))

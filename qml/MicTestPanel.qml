@@ -21,7 +21,7 @@ Column {
     Connections { target: Qt.application; function onAboutToQuit() { MicTest.forget() } }
     Timer { interval: 50; repeat: true; running: mt.recording || mt.playing; onTriggered: MicTest.tick() }
 
-    function record() { MicTest.record(SoundHub.beacn_mic(), SoundHub.beacn_output(), DeviceHub.current_id.indexOf("demo:") === 0) }
+    function record() { MicTest.record(SoundHub.beacn_mic(DeviceHub.current_serial()), SoundHub.beacn_output(DeviceHub.current_serial()), DeviceHub.current_id.indexOf("demo:") === 0) }
 
     Row {
         spacing: 8
