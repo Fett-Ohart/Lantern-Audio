@@ -13,7 +13,7 @@
 use crate::NB_BANDS;
 
 /// The quietest moments are remembered for this many parts of `PART` frames
-/// (10 ms each), so noise that gets louder is known again after 3 seconds.
+/// (10 ms each). Noise that gets louder is known again after about 5 seconds.
 const PARTS: usize = 8;
 const PART: usize = 40;
 /// Even noise has this many times the energy of its quietest moments. A band
