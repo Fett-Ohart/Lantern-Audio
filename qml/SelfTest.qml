@@ -1200,6 +1200,14 @@ Item {
         step("", function () { find("defaultmic").flip() })
         waitFor("and the mic from before comes back", function () { return !SoundHub.default_mic && st.micBefore !== "" && SoundHub.default_mic_now() === st.micBefore },
                 function () { return SoundHub.default_mic_now() })
+        step("", function () {
+            check("with nothing to put back, keeping the defaults is dimmed", !SoundHub.default_outputs && !SoundHub.default_mic && !find("keepdefaults").enabled && !shown(find("keepdefaults:idle")),
+                  SoundHub.default_outputs + " " + SoundHub.default_mic + " " + find("keepdefaults").enabled)
+            SoundHub.set_keep_defaults_by_user(true)
+            check("and if it's on, it says it does nothing now", shown(find("keepdefaults:idle")))
+            SoundHub.set_keep_defaults_by_user(false)
+            check("off, nothing is said", !shown(find("keepdefaults:idle")))
+        })
         step("", function () { find("defaultoutputs").flip(); find("defaultmic").flip() })
         waitFor("on again for the next check", function () { return SoundHub.default_output() === "lantern_audio.channel.system" })
         // "Keep putting them back" (off by default).
