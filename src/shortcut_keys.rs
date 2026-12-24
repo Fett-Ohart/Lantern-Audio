@@ -76,14 +76,15 @@ const LINK: &str = "Lantern Link";
 /// goes by the channel's place, so renaming one never breaks its key.
 const FIRST_NAMES: [&str; 9] = ["Main Out", "Mic", "Chat", "Music", "Browser", "Game", "System", "Extra 1", "Extra 2"];
 
-/// Two keys for each channel: mute it as its Button choice says, and
-/// mute it everywhere.
+/// Two keys for each channel: mute it the way its Button setting (on the
+/// Channel page) says, and mute it everywhere. These names show in the
+/// desktop's own list of shortcuts, so they stay short and plain.
 fn channel_keys() -> Vec<Key> {
     let mut out = Vec::new();
     for (i, first) in FIRST_NAMES.iter().enumerate() {
-        let who = if i == 0 { (*first).to_string() } else { format!("Channel {i} ({first} at first)") };
+        let who = if i == 0 { (*first).to_string() } else { format!("Channel {i} (first called {first})") };
         let at = format!("#{i}");
-        out.push(Key { id: format!("mute{i}"), about: format!("{who}: mute or unmute, as its Button choice says"), group: CHANNELS, words: vec!["toggle".into(), at.clone(), "chosen".into()] });
+        out.push(Key { id: format!("mute{i}"), about: format!("{who}: mute or unmute as its Button setting says"), group: CHANNELS, words: vec!["toggle".into(), at.clone(), "chosen".into()] });
         out.push(Key { id: format!("mute{i}all"), about: format!("{who}: mute or unmute everywhere"), group: CHANNELS, words: vec!["toggle".into(), at, "all".into()] });
     }
     out
@@ -254,7 +255,7 @@ mod tests {
         assert_eq!(act_for("view").unwrap(), json!({ "do": "view", "how": "toggle" }));
         assert_eq!(act_for("linksend").unwrap(), json!({ "do": "link", "how": "toggle", "way": "send" }));
         assert_eq!(act_for("linkreceive").unwrap()["way"], "receive");
-        assert_eq!(keys().iter().find(|k| k.id == "mute3").unwrap().about, "Channel 3 (Music at first): mute or unmute, as its Button choice says");
+        assert_eq!(keys().iter().find(|k| k.id == "mute3").unwrap().about, "Channel 3 (first called Music): mute or unmute as its Button setting says");
     }
 
     #[test]
