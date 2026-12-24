@@ -551,10 +551,10 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
     let mut want: Option<(Mixer, Listen, std::collections::BTreeMap<String, usize>, Port)> = None;
     // Jobs taken off the queue but not done yet.
     let mut waiting: std::collections::VecDeque<Job> = std::collections::VecDeque::new();
-    // The sample rate picked, and the one Lantern Audio last held PipeWire
-    // at (so only our own is ever cleared).
+    // The sample rate picked, and how it's held (only our own is ever
+    // cleared, and one that goes away is put back once, calmly).
     let mut rate = sg::RateChoice::Auto;
-    let mut rate_ours: Option<u32> = None;
+    let mut rate_hold = sg::RateHold::default();
     let mut moved = Vec::new();
     // How often each app's move timed out (by serial).
     let mut timed_out: std::collections::HashMap<u64, u8> = std::collections::HashMap::new();
@@ -642,6 +642,9 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                 from_silence.extend(gentle.from_silence.iter().map(|c| pw_config::CHANNELS[*c].to_string()));
                 mic_lock = l;
                 fade = f;
+                if r != rate {
+                    rate_hold.afresh(false);
+                }
                 rate = r;
                 mic_pick = mic_from;
                 unmute |= mic_muted && !m;
@@ -716,6 +719,9 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                 // Its devices play straight from the start: nothing was
                 // lost that has to come back from silence.
                 extras = crate::fx::Runner::default();
+                // Its settings started again too: a rate it holds now isn't
+                // Lantern Audio's.
+                rate_hold.afresh(true);
             }
             cookie = graph.cookie;
         }
@@ -736,11 +742,16 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
         // The sample rate holds whether or not Lantern's devices are on: a
         // Studio's second port needs 96 kHz either way.
         let rate_want = sg::wanted_rate(&graph, rate);
-        if let Some(c) = sg::plan_rate(&graph, rate_want, rate_ours) {
-            match tools.apply(&c) {
-                Ok(()) => rate_ours = (rate_want != 0).then_some(rate_want),
-                Err(e) => log::warn!("sound change ({}): {e}", c.kind()),
+        let (rate_change, rate_note) = rate_hold.plan(&graph, rate_want, Instant::now());
+        if let Some(c) = rate_change {
+            let done = tools.apply(&c);
+            if let Err(e) = &done {
+                log::warn!("sound change ({}): {e}", c.kind());
             }
+            rate_hold.done(&c, done.is_ok());
+        }
+        if let Some(n) = rate_note {
+            problem = Some(n.to_string());
         }
         let mut fades = Vec::new();
         let mut silenced: Vec<String> = Vec::new();
@@ -955,6 +966,10 @@ impl qobject::SoundHub {
                 log::warn!("couldn't start the sound thread: {e}");
                 return;
             }
+            // After the computer sleeps, the whole sound setup is looked at
+            // again at once rather than at the next slow look.
+            let woke = tx.clone();
+            crate::wake::on_wake(move || if woke.send(Job::Look).is_ok() { crate::wake::Heard::Done } else { crate::wake::Heard::Gone });
             self.as_mut().rs().jobs = Some(tx);
         }
         if let Some(tx) = &self.rust().jobs {
@@ -1842,6 +1857,63 @@ mod tests {
         let fixed = |r| super::Job::Sync { gentle: Default::default(), ways: vec![], mixer: Box::default(), listen: Default::default(), apps: Default::default(), mic_muted: false, mic_from: None, mic_lock: None, fade: false, port: (None, None, vec![]), rate: r };
         jobs.send(fixed(sg::RateChoice::Hz48)).unwrap();
         assert!(wait_for(&reports, |r| rate(r) == Some(48000)), "the person's own pick holds");
+    }
+
+    /// A PipeWire whose settings can be reset from the test (as some
+    /// desktops do after a wake), counting how often Lantern Audio set the
+    /// rate.
+    struct ResetRate {
+        p: Pretend,
+        reset: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        set: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    }
+    impl Tools for ResetRate {
+        fn extras(&mut self, _: &crate::fx::Orders) -> Result<(), String> {
+            Ok(())
+        }
+        fn dump(&mut self) -> Result<String, String> {
+            if self.reset.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                self.p.apply(&sg::Change::ForceRate(0))?;
+            }
+            self.p.dump()
+        }
+        fn apply(&mut self, c: &crate::sound_graph::Change) -> Result<(), String> {
+            if *c == sg::Change::ForceRate(96000) {
+                self.set.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            self.p.apply(c)
+        }
+        fn restart(&mut self) -> Result<(), String> {
+            self.p.restart()
+        }
+    }
+
+    #[test]
+    fn after_a_wake_a_lost_96_khz_comes_back_once_and_a_fight_is_given_up() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let reset = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let set = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let tools = ResetRate { p: Pretend::new(None), reset: reset.clone(), set: set.clone() };
+        let (jobs, reports) = run_worker(Box::new(tools));
+        let rate = |r: &super::Report| r.graph.as_ref().and_then(|g| g.forced_rate);
+        jobs.send(sync(false)).unwrap();
+        assert!(wait_for(&reports, |r| rate(r) == Some(96000)));
+        assert_eq!(set.load(SeqCst), 1);
+        // The computer slept, and its sound settings were reset meanwhile.
+        // The wake asks for a look at once.
+        reset.store(true, SeqCst);
+        jobs.send(super::Job::Look).unwrap();
+        assert!(wait_for(&reports, |r| set.load(SeqCst) == 2 && rate(r) == Some(96000) && r.problem.is_none()), "put back, with nothing said");
+        // Reset again straight away: something keeps undoing it.
+        reset.store(true, SeqCst);
+        jobs.send(super::Job::Look).unwrap();
+        assert!(wait_for(&reports, |r| r.problem.as_deref() == Some(sg::RATE_NOT_KEPT)), "one plain line");
+        jobs.send(super::Job::Look).unwrap();
+        assert!(wait_for(&reports, |r| r.graph.is_some() && r.problem.is_none()));
+        assert_eq!(set.load(SeqCst), 2, "no fight");
+        // A PipeWire restart starts afresh, quietly.
+        jobs.send(super::Job::Restart).unwrap();
+        assert!(wait_for(&reports, |r| set.load(SeqCst) == 3 && rate(r) == Some(96000) && r.problem.is_none()));
     }
 
     /// A PipeWire that can't be read for a while after it restarts.

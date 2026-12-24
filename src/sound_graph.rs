@@ -101,6 +101,105 @@ pub fn wanted_rate(g: &Graph, choice: RateChoice) -> u32 {
     }
 }
 
+/// Said when another program set its own sample rate over Lantern Audio's.
+pub const RATE_LEFT: &str = "Another program changed your computer's sample rate. Lantern Audio is leaving it as that program set it until your computer's sound restarts.";
+/// Said when the rate Lantern Audio set keeps going away.
+pub const RATE_NOT_KEPT: &str = "Lantern Audio couldn't keep your computer's sound at the sample rate it needs, so it has stopped trying until your computer's sound restarts.";
+
+/// After putting the rate back once, it has to stay this long before it's
+/// put back again; gone sooner means something is undoing it.
+pub const RATE_STEADY: std::time::Duration = std::time::Duration::from_secs(60);
+/// Tries at setting a rate that never shows as set.
+const RATE_TRIES: u8 = 3;
+
+/// Holds PipeWire at the rate Lantern Audio wants (see [`wanted_rate`])
+/// without fighting anyone: a rate Lantern Audio set that goes away (say the
+/// sound system's settings were reset) is put back once, calmly; one that
+/// keeps going away, or that another program replaced with its own, is left
+/// alone with one plain note, until PipeWire restarts or the person picks
+/// another rate. A rate someone else set is only ever cleared if it's the
+/// one Lantern Audio set.
+#[derive(Debug, Default)]
+pub struct RateHold {
+    /// The rate Lantern Audio set, while it holds it.
+    ours: Option<u32>,
+    /// The wanted rate was seen in place since things started afresh.
+    held: bool,
+    /// Tries since it was last seen in place.
+    tries: u8,
+    /// When it was last put back after going away.
+    put_back: Option<std::time::Instant>,
+    /// Left as it is until things start afresh.
+    left_alone: bool,
+}
+
+impl RateHold {
+    /// Start afresh: PipeWire restarted (its old settings are gone with it,
+    /// so nothing there is Lantern Audio's any more), or the person picked
+    /// another rate.
+    pub fn afresh(&mut self, pipewire_restarted: bool) {
+        let ours = if pipewire_restarted { None } else { self.ours };
+        *self = RateHold { ours, ..RateHold::default() };
+    }
+
+    /// What to change now, if anything, and a note for the person if it
+    /// can't be kept. `now` is when this look happens.
+    pub fn plan(&mut self, g: &Graph, want: u32, now: std::time::Instant) -> (Option<Change>, Option<&'static str>) {
+        let rate = g.forced_rate.unwrap_or(0);
+        if want == 0 {
+            let ours = self.ours;
+            self.afresh(false);
+            if ours != Some(rate) {
+                // Not ours (any more): someone else's rate is never cleared.
+                self.ours = None;
+            }
+            return (plan_rate(g, 0, self.ours), None);
+        }
+        if self.left_alone {
+            return (None, None);
+        }
+        if rate == want {
+            self.held = true;
+            self.tries = 0;
+            return (None, None);
+        }
+        if self.held {
+            // It was there, and has changed under Lantern Audio.
+            self.held = false;
+            if rate != 0 && self.ours != Some(rate) {
+                // Another program set its own: that one stays.
+                log::info!("another program set the sample rate to {rate}; leaving it");
+                self.left_alone = true;
+                self.ours = None;
+                return (None, Some(RATE_LEFT));
+            }
+            if self.put_back.is_some_and(|t| now.saturating_duration_since(t) < RATE_STEADY) {
+                log::warn!("the sample rate keeps going away; leaving it");
+                self.left_alone = true;
+                return (None, Some(RATE_NOT_KEPT));
+            }
+            log::info!("the sample rate went away; putting {want} back");
+            self.put_back = Some(now);
+            self.tries = 1;
+            return (Some(Change::ForceRate(want)), None);
+        }
+        if self.tries >= RATE_TRIES {
+            log::warn!("the sample rate {want} never showed as set; leaving it");
+            self.left_alone = true;
+            return (None, Some(RATE_NOT_KEPT));
+        }
+        self.tries += 1;
+        (Some(Change::ForceRate(want)), None)
+    }
+
+    /// The change from [`RateHold::plan`] was made (or not).
+    pub fn done(&mut self, c: &Change, ok: bool) {
+        if let (Change::ForceRate(r), true) = (c, ok) {
+            self.ours = (*r != 0).then_some(*r);
+        }
+    }
+}
+
 /// The change that holds PipeWire at the wanted rate. A rate set by
 /// someone else is cleared only if Lantern Audio set it (`ours`), so the
 /// person's own setting is never undone.
@@ -1608,8 +1707,9 @@ impl Tools for Pretend {
     /// would: every node it names, linked where the file says.
     fn restart(&mut self) -> Result<(), String> {
         let text = self.config.as_ref().and_then(|c| std::fs::read_to_string(c).ok());
-        // A new PipeWire has a new cookie.
+        // A new PipeWire has a new cookie, and its settings start again.
         self.graph.cookie = Some(self.graph.cookie.unwrap_or(0).wrapping_add(1));
+        self.graph.forced_rate = None;
         self.graph.nodes.retain(|n| !n.name.starts_with(PREFIX));
         for n in &mut self.graph.nodes {
             n.sends_to.retain(|t| !t.starts_with(PREFIX));
@@ -2530,6 +2630,82 @@ mod tests {
         gone.nodes.retain(|n| !is_link_node(n));
         assert_eq!(saved.port_routes(&gone).out_ends(), (pw_config::off_node(), pw_config::off_node()));
         assert_eq!(saved.port_routes(&gone).in_ends(), (pw_config::no_mic_node(), pw_config::off_node()));
+    }
+
+    /// One look by the sound thread at the rate: plan, and make the change
+    /// in the pretend PipeWire.
+    fn hold_look(h: &mut RateHold, p: &mut Pretend, want: u32, now: std::time::Instant) -> (Option<Change>, Option<&'static str>) {
+        let g = parse(&p.dump().unwrap());
+        let (c, note) = h.plan(&g, want, now);
+        if let Some(c) = &c {
+            h.done(c, p.apply(c).is_ok());
+        }
+        (c, note)
+    }
+
+    #[test]
+    fn a_rate_that_goes_away_is_put_back_once_calmly() {
+        let mut p = Pretend::new(None);
+        let mut h = RateHold::default();
+        let t = std::time::Instant::now();
+        let s = |n: u64| t + std::time::Duration::from_secs(n);
+        assert_eq!(hold_look(&mut h, &mut p, 96000, s(0)), (Some(Change::ForceRate(96000)), None));
+        assert_eq!(hold_look(&mut h, &mut p, 96000, s(2)), (None, None), "held");
+        // The sound system's settings are reset under it (no restart).
+        p.apply(&Change::ForceRate(0)).unwrap();
+        assert_eq!(hold_look(&mut h, &mut p, 96000, s(4)), (Some(Change::ForceRate(96000)), None), "put back, nothing said");
+        assert_eq!(hold_look(&mut h, &mut p, 96000, s(6)), (None, None));
+        // Gone again a minute and more later: once more.
+        p.apply(&Change::ForceRate(0)).unwrap();
+        assert_eq!(hold_look(&mut h, &mut p, 96000, s(70)).0, Some(Change::ForceRate(96000)));
+        hold_look(&mut h, &mut p, 96000, s(72));
+        // Gone again at once: something keeps undoing it. No fight.
+        p.apply(&Change::ForceRate(0)).unwrap();
+        assert_eq!(hold_look(&mut h, &mut p, 96000, s(74)), (None, Some(RATE_NOT_KEPT)));
+        assert_eq!(hold_look(&mut h, &mut p, 96000, s(200)), (None, None), "said once, then left alone");
+        // PipeWire restarts: a fresh start, set again quietly.
+        h.afresh(true);
+        assert_eq!(hold_look(&mut h, &mut p, 96000, s(202)), (Some(Change::ForceRate(96000)), None));
+    }
+
+    #[test]
+    fn another_programs_rate_is_left_alone_and_never_cleared() {
+        let mut p = Pretend::new(None);
+        let mut h = RateHold::default();
+        let t = std::time::Instant::now();
+        hold_look(&mut h, &mut p, 96000, t);
+        hold_look(&mut h, &mut p, 96000, t);
+        // Another program wants 44.1 kHz.
+        p.apply(&Change::ForceRate(44100)).unwrap();
+        assert_eq!(hold_look(&mut h, &mut p, 96000, t), (None, Some(RATE_LEFT)));
+        assert_eq!(hold_look(&mut h, &mut p, 96000, t), (None, None));
+        // The Studio goes: its rate isn't Lantern Audio's to clear.
+        assert_eq!(hold_look(&mut h, &mut p, 0, t), (None, None));
+        assert_eq!(parse(&p.dump().unwrap()).forced_rate, Some(44100));
+        // Lantern Audio's own is cleared when it's no longer needed.
+        p.apply(&Change::ForceRate(0)).unwrap();
+        hold_look(&mut h, &mut p, 96000, t);
+        assert_eq!(parse(&p.dump().unwrap()).forced_rate, Some(96000));
+        assert_eq!(hold_look(&mut h, &mut p, 0, t), (Some(Change::ForceRate(0)), None));
+        assert_eq!(parse(&p.dump().unwrap()).forced_rate, None);
+        assert_eq!(hold_look(&mut h, &mut p, 0, t), (None, None));
+    }
+
+    #[test]
+    fn a_rate_that_never_takes_is_tried_a_few_times_then_said_once() {
+        let mut h = RateHold::default();
+        let g = Graph::default();
+        let t = std::time::Instant::now();
+        for _ in 0..RATE_TRIES {
+            let (c, note) = h.plan(&g, 96000, t);
+            assert_eq!((c.clone(), note), (Some(Change::ForceRate(96000)), None));
+            h.done(&c.unwrap(), false);
+        }
+        assert_eq!(h.plan(&g, 96000, t), (None, Some(RATE_NOT_KEPT)));
+        assert_eq!(h.plan(&g, 96000, t), (None, None));
+        // Picking another rate starts afresh.
+        h.afresh(false);
+        assert_eq!(h.plan(&g, 48000, t).0, Some(Change::ForceRate(48000)));
     }
 
     #[test]
