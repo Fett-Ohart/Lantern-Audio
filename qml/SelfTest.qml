@@ -185,6 +185,7 @@ Item {
     property string simMix: ""
     // The computer sleeping and waking.
     property string wakeMic: ""
+    property string ownMic: ""
     property int wakesBefore: 0
     property var mixBefore: ({})
     function deck() { return JSON.parse(MixDeck.state_json(DeviceHub.current_id)) }
@@ -2149,6 +2150,7 @@ Item {
         waitFor("it shows up and is read", function () { var d = win.devices.find((d) => d.serial === st.wakeMic); return d && d.error === "" && d.writable && !DeviceHub.scanning },
                 function () { return JSON.stringify(win.devices) })
         step("", function () {
+            check("a Mic the profile has nothing for fills it, and nothing is kept", DeviceHub.kept_json === "" && !shown(find("devicekept")), DeviceHub.kept_json)
             DeviceHub.select(win.devices.find((d) => d.serial === st.wakeMic).id)
             check("its settings can be changed", DeviceHub.set_value("mic.gain", 17) && DeviceHub.set_value("light.mode", 1))
         })
@@ -2176,6 +2178,47 @@ Item {
         wait(); wait()
         step("", function () { check("the Mic can be unplugged", DeviceHub.sim_unplug(st.wakeMic)) })
         waitFor("and it's gone", function () { return !win.devices.some((d) => d.serial === st.wakeMic) })
+
+        // A Mic that comes in holding settings of its own keeps them as a
+        // profile before the active one goes on it (src/hub.rs keep_own).
+        step("a Mic with settings of its own", function () { st.ownMic = DeviceHub.sim_plug("mic") })
+        waitFor("it shows up and is read", function () { var d = win.devices.find((d) => d.serial === st.ownMic); return d && d.writable && !DeviceHub.scanning })
+        wait(); wait()
+        step("", function () {
+            check("a new Mic with its own light style is kept again", DeviceHub.kept_json !== "" && shown(find("devicekept")), DeviceHub.kept_json)
+            find("devicekept:ok").clicked()
+            check("OK closes the note", DeviceHub.kept_json === "" && !shown(find("devicekept")))
+            check("still one kept profile for Mics", JSON.parse(DeviceHub.profiles_json).filter((n) => n.indexOf("On device") === 0).length === 1, DeviceHub.profiles_json)
+            check("its gain can be changed as another computer would", DeviceHub.sim_set_setting(st.ownMic, "mic.gain", 5)
+                  && DeviceHub.sim_set_setting(st.ownMic, "light.color1", 0x123456) && !DeviceHub.sim_set_setting(st.ownMic, "eq.band1.gain", 1))
+            check("and it's plugged in again", DeviceHub.sim_replug(st.ownMic))
+        })
+        waitFor("its own settings are kept as a profile", function () { return DeviceHub.kept_json !== "" && !DeviceHub.scanning }, function () { return DeviceHub.kept_json })
+        wait(); wait()
+        step("", function () {
+            var names = JSON.parse(DeviceHub.profiles_json)
+            check("the kept profile is in the list", names.indexOf("On device: Mic") >= 0 && DeviceHub.active_profile === "My settings", DeviceHub.profiles_json)
+            check("a note says so in plain words", shown(find("devicekept")) && find("devicekept:text").text.indexOf("“On device: Mic”") >= 0
+                  && find("devicekept:text").text.indexOf("“My settings”") >= 0, find("devicekept:text").text)
+            check("the note is tagged experimental", shown(find("devicekept:experimental")))
+            DeviceHub.select(win.devices.find((d) => d.serial === st.ownMic).id)
+            check("the active profile still went on the Mic", near(v("mic.gain"), 12) && near(v("light.color1"), 0x3fe0ff), v("mic.gain"))
+            find("devicekept:use").clicked()
+            check("using those settings picks the kept profile and closes the note", DeviceHub.active_profile === "On device: Mic" && !shown(find("devicekept"))
+                  && near(v("mic.gain"), 5) && near(v("light.color1"), 0x123456), DeviceHub.active_profile + " " + v("mic.gain"))
+            check("going back to your own profile", DeviceHub.switch_profile("My settings") && near(v("mic.gain"), 12))
+        })
+        waitFor("the profile has finished going on", function () { return !DeviceHub.ramping })
+        wait(); wait()
+        step("plugged in again as the profile left it", function () { DeviceHub.sim_replug(st.ownMic) })
+        waitFor("it's read again", function () { var d = win.devices.find((d) => d.serial === st.ownMic); return d && d.writable && !DeviceHub.scanning })
+        wait(); wait()
+        step("", function () {
+            check("a device that matches the profile says nothing", DeviceHub.kept_json === "" && !shown(find("devicekept")), DeviceHub.kept_json)
+            check("the kept profile can be deleted", DeviceHub.delete_profile("On device: Mic"))
+            check("the Mic can be unplugged", DeviceHub.sim_unplug(st.ownMic))
+        })
+        waitFor("and it's gone", function () { return !win.devices.some((d) => d.serial === st.ownMic) })
 
         // Firmware backup (read-only) from the simulated Studio.
         step("firmware backup", function () {
@@ -2545,6 +2588,12 @@ Item {
 
         // Profiles with a (simulated) real Studio
         step("profiles with a real device", function () {
+            // The Mics the firmware checks plugged in came with their own
+            // light style, so their settings were kept.
+            var kept = JSON.parse(DeviceHub.profiles_json).filter((n) => n.indexOf("On device: ") === 0)
+            check("new Mics' own settings went into one kept profile", kept.length === 1, DeviceHub.profiles_json)
+            kept.forEach((n) => DeviceHub.delete_profile(n))
+            DeviceHub.clear_kept()
             var names = JSON.parse(DeviceHub.profiles_json)
             check("your own profiles start with one", names.length === 1 && DeviceHub.active_profile === "My settings", DeviceHub.profiles_json)
             DeviceHub.save_profiles()

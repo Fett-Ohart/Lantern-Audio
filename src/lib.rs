@@ -18,6 +18,7 @@ mod beacn_model;
 mod demo_backend;
 mod device_api;
 mod device_hub;
+mod device_kept;
 mod device_names;
 mod devices;
 mod diagnostics;

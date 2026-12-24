@@ -54,6 +54,7 @@ fn main() {
                 "qml/ChannelExtras.qml",
                 "qml/ChannelPage.qml",
                 "qml/MicGone.qml",
+                "qml/DeviceKept.qml",
                 "qml/MicPage.qml",
                 "qml/MicTestPanel.qml",
                 "qml/HeadphonesPage.qml",

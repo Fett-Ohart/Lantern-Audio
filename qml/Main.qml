@@ -601,6 +601,15 @@ ApplicationWindow {
                     }
                 }
             }
+            // A device came in with settings of its own: kept as a profile.
+            DeviceKept {
+                id: deviceKept
+                z: 5
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.top: parent.top; anchors.topMargin: 20
+                width: Math.min(parent.width - 48, 480)
+                onLeaving: window.focusPast(deviceKept)
+            }
             // A profile raising headphone volume does it a little at a time.
             Timer { interval: 120; repeat: true; running: DeviceHub.ramping; onTriggered: DeviceHub.step_ramp() }
 
