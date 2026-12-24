@@ -87,6 +87,7 @@ Version 2.0 (assets/surround/LICENSE-APACHE, which must ship with every
 build). Cal Armstrong, Lewis Thresh and Gavin Kearney,
 https://doi.org/10.5281/zenodo.12092466. We took 7 of its 8802 directions and
 turned them all down by the same amount; see assets/surround/UPSTREAM.md.
+
 ## Unpacking (flate2)
 
 The experimental firmware updater unpacks gzip and zlib data with flate2

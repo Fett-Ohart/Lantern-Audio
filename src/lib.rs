@@ -436,6 +436,18 @@ mod license_tests {
         assert!(rows > 100, "the table was read ({rows} rows)");
     }
 
+    /// Every heading in the notices has a blank line before it, so each
+    /// shows as a heading wherever the file is read.
+    #[test]
+    fn every_heading_in_the_notices_stands_apart() {
+        let lines: Vec<&str> = include_str!("../THIRD_PARTY_NOTICES.md").lines().collect();
+        for (i, l) in lines.iter().enumerate().skip(1) {
+            if l.starts_with('#') {
+                assert!(lines[i - 1].trim().is_empty(), "no blank line before {l:?}");
+            }
+        }
+    }
+
     /// Every file the packages' license step copies is in the repo.
     #[test]
     fn the_license_files_the_packages_copy_are_there() {
