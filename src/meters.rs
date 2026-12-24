@@ -49,7 +49,10 @@ impl Meters {
         self.count = targets.len();
     }
 
-    /// The loudest sample each meter heard since the last call (0 to 4).
+    /// The loudest sample each meter heard since the last call (0 to 4), or
+    /// -1 for one with no node or not listening to it (yet), and a mic that's
+    /// asleep: none of those is silence.
+    /// Those are opened again here when they wait too long.
     pub fn read(&mut self) -> Vec<f32> {
         let mut out = vec![0.0; self.count];
         // SAFETY: the handle is ours; `out` has room for `count` floats.
@@ -66,8 +69,11 @@ impl Drop for Meters {
 }
 
 /// A peak (1.0 = full scale) as a meter position: -60 dB at the bottom,
-/// 0 dB at the top.
+/// 0 dB at the top. -1 (not listening yet) stays -1.
 pub fn position(peak: f32) -> f32 {
+    if peak == -1.0 {
+        return -1.0;
+    }
     if !peak.is_finite() || peak <= 0.001 {
         return 0.0;
     }
@@ -82,7 +88,8 @@ mod tests {
     fn peaks_become_meter_positions() {
         assert_eq!(position(0.0), 0.0);
         assert_eq!(position(f32::NAN), 0.0);
-        assert_eq!(position(-1.0), 0.0);
+        assert_eq!(position(-0.5), 0.0);
+        assert_eq!(position(-1.0), -1.0, "not listening yet isn't silence");
         assert!((position(1.0) - 1.0).abs() < 1e-6);
         assert!((position(4.0) - 1.0).abs() < 1e-6);
         assert!((position(0.1) - 2.0 / 3.0).abs() < 1e-4, "-20 dB is two thirds up");
@@ -112,12 +119,85 @@ mod tests {
         assert!(heard[0] > 0.2, "the tone in Chat shows on Chat's meter");
         assert!(heard[1] < 0.01, "Music's meter stays still");
         assert_eq!(heard[2], 0.0, "a missing node gives a still meter");
+        assert_eq!(m.read()[2], -1.0, "and it says it isn't listening");
         // Fewer meters, then none, then gone.
         m.set(&[t("lantern_audio.channel.chat")]);
         assert_eq!(m.read().len(), 1);
         m.set(&[]);
         drop(m);
         println!("METERS PASSED");
+    }
+
+    /// Run by tests/pipewire_check.sh with a tone playing into Chat and
+    /// nothing in Music. A meter of Music that's also fed from Chat (as when
+    /// WirePlumber joins it to another device) shows nothing and says it
+    /// isn't listening, then opens itself again. One opened before its node
+    /// is there finds it by itself, with nobody aiming the meters again.
+    #[test]
+    #[ignore]
+    fn live_meters_show_only_their_own_node() {
+        use std::time::{Duration, Instant};
+        let sink = |n: &str| Target { node: n.into(), sink: true };
+        let pw_link = |args: &[&str]| std::process::Command::new("pw-link").args(args).stderr(std::process::Stdio::null()).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+        // Until `ok`, or for `ms`: (did it, the loudest it showed meanwhile).
+        let watch = |m: &mut Meters, ms: u64, ok: &dyn Fn(f32) -> bool| {
+            let (from, mut most) = (Instant::now(), -1.0f32);
+            while from.elapsed() < Duration::from_millis(ms) {
+                std::thread::sleep(Duration::from_millis(30));
+                let v = m.read()[0];
+                if ok(v) {
+                    return (true, most);
+                }
+                most = most.max(v);
+            }
+            (false, most)
+        };
+        let mut m = Meters::new().expect("PipeWire should be there");
+        m.set(&[sink("lantern_audio.channel.music")]);
+        let (on, _) = watch(&mut m, 8000, &|v| v >= 0.0);
+        assert!(on, "OWNMETER: Music's meter should start listening");
+        // The meter's own port, by its node name (the only meter there is).
+        let port = pw_link(&["-i"]).unwrap_or_default().lines().find(|l| l.starts_with("lantern_audio.meter:")).map(String::from).expect("OWNMETER: the meter's input");
+        let made = (0..50).any(|_| pw_link(&["lantern_audio.channel.chat:monitor_FL", &port]).is_some() || { std::thread::sleep(Duration::from_millis(100)); false });
+        assert!(made, "OWNMETER: couldn't make the extra link");
+        let (noticed, _) = watch(&mut m, 2000, &|v| v < 0.0);
+        // Longer than a meter waits: a new stream, without the extra link.
+        let (back, most) = watch(&mut m, 8000, &|v| v >= 0.0);
+        println!("OWNMETER with Chat linked in: noticed {noticed}, back by itself {back}, loudest {most}");
+        assert!(noticed && back && most < 0.01, "OWNMETER: Chat's tone must not show on Music's meter");
+        let (loud, _) = watch(&mut m, 1000, &|v| v > 0.01);
+        assert!(!loud, "OWNMETER: and not after either");
+        // A mic that turns up after its meter was opened.
+        m.set(&[Target { node: "lantern_audio.link.late".into(), sink: false }]);
+        let (early, _) = watch(&mut m, 1000, &|v| v >= 0.0);
+        assert!(!early, "OWNMETER: a mic that isn't there is never silence");
+        let mut mic = crate::link_audio::LinkSource::new("lantern_audio.link.late", "Lantern Audio test").expect("a pretend mic");
+        let (stop, playing) = (std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), Instant::now());
+        let halt = stop.clone();
+        let feeder = std::thread::spawn(move || {
+            // The meter alone never wakes a device, so something else has to
+            // be listening too, as an app would.
+            let open = || crate::link_audio::Capture::named("lantern_audio.link.late", false, ("lantern_audio.test_late", "Lantern Audio test")).expect("a capture of it");
+            let mut app = open();
+            while !halt.load(std::sync::atomic::Ordering::Relaxed) {
+                if mic.queued() < 9600 {
+                    // Ten waves of 500 Hz.
+                    let wave: Vec<i16> = (0..960).map(|i| (12000.0 * (std::f64::consts::TAU * f64::from(i) / 96.0).sin()) as i16).flat_map(|v| [v; 2]).collect();
+                    mic.push(&wave);
+                }
+                while app.take_block().is_some() {}
+                if !app.alive() {
+                    app = open();
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        let (heard, _) = watch(&mut m, 12_000, &|v| v > 0.2);
+        println!("OWNMETER a mic that came later: heard {heard} after {} ms", playing.elapsed().as_millis());
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let _ = feeder.join();
+        assert!(heard, "OWNMETER: the meter should find its mic by itself");
+        println!("OWNMETER PASSED");
     }
 
     #[test]

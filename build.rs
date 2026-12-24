@@ -8,6 +8,7 @@ use cxx_qt_build::{CxxQtBuilder, QmlModule};
 fn pipewire_includes() -> Option<Vec<String>> {
     println!("cargo::rerun-if-env-changed=PKG_CONFIG_PATH");
     println!("cargo::rerun-if-changed=cpp/pw_api.h");
+    println!("cargo::rerun-if-changed=cpp/pw_watch.h");
     let out = std::process::Command::new("pkg-config").args(["--cflags-only-I", "libpipewire-0.3"]).output().ok()?;
     if !out.status.success() {
         println!("cargo::warning=PipeWire's development files weren't found, so the meters stay still. Install libpipewire-0.3-dev (Debian, Ubuntu), pipewire-devel (Fedora) or pipewire (Arch) to build them.");

@@ -609,7 +609,7 @@ mod tests {
         let kept = std::cell::RefCell::new(Vec::<String>::new());
         let mut settle = |t: &mut sg::Real, m: &sg::Mixer, what: &str| settle(t, &mut r, m, &kept.borrow(), what);
         let level = |node: &str| {
-            let mut c = crate::link_audio::Capture::new(node, true).expect("a capture");
+            let mut c = crate::link_audio::Capture::opened(node, true);
             std::thread::sleep(Duration::from_millis(1800));
             let mut peak = 0i32;
             while let Some(b) = c.take_block() {
@@ -909,7 +909,7 @@ mod tests {
 
     impl Listen {
         fn start(node: &str) -> Self {
-            let mut c = crate::link_audio::Capture::new(node, true).expect("a capture");
+            let mut c = crate::link_audio::Capture::opened(node, true);
             let on = Arc::new(std::sync::atomic::AtomicBool::new(true));
             let still = on.clone();
             let work = std::thread::spawn(move || {

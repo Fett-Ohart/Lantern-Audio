@@ -33,6 +33,7 @@ struct Api {
     decltype(&pw_stream_get_core) stream_core = nullptr;
     decltype(&pw_stream_get_node_id) stream_node = nullptr;
     decltype(&pw_proxy_destroy) proxy_destroy = nullptr;
+    decltype(&pw_proxy_add_listener) proxy_listen = nullptr;
 };
 
 inline Api &api() {
@@ -58,6 +59,7 @@ inline Api &api() {
         LANTERN_SYM(stream_core, pw_stream_get_core)
         LANTERN_SYM(stream_node, pw_stream_get_node_id)
         LANTERN_SYM(proxy_destroy, pw_proxy_destroy)
+        LANTERN_SYM(proxy_listen, pw_proxy_add_listener)
 #undef LANTERN_SYM
         x.init(nullptr, nullptr);
         x.ok = true;

@@ -70,6 +70,22 @@ impl Capture {
         (!handle.is_null()).then_some(Capture { handle })
     }
 
+    /// For the live checks: a capture that has begun to hear its node,
+    /// opened again if the sound system joined it elsewhere, as the app does.
+    #[cfg(test)]
+    pub fn opened(node: &str, sink: bool) -> Self {
+        let from = std::time::Instant::now();
+        let mut c = Self::new(node, sink).expect("PipeWire should be there");
+        while c.take_block().is_none() {
+            assert!(from.elapsed().as_secs() < 12, "{node} was never heard");
+            if !c.alive() {
+                c = Self::new(node, sink).expect("PipeWire should be there");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        c
+    }
+
     /// The next 5 ms block of samples (left and right taking turns), once
     /// that much sound has come in.
     pub fn take_block(&mut self) -> Option<Vec<i16>> {
@@ -211,7 +227,8 @@ mod tests {
             "LINKSOUND sent {sent} blocks (peak {sent_peak}), heard {heard_blocks} blocks (peak {heard_peak}) from {} ms, opened {opened} time(s); first sound {first_peak} with {queued_then} queued, at most {most_queued_after} queued after",
             at.as_millis()
         );
-        assert!(sent > 300, "Chat's sound comes in as blocks");
+        // Each block heard was sent first (the loop ends at 300 heard).
+        assert!(sent >= 300 && sent >= heard_blocks, "Chat's sound comes in as blocks");
         assert!(sent_peak > 8000, "the tone in Chat is there at about half volume");
         assert!(heard_blocks >= 300, "the Link source plays");
         assert!(at < Duration::from_secs(5), "heard within one reopening: {} ms", at.as_millis());
@@ -307,5 +324,111 @@ mod tests {
         assert!(most < 50 && !music.alive(), "CAPTURE: left wrongly linked it should end, so it's opened again");
         drop(music);
         println!("CAPTURE PASSED");
+    }
+
+    /// The default mic right now, as WirePlumber has it.
+    fn default_mic() -> String {
+        let out = std::process::Command::new("pw-metadata").args(["0", "default.audio.source"]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+        out.split("\"name\":\"").nth(1).and_then(|r| r.split('"').next()).unwrap_or("").to_string()
+    }
+
+    /// Whether a node is there; None when PipeWire couldn't be read, which
+    /// never counts as gone.
+    fn there(name: &str) -> Option<bool> {
+        let dump = std::process::Command::new("pw-dump").output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned())?;
+        // A whole read has PipeWire itself in it.
+        dump.contains("PipeWire:Interface:Core").then(|| crate::sound_graph::parse(&dump).by_name(name).is_some())
+    }
+    fn gone(name: &str) -> bool {
+        there(name) == Some(false)
+    }
+
+    /// Waits up to `ms` for `ok`, looking every 50 ms; gives whether it came.
+    fn soon(ms: u64, ok: impl Fn() -> bool) -> bool {
+        let from = std::time::Instant::now();
+        while from.elapsed() < std::time::Duration::from_millis(ms) {
+            if ok() {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        ok()
+    }
+
+    /// Only for the check below: a Link mic in a program that then crashes.
+    #[test]
+    #[ignore]
+    fn live_link_mic_helper_that_crashes() {
+        // Only when the check below starts it: otherwise it would end a
+        // whole run of the live tests, and leave a Link mic on a real PC.
+        if std::env::var_os("LANTERN_LINKMIC_CRASH").is_none() {
+            return;
+        }
+        let _source = LinkSource::new("lantern_audio.link.crash", "Lantern Link: crashing PC").expect("a Link source");
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        std::process::abort();
+    }
+
+    /// Runs only in a sound system with no mic at all (tests/pipewire_check.sh
+    /// starts a bare one for it): a Link mic must never be the PC's default
+    /// mic unless the person picks it, since every app using the default mic
+    /// would then hear the other PC. Its silent stand-in is, and it goes away
+    /// with the Link mic, even when Lantern Audio crashes; a real mic plugged
+    /// in later, or one the person picks, comes first.
+    #[test]
+    #[ignore]
+    fn live_link_mic_is_never_the_default_by_itself() {
+        use std::process::Command;
+        let (link, stand_in) = ("lantern_audio.link.test", "lantern_audio.link.test.none");
+        let before = default_mic();
+        println!("LINKMIC no mic at all: default {before:?}");
+        if !before.is_empty() {
+            // (A PC's own mic was found: the check means nothing here.)
+            println!("LINKMIC SKIPPED: this check needs a sound system with no mic at all, not {before}");
+            return;
+        }
+        let source = LinkSource::new(link, "Lantern Link: test PC").expect("a Link source");
+        let mut seen = Vec::new();
+        for _ in 0..40 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            let d = default_mic();
+            if !seen.contains(&d) {
+                seen.push(d);
+            }
+        }
+        println!("LINKMIC with the Link mic open: default was {seen:?}");
+        assert!(!seen.iter().any(|d| d == link), "LINKMIC: the Link mic became the default mic by itself");
+        assert!(soon(3000, || default_mic() == stand_in), "LINKMIC: the silent stand-in should be the default, not {seen:?}");
+        // A real mic plugged in later comes first.
+        let made = Command::new("pw-cli").args(["create-node", "adapter", "{ factory.name = support.null-audio-sink node.name = pretend_later_mic media.class = Audio/Source/Virtual priority.session = 1000 object.linger = true audio.position = [ FL FR ] }"]).output().is_ok_and(|o| o.status.success());
+        assert!(made, "LINKMIC: couldn't make a pretend mic");
+        let real = soon(3000, || default_mic() == "pretend_later_mic");
+        println!("LINKMIC a mic plugged in later is the default: {real}");
+        assert!(real, "LINKMIC: a real mic plugged in later should be the default, not {}", default_mic());
+        let _ = Command::new("pw-cli").args(["destroy", "pretend_later_mic"]).output();
+        assert!(soon(3000, || default_mic() == stand_in), "LINKMIC: back to the stand-in, not {}", default_mic());
+        // The person picks the Link mic: that's their choice, and it stands.
+        let pick = |v: &str| Command::new("pw-metadata").args(["-n", "default", "0", "default.configured.audio.source", v, "Spa:String:JSON"]).output().is_ok_and(|o| o.status.success());
+        assert!(pick(&format!("{{\"name\":\"{link}\"}}")), "LINKMIC: couldn't pick the Link mic");
+        let picked = soon(3000, || default_mic() == link);
+        println!("LINKMIC picked by the person, the Link mic is the default: {picked}");
+        assert!(picked, "LINKMIC: a mic the person picks should be the default, not {}", default_mic());
+        let _ = Command::new("pw-metadata").args(["-n", "default", "-d", "0", "default.configured.audio.source"]).output();
+        assert!(soon(3000, || default_mic() == stand_in), "LINKMIC: back to the stand-in once the pick is gone, not {}", default_mic());
+        assert!(there(stand_in) == Some(true), "LINKMIC: the stand-in should be there while the Link mic is");
+        // Closing Link takes the stand-in away too.
+        drop(source);
+        let closed = soon(3000, || gone(link) && gone(stand_in));
+        println!("LINKMIC closed: Link mic and stand-in gone {closed}, default {:?}", default_mic());
+        assert!(closed, "LINKMIC: the stand-in stayed after the Link mic closed");
+        // So does a crash.
+        let me = std::env::current_exe().expect("this test program");
+        let mut child = Command::new(me).args(["--ignored", "--exact", "link_audio::tests::live_link_mic_helper_that_crashes"]).env("LANTERN_LINKMIC_CRASH", "1").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().expect("the crashing helper");
+        let came = soon(5000, || there("lantern_audio.link.crash.none") == Some(true));
+        let _ = child.wait();
+        let crash_gone = soon(3000, || gone("lantern_audio.link.crash") && gone("lantern_audio.link.crash.none"));
+        println!("LINKMIC after a crash: stand-in was there {came}, gone after {crash_gone}");
+        assert!(came && crash_gone, "LINKMIC: after a crash the stand-in should go too");
+        println!("LINKMIC PASSED");
     }
 }

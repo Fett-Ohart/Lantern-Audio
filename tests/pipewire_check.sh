@@ -19,7 +19,7 @@ for t in pipewire wireplumber pw-dump dbus-run-session python3; do
 done
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
-trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/meters.txt "$work"/linksound.txt "$work"/capture.txt "$work"/player.txt "$work"/mictest.txt "$work"/extras.txt "$work"/surround.txt "$work"/record.txt "$work"/sounds.txt "$work"/dump.json "$work"/gone.json "$work"/nothing.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
+trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/meters.txt "$work"/ownmeter.txt "$work"/linkmic.txt "$work"/linksound.txt "$work"/capture.txt "$work"/player.txt "$work"/mictest.txt "$work"/extras.txt "$work"/surround.txt "$work"/record.txt "$work"/sounds.txt "$work"/dump.json "$work"/gone.json "$work"/nothing.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
 mkdir -p "$work/run" "$work/cfg/pipewire/pipewire.conf.d" "$work/cfg/wireplumber"
 chmod 700 "$work/run"
 # WirePlumber's Bluetooth part stops it where there's no login manager.
@@ -87,7 +87,9 @@ for _ in range(5):
     sys.exit(0)
 print("unknown")
 PY
-export XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/cfg"
+mkdir -p "$work/state"
+# (WirePlumber keeps what it remembers here, not in this computer's own folder.)
+export XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/cfg" XDG_STATE_HOME="$work/state"
 unset PIPEWIRE_REMOTE PULSE_SERVER || true
 cd "$work"
 export LIVE="$live" APP="$app" REL="$rel"
@@ -126,11 +128,12 @@ timeout 1200 dbus-run-session -- sh -c '
     fi
     if [ -n "$LIVE" ]; then
         "$LIVE" --ignored --exact --nocapture sound_graph::tests::live_control_on_a_real_pipewire > live.txt 2>&1 || true
-        # Forty seconds of the tone: the Link checks may need to open a
-        # capture again, and the tone must last through all of them.
-        python3 -c "import wave; r = wave.open(\"tone.wav\"); d = r.readframes(r.getnframes()); w = wave.open(\"tone40.wav\", \"wb\"); w.setparams(r.getparams()); w.writeframes(d * 4); w.close()"
-        pw-play --target lantern_audio.channel.chat tone40.wav > /dev/null 2>&1 & T=$!
+        # A minute and a half of the tone: the meters and the Link checks may
+        # need to be opened again, and the tone must last through all of them.
+        python3 -c "import wave; r = wave.open(\"tone.wav\"); d = r.readframes(r.getnframes()); w = wave.open(\"tone90.wav\", \"wb\"); w.setparams(r.getparams()); w.writeframes(d * 9); w.close()"
+        pw-play --target lantern_audio.channel.chat tone90.wav > /dev/null 2>&1 & T=$!
         "$LIVE" --ignored --exact --nocapture meters::tests::live_meters_on_a_real_pipewire > meters.txt 2>&1 || true
+        "$LIVE" --ignored --exact --nocapture meters::tests::live_meters_show_only_their_own_node > ownmeter.txt 2>&1 || true
         "$LIVE" --ignored --exact --nocapture link_audio::tests::live_link_sound_on_a_real_pipewire > linksound.txt 2>&1 || true
         "$LIVE" --ignored --exact --nocapture link_audio::tests::live_capture_keeps_only_its_own_node > capture.txt 2>&1 || true
         kill $T 2>/dev/null || true
@@ -168,6 +171,25 @@ timeout 1200 dbus-run-session -- sh -c '
     sleep 2
     pw-dump > nothing.json 2>/dev/null || true
     kill $G $W $P; wait' 2>/dev/null || true
+# A bare sound system, without Lantern Audio's devices and with no mic at
+# all: the one place a Link mic could become the default mic by itself.
+if [ -n "$LIVE" ]; then
+    mkdir -p "$work/bare/run" "$work/bare/cfg/wireplumber" "$work/bare/state"
+    chmod 700 "$work/bare/run"
+    [ -f "$work/cfg/wireplumber/wireplumber.conf" ] && cp "$work/cfg/wireplumber/wireplumber.conf" "$work/bare/cfg/wireplumber/"
+    # No real sound cards either, so a PC's own mic can't be found.
+    mkdir -p "$work/bare/cfg/wireplumber/main.lua.d"
+    echo "alsa_monitor.enabled = false" > "$work/bare/cfg/wireplumber/main.lua.d/51-no-cards.lua"
+    XDG_RUNTIME_DIR="$work/bare/run" XDG_CONFIG_HOME="$work/bare/cfg" XDG_STATE_HOME="$work/bare/state" \
+    timeout 120 dbus-run-session -- sh -c '
+        pipewire > /dev/null 2>&1 & P=$!
+        for i in $(seq 50); do [ -S "$XDG_RUNTIME_DIR/pipewire-0" ] && break; sleep .1; done
+        wireplumber > /dev/null 2>&1 & W=$!
+        for i in $(seq 50); do pw-metadata 0 2> /dev/null | grep -q Found && break; sleep .1; done
+        sleep 1
+        "$LIVE" --ignored --exact --nocapture link_audio::tests::live_link_mic_is_never_the_default_by_itself > linkmic.txt 2>&1 || true
+        kill $W $P; wait' 2>/dev/null || true
+fi
 python3 - "$here" <<'PY'
 import json, sys
 d = json.load(open("dump.json"))
@@ -263,7 +285,9 @@ if os.path.exists("linksound.txt"):
     check("Link reads Chat in 5 ms blocks and plays it out of a Link mic", "LINKSOUND PASSED" in m, m.splitlines()[-6:])
 else:
     check("Link sound test ran", False, "no linksound.txt")
-for f, mark, what in [("capture.txt", "CAPTURE PASSED", "a capture keeps sound only from its own node, and ends if it's linked elsewhere"),
+for f, mark, what in [("linkmic.txt", "LINKMIC PASSED", "a Link mic is never the default mic by itself, and its stand-in goes with it, even after a crash"),
+                      ("ownmeter.txt", "OWNMETER PASSED", "a meter shows only its own node, and finds it again by itself"),
+                      ("capture.txt", "CAPTURE PASSED", "a capture keeps sound only from its own node, and ends if it's linked elsewhere"),
                       ("player.txt", "PLAYER PASSED", "a listening-test beep reaches the left ear only, and never moves to another output"),
                       ("extras.txt", "EXTRAS PASSED", "the channels' extras: an EQ, a limiter, and straight sound when their helper stops"),
                       ("surround.txt", "SURROUND PASSED", "surround sound for two ears, a plain mixdown without it, and noise removal"),
@@ -277,6 +301,9 @@ for f, mark, what in [("capture.txt", "CAPTURE PASSED", "a capture keeps sound o
     for line in m.splitlines():
         if line.startswith(("EXTRAS gap", "EXTRAS steady", "EXTRAS burst", "EXTRAS closing", "SURROUND ok")):
             print("PIPEWIRE note  " + line.split(None, 1)[1])
+    if f == "linkmic.txt" and "LINKMIC SKIPPED" in m:
+        print("PIPEWIRE note  the Link mic check was skipped: " + [l for l in m.splitlines() if "LINKMIC SKIPPED" in l][0][17:])
+        continue
     check(what, mark in m, m.splitlines()[-6:])
 if os.path.exists("gone.json"):
     g = json.load(open("gone.json"))
