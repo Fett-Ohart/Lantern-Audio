@@ -671,6 +671,9 @@ pub struct Job {
     /// This computer's glibc version, checked against MIN_SYSTEM before
     /// anything is downloaded. None skips the check.
     pub system: Option<(u32, u32)>,
+    /// Set while the device is being talked to: [`UPDATING`], or a test's
+    /// own, as tests run side by side.
+    pub updating: &'static AtomicBool,
 }
 
 /// Oldest glibc our Darling helper runs on. It is built on Ubuntu 24.04;
@@ -718,19 +721,19 @@ pub fn free_bytes(path: &Path) -> Option<u64> {
     Some(kb * 1024)
 }
 
-/// Clears [`UPDATING`] however the update ends.
-struct Holding;
+/// Sets the job's flag ([`UPDATING`]) and clears it however the update ends.
+struct Holding(&'static AtomicBool);
 
 impl Holding {
-    fn take() -> Holding {
-        UPDATING.store(true, Ordering::SeqCst);
-        Holding
+    fn take(flag: &'static AtomicBool) -> Holding {
+        flag.store(true, Ordering::SeqCst);
+        Holding(flag)
     }
 }
 
 impl Drop for Holding {
     fn drop(&mut self) {
-        UPDATING.store(false, Ordering::SeqCst);
+        self.0.store(false, Ordering::SeqCst);
     }
 }
 
@@ -821,7 +824,7 @@ fn run_in(mut job: Job, work: &Path, ui: &dyn Progress) -> Outcome {
         return Outcome::Failed(Fail::TwoAtOnce);
     }
 
-    let _holding = Holding::take();
+    let _holding = Holding::take(job.updating);
     let env = DriverEnv { work, kit: &kit, app: &app, target: &job.target, seen: job.seen.as_ref() };
     let end = match job.driver.run(&env, ui) {
         Ok(end) => end,
@@ -942,6 +945,7 @@ mod tests {
             back_within: Duration::from_millis(300),
             need_space: 0,
             system: None,
+            updating: OWN.with(|f| *f),
         }
     }
 
@@ -1021,6 +1025,11 @@ mod tests {
         assert!(f.exists(), "someone else's file is never removed");
         assert!(!ui.steps.lock().unwrap().contains(&Step::Start));
         fs::remove_dir_all(&cache).unwrap();
+    }
+
+    thread_local! {
+        /// Each test runs on its own thread, so each has its own flag.
+        static OWN: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(false)));
     }
 
     #[test]
@@ -1204,7 +1213,7 @@ mod tests {
         for jargon in ["Darling", "curl", "cpio", "pkg", "errno", "os error"] {
             assert!(!words.contains(jargon), "{words}");
         }
-        assert!(!updating());
+        assert!(!OWN.with(|f| f.load(Ordering::SeqCst)));
     }
 
     /// Writes part of the file, then the connection drops.

@@ -318,6 +318,9 @@ Item {
             var l = simState().lights
             return [0, 2, 3].every((k) => closeTo(l[k], chanColor(k))) && simState().buttons === 7 && simState().brightness === 80
         }, function () { return JSON.stringify(simState()) })
+        // Turns in its first moments are left out (it may have saved them up).
+        step("", function () { st.levelBefore = Date.now() })
+        waitFor("its first moments are over", function () { return Date.now() - st.levelBefore > 950 })
         step("", function () { st.levelBefore = MixState.chans.get(2).you; mixIn(true, 2, 6) })
         waitFor("turning its knob moves the mixer", function () { return near(MixState.chans.get(2).you, Math.round(st.levelBefore * 100 + 6) / 100) },
                 function () { return st.levelBefore + " " + MixState.chans.get(2).you })
@@ -1967,6 +1970,20 @@ Item {
         shot("eartest-2-room", true)
         step("", function () {
             var b = st.pageItem(4).earTestBox
+            b.pretend = false; b.micLevel = -1; b.listenAgain()
+            for (var n = 0; n < 60; n++) b.roomTick()
+            check("a mic that isn't heard yet doesn't make the room quiet", b.roomTicks === 0)
+            b.micLevel = 0.05
+            for (n = 0; n < 30; n++) b.roomTick()
+            b.micLevel = -1
+            for (n = 0; n < 100; n++) b.roomTick()
+            check("nor one lost half-way", b.roomTicks === b.roomLength && b.roomPeak === 0)
+            b.listenAgain(); b.micLevel = 0.05
+            for (n = 0; n < 40; n++) b.roomTick()
+            check("a mic that is heard does", b.roomTicks === b.roomLength && b.roomPeak > 0)
+            b.listenAgain()
+            b.micLevel = Qt.binding(function () { return st.pageItem(4).micLevel })
+            b.pretend = Qt.binding(function () { return DeviceHub.current_id.indexOf("demo:") === 0 })
             check("a noise gate that hides the room is said plainly", b.roomHidden && findIn(b.contentItem, "eartest:room").text.indexOf("Listen for yourself") >= 0)
             findIn(b.contentItem, "eartest:next2").clicked()
             findIn(b.contentItem, "eartest:start").clicked()

@@ -30,7 +30,7 @@ Popup {
     closePolicy: Popup.CloseOnEscape
     background: Rectangle { radius: Math.min(box.t.radius, 14); color: box.t.light ? box.t.bg : box.t.bg2; border.color: box.t.border }
 
-    function begin() { step = "fit"; roomPeak = 0; roomTicks = 0; open() }
+    function begin() { step = "fit"; listenAgain(); open() }
     function view(saved) {
         shown = JSON.parse(EarTest.compare(JSON.stringify(saved.ears)))
         shownName = saved.name; step = "view"; open()
@@ -66,6 +66,7 @@ Popup {
     // The room check: the loudest the mic hears over four seconds.
     property real roomPeak: 0
     property int roomTicks: 0
+    property int roomWaited: 0             // tenths of a second without the mic's level
     readonly property int roomLength: 40
     // The noise gate and noise removal hide what the room sounds like.
     readonly property bool roomHidden: ({ r: DeviceHub.revision, v: DeviceHub.value("gate.on") === 1 || DeviceHub.value("suppressor.on") === 1 || DeviceHub.value("mic.mute") === 1 }).v
@@ -75,7 +76,20 @@ Popup {
         : roomPeak < 0.3 ? qsTr("There's a little noise. It'll work, but quieter is better.")
         : qsTr("Your room is noisy now. Soft beeps will be hard to hear, so try again when it's quieter.")
     Timer { interval: 100; repeat: true; running: box.listening && !box.roomHidden && box.roomTicks < box.roomLength
-        onTriggered: { box.roomTicks += 1; if (box.roomTicks > 8) box.roomPeak = Math.max(box.roomPeak, box.micLevel) } }
+        onTriggered: box.roomTick() }
+    function listenAgain() { roomPeak = 0; roomTicks = 0; roomWaited = 0 }
+    // Only time the mic was really heard counts, so a meter still finding
+    // the mic never makes the room seem quiet. After ten seconds of that,
+    // it says it couldn't hear.
+    function roomTick() {
+        if (micLevel < 0 && !pretend) {
+            roomWaited += 1
+            if (roomWaited >= 100) { roomPeak = 0; roomTicks = roomLength }
+            return
+        }
+        roomTicks += 1
+        if (roomTicks > 8) roomPeak = Math.max(roomPeak, micLevel)
+    }
 
     component Words: Txt { width: stack.width; wrapMode: Text.WordWrap; font.pixelSize: 13; color: box.t.dim; lineHeight: 1.15 }
     component Buttons: Row { spacing: 8; anchors.right: parent.right }
@@ -96,7 +110,7 @@ Popup {
         Buttons {
             visible: box.step === "fit"
             PillButton { text: qsTr("Cancel"); onClicked: box.close() }
-            PillButton { objectName: "eartest:next1"; text: qsTr("Next"); primary: true; onClicked: { box.roomPeak = 0; box.roomTicks = 0; box.step = "room" } }
+            PillButton { objectName: "eartest:next1"; text: qsTr("Next"); primary: true; onClicked: { box.listenAgain(); box.step = "room" } }
         }
 
         // 2. The room
@@ -105,7 +119,7 @@ Popup {
             text: box.roomHidden ? qsTr("Your noise gate, noise removal or mute is on, which hides room noise from Lantern Audio. Listen for yourself: is it quiet?") : box.roomSays }
         Buttons {
             visible: box.step === "room"
-            PillButton { visible: !box.roomHidden && box.roomTicks >= box.roomLength; text: qsTr("Check again"); onClicked: { box.roomPeak = 0; box.roomTicks = 0 } }
+            PillButton { visible: !box.roomHidden && box.roomTicks >= box.roomLength; text: qsTr("Check again"); onClicked: box.listenAgain() }
             PillButton { objectName: "eartest:next2"; text: qsTr("Next"); primary: true; onClicked: box.step = "how" }
         }
 

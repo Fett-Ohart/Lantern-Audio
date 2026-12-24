@@ -412,6 +412,7 @@ impl qobject::FirmwareUpdate {
                     back_within: Duration::from_secs(5),
                     need_space: 0,
                     system: None,
+                    updating: &fw_update::UPDATING,
                 }
             }
             None => Job {
@@ -427,6 +428,7 @@ impl qobject::FirmwareUpdate {
                 back_within: Duration::from_secs(120),
                 need_space: fw_update::NEED_SPACE,
                 system: fw_update::system_libc(),
+                updating: &fw_update::UPDATING,
             },
         };
         let ui = ToWindow { qt: self.qt_thread(), cancel: self.rust().cancel.clone(), device: device.clone(), current: Mutex::new(Step::Ready) };
@@ -679,6 +681,7 @@ mod tests {
             back_within: Duration::from_secs(1),
             need_space: 0,
             system: None,
+            updating: &fw_update::UPDATING,
         };
         let pretend_log = std::env::var_os("LANTERN_TEST_PRETEND_LOG").map(PathBuf::from);
         if let Some(l) = &pretend_log {

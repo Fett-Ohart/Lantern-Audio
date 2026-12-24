@@ -22,6 +22,8 @@ use std::time::{Duration, Instant};
 
 /// Holding a knob this long swaps the listening devices.
 pub const HOLD: Duration = Duration::from_millis(500);
+/// The most one report from a knob can turn a level up, in percent.
+pub const MAX_RISE: i32 = 10;
 /// How many channels can stay on every page. One knob is always left for
 /// paging through the others.
 pub const MAX_LOCKED: usize = 3;
@@ -318,7 +320,10 @@ impl Surface {
         match i {
             MixInput::Turn(k, n) if n != 0 => {
                 if let Some(Some(chan)) = chans.get(k as usize) {
-                    acts.push(Act::Level { chan: *chan, stream: self.stream, by: i32::from(n) * self.settings.step });
+                    // Louder only so much at a time, whatever the device
+                    // says; the next turn comes 50 ms later. Quieter at once.
+                    let by = (i32::from(n) * self.settings.step).min(MAX_RISE);
+                    acts.push(Act::Level { chan: *chan, stream: self.stream, by });
                 }
             }
             MixInput::Button(b @ 8..=11, true) => {
@@ -455,6 +460,22 @@ fn choice(list: &[Mute], n: usize) -> Mute {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wild_report_from_a_knob_never_jumps_loud() {
+        let m = mixer(4);
+        let mut s = surface(DeviceKind::Mix);
+        for step in [1, 2, 4] {
+            s.settings.step = step;
+            let mut by = |n: i8| match s.input(MixInput::Turn(0, n), Instant::now(), &m)[..] {
+                [Act::Level { by, .. }] => by,
+                ref a => panic!("{a:?}"),
+            };
+            assert_eq!(by(1), step);
+            assert_eq!(by(127), MAX_RISE);
+            assert_eq!(by(-128), -128 * step, "quieter is never held back");
+        }
+    }
 
     fn mixer(n: usize) -> Mixer {
         let chans: Vec<Value> = (0..n)

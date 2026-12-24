@@ -1681,6 +1681,7 @@ pub(crate) mod tests {
         let devs = found(&until_settled(&rx));
         let id = |k| devs.iter().find(|d| d.kind == k).unwrap().id.clone();
         wait("both are awake", || mix.mix().button_brightness == 8 && create.mix().button_brightness == 8);
+        std::thread::sleep(crate::mix_link::FIRST_TURNS);
         mix.turn(1, 2);
         assert_eq!(next_event(&rx), UsbEvent::Mix(id(DeviceKind::Mix), MixInput::Turn(1, 2)));
         create.button(beacn_lib::controller::Buttons::PageRight, true);
@@ -1719,6 +1720,7 @@ pub(crate) mod tests {
             }
         }
         wait("open again", || mix.is_claimed());
+        std::thread::sleep(crate::mix_link::FIRST_TURNS);
         mix.turn(0, 1);
         assert!(matches!(next_event(&rx), UsbEvent::Mix(_, MixInput::Turn(0, 1))));
         sim::uninstall();

@@ -2,19 +2,17 @@
 // Copyright (C) 2026 Lantern Audio contributors
 // Draws what a Beacn Mix's or Mix Create's screen shows. Our own design, in
 // the same colours and font as the app's style. src/mix_surface.rs says what
-// goes on it; this file only draws one part at a time and packs it as JPEG.
+// goes on it; this file only draws one part at a time.
 //
 // The parts of the 800 by 480 screen: four columns (one per knob, 200 by
 // 416), a strip along the bottom (800 by 64), and a small level meter inside
 // each column, sent on its own so moving levels stay cheap.
-#include <QtCore/QBuffer>
 #include <QtCore/QHash>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QMutex>
 #include <QtGui/QFontMetricsF>
 #include <QtGui/QImage>
-#include <QtGui/QImageWriter>
 #include <QtGui/QPainter>
 #include <QtGui/QPainterPath>
 #include <QtQml/QQmlEngine>
@@ -234,24 +232,21 @@ QImage draw(const QJsonObject& o)
     return img;
 }
 
-// A plain (not progressive) JPEG, copied into memory the caller frees.
-bool pack(const QImage& img, unsigned char** out, size_t* len)
+// The picture's spots as red, green and blue bytes, row by row, copied into
+// memory the caller frees. src/mix_jpeg.rs packs them for the device.
+bool copy_out(const QImage& img, unsigned char** out, int* w, int* h)
 {
-    if (img.isNull())
+    const QImage rgb = img.convertToFormat(QImage::Format_RGB888);
+    if (rgb.isNull())
         return false;
-    QByteArray bytes;
-    QBuffer buf(&bytes);
-    buf.open(QIODevice::WriteOnly);
-    QImageWriter w(&buf, "jpeg");
-    w.setQuality(92);
-    w.setProgressiveScanWrite(false);
-    if (!w.write(img))
-        return false;
-    *out = static_cast<unsigned char*>(std::malloc(size_t(bytes.size())));
+    const size_t row = size_t(rgb.width()) * 3;
+    *out = static_cast<unsigned char*>(std::malloc(row * size_t(rgb.height())));
     if (!*out)
         return false;
-    std::memcpy(*out, bytes.constData(), size_t(bytes.size()));
-    *len = size_t(bytes.size());
+    for (int y = 0; y < rgb.height(); ++y)
+        std::memcpy(*out + row * size_t(y), rgb.constScanLine(y), row);
+    *w = rgb.width();
+    *h = rgb.height();
     return true;
 }
 
@@ -284,28 +279,19 @@ public:
 
 extern "C" {
 
-bool lantern_mix_draw(const char* keep_as, const char* json, unsigned char** out, size_t* len)
+bool lantern_mix_draw(const char* keep_as, const char* json, unsigned char** out, int* w, int* h)
 {
     const QJsonDocument doc = QJsonDocument::fromJson(QByteArray(json));
     if (!doc.isObject())
         return false;
     const QImage img = draw(doc.object());
-    if (!pack(img, out, len))
+    if (!copy_out(img, out, w, h))
         return false;
     if (keep_as && *keep_as) {
-        // What the window shows is the packed picture itself, so it looks
-        // just as it does on the device.
         QMutexLocker hold(&g_lock);
-        kept().insert(QString::fromUtf8(keep_as), QImage::fromData(*out, int(*len), "jpeg"));
+        kept().insert(QString::fromUtf8(keep_as), img);
     }
     return true;
-}
-
-bool lantern_mix_block(unsigned int rgb, int w, int h, unsigned char** out, size_t* len)
-{
-    QImage img(w, h, QImage::Format_RGB32);
-    img.fill(QColor(QRgb(rgb)));
-    return pack(img, out, len);
 }
 
 void lantern_mix_free(unsigned char* p) { std::free(p); }

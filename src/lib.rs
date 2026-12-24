@@ -51,7 +51,9 @@ mod link_live;
 mod link_router;
 mod meters;
 mod mix_deck;
+mod mix_check;
 mod mix_draw;
+mod mix_jpeg;
 mod mix_link;
 mod mix_surface;
 mod lang;
@@ -92,6 +94,8 @@ USAGE:
     lantern-audio check       Check a connected Mic or Studio by itself, looking only.
                               'lantern-audio check settings' also tries each setting and puts it back;
                               'lantern-audio check undo' puts settings back if that was interrupted
+    lantern-audio check mix   Listen to a connected Mix's knobs for 20 seconds, and nothing more.
+                              'lantern-audio check mix screen' also shows four plain colours on it
     lantern-audio watch       Show plug/unplug events and Mix / Mix Create dial and button input
     lantern-audio selftest    Click through every screen in every style with pretend devices and
                               report problems (add a folder name to also save screenshots there)
@@ -192,6 +196,7 @@ pub fn run() -> Result<()> {
         "sound-extras" => std::process::exit(fx_engine::run()),
         "list" => devices::list(),
         "settings" => devices::settings(),
+        "check" if std::env::args().nth(2).as_deref() == Some("mix") => mix_check::run(std::env::args().nth(3).as_deref().unwrap_or("")),
         "check" => devices::check(std::env::args().nth(2).as_deref().unwrap_or("")),
         // The updater's real-device check (see updater_look.rs).
         "updater-look" => updater_look::run(),

@@ -17,6 +17,7 @@ GPL-3.0-or-later program (checked 2026-12-15):
 | sha2 (`crates/sha2`), checksums for firmware backups (and used by the lock) | MIT OR Apache-2.0 | Yes (either one) |
 | nnnoiseless (`crates/nnnoiseless`), background noise removal | BSD-3-Clause | Yes (its notice is kept) |
 | SADIE II ear data (`assets/surround`), surround sound for headphones | Apache-2.0 | Yes (version 3) |
+| flate2 (`crates/flate2`), unpacks files for the firmware updater | MIT OR Apache-2.0 | Yes (either one) |
 | Every Rust library below | MIT, Apache-2.0, Unlicense, Zlib, Unicode-3.0, BSD-3-Clause | Yes (Apache-2.0 fits GPL version 3, not version 2; BSD-3-Clause keeps its notice) |
 
 Our own changes to a copied library stay under that library's license, so
@@ -86,6 +87,14 @@ Version 2.0 (assets/surround/LICENSE-APACHE, which must ship with every
 build). Cal Armstrong, Lewis Thresh and Gavin Kearney,
 https://doi.org/10.5281/zenodo.12092466. We took 7 of its 8802 directions and
 turned them all down by the same amount; see assets/surround/UPSTREAM.md.
+## Unpacking (flate2)
+
+The experimental firmware updater unpacks gzip and zlib data with flate2
+1.1.11 from the Rust project, copied into `crates/flate2` with its licenses
+(MIT OR Apache-2.0, Copyright (c) 2014-2026 Alex Crichton; see
+crates/flate2/LICENSE-MIT, crates/flate2/LICENSE-APACHE and
+crates/flate2/UPSTREAM.md). The small libraries it uses (miniz_oxide,
+adler2, simd-adler32 and crc32fast) are in the table below.
 
 ## Lantern Link's lock (snow and spake2)
 
@@ -119,7 +128,7 @@ it uses only Windows' own system files.
 ## Every library in a Linux build
 
 Checked on 2026-12-15 with `cargo metadata` for x86_64 Linux, and again on
-2026-12-16 when Lantern Link's lock was added. All of them are permissive
+2026-12-16 when Lantern Link's lock was added and on 2026-12-23 for flate2. All of them are permissive
 (MIT, Apache-2.0, Unlicense, Zlib, Unicode-3.0 or BSD-3-Clause). None is GPL or
 any other copyleft license. When we hand out built copies, the license text
 of each library must ship with them. They are gathered in
