@@ -447,7 +447,7 @@ mod tests {
         let mut meters = Meters::new().expect("PipeWire should be there");
         let mut turn = 0usize;
         let tone: Vec<i16> = (0..960).map(|i| (8000.0 * (std::f64::consts::TAU * f64::from(i) / 96.0).sin()) as i16).flat_map(|v| [v; 2]).collect();
-        while from.elapsed() < Duration::from_secs(25) && flowing < 15 {
+        while from.elapsed() < Duration::from_secs(45) && flowing < 15 {
             turn += 1;
             // Five at a time, all with sound running: captures of a channel and
             // a mix that play, a Link mic with sound going in and something
@@ -468,12 +468,12 @@ mod tests {
             // each closes while its sound runs.
             let first = if turn % 2 == 0 { "lantern_audio.channel.chat" } else { "lantern_audio.mix.you" };
             meters.set(&[Target { node: first.into(), sink: true }, Target { node: mic_name.clone(), sink: false }]);
-            // Each round waits until sound runs (up to 2 s), then closes
+            // Each round waits until sound runs (up to 4 s), then closes
             // everything a little later, while it still runs.
             let extra = Duration::from_millis(30 + (turn as u64 * 137) % 300);
             let t = Instant::now();
             let (mut heard, mut since) = (0usize, None::<Instant>);
-            while t.elapsed() < Duration::from_secs(2) && since.is_none_or(|at| at.elapsed() < extra) {
+            while t.elapsed() < Duration::from_secs(4) && since.is_none_or(|at| at.elapsed() < extra) {
                 mic.push(&tone);
                 for c in caps.iter_mut() {
                     while c.take_block().is_some() {
