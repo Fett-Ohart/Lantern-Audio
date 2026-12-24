@@ -26,6 +26,8 @@ Item {
     property string micBefore: ""
     property int keepRev: 0
     property real fadeAt: 0
+    property bool fadeMuted: false
+    property bool fadeTick: false
     property string remoteBefore: ""
     property real twinGain: 0
     property string fwOwn: ""
@@ -959,6 +961,28 @@ Item {
         waitFor("each step only a little louder", function () { const v = MixState.chans.get(3).you; return v > st.fadeAt && v <= st.fadeAt + 0.051 },
                 function () { return st.fadeAt + " " + MixState.chans.get(3).you })
         waitFor("up to where that setup had it", function () { return !MixState.fader.running && near(MixState.chans.get(3).you, 0.9) }, function () { return MixState.chans.get(3).you })
+        // A mute or tick changed while it glides (by hand, a knob, a key or
+        // another program) wins, and the next step doesn't undo it.
+        step("", function () {
+            MixState.switchSetup("Main")
+            st.fadeMuted = MixState.chans.get(4).streamMuted
+            MixState.toggleMute(4, "stream")
+            MixState.setRouted(4, 6, !MixState.routed(4, 6))
+            st.fadeTick = MixState.routed(4, 6)
+        })
+        wait(); wait()
+        step("", function () {
+            check("a mute changed while it glides isn't undone", MixState.chans.get(4).streamMuted === !st.fadeMuted && MixState.routed(4, 6) === st.fadeTick)
+        })
+        waitFor("and it still gets there, keeping the mute", function () { return !MixState.fader.running && near(MixState.chans.get(3).you, 0.3) },
+                function () { return MixState.chans.get(3).you })
+        step("", function () {
+            check("the mute and tick are still as they were put", MixState.chans.get(4).streamMuted === !st.fadeMuted && MixState.routed(4, 6) === st.fadeTick)
+            MixState.toggleMute(4, "stream")
+            MixState.setRouted(4, 6, !st.fadeTick)
+            MixState.switchSetup("Fade test")
+        })
+        waitFor("and back to the other setup", function () { return !MixState.fader.running && near(MixState.chans.get(3).you, 0.9) }, function () { return MixState.chans.get(3).you })
         step("", function () {
             MixState.switchSetup("Main")
             const kept = JSON.parse(MixState.meant())

@@ -377,7 +377,9 @@ QtObject {
     }
     // "Crossfade when I switch mixer setups": the mixers still to show, one
     // a step (src/sound_graph.rs `crossfade` plans them), where it's going,
-    // and the last one shown, so a fader moved by hand meanwhile wins.
+    // and a copy of the mixer as the last step left it, so anything changed
+    // meanwhile (a fader, a mute, a tick; by hand, a knob, a shortcut key
+    // or another program) wins.
     property var fadeSteps: []
     property string fadeTo: ""
     property var fadeShown: null
@@ -395,24 +397,53 @@ QtObject {
         return true
     }
     function endFade() { fader.stop(); fadeSteps = []; fadeTo = ""; fadeShown = null }
-    // Where the crossfade is going, with any fader moved by hand since the
-    // last step kept where it was put. The second answer: one was.
+    // Copy into `goal` whatever is different now from `mark`: a fader to
+    // where it was put, one letter of a tick or mute at a time. True if
+    // anything was.
+    function keepChanges(goal, now, mark) {
+        let any = false
+        const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+        for (const k in now) {
+            if (k === "gentle" || same(now[k], mark[k])) continue
+            any = true
+            const a = now[k], b = mark[k], g = goal[k]
+            if (k === "fx" && a && b && g && typeof a === "object") {
+                for (const f in a) {
+                    if (same(a[f], b[f])) continue
+                    if (Array.isArray(a[f]) && Array.isArray(b[f]) && Array.isArray(g[f]) && a[f].length === g[f].length)
+                        for (let i = 0; i < a[f].length; i++) { if (!same(a[f][i], b[f][i])) g[f][i] = a[f][i] }
+                    else g[f] = a[f]
+                }
+            } else if (k !== "deck" && Array.isArray(a) && Array.isArray(b) && Array.isArray(g) && a.length === b.length && a.length === g.length) {
+                for (let i = 0; i < a.length; i++) {
+                    if (same(a[i], b[i])) continue
+                    if (typeof a[i] === "string" && typeof b[i] === "string" && typeof g[i] === "string" && a[i].length === b[i].length && a[i].length === g[i].length && k !== "names") {
+                        let t = ""
+                        for (let j = 0; j < a[i].length; j++) t += a[i].charAt(j) !== b[i].charAt(j) ? a[i].charAt(j) : g[i].charAt(j)
+                        g[i] = t
+                    } else g[i] = a[i]
+                }
+            } else goal[k] = a
+        }
+        return any
+    }
+    // Where the crossfade is going, with anything changed since the last
+    // step kept as it was put. The second answer: something was.
     function fadeGoal() {
         const o = JSON.parse(fadeTo)
-        let handled = false
-        if (fadeShown) for (let i = 0; i < chans.count; i++) {
-            const c = chans.get(i)
-            for (const k of ["you", "stream"]) if (Math.abs(c[k] - fadeShown[k][i]) > 0.001) { o[k][i] = c[k]; handled = true }
-        }
+        const handled = fadeShown !== null && keepChanges(o, snapshot(), fadeShown)
         return [o, handled]
     }
     function fadeStep() {
         const [goal, handled] = fadeGoal()
-        if (handled) { endFade(); showSetup(JSON.stringify(goal)); return }
+        // Changed meanwhile: that wins at once and is kept. The rest still
+        // glides there from where it is now (never jumping up, in any mix).
+        if (handled) { goToSetup(JSON.stringify(goal), JSON.stringify(snapshot())); return }
         const m = fadeSteps[0]
         fadeSteps = fadeSteps.slice(1)
         load(JSON.stringify(m))
-        fadeShown = m
+        // (A copy: the mixer's own lists may be changed in place later.)
+        fadeShown = JSON.parse(JSON.stringify(snapshot()))
         sender.stop()
         SoundHub.update_mixer(JSON.stringify(Object.assign(snapshot(), { gentle: true })))
         if (fadeSteps.length === 0) endFade()
