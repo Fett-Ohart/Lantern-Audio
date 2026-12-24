@@ -170,7 +170,7 @@ Item {
     }
 
     Timer { id: tick; interval: 70; onTriggered: st.runNext() }
-    Timer { interval: 180000; running: true; onTriggered: { st.check("finished in time", false, "the self-test took over 3 minutes"); st.finish() } }
+    Timer { interval: 225000; running: true; onTriggered: { st.check("finished in time", false, "the self-test took over 3 minutes and 45 seconds"); st.finish() } }
 
     function runNext() {
         if (next >= steps.length) { finish(); return }

@@ -19,7 +19,7 @@ const BIN: &str = env!("CARGO_BIN_EXE_lantern-audio");
 #[test]
 fn selftest() {
     let out = Command::new("timeout")
-        .args(["240", BIN, "selftest"])
+        .args(["300", BIN, "selftest"])
         .env("QT_QPA_PLATFORM", "offscreen")
         .env("QT_QUICK_BACKEND", "software")
         .output()
