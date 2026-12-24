@@ -2790,6 +2790,8 @@ Item {
             var heads = keyList.filter((k, n) => find("shortcutkeyslist").startsGroup(n)).length
             check("the shortcuts are listed under a heading for each kind, each heading once", heads === groups.length && groups[0] === "Mic and listening"
                   && keyList.every((k) => k.about !== "" && k.group !== "" && find("shortcut:" + k.id) !== null), JSON.stringify(groups) + " " + heads)
+            check("each mixer channel has a key for its own way and one for everywhere", [0, 1, 2, 3, 4, 5, 6, 7, 8].every((i) =>
+                  keyList.some((k) => k.id === "mute" + i && k.group === "Mixer channels") && keyList.some((k) => k.id === "mute" + i + "all")))
             check("the shortcuts have plain names and an id each", keyList.every((k) => k.about.length <= 80 && /^[a-z0-9]+$/i.test(k.id)
                   && keyList.filter((o) => o.id === k.id || o.about === k.about).length === 1))
             var before = MixState.snapshot(), was = JSON.stringify(before)

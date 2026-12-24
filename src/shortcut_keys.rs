@@ -66,7 +66,25 @@ fn key(id: &str, about: &str, group: &'static str, words: &[&str]) -> Key {
 }
 
 const LISTENING: &str = "Mic and listening";
+const CHANNELS: &str = "Mixer channels";
 const SOUNDS: &str = "Sound buttons";
+
+/// The mixer's channels as qml/style/MixState.qml first names them. A key
+/// goes by the channel's place, so renaming one never breaks its key.
+const FIRST_NAMES: [&str; 9] = ["Main Out", "Mic", "Chat", "Music", "Browser", "Game", "System", "Extra 1", "Extra 2"];
+
+/// Two keys for each channel: mute it as its Button choice says, and
+/// mute it everywhere.
+fn channel_keys() -> Vec<Key> {
+    let mut out = Vec::new();
+    for (i, first) in FIRST_NAMES.iter().enumerate() {
+        let who = if i == 0 { (*first).to_string() } else { format!("Channel {i} ({first} at first)") };
+        let at = format!("#{i}");
+        out.push(Key { id: format!("mute{i}"), about: format!("{who}: mute or unmute, as its Button choice says"), group: CHANNELS, words: vec!["toggle".into(), at.clone(), "chosen".into()] });
+        out.push(Key { id: format!("mute{i}all"), about: format!("{who}: mute or unmute everywhere"), group: CHANNELS, words: vec!["toggle".into(), at, "all".into()] });
+    }
+    out
+}
 
 /// Every shortcut, in the order Settings lists them.
 pub fn keys() -> &'static [Key] {
@@ -77,13 +95,18 @@ pub fn keys() -> &'static [Key] {
             key("louder", "Turn your listening volume up", LISTENING, &["volume", "#0", "+5"]),
             key("quieter", "Turn your listening volume down", LISTENING, &["volume", "#0", "-5"]),
             key("swap", "Listen on your other listening device", LISTENING, &["swap"]),
-            key("stream", "Mute or unmute everything on the stream", LISTENING, &["toggle", "#0", "stream"]),
+            key("stream", "Mute or unmute everything on the stream", CHANNELS, &["toggle", "#0", "stream"]),
+        ]
+        .into_iter()
+        .chain(channel_keys())
+        .chain([
             key("sound1", "Press sound button 1", SOUNDS, &["sound", "1"]),
             key("sound2", "Press sound button 2", SOUNDS, &["sound", "2"]),
             key("sound3", "Press sound button 3", SOUNDS, &["sound", "3"]),
             key("sound4", "Press sound button 4", SOUNDS, &["sound", "4"]),
             key("replay", "Save the instant replay", SOUNDS, &["replay"]),
-        ]
+        ])
+        .collect()
     });
     &KEYS
 }
@@ -210,6 +233,12 @@ mod tests {
         }
         assert_eq!(act_for("mic").unwrap(), json!({ "do": "mic", "how": "toggle" }));
         assert!(act_for("quit").is_none());
+        // Each channel by its place, whatever it's called now.
+        assert_eq!(act_for("mute3").unwrap(), json!({ "do": "mute", "how": "toggle", "channel": "#3", "mix": "chosen" }));
+        assert_eq!(act_for("mute0all").unwrap(), json!({ "do": "mute", "how": "toggle", "channel": "#0", "mix": "all" }));
+        assert_eq!(act_for("mute8all").unwrap()["channel"], "#8");
+        assert!(act_for("mute9").is_none());
+        assert_eq!(keys().iter().find(|k| k.id == "mute3").unwrap().about, "Channel 3 (Music at first): mute or unmute, as its Button choice says");
     }
 
     #[test]

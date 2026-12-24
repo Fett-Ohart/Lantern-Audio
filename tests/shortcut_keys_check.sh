@@ -18,6 +18,8 @@ check() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; bad=1; fi; 
 settings() { echo "{\"welcome_done\":true,\"close_action\":\"quit\",\"shortcut_keys\":$1,\"remote_control\":$2}" > "$XDG_CONFIG_HOME/lantern-audio/settings.json"; }
 wait_for() { for _ in $(seq 100); do eval "$1" && return 0; sleep 0.1; done; return 1; }
 muted() { [ "$("$app" do status | grep -o '"streamMuted":[a-z]*' | head -1)" = "\"streamMuted\":$1" ]; }
+# One channel's line of "do status", by its number.
+chan() { "$app" do status | grep -o "\"number\":$1,[^}]*"; }
 listening() { "$app" do status | grep -o '"you":[0-9]*' | head -1 | cut -d: -f2; }
 
 # ---- With a portal, both switches on ----
@@ -27,12 +29,17 @@ wait_for 'grep -q ready "$d/portal.log"'
 "$app" > "$d/app.log" 2>&1 & pid=$!
 wait_for 'grep -q "^bind" "$d/portal.log"'
 grep -q '^register io.github.fett_ohart.LanternAudio' "$d/portal.log"; check "tells the desktop which app it is" $?
-grep -q '^bind 11 oa(sa{sv})sa{sv} mine' "$d/portal.log"; check "asks for its eleven shortcuts in the right shape" $?
+# Every shortcut in src/shortcut_keys.rs's list.
+want=29
+grep -q "^bind $want oa(sa{sv})sa{sv} mine" "$d/portal.log"; check "asks for its $want shortcuts in the right shape" $?
 wait_for '"$app" do status > /dev/null 2>&1'; check "lantern-audio do status answers" $?
 sleep 0.5
 muted false; check "the stream starts unmuted" $?
 echo "press stream" >&7; wait_for 'muted true'; check "a pressed key mutes the stream" $?
 was=$(listening); echo "press louder" >&7; wait_for '[ "$(listening)" -eq $((was + 5)) ]'; check "a pressed key turns listening up ($was)" $?
+echo "press mute5all" >&7; wait_for 'chan 5 | grep -q "\"youMuted\":true,\"streamMuted\":true"'; check "a channel's key mutes it everywhere" $?
+"$app" do toggle 5 all > /dev/null && chan 5 | grep -q '"youMuted":false,"streamMuted":false'; check "and do unmutes it" $?
+"$app" do mute Chat chat > /dev/null && "$app" do mute "Main Out" recordings 2>&1 | grep -q "Main Out mutes"; check "do mutes by its ways, and Main Out has no parts" $?
 echo "stranger stream" >&7; echo "press nonsense" >&7; sleep 0.5; muted true; check "another session's presses and unknown keys do nothing" $?
 out=$("$app" do mic toggle); [ "$out" = Muted ] || [ "$out" = Unmuted ]; check "do mic toggle ($out)" $?
 "$app" do volume Chat 40 > /dev/null && "$app" do status | grep -q '"name":"Chat","number":2,"stream":[0-9]*,"streamMuted":[a-z]*,"you":40\|"name":"Chat","you":40'; check "do volume" $?
