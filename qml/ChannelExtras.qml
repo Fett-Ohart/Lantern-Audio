@@ -122,7 +122,7 @@ Panel {
             Toggle {
                 objectName: "fx:surround"
                 label: qsTr("Surround sound for headphones"); checked: MixState.surround && MixState.surroundAt === box.chan
-                help: qsTr("For games with 5.1 or 7.1 sound, so you hear where things are in plain headphones. It adds an output called Surround (Lantern Audio), which plays into this channel. Pick it for the game, in the game itself or in your computer's sound settings, and set the game to 7.1. Leave music, videos and stereo games on a normal channel: they'd only get a bit louder here. Turning it on or off needs a quick restart of your computer's sound. Your stream hears it the same way."); helpName: "surround"
+                help: qsTr("For games with 5.1 or 7.1 sound, so you hear where things are in plain headphones. It adds an output called Surround (Lantern Audio), which plays into this channel. Pick it for the game, in the game itself or in your computer's sound settings, and set the game to 7.1. Leave music, videos and stereo games on a normal channel: they gain nothing here. Turning it on or off needs a quick restart of your computer's sound. Your stream hears it the same way."); helpName: "surround"
                 onToggled: (on) => MixState.setSurround(box.chan, on)
             }
         }

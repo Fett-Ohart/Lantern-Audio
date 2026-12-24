@@ -38,6 +38,7 @@ pub struct DenoiseState<'model> {
     /// Most recent gains that we applied.
     lastg: [f32; crate::NB_BANDS],
     rnn: crate::rnn::RnnState<'model>,
+    steady: crate::steady::Steady,
     feat: crate::features::DenoiseFeatures,
 }
 
@@ -79,6 +80,7 @@ impl<'model> DenoiseState<'model> {
         crate::common();
         DenoiseState {
             lastg: [0.0; NB_BANDS],
+            steady: crate::steady::Steady::new(),
             rnn: crate::rnn::RnnState::new(model),
             feat: crate::features::DenoiseFeatures::new(),
         }
@@ -88,6 +90,7 @@ impl<'model> DenoiseState<'model> {
     pub fn clear(&mut self) {
         self.lastg = [0.0; NB_BANDS];
         self.rnn.clear();
+        self.steady = crate::steady::Steady::new();
         self.feat.clear();
     }
 
@@ -109,6 +112,7 @@ impl<'model> DenoiseState<'model> {
 
         self.feat.shift_and_filter_input(input);
         let silence = self.feat.compute_frame_features();
+        let steady = self.steady.gains(&self.feat.ex);
         if !silence {
             self.rnn
                 .compute(&mut g[..], &mut vad_prob[..], self.feat.features());
@@ -116,6 +120,7 @@ impl<'model> DenoiseState<'model> {
             for i in 0..NB_BANDS {
                 g[i] = g[i].max(0.6 * self.lastg[i]);
                 self.lastg[i] = g[i];
+                g[i] = g[i].min(steady[i]);
             }
             crate::interp_band_gain(&mut gf[..], &g[..]);
             self.feat.apply_gain(&gf);

@@ -28,5 +28,8 @@ compare with upstream when pulling in their newer fixes.
 - `Biquad::filter` rounds numbers under 1e-15 to 0: after a sound ended it
   went on giving ever smaller ones, which made every frame of the silence
   after it some twenty times as slow on common processors.
-- Upstream's tests need sound files that aren't in the release; there are three
+- `src/steady.rs` (ours) also turns down even noise, like hiss. The trained
+  model alone took one stretch of the same hiss away and left the next
+  nearly whole. It keeps, in each band, the lower of the two gains.
+- Upstream's tests need sound files that aren't in the release; there are four
   small ones of our own in `src/lib.rs`, and one in `src/fft.rs`.

@@ -549,11 +549,10 @@ mod tests {
             let _ = p.kill();
             let _ = p.wait();
             println!("SURROUND ok   {name}: plain {plain:.1?} dB, for two ears {turned:.1?} dB (worked out: {:.1?} and {:.1?})", want(false), want(true));
-            // (PipeWire's own mixdown may keep the bass; ours has its place.)
-            assert!(place == 3 || near(plain, want(false)), "SURROUND: {name} mixed down plainly");
+            assert!(near(plain, want(false)), "SURROUND: {name} mixed down plainly");
             assert!(near(turned, want(true)), "SURROUND: {name} for two ears");
         }
-        // A stereo app: PipeWire may fill in a centre for it. Only noted.
+        // A stereo app, only noted.
         let mut p = play(&crate::pw_config::surround_node(), "longtone.wav", &[]);
         std::thread::sleep(Duration::from_millis(700));
         let two = ears(&game, 1800);
@@ -575,7 +574,8 @@ mod tests {
         let before = ears(&music, 2000);
         m.fx.ch[3].clean = true;
         settle(&mut t, &mut r, &m, &[], "noise removal on");
-        // (It takes some seconds to be sure of plain hiss.)
+        // (It takes some seconds to be sure of plain hiss, but then it's sure
+        // every time.)
         let cleaned = ears(&music, 9000);
         // The sound ends for a while (silence must not be hard work), and
         // comes back.
@@ -591,7 +591,7 @@ mod tests {
         let _ = p.kill();
         let _ = p.wait();
         println!("SURROUND ok   noise removal takes hiss from {before:.1?} to {cleaned:.1?} dB, and off it's {after:.1?} dB again");
-        assert!(before[0] > -40.0 && cleaned[0] < before[0] - 10.0 && cleaned[1] < before[1] - 10.0 && near(before, after), "SURROUND: noise removal");
+        assert!(before[0] > -40.0 && cleaned[0] < before[0] - 25.0 && cleaned[1] < before[1] - 25.0 && near(before, after), "SURROUND: noise removal");
         m.fx = Default::default();
         settle(&mut t, &mut r, &m, &[], "all off");
         println!("SURROUND PASSED");

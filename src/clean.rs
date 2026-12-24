@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Lantern Audio contributors
 //! "Remove background noise" on a channel: feeds its sound to nnnoiseless
 //! (crates/nnnoiseless, a small trained model that tells a voice from a fan,
-//! a hiss or a keyboard) and blends the result in and out.
+//! a room or a keyboard, with a step of ours in it for even hiss) and blends
+//! the result in and out.
 //!
 //! The model hears 10 ms at a time at 48 kHz and answers 10 ms later, so a
 //! channel using it plays about 20 ms late. That delay is put in once, with
@@ -278,13 +279,16 @@ mod tests {
     #[test]
     fn noise_goes_and_a_voice_stays() {
         for rate in [48000.0, 96000.0] {
-            let mut c = Cleaner::default();
-            c.set_rate(rate);
-            let mut s = hiss(rate, 5.0, 0.03);
-            let before = level(&s);
-            go(&mut c, &mut s, true);
-            let left = level(&s[s.len() * 4 / 5..]);
-            assert!(left < before - 20.0, "{rate}: {before} dB of hiss, {left} dB left");
+            // The same hiss from several places on: it has to go every time.
+            for skip in [0, 1234, 40_000, 99_999] {
+                let mut c = Cleaner::default();
+                c.set_rate(rate);
+                let mut s = hiss(rate, 7.0, 0.06).split_off(skip * 2);
+                let before = level(&s);
+                go(&mut c, &mut s, true);
+                let left = level(&s[s.len() * 4 / 5..]);
+                assert!(left < before - 25.0, "{rate} {skip}: {before} dB of hiss, {left} dB left");
+            }
             let mut c = Cleaner::default();
             c.set_rate(rate);
             let mut s = voice(rate, 3.0);

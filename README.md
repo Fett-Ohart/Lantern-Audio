@@ -300,7 +300,7 @@ here. Backups are yours: Lantern Audio never uploads or shares them.
   voices: it takes music and game sounds for noise.
 - **Surround sound** uses ears measured on a dummy head, so how well you can
   tell front from back differs from person to person. Plain stereo sound
-  plays a bit louder through it than on a normal channel, so keep it for
+  gains nothing from it and can come out a little quieter, so keep it for
   games with 5.1 or 7.1.
 - **"Also plays an input"** may not offer a virtual mic made by another app.
 - **Two-way Link between two real PCs isn't tried yet.** It's tested between

@@ -66,7 +66,7 @@ where
 
 /// Numbers far too small to hear become plain silence: many processors take a hundred times as
 /// long over the very smallest ones, and after a sound ends a filter would go on giving those.
-fn no_dust(x: f32) -> f32 {
+pub(crate) fn no_dust(x: f32) -> f32 {
     if x.abs() < 1e-15 {
         0.0
     } else {

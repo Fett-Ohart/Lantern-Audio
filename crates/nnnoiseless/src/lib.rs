@@ -8,6 +8,7 @@
 use std::sync::OnceLock;
 
 mod fft;
+mod steady;
 mod util;
 
 mod denoise;
@@ -203,6 +204,26 @@ mod tests {
         }
         assert!(f.is_silent());
         assert!(out.iter().all(|x| *x == 0.0));
+    }
+
+    /// Even hiss goes whatever its level and however it falls: the model alone
+    /// takes away 30 dB of it in one try and 2 dB in the next.
+    #[test]
+    fn even_hiss_goes_every_time() {
+        for soft in [0.0, 0.8] {
+            for amp in [6000.0, 1500.0, 300.0] {
+                for seed in 1..7 {
+                    let (mut s, mut last) = (seed * 7919, 0.0);
+                    let hiss: Vec<f32> = (0..48_000 * 5).map(|_| {
+                        last = last * soft + noise(&mut s) * amp;
+                        last
+                    }).collect();
+                    let out = run(&mut DenoiseState::new(), &hiss);
+                    let left = rms(&out[48_000 * 4..]) / rms(&hiss);
+                    assert!(left < 0.05, "{} of the hiss is left ({} {} {})", left, soft, amp, seed);
+                }
+            }
+        }
     }
 
     #[test]
