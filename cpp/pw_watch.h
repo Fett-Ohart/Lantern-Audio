@@ -122,7 +122,8 @@ public:
     // fed the stream once, none while another node feeds it, and none for a
     // moment after one did. (With no link at all, after that, what comes is
     // silence, and it counts.)
-    bool keep() const { return open_.load() && Clock::now() >= clean_from_; }
+    // (Also from PipeWire's own sound thread, so only atomics here.)
+    bool keep() const { return open_.load() && Clock::now().time_since_epoch().count() >= clean_from_.load(); }
 
     // Fed by the target and nothing else right now.
     bool linked() const { return linked_.load(); }
@@ -145,7 +146,7 @@ private:
         // Not before it has been on its own node once: silence from before
         // that isn't the node's.
         bool clean = synced_ && known && !seen_.wrong(me) && (right || was_linked_);
-        if (clean && !open_.load()) clean_from_ = Clock::now() + kSettle;
+        if (clean && !open_.load()) clean_from_.store((Clock::now() + kSettle).time_since_epoch().count());
         open_.store(clean);
         was_linked_ = was_linked_ || right;
         // The node was there and went away (unplugged, or PipeWire restarted).
@@ -216,7 +217,7 @@ private:
     int sync_seq_ = -1;
     bool synced_ = false;
     bool was_linked_ = false;
-    Clock::time_point clean_from_ = Clock::now();
+    std::atomic<Clock::rep> clean_from_{Clock::now().time_since_epoch().count()};
     Clock::time_point closed_at_ = Clock::now();
     Links seen_;
 };

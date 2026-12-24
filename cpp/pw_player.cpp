@@ -250,10 +250,13 @@ void free_player(Player *p) {
             a.proxy_destroy(reinterpret_cast<pw_proxy *>(p->registry));
             p->registry = nullptr;
         }
-        if (p->stream) a.stream_destroy(p->stream);
-        p->stream = nullptr;
+        // Disconnected first, freed once the loop has stopped (see
+        // free_stream in pw_link_audio.cpp: a queued call must find it).
+        if (p->stream) a.stream_disconnect(p->stream);
         a.unlock(p->loop);
         a.loop_stop(p->loop);
+        if (p->stream) a.stream_destroy(p->stream);
+        p->stream = nullptr;
         a.loop_destroy(p->loop);
     }
     delete p;
