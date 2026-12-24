@@ -35,6 +35,10 @@ pub mod qobject {
         #[qproperty(QString, live_error)]
         /// This PC's Link key file is damaged, so a new key is offered.
         #[qproperty(bool, live_key_damaged)]
+        /// Link's mutes, for every paired PC: what this PC sends, and what
+        /// it plays from other PCs. Kept while Link is off too.
+        #[qproperty(bool, live_send_muted)]
+        #[qproperty(bool, live_receive_muted)]
         type LinkHub = super::LinkHubRust;
 
         /// Start the pretend copies (demo mode).
@@ -153,6 +157,12 @@ pub mod qobject {
         #[qinvokable]
         fn live_forget(self: Pin<&mut LinkHub>, id: &QString) -> bool;
 
+        /// Mute ("mute", "unmute" or "toggle") what this PC sends ("send")
+        /// or plays ("receive"). Gives 1 for muted, 0 for not, -1 for words
+        /// it doesn't know. An unmute fades back in.
+        #[qinvokable]
+        fn live_mute(self: Pin<&mut LinkHub>, which: &QString, how: &QString) -> i32;
+
         /// "send", "receive", "both" or "off".
         #[qinvokable]
         fn live_set_way(self: Pin<&mut LinkHub>, id: &QString, way: &QString) -> bool;
@@ -192,7 +202,7 @@ pub mod qobject {
 }
 
 use crate::link_demo::LinkDemo;
-use crate::link_live::{LinkLive, SoundSystem, Way};
+use crate::link_live::{LinkLive, Mutes, SoundSystem, Way};
 use crate::link_net::{LinkNet, RouterLook};
 use lantern_link::upnp::fake;
 use core::pin::Pin;
@@ -226,6 +236,8 @@ pub struct LinkHubRust {
     live_json: QString,
     live_error: QString,
     live_key_damaged: bool,
+    live_send_muted: bool,
+    live_receive_muted: bool,
     live: Option<LinkLive>,
     live_last_note: String,
     /// Self-test only: a pretend second PC.
@@ -496,6 +508,7 @@ impl qobject::LinkHub {
         match LinkLive::start(&crate::link_demo::this_pc_name(), &bind, lock, find_at, save_to, sound) {
             Ok(l) => {
                 l.set_lock_sound(self.rust().lock_sound.unwrap_or(true));
+                l.set_mutes(self.mutes());
                 self.as_mut().rust_mut().live = Some(l);
                 self.as_mut().set_live_error(QString::default());
                 self.as_mut().set_live_running(true);
@@ -510,6 +523,35 @@ impl qobject::LinkHub {
                 false
             }
         }
+    }
+
+    fn mutes(&self) -> Mutes {
+        Mutes { send: *self.live_send_muted(), receive: *self.live_receive_muted() }
+    }
+
+    fn live_mute(mut self: Pin<&mut Self>, which: &QString, how: &QString) -> i32 {
+        let now = self.mutes();
+        let was = match which.to_string().as_str() {
+            "send" => now.send,
+            "receive" => now.receive,
+            _ => return -1,
+        };
+        let on = match how.to_string().as_str() {
+            "mute" => true,
+            "unmute" => false,
+            "toggle" => !was,
+            _ => return -1,
+        };
+        if which.to_string() == "send" {
+            self.as_mut().set_live_send_muted(on);
+        } else {
+            self.as_mut().set_live_receive_muted(on);
+        }
+        if let Some(l) = &self.rust().live {
+            l.set_mutes(self.mutes());
+            self.as_mut().live_refresh();
+        }
+        i32::from(on)
     }
 
     fn live_stop(mut self: Pin<&mut Self>) {

@@ -1407,6 +1407,20 @@ Item {
             find("liveshow:Streaming PC (pretend)").clicked()
             check("Show shows the address", shown(find("liveaddress:Streaming PC (pretend)")) && find("liveaddress:Streaming PC (pretend)").text.indexOf("127.0.0.1:") === 0, find("liveaddress:Streaming PC (pretend)").text)
         })
+        step("link home mutes", function () {
+            check("Link starts unmuted", !LinkHub.live_send_muted && !LinkHub.live_receive_muted && !shown(find("livemuted")) && shown(find("livemutesend")))
+            find("livemutesend").clicked()
+            check("sending can be muted for every PC", LinkHub.live_send_muted && JSON.parse(LinkHub.live_json).sendMuted === true && shown(find("livemuted"))
+                  && find("livemuted").text.indexOf("Sending is muted") === 0 && find("livemutesend").text === "Unmute what this PC sends", find("livemuted").text)
+            check("and that's saved, to stay muted after a restart", st.settings.link_send_muted && diagnostics.saved_settings().indexOf("\"link_send_muted\": true") >= 0)
+            find("livemutereceive").clicked()
+            check("playing too, and it says both", LinkHub.live_receive_muted && JSON.parse(LinkHub.live_json).receiveMuted === true && find("livemuted").text.indexOf("both ways") > 0)
+            find("livemutesend").clicked()
+            check("and unmuted", !LinkHub.live_send_muted && JSON.parse(LinkHub.live_json).sendMuted === false && find("livemuted").text.indexOf("Playing is muted") === 0)
+            find("livemutereceive").clicked()
+            check("unmuted both ways", !LinkHub.live_receive_muted && !shown(find("livemuted")) && !st.settings.link_receive_muted
+                  && diagnostics.saved_settings().indexOf("\"link_receive_muted\": false") >= 0)
+        })
         step("link home hide", function () {
             find("liveshow:Streaming PC (pretend)").clicked()
             check("and Hide hides it again", !shown(find("liveaddress:Streaming PC (pretend)")))

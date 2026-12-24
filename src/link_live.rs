@@ -381,6 +381,45 @@ struct LiveState {
     reach: Option<Reach>,
     /// Why the last PC typed couldn't be reached (for the page).
     reach_error: String,
+    /// Link's two mutes, for every paired PC at once.
+    mutes: Mutes,
+    /// How loud each mix goes out, and each paired PC's sound plays, on
+    /// its way back from a mute (1 when it isn't muted).
+    send_gain: HashMap<String, f32>,
+    play_gain: HashMap<LinkId, f32>,
+}
+
+/// Link's two mutes: everything this PC sends, and everything it plays
+/// from other PCs. A muted way still runs, as silence, so the other PC
+/// sees no gap and nothing has to start over when it's unmuted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Mutes {
+    pub send: bool,
+    pub receive: bool,
+}
+
+/// A mute is at once; unmuted, the sound comes back over this many blocks
+/// (5 ms each: one second), never all at once.
+pub const UNMUTE_BLOCKS: u32 = 200;
+
+/// One block on its way through a mute: muted, it goes down to silence
+/// within the block (so it doesn't click) and stays silent; unmuted, it's a
+/// step louder each block (smoothly within the block) until it's back where
+/// it was.
+pub fn through_mute(gain: &mut f32, muted: bool, samples: &mut [i16]) {
+    let from = *gain;
+    // (The last step is rounded up: adding up the steps comes a hair short.)
+    let to = if muted { 0.0 } else { from + 1.0 / UNMUTE_BLOCKS as f32 };
+    let to = if to > 0.9999 { 1.0 } else { to };
+    *gain = to;
+    if from >= 1.0 && to >= 1.0 {
+        return;
+    }
+    let n = samples.len().max(1) as f32;
+    for (k, s) in samples.iter_mut().enumerate() {
+        let g = from + (to - from) * (k as f32 / n);
+        *s = (f32::from(*s) * g).round() as i16;
+    }
 }
 
 /// Reaching a PC in another home by its address: a hello every second
@@ -729,6 +768,8 @@ impl LiveState {
                 if self.mix_trouble.as_deref() == Some(key.as_str()) {
                     self.mix_trouble = None;
                 }
+                let mut samples = samples;
+                through_mute(self.send_gain.entry(key.clone()).or_insert(1.0), self.mutes.send, &mut samples);
                 for (id, way, mix, _) in &plans {
                     // The block count only goes on for blocks that go, so
                     // the other PC sees no gap when it starts playing again.
@@ -784,7 +825,9 @@ impl LiveState {
                     }
                 }
                 if let Some(o) = self.playing.get_mut(id) {
-                    o.push(&b.samples);
+                    let mut samples = b.samples;
+                    through_mute(self.play_gain.entry(*id).or_insert(1.0), self.mutes.receive, &mut samples);
+                    o.push(&samples);
                 }
             }
         }
@@ -873,6 +916,8 @@ impl LiveState {
             "report": self.report,
             "lockReal": self.link.lock_is_real(),
             "lockSound": self.lock_sound,
+            "sendMuted": self.mutes.send,
+            "receiveMuted": self.mutes.receive,
             "mixTrouble": self.mix_trouble.as_deref().map(mix_label).unwrap_or(""),
             // A copy of another version of Lantern Link spoke lately.
             "otherVersion": self.other_version.1.is_some_and(|t| t.elapsed() < OTHER_VERSION_SHOWN),
@@ -953,6 +998,9 @@ impl LinkLive {
             router: None,
             reach: None,
             reach_error: String::new(),
+            mutes: Mutes::default(),
+            send_gain: HashMap::new(),
+            play_gain: HashMap::new(),
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let (st, sp) = (state.clone(), stop.clone());
@@ -1040,6 +1088,12 @@ impl LinkLive {
             s.lock_sound = on;
             s.link.set_lock_sound(on);
         })
+    }
+
+    /// Mute or unmute what this PC sends and what it plays, for every
+    /// paired PC.
+    pub fn set_mutes(&self, m: Mutes) {
+        self.with(|s| s.mutes = m)
     }
 
     /// Turn "Link with a PC in another home" on or off. While on, the
@@ -1217,13 +1271,16 @@ mod tests {
         mixes: Arc<Mutex<Vec<String>>>,
         /// The pretend PipeWire is down: everything opened stops at once.
         down: Arc<AtomicBool>,
+        /// The loudest sample of the last block played.
+        peak: Arc<AtomicUsize>,
     }
-    struct Out(Arc<AtomicUsize>, Arc<AtomicBool>);
+    struct Out(Arc<AtomicUsize>, Arc<AtomicBool>, Arc<AtomicUsize>);
     impl SoundOut for Out {
         fn push(&mut self, s: &[i16]) {
             assert_eq!(s.len(), BLOCK_SAMPLES);
             if self.alive() {
                 self.0.fetch_add(1, Ordering::Relaxed);
+                self.2.store(s.iter().map(|v| v.unsigned_abs() as usize).max().unwrap_or(0), Ordering::Relaxed);
             }
         }
         fn alive(&self) -> bool {
@@ -1232,7 +1289,7 @@ mod tests {
     }
 
     fn fake(h: &Heard) -> SoundSystem {
-        let (m, o, b) = (h.mixes.clone(), h.opened.clone(), h.blocks.clone());
+        let (m, o, b, pk) = (h.mixes.clone(), h.opened.clone(), h.blocks.clone(), h.peak.clone());
         let (d1, d2) = (h.down.clone(), h.down.clone());
         SoundSystem {
             open_mix: Box::new(move |node| {
@@ -1241,7 +1298,7 @@ mod tests {
             }),
             open_out: Box::new(move |node, label| {
                 o.lock().unwrap().push((node.to_string(), label.to_string()));
-                Some(Box::new(Out(b.clone(), d2.clone())) as Box<dyn SoundOut>)
+                Some(Box::new(Out(b.clone(), d2.clone(), pk.clone())) as Box<dyn SoundOut>)
             }),
         }
     }
@@ -1560,6 +1617,72 @@ mod tests {
         let id = LinkId(unhex::<16>(&a_id).unwrap());
         let late = b.live.state.lock().unwrap().link.stats(id).late;
         assert!(late < 10, "{late} blocks dropped as late");
+    }
+
+    #[test]
+    fn a_mute_is_silent_at_once_and_comes_back_a_little_at_a_time() {
+        let tone = demo_block(7, 0).samples;
+        let full = tone.iter().map(|v| v.unsigned_abs()).max().unwrap();
+        let mut gain = 1.0;
+        let mut s = tone.clone();
+        through_mute(&mut gain, false, &mut s);
+        assert_eq!(s, tone, "unmuted, nothing changes");
+        // Muted: down to nothing within the one block (so it doesn't click),
+        // and silent from the next one.
+        through_mute(&mut gain, true, &mut s);
+        assert!(gain == 0.0 && s[BLOCK_SAMPLES - 2..].iter().all(|v| v.unsigned_abs() < full / 50), "{:?}", &s[BLOCK_SAMPLES - 2..]);
+        let mut s = tone.clone();
+        through_mute(&mut gain, true, &mut s);
+        assert!(s.iter().all(|v| *v == 0), "silent");
+        // Back up, a step a block: never more than a step louder at once.
+        let mut last = 0u16;
+        let mut blocks = 0;
+        while gain < 1.0 {
+            let mut s = tone.clone();
+            through_mute(&mut gain, false, &mut s);
+            let peak = s.iter().map(|v| v.unsigned_abs()).max().unwrap();
+            assert!(peak <= last + full / UNMUTE_BLOCKS as u16 + 2, "block {blocks}: {last} to {peak}");
+            last = peak;
+            blocks += 1;
+        }
+        assert_eq!(blocks, UNMUTE_BLOCKS, "a second to come all the way back");
+        // Muted again half-way back: from the bottom again after.
+        gain = 0.5;
+        let mut s = tone.clone();
+        through_mute(&mut gain, true, &mut s);
+        assert!(gain == 0.0 && s.iter().all(|v| v.unsigned_abs() <= full / 2 + 1));
+    }
+
+    /// Link's mutes, both ways, over the network between two copies.
+    #[test]
+    fn muting_link_sends_and_plays_silence_and_unmuting_fades_back_in() {
+        let (a, b) = two(None);
+        let (a_id, _) = pair(&a, &b);
+        b.live.set_way(&a_id, Way::Receive).unwrap();
+        let peak = || b.heard.peak.load(Ordering::Relaxed);
+        let loud = demo_block(7, 0).samples.iter().map(|v| v.unsigned_abs() as usize).max().unwrap();
+        assert!(wait(|| peak() > loud / 2), "the sound plays");
+        assert_eq!(b.live.snapshot()["receiveMuted"], false);
+        // What b plays from other PCs, muted: still played, but silent.
+        b.live.set_mutes(Mutes { send: false, receive: true });
+        assert!(wait(|| peak() == 0), "muted: silence");
+        let n = b.heard.blocks.load(Ordering::Relaxed);
+        assert!(wait(|| b.heard.blocks.load(Ordering::Relaxed) > n + 40) && peak() == 0, "it keeps playing, as silence");
+        assert_eq!(b.live.snapshot()["receiveMuted"], true);
+        b.live.set_mutes(Mutes::default());
+        assert!(wait(|| peak() > 0));
+        assert!(peak() < loud / 2, "it comes back a little at a time: {}", peak());
+        assert!(wait(|| peak() > loud * 9 / 10), "all the way back");
+        // What a sends, muted: b hears silence, though a still sends.
+        a.live.set_mutes(Mutes { send: true, receive: false });
+        assert!(wait(|| peak() == 0), "muted at a: silence at b");
+        assert_eq!(a.live.snapshot()["sendMuted"], true);
+        let n = b.heard.blocks.load(Ordering::Relaxed);
+        assert!(wait(|| b.heard.blocks.load(Ordering::Relaxed) > n + 40), "the blocks still go");
+        a.live.set_mutes(Mutes::default());
+        assert!(wait(|| peak() > 0));
+        assert!(peak() < loud / 2, "it comes back a little at a time: {}", peak());
+        assert!(wait(|| peak() > loud * 9 / 10));
     }
 
     /// When the other PC is renamed, the saved list and the Link device's
