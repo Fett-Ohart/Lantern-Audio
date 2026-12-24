@@ -15,9 +15,9 @@
 //!   wakes, so nothing waits for the next look at the clocks.
 //!
 //! Either way, once things have had [`SETTLE`] to come back, everyone who
-//! asked ([`on_wake`]) is told once. Before then, [`slept_after`] already
-//! says roughly when the latest sleep began, for USB gear that goes and
-//! comes back in the first moments after waking. Someone who can't act just then (a
+//! asked ([`on_wake`]) is told once. Before then, [`latest_sleep`] already
+//! says roughly when the latest sleep began and when it ended, for USB
+//! gear that goes and comes back in the first moments after waking. Someone who can't act just then (a
 //! firmware job has the devices) says [`Heard::NotNow`] and is asked again
 //! at the next look, for up to [`KEEP_ASKING`].
 
@@ -40,6 +40,22 @@ pub const KEEP_ASKING: Duration = Duration::from_secs(10 * 60);
 /// the computer sleeps) are about the same sleep: logind saying it's going
 /// to sleep, then that it woke, then the clocks.
 const SAME_SLEEP: Duration = Duration::from_secs(30);
+/// logind said the computer was going to sleep and then that it woke, but
+/// the gap between the clocks grew no more than this: it never slept (the
+/// sleep was cancelled or failed). The gap grows only while asleep, so this
+/// only leaves room for reading the two clocks one after the other.
+const NO_SLEEP: Duration = Duration::from_millis(100);
+
+/// The latest sleep, on the app's own clock (which stops while the computer
+/// sleeps).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Sleep {
+    /// The sleep began after this.
+    pub began: Option<Instant>,
+    /// The computer woke from it about now (None: not woken yet, or it
+    /// hasn't slept since the watch started).
+    pub woke: Option<Instant>,
+}
 
 /// Reads the two clocks: (boot time, monotonic), both since boot.
 pub trait Clocks {
@@ -93,6 +109,12 @@ pub struct Watch {
     last_look: Option<Instant>,
     /// The latest sleep began after this (on the app's own clock).
     pub slept_after: Option<Instant>,
+    /// The computer last woke about now (the clocks or logind said so).
+    pub woke_at: Option<Instant>,
+    /// logind said the computer is going to sleep: the gap between the
+    /// clocks then (if they could be read), and the latest sleep as it was
+    /// before, to go back to if it never slept after all.
+    going: Option<(Option<Duration>, Sleep)>,
 }
 
 impl Watch {
@@ -132,7 +154,42 @@ impl Watch {
             self.wakes += 1;
         }
         self.slept(now);
+        self.woke_at = Some(now);
+        // It really slept: nothing to go back to.
+        self.going = None;
         self.due = Some(now + SETTLE);
+    }
+
+    /// logind says the computer is going to sleep now.
+    pub fn going(&mut self, now: Instant, clocks: Option<(Duration, Duration)>) {
+        self.notice(now, clocks);
+        let before = Sleep { began: self.slept_after, woke: self.woke_at };
+        let before = self.going.map_or(before, |(_, b)| b);
+        self.going = Some((clocks.map(|(boot, mono)| boot.saturating_sub(mono)), before));
+        self.slept(now);
+    }
+
+    /// logind says the computer woke up just now. If the clocks show it
+    /// never slept (the sleep was cancelled or failed), the sleep logind
+    /// spoke of is forgotten: nothing went or forgot anything across it.
+    pub fn logind_woke(&mut self, now: Instant, clocks: Option<(Duration, Duration)>) {
+        // A sleep the clocks show is noticed here (and is a real one).
+        self.notice(now, clocks);
+        if let Some((Some(then), before)) = self.going.take()
+            && let Some((boot, mono)) = clocks
+            && boot.saturating_sub(mono) <= then + NO_SLEEP
+        {
+            log::info!("the computer didn't sleep after all");
+            self.slept_after = before.began;
+            self.woke_at = before.woke;
+            return;
+        }
+        self.woke(now);
+    }
+
+    /// The latest sleep, as far as it's known.
+    pub fn latest(&self) -> Sleep {
+        Sleep { began: self.slept_after, woke: self.woke_at }
     }
 
     /// The computer is going to sleep, or slept, at about `at`. Notices of
@@ -172,8 +229,8 @@ struct Listeners {
 }
 
 static LISTENERS: Mutex<Listeners> = Mutex::new(Listeners { all: Vec::new(), next: 1, later: Vec::new() });
-/// The one watch, shared by the watcher's thread and [`slept_after`].
-static WATCH: Mutex<Watch> = Mutex::new(Watch { gap: None, due: None, wakes: 0, last_look: None, slept_after: None });
+/// The one watch, shared by the watcher's thread and [`latest_sleep`].
+static WATCH: Mutex<Watch> = Mutex::new(Watch { gap: None, due: None, wakes: 0, last_look: None, slept_after: None, woke_at: None, going: None });
 /// logind said the computer woke up; the watcher takes it at its next look.
 static LOGIND_WOKE: AtomicBool = AtomicBool::new(false);
 /// Pokes the watcher so a logind notice isn't kept waiting for a look.
@@ -187,18 +244,18 @@ fn watch() -> MutexGuard<'static, Watch> {
     WATCH.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// Roughly when the latest sleep began (on the app's own clock, which
-/// stops while the computer sleeps), None if it hasn't slept since the
-/// watch started. The clocks are looked at now, so a sleep shows here at
-/// once, before things have settled and anyone is told: a device that
-/// went and came back in the first moments after waking can then be seen
-/// as one that went across the sleep.
-pub fn slept_after() -> Option<Instant> {
+/// Roughly when the latest sleep began and ended (on the app's own clock,
+/// which stops while the computer sleeps); both None if it hasn't slept
+/// since the watch started. The clocks are looked at now, so a sleep shows
+/// here at once, before things have settled and anyone is told: a device
+/// that went and came back in the first moments after waking can then be
+/// seen as one that went across the sleep.
+pub fn latest_sleep() -> Sleep {
     let mut w = watch();
     if POKE.get().is_some() {
         w.notice(Instant::now(), SystemClocks.read());
     }
-    w.slept_after
+    w.latest()
 }
 
 /// Ask to be told when the computer has woken up and things have settled.
@@ -255,7 +312,7 @@ fn ask_again(now: Instant) {
 pub fn logind_said(going: bool) {
     if going {
         log::debug!("the computer is going to sleep");
-        watch().slept(Instant::now());
+        watch().going(Instant::now(), SystemClocks.read());
         return;
     }
     LOGIND_WOKE.store(true, Ordering::SeqCst);
@@ -299,11 +356,12 @@ pub fn start() {
             let now = Instant::now();
             let settled = {
                 let mut w = watch();
+                let read = clocks.read();
                 if LOGIND_WOKE.swap(false, Ordering::SeqCst) {
                     log::info!("the computer woke up");
-                    w.woke(now);
+                    w.logind_woke(now, read);
                 }
-                w.look(now, clocks.read())
+                w.look(now, read)
             };
             if settled {
                 log::info!("looking at everything again after the computer woke up");
@@ -431,6 +489,66 @@ mod tests {
         // A sleep much later is a new one.
         w.woke(later + Duration::from_secs(900));
         assert_eq!(w.slept_after, Some(later + Duration::from_secs(900)));
+    }
+
+    #[test]
+    fn when_the_computer_woke_is_kept_from_the_clocks_and_from_logind() {
+        let mut c = Pretend { boot: Duration::from_secs(5), mono: Duration::from_secs(5) };
+        let mut w = Watch::default();
+        let t = Instant::now();
+        w.look(t, c.now());
+        assert_eq!(w.latest(), Sleep::default());
+        // logind: going to sleep, an hour asleep, then woke.
+        w.going(t + Duration::from_secs(1), c.now());
+        assert_eq!(w.latest(), Sleep { began: Some(t + Duration::from_secs(1)), woke: None }, "not woken yet");
+        c.asleep(Duration::from_secs(3600));
+        w.logind_woke(t + Duration::from_secs(2), c.now());
+        assert_eq!(w.latest(), Sleep { began: Some(t + Duration::from_secs(1)), woke: Some(t + Duration::from_secs(2)) });
+        assert_eq!(w.wakes, 1);
+        // The clocks alone: woke when they showed it.
+        c.awake(Duration::from_secs(100));
+        w.look(t + Duration::from_secs(102), c.now());
+        c.asleep(Duration::from_secs(600));
+        w.notice(t + Duration::from_secs(103), c.now());
+        assert_eq!(w.latest(), Sleep { began: Some(t + Duration::from_secs(102)), woke: Some(t + Duration::from_secs(103)) });
+        assert_eq!(w.wakes, 2);
+    }
+
+    #[test]
+    fn a_sleep_that_never_happened_is_forgotten() {
+        let mut c = Pretend { boot: Duration::from_secs(5), mono: Duration::from_secs(5) };
+        let mut w = Watch::default();
+        let t = Instant::now();
+        w.look(t, c.now());
+        // logind says it's going to sleep, but the sleep is cancelled (an
+        // app held it off, or it failed): logind says it woke, and the
+        // clocks show no sleep.
+        w.going(t + Duration::from_secs(1), c.now());
+        c.awake(Duration::from_secs(3));
+        w.logind_woke(t + Duration::from_secs(4), c.now());
+        assert_eq!(w.latest(), Sleep::default(), "no sleep to speak of");
+        assert_eq!(w.wakes, 0);
+        assert!(!w.settling(), "nothing to look over");
+        // A real sleep before it is still the latest one.
+        c.asleep(Duration::from_secs(600));
+        w.look(t + Duration::from_secs(6), c.now());
+        let real = w.latest();
+        assert!(real.began.is_some() && real.woke == Some(t + Duration::from_secs(6)));
+        w.going(t + Duration::from_secs(20), c.now());
+        c.awake(Duration::from_secs(2));
+        w.logind_woke(t + Duration::from_secs(22), c.now());
+        assert_eq!(w.latest(), real);
+        // A short sleep that logind and the clocks agree on (below what the
+        // clocks alone count) is a sleep.
+        w.going(t + Duration::from_secs(40), c.now());
+        c.asleep(Duration::from_millis(1500));
+        w.logind_woke(t + Duration::from_secs(41), c.now());
+        assert_eq!(w.latest(), Sleep { began: Some(t + Duration::from_secs(40)), woke: Some(t + Duration::from_secs(41)) });
+        // Clocks that couldn't be read when it went to sleep: logind's word
+        // is taken, as before.
+        w.going(t + Duration::from_secs(100), None);
+        w.logind_woke(t + Duration::from_secs(101), c.now());
+        assert_eq!(w.latest().woke, Some(t + Duration::from_secs(101)));
     }
 
     #[test]

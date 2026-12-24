@@ -650,11 +650,11 @@ impl qobject::DeviceHub {
                     }
                     UsbEvent::Checked(_, result) => hub.as_mut().check_done(result),
                     UsbEvent::Found(info, settings) => {
-                        hub.as_mut().hub_mut().sleep_seen(crate::wake::slept_after());
+                        hub.as_mut().hub_mut().sleep_seen(crate::wake::latest_sleep());
                         hub.as_mut().hub_mut().usb_found(info, settings);
                     }
                     UsbEvent::Gone(id) => {
-                        hub.as_mut().hub_mut().sleep_seen(crate::wake::slept_after());
+                        hub.as_mut().hub_mut().sleep_seen(crate::wake::latest_sleep());
                         hub.as_mut().hub_mut().usb_gone(&id);
                     }
                     UsbEvent::Sent(id, answers) => hub.as_mut().hub_mut().usb_sent(&id, answers),

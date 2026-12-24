@@ -409,12 +409,13 @@ pub struct Hub {
     /// profile goes on again, the device is plugged in again, the setting
     /// is changed, or the device holds the person's value after all.
     not_back: Vec<(String, String, f64)>,
-    /// Roughly when the computer last went to sleep (see
-    /// [`crate::wake::slept_after`]), as told before each USB event.
-    slept_after: Option<Instant>,
-    /// Mics and Studios that went, and when: one that comes back within
-    /// [`WAKE_LOOK`] of a sleep, having gone after it began, was reset
-    /// across the sleep (usually in the first moments after waking, before
+    /// Roughly when the computer last went to sleep and woke (see
+    /// [`crate::wake::latest_sleep`]), as told before each USB event.
+    sleep: crate::wake::Sleep,
+    /// Mics and Studios that went, and when: one that went after a sleep
+    /// began and no later than [`RESET_AFTER_WAKE`] after it woke, and
+    /// comes back within [`WAKE_LOOK`] of that sleep, was reset across the
+    /// sleep (usually in the first moments after waking, before
     /// [`Hub::woke`]), so what it comes back with isn't its own.
     gone_at: Vec<(String, Instant)>,
 }
@@ -458,6 +459,11 @@ const ON_DEVICE: [&str; 1] = [LEVEL];
 /// How long after a wake a device's next read is still looked over as the
 /// read after waking.
 pub const WAKE_LOOK: Duration = Duration::from_secs(60);
+/// A Mic or Studio that loses power across a sleep goes in the first moment
+/// or two after waking; one that goes later than this after the wake was
+/// unplugged by the person (and may come back as another Mic in the same
+/// port, with settings of its own).
+const RESET_AFTER_WAKE: Duration = Duration::from_secs(10);
 /// How loud the person's own mic is in the headphones.
 const MONITOR: &str = "headphones.monitor";
 
@@ -898,16 +904,19 @@ impl Hub {
 
     /// What the wake watcher says about the latest sleep, told before each
     /// USB event (see [`Self::gone_at`]).
-    pub fn sleep_seen(&mut self, slept_after: Option<Instant>) {
-        self.slept_after = slept_after;
+    pub fn sleep_seen(&mut self, sleep: crate::wake::Sleep) {
+        self.sleep = sleep;
     }
 
-    /// The device went after the latest sleep began, and that sleep was
-    /// lately: it was reset across the sleep, not unplugged by the person.
+    /// The device went between the latest sleep beginning and the first
+    /// moments after waking from it, and that sleep was lately: it was reset
+    /// across the sleep, not unplugged by the person. A sleep not woken from
+    /// (or that never happened) has no "after waking".
     fn gone_across_sleep(&mut self, id: &str) -> bool {
         self.gone_at.retain(|(_, at)| at.elapsed() < WAKE_LOOK);
-        let Some(slept) = self.slept_after.filter(|s| s.elapsed() < WAKE_LOOK) else { return false };
-        self.gone_at.iter().any(|(d, at)| d == id && *at >= slept)
+        let Some(slept) = self.sleep.began.filter(|s| s.elapsed() < WAKE_LOOK) else { return false };
+        let Some(woke) = self.sleep.woke.filter(|w| *w >= slept) else { return false };
+        self.gone_at.iter().any(|(d, at)| d == id && *at >= slept && *at <= woke + RESET_AFTER_WAKE)
     }
 
     pub fn usb_gone(&mut self, id: &str) {
@@ -3185,7 +3194,8 @@ mod tests {
         h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
         h.write("usb:1-1", "mic.gain", 15.0).unwrap();
         take_all(&mut h, "usb:1-1");
-        h.sleep_seen(Some(Instant::now()));
+        // (Each USB event looks at the clocks first, so the wake is known.)
+        h.sleep_seen(crate::wake::Sleep { began: Some(Instant::now()), woke: Some(Instant::now()) });
         h.usb_gone("usb:1-1");
         // Back with its factory values, which aren't the spec's defaults.
         h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[("compressor.ratio", 7.0), ("eq.band3.gain", 4.0)])));
@@ -3208,16 +3218,47 @@ mod tests {
         let mut h = Hub::default();
         h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
         h.usb_gone("usb:1-1");
-        h.sleep_seen(Some(Instant::now()));
+        h.sleep_seen(crate::wake::Sleep { began: Some(Instant::now()), woke: Some(Instant::now()) });
         h.usb_found(real("1-1", DeviceKind::Mic), own());
         assert!(h.take_kept().is_some(), "its own settings are kept");
         // A sleep long ago.
         let mut h = Hub::default();
         h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
-        h.sleep_seen(Instant::now().checked_sub(WAKE_LOOK * 2));
+        let long_ago = Instant::now().checked_sub(WAKE_LOOK * 2);
+        h.sleep_seen(crate::wake::Sleep { began: long_ago, woke: long_ago });
         h.usb_gone("usb:1-1");
         h.usb_found(real("1-1", DeviceKind::Mic), own());
         assert!(h.take_kept().is_some());
+    }
+
+    #[test]
+    fn a_mic_swapped_in_the_same_port_after_waking_keeps_its_own_settings() {
+        let own = || Some(mic_with(&[("mic.gain", 9.0)]));
+        let ago = |s| Instant::now().checked_sub(Duration::from_secs(s));
+        // Woke half a minute ago; now the person unplugs their Mic and
+        // plugs in another one (a friend's) in the same port.
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+        h.sleep_seen(crate::wake::Sleep { began: ago(35), woke: ago(30) });
+        h.usb_gone("usb:1-1");
+        h.usb_found(real("1-1", DeviceKind::Mic), own());
+        assert!(h.take_kept().is_some(), "its own settings are kept");
+        assert!(h.shown_profiles().from_device(DeviceKind::Mic).is_some());
+        // logind said it was going to sleep, but it never woke (the sleep
+        // was cancelled, and so forgotten): an ordinary unplug and plug-in.
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+        h.sleep_seen(crate::wake::Sleep { began: ago(5), woke: ago(3600) });
+        h.usb_gone("usb:1-1");
+        h.usb_found(real("1-1", DeviceKind::Mic), own());
+        assert!(h.take_kept().is_some(), "not woken from that sleep: its own settings are kept");
+        // Reset a few seconds after waking: not its own.
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+        h.sleep_seen(crate::wake::Sleep { began: ago(8), woke: ago(5) });
+        h.usb_gone("usb:1-1");
+        h.usb_found(real("1-1", DeviceKind::Mic), own());
+        assert_eq!(h.take_kept(), None);
     }
 
     #[test]
