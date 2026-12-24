@@ -254,7 +254,7 @@ if os.path.exists("live.txt"):
     for line in live.splitlines():
         if line.startswith("LIVE ok"):
             print("PIPEWIRE ok   " + line[9:].strip())
-    check("live control (routing, faders, fades, apps, default output) works", "LIVE PASSED" in live,
+    check("live control (routing, faders, fades, crossfades, apps, default output) works", "LIVE PASSED" in live,
           live.splitlines()[-8:])
 else:
     check("live control test ran", False, "no live.txt")

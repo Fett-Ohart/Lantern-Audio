@@ -53,6 +53,8 @@ pub mod qobject {
         #[qproperty(QString, setup)]
         /// Channels fade when they're muted or unmuted.
         #[qproperty(bool, fade)]
+        /// Faders glide from one mixer setup to the next.
+        #[qproperty(bool, crossfade)]
         /// A bleep covers the mic now.
         #[qproperty(bool, bleeping)]
         /// New apps are sorted into channels by what they are.
@@ -165,6 +167,16 @@ pub mod qobject {
         /// Turn the short fade on or off.
         #[qinvokable]
         fn set_fade_by_user(self: Pin<&mut SoundHub>, on: bool);
+
+        /// Turn the crossfade between mixer setups on or off.
+        #[qinvokable]
+        fn set_crossfade_by_user(self: Pin<&mut SoundHub>, on: bool);
+
+        /// The mixers to show one after another to go from one setup to
+        /// another: {"every": ms, "steps": [mixer, ...]}. Empty if either
+        /// doesn't read.
+        #[qinvokable]
+        fn crossfade_steps(self: &SoundHub, from: &QString, to: &QString) -> QString;
 
         /// Use another mixer setup, or delete the one in use. `mixer` is the
         /// mixer as it is now, only to keep: the sound changes when the page
@@ -470,6 +482,7 @@ pub struct SoundHubRust {
     setups_json: QString,
     setup: QString,
     fade: bool,
+    crossfade: bool,
     bleeping: bool,
     /// Who holds it now, one bit each.
     bleepers: u8,
@@ -529,6 +542,7 @@ impl Default for SoundHubRust {
             setups_json: QString::from(&json!(saved.setups.names()).to_string()),
             setup: QString::from(&saved.setups.active()),
             fade: saved.fade,
+            crossfade: saved.crossfade,
             bleeping: false,
             bleepers: 0,
             bleeps: Vec::new(),
@@ -1611,6 +1625,18 @@ impl qobject::SoundHub {
         self.save();
         let job = self.sync_job();
         self.send(job);
+    }
+
+    pub fn set_crossfade_by_user(mut self: Pin<&mut Self>, on: bool) {
+        self.as_mut().rs().saved.crossfade = on;
+        self.as_mut().set_crossfade(on);
+        self.save();
+    }
+
+    pub fn crossfade_steps(&self, from: &QString, to: &QString) -> QString {
+        let (Some(a), Some(b)) = (read_mixer(from), read_mixer(to)) else { return QString::default() };
+        let steps: Vec<_> = sg::crossfade(&a, &b).iter().map(Mixer::to_json).collect();
+        QString::from(&json!({ "every": sg::CROSSFADE_STEP.as_millis() as u64, "steps": steps }).to_string())
     }
 
     fn setups_changed(mut self: Pin<&mut Self>) {

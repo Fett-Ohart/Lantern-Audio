@@ -422,6 +422,19 @@ Flickable {
         Row {
             visible: SoundHub.enabled; spacing: 10
             Toggle {
+                objectName: "crossfade"
+                label: qsTr("Crossfade when I switch mixer setups")
+                checked: SoundHub.crossfade
+                onToggled: (on) => SoundHub.set_crossfade_by_user(on)
+            }
+            Info {
+                name: "crossfade"; anchors.verticalCenter: parent.verticalCenter
+                text: qsTr("Your faders glide from one mixer setup to the next in about a second, instead of jumping. What gets quieter goes down first, then what gets louder comes up a little at a time, so nothing is suddenly loud. Moving a fader yourself while it glides stops it there. Switching a device profile already brings your headphones up gently.")
+            }
+        }
+        Row {
+            visible: SoundHub.enabled; spacing: 10
+            Toggle {
                 objectName: "sortapps"
                 label: qsTr("Sort new apps into channels for me")
                 checked: SoundHub.sort_apps

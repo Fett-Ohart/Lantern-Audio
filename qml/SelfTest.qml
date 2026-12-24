@@ -25,6 +25,7 @@ Item {
     property string twin: ""
     property string micBefore: ""
     property int keepRev: 0
+    property real fadeAt: 0
     property string remoteBefore: ""
     property real twinGain: 0
     property string fwOwn: ""
@@ -914,6 +915,47 @@ Item {
             MixState.toggleMute(3, "you"); MixState.toggleMute(3, "you")
             find("fademutes").flip()
             check("and off", !SoundHub.fade)
+        })
+        // "Crossfade when I switch mixer setups" (off by default).
+        step("crossfading setups", function () {
+            check("the crossfade is offered in Settings, off by default", find("crossfade") !== null && SoundHub.enabled && !SoundHub.crossfade)
+            find("crossfade").flip()
+            check("and can be turned on", SoundHub.crossfade)
+            MixState.setOneLevel(3, "you", 0.3)
+            MixState.addSetup("Fade test")
+            MixState.setOneLevel(3, "you", 0.9)
+            MixState.switchSetup("Main")
+            const v = MixState.chans.get(3).you
+            check("switching goes down over a few steps, not at once", MixState.fader.running && v < 0.9 && v > 0.35, v)
+        })
+        waitFor("and gets there", function () { return !MixState.fader.running && near(MixState.chans.get(3).you, 0.3) }, function () { return MixState.chans.get(3).you })
+        step("", function () {
+            MixState.switchSetup("Fade test")
+            const v = MixState.chans.get(3).you
+            check("going back comes up a step at a time", MixState.fader.running && v <= 0.3 + 0.051, v)
+            st.fadeAt = v
+        })
+        waitFor("each step only a little louder", function () { const v = MixState.chans.get(3).you; return v > st.fadeAt && v <= st.fadeAt + 0.051 },
+                function () { return st.fadeAt + " " + MixState.chans.get(3).you })
+        waitFor("up to where that setup had it", function () { return !MixState.fader.running && near(MixState.chans.get(3).you, 0.9) }, function () { return MixState.chans.get(3).you })
+        step("", function () {
+            MixState.switchSetup("Main")
+            const kept = JSON.parse(MixState.meant())
+            check("a setup half way there is kept where it was going", near(kept.you[3], 0.3), kept.you[3])
+        })
+        step("", function () { MixState.setOneLevel(3, "you", 0.6) })
+        wait(); wait(); wait()
+        step("", function () {
+            check("a fader moved by hand while it glides stays put", !MixState.fader.running && near(MixState.chans.get(3).you, 0.6), MixState.chans.get(3).you)
+            MixState.switchSetup("Fade test")
+            MixState.deleteSetup()
+        })
+        waitFor("deleting a setup crossfades too", function () { return !MixState.fader.running && SoundHub.setup === "Main" && near(MixState.chans.get(3).you, 0.6) },
+                function () { return SoundHub.setup + " " + MixState.chans.get(3).you })
+        step("", function () {
+            find("crossfade").flip()
+            check("the crossfade turns off", !SoundHub.crossfade && find("setuppick").count === 1)
+            MixState.chans.setProperty(3, "you", st.setupBefore[0])
         })
         step("add and take away channels", function () {
             st.levelBefore = MixState.chans.get(3).you
