@@ -382,6 +382,14 @@ struct Report {
     /// The restart was moments ago: PipeWire may still be starting, so a
     /// failed read or missing devices mean "still restarting".
     settling: bool,
+    /// Holding the sample rate was given up (see `RateHold::given_up`).
+    rate_given_up: bool,
+}
+
+/// A note about the sample rate shown in the window is over once the rate
+/// is being held again (PipeWire restarted, or another rate was picked).
+fn rate_note_over(shown: &str, given_up: bool) -> bool {
+    !given_up && [sg::RATE_LEFT, sg::RATE_NOT_KEPT].iter().any(|n| shown == crate::lang::t(n))
 }
 
 /// The second port's state for the window (see `port_json` above).
@@ -721,7 +729,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                     // Still coming back from the restart: look again soon.
                     every = Duration::from_secs(1);
                 }
-                report(Report { graph: None, problem: problem.take(), restarted: std::mem::take(&mut restarted), settling });
+                report(Report { graph: None, problem: problem.take(), restarted: std::mem::take(&mut restarted), settling, rate_given_up: rate_hold.given_up() });
                 continue;
             }
         };
@@ -972,7 +980,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                 graph.mic_pick = mic_pick.clone().or(mic_used.clone());
             }
         }
-        report(Report { graph: Some(graph), problem: problem.take(), restarted: std::mem::take(&mut restarted), settling });
+        report(Report { graph: Some(graph), problem: problem.take(), restarted: std::mem::take(&mut restarted), settling, rate_given_up: rate_hold.given_up() });
     }
 }
 
@@ -1082,6 +1090,9 @@ impl qobject::SoundHub {
             // The restarted sound loaded the files as they are now.
             self.as_mut().set_update_pending(false);
             self.as_mut().rs().remeter = true;
+        }
+        if rate_note_over(&self.problem().to_string(), r.rate_given_up) {
+            self.as_mut().set_problem(QString::default());
         }
         if let Some(p) = r.problem {
             self.as_mut().set_problem(QString::from(&crate::lang::t(&p)));
@@ -2014,11 +2025,14 @@ mod tests {
         jobs.send(super::Job::Look).unwrap();
         assert!(wait_for(&reports, |r| r.problem.as_deref() == Some(sg::RATE_NOT_KEPT)), "one plain line");
         jobs.send(super::Job::Look).unwrap();
-        assert!(wait_for(&reports, |r| r.graph.is_some() && r.problem.is_none()));
+        assert!(wait_for(&reports, |r| r.graph.is_some() && r.problem.is_none() && r.rate_given_up), "the note still holds");
         assert_eq!(set.load(SeqCst), 2, "no fight");
-        // A PipeWire restart starts afresh, quietly.
+        // A PipeWire restart starts afresh, quietly, and the note is over.
         jobs.send(super::Job::Restart).unwrap();
-        assert!(wait_for(&reports, |r| set.load(SeqCst) == 3 && rate(r) == Some(96000) && r.problem.is_none()));
+        assert!(wait_for(&reports, |r| set.load(SeqCst) == 3 && rate(r) == Some(96000) && r.problem.is_none() && !r.rate_given_up));
+        let shown = crate::lang::t(sg::RATE_NOT_KEPT);
+        assert!(super::rate_note_over(&shown, false) && !super::rate_note_over(&shown, true));
+        assert!(!super::rate_note_over(&crate::lang::t(super::NOT_FOUND), false), "only the rate's own notes");
     }
 
     /// A PipeWire that can't be read for a while after it restarts.

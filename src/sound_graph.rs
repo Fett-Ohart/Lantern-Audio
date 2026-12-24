@@ -109,8 +109,10 @@ pub const RATE_NOT_KEPT: &str = "Lantern Audio couldn't keep your computer's sou
 /// After putting the rate back once, it has to stay this long before it's
 /// put back again; gone sooner means something is undoing it.
 pub const RATE_STEADY: std::time::Duration = std::time::Duration::from_secs(60);
-/// Tries at setting a rate that never shows as set.
-const RATE_TRIES: u8 = 3;
+/// How long a rate that never shows as set is tried for. Counted in time,
+/// not in looks: PipeWire can be slow to show it (a busy start, just after
+/// a wake), and looks come quickly then.
+pub const RATE_TRY_FOR: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Holds PipeWire at the rate Lantern Audio wants (see [`wanted_rate`])
 /// without fighting anyone: a rate Lantern Audio set that goes away (say the
@@ -125,8 +127,8 @@ pub struct RateHold {
     ours: Option<u32>,
     /// The wanted rate was seen in place since things started afresh.
     held: bool,
-    /// Tries since it was last seen in place.
-    tries: u8,
+    /// Since when it's been tried without being seen in place.
+    trying: Option<std::time::Instant>,
     /// When it was last put back after going away.
     put_back: Option<std::time::Instant>,
     /// Left as it is until things start afresh.
@@ -160,7 +162,7 @@ impl RateHold {
         }
         if rate == want {
             self.held = true;
-            self.tries = 0;
+            self.trying = None;
             return (None, None);
         }
         if self.held {
@@ -180,16 +182,22 @@ impl RateHold {
             }
             log::info!("the sample rate went away; putting {want} back");
             self.put_back = Some(now);
-            self.tries = 1;
+            self.trying = Some(now);
             return (Some(Change::ForceRate(want)), None);
         }
-        if self.tries >= RATE_TRIES {
+        let since = *self.trying.get_or_insert(now);
+        if now.saturating_duration_since(since) >= RATE_TRY_FOR {
             log::warn!("the sample rate {want} never showed as set; leaving it");
             self.left_alone = true;
             return (None, Some(RATE_NOT_KEPT));
         }
-        self.tries += 1;
         (Some(Change::ForceRate(want)), None)
+    }
+
+    /// It has stopped trying (until things start afresh): its note still
+    /// holds. Once it's trying again, the note is over.
+    pub fn given_up(&self) -> bool {
+        self.left_alone
     }
 
     /// The change from [`RateHold::plan`] was made (or not).
@@ -3042,20 +3050,32 @@ mod tests {
     }
 
     #[test]
-    fn a_rate_that_never_takes_is_tried_a_few_times_then_said_once() {
+    fn a_rate_that_never_takes_is_tried_for_a_while_then_said_once() {
         let mut h = RateHold::default();
         let g = Graph::default();
         let t = std::time::Instant::now();
-        for _ in 0..RATE_TRIES {
-            let (c, note) = h.plan(&g, 96000, t);
-            assert_eq!((c.clone(), note), (Some(Change::ForceRate(96000)), None));
+        let s = |ms: u64| t + std::time::Duration::from_millis(ms);
+        // A slow PipeWire: many quick looks don't use the time up.
+        for i in 0..10 {
+            let (c, note) = h.plan(&g, 96000, s(i * 100));
+            assert_eq!((c.clone(), note), (Some(Change::ForceRate(96000)), None), "look {i}");
             h.done(&c.unwrap(), false);
         }
-        assert_eq!(h.plan(&g, 96000, t), (None, Some(RATE_NOT_KEPT)));
-        assert_eq!(h.plan(&g, 96000, t), (None, None));
+        // Still tried a little before the time is up...
+        assert_eq!(h.plan(&g, 96000, s(RATE_TRY_FOR.as_millis() as u64 - 100)).1, None);
+        // ...then said once.
+        assert_eq!(h.plan(&g, 96000, s(RATE_TRY_FOR.as_millis() as u64)), (None, Some(RATE_NOT_KEPT)));
+        assert_eq!(h.plan(&g, 96000, s(RATE_TRY_FOR.as_millis() as u64 + 5000)), (None, None));
         // Picking another rate starts afresh.
         h.afresh(false);
-        assert_eq!(h.plan(&g, 48000, t).0, Some(Change::ForceRate(48000)));
+        assert_eq!(h.plan(&g, 48000, s(30_000)).0, Some(Change::ForceRate(48000)));
+        // Seen in place in time: no note.
+        let mut h = RateHold::default();
+        h.plan(&g, 96000, s(0));
+        let mut there = Graph::default();
+        there.forced_rate = Some(96000);
+        assert_eq!(h.plan(&there, 96000, s(9000)), (None, None));
+        assert_eq!(h.plan(&there, 96000, s(60_000)), (None, None));
     }
 
     #[test]
