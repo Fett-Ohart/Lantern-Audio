@@ -297,6 +297,9 @@ Item {
             var l = simState().lights
             return [0, 2, 3].every((k) => closeTo(l[k], chanColor(k))) && simState().buttons === 7 && simState().brightness === 80
         }, function () { return JSON.stringify(simState()) })
+        // Turns in its first moments are left out (it may have saved them up).
+        step("", function () { st.levelBefore = Date.now() })
+        waitFor("its first moments are over", function () { return Date.now() - st.levelBefore > 950 })
         step("", function () { st.levelBefore = MixState.chans.get(2).you; mixIn(true, 2, 6) })
         waitFor("turning its knob moves the mixer", function () { return near(MixState.chans.get(2).you, Math.round(st.levelBefore * 100 + 6) / 100) },
                 function () { return st.levelBefore + " " + MixState.chans.get(2).you })
