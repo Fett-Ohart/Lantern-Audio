@@ -43,6 +43,10 @@ struct Heard {
 }
 
 impl Heard {
+    fn quiet(&self) -> bool {
+        self.knobs.iter().all(|k| *k == Knob::default())
+    }
+
     fn take(&mut self, i: Interactions, since: Duration, now: Instant) {
         match i {
             Interactions::DialChanged(d, n) => {
@@ -80,6 +84,9 @@ impl Heard {
                 "OK    Knob {n}: {} steps right, {} steps left, at most {} at once, pressed {} times{held}.",
                 k.right, k.left, k.most, k.presses
             ));
+        }
+        if self.quiet() {
+            out.push("WRONG No knob was heard at all. If someone did turn and press them, that's a real fault.".into());
         }
         if self.others > 0 {
             out.push(format!("OK    Other buttons: pressed {} times.", self.others));
@@ -184,12 +191,14 @@ fn check(with_screen: bool, stop: &dyn Fn() -> bool, listening: Duration, look: 
     let way = if v <= VersionNumber(1, 2, 0, 80) { "tells by itself when a knob moves" } else { "is asked for its knobs 20 times a second" };
     println!("OK    {}, firmware {v}. This firmware {way}.", crate::usb_backend::kind_of(t).label());
 
+    let mut all_heard = true;
     let result = if with_screen {
         screen(&dev, stop, look)
     } else {
         println!("      Turn each knob a little right, then left, and press it once. Listening for {} seconds.", listening.as_secs());
         let heard = listen(&rx, opened, listening, stop);
         heard.lines().iter().for_each(|l| println!("{l}"));
+        all_heard = !heard.quiet();
         Ok(())
     };
     let ended = health.try_recv().is_ok();
@@ -205,7 +214,7 @@ fn check(with_screen: bool, stop: &dyn Fn() -> bool, listening: Duration, look: 
         return Ok(false);
     }
     println!("OK    Closed cleanly.");
-    Ok(result.is_ok())
+    Ok(result.is_ok() && all_heard)
 }
 
 #[cfg(test)]
@@ -221,7 +230,16 @@ mod tests {
         for v in [VersionNumber(1, 1, 4, 7), VersionNumber(1, 2, 1, 84)] {
             let dev = bus.plug(SimSpec::new(DeviceType::BeacnMix).firmware(v));
             let go = || false;
-            assert!(check(false, &go, Duration::from_millis(1200), Duration::ZERO).unwrap());
+            assert!(!check(false, &go, Duration::from_millis(300), Duration::ZERO).unwrap(), "nobody turned a knob");
+            let hand = {
+                let dev = dev.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(1200));
+                    dev.turn(1, 2);
+                })
+            };
+            assert!(check(false, &go, Duration::from_millis(2000), Duration::ZERO).unwrap());
+            hand.join().unwrap();
             assert_eq!(dev.mix().shown, 0, "listening shows no pictures");
             assert!(check(true, &go, Duration::ZERO, Duration::from_millis(200)).unwrap());
             let m = dev.mix();
