@@ -967,6 +967,20 @@ impl LinkLive {
         save_to: Option<PathBuf>,
         sound: SoundSystem,
     ) -> Result<LinkLive, LinkError> {
+        Self::start_muted(name, bind, lock, find_at, save_to, sound, Mutes::default())
+    }
+
+    /// [`Self::start`], with Link's mutes already as saved before its thread
+    /// first runs, so a mute holds from the very start.
+    pub fn start_muted(
+        name: &str,
+        bind: &str,
+        lock: NoiseLock,
+        find_at: Vec<SocketAddr>,
+        save_to: Option<PathBuf>,
+        sound: SoundSystem,
+        mutes: Mutes,
+    ) -> Result<LinkLive, LinkError> {
         let mut link = UdpLink::with_lock(&clean_name(name), bind, Box::new(lock)).map_err(|e| match e {
             LinkError::Io(m) if m.contains("in use") => LinkError::Io(format!(
                 "Link's port ({}) is already in use. Is another copy of Lantern Audio already open on this PC?",
@@ -1007,7 +1021,7 @@ impl LinkLive {
             router: None,
             reach: None,
             reach_error: String::new(),
-            mutes: Mutes::default(),
+            mutes,
             send_gain: HashMap::new(),
             play_gain: HashMap::new(),
         }));
@@ -1814,6 +1828,17 @@ mod tests {
         let port = free_port();
         let live = LinkLive::start(name, &format!("127.0.0.1:{port}"), NoiseLock::generate().unwrap(), vec![], dir.map(|d| d.join(file)), fake(&heard)).unwrap();
         Pc { live, heard, port }
+    }
+
+    #[test]
+    fn link_starts_with_its_saved_mutes_already_on() {
+        let heard = Heard::default();
+        let port = free_port();
+        let mutes = Mutes { send: true, receive: true };
+        let live = LinkLive::start_muted("Gaming PC", &format!("127.0.0.1:{port}"), NoiseLock::generate().unwrap(), vec![], None, fake(&heard), mutes).unwrap();
+        // Before anything else is asked of it.
+        let snap = live.snapshot();
+        assert_eq!((snap["sendMuted"].as_bool(), snap["receiveMuted"].as_bool()), (Some(true), Some(true)));
     }
 
     #[test]

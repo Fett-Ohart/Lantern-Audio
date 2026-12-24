@@ -505,10 +505,10 @@ impl qobject::LinkHub {
                 SoundSystem::pipewire(),
             )
         };
-        match LinkLive::start(&crate::link_demo::this_pc_name(), &bind, lock, find_at, save_to, sound) {
+        // Muted as saved from the first moment, before its thread runs.
+        match LinkLive::start_muted(&crate::link_demo::this_pc_name(), &bind, lock, find_at, save_to, sound, self.mutes()) {
             Ok(l) => {
                 l.set_lock_sound(self.rust().lock_sound.unwrap_or(true));
-                l.set_mutes(self.mutes());
                 self.as_mut().rust_mut().live = Some(l);
                 self.as_mut().set_live_error(QString::default());
                 self.as_mut().set_live_running(true);
