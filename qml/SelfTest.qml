@@ -134,6 +134,7 @@ Item {
         return out
     }
     property string pairCode: ""
+    property string wrongCode: ""
     function step(name, fn) { steps.push({ name: name, fn: fn }) }
     // Wait (up to about 5 seconds) until cond() is true, then check it.
     function waitFor(name, cond, detail, most) {
@@ -1394,8 +1395,13 @@ Item {
         })
         waitFor("a wrong code is refused and explained", function () { LinkHub.refresh(); return shown(find("linknote")) && find("linknote").text.indexOf("doesn't match") >= 0 },
                 function () { return find("linknote").text })
-        step("link right code", function () {
+        step("link code used up", function () {
             check("a wrong code pairs nothing", st.link().other.state !== "paired" && st.link().other.otherSide !== "paired")
+            check("a code is good for one try: it's gone, and Pair is offered again", st.link().other.code === "" && !shown(find("linkcodefield")) && shown(find("linkask")))
+            find("linkask").clicked()
+        })
+        waitFor("pressing Pair again shows a new code", function () { LinkHub.refresh(); return st.link().other.state === "waiting" && st.link().other.code !== "" && shown(find("linkcodefield")) })
+        step("link right code", function () {
             var code = st.link().other.code
             find("linkcodefield").text = code.substring(0, 3) + " " + code.substring(3)
             find("linkpair").clicked()
@@ -1617,7 +1623,25 @@ Item {
             st.pairCode = code
         })
         waitFor("this PC is asked to type the code", function () { LinkHub.live_refresh(); return shown(find("livecodefield:Streaming PC (pretend)")) }, function () { return LinkHub.live_json })
-        step("", function () {
+        step("link home not now", function () {
+            check("Not now is offered beside the code box", shown(find("livenotnow:Streaming PC (pretend)")))
+            find("livenotnow:Streaming PC (pretend)").clicked()
+            check("Not now takes the question away", !shown(find("livecodefield:Streaming PC (pretend)")) && shown(find("livepair:Streaming PC (pretend)")), LinkHub.live_json)
+            st.pairCode = LinkHub.live_test_partner_asks()
+        })
+        waitFor("a new ask is shown again", function () { LinkHub.live_refresh(); return shown(find("livecodefield:Streaming PC (pretend)")) }, function () { return LinkHub.live_json })
+        step("link home wrong code", function () {
+            st.wrongCode = st.pairCode === "314159" ? "271828" : "314159"
+            find("livecodefield:Streaming PC (pretend)").text = st.wrongCode
+            find("livetyped:Streaming PC (pretend)").clicked()
+        })
+        waitFor("a wrong code ends the pairing and says how to go on", function () { LinkHub.live_refresh(); return !shown(find("livecodefield:Streaming PC (pretend)")) && JSON.parse(LinkHub.live_json).note.indexOf("good for one try") > 0 }, function () { return LinkHub.live_json })
+        step("", function () { st.pairCode = LinkHub.live_test_partner_asks() })
+        waitFor("the next code is asked for", function () { LinkHub.live_refresh(); return shown(find("livecodefield:Streaming PC (pretend)")) }, function () { return LinkHub.live_json })
+        step("link home used code", function () {
+            find("livecodefield:Streaming PC (pretend)").text = st.wrongCode
+            find("livetyped:Streaming PC (pretend)").clicked()
+            check("a code typed before isn't sent again, and the page says so", LinkHub.live_error.indexOf("tried already") > 0 && shown(find("livecodefield:Streaming PC (pretend)")), LinkHub.live_error)
             find("livecodefield:Streaming PC (pretend)").text = st.pairCode
             find("livetyped:Streaming PC (pretend)").clicked()
         })

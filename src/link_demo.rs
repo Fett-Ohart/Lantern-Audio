@@ -137,12 +137,8 @@ impl DemoState {
                     self.note.clear();
                     "Paired with Streaming PC (pretend)".into()
                 }
-                LinkEvent::WrongCode(_) => {
-                    self.note = "That code doesn't match. Check the code on the other PC and try again.".into();
-                    "Wrong code typed".into()
-                }
                 LinkEvent::PairingFailed(_) => {
-                    self.note = "Too many wrong codes, so the other PC stopped pairing. Start again.".into();
+                    self.note = "That code doesn't match, or it ran out. A code is good for one try: press Pair on that PC again to get a new one.".into();
                     "Pairing stopped".into()
                 }
                 LinkEvent::Forgotten(_) => "Streaming PC (pretend) unpaired this PC".into(),
@@ -367,9 +363,15 @@ pub fn pretend_copy(role: &str, dir: &str) -> anyhow::Result<()> {
                 }
                 wait("the other copy to say hello")?;
             };
-            let code = me.start_pairing(other_id)?;
-            std::fs::write(dir.join("code.tmp"), &code)?;
-            std::fs::rename(dir.join("code.tmp"), dir.join("code"))?;
+            // The other copy types the first code wrong, so a second is shown.
+            for turn in 1..=2 {
+                let code = me.start_pairing(other_id)?;
+                std::fs::write(dir.join("code.tmp"), &code)?;
+                std::fs::rename(dir.join("code.tmp"), dir.join(format!("code{turn}")))?;
+                while turn == 1 && !me.poll().contains(&LinkEvent::PairingFailed(other_id)) {
+                    wait("the wrong code")?;
+                }
+            }
         }
         "type" => {
             let addr = loop {
@@ -386,21 +388,24 @@ pub fn pretend_copy(role: &str, dir: &str) -> anyhow::Result<()> {
                 }
                 wait("the other copy to ask to pair")?;
             };
-            let code = loop {
-                if let Ok(c) = std::fs::read_to_string(dir.join("code")) {
-                    break c;
+            let code = |turn: u8| loop {
+                if let Ok(c) = std::fs::read_to_string(dir.join(format!("code{turn}"))) {
+                    break anyhow::Ok(c.trim().to_string());
                 }
                 wait("the code")?;
             };
-            // A person gets it wrong once first.
-            me.enter_code(other_id, if code.trim() == "000000" { "111111" } else { "000000" })?;
-            loop {
-                if me.poll().contains(&LinkEvent::WrongCode(other_id)) {
-                    break;
-                }
+            // A person gets it wrong once first, and that code is used up.
+            let first = code(1)?;
+            me.enter_code(other_id, if first == "000000" { "111111" } else { "000000" })?;
+            while !me.poll().contains(&LinkEvent::PairingFailed(other_id)) {
                 wait("the wrong code to be refused")?;
             }
-            me.enter_code(other_id, code.trim())?;
+            let second = code(2)?;
+            while me.peer(other_id).is_none_or(|p| p.state != PeerState::WaitingForCode) {
+                me.poll();
+                wait("the other copy to ask again")?;
+            }
+            me.enter_code(other_id, &second)?;
         }
         _ => bail!("role must be show or type"),
     }
@@ -471,6 +476,8 @@ mod tests {
         assert_eq!(demo.enter_code("12"), Err(LinkError::WrongCode));
         demo.enter_code(if code == "000000" { "111111" } else { "000000" }).unwrap();
         wait_for(&demo, "the wrong code note", |s| s["note"].as_str().unwrap().contains("doesn't match"));
+        let code = demo.other_asks_to_pair().unwrap();
+        wait_for(&demo, "the new code to show", |s| s["other"]["state"] == "waiting" && s["other"]["code"] == code.as_str());
         demo.enter_code(&code).unwrap();
         wait_for(&demo, "pairing", |s| s["other"]["state"] == "paired" && s["other"]["otherSide"] == "paired");
         let s = wait_for(&demo, "sound both ways", |s| {

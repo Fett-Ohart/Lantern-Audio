@@ -257,6 +257,8 @@ Panel {
                         }
                         PillButton { id: typed; objectName: "livetyped:" + card.p.name; text: qsTr("Pair"); primary: true
                             onClicked: { LinkHub.live_enter_code(card.p.id, code.text); code.text = "" } }
+                        PillButton { objectName: "livenotnow:" + card.p.name; text: qsTr("Not now")
+                            onClicked: { LinkHub.live_turn_down(card.p.id); code.text = "" } }
                     }
                     // Paired: which way, and which mix
                     Row {

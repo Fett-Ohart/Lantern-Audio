@@ -22,7 +22,7 @@ use beacn_lib::types::RGBA;
 use beacn_lib::{BeacnError, MaybeFuture, UsbError};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -87,6 +87,7 @@ pub struct MixOut {
     listen_from: Mutex<Instant>,
     wanted: Mutex<Wanted>,
     changed: Condvar,
+    device: Weak<Box<dyn BeacnControlDevice>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -94,7 +95,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl MixOut {
-    fn new() -> MixOut {
+    fn new(device: &Device) -> MixOut {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         MixOut {
             generation: NEXT.fetch_add(1, Ordering::Relaxed),
@@ -102,6 +103,7 @@ impl MixOut {
             listen_from: Mutex::new(Instant::now()),
             wanted: Mutex::default(),
             changed: Condvar::new(),
+            device: Arc::downgrade(device),
         }
     }
 
@@ -155,8 +157,18 @@ impl MixOut {
 
     /// Ask for the connection to close, without waiting.
     fn ask_to_close(&self) {
-        lock(&self.wanted).close = true;
+        if std::mem::replace(&mut lock(&self.wanted).close, true) {
+            return;
+        }
         self.changed.notify_all();
+        // The connection's own thread may be waiting for a slow picture. The
+        // device only limits that once something else is waiting, so leave it
+        // the first thing closing does anyway.
+        if let Some(dev) = self.device.upgrade() {
+            let _ = std::thread::Builder::new().name("lantern-mix-end".into()).spawn(move || {
+                let _ = dev.handle_message(Message::ButtonBrightness(0)).wait();
+            });
+        }
     }
 
     /// False if it's still open after the longest wait.
@@ -172,8 +184,8 @@ impl MixOut {
 }
 
 /// Longest wait for a device to finish its picture and let go. beacn-lib
-/// itself gives up on one picture after 10 seconds, then takes up to 5 to
-/// finish one that was cut off.
+/// itself gives up on a slow picture 12 seconds after something else started
+/// waiting, then takes up to 5 to finish one that was cut off.
 const CLOSE_LIMIT: Duration = Duration::from_secs(20);
 /// Tell the device this often that the app is still there.
 const PING_EVERY: Duration = Duration::from_secs(10);
@@ -234,7 +246,7 @@ impl MixLink {
         let (health_tx, health) = unbounded();
         let dev = open_controller(loc.clone(), Some(input_tx), health_tx).wait()?;
         let (serial, firmware) = (dev.get_serial(), dev.get_version().to_string());
-        let out = Arc::new(MixOut::new());
+        let out = Arc::new(MixOut::new(&dev));
         let listening = out.clone();
         let _ = std::thread::Builder::new().name("lantern-mix-in".into()).spawn(move || {
             // Ends when the device closes.
@@ -580,6 +592,27 @@ mod tests {
         until("the connection ends", || link.ended());
         assert!(!link.was_let_go());
         drop(link);
+        sim::uninstall();
+    }
+
+    /// A picture that would take over half a minute can't hold up closing.
+    #[test]
+    fn closing_doesnt_wait_for_ever_for_a_slow_picture() {
+        let _t = sim_turn();
+        sim::install();
+        let (dev, link, _rx) = open(SimSpec::new(DeviceType::BeacnMix).faults(Faults { piece_takes: Duration::from_millis(50), ..Faults::default() }));
+        let mut jpeg = block(0x20c040, 8, 8).to_vec();
+        for _ in 0..11 {
+            let mut comment = vec![0xff, 0xfe, 0xff, 0x00];
+            comment.resize(2 + 0xff00, b'x');
+            jpeg.splice(2..2, comment);
+        }
+        out("usb:test").unwrap().show(0, Picture { x: 0, y: 0, jpeg: Arc::new(jpeg) });
+        until("the picture is on its way", || dev.mix().pieces > 0);
+        assert!(let_go_of_all(), "closed in time");
+        assert!(link.ended() && !dev.is_claimed());
+        drop(link);
+        dev.unplug();
         sim::uninstall();
     }
 

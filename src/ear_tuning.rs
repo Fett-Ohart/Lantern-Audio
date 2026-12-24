@@ -399,6 +399,12 @@ pub fn tunings_path() -> Option<PathBuf> {
 }
 
 impl Tunings {
+    /// The same ones, kept in this file from now on.
+    #[cfg(test)]
+    pub fn at(self, path: PathBuf) -> Self {
+        Self { path: Some(path), ..self }
+    }
+
     /// Read the file. A broken one is kept beside it, as with profiles.
     pub fn load(path: PathBuf) -> Self {
         let mut s = Self { path: Some(path.clone()), list: vec![] };
@@ -470,8 +476,18 @@ impl Tunings {
         self.keep(|list| list[i].name = name)
     }
 
-    pub fn delete(&mut self, id: u32) -> Result<(), &'static str> {
-        self.keep(|list| list.retain(|t| t.id != id))
+    /// Delete one from the file, but go on knowing it until [`Self::forget`],
+    /// so devices using it can first go back to how they'd be without it.
+    pub fn delete_saved(&self, id: u32) -> Result<(), &'static str> {
+        let left: Vec<&Tuning> = self.list.iter().filter(|t| t.id != id).collect();
+        self.save_list(&left).map_err(|e| {
+            log::warn!("couldn't save the ear tunings: {e}");
+            msg::NOT_SAVED
+        })
+    }
+
+    pub fn forget(&mut self, id: u32) {
+        self.list.retain(|t| t.id != id);
     }
 
     /// Make a change and save it. One that can't be saved isn't made, so it
@@ -479,16 +495,16 @@ impl Tunings {
     fn keep(&mut self, change: impl FnOnce(&mut Vec<Tuning>)) -> Result<(), &'static str> {
         let before = self.list.clone();
         change(&mut self.list);
-        self.save().map_err(|e| {
+        self.save_list(&self.list.iter().collect::<Vec<_>>()).map_err(|e| {
             log::warn!("couldn't save the ear tunings: {e}");
             self.list = before;
             msg::NOT_SAVED
         })
     }
 
-    fn save(&self) -> std::io::Result<()> {
+    fn save_list(&self, list: &[&Tuning]) -> std::io::Result<()> {
         let Some(path) = &self.path else { return Ok(()) };
-        let list: Vec<Value> = self.list.iter().map(to_json).collect();
+        let list: Vec<Value> = list.iter().map(|t| to_json(t)).collect();
         let text = serde_json::to_string_pretty(&json!({ "kind": FILE_KIND, "version": 1, "tunings": list })).unwrap_or_default();
         write_private(path, &text)
     }
@@ -552,7 +568,7 @@ mod tests {
         std::fs::create_dir_all(block.join("x")).unwrap();
         assert_eq!(t.add("Other", [[Some(-60.0); 7]; 2], 2, 2), Err(msg::NOT_SAVED));
         assert_eq!(t.rename(kept, "New"), Err(msg::NOT_SAVED));
-        assert_eq!(t.delete(kept), Err(msg::NOT_SAVED));
+        assert_eq!(t.delete_saved(kept), Err(msg::NOT_SAVED));
         assert_eq!(t.all().iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["Mine"]);
         std::fs::remove_dir_all(&block).unwrap();
         assert!(t.add("Other", [[Some(-60.0); 7]; 2], 2, 2).is_ok());
@@ -745,7 +761,8 @@ mod tests {
         assert_eq!(again.rename(id, "Other"), Err(msg::NAME_TAKEN));
         again.rename(id, "Mine").unwrap();
         assert_eq!(again.rename(12345, "x"), Err(msg::GONE));
-        again.delete(other).unwrap();
+        again.delete_saved(other).unwrap();
+        again.forget(other);
         assert_eq!(Tunings::load(path.clone()).all().len(), 1);
         for bad in [
             "nonsense",

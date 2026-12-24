@@ -87,7 +87,7 @@ use std::time::Instant;
 
 const NO_OUTPUT: &str = "Lantern Audio can't find your Beacn headphones in this computer's sound. Check that the device is plugged in, then try again.";
 const ODD_EQ: &str = "Your headphone EQ is set in a way this test can't allow for. Pick the Flat EQ, then try again.";
-const NOT_SET_UP: &str = "Your device didn't take the settings this test needs, so it can't start. Try again in a moment.";
+const NOT_SET_UP: &str = "Your device didn't take or show a setting this test needs, so it can't start. Unplug it, plug it back in, and try again.";
 const GONE: &str = "Your Beacn headphones went away, so the test stopped. Plug the device in and start again.";
 
 pub struct EarTestRust {

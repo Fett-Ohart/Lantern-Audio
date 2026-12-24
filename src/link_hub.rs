@@ -98,6 +98,10 @@ pub mod qobject {
         #[qinvokable]
         fn net_enter_code(self: Pin<&mut LinkHub>, code: &QString) -> bool;
 
+        /// "Not now" to the PC that asks to pair.
+        #[qinvokable]
+        fn net_turn_down(self: Pin<&mut LinkHub>);
+
         /// Pick the test sound: "tones", "music" or "leftright".
         #[qinvokable]
         fn net_set_sound(self: Pin<&mut LinkHub>, key: &QString);
@@ -153,6 +157,10 @@ pub mod qobject {
 
         #[qinvokable]
         fn live_enter_code(self: Pin<&mut LinkHub>, id: &QString, code: &QString) -> bool;
+
+        /// "Not now" to a PC that asks to pair.
+        #[qinvokable]
+        fn live_turn_down(self: Pin<&mut LinkHub>, id: &QString) -> bool;
 
         #[qinvokable]
         fn live_forget(self: Pin<&mut LinkHub>, id: &QString) -> bool;
@@ -242,9 +250,22 @@ pub struct LinkHubRust {
     live_last_note: String,
     /// Self-test only: a pretend second PC.
     test_partner: Option<LinkLive>,
+    /// Codes typed before Link was switched off or started again: the next
+    /// one doesn't send them again.
+    used_codes: Vec<String>,
 }
 
 impl LinkHubRust {
+    /// Remember the codes typed in a Link that stops now (the newest few).
+    fn keep_codes(&mut self, codes: Vec<String>) {
+        for c in codes {
+            self.used_codes.retain(|k| *k != c);
+            self.used_codes.push(c);
+        }
+        let extra = self.used_codes.len().saturating_sub(64);
+        self.used_codes.drain(..extra);
+    }
+
     /// Which router to ask. LANTERN_NO_ROUTER=1 asks none (for developers'
     /// tests on a shared network).
     fn router_look(&self) -> RouterLook {
@@ -355,7 +376,8 @@ impl qobject::LinkHub {
             }
         };
         self.as_mut().set_net_report(QString::default());
-        match LinkNet::start_locked(lantern_link::net::LINK_PORT, self.rust().router_look(), lock, |_| {}) {
+        let codes = self.rust().used_codes.clone();
+        match LinkNet::start_locked(lantern_link::net::LINK_PORT, self.rust().router_look(), lock, |l| l.keep_used_codes(codes)) {
             Ok(n) => {
                 n.set_lock_sound(self.rust().lock_sound.unwrap_or(true));
                 self.as_mut().rust_mut().net = Some(n);
@@ -388,6 +410,8 @@ impl qobject::LinkHub {
     }
 
     fn net_stop(mut self: Pin<&mut Self>) {
+        let codes = self.rust().net.as_ref().map(|n| n.used_codes()).unwrap_or_default();
+        self.as_mut().rust_mut().keep_codes(codes);
         self.as_mut().rust_mut().net = None;
         self.as_mut().set_net_running(false);
         self.as_mut().set_net_error(QString::default());
@@ -434,6 +458,13 @@ impl qobject::LinkHub {
     fn net_enter_code(self: Pin<&mut Self>, code: &QString) -> bool {
         let r = self.rust().net.as_ref().map(|n| n.enter_code(&code.to_string()));
         self.net_result(r)
+    }
+
+    fn net_turn_down(mut self: Pin<&mut Self>) {
+        if let Some(n) = &self.rust().net {
+            n.turn_down();
+        }
+        self.as_mut().net_refresh();
     }
 
     fn net_set_sound(mut self: Pin<&mut Self>, key: &QString) {
@@ -509,6 +540,7 @@ impl qobject::LinkHub {
         match LinkLive::start_muted(&crate::link_demo::this_pc_name(), &bind, lock, find_at, save_to, sound, self.mutes()) {
             Ok(l) => {
                 l.set_lock_sound(self.rust().lock_sound.unwrap_or(true));
+                l.keep_used_codes(self.rust().used_codes.clone());
                 self.as_mut().rust_mut().live = Some(l);
                 self.as_mut().set_live_error(QString::default());
                 self.as_mut().set_live_running(true);
@@ -555,6 +587,8 @@ impl qobject::LinkHub {
     }
 
     fn live_stop(mut self: Pin<&mut Self>) {
+        let codes = self.rust().live.as_ref().map(|l| l.used_codes()).unwrap_or_default();
+        self.as_mut().rust_mut().keep_codes(codes);
         self.as_mut().rust_mut().live = None;
         self.as_mut().rust_mut().test_partner = None;
         self.as_mut().set_live_running(false);
@@ -650,6 +684,11 @@ impl qobject::LinkHub {
 
     fn live_enter_code(self: Pin<&mut Self>, id: &QString, code: &QString) -> bool {
         let r = self.rust().live.as_ref().map(|l| l.enter_code(&id.to_string(), &code.to_string()));
+        self.live_result(r)
+    }
+
+    fn live_turn_down(self: Pin<&mut Self>, id: &QString) -> bool {
+        let r = self.rust().live.as_ref().map(|l| l.turn_down(&id.to_string()));
         self.live_result(r)
     }
 

@@ -286,6 +286,12 @@ impl NetState {
                     }
                 }
                 LinkEvent::PairingAsked(id) => {
+                    // One at a time: the code being typed is for the PC named
+                    // on the page. Another one's ask counts once that's over.
+                    if self.asked.is_some_and(|a| a != id) {
+                        self.link.put_off(id);
+                        continue;
+                    }
                     self.asked = Some(id);
                     self.showing = None;
                     self.note = if self.paired.is_some() {
@@ -309,11 +315,13 @@ impl NetState {
                     self.sending = true;
                     self.note = "Paired. The test sound is going to the other PC now.".into();
                 }
-                LinkEvent::WrongCode(_) => self.note = "That code didn't match. Check the code on the other PC and type it again.".into(),
                 LinkEvent::PairingFailed(id) => {
-                    if self.asked == Some(id) {
+                    // The code shown here is used up too.
+                    let shown = self.showing.is_some() && !self.link.peers().iter().any(|p| matches!(p.state, PeerState::ShowingCode { .. }));
+                    if self.asked == Some(id) || shown {
                         self.asked = None;
-                        self.note = "Pairing stopped (too many wrong codes, the code ran out, or the lock refused it). The other PC shows a new code soon; type that one.".into();
+                        self.showing = None;
+                        self.note = "Pairing stopped: the code didn't match, or it ran out. A code is good for one try, so start pairing again to get a new one.".into();
                         self.report = failure_report("pairing", "pairing stopped before the keys were swapped", Some(&self.link.totals()));
                     }
                 }
@@ -540,6 +548,21 @@ impl LinkNet {
         })
     }
 
+    /// "Not now" to the PC that asks to pair. A running test goes on.
+    pub fn turn_down(&self) {
+        self.with(|s| {
+            if let Some(id) = s.asked.take() {
+                s.link.turn_down(id);
+                s.note.clear();
+            }
+        })
+    }
+
+    /// The codes typed here lately, for the Link that starts after this one.
+    pub fn used_codes(&self) -> Vec<String> {
+        self.with(|s| s.link.used_codes())
+    }
+
     pub fn set_sound(&self, key: &str) {
         self.with(|s| {
             if let Some(snd) = Sound::from_key(key) {
@@ -729,6 +752,65 @@ mod tests {
         panic!("timed out: {}", net.snapshot());
     }
 
+    /// A second PC that asks while one is being answered waits its turn, so
+    /// a code never goes to another PC than the one the page names; "Not
+    /// now" lets the next one ask. A wrong code ends that pairing.
+    #[test]
+    fn one_ask_at_a_time_and_a_code_is_good_for_one_try() {
+        let net = LinkNet::start_locked(0, RouterLook::Off, NoiseLock::generate().unwrap(), |_| {}).unwrap();
+        let port: u16 = net.with(|s| s.link.address()).rsplit(':').next().unwrap().parse().unwrap();
+        let mut first = real("First", "127.0.0.1:0");
+        let mut second = real("Second", "127.0.0.1:0");
+        for app in [&mut first, &mut second] {
+            app.introduce(&format!("127.0.0.1:{port}")).unwrap();
+            wait(&net, app, |_, app| !app.peers().is_empty());
+        }
+        let lantern = first.peers()[0].id;
+        let code = first.start_pairing(lantern).unwrap();
+        wait(&net, &mut first, |s, _| s["askedName"] == "First");
+        second.start_pairing(lantern).unwrap();
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_millis(1500) {
+            first.poll();
+            second.poll();
+            assert_eq!(net.snapshot()["askedName"], "First");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        net.enter_code(if code == "000000" { "111111" } else { "000000" }).unwrap();
+        wait(&net, &mut first, |s, _| s["askedName"] != "First" && s["paired"] == false);
+        // Now the second one's ask is told.
+        wait(&net, &mut second, |s, _| s["askedName"] == "Second");
+        assert_eq!(net.enter_code(if code == "000000" { "111111" } else { "000000" }), Err(LinkError::CodeUsed));
+        net.turn_down();
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_millis(1500) {
+            second.poll();
+            assert_eq!(net.snapshot()["asked"], false, "\"Not now\" holds");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // A new code from the first one works.
+        let code = first.start_pairing(lantern).unwrap();
+        wait(&net, &mut first, |s, _| s["askedName"] == "First");
+        net.enter_code(&code).unwrap();
+        wait(&net, &mut first, |s, _| s["paired"] == true);
+    }
+
+    /// The code shown here goes off the page once it's used up.
+    #[test]
+    fn a_shown_code_goes_once_it_was_typed_wrong() {
+        let net = LinkNet::start_locked(0, RouterLook::Off, NoiseLock::generate().unwrap(), |_| {}).unwrap();
+        let port: u16 = net.with(|s| s.link.address()).rsplit(':').next().unwrap().parse().unwrap();
+        let mut app = real("Link test app", "127.0.0.1:0");
+        app.introduce(&format!("127.0.0.1:{port}")).unwrap();
+        wait(&net, &mut app, |s, _| s["peers"].as_array().unwrap().len() == 1);
+        let code = net.start_pairing().unwrap();
+        let lantern = app.peers()[0].id;
+        wait(&net, &mut app, |_, app| app.peer(lantern).is_some_and(|p| p.state == PeerState::WaitingForCode));
+        app.enter_code(lantern, if code == "000000" { "111111" } else { "000000" }).unwrap();
+        let s = wait(&net, &mut app, |s, _| s["showing"] == "");
+        assert!(s["note"].as_str().unwrap().contains("didn't match"), "{s}");
+    }
+
     #[test]
     fn a_test_app_pairs_and_hears_the_chosen_sound() {
         let net = LinkNet::start(47861, RouterLook::Off).unwrap();
@@ -756,6 +838,9 @@ mod tests {
         assert!(from.starts_with("127.0.0.1") && from.contains("this PC"), "{from}");
         assert!(net.enter_code("000000").is_ok());
         wait(&net, &mut app, |s, _| s["note"].as_str().unwrap().contains("didn't match"));
+        assert_eq!(net.enter_code(&code), Err(LinkError::NoPairingStarted), "that code is used up");
+        let code = app.start_pairing(lantern).unwrap();
+        wait(&net, &mut app, |s, _| s["asked"] == true);
         net.enter_code(&format!("{} {}", &code[..3], &code[3..])).unwrap();
         let s = wait(&net, &mut app, |s, _| s["paired"] == true);
         // The test sound starts by itself once paired (music at first).

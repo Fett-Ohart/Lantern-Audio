@@ -818,6 +818,7 @@ impl qobject::DeviceHub {
         self.as_mut().set_check_summary(QString::default());
         self.as_mut().set_check_report(QString::default());
         self.as_mut().hub_mut().check_started();
+        self.as_mut().hub_mut().check_asked();
         match self.rust().usb.as_ref().filter(|w| w.running()) {
             Some(w) => w.check(&dev.id, try_settings),
             None => {

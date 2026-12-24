@@ -56,8 +56,13 @@ async fn send_image_with_interrupts(
     poll_tick: &mut PollTick,
     event_tx: &Sender<Event>,
     timeout: Duration,
+    others: impl Fn() -> bool,
 ) -> Result<(), TransferError> {
     let overall_budget = Duration::from_secs(10);
+    // Lantern Audio change: a picture the device keeps taking, however slowly, goes on to its end.
+    // Only once something else has waited this long (being told to stop, say) is it cut off.
+    let others_wait = Duration::from_secs(12);
+    let mut waiting_since: Option<Instant> = None;
     let overall_started = Instant::now();
     let chunk_retry = Duration::from_millis(300);
     let chunks = Messenger::build_image_chunks(x, y, img);
@@ -76,10 +81,12 @@ async fn send_image_with_interrupts(
         }
 
         for chunk in &chunks {
-            // Lantern Audio change: the time is for the whole picture, so a slow device can't
-            // hold up Stop. What's cut off is finished when the device is let go of.
-            if overall_started.elapsed() >= overall_budget {
-                continue 'attempt;
+            if waiting_since.is_none() && others() {
+                waiting_since = Some(Instant::now());
+            }
+            if waiting_since.is_some_and(|since| since.elapsed() >= others_wait) {
+                error!("A picture took too long, and something else is waiting.");
+                return Err(TransferError::Cancelled);
             }
 
             if let Some(Some(input)) = poll_once(notify_reads.next()).await {
@@ -333,6 +340,7 @@ pub(crate) trait BeacnControlDeviceRunner: Sealed {
                                                 &mut poll_tick,
                                                 &event_tx,
                                                 timeout,
+                                                || !rx.is_empty() || rx.is_disconnected(),
                                             )
                                             .await;
                                             if let Err(e) = send_result {

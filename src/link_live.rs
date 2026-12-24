@@ -537,12 +537,11 @@ impl LiveState {
                         self.save();
                     }
                 }
-                LinkEvent::WrongCode(_) => self.note = "That code didn't match. Check the code on the other PC and type it again.".into(),
                 LinkEvent::PairingFailed(id) => {
                     if self.asked == Some(id) {
                         self.asked = None;
                     }
-                    self.note = "Pairing stopped (too many wrong codes, the code ran out, or the lock refused it). Press Pair to start again.".into();
+                    self.note = "Pairing stopped: the code didn't match, or it ran out. A code is good for one try, so press Pair again to get a new one.".into();
                     self.report = crate::link_net::failure_report("pairing", "pairing stopped before the keys were swapped", Some(&self.link.totals()));
                 }
                 LinkEvent::Forgotten(id) => {
@@ -1078,6 +1077,33 @@ impl LinkLive {
         })
     }
 
+    /// "Not now" to a PC that asks to pair. One that was paired before stays
+    /// paired.
+    pub fn turn_down(&self, id: &str) -> Result<(), LinkError> {
+        self.with(|s| {
+            let id = Self::id_of(s, id).ok_or(LinkError::UnknownPeer)?;
+            s.link.turn_down(id);
+            if s.asked == Some(id) {
+                s.asked = None;
+            }
+            // Another PC may still be asking.
+            if s.note == TYPE_THE_CODE && !s.link.peers().iter().any(|p| p.state == PeerState::WaitingForCode) {
+                s.note.clear();
+            }
+            Ok(())
+        })
+    }
+
+    /// The codes typed here lately, for the Link that starts after this one.
+    pub fn used_codes(&self) -> Vec<String> {
+        self.with(|s| s.link.used_codes())
+    }
+
+    /// Codes typed before this Link started: they aren't sent again.
+    pub fn keep_used_codes(&self, codes: Vec<String>) {
+        self.with(|s| s.link.keep_used_codes(codes))
+    }
+
     /// Remove a paired PC: it's told, and it's taken off the saved list.
     pub fn forget(&self, id: &str) -> Result<(), LinkError> {
         self.with(|s| {
@@ -1422,6 +1448,7 @@ mod tests {
         let me = free_port();
         let a = LinkLive::start("Gaming PC", &format!("127.0.0.1:{me}"), NoiseLock::generate().unwrap(), vec![], Some(dir.join("a.json")), fake(&heard)).unwrap();
         let spoof = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        spoof.set_nonblocking(true).unwrap();
         let spoof_addr = spoof.local_addr().unwrap().to_string();
         let mut hello = b"LLNK".to_vec();
         hello.extend_from_slice(&[2, 1]);
@@ -1431,9 +1458,9 @@ mod tests {
         assert!(
             wait(|| {
                 let _ = spoof.send_to(&hello, ("127.0.0.1", me));
-                pc(&a.snapshot(), "Stream PC").is_some_and(|p| p["address"] == spoof_addr.as_str())
+                spoof.recv(&mut [0; 2048]).is_ok()
             }),
-            "the hello is heard"
+            "the hello is heard, so it's answered"
         );
         // Give the live loop time to act on it.
         for _ in 0..30 {
@@ -1442,6 +1469,7 @@ mod tests {
         }
         let saved = std::fs::read_to_string(dir.join("a.json")).unwrap();
         assert!(!saved.contains(&spoof_addr), "an unproven hello moved the saved address: {saved}");
+        assert_ne!(pc(&a.snapshot(), "Stream PC").unwrap()["address"], spoof_addr.as_str(), "nor the one on the page");
         assert!(heard.mixes.lock().unwrap().is_empty(), "no mix is opened for an unproven PC");
         assert_ne!(pc(&a.snapshot(), "Stream PC").unwrap()["state"], "paired", "an unproven PC isn't shown as paired");
         let _ = std::fs::remove_dir_all(&dir);
@@ -1559,9 +1587,69 @@ mod tests {
         let wrong = if code == "000000" { "111111" } else { "000000" };
         let _ = b.live.enter_code(&a_id, wrong);
         assert!(wait(|| b.live.snapshot()["note"].as_str().unwrap().contains("didn't match")));
-        std::thread::sleep(Duration::from_millis(300));
-        assert_ne!(pc(&b.live.snapshot(), "Gaming PC").unwrap()["state"], "paired");
-        assert_eq!(pc(&b.live.snapshot(), "Gaming PC").unwrap()["saved"], false);
+        assert!(wait(|| a.live.snapshot()["note"].as_str().unwrap().contains("didn't match")), "the PC that showed the code says so too");
+        // The code is used up on both PCs: the right one is too late now.
+        assert_eq!(b.live.enter_code(&a_id, &code), Err(LinkError::NoPairingStarted));
+        std::thread::sleep(Duration::from_millis(1300));
+        for (at, other) in [(&a, "Stream PC"), (&b, "Gaming PC")] {
+            let s = at.live.snapshot();
+            assert_eq!(pc(&s, other).unwrap()["state"], "found", "{s}");
+            assert_eq!(pc(&s, other).unwrap()["saved"], false);
+        }
+        // Pressing Pair again gives a new code, and that one works.
+        pair(&a, &b);
+    }
+
+    /// A code typed here once is never sent again, also not by the Link that
+    /// starts after a rename or after Link was switched off and on.
+    #[test]
+    fn a_used_code_isnt_sent_again_even_by_the_next_link() {
+        let (a, b) = two(None);
+        assert!(wait(|| pc(&a.live.snapshot(), "Stream PC").is_some() && pc(&b.live.snapshot(), "Gaming PC").is_some()));
+        let b_id = b.live.my_id();
+        let a_id = a.live.my_id();
+        let ask = || {
+            let code = a.live.pair(&b_id).unwrap();
+            assert!(wait(|| b.live.snapshot()["asked"] == a_id.as_str()));
+            code
+        };
+        let code = ask();
+        let wrong = if code == "314159" { "271828" } else { "314159" };
+        b.live.enter_code(&a_id, wrong).unwrap();
+        assert!(wait(|| b.live.snapshot()["note"].as_str().unwrap().contains("didn't match")));
+        ask();
+        assert_eq!(b.live.enter_code(&a_id, wrong), Err(LinkError::CodeUsed));
+        assert_eq!(b.live.used_codes(), [wrong]);
+
+        let (c, d) = two(None);
+        assert!(wait(|| pc(&c.live.snapshot(), "Stream PC").is_some() && pc(&d.live.snapshot(), "Gaming PC").is_some()));
+        d.live.keep_used_codes(b.live.used_codes());
+        c.live.pair(&d.live.my_id()).unwrap();
+        assert!(wait(|| d.live.snapshot()["asked"] == c.live.my_id().as_str()));
+        assert_eq!(d.live.enter_code(&c.live.my_id(), wrong), Err(LinkError::CodeUsed));
+    }
+
+    /// "Not now" takes the question away for good, though the other PC keeps
+    /// sending the same ask; a new press of Pair there asks again. A pair
+    /// that was paired before stays paired.
+    #[test]
+    fn not_now_holds_and_keeps_an_old_pairing() {
+        let (a, b) = two(None);
+        assert!(wait(|| pc(&a.live.snapshot(), "Stream PC").is_some() && pc(&b.live.snapshot(), "Gaming PC").is_some()));
+        let (a_id, b_id) = (a.live.my_id(), b.live.my_id());
+        for (before, after) in [("found", "found"), ("paired", "paired")] {
+            assert!(wait(|| pc(&b.live.snapshot(), "Gaming PC").unwrap()["state"] == before));
+            a.live.pair(&b_id).unwrap();
+            assert!(wait(|| pc(&b.live.snapshot(), "Gaming PC").unwrap()["state"] == "waiting"));
+            b.live.turn_down(&a_id).unwrap();
+            std::thread::sleep(Duration::from_millis(2300));
+            let s = b.live.snapshot();
+            assert_eq!(pc(&s, "Gaming PC").unwrap()["state"], after, "{s}");
+            assert_eq!(s["note"], "");
+            if before == "found" {
+                pair(&a, &b);
+            }
+        }
     }
 
     #[test]

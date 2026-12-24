@@ -278,6 +278,9 @@ pub struct Faults {
     /// Lantern Audio change: a Mix's screen is slow, so now and then a piece
     /// of a picture times out (the library then starts that picture again).
     pub slow_screen: bool,
+    /// Lantern Audio change: how long a Mix takes over each piece of a
+    /// picture, without ever failing one.
+    pub piece_takes: std::time::Duration,
     /// Lantern Audio change: asking a Mix with newer firmware for its knobs
     /// and buttons times out.
     pub input_fails: bool,
@@ -645,6 +648,8 @@ pub struct MixState {
     pub broken: usize,
     /// How many times the computer said it's still there.
     pub pings: usize,
+    /// How many pieces of pictures arrived in all.
+    pub pieces: usize,
     part: Option<Vec<u8>>,
     next_piece: u32,
     slow: usize,
@@ -687,6 +692,7 @@ impl MixState {
     fn picture_piece(&mut self, p: &[u8]) {
         let word = |at: usize| u32::from_le_bytes([p[at], p[at + 1], p[at + 2], p[at + 3]]);
         let index = u32::from_le_bytes([p[0], p[1], p[2], 0]);
+        self.pieces += 1;
         if index != 0xff_ffff {
             if index == 0 {
                 self.part = Some(Vec::new());
@@ -846,6 +852,10 @@ impl Dev {
 
     /// The device's side of a packet from the library.
     fn receive(&self, data: &[u8]) -> Result<(), TransferError> {
+        if data.len() == 1024 {
+            let takes = lock(&self.state).faults.piece_takes;
+            std::thread::sleep(takes);
+        }
         let vanish = {
             let mut s = lock(&self.state);
             if !s.plugged {
@@ -1302,10 +1312,34 @@ mod tests {
             comment.resize(2 + 0xff00, b'x');
             jpeg.splice(2..2, comment);
         }
-        let before = dev.sent().iter().filter(|p| p.len() == 1024).count();
         assert!(d.handle_message(Message::Image(x, y, Arc::new(jpeg))).wait().is_err());
-        assert_eq!(dev.sent().iter().filter(|p| p.len() == 1024).count(), before);
+        assert_eq!(dev.mix().pieces, 0);
         assert!(d.handle_message(Message::Image(x, y, small)).wait().is_ok(), "one within it still goes");
+        assert!(dev.mix().pieces > 0);
+        uninstall();
+    }
+
+    /// More than ten seconds for one picture, while something else waits.
+    #[test]
+    fn a_slow_picture_is_finished_before_letting_go() {
+        use crate::controller::messages::Message;
+        let _t = turn();
+        let bus = install();
+        let dev = bus.plug(SimSpec::new(DeviceType::BeacnMix));
+        let (d, health) = open_mix(&dev, None);
+        dev.set_faults(Faults { piece_takes: std::time::Duration::from_millis(15), ..Faults::default() });
+        let sending = d.clone();
+        let picture = std::thread::spawn(move || sending.handle_message(big_picture()).wait().is_ok());
+        wait_for("the picture is on its way", || dev.mix().pieces > 0);
+        let started = std::time::Instant::now();
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        assert!(d.handle_message(Message::ButtonBrightness(3)).wait().is_ok(), "it had its turn after");
+        assert!(picture.join().unwrap(), "it got there");
+        assert!(started.elapsed() > std::time::Duration::from_secs(10), "it was slow enough to tell");
+        drop(d);
+        health.recv_timeout(std::time::Duration::from_secs(5)).expect("closed");
+        let m = dev.mix();
+        assert!(m.shown == 1 && !m.locked_up && m.broken == 0);
         uninstall();
     }
 

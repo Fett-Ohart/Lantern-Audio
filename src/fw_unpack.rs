@@ -452,6 +452,21 @@ pub fn extract_cpio_gz<R: Read>(packed: R, keep: &str, dest: &Path, limits: Limi
             _ => return Err(UnpackError::NotExpected(format!("unusual entry in archive: {}", h.name))),
         }
     }
+    // What's left is padding, and then the packing's own check that nothing
+    // was damaged, which only counts once it's read to the end.
+    let mut padding = 0;
+    loop {
+        if cancelled() {
+            return Err(UnpackError::Cancelled);
+        }
+        match r.read(&mut buf)? {
+            0 => break,
+            n => padding += n,
+        }
+        if padding > 1 << 20 {
+            return Err(UnpackError::NotExpected("too much after the end of the archive".into()));
+        }
+    }
     if !found {
         return Err(UnpackError::Missing(keep.to_string()));
     }
@@ -748,6 +763,22 @@ mod tests {
         }
         assert!(!outside.join("new").exists());
         assert_eq!(fs::metadata(&outside).unwrap().permissions().mode() & 0o777, 0o700);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_damaged_or_cut_off_end_is_noticed() {
+        let d = tmp("end");
+        let limits = Limits { max_bytes: 1000, max_files: 10, guest_links: false };
+        let good = cpio_gz(&[("kit/a", 0o100644, b"hello")]);
+        let n = good.len();
+        let mut wrong = good.clone();
+        wrong[n - 6] ^= 1;
+        extract_cpio_gz(&good[..], "kit", &d.join("good"), limits, &never).unwrap();
+        for (what, bad) in [("wrong", &wrong[..]), ("cut", &good[..n - 8]), ("cut", &good[..n - 1])] {
+            let r = extract_cpio_gz(bad, "kit", &d.join(format!("{what}{}", bad.len())), limits, &never);
+            assert!(r.is_err(), "{what}");
+        }
         let _ = fs::remove_dir_all(&d);
     }
 
