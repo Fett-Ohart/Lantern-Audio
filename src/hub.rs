@@ -530,14 +530,16 @@ impl Hub {
         }
     }
 
-    /// The settings of a device just before a check tries them. One that
-    /// wasn't read when the device was plugged in goes into the profile now,
-    /// so a check that's cut short can always be put right.
+    /// The settings of a device just before a check tries them, as it holds
+    /// them right then. They go into the profile now, so a check that's cut
+    /// short is put right at the next plug-in.
     pub fn usb_before_check(&mut self, id: &str, now: DeviceSettings) {
         let Some(dev) = self.scan.device(id).filter(|d| d.writable && d.problem.is_none()) else { return };
         let Some(st) = self.scan.settings.get_mut(id).filter(|st| st.kind == now.kind) else { return };
         for (path, v) in now.values {
-            st.values.entry(path).or_insert(v);
+            if !self.scan.in_flight.contains_key(&(id.to_string(), path.clone())) {
+                st.values.insert(path, v);
+            }
         }
         self.snapshot(&dev);
     }
@@ -839,13 +841,14 @@ impl Hub {
 
     /// Whether the headphones are set up for the listening test yet: None
     /// while a change is on its way or a volume is coming back up, false
-    /// when the device didn't take one.
+    /// when the device didn't take one or never said how one is set.
     pub fn test_ready(&self, id: &str) -> Option<bool> {
         if self.ramp.iter().any(|r| r.id == id) || FOR_TEST.iter().any(|(k, _)| self.scan.waiting(id, k)) {
             return None;
         }
         // One the device doesn't have can't spoil the test.
-        Some(FOR_TEST.iter().all(|(k, v)| self.read(id, k).map_or(true, |cur| (cur - v).abs() < 0.6)))
+        let lacks = |k| self.scan.settings.get(id).is_none_or(|st| !has_key(st.kind, st.firmware, k));
+        Some(FOR_TEST.iter().all(|(k, v)| self.read(id, k).map_or_else(|_| lacks(k), |cur| (cur - v).abs() < 0.6)))
     }
 
     // ---- Profiles ----
@@ -1268,8 +1271,9 @@ impl Hub {
     }
 
     /// Delete a listening test. A device using it goes back to the EQ
-    /// without it first.
+    /// without it first. Nothing changes when the deletion can't be saved.
     pub fn delete_tuning(&mut self, id: &str, tuning: u32) -> Result<(), &'static str> {
+        self.tunings(id).delete_saved(tuning)?;
         let pretend = self.is_pretend(id);
         let using: Vec<String> = self
             .devices()
@@ -1282,7 +1286,8 @@ impl Hub {
             let (low, high) = (get(TUNING_KEYS[1]), get(TUNING_KEYS[2]));
             self.use_tuning(&dev, 0, low, high);
         }
-        self.tunings_mut(id).delete(tuning)
+        self.tunings_mut(id).forget(tuning);
+        Ok(())
     }
 
     /// Start raising one setting, and take the first step.
@@ -2422,9 +2427,18 @@ mod tests {
             }
             assert_eq!(h.test_ready("usb:1-1"), Some(takes));
         }
+        // Nor when the device never said whether both ears get the same.
+        let mut h = studio_hub();
+        let st = h.scan.settings.get_mut("usb:1-1").unwrap();
+        let path = st.path_of("headphones.mono").unwrap();
+        st.values.remove(&path);
+        h.lend_for_test("usb:1-1");
+        let_rise(&mut h);
+        assert_eq!(h.test_ready("usb:1-1"), Some(false));
     }
 
-    /// A setting first read just before a check goes into the profile.
+    /// What a device holds just before a check goes into the profile, also
+    /// when it was never read before or has changed since.
     #[test]
     fn what_a_check_reads_first_is_kept() {
         let mut h = studio_hub();
@@ -2432,7 +2446,10 @@ mod tests {
         let path = now.path_of("mic.gain").unwrap();
         h.scan.settings.get_mut("usb:1-1").unwrap().values.remove(&path);
         now.values.insert(path, 33.0.into());
+        let volume = now.path_of("headphones.level").unwrap();
+        now.values.insert(volume, (-47.0).into());
         h.usb_before_check("usb:1-1", now);
+        assert_eq!(h.read("usb:1-1", "headphones.level"), Ok(-47.0));
         assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(33.0));
         assert!(h.shown_profiles().active().values(DeviceKind::Studio).contains(&("mic.gain".into(), 33.0)));
     }
@@ -3409,7 +3426,19 @@ mod tests {
         h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
         let_rise(&mut h);
         assert_eq!(all_gains(&h), tuned);
+        // A deletion that can't be saved changes nothing.
+        let dir = std::env::temp_dir().join(format!("lantern-hub-tunings-{}", std::process::id()));
+        let file = dir.join("ear-tunings.json");
+        std::fs::create_dir_all(file.with_extension("json.saving").join("in the way")).unwrap();
+        let kept = std::mem::take(&mut h.tunings);
+        h.tunings = kept.at(file.clone());
+        assert!(h.delete_tuning(id, t).is_err());
+        let_rise(&mut h);
+        assert_eq!(all_gains(&h), tuned);
+        assert_eq!(h.read(id, "headphones.tuning"), Ok(t as f64));
+        std::fs::remove_dir_all(&dir).unwrap();
         h.delete_tuning(id, t).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
         let_rise(&mut h);
         assert!(all_gains(&h).iter().all(|g| *g == (0.0, 0.0)));
         assert!(h.tunings(id).all().is_empty());
