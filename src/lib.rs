@@ -102,19 +102,23 @@ pub fn build_label() -> &'static str {
 /// out of any other path ("/media/(you)/..."), so it can be shared.
 fn hide_private(text: &str, home: &str, user: &str) -> String {
     let home = home.trim_end_matches('/');
-    let out = if home.len() > 1 { swap_whole(text, home, "~") } else { text.to_string() };
-    if user.len() > 1 && user != "root" { swap_whole(&out, &format!("/{user}"), "/(you)") } else { out }
+    let out = if home.len() > 1 { swap_whole(text, home, "~", true) } else { text.to_string() };
+    if user.len() > 1 && user != "root" { swap_whole(&out, &format!("/{user}"), "/(you)", false) } else { out }
 }
 
-/// `text` with every `part` that ends where a path's name ends put as `with`.
-fn swap_whole(text: &str, part: &str, with: &str) -> String {
+/// `text` with every `part` that ends where a path's name ends put as `with`
+/// (and, with `starts`, only where it doesn't follow another name).
+fn swap_whole(text: &str, part: &str, with: &str, starts: bool) -> String {
+    let name = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.');
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(i) = rest.find(part) {
+        let before = rest[..i].chars().last().or_else(|| out.chars().last());
         let after = &rest[i + part.len()..];
-        let whole = after.chars().next().is_none_or(|c| !(c.is_alphanumeric() || matches!(c, '_' | '-' | '.')));
+        let ends = after.chars().next().is_none_or(|c| !name(c));
+        let begins = !starts || before.is_none_or(|c| !name(c) && c != '/');
         out.push_str(&rest[..i]);
-        out.push_str(if whole { with } else { part });
+        out.push_str(if ends && begins { with } else { part });
         rest = after;
     }
     out.push_str(rest);
@@ -125,7 +129,12 @@ fn swap_whole(text: &str, part: &str, with: &str) -> String {
 pub fn run() -> Result<()> {
     // The log can be pasted into a bug report: paths say "~" for the home
     // folder and never the user name.
-    let (home, user) = (std::env::var("HOME").unwrap_or_default(), std::env::var("USER").unwrap_or_default());
+    let home = std::env::var("HOME").unwrap_or_default();
+    let user = std::env::var("USER")
+        .ok()
+        .filter(|u| !u.is_empty())
+        .or_else(|| std::path::Path::new(&home).file_name().map(|n| n.to_string_lossy().into_owned()))
+        .unwrap_or_default();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
         .format(move |buf, record| {
             use std::io::Write;
@@ -470,6 +479,7 @@ mod log_tests {
         assert_eq!(h("saved to /media/deck/usb/b.json and /run/media/deck"), "saved to /media/(you)/usb/b.json and /run/media/(you)");
         assert_eq!(h("Steam Deck, /home/decker/x"), "Steam Deck, /home/decker/x");
         assert_eq!(h("/home/deck"), "~");
+        assert_eq!(h("\"/home/deck/a\" and /var/home/deck/x"), "\"~/a\" and /var/home/(you)/x");
         assert_eq!(super::hide_private("/root/x", "", "root"), "/root/x");
     }
 }

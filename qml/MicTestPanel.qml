@@ -19,10 +19,14 @@ Column {
     Component.onDestruction: MicTest.forget()
     Connections { target: DeviceHub; function onCurrent_idChanged() { MicTest.forget() } }
     Connections { target: Qt.application; function onAboutToQuit() { MicTest.forget() } }
-    Timer { interval: 50; repeat: true; running: mt.recording || mt.playing; onTriggered: MicTest.tick() }
+    Timer { interval: 50; repeat: true; running: mt.recording || mt.playing; onTriggered: { if (mt.playing) mt.level(); MicTest.tick() } }
 
     // A recording is never played louder than Main Out's listening volume.
-    function level() { MicTest.listening_level(MixState.chans.get(0).you) }
+    // (Main Out's level on the Beacn's own headphones, where it plays.)
+    function level() {
+        var l = SoundHub.level_on_beacn(DeviceHub.current_serial())
+        MicTest.listening_level(l >= 0 ? l : MixState.chans.get(0).you)
+    }
     function play(which) { mt.level(); MicTest.play(which) }
     function record() { mt.level(); MicTest.record(SoundHub.beacn_mic(DeviceHub.current_serial()), SoundHub.beacn_output(DeviceHub.current_serial()), DeviceHub.current_id.indexOf("demo:") === 0) }
 

@@ -375,9 +375,18 @@ impl qobject::MicTest {
         }
     }
 
-    pub fn listening_level(self: Pin<&mut Self>, level: f64) {
-        if level.is_finite() {
-            self.rs().ceiling = ceiling_for(level);
+    pub fn listening_level(mut self: Pin<&mut Self>, level: f64) {
+        if !level.is_finite() {
+            return;
+        }
+        let was = self.rust().ceiling;
+        let now = ceiling_for(level);
+        self.as_mut().rs().ceiling = now;
+        // Turned down while it plays: it's played again at once at the new
+        // limit (by about a decibel or more), never left louder.
+        if now < was * 0.9 && self.is("playing") {
+            let which = *self.playing();
+            self.play(which);
         }
     }
 
