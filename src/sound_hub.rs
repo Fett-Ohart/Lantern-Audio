@@ -875,6 +875,12 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             let surround = mixer.surround_channel();
             let mut mixer = mixer.clone();
             mixer.you[0] = listen.level(device.as_deref(), mixer.you[0]);
+            // While the picked device is gone, Main Out rests at silence, so
+            // however it comes back (here, or by the sound system itself
+            // linking it again) it climbs from there.
+            if device.is_none() && picked.is_some() {
+                mixer.you[0] = 0.0;
+            }
             if hushed() {
                 mixer.hush_mic();
             }
@@ -2308,6 +2314,8 @@ mod tests {
         state.lock().unwrap().gone = true;
         let off = crate::pw_config::off_node();
         assert!(wait_for(&reports, |r| main_out(r) == Some(vec![off.clone()])), "Your mix should go silent while the headphones are gone");
+        let rests = |r: &super::Report| r.graph.as_ref().and_then(|g| g.by_name("lantern_audio.listen.out")).is_some_and(|n| n.level.is_some_and(|l| l < 0.01));
+        assert!(wait_for(&reports, rests), "Main Out should rest at silence while they're gone");
         for _ in 0..3 {
             jobs.send(super::Job::Look).unwrap();
             assert!(reports.recv_timeout(std::time::Duration::from_secs(8)).is_ok_and(|r| main_out(&r) == Some(vec![off.clone()])), "still silent");
