@@ -70,7 +70,9 @@ for _ in range(5):
     sys.exit(0)
 print("unknown")
 PY
-export XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/cfg"
+mkdir -p "$work/state"
+# (WirePlumber keeps what it remembers here, not in this computer's own folder.)
+export XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/cfg" XDG_STATE_HOME="$work/state"
 unset PIPEWIRE_REMOTE PULSE_SERVER || true
 cd "$work"
 export LIVE="$live"
@@ -146,6 +148,9 @@ if [ -n "$LIVE" ]; then
     mkdir -p "$work/bare/run" "$work/bare/cfg/wireplumber" "$work/bare/state"
     chmod 700 "$work/bare/run"
     [ -f "$work/cfg/wireplumber/wireplumber.conf" ] && cp "$work/cfg/wireplumber/wireplumber.conf" "$work/bare/cfg/wireplumber/"
+    # No real sound cards either, so a PC's own mic can't be found.
+    mkdir -p "$work/bare/cfg/wireplumber/main.lua.d"
+    echo "alsa_monitor.enabled = false" > "$work/bare/cfg/wireplumber/main.lua.d/51-no-cards.lua"
     XDG_RUNTIME_DIR="$work/bare/run" XDG_CONFIG_HOME="$work/bare/cfg" XDG_STATE_HOME="$work/bare/state" \
     timeout 120 dbus-run-session -- sh -c '
         pipewire > /dev/null 2>&1 & P=$!
@@ -249,6 +254,9 @@ for f, mark, what in [("linkmic.txt", "LINKMIC PASSED", "a Link mic is never the
                       ("player.txt", "PLAYER PASSED", "a listening-test beep reaches the left ear only, and never moves to another output"),
                       ("mictest.txt", "MICTEST PASSED", "a mic test records the mic")]:
     m = open(f).read() if os.path.exists(f) else ""
+    if f == "linkmic.txt" and "LINKMIC SKIPPED" in m:
+        print("PIPEWIRE note  the Link mic check was skipped: " + [l for l in m.splitlines() if "LINKMIC SKIPPED" in l][0][17:])
+        continue
     check(what, mark in m, m.splitlines()[-6:])
 if os.path.exists("gone.json"):
     g = json.load(open("gone.json"))

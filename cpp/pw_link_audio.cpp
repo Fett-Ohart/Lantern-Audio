@@ -143,6 +143,7 @@ struct Stream {
     // lantern_link_source_new). It's made on the stream's own connection,
     // so PipeWire takes it away with the stream, even if Lantern crashes.
     pw_proxy *stand_in = nullptr;
+    spa_hook stand_in_hook{};
 };
 
 const spa_pod *s16_stereo(spa_pod_builder *b) {
@@ -232,7 +233,10 @@ void free_stream(Stream *s) {
     if (s->loop) {
         a.lock(s->loop);
         s->watch.stop();
-        if (s->stand_in) a.proxy_destroy(s->stand_in);
+        if (s->stand_in) {
+            spa_hook_remove(&s->stand_in_hook);
+            a.proxy_destroy(s->stand_in);
+        }
         s->stand_in = nullptr;
         if (s->stream) a.stream_destroy(s->stream);
         s->stream = nullptr;
@@ -244,7 +248,47 @@ void free_stream(Stream *s) {
 }
 
 // Start a stream on its own loop thread, or give back nullptr.
-Stream *open_stream(pw_properties *props, const pw_stream_events &events, pw_direction dir, pw_stream_flags flags, const char *target = nullptr) {
+// The stand-in failed, or someone took it away: the Link source could be
+// the default by itself again, so it ends (and Link opens it again).
+void stand_in_lost(void *data) { static_cast<Stream *>(data)->dead.store(true); }
+void stand_in_error(void *data, int, int, const char *) { stand_in_lost(data); }
+
+const pw_proxy_events &stand_in_events() {
+    static pw_proxy_events e = [] {
+        pw_proxy_events x{};
+        x.version = PW_VERSION_PROXY_EVENTS;
+        x.removed = stand_in_lost;
+        x.error = stand_in_error;
+        return x;
+    }();
+    return e;
+}
+
+// A silent mic just above a Link source (see lantern_link_source_new), on
+// the stream's own connection. Call with the loop locked, right after the
+// stream connects, so PipeWire hears of both together.
+bool make_stand_in(Stream *s, const char *node_name) {
+    auto &a = api();
+    const std::string name = std::string(node_name) + ".none";
+    const spa_dict_item items[] = {
+        {"factory.name", "support.null-audio-sink"},
+        {PW_KEY_NODE_NAME, name.c_str()},
+        {PW_KEY_NODE_DESCRIPTION, "No mic (Lantern Link)"},
+        {PW_KEY_MEDIA_CLASS, "Audio/Source/Virtual"},
+        {PW_KEY_NODE_VIRTUAL, "true"},
+        {PW_KEY_PRIORITY_SESSION, "-1"},
+        {"audio.position", "[ FL FR ]"},
+    };
+    const spa_dict dict = SPA_DICT_INIT_ARRAY(items);
+    pw_core *core = a.stream_core(s->stream);
+    if (!core) return false;
+    s->stand_in = static_cast<pw_proxy *>(pw_core_create_object(core, "adapter", PW_TYPE_INTERFACE_Node, PW_VERSION_NODE, &dict, 0));
+    if (!s->stand_in) return false;
+    a.proxy_listen(s->stand_in, &s->stand_in_hook, &stand_in_events(), s);
+    return true;
+}
+
+Stream *open_stream(pw_properties *props, const pw_stream_events &events, pw_direction dir, pw_stream_flags flags, const char *target = nullptr, const char *stand_in = nullptr) {
     auto &a = api();
     if (!props) return nullptr;
     Stream *s = new Stream;
@@ -266,6 +310,8 @@ Stream *open_stream(pw_properties *props, const pw_stream_events &events, pw_dir
         const spa_pod *params[1] = {s16_stereo(&b)};
         ok = a.stream_connect(s->stream, dir, PW_ID_ANY, flags, params, 1) >= 0;
     }
+    // Still locked: PipeWire hears of the stream and its stand-in together.
+    if (ok && stand_in) ok = make_stand_in(s, stand_in);
     if (ok && s->watching) ok = s->watch.start(s->stream, target);
     a.unlock(s->loop);
     if (!ok) {
@@ -352,29 +398,8 @@ void *lantern_link_source_new(const char *node_name, const char *description) {
         PW_KEY_PRIORITY_SESSION, "-2",
         nullptr);
     auto flags = static_cast<pw_stream_flags>(PW_STREAM_FLAG_MAP_BUFFERS);
-    Stream *s = open_stream(props, source_events(), PW_DIRECTION_OUTPUT, flags);
-    if (!s) return nullptr;
-    const std::string name = std::string(node_name) + ".none";
-    const spa_dict_item items[] = {
-        {"factory.name", "support.null-audio-sink"},
-        {PW_KEY_NODE_NAME, name.c_str()},
-        {PW_KEY_NODE_DESCRIPTION, "No mic (Lantern Link)"},
-        {PW_KEY_MEDIA_CLASS, "Audio/Source/Virtual"},
-        {PW_KEY_NODE_VIRTUAL, "true"},
-        {PW_KEY_PRIORITY_SESSION, "-1"},
-        {"audio.position", "[ FL FR ]"},
-    };
-    const spa_dict dict = SPA_DICT_INIT_ARRAY(items);
-    a.lock(s->loop);
-    pw_core *core = a.stream_core(s->stream);
-    if (core) s->stand_in = static_cast<pw_proxy *>(pw_core_create_object(core, "adapter", PW_TYPE_INTERFACE_Node, PW_VERSION_NODE, &dict, 0));
-    a.unlock(s->loop);
-    if (!s->stand_in) {
-        // Without it the source could be the default all by itself.
-        free_stream(s);
-        return nullptr;
-    }
-    return s;
+    // Without its stand-in it isn't opened at all.
+    return open_stream(props, source_events(), PW_DIRECTION_OUTPUT, flags, nullptr, node_name);
 }
 
 void lantern_link_source_push(void *handle, const std::int16_t *samples, std::size_t count) {
