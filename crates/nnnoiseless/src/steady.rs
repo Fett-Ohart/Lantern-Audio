@@ -6,9 +6,9 @@
 //! The trained model knows fans and rooms well, but a perfectly even hiss it
 //! takes for a voice one moment and for noise the next, so it goes away in
 //! one try and hardly at all in another. Even noise is easy to know without
-//! a model: each band of the sound keeps coming back to the same level and
-//! never goes under it, while a voice stands well above that level and is
-//! gone between words.
+//! a model: each band of the sound is nearly always at the same level, while
+//! a voice goes up and down. The parts of a voice that don't, like a held
+//! vowel, repeat themselves some hundred times a second, which hiss doesn't.
 
 use crate::NB_BANDS;
 
@@ -25,10 +25,16 @@ const NEAR: f32 = 1.6;
 const ONLY_NOISE: f32 = 2.5;
 const MORE: f32 = 8.0;
 /// A band that's down there for less than the first part of the time has no
-/// even noise: that was only a quiet moment of a voice that doesn't pause.
+/// even noise: those were only quiet moments of a voice that doesn't pause.
 /// From the second on it's sure.
-const RARELY: f32 = 0.25;
-const OFTEN: f32 = 0.5;
+const RARELY: f32 = 0.5;
+const OFTEN: f32 = 0.8;
+/// How fast that's learned, for each frame.
+const LEARN: f32 = 0.012;
+/// The lower bands, where a voice repeats itself, and from how much of that
+/// on (1 is all the same again) it's a voice. Hiss stays under 0.45.
+const LOW: usize = 10;
+const VOICED: f32 = 0.6;
 /// What's left of a band with nothing but even noise in it (-34 dB).
 const LEFT: f32 = 0.02;
 
@@ -56,13 +62,15 @@ impl Steady {
             least: [[f32::MAX; NB_BANDS]; PARTS],
             part: 0,
             frames: 0,
-            there: [OFTEN; NB_BANDS],
+            there: [0.0; NB_BANDS],
             last: [1.0; NB_BANDS],
         }
     }
 
-    /// How much of each band to keep, from the energy in it in this frame.
-    pub(crate) fn gains(&mut self, energy: &[f32; NB_BANDS]) -> [f32; NB_BANDS] {
+    /// How much of each band to keep, from the energy in it in this frame and
+    /// how much of it is the same again one pitch period earlier.
+    pub(crate) fn gains(&mut self, energy: &[f32; NB_BANDS], again: &[f32; NB_BANDS]) -> [f32; NB_BANDS] {
+        let voiced = again[..LOW].iter().sum::<f32>() / LOW as f32 >= VOICED;
         if !self.started {
             self.started = true;
             self.slow = *energy;
@@ -80,8 +88,8 @@ impl Steady {
             let here = &mut self.least[self.part][b];
             *here = here.min(self.slow[b]);
             let noise = self.least.iter().map(|l| l[b]).fold(f32::MAX, f32::min) * OVER_LEAST;
-            let there = if self.slow[b] < noise * NEAR { 1.0 } else { 0.0 };
-            self.there[b] += (there - self.there[b]) * 0.007;
+            let there = if self.slow[b] < noise * NEAR && !voiced { 1.0 } else { 0.0 };
+            self.there[b] = crate::util::no_dust(self.there[b] + (there - self.there[b]) * LEARN);
             let sure = ((self.there[b] - RARELY) / (OFTEN - RARELY)).clamp(0.0, 1.0);
             // (A sudden sound counts at once.)
             let over = self.fast[b].max(e * 0.4) / (noise + 1e-9);

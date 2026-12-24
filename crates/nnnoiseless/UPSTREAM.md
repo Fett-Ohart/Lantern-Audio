@@ -31,5 +31,5 @@ compare with upstream when pulling in their newer fixes.
 - `src/steady.rs` (ours) also turns down even noise, like hiss. The trained
   model alone took one stretch of the same hiss away and left the next
   nearly whole. It keeps, in each band, the lower of the two gains.
-- Upstream's tests need sound files that aren't in the release; there are four
+- Upstream's tests need sound files that aren't in the release; there are five
   small ones of our own in `src/lib.rs`, and one in `src/fft.rs`.

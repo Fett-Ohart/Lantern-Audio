@@ -112,7 +112,7 @@ impl<'model> DenoiseState<'model> {
 
         self.feat.shift_and_filter_input(input);
         let silence = self.feat.compute_frame_features();
-        let steady = self.steady.gains(&self.feat.ex);
+        let steady = self.steady.gains(&self.feat.ex, &self.feat.exp);
         if !silence {
             self.rnn
                 .compute(&mut g[..], &mut vad_prob[..], self.feat.features());

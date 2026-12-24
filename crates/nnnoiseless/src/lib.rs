@@ -214,15 +214,82 @@ mod tests {
             for amp in [6000.0, 1500.0, 300.0] {
                 for seed in 1..7 {
                     let (mut s, mut last) = (seed * 7919, 0.0);
-                    let hiss: Vec<f32> = (0..48_000 * 5).map(|_| {
+                    let hiss: Vec<f32> = (0..48_000 * 6).map(|_| {
                         last = last * soft + noise(&mut s) * amp;
                         last
                     }).collect();
                     let out = run(&mut DenoiseState::new(), &hiss);
-                    let left = rms(&out[48_000 * 4..]) / rms(&hiss);
+                    let left = rms(&out[48_000 * 5..]) / rms(&hiss);
                     assert!(left < 0.05, "{} of the hiss is left ({} {} {})", left, soft, amp, seed);
                 }
             }
+        }
+    }
+
+    /// Somebody talking for `secs` without once pausing: vowel after vowel,
+    /// each with its own pitch, loudness and sound, and an s here and there.
+    fn talk(seed: u32, secs: usize) -> Vec<f32> {
+        let mut s = seed;
+        let (mut out, mut turn, mut last) = (Vec::new(), 0.0f32, 0.0);
+        while out.len() < 48_000 * secs {
+            let mut some = |least: f32, more: f32| least + more * (noise(&mut s) + 0.5);
+            let len = some(4800.0, 7700.0);
+            let (pitch, loud) = (some(105.0, 45.0), some(0.5, 0.5));
+            let bumps = [(some(300.0, 500.0), 90.0, 1.0), (some(900.0, 1300.0), 120.0, 0.5), (2700.0, 200.0, 0.25)];
+            let hisses = some(0.0, 1.0) > 0.5;
+            for i in 0..len as usize {
+                turn = (turn + pitch / 48_000.0).fract();
+                let mut v = 0.0;
+                for h in 1..50 {
+                    let f = pitch * h as f32;
+                    let g: f32 = bumps.iter().map(|(at, wide, g)| g / (1.0 + ((f - at) / wide).powi(2))).sum();
+                    v += (g + 0.02) * (std::f32::consts::TAU * turn * h as f32).sin();
+                }
+                out.push(v * loud * (std::f32::consts::PI * i as f32 / len).sin().powf(0.6) * 5000.0);
+            }
+            for i in 0..if hisses { 3600 } else { 0 } {
+                let w = noise(&mut s);
+                out.push((w - last) * 2000.0 * (std::f32::consts::PI * i as f32 / 3600.0).sin());
+                last = w;
+            }
+        }
+        out
+    }
+
+    /// A held vowel that wavers a little.
+    fn aah(secs: usize) -> Vec<f32> {
+        let mut turn = 0.0f32;
+        (0..48_000 * secs)
+            .map(|i| {
+                let t = i as f32 / 48_000.0;
+                turn = (turn + 130.0 * (1.0 + 0.01 * (t * 32.0).sin()) / 48_000.0).fract();
+                (1..30).map(|h| (std::f32::consts::TAU * turn * h as f32).sin() / h as f32).sum::<f32>() * 3000.0
+            })
+            .collect()
+    }
+
+    /// What the step for even hiss does to a voice: next to nothing, also to
+    /// one that never pauses, holds a vowel, or was there from the start.
+    #[test]
+    fn a_voice_is_no_even_noise() {
+        for (name, sound) in [("talk", talk(11, 12)), ("more talk", talk(5, 12)), ("a vowel", aah(12))] {
+            let mut f = DenoiseFeatures::new();
+            let mut steady = crate::steady::Steady::new();
+            let (mut all, mut kept) = (0.0, 0.0);
+            let (mut run, mut longest) = (0, 0);
+            for frame in sound.chunks_exact(FRAME_SIZE) {
+                f.shift_and_filter_input(frame);
+                f.compute_frame_features();
+                let g = steady.gains(&f.ex, &f.exp);
+                let e: f32 = f.ex.iter().sum();
+                let k: f32 = f.ex.iter().zip(&g).map(|(e, g)| e * g * g).sum();
+                all += e;
+                kept += k;
+                run = if k < e * 0.5 && e > 1e3 { run + 1 } else { 0 };
+                longest = longest.max(run);
+            }
+            assert!(kept > all * 0.98, "{}: {} of it kept", name, kept / all);
+            assert!(longest < 5, "{}: turned down for {} frames", name, longest);
         }
     }
 
