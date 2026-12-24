@@ -1512,6 +1512,29 @@ pub fn plan_port(g: &Graph, port: &pw_config::PortRoutes) -> Vec<Change> {
     out
 }
 
+/// The level and mute of the mix going out of the Studio's second port.
+/// The Stream mix there follows Main Out's stream fader and mutes, as it
+/// does everywhere else it's heard (OBS takes it from `mic.stream`, Lantern
+/// Link too): a muted stream sends silence to the second computer, mic
+/// included. Any other mix goes out as it is.
+pub fn plan_port_level(g: &Graph, m: &Mixer, out_mix: Option<usize>) -> Vec<Change> {
+    let mut out = Vec::new();
+    if let Some(n) = g.by_name(&format!("{}.out", pw_config::port_out_name())) {
+        let (level, muted) = if out_mix == Some(1) { (m.stream[0], m.stream_muted[0] || m.is_quiet(0, 0) || m.is_quiet(0, 1)) } else { (1.0, false) };
+        // A mute goes first, an unmute after the level.
+        if muted && n.muted != Some(true) {
+            out.push(Change::Mute { id: n.id, on: true });
+        }
+        if !close(n.level, level) {
+            out.push(Change::Level { id: n.id, level });
+        }
+        if !muted && n.muted == Some(true) {
+            out.push(Change::Mute { id: n.id, on: false });
+        }
+    }
+    out
+}
+
 /// Every Beacn mic in the graph (a Mic or a Studio's own mic input).
 /// Never the Studio's second-port inputs: muting the mic must not mute the
 /// second computer.
@@ -3328,6 +3351,52 @@ mod tests {
         gone.nodes.retain(|n| !is_link_node(n));
         assert_eq!(saved.port_routes(&gone).out_ends(), (pw_config::no_output_node(), pw_config::off_node()));
         assert_eq!(saved.port_routes(&gone).in_ends(), (pw_config::no_mic_node(), pw_config::off_node()));
+    }
+
+    #[test]
+    fn a_muted_stream_sends_silence_out_of_the_second_port_too() {
+        let d = tmpdir("portmute");
+        let conf = d.join("50-lantern-audio.conf");
+        let mut p = Pretend::new(Some(conf.clone()));
+        let g = parse(&p.dump().unwrap());
+        let saved = SoundSaved { port_out_mix: Some(1), ..SoundSaved::default() };
+        let mut l = Mixer::default().layout(g.beacn_mic().map(|n| n.name.clone()), listening_device(&g, None));
+        l.port = saved.port_routes(&g);
+        pw_config::write_at(&conf, &l).unwrap();
+        p.restart().unwrap();
+        let port = |p: &mut Pretend| {
+            let g = parse(&p.dump().unwrap());
+            let n = g.by_name("lantern_audio.portout.out").unwrap();
+            (n.level, n.muted)
+        };
+        let mut m = Mixer::default();
+        // Main Out's stream fader is followed there.
+        m.stream[0] = 0.4;
+        let c = plan_port_level(&parse(&p.dump().unwrap()), &m, Some(1));
+        apply_all(&mut p, &c);
+        assert_eq!(port(&mut p), (Some(0.4), Some(false)));
+        // Each way the stream is muted: by its button, by "mute everywhere",
+        // by "mute on the stream".
+        for how in 0..3 {
+            let mut m = m.clone();
+            match how {
+                0 => m.stream_muted[0] = true,
+                1 => m.quiet[0] = "1000".into(),
+                _ => m.quiet[0] = "0100".into(),
+            }
+            let c = plan_port_level(&parse(&p.dump().unwrap()), &m, Some(1));
+            assert!(matches!(c.first(), Some(Change::Mute { on: true, .. })), "the mute goes first: {c:?}");
+            apply_all(&mut p, &c);
+            assert_eq!(port(&mut p).1, Some(true), "muted way {how}");
+            let back = plan_port_level(&parse(&p.dump().unwrap()), &Mixer { stream: m.stream.clone(), ..Mixer::default() }, Some(1));
+            apply_all(&mut p, &back);
+        }
+        // Another mix goes out as it is.
+        m.stream_muted[0] = true;
+        apply_all(&mut p, &plan_port_level(&parse(&p.dump().unwrap()), &m, Some(1)));
+        apply_all(&mut p, &plan_port_level(&parse(&p.dump().unwrap()), &m, Some(2)));
+        assert_eq!(port(&mut p), (Some(1.0), Some(false)));
+        assert!(plan_port_level(&parse(&p.dump().unwrap()), &m, Some(2)).is_empty());
     }
 
     /// One look by the sound thread at the rate: plan, and make the change

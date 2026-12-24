@@ -892,6 +892,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             }
             listen_check = graph.by_name(&format!("{}listen.out", pw_config::PREFIX)).map(|n| (n.id, picked, listen.clone()));
             let mut mix_changes = sg::plan(&graph, &mixer, mic.as_deref(), listen.as_deref());
+            mix_changes.extend(sg::plan_port_level(&graph, &mixer, port.0));
             if sg::hold_raise(&graph, &mut mix_changes, listen.as_deref()) {
                 // Moving takes PipeWire a moment; look again soon.
                 every = Duration::from_millis(300);

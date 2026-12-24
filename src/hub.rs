@@ -1895,7 +1895,9 @@ impl Hub {
                 && !self.is_lent(id, key)
                 && let Some(dev) = self.backend_for(id).ok().and_then(|b| b.device(id))
             {
-                self.store_for(dev.pretend).record(dev.kind, key, cur);
+                // (Its own place: with two of a kind, never the first one's.)
+                let place = self.place(&dev);
+                self.store_for(dev.pretend).record(place, key, cur);
             }
         } else if let Some(dev) = self.backend_for(id).ok().and_then(|b| b.device(id)) {
             // The step's own change put the half-way level in the profile;
@@ -4232,6 +4234,38 @@ mod tests {
         other.switch_profile("Loud").unwrap();
         assert!(other.shown_profiles().active().values(Place { kind: DeviceKind::Mic, nth: 2 }).contains(&("mic.gain".into(), 16.0)));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_refused_rise_on_the_second_mic_stays_in_its_own_place() {
+        let mut h = two_mics();
+        let level = "headphones.level";
+        h.write("usb:1.4", level, -40.0).unwrap();
+        h.write("usb:1.5", level, -40.0).unwrap();
+        h.create_profile("Loud").unwrap();
+        h.write("usb:1.5", level, -6.0).unwrap();
+        for o in h.take_outbox() {
+            h.usb_sent(&o.id, vec![answer(&o)]);
+        }
+        settle(&mut h);
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        for o in h.take_outbox() {
+            h.usb_sent(&o.id, vec![answer(&o)]);
+        }
+        settle(&mut h);
+        h.switch_profile("Loud").unwrap();
+        let mut steps = 0;
+        while h.ramping() && steps < 50 {
+            for o in h.take_outbox() {
+                h.usb_sent(&o.id, vec![Sent { seq: o.seq, path: o.change.path.clone(), result: Err("no".into()) }]);
+            }
+            h.step_ramp();
+            steps += 1;
+        }
+        assert!(!h.ramping(), "the rise stopped");
+        let at = |h: &Hub, nth: usize| h.shown_profiles().active().values(Place { kind: DeviceKind::Mic, nth }).iter().find(|(k, _)| k == level).map(|(_, v)| *v);
+        assert_eq!(at(&h, 1), Some(-40.0), "the first Mic's own level is left alone");
+        assert_eq!(at(&h, 2), Some(-40.0), "the second one keeps what it really holds");
     }
 
     #[test]
