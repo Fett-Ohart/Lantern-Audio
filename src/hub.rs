@@ -418,6 +418,8 @@ pub struct Hub {
     /// sleep (usually in the first moments after waking, before
     /// [`Hub::woke`]), so what it comes back with isn't its own.
     gone_at: Vec<(String, Instant)>,
+    /// When the device check under way began.
+    check_from: Option<Instant>,
 }
 
 /// A firmware job has the devices.
@@ -1824,14 +1826,26 @@ impl Hub {
         }
     }
 
+    /// A device check is starting (see [`Self::check_ended`]).
+    pub fn check_started(&mut self) {
+        self.check_from = Some(Instant::now());
+    }
+
     /// A device check just ended. A wake that came while it ran waited for
     /// it (the USB thread reads the devices only after the check), so its
     /// [`WAKE_LOOK`] starts now: however long the check took, the read
-    /// that follows is still the one after waking.
+    /// that follows is still the one after waking. A wake from before the
+    /// check was read before it began: that one keeps its own time, and is
+    /// dropped once it's older than [`WAKE_LOOK`], so an old wake whose
+    /// read never came with settings can't count again after a check.
     pub fn check_ended(&mut self) {
         let now = Instant::now();
-        for w in self.after_wake.iter_mut().chain(self.slept_gone.iter_mut()) {
-            w.1 = now;
+        let from = self.check_from.take();
+        for list in [&mut self.after_wake, &mut self.slept_gone] {
+            list.retain(|(_, at)| from.is_some_and(|f| *at >= f) || at.elapsed() < WAKE_LOOK);
+            for w in list.iter_mut().filter(|(_, at)| from.is_some_and(|f| *at >= f)) {
+                w.1 = now;
+            }
         }
     }
 
@@ -3099,8 +3113,10 @@ mod tests {
         h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
         h.write("usb:1-1", "mic.gain", 15.0).unwrap();
         take_all(&mut h, "usb:1-1");
-        h.woke();
         // A device check under way took longer than the wake look...
+        h.check_started();
+        h.check_from = Instant::now().checked_sub(WAKE_LOOK * 3);
+        h.woke();
         for w in h.after_wake.iter_mut() {
             w.1 = std::time::Instant::now().checked_sub(WAKE_LOOK * 2).unwrap_or(w.1);
         }
@@ -3109,6 +3125,35 @@ mod tests {
         h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[])));
         assert_eq!(take_all(&mut h, "usb:1-1"), vec!["mic.gain".to_string()], "what it forgot comes back");
         assert!(h.shown_profiles().active().values(DeviceKind::Mic).contains(&("mic.gain".into(), 15.0)));
+    }
+
+    #[test]
+    fn an_old_wake_doesnt_count_again_after_a_device_check() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.usb_found(real("1-2", DeviceKind::Mic), Some(mic_settings()));
+        h.write("usb:1-1", "mic.gain", 15.0).unwrap();
+        take_all(&mut h, "usb:1-1");
+        take_all(&mut h, "usb:1-2");
+        h.woke();
+        // Long ago: the first Mic's read after waking never came with its
+        // settings, and the second went while it was looked over.
+        h.usb_gone("usb:1-2");
+        let long_ago = std::time::Instant::now().checked_sub(WAKE_LOOK * 2);
+        for w in h.after_wake.iter_mut().chain(h.slept_gone.iter_mut()) {
+            w.1 = long_ago.unwrap_or(w.1);
+        }
+        // Now a device check runs and ends.
+        h.check_started();
+        h.check_ended();
+        assert!(!h.waking(), "the old wake is dropped");
+        // The person sets the gain to its default in another app and
+        // looks again: read as Look again always does.
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[])));
+        assert!(h.take_outbox().is_empty(), "nothing put back");
+        // A Mic plugged in on the second one's port has its own settings.
+        h.usb_found(real("1-2", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 9.0)])));
+        assert!(h.take_kept().is_some(), "its own settings are kept");
     }
 
     #[test]
