@@ -2844,6 +2844,21 @@ Item {
             MixState.load(was)
             check("the mixer is as it was", JSON.stringify(MixState.snapshot()) === was)
         })
+        step("profiles by their place in the list", function () {
+            var r = findIn(win.contentItem, "remotebridge")
+            function ask(o) { return r.act(JSON.stringify(o)) }
+            var names = JSON.parse(DeviceHub.profiles_json), was = DeviceHub.active_profile
+            check("there are profiles to go between", names.length >= 2, DeviceHub.profiles_json)
+            check("the second one", ask({ do: "profileat", place: 2 }) === "ok " + names[1] && DeviceHub.active_profile === names[1], DeviceHub.active_profile)
+            check("the next one after it", ask({ do: "nextprofile" }) === "ok " + names[2 % names.length] && DeviceHub.active_profile === names[2 % names.length], DeviceHub.active_profile)
+            ask({ do: "profileat", place: names.length })
+            check("after the last comes the first", ask({ do: "nextprofile" }) === "ok " + names[0] && DeviceHub.active_profile === names[0])
+            check("again is fine", ask({ do: "profileat", place: 1 }) === "ok " + names[0])
+            check("a place past the end says so", ask({ do: "profileat", place: names.length + 1 }).indexOf("no There's no profile " + (names.length + 1)) === 0 && DeviceHub.active_profile === names[0])
+            check("the profile keys are listed", ["profile1", "profile2", "profile3", "profile4", "nextprofile"].every((id) =>
+                  JSON.parse(ShortcutKeys.keys_json).some((k) => k.id === id && k.group === "Profiles")))
+            DeviceHub.switch_profile(was)
+        })
         step("older firmware plugged in", function () {
             st.simOld = DeviceHub.sim_plug("studio:old")
         })

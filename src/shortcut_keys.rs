@@ -67,6 +67,7 @@ fn key(id: &str, about: &str, group: &'static str, words: &[&str]) -> Key {
 
 const LISTENING: &str = "Mic and listening";
 const CHANNELS: &str = "Mixer channels";
+const PROFILES: &str = "Profiles";
 const SOUNDS: &str = "Sound buttons";
 
 /// The mixer's channels as qml/style/MixState.qml first names them. A key
@@ -100,6 +101,11 @@ pub fn keys() -> &'static [Key] {
         .into_iter()
         .chain(channel_keys())
         .chain([
+            key("profile1", "Load your first profile", PROFILES, &["profile", "number", "1"]),
+            key("profile2", "Load your second profile", PROFILES, &["profile", "number", "2"]),
+            key("profile3", "Load your third profile", PROFILES, &["profile", "number", "3"]),
+            key("profile4", "Load your fourth profile", PROFILES, &["profile", "number", "4"]),
+            key("nextprofile", "Load the next profile in your list", PROFILES, &["next", "profile"]),
             key("sound1", "Press sound button 1", SOUNDS, &["sound", "1"]),
             key("sound2", "Press sound button 2", SOUNDS, &["sound", "2"]),
             key("sound3", "Press sound button 3", SOUNDS, &["sound", "3"]),
@@ -238,6 +244,8 @@ mod tests {
         assert_eq!(act_for("mute0all").unwrap(), json!({ "do": "mute", "how": "toggle", "channel": "#0", "mix": "all" }));
         assert_eq!(act_for("mute8all").unwrap()["channel"], "#8");
         assert!(act_for("mute9").is_none());
+        assert_eq!(act_for("profile2").unwrap(), json!({ "do": "profileat", "place": 2 }));
+        assert_eq!(act_for("nextprofile").unwrap(), json!({ "do": "nextprofile" }));
         assert_eq!(keys().iter().find(|k| k.id == "mute3").unwrap().about, "Channel 3 (Music at first): mute or unmute, as its Button choice says");
     }
 

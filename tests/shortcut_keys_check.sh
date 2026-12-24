@@ -30,7 +30,7 @@ wait_for 'grep -q ready "$d/portal.log"'
 wait_for 'grep -q "^bind" "$d/portal.log"'
 grep -q '^register io.github.fett_ohart.LanternAudio' "$d/portal.log"; check "tells the desktop which app it is" $?
 # Every shortcut in src/shortcut_keys.rs's list.
-want=29
+want=34
 grep -q "^bind $want oa(sa{sv})sa{sv} mine" "$d/portal.log"; check "asks for its $want shortcuts in the right shape" $?
 wait_for '"$app" do status > /dev/null 2>&1'; check "lantern-audio do status answers" $?
 sleep 0.5
@@ -45,6 +45,10 @@ out=$("$app" do mic toggle); [ "$out" = Muted ] || [ "$out" = Unmuted ]; check "
 "$app" do volume Chat 40 > /dev/null && "$app" do status | grep -q '"name":"Chat","number":2,"stream":[0-9]*,"streamMuted":[a-z]*,"you":40\|"name":"Chat","you":40'; check "do volume" $?
 "$app" do volume Chat 400 2> /dev/null; [ $? = 2 ]; check "a volume past 100 is turned down" $?
 "$app" do profile "No such profile" 2> /dev/null; [ $? = 1 ]; check "a profile that isn't there" $?
+first=$("$app" do profile number 1); "$app" do status | grep -q "\"profile\":\"$first\""; check "do profile number 1 ($first)" $?
+"$app" do profile number 8 2>&1 | grep -q "no profile 8"; check "a profile number past the list says so" $?
+"$app" do next profile > /dev/null 2>&1; echo "press nextprofile" >&7; echo "press profile1" >&7
+wait_for '"$app" do status | grep -q "\"profile\":\"$first\""'; check "the profile keys" $?
 [ "$(stat -c %a "$LANTERN_INSTANCE_SOCKET")" = 600 ]; check "only this user can ask" $?
 for _ in $(seq 40); do "$app" do toggle Chat > /dev/null & done; wait_for '[ -z "$(jobs -r | grep toggle)" ]'; "$app" do status > /dev/null; check "forty at once" $?
 # The portal restarts: the keys are set up again by themselves.

@@ -109,6 +109,10 @@ Item {
         onTriggered: if (Object.keys(bridge.rising).length === 0) stop(); else bridge.climb()
     }
 
+    // The same way as the profile menu: headphones come up in steps and
+    // phantom power asks first (DeviceHub sees to both).
+    function loadProfile(name) { return DeviceHub.active_profile === name || DeviceHub.switch_profile(name) }
+
     Timer { id: unbleep; interval: 1000; onTriggered: SoundHub.bleep(2, false) }
     // Gives "ok", "ok <text>" or "no <why>".
     function act(text) {
@@ -142,8 +146,16 @@ Item {
         if (a.do === "swap") return MixState.swapListening(bridge.demo) ? "ok" : "no There's no second listening device to swap to."
         if (a.do === "profile") {
             if (JSON.parse(DeviceHub.profiles_json || "[]").indexOf(a.name) < 0) return "no There's no profile called " + a.name + "."
-            if (DeviceHub.active_profile === a.name) return "ok"
-            return DeviceHub.switch_profile(a.name) ? "ok" : "no That profile couldn't be switched to right now."
+            return loadProfile(a.name) ? "ok" : "no That profile couldn't be switched to right now."
+        }
+        // By its place in the list of profiles, or the one after this one.
+        if (a.do === "profileat" || a.do === "nextprofile") {
+            const names = JSON.parse(DeviceHub.profiles_json || "[]")
+            if (a.do === "profileat" && a.place > names.length)
+                return "no There's no profile " + a.place + ": your list has " + names.length + "."
+            if (a.do === "nextprofile" && names.length < 2) return "no There's no other profile to go to."
+            const name = a.do === "profileat" ? names[a.place - 1] : names[(names.indexOf(DeviceHub.active_profile) + 1) % names.length]
+            return loadProfile(name) ? "ok " + name : "no That profile couldn't be switched to right now."
         }
         const i = channel(a.channel)
         if (i < 0) return noChannel(a.channel)
