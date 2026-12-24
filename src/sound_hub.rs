@@ -840,6 +840,11 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
         if !look.lost.is_empty() || !stranded.is_empty() {
             // What an extra held down comes back from silence.
             for id in look.lost.into_iter().chain(stranded) {
+                // (The surround output is heard in a channel.)
+                let id = match &want {
+                    Some((m, ..)) if id == crate::fx::SURROUND => m.surround_channel().map_or(id, |c| pw_config::CHANNELS[c].to_string()),
+                    _ => id,
+                };
                 if !returning.contains(&id) {
                     returning.push(id.clone());
                 }
@@ -854,6 +859,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
         {
             let mic = graph.beacn_mic().map(|n| n.name.clone());
             let device = sg::listening_device(&graph, listen.on.as_deref());
+            let surround = mixer.surround_channel();
             let mut mixer = mixer.clone();
             mixer.you[0] = listen.level(device.as_deref(), mixer.you[0]);
             if hushed() {
@@ -901,7 +907,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             changes.extend(mix_changes);
             let saved = SoundSaved { port_out_mix: port.0, port_in_channel: port.1, inputs: port.2.clone(), mixer, ..SoundSaved::default() };
             changes.extend(sg::plan_port(&graph, &saved.port_routes(&graph)));
-            changes.extend(sg::plan_apps(&graph, apps, &mut moved));
+            changes.extend(sg::plan_apps(&graph, apps, surround, &mut moved));
         }
         let mut stalled = false;
         // Nodes a change failed for: the rest for them waits for the next
@@ -1165,10 +1171,10 @@ impl qobject::SoundHub {
                     Some(n) => gone[i + 1] || n.description != format!("{} (Lantern Audio)", names[i + 1]),
                     None => !gone[i + 1],
                 }
-            });
+            } || g.by_name(&pw_config::surround_node()).is_some() != self.rust().saved.mixer.layout(None, None).surround.is_some());
         let outputs: Vec<_> = g.outputs().iter().map(|n| json!({ "name": n.name, "label": if n.description.is_empty() { &n.name } else { &n.description } })).collect();
         let listen = if loaded { g.by_name(&format!("{}listen.out", pw_config::PREFIX)).and_then(|n| n.sends_to.first().cloned()).filter(|t| !t.starts_with(pw_config::PREFIX)) } else { None };
-        let apps: Vec<_> = g.apps().iter().map(|a| json!({ "id": a.id, "name": if a.app.is_empty() { &a.name } else { &a.app }, "channel": sg::app_channel(a).map_or(0, |c| c + 1) })).collect();
+        let apps: Vec<_> = g.apps().iter().map(|a| json!({ "id": a.id, "name": if a.app.is_empty() { &a.name } else { &a.app }, "channel": sg::app_heard_in(a, &self.rust().saved.mixer).map_or(0, |c| c + 1) })).collect();
         let mics: Vec<_> = sg::beacn_mics(g).map(|n| json!({ "name": n.name, "label": if n.description.is_empty() { &n.name } else { &n.description } })).collect();
         let mic_gone = g.beacn_mic().is_none() && !mics.is_empty();
         let mic_after = g.beacn_mic().map(|n| n.name.clone());
@@ -1256,6 +1262,7 @@ impl qobject::SoundHub {
             return;
         }
         let went: Vec<usize> = (1..pw_config::CHANNELS.len()).filter(|i| m.gone[i + 1] && !self.rust().saved.mixer.gone[i + 1]).collect();
+        let surround_went = self.rust().saved.mixer.fx.surround && !m.fx.surround && self.rust().graph.by_name(&pw_config::surround_node()).is_some();
         self.as_mut().rs().saved.mixer = m;
         self.as_mut().rs().saved.keep_ways();
         self.save();
@@ -1266,12 +1273,35 @@ impl qobject::SoundHub {
         // Apps from a channel that went play in another one, which comes up
         // from silence: they may be louder there.
         let to = if went.is_empty() { None } else { self.rust().saved.stand_in() };
+        let surround_to = self.rust().saved.mixer.surround_channel();
+        let on_it = surround_went && self.rust().graph.apps().iter().any(|a| sg::on_surround(a));
         let mut job = self.sync_job();
         if let Job::Sync { gentle, .. } = &mut job {
-            *gentle = Gentle { climb, from_silence: to.into_iter().collect() };
+            *gentle = Gentle { climb, from_silence: to.into_iter().chain(surround_to.filter(|_| on_it)).collect() };
         }
         self.as_mut().send(job);
-        self.let_go(&went, to);
+        self.as_mut().let_go(&went, to);
+        if surround_went {
+            self.let_go_of_surround(surround_to);
+        }
+    }
+
+    /// The surround output was turned off: what plays into it goes to the
+    /// channel it was heard in, rather than straight to a device once the
+    /// output is gone.
+    fn let_go_of_surround(mut self: Pin<&mut Self>, to: Option<usize>) {
+        let g = &self.rust().graph;
+        let mut changes = Vec::new();
+        if g.configured_default == Some(pw_config::surround_node()) {
+            changes.push(Change::Default(Some(pw_config::channel_node(SYSTEM)).filter(|_| self.rust().saved.default_outputs)));
+        }
+        changes.extend(g.apps().iter().filter(|a| sg::on_surround(a)).map(|a| match to {
+            Some(c) => Change::Target { id: a.id, to: pw_config::channel_node(c) },
+            None => Change::Forget { id: a.id },
+        }));
+        for c in changes {
+            self.as_mut().send(Job::Change(c));
+        }
     }
 
     /// These channels were taken away: what plays into them moves to `to`,

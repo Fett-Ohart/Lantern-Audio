@@ -24,6 +24,8 @@ mod device_names;
 mod devices;
 mod diagnostics;
 mod dsp;
+mod clean;
+mod surround;
 mod ear_test_hub;
 mod ear_tuning;
 mod eq_presets;

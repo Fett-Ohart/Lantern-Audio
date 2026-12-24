@@ -71,7 +71,7 @@ def main():
                           "--filter-platform", TARGET))
     members = set(meta["workspace_members"])
     by_key = {(p["name"], p["version"]): p for p in meta["packages"]}
-    own = {(p["name"], p["version"]) for p in meta["packages"] if p["id"] in members and not p["name"].startswith("beacn")}
+    own = {(p["name"], p["version"]) for p in meta["packages"] if p["id"] in members and not p["name"].startswith(("beacn", "nnnoiseless"))}
     want = sorted(wanted() - own)
     seen = {}
     apache = None

@@ -543,7 +543,7 @@ Item {
         step("a channel's extras", function () {
             MixState.selected = 2
             var fx = MixState.fx
-            check("extras start off", fx.limit === false && fx.ch.every((c) => !c.gate && !c.duck && c.eq.every((g) => g === 0)) && MixState.eqPresetOf(2) === 0)
+            check("extras start off", fx.limit === false && fx.ch.every((c) => !c.gate && !c.duck && !c.clean && c.eq.every((g) => g === 0)) && MixState.eqPresetOf(2) === 0)
             var b = find("fx:band0")
             b.setValue(50)
             check("an EQ band stops at +6 dB", MixState.fx.ch[2].eq[0] === 6 && b.shows === "+6.0 dB", b.shows)
@@ -552,7 +552,9 @@ Item {
             check("half a dB at a time", MixState.fx.ch[2].eq[0] === 5.5)
             find("fx:preset").activated(2)
             check("a ready-made EQ goes on", MixState.eqPresetOf(2) === 2 && MixState.fx.ch[2].eq[3] === 4)
-            find("fx:gate").flip(); find("fx:duck").flip()
+            find("fx:gate").flip(); find("fx:duck").flip(); find("fx:clean").flip()
+            check("background noise comes out of only this channel", MixState.fx.ch[2].clean && !MixState.fx.ch[3].clean)
+            check("surround starts off", !MixState.surround && !find("fx:surround").checked && !shown(find("fx:restart")))
             find("fx:gateAt").setValue(-52); find("fx:duckBy").setValue(100)
             check("the gate and the dip are kept, within limits", MixState.fx.ch[2].gate && MixState.fx.ch[2].duck && MixState.fx.ch[2].gateAt === -52 && MixState.fx.ch[2].duckBy === 30)
         })
@@ -1048,6 +1050,34 @@ Item {
         waitFor("which asks for a restart too", function () { return SoundHub.rename_pending }, function () { return SoundHub.rename_pending })
         step("", function () { SoundHub.restart_sound() })
         waitFor("and then its app is back on it", function () { return SoundHub.state === "on" && !SoundHub.rename_pending && MixState.liveAppNames[3].indexOf("Music player") >= 0 }, function () { return SoundHub.state + " " + SoundHub.apps_json })
+        step("surround sound", function () {
+            win.page = 2
+            MixState.selected = 5
+            var s = find("fx:surround")
+            s.flip()
+            check("surround goes on for this channel", MixState.surround && MixState.surroundAt === 5 && s.checked)
+            MixState.selected = 4
+            check("and only this one", !s.checked)
+            MixState.selected = 5
+        })
+        waitFor("which asks for a restart, right there", function () { return shown(find("fx:restart")) }, function () { return SoundHub.rename_pending + " " + SoundHub.state })
+        step("", function () { var p = find("channelextras").parent.parent; p.contentY = Math.max(0, p.contentHeight - p.height) })
+        shot("midnight-channel-surround")
+        step("", function () { find("fx:restart:now").clicked() })
+        waitFor("and works after it", function () { return SoundHub.state === "on" && !SoundHub.rename_pending && SoundHub.extras === "surround" }, function () { return SoundHub.state + " " + SoundHub.rename_pending + " " + SoundHub.extras })
+        step("", function () {
+            check("the device file has the 7.1 output", SoundHub.saved_config().indexOf("Surround (Lantern Audio)") > 0)
+            check("nothing more is asked", !shown(find("fx:restart")))
+            MixState.setGone(5, true)
+            check("with its channel gone it plays on System", MixState.surround && MixState.surroundAt === 6)
+            MixState.setGone(5, false)
+            MixState.selected = 5
+            find("fx:surround").flip()
+            check("off again", !MixState.surround)
+        })
+        waitFor("which asks too", function () { return SoundHub.rename_pending && SoundHub.extras === "" }, function () { return SoundHub.rename_pending + " " + SoundHub.extras })
+        step("", function () { SoundHub.restart_sound() })
+        waitFor("and then the output is gone", function () { return SoundHub.state === "on" && !SoundHub.rename_pending && SoundHub.saved_config().indexOf("Surround (Lantern Audio)") < 0 }, function () { return SoundHub.state + " " + SoundHub.rename_pending })
         step("an input on a channel", function () {
             win.page = 2
             MixState.selected = 7

@@ -48,8 +48,14 @@ Linux.
 - **Keep my mic's level**, for when other apps keep turning it down, and a
   guide that says whether your voice is loud enough.
 - **Extras for each channel** (Channel page): a six-band equaliser, a noise
-  gate, and turning a channel down while you talk. The Stream mix can have a
-  limiter, so it never gets louder than you set.
+  gate, taking background noise out of a friend's voice, and turning a
+  channel down while you talk. The Stream mix can have a limiter, so it never
+  gets louder than you set.
+- **Surround sound for headphones:** an output for games with 5.1 or 7.1
+  sound, turned into two ears so you hear where things are. Off until you
+  turn it on for a channel and restart your computer's sound (there's a
+  button). Then pick "Surround (Lantern Audio)" for the game, in the game itself
+  or in your computer's sound settings.
 - **Mixer setups:** keep the whole mixer under a name, like one for streaming
   and one for just you, and switch in one pick. What gets louder in your ears
   comes up in small steps.
@@ -291,6 +297,13 @@ here. Backups are yours: Lantern Audio never uploads or shares them.
   when Lantern Audio opens or closes after that, that channel's sound can drop
   out for up to about a third of a second. Turning extras on and off after
   that doesn't move the sound.
+- **"Remove background noise"** plays that channel 20 ms later (that stays
+  until Lantern Audio opens again, even once it's off), and it's only for
+  voices: it takes music and game sounds for noise.
+- **Surround sound** uses ears measured on a dummy head, so how well you can
+  tell front from back differs from person to person. Plain stereo sound
+  gains nothing from it and can come out a little quieter, so keep it for
+  games with 5.1 or 7.1.
 - **"Also plays an input"** may not offer a virtual mic made by another app.
 - **Two-way Link between two real PCs isn't tried yet.** It's tested between
   two copies of Lantern Audio on one PC, and one-way sound has worked between
@@ -472,4 +485,6 @@ Arch), including every Rust library's in `licenses/rust-crates.txt`.
 
 Outside libraries that do real work for the app are copied into `crates/`
 with their license and an `UPSTREAM.md` saying where they came from and what
-we changed, so we can fix and update them ourselves.
+we changed, so we can fix and update them ourselves. The surround sound's ear data in
+`assets/surround` is from the University of York's SADIE II Database
+(Apache-2.0).

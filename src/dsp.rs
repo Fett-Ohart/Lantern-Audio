@@ -37,7 +37,7 @@ const LOOK_MAX: usize = 600;
 pub fn db(g: f32) -> f32 {
     20.0 * g.max(1e-9).log10()
 }
-fn gain(db: f32) -> f32 {
+pub fn gain(db: f32) -> f32 {
     10f32.powf(db / 20.0)
 }
 
@@ -58,6 +58,10 @@ impl Num {
 /// the sound thread.
 #[derive(Default)]
 pub struct Params {
+    /// Surround for two ears, not a plain mixdown (src/surround.rs).
+    pub surround: AtomicBool,
+    /// Take background noise out (src/clean.rs).
+    pub clean: AtomicBool,
     pub bands: [Num; BANDS],
     pub gate_on: AtomicBool,
     /// Quieter than this (dB) is silenced.
@@ -308,7 +312,7 @@ const SHUT: f32 = -80.0;
 const GATE_HOLD_S: f32 = 0.25;
 
 /// Move `now` towards `to`, at most `up` or `down` further.
-fn ease(now: f32, to: f32, up: f32, down: f32) -> f32 {
+pub fn ease(now: f32, to: f32, up: f32, down: f32) -> f32 {
     if to > now { (now + up).min(to) } else { (now - down).max(to) }
 }
 

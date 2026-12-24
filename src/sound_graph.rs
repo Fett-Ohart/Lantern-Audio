@@ -501,6 +501,9 @@ pub struct Mixer {
     /// Channels the person took away. Their settings stay for when they're
     /// added again. Never Main Out or Mic.
     pub gone: Vec<bool>,
+    /// The channel the surround output plays into (Main Out counts as 0).
+    /// Whether it's on is `fx.surround`. Both are the same in every setup.
+    pub surround_to: usize,
 }
 
 /// How many colours a style has for the channels.
@@ -531,6 +534,7 @@ impl Default for Mixer {
             deck_lock: vec![false; 9],
             fx: crate::fx::Fx::default(),
             gone: vec![false; 9],
+            surround_to: 5,
         }
     }
 }
@@ -635,6 +639,10 @@ impl Mixer {
             }
         }
         m.fx = crate::fx::Fx::from_json(v.get("fx").unwrap_or(&Value::Null));
+        m.fx.surround = v.get("surround").and_then(Value::as_bool).unwrap_or(false);
+        if let Some(c) = v.get("surroundTo").and_then(Value::as_u64).filter(|c| (2..9).contains(c)) {
+            m.surround_to = c as usize;
+        }
         m
     }
 
@@ -642,7 +650,8 @@ impl Mixer {
         json!({ "names": self.names, "routes": self.routes, "you": self.you, "stream": self.stream,
                 "youMuted": self.you_muted, "streamMuted": self.stream_muted,
                 "colors": self.colors, "linked": self.linked, "knob": self.knob, "press": self.press,
-                "quiet": self.quiet, "deck": self.deck, "deckLock": self.deck_lock, "fx": self.fx.to_json(), "gone": self.gone })
+                "quiet": self.quiet, "deck": self.deck, "deckLock": self.deck_lock, "fx": self.fx.to_json(), "gone": self.gone,
+                "surround": self.fx.surround, "surroundTo": self.surround_to })
     }
 
     /// The mixes other people hear the mic in now (places in `MIXES`).
@@ -664,6 +673,22 @@ impl Mixer {
         m
     }
 
+    /// The channel the surround output plays into (the device file's
+    /// numbering): the one picked, or another when that was taken away.
+    pub fn surround_channel(&self) -> Option<usize> {
+        Some(self.surround_to - 1).filter(|c| self.has_channel(*c)).or_else(|| self.stand_in())
+    }
+
+    pub fn has_channel(&self, c: usize) -> bool {
+        (1..CHANNELS.len()).contains(&c) && !self.gone[c + 1]
+    }
+
+    /// Where sound from a channel that was taken away plays: System, else
+    /// the first one there is (the device file's numbering).
+    pub fn stand_in(&self) -> Option<usize> {
+        [5].into_iter().chain(1..CHANNELS.len()).find(|c| self.has_channel(*c))
+    }
+
     pub fn routed(&self, mix: usize, ch: usize) -> bool {
         ch >= 1 && self.routes.get(mix).and_then(|r| r.as_bytes().get(ch - 1)).is_some_and(|b| *b == b'1')
     }
@@ -672,6 +697,7 @@ impl Mixer {
     pub fn layout(&self, mic: Option<String>, listen_on: Option<String>) -> pw_config::Layout {
         let mut l = pw_config::Layout::from_routes(&self.names[1..], &self.routes, mic, listen_on);
         l.gone = self.gone[1..].to_vec();
+        l.surround = self.surround_channel().filter(|_| self.fx.surround);
         l
     }
 
@@ -787,14 +813,12 @@ impl SoundSaved {
         self.fx_kept.iter().filter(|id| CHANNELS.iter().position(|c| c == id).is_none_or(|c| self.has_channel(c))).cloned().collect()
     }
 
-    /// Where sound from a channel that was taken away plays: System, else
-    /// the first one there is (the device file's numbering).
     pub fn stand_in(&self) -> Option<usize> {
-        [5].into_iter().chain(1..CHANNELS.len()).find(|c| self.has_channel(*c))
+        self.mixer.stand_in()
     }
 
     pub fn has_channel(&self, c: usize) -> bool {
-        (1..CHANNELS.len()).contains(&c) && !self.mixer.gone[c + 1]
+        self.mixer.has_channel(c)
     }
 }
 
@@ -1086,6 +1110,23 @@ pub fn plan(g: &Graph, m: &Mixer, mic: Option<&str>, listen: Option<&str>) -> Ve
                     out.push(Change::Target { id: n.id, to: from });
                 }
             }
+        }
+    }
+    // The surround output into its channel, for two ears or only mixed down.
+    if let Some(n) = g.by_name(&format!("{}.out", pw_config::surround_route())) {
+        // (A channel that was only just added isn't there until the sound is
+        // restarted: another one until then, System if it can be.)
+        let there = |c: &usize| m.has_channel(*c) && g.by_name(&pw_config::channel_node(*c)).is_some();
+        let to = m.surround_channel().into_iter().chain([5]).chain(1..CHANNELS.len()).find(there).map_or(off.clone(), pw_config::channel_node);
+        if n.sends_to != [to.clone()] {
+            out.push(Change::Target { id: n.id, to });
+        }
+    }
+    if let Some(n) = g.by_name(&format!("{}.in", pw_config::surround_route())) {
+        let after = crate::fx::sink(crate::fx::SURROUND);
+        let from = if g.through.iter().any(|t| t == crate::fx::SURROUND) { after } else { pw_config::surround_node() };
+        if !g.by_name(&from).is_some_and(|s| s.sends_to.contains(&n.name)) {
+            out.push(Change::Target { id: n.id, to: from });
         }
     }
     // Main Out: "you" is how loud Your mix plays, "stream" how loud the
@@ -1509,17 +1550,25 @@ impl MicLevelLock {
 /// Apps that should move to the channel they were put on before. `moved`
 /// holds the apps already handled (by serial, as PipeWire hands a gone
 /// app's id to the next new node at once), so a move made elsewhere (say in
-/// KDE's sound settings) is left alone afterwards.
-pub fn plan_apps(g: &Graph, apps: &BTreeMap<String, usize>, moved: &mut Vec<u64>) -> Vec<Change> {
+/// KDE's sound settings) is left alone afterwards. An app on the surround
+/// output stays: it, or the person, picked that one for its 7.1 sound. Only
+/// what the default output put there goes to its own channel, unless that's
+/// the one the surround output plays into (`surround`) anyway.
+pub fn plan_apps(g: &Graph, apps: &BTreeMap<String, usize>, surround: Option<usize>, moved: &mut Vec<u64>) -> Vec<Change> {
     let mut out = Vec::new();
     for a in g.apps() {
         if moved.contains(&a.serial) {
             continue;
         }
+        // Not linked yet, so there's no telling if it's for the surround
+        // output: the next look will.
+        if a.sends_to.is_empty() && apps.contains_key(&a.app) && g.by_name(&pw_config::surround_node()).is_some() {
+            continue;
+        }
         moved.push(a.serial);
         if let Some(&ch) = apps.get(&a.app) {
             let to = pw_config::channel_node(ch);
-            if a.sends_to != [to.clone()] {
+            if a.sends_to != [to.clone()] && !(on_surround(a) && (surround == Some(ch) || g.configured_default != Some(pw_config::surround_node()))) {
                 out.push(Change::Target { id: a.id, to });
             }
         }
@@ -1538,6 +1587,16 @@ pub fn retry_app_moves(g: &Graph, not_made: &[Change], moved: &mut Vec<u64>) {
             moved.retain(|s| *s != n.serial);
         }
     }
+}
+
+/// An app that plays into the surround output.
+pub fn on_surround(a: &Node) -> bool {
+    a.sends_to.iter().any(|t| *t == pw_config::surround_node())
+}
+
+/// Which channel an app is heard in now, also by way of the surround output.
+pub fn app_heard_in(a: &Node, m: &Mixer) -> Option<usize> {
+    if on_surround(a) { m.surround_channel() } else { app_channel(a) }
 }
 
 /// Which channel an app plays into now, if it's one of ours.
@@ -2244,7 +2303,7 @@ mod tests {
         apps.insert("Steam game".to_string(), 5usize);
         let mut moved = Vec::new();
         let g = parse(&p.dump().unwrap());
-        let c = plan_apps(&g, &apps, &mut moved);
+        let c = plan_apps(&g, &apps, None, &mut moved);
         assert_eq!(c.len(), 1);
         apply_all(&mut p, &c);
         let g = parse(&p.dump().unwrap());
@@ -2253,7 +2312,7 @@ mod tests {
         // Moved somewhere else by hand: left alone.
         p.apply(&Change::Target { id: game.id, to: "alsa_output.pci-0000_00_1f.3.analog-stereo".into() }).unwrap();
         let g = parse(&p.dump().unwrap());
-        assert!(plan_apps(&g, &apps, &mut moved).is_empty());
+        assert!(plan_apps(&g, &apps, None, &mut moved).is_empty());
     }
 
     #[test]
@@ -2263,12 +2322,73 @@ mod tests {
         apps.insert("Steam game".to_string(), 5usize);
         let mut moved = Vec::new();
         let g = parse(&p.dump().unwrap());
-        let c = plan_apps(&g, &apps, &mut moved);
+        let c = plan_apps(&g, &apps, None, &mut moved);
         assert_eq!(c.len(), 1);
-        assert!(plan_apps(&g, &apps, &mut moved).is_empty(), "planned once");
+        assert!(plan_apps(&g, &apps, None, &mut moved).is_empty(), "planned once");
         // PipeWire stopped answering before the move was made.
         retry_app_moves(&g, &c, &mut moved);
-        assert_eq!(plan_apps(&g, &apps, &mut moved), c, "planned again next round");
+        assert_eq!(plan_apps(&g, &apps, None, &mut moved), c, "planned again next round");
+    }
+
+    /// The surround output: into the channel picked, whichever that is by
+    /// then, and an app on it counts as in that channel.
+    #[test]
+    fn surround_plays_into_its_channel_and_its_apps_stay_on_it() {
+        let conf = std::env::temp_dir().join(format!("lantern-surround-{}.conf", std::process::id()));
+        let mut m = Mixer::default();
+        assert!(!m.fx.surround && m.layout(None, None).surround.is_none());
+        m.fx.surround = true;
+        assert_eq!(m.layout(None, None).surround, Some(4), "Game, unless another is picked");
+        pw_config::write_at(&conf, &m.layout(None, None)).unwrap();
+        let mut p = Pretend::new(Some(conf.clone()));
+        p.restart().unwrap();
+        let go = |p: &mut Pretend, m: &Mixer| {
+            let g = parse(&p.dump().unwrap());
+            apply_all(p, &plan(&g, m, None, None));
+            let g = parse(&p.dump().unwrap());
+            assert!(plan(&g, m, None, None).is_empty(), "it settles");
+            g.by_name(&format!("{}.out", pw_config::surround_route())).unwrap().sends_to.clone()
+        };
+        assert_eq!(go(&mut p, &m), [pw_config::channel_node(4)]);
+        // Another channel: at once, with no restart.
+        m.surround_to = 3;
+        assert_eq!(go(&mut p, &m), [pw_config::channel_node(2)]);
+        // That one is taken away: System, like its apps.
+        m.gone[3] = true;
+        assert_eq!((m.surround_channel(), go(&mut p, &m)), (Some(5), vec![pw_config::channel_node(5)]));
+        m.gone = vec![false; 9];
+        m.surround_to = 5;
+        go(&mut p, &m);
+        // A game that's put on it stays there, though it was on Game before.
+        let game = parse(&p.dump().unwrap()).apps().iter().find(|a| a.app == "Steam game").unwrap().id;
+        p.apply(&Change::Target { id: game, to: pw_config::surround_node() }).unwrap();
+        let g = parse(&p.dump().unwrap());
+        let a = g.nodes.iter().find(|n| n.id == game).unwrap();
+        assert_eq!((app_channel(a), app_heard_in(a, &m)), (None, Some(4)));
+        let apps = |c| BTreeMap::from([("Steam game".to_string(), c)]);
+        assert!(plan_apps(&g, &apps(4), m.surround_channel(), &mut vec![]).is_empty());
+        // One kept on another channel stays too, unless only the default
+        // output put it there.
+        assert!(plan_apps(&g, &apps(2), m.surround_channel(), &mut vec![]).is_empty());
+        p.apply(&Change::Default(Some(pw_config::surround_node()))).unwrap();
+        let g = parse(&p.dump().unwrap());
+        assert!(plan_apps(&g, &apps(4), m.surround_channel(), &mut vec![]).is_empty());
+        assert_eq!(plan_apps(&g, &apps(2), m.surround_channel(), &mut vec![]), [Change::Target { id: game, to: pw_config::channel_node(2) }]);
+        // Not linked anywhere yet: it waits for the next look.
+        let mut early = g.clone();
+        early.nodes.iter_mut().find(|n| n.id == game).unwrap().sends_to.clear();
+        let mut moved = vec![];
+        assert!(plan_apps(&early, &apps(2), m.surround_channel(), &mut moved).is_empty() && !moved.contains(&g.nodes.iter().find(|n| n.id == game).unwrap().serial));
+        // Its channel was added back and isn't loaded yet: another one.
+        p.graph.nodes.retain(|n| n.name != pw_config::channel_node(4));
+        assert_eq!(go(&mut p, &m), [pw_config::channel_node(5)]);
+        let _ = std::fs::remove_file(&conf);
+        // It comes back as saved, and an odd channel is left out.
+        m.surround_to = 7;
+        assert_eq!(Mixer::from_json(&m.to_json()), m);
+        for odd in [0, 1, 9, 99] {
+            assert_eq!(Mixer::from_json(&json!({ "surround": true, "surroundTo": odd })).surround_to, 5);
+        }
     }
 
     #[test]
@@ -2284,11 +2404,11 @@ mod tests {
         // A game plays, and is handled (it has no channel of its own).
         let g = parse(&format!("[{}]", app(77, 1200, "Steam game")));
         assert_eq!(g.nodes[0].serial, 1200);
-        assert!(plan_apps(&g, &apps, &mut moved).is_empty());
+        assert!(plan_apps(&g, &apps, None, &mut moved).is_empty());
         // It stops, and the music player at once gets the same id: it's a
         // new app all the same, so it goes to its channel.
         let g = parse(&format!("[{}]", app(77, 1201, "Music player")));
-        assert_eq!(plan_apps(&g, &apps, &mut moved), vec![Change::Target { id: 77, to: pw_config::channel_node(2) }]);
+        assert_eq!(plan_apps(&g, &apps, None, &mut moved), vec![Change::Target { id: 77, to: pw_config::channel_node(2) }]);
         // A PipeWire without serials falls back to the id.
         let g = parse(r#"[{"id":9,"type":"PipeWire:Interface:Node","info":{"props":{"node.name":"y"}}}]"#);
         assert_eq!(g.nodes[0].serial, 9);

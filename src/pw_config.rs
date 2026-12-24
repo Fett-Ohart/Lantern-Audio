@@ -55,6 +55,9 @@ pub struct Layout {
     /// Channels the person took away, in `CHANNELS` order (never the mic):
     /// they aren't made at all. Empty means none are.
     pub gone: Vec<bool>,
+    /// The surround output is wanted, and plays into this channel (a place in
+    /// `CHANNELS`).
+    pub surround: Option<usize>,
 }
 
 /// How many other inputs (a capture card, a second mic) can be channels.
@@ -140,7 +143,7 @@ impl Layout {
                 (0..CHANNELS.len()).map(|c| r.as_bytes().get(c) == Some(&b'1')).collect()
             })
             .collect();
-        Self { channel_names: channel_names.to_vec(), sends, mic, listen_on, port: PortRoutes::default(), gone: Vec::new() }
+        Self { channel_names: channel_names.to_vec(), sends, mic, listen_on, port: PortRoutes::default(), gone: Vec::new(), surround: None }
     }
 }
 
@@ -157,6 +160,17 @@ pub fn mix_node(m: usize) -> String {
 /// The mic that apps like OBS or a voice chat app pick for a mix (not Your mix).
 pub fn mix_mic_node(m: usize) -> String {
     format!("{PREFIX}mic.{}", MIXES[m])
+}
+
+/// The output that takes 7.1 sound, for games: heard in a channel, as if from
+/// speakers all around (src/surround.rs). Only there while it's turned on.
+pub fn surround_node() -> String {
+    format!("{PREFIX}surround")
+}
+/// The loopback that takes it into its channel. Without the extras' helper
+/// PipeWire itself mixes the eight channels down to two on the way.
+pub fn surround_route() -> String {
+    format!("{PREFIX}route.surround")
 }
 
 /// Where an unticked route's sound goes: nowhere anyone listens.
@@ -234,9 +248,17 @@ fn channel_name(l: &Layout, i: usize) -> String {
 /// A null sink. `extra` are more `key = value` lines (fixed text, never
 /// what the person types).
 fn null_sink(node: &str, description: &str, class: &str, extra: &[&str]) -> String {
+    null_sink_with(node, description, class, STEREO, extra)
+}
+
+const STEREO: &str = "FL FR";
+/// The order src/surround.rs has them in.
+const SURROUND: &str = "FL FR FC LFE RL RR SL SR";
+
+fn null_sink_with(node: &str, description: &str, class: &str, places: &str, extra: &[&str]) -> String {
     let extra: String = extra.iter().map(|l| format!("      {l}\n")).collect();
     format!(
-        "  {{ factory = adapter\n    args = {{\n      factory.name = support.null-audio-sink\n      node.name = {}\n      node.description = {}\n      media.class = {class}\n      audio.position = [ FL FR ]\n      monitor.channel-volumes = true\n      node.virtual = true\n      object.linger = true\n{extra}    }}\n  }}\n",
+        "  {{ factory = adapter\n    args = {{\n      factory.name = support.null-audio-sink\n      node.name = {}\n      node.description = {}\n      media.class = {class}\n      audio.position = [ {places} ]\n      monitor.channel-volumes = true\n      node.virtual = true\n      object.linger = true\n{extra}    }}\n  }}\n",
         quoted(node),
         quoted(description)
     )
@@ -300,7 +322,11 @@ pub fn render(l: &Layout) -> String {
     // Where a channel's sound comes out after its extras (EQ and so on), and
     // where the Stream mix's goes in for its limiter. Only used while
     // Lantern Audio is running and has some on (src/fx.rs).
-    for id in crate::fx::all_ids() {
+    let surround = l.surround.filter(|c| (1..CHANNELS.len()).contains(c) && !gone(*c));
+    if surround.is_some() {
+        objects += &null_sink_with(&surround_node(), "Surround (Lantern Audio)", "Audio/Sink", SURROUND, &[]);
+    }
+    for id in crate::fx::all_ids().filter(|id| *id != crate::fx::SURROUND || surround.is_some()) {
         objects += &null_sink(&crate::fx::sink(id), "Channel extras (Lantern Audio)", MIX_CLASS, &[]);
     }
     objects += &null_sink(&off_node(), "Unticked routes (Lantern Audio)", MIX_CLASS, &[]);
@@ -330,6 +356,9 @@ pub fn render(l: &Layout) -> String {
     // Every mix but Your mix shows up as a mic for other apps to record.
     for (m, name) in MIX_NAMES.iter().enumerate().skip(1) {
         modules += &mix_mic(m, name);
+    }
+    if let Some(c) = surround {
+        modules += &loopback(&surround_route(), "Surround to its channel (Lantern Audio)", &surround_node(), true, &channel_node(c));
     }
     // Your mix to the listening device (or nowhere until there is one; the
     // app moves it while it runs).
@@ -745,6 +774,28 @@ mod tests {
         s.matches(what).count()
     }
 
+    /// The surround output is only there while it's wanted, takes 7.1, and
+    /// plays into one channel that's there.
+    #[test]
+    fn the_surround_output_is_there_only_while_its_on() {
+        let mut l = layout();
+        let ours = |t: &str| [surround_node(), surround_route(), crate::fx::sink(crate::fx::SURROUND)].map(|n| t.contains(&n));
+        assert_eq!(ours(&render(&l)), [false; 3]);
+        l.surround = Some(4);
+        let t = render(&l);
+        assert_eq!(ours(&t), [true; 3]);
+        assert_eq!(t.matches("audio.position = [ FL FR FC LFE RL RR SL SR ]").count(), 1);
+        // Never into the mic's place, or a channel that isn't there.
+        for c in [0, CHANNELS.len()] {
+            l.surround = Some(c);
+            assert_eq!(ours(&render(&l)), [false; 3]);
+        }
+        l.surround = Some(4);
+        l.gone = vec![false; 8];
+        l.gone[4] = true;
+        assert_eq!(ours(&render(&l)), [false; 3]);
+    }
+
     #[test]
     fn the_studios_second_port_is_parked_until_picked() {
         let mut l = Layout::from_routes(&[], &[], None, None);
@@ -1072,6 +1123,7 @@ mod tests {
         let mut l = layout();
         l.mic = Some("pretend_mic".into());
         l.listen_on = Some("pretend_headphones".into());
+        l.surround = Some(4);
         l.port = PortRoutes {
             out_mix: Some(1),
             out_to: Some("pretend_studio_link_out".into()),

@@ -8,6 +8,8 @@
 //   the maths, and plays the result into another of Lantern's own sinks.
 //   Both ends run at the sound system's own rate, in the same beat, so a
 //   lane adds one beat of delay at most.
+//   The surround output's lane reads eight channels; the maths leaves two at
+//   the start of the piece it's given.
 // - An ear only listens (to the mic, for "is someone talking?"). Nothing it
 //   hears is kept or played.
 //
@@ -22,7 +24,7 @@ extern "C" {
 using lantern_fx_run = void (*)(void *ctx, float *samples, std::size_t frames, std::uint32_t rate);
 void *lantern_fx_new();
 void lantern_fx_free(void *fx);
-void *lantern_fx_lane(void *fx, const char *id, const char *from, const char *to, lantern_fx_run run, void *ctx);
+void *lantern_fx_lane(void *fx, const char *id, const char *from, const char *to, std::uint32_t channels, lantern_fx_run run, void *ctx);
 void *lantern_fx_ear(void *fx, const char *from, lantern_fx_run hear, void *ctx);
 int lantern_fx_alive(void *piece);
 void lantern_fx_drop(void *fx, void *piece);
@@ -40,6 +42,7 @@ void lantern_fx_store_free(void *s);
 
 namespace {
 constexpr std::uint32_t kChannels = 2;
+constexpr std::uint32_t kSurround = 8;
 // More than two of PipeWire's longest beats.
 constexpr std::size_t kFrames = 1 << 15;
 
@@ -93,7 +96,7 @@ void lantern_fx_store_free(void *s) { delete static_cast<Ring *>(s); }
 
 void *lantern_fx_new() { return nullptr; }
 void lantern_fx_free(void *) {}
-void *lantern_fx_lane(void *, const char *, const char *, const char *, lantern_fx_run, void *) { return nullptr; }
+void *lantern_fx_lane(void *, const char *, const char *, const char *, std::uint32_t, lantern_fx_run, void *) { return nullptr; }
 void *lantern_fx_ear(void *, const char *, lantern_fx_run, void *) { return nullptr; }
 int lantern_fx_alive(void *) { return 0; }
 void lantern_fx_drop(void *, void *) {}
@@ -114,10 +117,10 @@ struct Piece {
     pw_stream *plays = nullptr;
     lantern_fx_run run = nullptr;
     void *ctx = nullptr;
-    std::uint32_t channels = kChannels;
+    std::uint32_t channels = kChannels; // of the reading end
     std::atomic<std::uint32_t> rate{48000};
     std::atomic<bool> dead{false};
-    std::vector<float> work = std::vector<float>(kFrames * kChannels);
+    std::vector<float> work;
     Ring ring;
 };
 
@@ -221,8 +224,14 @@ pw_stream *open_end(Fx *fx, Piece *p, const std::string &group, const std::strin
     spa_audio_info_raw info{};
     info.format = SPA_AUDIO_FORMAT_F32;
     // No rate: the sound system's own, whatever it is.
-    info.channels = p->channels;
-    if (p->channels == 2) {
+    std::uint32_t channels = reads ? p->channels : kChannels;
+    info.channels = channels;
+    if (channels == kSurround) {
+        // The order src/surround.rs has them in.
+        const std::uint32_t places[kSurround] = {SPA_AUDIO_CHANNEL_FL, SPA_AUDIO_CHANNEL_FR, SPA_AUDIO_CHANNEL_FC, SPA_AUDIO_CHANNEL_LFE,
+                                                 SPA_AUDIO_CHANNEL_RL, SPA_AUDIO_CHANNEL_RR, SPA_AUDIO_CHANNEL_SL, SPA_AUDIO_CHANNEL_SR};
+        for (std::uint32_t i = 0; i < kSurround; i++) info.position[i] = places[i];
+    } else if (channels == 2) {
         info.position[0] = SPA_AUDIO_CHANNEL_FL;
         info.position[1] = SPA_AUDIO_CHANNEL_FR;
     } else {
@@ -268,13 +277,15 @@ void lantern_fx_free(void *handle) {
     delete fx;
 }
 
-void *lantern_fx_lane(void *handle, const char *id, const char *from, const char *to, lantern_fx_run run, void *ctx) {
+void *lantern_fx_lane(void *handle, const char *id, const char *from, const char *to, std::uint32_t channels, lantern_fx_run run, void *ctx) {
     auto *fx = static_cast<Fx *>(handle);
-    if (!fx || !id || !from || !to || !run) return nullptr;
+    if (!fx || !id || !from || !to || !run || (channels != kChannels && channels != kSurround)) return nullptr;
     auto &a = api();
     auto *p = new Piece;
     p->run = run;
     p->ctx = ctx;
+    p->channels = channels;
+    p->work.resize(kFrames * channels);
     std::string group = std::string("lantern_audio.fxrun.") + id;
     a.lock(fx->loop);
     // The playing end first: the reading end hands its sound to it.
@@ -298,6 +309,7 @@ void *lantern_fx_ear(void *handle, const char *from, lantern_fx_run hear, void *
     p->run = hear;
     p->ctx = ctx;
     p->channels = 1;
+    p->work.resize(kFrames);
     a.lock(fx->loop);
     p->reads = open_end(fx, p, "lantern_audio.fxrun.ear", "lantern_audio.fxrun.ear.in", "Hears when you talk (Lantern Audio)", from, true, false);
     a.unlock(fx->loop);

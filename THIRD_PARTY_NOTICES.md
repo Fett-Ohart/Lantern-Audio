@@ -15,6 +15,8 @@ GPL-3.0-or-later program (checked 2026-12-15):
 | Qt 6 (system library, not in this repo; bundled only in the AppImage) | LGPL-3.0 | Yes |
 | snow and spake2 (`crates/snow`, `crates/spake2`), Lantern Link's lock | MIT OR Apache-2.0 | Yes (either one) |
 | sha2 (`crates/sha2`), checksums for firmware backups (and used by the lock) | MIT OR Apache-2.0 | Yes (either one) |
+| nnnoiseless (`crates/nnnoiseless`), background noise removal | BSD-3-Clause | Yes (its notice is kept) |
+| SADIE II ear data (`assets/surround`), surround sound for headphones | Apache-2.0 | Yes (version 3) |
 | Every Rust library below | MIT, Apache-2.0, Unlicense, Zlib, Unicode-3.0, BSD-3-Clause | Yes (Apache-2.0 fits GPL version 3, not version 2; BSD-3-Clause keeps its notice) |
 
 Our own changes to a copied library stay under that library's license, so
@@ -65,6 +67,26 @@ licenses (MIT OR Apache-2.0, Copyright (c) 2006-2009 Graydon Hoare,
 crates/sha2/LICENSE-MIT and crates/sha2/LICENSE-APACHE, and
 crates/sha2/UPSTREAM.md). The lock's libraries use the same copy.
 
+## Background noise removal (nnnoiseless)
+
+"Remove background noise" on a channel uses nnnoiseless 0.5.2 by Joe Neeman,
+a Rust version of Xiph's RNNoise with its trained model, copied into
+`crates/nnnoiseless` (BSD-3-Clause, Copyright Joe Neeman, Mozilla,
+Jean-Marc Valin, Xiph.Org Foundation and Mark Borgerding). The license text
+is in crates/nnnoiseless/COPYING and must ship with every build; what we
+changed is in crates/nnnoiseless/UPSTREAM.md.
+
+## Surround sound for headphones (SADIE II)
+
+`assets/surround/sadie-ii-d1.f32` is a small part of the SADIE II Database by
+the AudioLab, Department of Electronic Engineering, University of York:
+measurements of how sound from 7 directions reaches the two ears of a dummy
+head. Copyright 2018, University of York, licensed under the Apache License,
+Version 2.0 (assets/surround/LICENSE-APACHE, which must ship with every
+build). Cal Armstrong, Lewis Thresh and Gavin Kearney,
+https://doi.org/10.5281/zenodo.12092466. We took 7 of its 8802 directions and
+turned them all down by the same amount; see assets/surround/UPSTREAM.md.
+
 ## Lantern Link's lock (snow and spake2)
 
 Lantern Link locks the pairing and the sound with two well-known libraries,
@@ -108,6 +130,7 @@ that file, the texts above and this file with Lantern Audio's own license
 
 | Library | Version | License | Source |
 |---|---|---|---|
+| adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | https://github.com/oyvindln/adler2 |
 | aho-corasick | 1.1.5 | Unlicense OR MIT | https://github.com/BurntSushi/aho-corasick |
 | anstream | 1.0.1 | MIT OR Apache-2.0 | https://github.com/rust-cli/anstyle.git |
 | aead | 0.6.1 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits |
@@ -140,6 +163,7 @@ that file, the texts above and this file with Lantern Audio's own license
 | convert_case | 0.6.0 | MIT | https://github.com/rutrum/convert-case |
 | cpufeatures | 0.2.17 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils |
 | cpufeatures | 0.3.2 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils |
+| crc32fast | 1.5.6 | MIT OR Apache-2.0 | https://github.com/srijs/rust-crc32fast |
 | crossbeam-deque | 0.8.8 | MIT OR Apache-2.0 | https://github.com/crossbeam-rs/crossbeam |
 | crossbeam-epoch | 0.9.21 | MIT OR Apache-2.0 | https://github.com/crossbeam-rs/crossbeam |
 | crossbeam-utils | 0.8.23 | MIT OR Apache-2.0 | https://github.com/crossbeam-rs/crossbeam |
@@ -172,6 +196,7 @@ that file, the texts above and this file with Lantern Audio's own license
 | event-listener-strategy | 0.5.4 | Apache-2.0 OR MIT | https://github.com/smol-rs/event-listener-strategy |
 | fastrand | 2.5.0 | Apache-2.0 OR MIT | https://github.com/smol-rs/fastrand |
 | find-msvc-tools | 0.1.18 | MIT OR Apache-2.0 | https://github.com/rust-lang/cc-rs |
+| flate2 | 1.1.11 | MIT OR Apache-2.0 | https://github.com/rust-lang/flate2-rs (our copy: crates/flate2) |
 | flume | 0.12.0 | Apache-2.0/MIT | https://github.com/zesterer/flume |
 | foldhash | 0.2.0 | Zlib | https://github.com/orlp/foldhash |
 | futures-core | 0.3.34 | MIT OR Apache-2.0 | https://github.com/rust-lang/futures-rs |
@@ -201,8 +226,10 @@ that file, the texts above and this file with Lantern Audio's own license
 | lock_api | 0.4.14 | MIT OR Apache-2.0 | https://github.com/Amanieu/parking_lot |
 | log | 0.4.35 | MIT OR Apache-2.0 | https://github.com/rust-lang/log |
 | memchr | 2.8.4 | Unlicense OR MIT | https://github.com/BurntSushi/memchr |
+| miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 | https://github.com/Frommi/miniz_oxide |
 | nix | 0.32.0 | MIT | https://github.com/nix-rust/nix |
 | nusb | 0.2.7 | Apache-2.0 OR MIT | https://github.com/kevinmehall/nusb |
+| nnnoiseless | 0.5.2 | BSD-3-Clause | https://github.com/jneem/nnnoiseless (our copy: crates/nnnoiseless) |
 | once_cell | 1.21.4 | MIT OR Apache-2.0 | https://github.com/matklad/once_cell |
 | oneshot | 0.2.1 | MIT OR Apache-2.0 | https://github.com/faern/oneshot |
 | parking | 2.2.1 | Apache-2.0 OR MIT | https://github.com/smol-rs/parking |
@@ -230,6 +257,7 @@ that file, the texts above and this file with Lantern Audio's own license
 | serde_json | 1.0.157 | MIT OR Apache-2.0 | https://github.com/serde-rs/json |
 | sha2 | 0.10.9 | MIT OR Apache-2.0 | https://github.com/RustCrypto/hashes |
 | shlex | 2.0.1 | MIT OR Apache-2.0 | https://github.com/comex/rust-shlex |
+| simd-adler32 | 0.3.10 | MIT | https://github.com/mcountryman/simd-adler32 |
 | slab | 0.4.12 | MIT | https://github.com/tokio-rs/slab |
 | spin | 0.9.9 | MIT | https://github.com/mvdnes/spin-rs.git |
 | static_assertions | 1.1.0 | MIT OR Apache-2.0 | https://github.com/nvzqz/static-assertions-rs |
