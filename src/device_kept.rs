@@ -39,6 +39,16 @@ impl qobject::DeviceHub {
         }
     }
 
+    pub fn sim_kept_full(self: Pin<&mut Self>) -> bool {
+        if beacn_lib::sim::current().is_none() {
+            return false;
+        }
+        let active = self.hub().shown_profiles().active_name().to_string();
+        let k = Kept { profile: String::new(), kind: crate::device_api::DeviceKind::Mic, active, full: true };
+        self.set_kept_json(QString::from(&kept_json(&k)));
+        true
+    }
+
     pub fn sim_replug(self: Pin<&mut Self>, serial: &QString) -> bool {
         let (Some(bus), Some(dev)) = (beacn_lib::sim::current(), sim_device(&serial.to_string())) else { return false };
         let spec = dev.spec();

@@ -330,6 +330,12 @@ pub mod qobject {
         #[qinvokable]
         fn sim_replug(self: Pin<&mut DeviceHub>, serial: &QString) -> bool;
 
+        /// Self-test only: show the note that a Mic's own settings couldn't
+        /// be kept because the profile list is full (the list itself is
+        /// checked in `src/hub.rs`'s tests). False without simulated USB.
+        #[qinvokable]
+        fn sim_kept_full(self: Pin<&mut DeviceHub>) -> bool;
+
         // ---- src/lights_out.rs ----
 
         /// The person's choice: light rings off when Lantern Audio closes.
