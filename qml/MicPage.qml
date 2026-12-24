@@ -23,6 +23,13 @@ Item {
     onTabChanged: Qt.callLater(page.dropHiddenFocus)
     function dropHiddenFocus() { if (Window.activeFocusItem !== null && !Window.activeFocusItem.visible) page.forceActiveFocus() }
     readonly property bool studio: DeviceHub.current_kind === "studio"
+    // The Mic's no-driver mode (USB compliance mode), for consoles and
+    // phones. Firmware 1.2.0.188 and newer has it.
+    readonly property bool hasNoDriver: ({ r: DeviceHub.revision, v: DeviceHub.has("mic.driverless") }).v
+    // Waiting for a yes: 1 to turn on, 0 to turn off, -1 none.
+    property int askNoDriver: -1
+    onVisibleChanged: if (!visible) askNoDriver = -1
+    Connections { target: DeviceHub; function onCurrent_idChanged() { page.askNoDriver = -1 } }
 
     DevicePicker { id: picker; title: qsTr("Mic"); kinds: ["mic", "studio"]; devices: page.devices }
 
@@ -195,6 +202,55 @@ Item {
                 help: qsTr("Adds extra-deep bass under your voice for a fuller, radio-style sound.")
                 title: qsTr("Deep bass"); onKey: "subwoofer.on"; group: "subwoofer"; width: implicitWidth; height: implicitHeight
                 Row { Knob { key: "subwoofer.amount" } }
+            }
+            Section {
+                id: noDriverSec
+                objectName: "section:nodriver"
+                visible: page.hasNoDriver && !page.studio
+                title: qsTr("Consoles and phones"); experimental: true
+                help: qsTr("A games console or a phone can't install Beacn's driver. No-driver mode is meant to let the Mic work with them as a plain USB mic. Lantern Audio never changes this by itself: profiles, Reset and the device check leave it as it is.")
+                width: Math.min(voiceFlow.width, 520); height: implicitHeight
+                Column {
+                    spacing: 10
+                    width: noDriverSec.width - 28
+                    Txt {
+                        objectName: "nodriver:note"
+                        width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim
+                        text: qsTr("Not tried on a real Mic yet. If something here doesn't work, a bug report helps.")
+                    }
+                    Toggle {
+                        objectName: "nodriver:switch"
+                        label: qsTr("No-driver mode")
+                        checked: ({ r: DeviceHub.revision, v: DeviceHub.value("mic.driverless") }).v === 1
+                        onToggled: (on) => page.askNoDriver = on ? 1 : 0
+                    }
+                    // Changing it makes the Mic show up afresh, so it's
+                    // asked about first.
+                    Panel {
+                        objectName: "nodriver:ask"; inset: true
+                        visible: page.askNoDriver >= 0
+                        width: parent.width; height: noDriverAsk.height + 24
+                        Column {
+                            id: noDriverAsk
+                            x: 12; y: 12; spacing: 10; width: parent.width - 24
+                            Txt {
+                                width: parent.width; wrapMode: Text.Wrap
+                                text: (page.askNoDriver === 1 ? qsTr("Turn no-driver mode on? ") : qsTr("Turn no-driver mode off? "))
+                                      + qsTr("The Mic may disconnect for a moment and come back, so anything using it can lose your voice for a few seconds.")
+                                      + (page.askNoDriver === 0 ? qsTr(" A console or phone may stop working with the Mic until it's turned back on.") : "")
+                            }
+                            Row {
+                                spacing: 8
+                                PillButton {
+                                    objectName: "nodriver:yes"; primary: true
+                                    text: page.askNoDriver === 1 ? qsTr("Turn it on") : qsTr("Turn it off")
+                                    onClicked: { DeviceHub.set_value("mic.driverless", page.askNoDriver); page.askNoDriver = -1 }
+                                }
+                                PillButton { objectName: "nodriver:no"; text: qsTr("Keep it as it is"); onClicked: page.askNoDriver = -1 }
+                            }
+                        }
+                    }
+                }
             }
             Section {
                 help: qsTr("Cleans out steady background noise, like a fan or hum, while you talk.")

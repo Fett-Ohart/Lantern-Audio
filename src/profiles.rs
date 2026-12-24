@@ -210,11 +210,12 @@ fn kind_from_code(code: &str) -> Option<DeviceKind> {
 /// (the project owner's choice, Dec 16 2026). src/hub.rs raises headphones gently and
 /// asks before a profile turns phantom power on.
 ///
-/// Driverless mode on the Studio's second port isn't kept: it changes how
-/// the port shows up on the other computer, not how anything sounds, so a
-/// profile switch must never flip it.
+/// Driverless mode on the Studio's second port and the Mic's no-driver mode
+/// aren't kept (`beacn_model::USB_MODES`): they change how the device shows
+/// up over USB, not how anything sounds, so a profile switch must never
+/// flip them.
 pub fn keepable(kind: DeviceKind, key: &str) -> bool {
-    spec_for(kind, key).is_some() && !crate::beacn_model::SHOW_ONLY.contains(&key) && key != "studio.driverless"
+    spec_for(kind, key).is_some() && !crate::beacn_model::SHOW_ONLY.contains(&key) && !crate::beacn_model::USB_MODES.contains(&key)
 }
 
 /// Read one profile from JSON, keeping only known settings with valid

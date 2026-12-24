@@ -56,6 +56,12 @@ pub struct Entry {
 /// no such setting.
 pub const APP_KEPT: &[&str] = &["mic.mute", "headphones.tuning", "headphones.tuning.low", "headphones.tuning.high"];
 
+/// Settings that change how the device shows up over USB (to a console,
+/// phone or second computer), not how anything sounds. Only their own
+/// question changes them: profiles don't keep them, and neither a group
+/// reset nor the device check ever sends them.
+pub const USB_MODES: [&str; 2] = ["studio.driverless", "mic.driverless"];
+
 /// Settings Lantern Audio reads and shows but doesn't change. Changes to
 /// these are refused and profiles don't keep them. Empty since the Studio's
 /// second-port settings became changeable (Experimental, Dec 23 2026); kept
@@ -157,6 +163,11 @@ fn all_entries(kind: DeviceKind, v: VersionNumber) -> Vec<Entry> {
         e("mic.output_gain", "Headphones.MicOutputGain", Num),
         e("eq.mode", "EQMicrophone.Mode", Choice(VIEWS)),
     ];
+    if !studio {
+        // Only firmware 1.2.0.188 and newer has it; `entries` leaves it out
+        // for older firmware.
+        out.push(e("mic.driverless", "Headphones.MicClassCompliant", Bool));
+    }
     if studio {
         out.push(e("studio.phantom", "MicSetup.StudioPhantomPower", Bool));
         out.extend([

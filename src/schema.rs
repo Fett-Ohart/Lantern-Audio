@@ -190,6 +190,12 @@ fn voice_specs(studio: bool) -> Vec<SettingSpec> {
         f("mic.output_gain", "Level to the computer", "mic", 0.0, 12.0, 0.5, "dB", 0.0),
         b("mic.mute", "Mute", "mic", false),
     ];
+    if !studio {
+        // USB compliance mode: the Mic works on a console or phone without
+        // a driver. Experimental until a real Mic has been tried. Off is
+        // the Mic's own way, which a computer with Beacn's app uses.
+        v.push(b("mic.driverless", "No-driver mode for consoles and phones", "usb", false));
+    }
     if studio {
         v.push(b("studio.phantom", "Phantom power (48 V)", "mic", false));
         // The Studio's second USB port (Beacn calls it "Link"): a second
@@ -399,9 +405,12 @@ mod tests {
 
     #[test]
     fn studio_has_everything_the_mic_has() {
-        for s in specs_for(DeviceKind::Mic) {
+        // But for the Mic's no-driver mode: the Studio's is on its second
+        // port (studio.driverless).
+        for s in specs_for(DeviceKind::Mic).iter().filter(|s| s.key != "mic.driverless") {
             assert!(spec_for(DeviceKind::Studio, s.key).is_some(), "{}", s.key);
         }
+        assert!(spec_for(DeviceKind::Studio, "mic.driverless").is_none());
     }
 
     #[test]

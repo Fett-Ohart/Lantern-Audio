@@ -2216,6 +2216,35 @@ Item {
         step("", function () {
             check("a device that matches the profile says nothing", DeviceHub.kept_json === "" && !shown(find("devicekept")), DeviceHub.kept_json)
             check("the kept profile can be deleted", DeviceHub.delete_profile("On device: Mic"))
+            DeviceHub.select(win.devices.find((d) => d.serial === st.ownMic).id)
+            win.page = 3; st.pageItem(3).tab = 0
+        })
+        wait(); wait()
+        // The Mic's no-driver mode (USB compliance mode).
+        step("no-driver mode on the Mic page", function () {
+            var mp = st.pageItem(3), sec = findIn(mp, "section:nodriver"), sw = findIn(mp, "nodriver:switch")
+            check("the Mic offers no-driver mode, tagged experimental", shown(sec) && sec.experimental && shown(findIn(mp, "nodriver:note")))
+            check("it's off, the Mic's own way", sw && !sw.checked && v("mic.driverless") === 0)
+            sw.flip()
+            check("turning it on asks first and changes nothing yet", shown(findIn(mp, "nodriver:ask")) && v("mic.driverless") === 0)
+            findIn(mp, "nodriver:no").clicked()
+            check("keeping it as it is changes nothing", !shown(findIn(mp, "nodriver:ask")) && v("mic.driverless") === 0)
+            sw.flip()
+            findIn(mp, "nodriver:yes").clicked()
+            check("saying yes turns it on", v("mic.driverless") === 1 && !shown(findIn(mp, "nodriver:ask")) && sw.checked)
+            check("a Reset of the Mic's settings leaves it", DeviceHub.reset_group("usb") === 0 && v("mic.driverless") === 1)
+            DeviceHub.save_profiles()
+            check("profiles never keep it", diagnostics.saved_profiles().indexOf("mic.driverless") < 0)
+        })
+        wait(); wait()
+        step("", function () {
+            var mp = st.pageItem(3)
+            findIn(mp, "nodriver:switch").flip()
+            findIn(mp, "nodriver:yes").clicked()
+            check("and off again", v("mic.driverless") === 0)
+            DeviceHub.select(win.devices.find((d) => d.kind === "studio").id)
+            check("a Studio doesn't show it", !shown(findIn(mp, "section:nodriver")))
+            win.page = 1
             check("the Mic can be unplugged", DeviceHub.sim_unplug(st.ownMic))
         })
         waitFor("and it's gone", function () { return !win.devices.some((d) => d.serial === st.ownMic) })

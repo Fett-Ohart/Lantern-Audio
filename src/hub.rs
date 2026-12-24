@@ -1749,9 +1749,9 @@ impl Hub {
         let values: Vec<(String, f64)> = specs_for(kind)
             .iter()
             .filter(|s| s.group == group && keys.contains(&s.key))
-            // Driverless mode changes how the Studio's second port shows up
-            // on the other computer; only its own question changes it.
-            .filter(|s| s.key != "mic.mute" && s.key != "studio.driverless")
+            // Driverless and no-driver mode change how the device shows up
+            // over USB; only their own question changes them.
+            .filter(|s| s.key != "mic.mute" && !crate::beacn_model::USB_MODES.contains(&s.key))
             .filter(|s| self.aim(id, s.key).is_some_and(|v| v != s.default) || self.read(id, s.key).is_ok_and(|v| v != s.default))
             .map(|s| (s.key.to_string(), s.default))
             .collect();
@@ -2901,6 +2901,25 @@ mod tests {
         settle(&mut h);
         h.reset_group("usb:1-1", "link").unwrap();
         assert_eq!(h.read("usb:1-1", "studio.driverless"), Ok(0.0));
+    }
+
+    #[test]
+    fn a_mic_s_no_driver_mode_is_changed_only_by_hand() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.create_profile("Other").unwrap();
+        h.write("usb:1-1", "mic.driverless", 1.0).unwrap();
+        settle(&mut h);
+        assert!(!h.shown_profiles().active().values(DeviceKind::Mic).iter().any(|(k, _)| k == "mic.driverless"), "never in a profile");
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        assert!(!h.take_outbox().iter().any(|o| o.change.key == "mic.driverless"), "a profile switch leaves it");
+        assert_eq!(h.reset_group("usb:1-1", "usb"), Ok(0), "a reset leaves it");
+        assert_eq!(h.read("usb:1-1", "mic.driverless"), Ok(1.0));
+        // A Mic coming in with it on isn't holding a setting of its own to keep.
+        h.usb_gone("usb:1-1");
+        h.usb_found(real("1-2", DeviceKind::Mic), Some(mic_with(&[("mic.driverless", 1.0)])));
+        assert_eq!(h.take_kept(), None);
+        assert_eq!(h.read("usb:1-2", "mic.driverless"), Ok(1.0));
     }
 
     /// Another headphone type, or an EQ band going on, can be much louder at

@@ -1376,6 +1376,32 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_mic_s_no_driver_mode_is_read_and_can_be_changed_through_the_guard() {
+        let _t = sim_turn();
+        let bus = sim::install();
+        let mic = bus.plug(parse_sim_list("mic").remove(0));
+        let (w, rx) = watch();
+        let (d, st) = found_with_settings(&until_settled(&rx)).remove(0);
+        let st = st.unwrap();
+        assert_eq!(st.read("mic.driverless"), Some(0.0), "off is the Mic's own way");
+        w.write(vec![change(&st, &d.id, "mic.driverless", 1.0, 1)]);
+        let (_, a) = next_sent(&rx);
+        assert!(a[0].result.is_ok(), "{a:?}");
+        let key = beacn_model::sim_register_for(DeviceKind::Mic, st.firmware, "mic.driverless", 1.0).unwrap().0;
+        assert_eq!(mic.register(key), Some([0, 0, 0, 0]), "the compliance mode");
+        assert!(mic.sent().iter().all(|p| beacn_lib::guard::classify(p) != beacn_lib::guard::PacketClass::Unknown));
+        w.write(vec![change(&st, &d.id, "mic.driverless", 0.0, 2)]);
+        assert!(next_sent(&rx).1[0].result.is_ok());
+        assert_eq!(mic.register(key), Some([2, 0, 0, 0]), "the Mic's own mode again");
+        sim::uninstall();
+        // Firmware before 1.2.0.188 doesn't have it.
+        let before = beacn_lib::version::VersionNumber(1, 2, 0, 100);
+        assert!(!beacn_model::has_key(DeviceKind::Mic, before, "mic.driverless"));
+        assert!(beacn_model::has_key(DeviceKind::Mic, beacn_lib::MIC_CLASS_COMPLIANT_VERSION, "mic.driverless"));
+        assert!(!beacn_model::has_key(DeviceKind::Studio, beacn_lib::MIC_CLASS_COMPLIANT_VERSION, "mic.driverless"));
+    }
+
+    #[test]
     fn changes_reach_the_device_and_are_confirmed() {
         let _t = sim_turn();
         let bus = sim::install();
