@@ -627,6 +627,20 @@ pub struct MixState {
     pub locked_up: bool,
 }
 
+/// Every program known to work on a real Mix sends pictures made of whole
+/// 8 by 8 blocks with full colour detail (4:4:4). Nobody knows what a real one
+/// does with another kind, so here it counts as broken.
+fn simple_blocks(jpeg: &[u8]) -> bool {
+    let mut at = 2;
+    while let Some([0xff, marker, l1, l0]) = jpeg.get(at..at + 4) {
+        if *marker == 0xc0 {
+            return jpeg.get(at + 5..at + 19).is_some_and(|f| f[1] % 8 == 0 && f[3] % 8 == 0 && [f[6], f[9], f[12]] == [0x11; 3]);
+        }
+        at += 2 + u16::from_be_bytes([*l1, *l0]) as usize;
+    }
+    false
+}
+
 impl MixState {
     /// The colour of one spot on the screen.
     pub fn pixel(&self, x: usize, y: usize) -> [u8; 3] {
@@ -684,6 +698,7 @@ impl MixState {
         let (w, h) = (i.width as usize, i.height as usize);
         if i.pixel_format != jpeg_decoder::PixelFormat::RGB24
             || i.coding_process == jpeg_decoder::CodingProcess::DctProgressive
+            || !simple_blocks(jpeg)
             || x + w > SCREEN.0
             || y + h > SCREEN.1
         {

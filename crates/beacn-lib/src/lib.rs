@@ -14,6 +14,8 @@ pub mod types;
 pub mod version;
 
 pub use flume;
+// Lantern Audio change: for checking our own pictures.
+pub use jpeg_decoder;
 use log::debug;
 // Lantern Audio: the whole nusb, for the read-only firmware backup.
 pub use nusb;

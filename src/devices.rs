@@ -24,7 +24,7 @@ fn friendly(t: DeviceType) -> &'static str {
     }
 }
 
-fn find_all() -> Vec<(DeviceLocation, DeviceType)> {
+pub(crate) fn find_all() -> Vec<(DeviceLocation, DeviceType)> {
     let mut out = vec![];
     for (locs, t) in [
         (get_beacn_mic_devices().wait(), DeviceType::BeacnMic),

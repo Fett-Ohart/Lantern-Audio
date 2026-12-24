@@ -134,6 +134,9 @@ const PING_EVERY: Duration = Duration::from_secs(10);
 /// The open devices, by the app's id for them.
 static OPEN: Mutex<BTreeMap<String, Arc<MixOut>>> = Mutex::new(BTreeMap::new());
 
+/// Turns of a knob heard this soon after opening are left out.
+pub const FIRST_TURNS: Duration = Duration::from_millis(900);
+
 /// Held while a device is being opened, so letting go of them all can't miss
 /// one that's halfway.
 static OPENING: Mutex<()> = Mutex::new(());
@@ -179,8 +182,15 @@ impl MixLink {
         let (serial, firmware) = (dev.get_serial(), dev.get_version().to_string());
         let out = Arc::new(MixOut::new());
         let _ = std::thread::Builder::new().name("lantern-mix-in".into()).spawn(move || {
+            let woke = Instant::now();
             // Ends when the device closes.
             for i in input_rx.iter() {
+                // Nobody knows if a Mix adds up turns made while nothing was
+                // listening. Turned up a lot then, it would jump loud now.
+                if matches!(i, Interactions::DialChanged(..)) && woke.elapsed() < FIRST_TURNS {
+                    log::debug!("left out a turn from before the Mix was ready");
+                    continue;
+                }
                 on_input(match i {
                     Interactions::DialChanged(d, n) => MixInput::Turn(d as u8, n),
                     Interactions::ButtonPress(b, s) => MixInput::Button(b as u8, s == ButtonState::Press),
@@ -340,7 +350,7 @@ mod tests {
     use std::sync::mpsc;
 
     /// A small one-colour JPEG, made with the app's own drawing code.
-    fn block(rgb: u32, w: i32, h: i32) -> Arc<Vec<u8>> {
+    fn block(rgb: u32, w: usize, h: usize) -> Arc<Vec<u8>> {
         Arc::new(crate::mix_draw::plain_block(rgb, w, h).expect("a picture"))
     }
 
@@ -391,7 +401,9 @@ mod tests {
         assert!(near(r, 0xc0) && near(g, 0x20) && near(b, 0x40), "{r} {g} {b}");
         assert_eq!(dev.mix().pixel(100, 100), [0; 3], "the rest of the screen is left alone");
 
-        until("input is listened for", || dev.is_claimed());
+        // Turns the device had saved up are left out; later ones count.
+        dev.turn(1, 90);
+        std::thread::sleep(FIRST_TURNS);
         dev.turn(2, -3);
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(MixInput::Turn(2, -3)));
         dev.button(Buttons::Audience1, true);
