@@ -1289,6 +1289,27 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_past_the_limit_is_never_started() {
+        use crate::controller::messages::Message;
+        let _t = turn();
+        let bus = install();
+        let dev = bus.plug(SimSpec::new(DeviceType::BeacnMix));
+        let (d, _health) = open_mix(&dev, None);
+        let Message::Image(x, y, small) = big_picture() else { unreachable!() };
+        let mut jpeg = small.to_vec();
+        while jpeg.len() <= crate::guard::MAX_PICTURE {
+            let mut comment = vec![0xff, 0xfe, 0xff, 0x00];
+            comment.resize(2 + 0xff00, b'x');
+            jpeg.splice(2..2, comment);
+        }
+        let before = dev.sent().iter().filter(|p| p.len() == 1024).count();
+        assert!(d.handle_message(Message::Image(x, y, Arc::new(jpeg))).wait().is_err());
+        assert_eq!(dev.sent().iter().filter(|p| p.len() == 1024).count(), before);
+        assert!(d.handle_message(Message::Image(x, y, small)).wait().is_ok(), "one within it still goes");
+        uninstall();
+    }
+
+    #[test]
     fn a_failed_input_poll_never_cuts_a_picture_off() {
         let _t = turn();
         let bus = install();

@@ -297,6 +297,15 @@ impl Graph {
     pub fn beacn_output(&self) -> Option<&Node> {
         self.outputs().into_iter().find(|n| n.name.starts_with("alsa_output.") && is_beacn(n) && !is_link_node(n))
     }
+    /// The headphones, or the mic, of the Beacn device with this serial. With
+    /// only one Beacn device in the sound system it's that one, whatever its
+    /// name says; with more and no match, none, rather than the wrong one.
+    pub fn output_of(&self, serial: &str) -> Option<&Node> {
+        one_of(self.outputs().into_iter().filter(|n| n.name.starts_with("alsa_output.") && is_beacn(n)).collect(), serial)
+    }
+    pub fn mic_of(&self, serial: &str) -> Option<&Node> {
+        one_of(beacn_mics(self).collect(), serial)
+    }
     /// The Studio's second-port output (`out` true) or input for a Link
     /// channel (1 to 4).
     pub fn studio_link(&self, out: bool, channel: u8) -> Option<&Node> {
@@ -313,6 +322,13 @@ impl Graph {
 fn same_mic(a: &str, b: &str) -> bool {
     let device = |n: &str| n.rsplit_once('.').map_or(n, |(d, _)| d).to_string();
     device(a) == device(b)
+}
+
+fn one_of<'a>(nodes: Vec<&'a Node>, serial: &str) -> Option<&'a Node> {
+    // PipeWire writes anything but plain letters and digits as "_".
+    let plain: String = serial.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '.' { c } else { '_' }).collect();
+    let named = nodes.iter().copied().find(|n| !plain.is_empty() && n.name.contains(&format!("_{plain}-")));
+    named.or_else(|| nodes.first().copied().filter(|_| nodes.len() == 1))
 }
 
 fn props_str(p: &Value, key: &str) -> String {
@@ -717,7 +733,11 @@ impl Mixer {
         // too. That's done on the channels going into them, not on those
         // mics themselves: a mic muted in the desktop's own sound settings
         // must stay muted. (Your mix and the Stream mix are muted in `plan`.)
-        let main = mix >= 2 && self.is_quiet(0, 0) && self.routed(mix, ch);
+        // Your mix and the Stream mix too: a Studio's second port and
+        // Lantern Link take their sound before that mute.
+        // Unmuted again for just one of the two, Main Out keeps voice chat or
+        // the recordings muted by themselves.
+        let main = self.routed(mix, ch) && (self.is_quiet(0, 0) || (mix >= 2 && self.is_quiet(0, only)));
         (level, muted || main || self.gone[ch] || self.is_quiet(ch, 0) || (only > 0 && self.is_quiet(ch, only)))
     }
 
@@ -1261,13 +1281,12 @@ pub fn fades(g: &Graph, changes: &mut Vec<Change>) -> Vec<Fade> {
     out
 }
 
-/// While Your mix is still playing on the device it's moving away from
-/// (`leaving`), take a rise in its level out of `changes`: headphones never
-/// get the speakers' louder level. True while it's still there.
-pub fn hold_raise(g: &Graph, changes: &mut Vec<Change>, leaving: Option<&str>) -> bool {
-    let Some(old) = leaving else { return false };
+/// While Your mix still plays on any device but the one picked (`listen`),
+/// take a rise in its level out of `changes`: headphones never get the
+/// speakers' louder level. True while it's still there.
+pub fn hold_raise(g: &Graph, changes: &mut Vec<Change>, listen: Option<&str>) -> bool {
     let Some(n) = g.by_name(&format!("{PREFIX}listen.out")) else { return false };
-    if !n.sends_to.iter().any(|t| t == old) {
+    if !n.sends_to.iter().any(|t| Some(t.as_str()) != listen && !t.starts_with(PREFIX)) {
         return false;
     }
     changes.retain(|c| !matches!(c, Change::Level { id, level } if *id == n.id && n.level.is_none_or(|l| *level > l)));
@@ -2196,11 +2215,20 @@ mod tests {
         let g = parse(&p.dump().unwrap());
         let muted = |name: &str| g.by_name(name).unwrap().muted == Some(true);
         assert!(muted(&format!("{PREFIX}listen.out")) && muted(&pw_config::mix_mic_node(1)));
-        for (mix, name) in MIXES.iter().enumerate().skip(2) {
+        for (mix, name) in MIXES.iter().enumerate() {
             for (ch, ch_name) in CHANNELS.iter().enumerate().filter(|(ch, _)| m.routed(mix, ch + 1)) {
                 assert!(muted(&format!("{PREFIX}route.{ch_name}.{name}.out")), "channel {ch} into {name}");
             }
         }
+        // Your mix back by itself: voice chat stays silent.
+        m.quiet[0] = "0011".into();
+        m.stream_muted[0] = true;
+        sync(&mut p, &m);
+        let g = parse(&p.dump().unwrap());
+        let muted = |name: &str| g.by_name(name).unwrap().muted == Some(true);
+        assert!(!muted(&format!("{PREFIX}listen.out")) && !muted(&format!("{PREFIX}route.music.you.out")));
+        assert!(muted(&pw_config::mix_mic_node(1)) && muted(&format!("{PREFIX}route.mic.voicechat.out")) && muted(&format!("{PREFIX}route.mic.rec2.out")));
+        m.stream_muted[0] = false;
         m.quiet[0] = "0000".into();
         sync(&mut p, &m);
         let g = parse(&p.dump().unwrap());
@@ -2274,16 +2302,19 @@ mod tests {
         let raises = |c: &[Change]| c.iter().any(|c| matches!(c, Change::Level { id, .. } if *id == n.id));
         let mut c = plan(&g, &m, None, Some(&new));
         assert!(raises(&c));
-        assert!(hold_raise(&g, &mut c, Some(&old)));
+        assert!(hold_raise(&g, &mut c, Some(&new)));
         assert!(!raises(&c) && c.iter().any(|c| matches!(c, Change::Target { id, .. } if *id == n.id)), "only the move");
         c.iter().for_each(|c| p.apply(c).unwrap());
         let g = parse(&p.dump().unwrap());
         let mut c = plan(&g, &m, None, Some(&new));
-        assert!(!hold_raise(&g, &mut c, Some(&old)) && raises(&c), "then the level");
+        assert!(!hold_raise(&g, &mut c, Some(&new)) && raises(&c), "then the level");
+        // Picked away and picked again before it had moved: still held.
+        let mut c = plan(&g, &m, None, Some("a_third_one"));
+        assert!(hold_raise(&g, &mut c, Some("a_third_one")) && !raises(&c));
         // Quieter never waits.
         m.you[0] = 0.1;
         let mut c = plan(&g, &m, None, Some(&old));
-        assert!(hold_raise(&g, &mut c, Some(&new)) && raises(&c));
+        assert!(hold_raise(&g, &mut c, Some(&old)) && raises(&c));
     }
 
     #[test]
@@ -3225,6 +3256,17 @@ mod tests {
     }
 
     #[test]
+    fn a_test_plays_on_the_picked_beacn_device() {
+        let out = |s: &str| node(&format!("alsa_output.usb-Beacn_{s}-00.analog-stereo"), "Audio/Sink");
+        let g = Graph { nodes: vec![out("Mic_AB_12"), out("Studio_CD34")], ..Graph::default() };
+        assert!(g.output_of("CD34").unwrap().name.contains("Studio"));
+        assert!(g.output_of("AB 12").unwrap().name.contains("Mic"));
+        assert!(g.output_of("").is_none() && g.output_of("D34").is_none(), "never a guess between two");
+        let one = Graph { nodes: vec![out("Mic_AB12")], ..Graph::default() };
+        assert!(one.output_of("something else").is_some());
+    }
+
+    #[test]
     fn the_second_port_is_never_taken_for_the_headphones_or_the_mic() {
         let mut p = Pretend::new(None);
         let g = parse(&p.dump().unwrap());
@@ -3273,7 +3315,7 @@ mod tests {
         // A choice with no Studio there goes nowhere.
         let mut gone = g.clone();
         gone.nodes.retain(|n| !is_link_node(n));
-        assert_eq!(saved.port_routes(&gone).out_ends(), (pw_config::off_node(), pw_config::off_node()));
+        assert_eq!(saved.port_routes(&gone).out_ends(), (pw_config::no_output_node(), pw_config::off_node()));
         assert_eq!(saved.port_routes(&gone).in_ends(), (pw_config::no_mic_node(), pw_config::off_node()));
     }
 

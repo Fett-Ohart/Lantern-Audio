@@ -131,6 +131,7 @@ pub mod msg {
         "You already have 100 profiles, the most Lantern Audio keeps. Delete some, then restore again.";
     pub const SNAPSHOT_NAME_EMPTY: &str = "Give the snapshot a name.";
     pub const SNAPSHOT_NAME_TAKEN: &str = "This profile already has a snapshot with that name.";
+    pub const SNAPSHOT_NAME_KEPT: &str = "Lantern Audio uses that name itself. Pick another one.";
     pub const SNAPSHOT_GONE: &str = "That snapshot isn't there any more.";
     pub const SNAPSHOT_EMPTY: &str = "There's nothing to save yet. Plug in your Beacn device first.";
     pub const TOO_MANY_SNAPSHOTS: &str = "This profile has as many snapshots as it can keep (20). Delete one first.";
@@ -148,6 +149,8 @@ pub struct Restored {
     pub added: usize,
     /// Profiles in the backup that didn't fit, because the list was full.
     pub left_out: usize,
+    /// Snapshots of the added profiles that didn't fit.
+    pub snapshots_left_out: usize,
 }
 
 /// All profiles and which one is active.
@@ -200,6 +203,12 @@ fn clean_once(raw: &str) -> String {
     // Looks at neighbours, so emoji and words that need a joiner keep it.
     let kept = crate::app_settings::drop_invisible(spaced);
     kept.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Whether this is the name of the snapshot Lantern takes by itself, however
+/// it's written.
+fn is_automatic(name: &str) -> bool {
+    name.to_lowercase() == BEFORE_GOING_BACK.to_lowercase()
 }
 
 fn kind_from_code(code: &str) -> Option<DeviceKind> {
@@ -584,7 +593,10 @@ impl ProfileStore {
         if p.snapshot(&name).is_some() {
             return Err(msg::SNAPSHOT_NAME_TAKEN);
         }
-        if p.snapshots.iter().filter(|s| s.name != BEFORE_GOING_BACK).count() >= MAX_SNAPSHOTS {
+        if is_automatic(&name) {
+            return Err(msg::SNAPSHOT_NAME_KEPT);
+        }
+        if p.snapshots.iter().filter(|s| !is_automatic(&s.name)).count() >= MAX_SNAPSHOTS {
             return Err(msg::TOO_MANY_SNAPSHOTS);
         }
         if all >= MAX_ALL_SNAPSHOTS {
@@ -602,7 +614,7 @@ impl ProfileStore {
     pub fn go_back(&mut self, name: &str, now: u64) -> Result<&Profile, &'static str> {
         let p = &mut self.profiles[self.active];
         let kinds = p.snapshots[p.snapshot(name).ok_or(msg::SNAPSHOT_GONE)?].kinds.clone();
-        p.snapshots.retain(|s| s.name != BEFORE_GOING_BACK);
+        p.snapshots.retain(|s| !is_automatic(&s.name));
         p.snapshots.push(Snapshot { name: BEFORE_GOING_BACK.into(), made: now, kinds: p.kinds.clone() });
         p.kinds.extend(kinds);
         self.dirty = true;
@@ -662,7 +674,7 @@ impl ProfileStore {
             return Err(msg::NOT_A_BACKUP);
         }
         let list = v.get("profiles").and_then(Value::as_array).ok_or(msg::NOT_A_BACKUP)?;
-        let (mut added, mut left_out) = (0, 0);
+        let (mut added, mut left_out, mut snapshots_left_out) = (0, 0, 0);
         for mut p in list.iter().filter_map(profile_from_json) {
             if self.profiles.len() >= MAX_PROFILES {
                 left_out += 1;
@@ -679,7 +691,9 @@ impl ProfileStore {
             p.from_device = None;
             // Snapshots come along while there's room for them.
             let have: usize = self.profiles.iter().map(|p| p.snapshots.len()).sum();
-            p.snapshots.truncate(MAX_ALL_SNAPSHOTS.saturating_sub(have));
+            let room = MAX_ALL_SNAPSHOTS.saturating_sub(have);
+            snapshots_left_out += p.snapshots.len().saturating_sub(room);
+            p.snapshots.truncate(room);
             self.profiles.push(p);
             added += 1;
         }
@@ -690,7 +704,7 @@ impl ProfileStore {
             return Err(msg::FULL_FOR_RESTORE);
         }
         self.dirty |= added > 0;
-        Ok(Restored { added, left_out })
+        Ok(Restored { added, left_out, snapshots_left_out })
     }
 }
 
@@ -793,6 +807,31 @@ mod tests {
         s.switch(FIRST_PROFILE).unwrap();
         s.delete_snapshot("Good sound").unwrap();
         assert_eq!(s.delete_snapshot("Good sound"), Err(msg::SNAPSHOT_GONE));
+    }
+
+    #[test]
+    fn the_automatic_snapshots_name_is_kept_for_it() {
+        let mut s = ProfileStore::default();
+        s.record(DeviceKind::Mic, "mic.gain", 10.0);
+        assert_eq!(s.take_snapshot("before GOING back", 1), Err(msg::SNAPSHOT_NAME_KEPT));
+    }
+
+    #[test]
+    fn a_restore_says_which_snapshots_didnt_fit() {
+        let d = tmp();
+        let file = d.join("backup.json");
+        let mut s = ProfileStore::default();
+        s.record(DeviceKind::Mic, "mic.gain", 10.0);
+        for i in 0..5 {
+            s.take_snapshot(&format!("S{i}"), 1).unwrap();
+        }
+        s.backup(&file).unwrap();
+        let mut left = 0;
+        while s.profiles.iter().map(|p| p.snapshots.len()).sum::<usize>() < MAX_ALL_SNAPSHOTS {
+            left = s.restore(&file).unwrap().snapshots_left_out;
+        }
+        assert_eq!(left, 5 * s.profiles.len() - MAX_ALL_SNAPSHOTS);
+        assert_eq!(s.restore(&file).unwrap(), Restored { added: 1, left_out: 0, snapshots_left_out: 5 });
     }
 
     #[test]
@@ -976,7 +1015,7 @@ mod tests {
         assert_eq!(s.names().len(), MAX_PROFILES);
         // Room for one: one added, two left out.
         s.delete("P5").unwrap();
-        assert_eq!(s.restore(&file), Ok(Restored { added: 1, left_out: 2 }));
+        assert_eq!(s.restore(&file), Ok(Restored { added: 1, left_out: 2, snapshots_left_out: 0 }));
         assert_eq!(s.names().len(), MAX_PROFILES);
     }
 
@@ -1044,7 +1083,7 @@ mod tests {
         assert!(!text.contains("serial"), "backups hold no serial numbers");
 
         let mut b = ProfileStore::in_memory(&["Stream"]);
-        assert_eq!(b.restore(&file), Ok(Restored { added: 2, left_out: 0 }));
+        assert_eq!(b.restore(&file), Ok(Restored { added: 2, left_out: 0, snapshots_left_out: 0 }));
         assert_eq!(b.names(), vec!["Stream", FIRST_PROFILE, "Stream (2)"]);
         assert_eq!(b.active_name(), "Stream", "restoring doesn't switch profiles");
         b.switch("Stream (2)").unwrap();
@@ -1089,7 +1128,7 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(s.restore(&hostile), Ok(Restored { added: 1, left_out: 0 }));
+        assert_eq!(s.restore(&hostile), Ok(Restored { added: 1, left_out: 0, snapshots_left_out: 0 }));
         s.switch("Fine").unwrap();
         assert_eq!(s.active().values(DeviceKind::Mic), vec![("mic.gain".into(), 10.0), ("mic.mute".into(), 1.0)]);
         assert_eq!(s.active().kinds.len(), 1);
@@ -1173,7 +1212,7 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(s.restore(&file), Ok(Restored { added: 2, left_out: 0 }));
+        assert_eq!(s.restore(&file), Ok(Restored { added: 2, left_out: 0, snapshots_left_out: 0 }));
         assert_eq!(s.names(), vec!["Stream", "Stream (2)", "Night"]);
     }
 

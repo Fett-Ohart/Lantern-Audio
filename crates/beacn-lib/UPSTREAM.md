@@ -67,3 +67,4 @@ folder fed 506,880 made-up replies (every message type 0x00-0x20, every
 key byte, five odd values, four device types, three firmware versions)
 through `decode_reply`; none crashed. This checks only that odd replies
 don't close the app, not that normal replies decode correctly.
+- src/controller/common.rs, device/runner.rs, device/messenger.rs, mod.rs (December 24, 2026): a picture past the guard's size limit is refused before its first piece goes out (the guard would refuse its end, and a half-sent picture can lock the device). The time limits for sending a picture, and for finishing one that was cut off, now count between pieces too, so a slow device can't hold up closing. `open_controller` isn't there in a browser build, where its permission can't work. Tested (`a_picture_past_the_limit_is_never_started`).

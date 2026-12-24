@@ -41,8 +41,22 @@ Popup {
     // gets it back when it's plugged in again.
     function prepare() { usedOn = DeviceHub.current_id; DeviceHub.lend_for_test() }
     function putBack() { if (usedOn !== "") { DeviceHub.end_test(usedOn); usedOn = "" } }
-    function example() { prepare(); EarTest.example(SoundHub.beacn_output(), DeviceHub.ear_eq(), pretend) }
-    function start() { prepare(); if (EarTest.start(SoundHub.beacn_output(), DeviceHub.ear_eq(), pretend)) { step = "run"; heardButton.forceActiveFocus() } }
+    // No beep before the device has really taken all of that ("example" or
+    // "start" waits here until then).
+    property string waitsFor: ""
+    function example() { prepare(); waitsFor = "example"; whenReady() }
+    function start() { prepare(); waitsFor = "start"; whenReady() }
+    function whenReady() {
+        var ready = waitsFor === "" ? -1 : DeviceHub.test_ready()
+        if (ready < 0) return
+        var what = waitsFor
+        waitsFor = ""
+        if (ready === 0) { putBack(); EarTest.not_set_up(); return }
+        var output = SoundHub.beacn_output(DeviceHub.current_serial())
+        if (what === "example") EarTest.example(output, DeviceHub.ear_eq(), pretend)
+        else if (EarTest.start(output, DeviceHub.ear_eq(), pretend)) { step = "run"; heardButton.forceActiveFocus() }
+    }
+    Timer { interval: 50; repeat: true; running: box.opened && box.waitsFor !== ""; onTriggered: box.whenReady() }
     function finish() {
         putBack()
         shown = JSON.parse(EarTest.compare(EarTest.results()))
@@ -54,7 +68,7 @@ Popup {
         nameError.text = DeviceHub.save_tuning(nameInput.text, EarTest.results())
         if (nameError.text === "") close()
     }
-    onClosed: { EarTest.stop(); putBack() }
+    onClosed: { waitsFor = ""; EarTest.stop(); putBack() }
     Connections { target: Qt.application; function onAboutToQuit() { box.close() } }
     Connections {
         target: DeviceHub

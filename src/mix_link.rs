@@ -148,6 +148,11 @@ impl MixOut {
         (self.generation, self.rounds.load(Ordering::SeqCst))
     }
 
+    /// Leave out a picture still waiting for this part.
+    pub fn forget(&self, part: u8) {
+        lock(&self.wanted).pictures.remove(&part);
+    }
+
     /// Ask for the connection to close, without waiting.
     fn ask_to_close(&self) {
         lock(&self.wanted).close = true;

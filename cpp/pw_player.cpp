@@ -83,20 +83,31 @@ constexpr auto kPatience = std::chrono::seconds(3);
 struct Links {
     std::string target;
     std::map<std::uint32_t, std::string> nodes;
-    std::map<std::uint32_t, std::pair<std::uint32_t, std::uint32_t>> links; // from, to
+    struct Link { std::uint32_t from, to, port; };
+    std::map<std::uint32_t, Link> links;
+    // Left and right outputs, and the node each is on.
+    std::map<std::uint32_t, std::uint32_t> sides;
 
     bool there() const {
         for (auto &n : nodes) if (n.second == target) return true;
         return false;
     }
-    // Linked to the target, and to nothing else.
+    // Linked to the target, both sides of it, and to nothing else.
     bool right(std::uint32_t me) const {
         bool any = false;
         for (auto &l : links) {
-            if (l.second.first != me) continue;
-            auto to = nodes.find(l.second.second);
+            if (l.second.from != me) continue;
+            auto to = nodes.find(l.second.to);
             if (to == nodes.end() || to->second != target) return false;
             any = true;
+        }
+        // A side with no link of its own would play to nobody. (A stream to
+        // a one-channel output has no left and right.)
+        for (auto &s : sides) {
+            if (s.second != me) continue;
+            bool linked = false;
+            for (auto &l : links) linked = linked || l.second.port == s.first;
+            if (!linked) return false;
         }
         return any;
     }
@@ -130,6 +141,11 @@ struct Player {
         // What there is to play waits until the way is right.
         if (!open.load()) {
             std::memset(out, 0, sizeof(float) * kChannels * frames);
+            // What was stopped is over: nobody hears it fade.
+            if (leaving) {
+                now.clear();
+                leaving = false;
+            }
             return;
         }
         for (std::uint32_t i = 0; i < frames; i++) {
@@ -189,7 +205,12 @@ void on_global(void *data, std::uint32_t id, std::uint32_t, const char *type, st
         const char *name = spa_dict_lookup(props, PW_KEY_NODE_NAME);
         p->seen.nodes[id] = name ? name : "";
     } else if (std::strcmp(type, PW_TYPE_INTERFACE_Link) == 0) {
-        p->seen.links[id] = {number(PW_KEY_LINK_OUTPUT_NODE), number(PW_KEY_LINK_INPUT_NODE)};
+        p->seen.links[id] = {number(PW_KEY_LINK_OUTPUT_NODE), number(PW_KEY_LINK_INPUT_NODE), number(PW_KEY_LINK_OUTPUT_PORT)};
+    } else if (std::strcmp(type, PW_TYPE_INTERFACE_Port) == 0) {
+        const char *way = spa_dict_lookup(props, PW_KEY_PORT_DIRECTION);
+        const char *side = spa_dict_lookup(props, PW_KEY_AUDIO_CHANNEL);
+        if (!way || !side || std::strcmp(way, "out") != 0 || (std::strcmp(side, "FL") != 0 && std::strcmp(side, "FR") != 0)) return;
+        p->seen.sides[id] = number(PW_KEY_NODE_ID);
     } else {
         return;
     }
@@ -198,7 +219,7 @@ void on_global(void *data, std::uint32_t id, std::uint32_t, const char *type, st
 
 void on_global_remove(void *data, std::uint32_t id) {
     auto *p = static_cast<Player *>(data);
-    if (p->seen.nodes.erase(id) + p->seen.links.erase(id) > 0) look(p);
+    if (p->seen.nodes.erase(id) + p->seen.links.erase(id) + p->seen.sides.erase(id) > 0) look(p);
 }
 
 const pw_registry_events &registry_events() {
@@ -379,8 +400,8 @@ void lantern_player_where(void *handle, char *out, std::size_t size) {
     std::uint32_t me = p->stream ? a.stream_node(p->stream) : PW_ID_ANY;
     std::string to;
     for (auto &l : p->seen.links) {
-        if (l.second.first != me) continue;
-        auto n = p->seen.nodes.find(l.second.second);
+        if (l.second.from != me) continue;
+        auto n = p->seen.nodes.find(l.second.to);
         to += (to.empty() ? "" : ", ") + (n == p->seen.nodes.end() ? "an unknown node" : n->second);
     }
     const char *state = p->state == PW_STREAM_STATE_ERROR ? "error" : p->state == PW_STREAM_STATE_CONNECTING ? "connecting"
@@ -398,13 +419,15 @@ void *lantern_player_offline() {
     return p;
 }
 
-// Tell an offline player about a node ("n"), a link ("l") or something gone
-// ("r"), then say whether sound is let out (1), and whether it ended (2).
+// Tell an offline player about a node ("n"), a link ("l", with the port it's
+// from as its name), a left or right output ("p", `from` a node) or something
+// gone ("r"), then say whether sound is let out (1), and whether it ended (2).
 int lantern_player_tell(void *handle, char what, std::uint32_t id, std::uint32_t from, std::uint32_t to, const char *name) {
     auto *p = static_cast<Player *>(handle);
     if (what == 'n') p->seen.nodes[id] = name;
-    if (what == 'l') p->seen.links[id] = {from, to};
-    if (what == 'r') { p->seen.nodes.erase(id); p->seen.links.erase(id); }
+    if (what == 'l') p->seen.links[id] = {from, to, name && *name ? static_cast<std::uint32_t>(std::strtoul(name, nullptr, 10)) : PW_ID_ANY};
+    if (what == 'p') p->seen.sides[id] = from;
+    if (what == 'r') { p->seen.nodes.erase(id); p->seen.links.erase(id); p->seen.sides.erase(id); }
     if (what == 't') p->seen.target = name;
     look_as(p, 7);
     return (p->open.load() ? 1 : 0) | (p->dead.load() ? 2 : 0);

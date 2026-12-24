@@ -44,6 +44,9 @@ pub struct ScanBackend {
     /// last confirmed, and the number of the newest change sent.
     in_flight: HashMap<(String, String), (Option<Value>, u64)>,
     next_seq: u64,
+    /// Changes queued now go out only once these have been taken (see
+    /// [`Outgoing::after`]).
+    after: Vec<u64>,
     outbox: Vec<Outgoing>,
     notice: Option<String>,
     events: Vec<DeviceEvent>,
@@ -57,6 +60,9 @@ pub struct Outgoing {
     /// Numbers changes so an answer to an older one is never mistaken for
     /// the newest.
     pub seq: u64,
+    /// The numbers of the changes that turn a volume down first. Unless the
+    /// device took every one, this change isn't sent: it could be loud.
+    pub after: Vec<u64>,
 }
 
 /// What the USB thread says about one change it sent.
@@ -312,7 +318,7 @@ impl DeviceBackend for ScanBackend {
         self.next_seq += 1;
         let seq = self.next_seq;
         self.in_flight.insert(slot, (confirmed, seq));
-        self.outbox.push(Outgoing { id: id.to_string(), change, seq });
+        self.outbox.push(Outgoing { id: id.to_string(), change, seq, after: self.after.clone() });
         Ok(value)
     }
     fn poll(&mut self) -> Vec<DeviceEvent> {
@@ -861,6 +867,18 @@ impl Hub {
         }
     }
 
+    /// The settings of a device just before a check tries them. One that
+    /// wasn't read when the device was plugged in goes into the profile now,
+    /// so a check that's cut short can always be put right.
+    pub fn usb_before_check(&mut self, id: &str, now: DeviceSettings) {
+        let Some(dev) = self.scan.device(id).filter(|d| d.writable && d.problem.is_none()) else { return };
+        let Some(st) = self.scan.settings.get_mut(id).filter(|st| st.kind == now.kind) else { return };
+        for (path, v) in now.values {
+            st.values.entry(path).or_insert(v);
+        }
+        self.snapshot(&dev);
+    }
+
     /// A plain note about a change a device didn't take, once.
     pub fn take_notice(&mut self) -> Option<String> {
         self.scan.take_notice()
@@ -1250,6 +1268,17 @@ impl Hub {
         self.lent.contains_key(id)
     }
 
+    /// Whether the headphones are set up for the listening test yet: None
+    /// while a change is on its way or a volume is coming back up, false
+    /// when the device didn't take one.
+    pub fn test_ready(&self, id: &str) -> Option<bool> {
+        if self.ramp.iter().any(|r| r.id == id) || FOR_TEST.iter().any(|(k, _)| self.scan.waiting(id, k)) {
+            return None;
+        }
+        // One the device doesn't have can't spoil the test.
+        Some(FOR_TEST.iter().all(|(k, v)| self.read(id, k).map_or(true, |cur| (cur - v).abs() < 0.6)))
+    }
+
     // ---- Profiles ----
 
     /// The profiles a device's changes go into: pretend ones for pretend
@@ -1330,6 +1359,9 @@ impl Hub {
         let louder = values.iter().any(|(k, v)| jumps(k) && differs(k, *v).is_some() && self.is_heard(&dev.id, k));
         let voice = values.iter().any(|(k, v)| differs(k, *v).is_some_and(|cur| voice_jumps(k, cur, *v)));
         let mut dipped = vec![];
+        // What's turned down first, and the number of that change: what
+        // could be loud waits until the device has really taken it.
+        let mut turned_down: Vec<(&str, u64)> = vec![];
         for (key, needed) in [(LEVEL, louder), (MONITOR, voice)] {
             let Ok(cur) = self.read(&dev.id, key) else { continue };
             let Some(crate::schema::SpecKind::Float { min, .. }) = spec_for(dev.kind, key).map(|s| s.kind) else { continue };
@@ -1340,6 +1372,7 @@ impl Hub {
             let to = values.iter().find(|(k, _)| k == key).map(|(_, v)| *v).or_else(|| self.aim(&dev.id, key)).unwrap_or(cur);
             self.stop_rise(&dev.id, key);
             if self.put_one(&dev.id, key, (cur.min(to) - DIP_DB).max(min)).is_ok() {
+                turned_down.push((key, self.scan.next_seq));
                 self.start_rise(&dev.id, key, to);
                 dipped.push(key);
             }
@@ -1350,9 +1383,14 @@ impl Hub {
         let mut port_to = None;
         if port_on && let Ok(cur) = self.read(&dev.id, PORT_VOLUME) {
             port_to = Some(values.iter().find(|(k, _)| k == PORT_VOLUME).map_or(cur, |(_, v)| *v));
-            if cur > 0.0 && let Err(e) = self.write(&dev.id, PORT_VOLUME, 0.0) {
-                log::warn!("the second port couldn't be turned down first on {}: {e}", dev.id);
-                port_to = None;
+            if cur > 0.0 {
+                match self.write(&dev.id, PORT_VOLUME, 0.0) {
+                    Ok(_) => turned_down.push((PORT_VOLUME, self.scan.next_seq)),
+                    Err(e) => {
+                        log::warn!("the second port couldn't be turned down first on {}: {e}", dev.id);
+                        port_to = None;
+                    }
+                }
             }
         }
         for (key, v) in values {
@@ -1372,7 +1410,18 @@ impl Hub {
                 }
                 Ok(cur) if rises_gently(&key) && v > cur + RAMP_STEP_DB => self.start_rise(&dev.id, &key, v),
                 Ok(cur) if (cur - v).abs() > 1e-9 => {
-                    if let Err(e) = self.write(&dev.id, &key, v) {
+                    self.scan.after = turned_down
+                        .iter()
+                        .filter(|(quiet, _)| match *quiet {
+                            LEVEL => jumps(&key),
+                            MONITOR => voice_jumps(&key, cur, v),
+                            _ => key == PORT_HEARD,
+                        })
+                        .map(|(_, seq)| *seq)
+                        .collect();
+                    let written = self.write(&dev.id, &key, v);
+                    self.scan.after.clear();
+                    if let Err(e) = written {
                         log::warn!("{from:?}: {key} wasn't put on {}: {e}", dev.id);
                     }
                 }
@@ -1658,7 +1707,7 @@ impl Hub {
 
     /// Delete a listening test. A device using it goes back to the EQ
     /// without it first.
-    pub fn delete_tuning(&mut self, id: &str, tuning: u32) {
+    pub fn delete_tuning(&mut self, id: &str, tuning: u32) -> Result<(), &'static str> {
         let pretend = self.is_pretend(id);
         let using: Vec<String> = self
             .devices()
@@ -1671,7 +1720,7 @@ impl Hub {
             let (low, high) = (get(TUNING_KEYS[1]), get(TUNING_KEYS[2]));
             self.use_tuning(&dev, 0, low, high);
         }
-        self.tunings_mut(id).delete(tuning);
+        self.tunings_mut(id).delete(tuning)
     }
 
     /// Start raising one setting, and take the first step.
@@ -1795,26 +1844,43 @@ impl Hub {
             return;
         }
         let Rise { to, wrote, .. } = self.ramp[i].clone();
+        // What the device kept instead, when a step wasn't taken.
+        let mut stuck = None;
         let done = match self.read(id, key) {
             // The device didn't take the last step (it put the old level
             // back): stop, rather than ask again every step for ever. A
             // device's own rounding doesn't count.
-            Ok(cur) if wrote.is_some_and(|w| cur < w - 0.3) => true,
-            Ok(cur) if cur >= to => true,
+            Ok(cur) if wrote.is_some_and(|w| cur < w - 0.3) => {
+                stuck = Some(cur);
+                true
+            }
+            Ok(cur) if cur >= to || wrote.is_some_and(|w| w >= to) => true,
             Ok(cur) => {
                 let next = (cur + RAMP_STEP_DB).min(to);
                 match self.put_one(id, key, next) {
                     Ok(shown) => {
                         self.ramp[i].wrote = Some(shown);
-                        next >= to
+                        // The last step counts once the device has taken it.
+                        next >= to && !self.scan.waiting(id, key)
                     }
-                    Err(_) => true,
+                    Err(_) => {
+                        stuck = Some(cur);
+                        true
+                    }
                 }
             }
             Err(_) => true,
         };
         if done {
             self.stop_rise(id, key);
+            // The profile keeps what the device really holds, so the refused
+            // level isn't tried again at the next plug-in.
+            if let Some(cur) = stuck
+                && !self.is_lent(id, key)
+                && let Some(dev) = self.backend_for(id).ok().and_then(|b| b.device(id))
+            {
+                self.store_for(dev.pretend).record(dev.kind, key, cur);
+            }
         } else if let Some(dev) = self.backend_for(id).ok().and_then(|b| b.device(id)) {
             // The step's own change put the half-way level in the profile;
             // the profile still wants the level it's heading for.
@@ -3743,6 +3809,59 @@ mod tests {
         assert_eq!(h.read("usb:1-1", "headphones.level"), Ok(-6.0));
     }
 
+    /// The last step counts once the device has taken it, so another kind
+    /// never starts to rise beside it.
+    #[test]
+    fn the_last_step_of_a_rise_waits_for_the_device() {
+        let mut h = studio_hub();
+        h.write("usb:1-1", "headphones.level", -20.0).unwrap();
+        settle(&mut h);
+        h.start_rise("usb:1-1", "headphones.level", -18.0);
+        assert!(h.step_ramp(), "on its way");
+        for o in h.take_outbox() {
+            h.usb_sent(&o.id, vec![answer(&o)]);
+        }
+        assert!(!h.step_ramp());
+        assert_eq!(h.read("usb:1-1", "headphones.level"), Ok(-18.0));
+    }
+
+    /// The listening test waits until the device has taken its settings, and
+    /// doesn't start when it refused one.
+    #[test]
+    fn the_listening_test_waits_until_the_headphones_are_set_up() {
+        for takes in [true, false] {
+            let mut h = studio_hub();
+            h.write("usb:1-1", "headphones.monitor", -20.0).unwrap();
+            settle(&mut h);
+            h.lend_for_test("usb:1-1");
+            assert_eq!(h.test_ready("usb:1-1"), None);
+            for _ in 0..60 {
+                for o in h.take_outbox() {
+                    let mut a = answer(&o);
+                    if !takes && o.change.key == "headphones.monitor" {
+                        a.result = Err("no".into());
+                    }
+                    h.usb_sent(&o.id, vec![a]);
+                }
+                h.step_ramp();
+            }
+            assert_eq!(h.test_ready("usb:1-1"), Some(takes));
+        }
+    }
+
+    /// A setting first read just before a check goes into the profile.
+    #[test]
+    fn what_a_check_reads_first_is_kept() {
+        let mut h = studio_hub();
+        let mut now = h.scan.settings["usb:1-1"].clone();
+        let path = now.path_of("mic.gain").unwrap();
+        h.scan.settings.get_mut("usb:1-1").unwrap().values.remove(&path);
+        now.values.insert(path, 33.0.into());
+        h.usb_before_check("usb:1-1", now);
+        assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(33.0));
+        assert!(h.shown_profiles().active().values(DeviceKind::Studio).contains(&("mic.gain".into(), 33.0)));
+    }
+
     #[test]
     fn hearing_your_mic_rises_gently_too() {
         let mut h = studio_hub();
@@ -3832,7 +3951,7 @@ mod tests {
             h.switch_profile("Loud").unwrap();
             let out = h.take_outbox();
             assert_eq!(out[0].change.key, "headphones.level", "the volume goes down before anything else");
-            assert!(out.iter().any(|o| o.change.key == key));
+            assert_eq!(out.iter().find(|o| o.change.key == key).unwrap().after, [out[0].seq], "and has to be down first");
             assert_eq!(h.read("usb:1-1", "headphones.level"), Ok(-44.0));
             assert!(h.step_ramp(), "waits for that to arrive");
             assert_eq!(h.read("usb:1-1", "headphones.level"), Ok(-44.0));
@@ -3907,6 +4026,7 @@ mod tests {
         assert!(!h.ramping(), "the rise stopped");
         assert!(steps <= 3, "after the first refused step ({steps})");
         assert_eq!(h.read("usb:1-1", "headphones.level"), Ok(-40.0));
+        assert!(h.shown_profiles().active().values(DeviceKind::Studio).contains(&("headphones.level".into(), -40.0)), "not tried again at the next plug-in");
     }
 
     #[test]
@@ -4909,7 +5029,7 @@ mod tests {
         h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
         let_rise(&mut h);
         assert_eq!(all_gains(&h), tuned);
-        h.delete_tuning(id, t);
+        h.delete_tuning(id, t).unwrap();
         let_rise(&mut h);
         assert!(all_gains(&h).iter().all(|g| *g == (0.0, 0.0)));
         assert!(h.tunings(id).all().is_empty());

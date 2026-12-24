@@ -152,8 +152,8 @@ fn before_file() -> Option<std::path::PathBuf> {
     Some(crate::app_settings::settings_path()?.with_file_name("check-before.json"))
 }
 
-fn save_before(path: &std::path::Path, s: &crate::beacn_model::DeviceSettings) -> std::io::Result<()> {
-    let j = serde_json::json!({ "kind": s.kind.code(), "firmware": s.firmware.to_string(), "values": s.values });
+fn save_before(path: &std::path::Path, serial: &str, s: &crate::beacn_model::DeviceSettings) -> std::io::Result<()> {
+    let j = serde_json::json!({ "kind": s.kind.code(), "serial": serial, "firmware": s.firmware.to_string(), "values": s.values });
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -163,14 +163,16 @@ fn save_before(path: &std::path::Path, s: &crate::beacn_model::DeviceSettings) -
     std::fs::rename(&tmp, path)
 }
 
-fn load_before(path: &std::path::Path, kind: crate::device_api::DeviceKind) -> Option<crate::beacn_model::DeviceSettings> {
+/// The kept settings and the serial of the device they came from ("" when it
+/// wasn't kept).
+fn load_before(path: &std::path::Path, kind: crate::device_api::DeviceKind) -> Option<(String, crate::beacn_model::DeviceSettings)> {
     let j: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
     if j["kind"].as_str()? != kind.code() {
         return None;
     }
     let mut s = crate::beacn_model::DeviceSettings::new(kind, crate::beacn_model::parse_version(j["firmware"].as_str()?)?);
     s.values = j["values"].as_object()?.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-    Some(s)
+    Some((j["serial"].as_str().unwrap_or("").to_string(), s))
 }
 
 /// `lantern-audio check [settings|undo]`: the same check as the button on the
@@ -190,7 +192,10 @@ pub fn check(what: &str) -> Result<()> {
     let keep = before_file();
     if what == "undo" {
         let path = keep.ok_or_else(|| anyhow::anyhow!("There's no settings folder."))?;
-        let want = load_before(&path, kind).ok_or_else(|| anyhow::anyhow!("There's nothing to put back."))?;
+        let (serial, want) = load_before(&path, kind).ok_or_else(|| anyhow::anyhow!("There's nothing to put back."))?;
+        if !serial.is_empty() && serial != dev.get_serial() {
+            anyhow::bail!("Those settings came from another device. Plug that one in, with no other Beacn Mic or Studio, and run this again.");
+        }
         if want.firmware != dev.get_version() {
             anyhow::bail!("The device's firmware has changed since, so its settings weren't touched.");
         }
@@ -217,7 +222,7 @@ pub fn check(what: &str) -> Result<()> {
         kind,
         what == "settings",
         &mut |s| match &keep {
-            Some(p) => save_before(p, s).map_err(|e| log::warn!("couldn't keep the settings: {e}")).is_ok(),
+            Some(p) => save_before(p, &dev.get_serial(), s).map_err(|e| log::warn!("couldn't keep the settings: {e}")).is_ok(),
             None => false,
         },
         &|| stop.load(Ordering::SeqCst),
@@ -303,6 +308,18 @@ pub fn watch() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_kept_for_undo_say_whose_they_are() {
+        use crate::device_api::DeviceKind;
+        let path = std::env::temp_dir().join(format!("lantern-before-{}.json", std::process::id()));
+        let mut s = crate::beacn_model::DeviceSettings::new(DeviceKind::Mic, beacn_lib::version::VersionNumber(1, 3, 0, 0));
+        s.values.insert("x".into(), 1.into());
+        save_before(&path, "AB12", &s).unwrap();
+        assert_eq!(load_before(&path, DeviceKind::Mic), Some(("AB12".into(), s)));
+        assert_eq!(load_before(&path, DeviceKind::Studio), None);
+        std::fs::remove_file(&path).unwrap();
+    }
 
     #[test]
     fn the_udev_hint_is_only_for_access_errors() {

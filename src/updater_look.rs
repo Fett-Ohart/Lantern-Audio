@@ -206,15 +206,15 @@ pub fn run() -> Result<()> {
     // in its firmware mode. Held for the whole run.
     let Some(_mode) = crate::firmware_switch::ModeFlag::take() else { bail!("A firmware job is running.") };
     let Some((loc, kind)) = plugged().into_iter().next() else { bail!("No Beacn Mic or Studio is plugged in.") };
-    let read = || -> Result<(crate::beacn_model::DeviceSettings, String)> {
+    let read = || -> Result<(crate::beacn_model::DeviceSettings, Vec<String>, String)> {
         let dev = open_audio_device(loc.clone()).wait().map_err(|e| anyhow::anyhow!("{}", crate::usb_backend::plain_problem(&e)))?;
-        let (s, _, halt) = crate::gear_check::read_all(&*dev, kind, &|| false, &mut || {});
+        let (s, missing, halt) = crate::gear_check::read_all(&*dev, kind, &|| false, &mut || {});
         if let Some(h) = halt {
             bail!("{}", h.text());
         }
-        Ok((s, dev.get_version().to_string()))
+        Ok((s, missing, dev.get_version().to_string()))
     };
-    let (before, firmware) = read().context("Reading the device first")?;
+    let (before, missed, firmware) = read().context("Reading the device first")?;
 
     let stop = Arc::new(AtomicBool::new(false));
     {
@@ -247,11 +247,17 @@ pub fn run() -> Result<()> {
     // Beacn's app has let go of the device by now; give Linux a moment.
     std::thread::sleep(Duration::from_secs(2));
     let same = match read() {
-        Ok((after, fw)) if fw == firmware => {
-            let off = crate::gear_check::differ(&before, &after);
-            if off.is_empty() { "Every setting and the firmware version are the same as before.".to_string() } else { format!("Settings that differ now: {}.", off.keys().cloned().collect::<Vec<_>>().join(", ")) }
+        Ok((after, missed_now, fw)) if fw == firmware => {
+            let mut off = crate::gear_check::differ(&before, &after);
+            // One that couldn't be read either time is said apart, not as
+            // the same or as changed.
+            let mut unread = missed.clone();
+            unread.extend(missed_now.into_iter().filter(|p| !missed.contains(p)));
+            off.retain(|p, _| !unread.contains(p));
+            let unread = if unread.is_empty() { String::new() } else { format!(" These couldn't be read both times, so they weren't compared: {}.", unread.join(", ")) };
+            if off.is_empty() && !unread.is_empty() { format!("Every setting that was read both times and the firmware version are the same as before.{unread}") } else if off.is_empty() { "Every setting and the firmware version are the same as before.".to_string() } else { format!("Settings that differ now: {}.{unread}", off.keys().cloned().collect::<Vec<_>>().join(", ")) }
         }
-        Ok((_, fw)) => format!("The firmware version reads {fw} now, and read {firmware} before."),
+        Ok((_, _, fw)) => format!("The firmware version reads {fw} now, and read {firmware} before."),
         Err(e) => format!("The device couldn't be read again afterwards: {e}"),
     };
     let trace = trace.lock().unwrap_or_else(|p| p.into_inner()).clone();

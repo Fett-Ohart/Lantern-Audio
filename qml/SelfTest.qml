@@ -254,6 +254,14 @@ Item {
             check("chat only mutes just voice chat", MixState.quiet[1] === "0010" && !MixState.mutedIn(1, "stream") && MixState.quietText(1) === "Chat muted", MixState.quiet[1])
             MixState.toggleMute(1, "stream"); MixState.pressMute(1, 4)
             check("unmuting chat while the stream is muted keeps the rest muted", !c.streamMuted && MixState.quiet[1] === "0101", MixState.quiet[1])
+            // Main Out: Your mix back by itself leaves everyone else muted.
+            var m = MixState.chans.get(0)
+            MixState.pressMute(0, 0)
+            MixState.toggleMute(0, "you")
+            check("unmuting only Your mix keeps voice chat and recordings muted", !m.youMuted && m.streamMuted && MixState.quiet[0] === "0011", MixState.quiet[0])
+            MixState.pressMute(0, 0); MixState.pressMute(0, 0)
+            check("and Mute all, pressed twice, brings them back", !m.youMuted && MixState.quiet[0] === "0000", MixState.quiet[0])
+            MixState.chans.setProperty(0, "streamMuted", false)
             MixState.quiet = st.mixBefore.quiet
         })
         step("holding a knob", function () {
@@ -2021,6 +2029,10 @@ Item {
             check("a noise gate that hides the room is said plainly", b.roomHidden && findIn(b.contentItem, "eartest:room").text.indexOf("Listen for yourself") >= 0)
             findIn(b.contentItem, "eartest:next2").clicked()
             findIn(b.contentItem, "eartest:start").clicked()
+        })
+        waitFor("the listening test starts once the device is set up", function () { return EarTest.state === "running" })
+        step("", function () {
+            var b = st.pageItem(4).earTestBox
             check("the test runs, with mono and your own mic out of the headphones", b.step === "run" && EarTest.state === "running"
                   && v("headphones.mono") === 0 && v("headphones.monitor") === -100, b.step + " " + EarTest.state)
             check("the space bar can answer straight away", findIn(b.contentItem, "eartest:heard").activeFocus)

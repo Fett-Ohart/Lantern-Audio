@@ -107,7 +107,9 @@ Column {
                                     onPushed: (down) => panel.input(panel.id, false, 8 + knobCol.index, down ? 1 : 0)
                                     // From the keyboard there's no holding.
                                     Keys.onSpacePressed: { pushed(true); pushed(false) }
-                                    Keys.onReturnPressed: { pushed(true); pushed(false) } }
+                                    Keys.onReturnPressed: { pushed(true); pushed(false) }
+                                    Keys.onEnterPressed: { pushed(true); pushed(false) }
+                                    Accessible.onPressAction: { pushed(true); pushed(false) } }
                                 Small { text: "+"; name: "Knob " + (knobCol.index + 1) + qsTr(" right"); objectName: "mixturn:" + knobCol.index + ":+"; onClicked: panel.input(panel.id, true, knobCol.index, 5) }
                             }
                             Small {

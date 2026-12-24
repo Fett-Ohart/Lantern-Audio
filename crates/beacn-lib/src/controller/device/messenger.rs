@@ -134,7 +134,12 @@ impl Messenger {
         let started = Instant::now();
         'attempt: while started.elapsed() < budget {
             for chunk in &chunks {
-                match self.send_chunk(chunk, Duration::from_millis(300)).await {
+                // The time is for the whole picture, not for each piece.
+                let left = budget.saturating_sub(started.elapsed());
+                if left.is_zero() {
+                    break 'attempt;
+                }
+                match self.send_chunk(chunk, left.min(Duration::from_millis(300))).await {
                     Ok(()) => {}
                     Err(TransferError::Disconnected) => return,
                     Err(_) => {

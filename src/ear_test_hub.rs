@@ -57,6 +57,10 @@ pub mod qobject {
         #[qinvokable]
         fn stop(self: Pin<&mut EarTest>);
 
+        /// The device didn't take the settings the test needs: say so.
+        #[qinvokable]
+        fn not_set_up(self: Pin<&mut EarTest>);
+
         /// The finished results as JSON: `[[left...], [right...]]`, or "".
         #[qinvokable]
         fn results(self: &EarTest) -> QString;
@@ -82,6 +86,8 @@ use std::pin::Pin;
 use std::time::Instant;
 
 const NO_OUTPUT: &str = "Lantern Audio can't find your Beacn headphones in this computer's sound. Check that the device is plugged in, then try again.";
+const ODD_EQ: &str = "Your headphone EQ is set in a way this test can't allow for. Pick the Flat EQ, then try again.";
+const NOT_SET_UP: &str = "Your device didn't take the settings this test needs, so it can't start. Try again in a moment.";
 const GONE: &str = "Your Beacn headphones went away, so the test stopped. Plug the device in and start again.";
 
 pub struct EarTestRust {
@@ -115,12 +121,10 @@ impl Default for EarTestRust {
     }
 }
 
-/// Read what `DeviceHub.ear_eq()` gives; anything odd counts as no EQ.
-fn read_eq(text: &str) -> [[f64; 7]; 2] {
-    serde_json::from_str::<[[f64; 7]; 2]>(text)
-        .ok()
-        .filter(|e| e.iter().flatten().all(|x| x.is_finite() && x.abs() <= 120.0))
-        .unwrap_or([[0.0; 7]; 2])
+/// Read what `DeviceHub.ear_eq()` gives. None for anything odd: a beep is
+/// never played with an EQ the test can't allow for.
+fn read_eq(text: &str) -> Option<[[f64; 7]; 2]> {
+    serde_json::from_str::<[[f64; 7]; 2]>(text).ok().filter(|e| e.iter().flatten().all(|x| x.is_finite() && x.abs() <= 120.0))
 }
 
 /// A number to start the random pauses from. It only has to differ from one
@@ -186,24 +190,36 @@ impl qobject::EarTest {
         }
     }
 
+    pub fn not_set_up(self: Pin<&mut Self>) {
+        self.fail(NOT_SET_UP);
+    }
+
     pub fn start(mut self: Pin<&mut Self>, output: &QString, eq: &QString, pretend: bool) -> bool {
+        let Some(eq) = read_eq(&eq.to_string()) else {
+            self.fail(ODD_EQ);
+            return false;
+        };
         if !self.as_mut().open(output, pretend) {
             return false;
         }
         let r = self.as_mut().rs();
         r.began = Instant::now();
         r.held = false;
-        r.test = Some(EarTest::new(0, read_eq(&eq.to_string()), seed()));
+        r.test = Some(EarTest::new(0, eq, seed()));
         self.show("running");
         true
     }
 
     pub fn example(mut self: Pin<&mut Self>, output: &QString, eq: &QString, pretend: bool) -> bool {
+        let Some(eq) = read_eq(&eq.to_string()) else {
+            self.fail(ODD_EQ);
+            return false;
+        };
         if !self.as_mut().open(output, pretend) {
             return false;
         }
         if let Some(p) = &mut self.as_mut().rs().player {
-            p.play(&et::example(&read_eq(&eq.to_string())), false);
+            p.play(&et::example(&eq), false);
         }
         true
     }
@@ -342,10 +358,10 @@ mod tests {
     }
 
     #[test]
-    fn an_odd_eq_counts_as_none() {
-        assert_eq!(read_eq("[[1,2,3,4,5,6,7],[0,0,0,0,0,0,-1.5]]")[0][6], 7.0);
+    fn an_odd_eq_is_refused() {
+        assert_eq!(read_eq("[[1,2,3,4,5,6,7],[0,0,0,0,0,0,-1.5]]").unwrap()[0][6], 7.0);
         for odd in ["", "7", "[[1],[2]]", "[[1,2,3,4,5,6,700],[0,0,0,0,0,0,0]]", "[[null,2,3,4,5,6,7],[0,0,0,0,0,0,0]]"] {
-            assert_eq!(read_eq(odd), [[0.0; 7]; 2], "{odd}");
+            assert_eq!(read_eq(odd), None, "{odd}");
         }
     }
 }

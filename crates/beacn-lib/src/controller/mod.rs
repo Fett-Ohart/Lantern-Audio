@@ -74,6 +74,8 @@ pub async fn open_control_device_with_timer(
 /// Dropping the device finishes the picture being sent, then lets go of it.
 /// `health_tx` hears about it once that's done, so wait for it before the
 /// program ends: stopping partway through a picture can lock the device.
+/// (Not in a browser: that permission belongs to a thread of its own.)
+#[cfg(not(target_arch = "wasm32"))]
 pub async fn open_controller(
     location: DeviceLocation,
     interaction: Option<Sender<Interactions>>,

@@ -1,0 +1,13 @@
+# How CodeRabbit reviews pull requests here.
+reviews:
+  path_filters:
+    # Copies of other people's libraries, kept as they came (see each
+    # folder's UPSTREAM.md). crates/beacn-lib has changes of ours, so it stays in.
+    - "!crates/flate2/**"
+    - "!crates/cxx/**"
+    - "!crates/cxx-qt/**"
+    - "!crates/sha2/**"
+    - "!crates/snow/**"
+    - "!crates/spake2/**"
+    # Made by packaging/licenses/gather.py.
+    - "!packaging/licenses/rust-crates.txt"

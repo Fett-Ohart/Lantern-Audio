@@ -131,6 +131,9 @@ QtObject {
             // Everywhere, and back to just how it was before. Muted by hand
             // in both mixes counts as muted everywhere, so this unmutes it.
             var c = chans.get(i)
+            // (Main Out's voice chat and recordings have no button of their
+            // own, so they come back with the rest.)
+            if (i === 0 && (isQuiet(0, 0) || (c.youMuted && c.streamMuted))) { setQuiet(0, 2, false); setQuiet(0, 3, false) }
             if (!isQuiet(i, 0) && c.youMuted && c.streamMuted) { chans.setProperty(i, "youMuted", false); chans.setProperty(i, "streamMuted", false) }
             else setQuiet(i, 0, !isQuiet(i, 0))
         }
@@ -154,6 +157,9 @@ QtObject {
         setQuiet(i, 0, false)
         chans.setProperty(i, "youMuted", true)
         chans.setProperty(i, "streamMuted", true)
+        // Main Out's "streamMuted" is only the Stream mix: voice chat and the
+        // recordings stay muted by themselves.
+        if (i === 0) { setQuiet(0, 2, true); setQuiet(0, 3, true) }
     }
 
     // The channels' extras (src/fx.rs holds the same names and limits):

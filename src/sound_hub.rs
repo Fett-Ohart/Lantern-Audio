@@ -270,15 +270,16 @@ pub mod qobject {
         #[qinvokable]
         fn levels(self: Pin<&mut SoundHub>) -> QString;
 
-        /// The Beacn headphones as PipeWire names them, or "" when there are
-        /// none: where the ear tuning test plays.
+        /// The headphones of the Beacn device with this serial as PipeWire
+        /// names them, or "" when they aren't there: where the ear tuning
+        /// test plays.
         #[qinvokable]
-        fn beacn_output(self: &SoundHub) -> QString;
+        fn beacn_output(self: &SoundHub, serial: &QString) -> QString;
 
         /// The Beacn mic as PipeWire names it, or "" when there's none: what
         /// a mic test records.
         #[qinvokable]
-        fn beacn_mic(self: &SoundHub) -> QString;
+        fn beacn_mic(self: &SoundHub, serial: &QString) -> QString;
 
         /// The device file as it is on disk (for the self-test).
         #[qinvokable]
@@ -628,10 +629,6 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
     // The cookie of the PipeWire last read: a new one means PipeWire
     // restarted (maybe not from here), so apps' serials start again.
     let mut cookie: Option<u64> = None;
-    // The listening device last seen, and the one Your mix is moving away
-    // from until it has really left it.
-    let mut heard_on: Option<String> = None;
-    let mut leaving: Option<String> = None;
     // The channels' extras, whether their helper has work, and its last
     // trouble (told once).
     let mut extras = crate::fx::Runner::default();
@@ -867,15 +864,10 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                 mixer.hush_mic();
             }
             let listen = device;
-            if listen != heard_on {
-                leaving = std::mem::replace(&mut heard_on, listen.clone());
-            }
             let mut mix_changes = sg::plan(&graph, &mixer, mic.as_deref(), listen.as_deref());
-            if sg::hold_raise(&graph, &mut mix_changes, leaving.as_deref()) {
+            if sg::hold_raise(&graph, &mut mix_changes, listen.as_deref()) {
                 // Moving takes PipeWire a moment; look again soon.
                 every = Duration::from_millis(300);
-            } else {
-                leaving = None;
             }
             if wait {
                 // What it has sent straight already isn't sent back to it.
@@ -1942,12 +1934,12 @@ impl qobject::SoundHub {
         QString::from(self.rust().graph.configured_default.as_deref().unwrap_or(""))
     }
 
-    pub fn beacn_output(&self) -> QString {
-        QString::from(self.rust().graph.beacn_output().map_or("", |n| n.name.as_str()))
+    pub fn beacn_output(&self, serial: &QString) -> QString {
+        QString::from(self.rust().graph.output_of(&serial.to_string()).map_or("", |n| n.name.as_str()))
     }
 
-    pub fn beacn_mic(&self) -> QString {
-        QString::from(self.rust().graph.beacn_mic().map_or("", |n| n.name.as_str()))
+    pub fn beacn_mic(&self, serial: &QString) -> QString {
+        QString::from(self.rust().graph.mic_of(&serial.to_string()).map_or("", |n| n.name.as_str()))
     }
 
     pub fn saved_config(&self) -> QString {
@@ -2199,9 +2191,10 @@ mod tests {
         m.quiet[3] = "1000".into();
         send(&m);
         let t = std::time::Instant::now();
-        while !reports.recv_timeout(std::time::Duration::from_secs(5)).is_ok_and(|r| {
-            r.graph.is_some_and(|g| g.by_name("lantern_audio.route.music.you.out").is_some_and(|n| n.muted == Some(true)))
-        }) {}
+        assert!(
+            wait_for(&reports, |r| r.graph.as_ref().is_some_and(|g| g.by_name("lantern_audio.route.music.you.out").is_some_and(|n| n.muted == Some(true)))),
+            "the mute never came"
+        );
         assert!(t.elapsed() < std::time::Duration::from_secs(2), "took {:?}", t.elapsed());
         let steps = done.lock().unwrap().iter().filter(|c| matches!(c, Change::Level { id, .. } if *id == music)).count();
         assert!(steps < 20, "{steps} levels set for one knob");

@@ -53,6 +53,12 @@ pub trait BeacnControlAPI:
                     );
                 }
 
+                // Lantern Audio change: the guard refuses the end of a picture this big, and a
+                // picture cut off halfway can lock the device up. Never start it.
+                if i.len() > crate::guard::MAX_PICTURE {
+                    beacn_bail!("Image is too big, {} bytes", i.len());
+                }
+
                 // Load out the image, and get the width + height
                 let mut decoder = Decoder::new(&***i);
                 decoder.read_info().map_err(Error::from)?;

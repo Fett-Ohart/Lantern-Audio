@@ -153,6 +153,11 @@ impl Deck {
                 None => {
                     self.shown[k + 5] = Value::Null;
                     self.pictures[k + 5] = None;
+                    self.waiting[k + 5] = false;
+                    // One still waiting to be sent would cover the column.
+                    if let Some(out) = mix_link::out(id) {
+                        out.forget(k as u8 + 5);
+                    }
                 }
             }
         }

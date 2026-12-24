@@ -214,6 +214,34 @@ mod tests {
     }
 
     #[test]
+    fn a_beep_needs_its_own_side_and_one_stopped_never_comes_back() {
+        // SAFETY: a player with no stream, freed by Drop.
+        let handle = unsafe { lantern_player_offline() };
+        if handle.is_null() {
+            return; // built without PipeWire's headers
+        }
+        let mut p = Player { handle };
+        // SAFETY: our own handle and valid C strings.
+        let tell = |what: u8, id, from, to, name: &std::ffi::CStr| unsafe { lantern_player_tell(handle, what as c_char, id, from, to, name.as_ptr()) };
+        tell(b't', 0, 0, 0, c"beacn");
+        tell(b'n', 2, 0, 0, c"beacn");
+        tell(b'p', 30, 7, 0, c"");
+        tell(b'p', 31, 7, 0, c"");
+        tell(b'p', 32, 9, 0, c"");
+        assert_eq!(tell(b'l', 40, 7, 2, c"30"), 0, "the right side has no link");
+        assert_eq!(tell(b'l', 41, 7, 2, c"31"), 1);
+        p.play(&[0.5; 2000], false);
+        assert!(render(&p, 100).iter().all(|x| *x == 0.5));
+        // The right side goes; the beep is stopped; then it's back.
+        assert_eq!(tell(b'r', 41, 0, 0, c""), 0);
+        p.stop();
+        render(&p, 100);
+        assert_eq!(tell(b'l', 42, 7, 2, c"31"), 1);
+        assert!(render(&p, 100).iter().all(|x| *x == 0.0), "none of the old beep");
+        assert!(!p.busy());
+    }
+
+    #[test]
     fn odd_names_are_refused() {
         assert!(Player::new("", "x").is_none());
         assert!(Player::new("a\nb", "x").is_none());

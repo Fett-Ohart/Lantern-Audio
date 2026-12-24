@@ -30,6 +30,7 @@ use crate::device_api::{DeviceInfo, DeviceKind};
 use crate::hub::{Outgoing, Sent};
 use crate::mix_link::{MixInput, MixLink};
 use crate::second_port::SecondPort;
+use beacn_lib::audio::messages::Message;
 use beacn_lib::audio::{BeacnAudioDevice, LinkChannel};
 use beacn_lib::manager::{DeviceLocation, DeviceType, HotPlugMessage, HotPlugThreadManagement, spawn_hotplug_handler};
 use beacn_lib::{BeacnError, MaybeFuture, UsbError};
@@ -249,6 +250,8 @@ pub enum UsbEvent {
     Sent(String, Vec<Sent>),
     /// "Check this device" is under way: how far, from 0 to 1.
     Checking(String, f64),
+    /// A check is about to try settings: every one as it is now.
+    BeforeCheck(String, DeviceSettings),
     /// "Check this device" is over: what it found, or why it couldn't start.
     Checked(String, Result<crate::gear_check::Report, String>),
     /// What a Studio said about its second port. Comes after its `Found`.
@@ -420,6 +423,8 @@ const KEEP_OPEN: Duration = Duration::from_secs(2);
 /// The longest quitting waits for the devices to be let go of.
 const QUIT_LIMIT: Duration = Duration::from_secs(25);
 
+/// Why a change that could be loud wasn't sent.
+pub const NOT_SENT_LOUD: &str = "The volume couldn't be turned down first, and the change could have been loud.";
 /// Why a change didn't reach a device that was unplugged or vanished.
 pub const NOT_SENT_GONE: &str = "It was unplugged before the change reached it.";
 /// A firmware update is running, so Lantern leaves every device alone.
@@ -585,7 +590,7 @@ impl UsbWatcher {
                         }
                         Ok(Work::Check { id, try_settings }) => {
                             open.clear();
-                            let result = check_device(&known, &id, try_settings, &stop, &mut |p| on_event(UsbEvent::Checking(id.clone(), p)));
+                            let result = check_device(&known, &id, try_settings, &stop, &|e| on_event(e));
                             on_event(UsbEvent::Checked(id, result));
                         }
                         Err(beacn_lib::flume::RecvTimeoutError::Timeout) => {
@@ -653,7 +658,7 @@ impl UsbWatcher {
 pub const CHECK_FIRMWARE_BUSY: &str = "Lantern Audio is working on firmware right now. Try the check again when that's done.";
 
 /// Open a device and check it, on the USB thread.
-fn check_device(known: &HashMap<DeviceLocation, DeviceType>, id: &str, try_settings: bool, stop: &AtomicBool, progress: &mut dyn FnMut(f64)) -> Result<crate::gear_check::Report, String> {
+fn check_device(known: &HashMap<DeviceLocation, DeviceType>, id: &str, try_settings: bool, stop: &AtomicBool, tell: &dyn Fn(UsbEvent)) -> Result<crate::gear_check::Report, String> {
     if crate::fw_update::updating() || crate::firmware_switch::device_in_firmware_mode() {
         return Err(CHECK_FIRMWARE_BUSY.into());
     }
@@ -662,23 +667,45 @@ fn check_device(known: &HashMap<DeviceLocation, DeviceType>, id: &str, try_setti
         .find(|(loc, t)| device_id(loc) == id && matches!(t, DeviceType::BeacnMic | DeviceType::BeacnStudio))
         .ok_or(PROBLEM_GONE)?;
     let dev = beacn_lib::audio::open_audio_device(loc.clone()).wait().map_err(|e| plain_problem(&e).to_string())?;
-    // The active profile holds these settings too, so a check that's cut
-    // short is put right when the device is plugged back in.
-    Ok(crate::gear_check::run(&*dev, kind_of(*t), try_settings, &mut |_| true, &|| stop.load(Ordering::SeqCst), progress))
+    // The active profile keeps these settings, so a check that's cut short is
+    // put right when the device is plugged back in.
+    let mut before = |now: &DeviceSettings| {
+        tell(UsbEvent::BeforeCheck(id.to_string(), now.clone()));
+        true
+    };
+    Ok(crate::gear_check::run(&*dev, kind_of(*t), try_settings, &mut before, &|| stop.load(Ordering::SeqCst), &mut |p| tell(UsbEvent::Checking(id.to_string(), p))))
 }
 
 /// Keep only the newest change to each setting of each device, in the order
-/// the settings were first changed.
+/// the settings were first changed. A volume turned down first stays, and
+/// what waits for it comes after it.
 fn newest_only(batch: Vec<Outgoing>) -> Vec<Outgoing> {
+    let needed: Vec<u64> = batch.iter().flat_map(|o| o.after.iter().copied()).collect();
     let mut out: Vec<Outgoing> = vec![];
     for o in batch {
-        match out.iter_mut().find(|x| x.id == o.id && x.change.path == o.change.path) {
-            Some(x) if x.seq < o.seq => *x = o,
+        match out.iter().position(|x| x.id == o.id && x.change.path == o.change.path && !needed.contains(&x.seq)) {
+            Some(i) if out[i].seq < o.seq => {
+                if o.after.is_empty() && !needed.contains(&o.seq) {
+                    out[i] = o;
+                } else {
+                    out.remove(i);
+                    out.push(o);
+                }
+            }
             Some(_) => {}
             None => out.push(o),
         }
     }
     out
+}
+
+/// True when the device now holds the value it was sent, or a lower one.
+fn turned_down(asked: &Message, reply: &Message) -> bool {
+    let level = |m| beacn_model::path_and_value(m).and_then(|(p, v)| Some((p, v.as_f64()?)));
+    match (level(asked), level(reply)) {
+        (Some((p, want)), Some((q, got))) => p == q && got <= want + 1.0,
+        _ => false,
+    }
 }
 
 /// Send a batch of changes, device by device. Every change gets an answer,
@@ -727,15 +754,24 @@ fn send_changes(
         let Some(o) = open.get_mut(loc) else { continue };
         let mut answers = vec![];
         let mut gone = false;
+        let mut quiet: Vec<u64> = vec![];
         {
             // Setting changes are allowed only while this is held.
             let _scope = beacn_lib::guard::allow_settings();
             for c in &changes {
                 let result = if gone {
                     Err(NOT_SENT_GONE.to_string())
+                } else if !c.after.iter().all(|n| quiet.contains(n)) {
+                    log::warn!("{id}: {} wasn't sent, because the volume couldn't be turned down first", c.change.key);
+                    Err(NOT_SENT_LOUD.to_string())
                 } else {
                     match o.dev.handle_message(c.change.message).wait() {
-                        Ok(reply) => Ok(reply),
+                        Ok(reply) => {
+                            if turned_down(&c.change.message, &reply) {
+                                quiet.push(c.seq);
+                            }
+                            Ok(reply)
+                        }
                         Err(e) => {
                             log::warn!("{id} didn't take {}: {e}", c.change.key);
                             gone = is_gone(&e);
@@ -1405,7 +1441,7 @@ pub(crate) mod tests {
 
     /// A checked change, as the window would queue it.
     fn change(st: &DeviceSettings, id: &str, key: &str, x: f64, seq: u64) -> Outgoing {
-        Outgoing { id: id.to_string(), change: beacn_model::checked_change(st, key, x).unwrap(), seq }
+        Outgoing { id: id.to_string(), change: beacn_model::checked_change(st, key, x).unwrap(), seq, after: vec![] }
     }
 
     fn next_sent(rx: &mpsc::Receiver<UsbEvent>) -> (String, Vec<Sent>) {
@@ -1567,6 +1603,62 @@ pub(crate) mod tests {
         assert!(bus.devices().iter().any(|x| x.is_plugged() && x.serial() == studio.serial));
         sim::uninstall();
         SimUsb::forget_all();
+    }
+
+    /// A change that could be loud goes out only after the device has really
+    /// turned the volume down.
+    #[test]
+    fn a_loud_change_isnt_sent_when_the_volume_wouldnt_go_down() {
+        let _t = sim_turn();
+        for (spec, works) in [("mic", true), ("mic:nochange", false)] {
+            let bus = sim::install();
+            let dev = bus.plug(parse_sim_list(spec).remove(0));
+            let (w, rx) = watch();
+            let (d, st) = found_with_settings(&until_settled(&rx)).remove(0);
+            let st = st.unwrap();
+            let before = dev.sent().len();
+            let after = |mut o: Outgoing, n: u64| {
+                o.after = vec![n];
+                o
+            };
+            let kind = if st.read("headphones.type") == Some(1.0) { 2.0 } else { 1.0 };
+            w.write(vec![
+                change(&st, &d.id, "headphones.level", -60.0, 1),
+                after(change(&st, &d.id, "headphones.type", kind, 2), 1),
+                change(&st, &d.id, "mic.gain", 9.0, 3),
+            ]);
+            let (_, a) = next_sent(&rx);
+            let of = |seq| a.iter().find(|x| x.seq == seq).unwrap();
+            assert_eq!(of(2).result.is_ok(), works, "{:?}", of(2));
+            let key = beacn_model::checked_change(&st, "headphones.type", kind).unwrap().message.to_beacn_key(st.firmware);
+            let went = dev.sent()[before..].iter().any(|p| p.len() == 8 && p[3] == 0xa4 && p[..3] == key);
+            assert_eq!(went, works);
+            if !works {
+                assert_eq!(of(2).result.as_ref().err().map(String::as_str), Some(NOT_SENT_LOUD));
+            }
+            sim::uninstall();
+        }
+    }
+
+    #[test]
+    fn a_volume_turned_down_first_is_never_merged_away() {
+        let st = DeviceSettings::new(DeviceKind::Mic, beacn_lib::version::VersionNumber(1, 3, 0, 0));
+        let mut st = st;
+        for (k, v) in [("headphones.level", -20.0), ("headphones.type", 0.0)] {
+            let path = beacn_model::fetch_paths(st.kind, st.firmware).into_iter().find(|p| st.path_of(k).as_deref() == Some(p)).unwrap();
+            st.values.insert(path, if k == "headphones.type" { "InEar".into() } else { v.into() });
+        }
+        let make = |key: &str, x: f64, seq: u64, after: &[u64]| Outgoing { after: after.to_vec(), ..change(&st, "a", key, x, seq) };
+        let batch = vec![
+            make("headphones.level", -44.0, 1, &[]),
+            make("headphones.type", 1.0, 2, &[1]),
+            make("headphones.level", -68.0, 3, &[]),
+            make("headphones.type", 0.0, 4, &[3]),
+            make("headphones.level", -30.0, 5, &[]),
+            make("headphones.level", -20.0, 6, &[]),
+        ];
+        let seqs: Vec<u64> = newest_only(batch).iter().map(|o| o.seq).collect();
+        assert_eq!(seqs, [1, 3, 4, 6]);
     }
 
     #[test]
