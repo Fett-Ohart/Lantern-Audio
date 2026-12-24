@@ -34,9 +34,11 @@ Linux.
 
 - **Two of the same device:** each keeps its own settings and says which one
   it is. If Lantern Audio met them the wrong way round, one press swaps them.
-- **Shortcut keys:** mute the mic, change your listening volume, swap listening
-  devices or mute the stream, from any app. Off until you turn them on in
-  Settings; your desktop asks first and lets you pick the keys.
+- **Shortcut keys:** mute the mic or any mixer channel, change your listening
+  volume, swap listening devices, load a profile, switch a Mix Create's knobs
+  between Your mix and the Stream mix, or mute what Lantern Link sends or
+  plays, from any app. Off until you turn them on in Settings; your desktop
+  asks first and lets you pick the keys.
 - **For scripts and button boxes:** turn on "Let other programs on this PC
   control Lantern Audio" in Settings, then `lantern-audio do mic toggle`.
   `lantern-audio do help` lists the rest. It works only for you, on this PC,
