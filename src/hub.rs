@@ -1803,8 +1803,8 @@ impl Hub {
     /// at a plug-in, since the device forgot it (it may come back with its
     /// factory values, which aren't always the spec's defaults). Only the
     /// headphone knob ([`ON_DEVICE`]) can have been changed on the device
-    /// after it woke: one that doesn't read as its default is kept and goes
-    /// into the profile. A device plugged in again across the sleep gets the
+    /// after it woke: one that doesn't read as its default, and isn't
+    /// louder than the profile's, is kept and goes into the profile. A device plugged in again across the sleep gets the
     /// whole profile, as at any plug-in. Pretend devices never forget.
     pub fn woke(&mut self) {
         let shown: Vec<String> = self.scan.devices().into_iter().filter(|d| d.kind.has_audio() && d.writable && d.problem.is_none()).map(|d| d.id).collect();
@@ -1834,7 +1834,10 @@ impl Hub {
 
     /// The settings a device forgot while the computer slept: whatever
     /// reads differently from the profile, except the headphone knob turned
-    /// on the device since (one that doesn't read as its default).
+    /// on the device since (one that doesn't read as its default). A
+    /// headphone level louder than the profile's isn't kept even then: it
+    /// may be what the device came back with by itself, and going back down
+    /// to the profile's is always safe.
     fn forgotten(&mut self, dev: &DeviceInfo, profile: &Profile) -> Vec<String> {
         let place = self.place(dev);
         profile
@@ -1843,7 +1846,7 @@ impl Hub {
             .filter(|(k, want)| {
                 let Some(spec) = spec_for(dev.kind, k) else { return false };
                 let Ok(now) = self.read(&dev.id, k) else { return false };
-                let knob = ON_DEVICE.contains(&k.as_str()) && (now - spec.default).abs() > 1e-9;
+                let knob = ON_DEVICE.contains(&k.as_str()) && (now - spec.default).abs() > 1e-9 && now <= *want;
                 !APP_KEPT.contains(&k.as_str()) && !self.is_lent(&dev.id, k) && (want - now).abs() > 1e-9 && !knob
             })
             .map(|(k, _)| k)
@@ -2953,6 +2956,22 @@ mod tests {
         h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[("headphones.level", -45.0)])));
         assert!(h.take_outbox().is_empty(), "no fight with the device");
         assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(12.0));
+    }
+
+    #[test]
+    fn after_a_sleep_headphones_louder_than_the_profile_go_back_down() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.write("usb:1-1", "headphones.level", -30.0).unwrap();
+        take_all(&mut h, "usb:1-1");
+        h.woke();
+        // Back with a louder level that isn't the spec's default (the
+        // device's own after a power loss, say).
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[("headphones.level", -10.0)])));
+        assert_eq!(take_all(&mut h, "usb:1-1"), vec!["headphones.level".to_string()]);
+        assert_eq!(h.read("usb:1-1", "headphones.level"), Ok(-30.0), "down to the profile's at once");
+        assert!(!h.ramping());
+        assert!(h.shown_profiles().active().values(DeviceKind::Mic).contains(&("headphones.level".into(), -30.0)), "the profile keeps the person's level");
     }
 
     #[test]
