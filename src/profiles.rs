@@ -65,8 +65,9 @@ pub struct Profile {
     pub snapshots: Vec<Snapshot>,
     /// Kept by itself from the settings a device of this kind ("mic",
     /// "studio") held when it was plugged in (see
-    /// [`ProfileStore::keep_from_device`]). Renaming it makes it the
-    /// person's own, so it's never replaced after that.
+    /// [`ProfileStore::keep_from_device`]). Renaming it, picking it or
+    /// changing it by hand makes it the person's own, so it's never
+    /// replaced after that.
     pub from_device: Option<DeviceKind>,
 }
 
@@ -396,7 +397,20 @@ impl ProfileStore {
             self.active = i;
             self.dirty = true;
         }
+        // Picked by the person, a kept "On device" profile is theirs from
+        // now on: never replaced by a device's own settings.
+        self.make_active_own();
         Ok(&self.profiles[i])
+    }
+
+    /// The active profile is the person's own (picked, or changed by hand):
+    /// a kept "On device" one is never replaced after this.
+    pub fn make_active_own(&mut self) {
+        if let Some(p) = self.profiles.get_mut(self.active)
+            && p.from_device.take().is_some()
+        {
+            self.dirty = true;
+        }
     }
 
     /// A new profile, starting as a copy of the active one, and made active

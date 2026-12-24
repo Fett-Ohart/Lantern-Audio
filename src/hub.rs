@@ -992,6 +992,10 @@ impl Hub {
 
     pub fn write(&mut self, id: &str, key: &str, value: f64) -> Result<f64, DeviceError> {
         let stored = self.put_one(id, key, value)?;
+        // Changed by hand: the active profile is the person's own now.
+        if !self.bulk && self.scan.device(id).is_some() {
+            self.profiles.make_active_own();
+        }
         self.after_change(id, key);
         Ok(stored)
     }
@@ -2590,7 +2594,37 @@ mod tests {
     }
 
     #[test]
-    fn the_kept_profile_itself_being_active_keeps_nothing_new() {
+    fn a_kept_profile_the_person_uses_is_theirs_and_never_replaced() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+        h.usb_gone("usb:1-1");
+        h.usb_found(real("1-2", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 17.0)])));
+        assert!(h.take_kept().is_some());
+        // Picked and changed by hand.
+        h.switch_profile("On device: Mic").unwrap();
+        h.write("usb:1-2", "mic.gain", 10.0).unwrap();
+        h.switch_profile("My settings").unwrap();
+        take_all(&mut h, "usb:1-2");
+        h.usb_gone("usb:1-2");
+        // Another Mic with settings of its own: kept in a new one.
+        h.usb_found(real("1-3", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 5.0)])));
+        assert_eq!(h.take_kept().map(|k| k.profile), Some("On device: Mic (2)".into()));
+        h.switch_profile("On device: Mic").unwrap();
+        assert_eq!(h.read("usb:1-3", "mic.gain"), Ok(10.0), "the person's edit stays");
+        h.switch_profile("My settings").unwrap();
+        // Active without being picked (the active one was deleted), and
+        // changed by hand: theirs too.
+        h.delete_profile("On device: Mic").unwrap();
+        h.delete_profile("My settings").unwrap();
+        assert_eq!(h.shown_profiles().active_name(), "On device: Mic (2)");
+        take_all(&mut h, "usb:1-3");
+        assert!(h.shown_profiles().from_device(DeviceKind::Mic).is_some());
+        h.write("usb:1-3", "mic.gain", 7.0).unwrap();
+        assert!(h.shown_profiles().from_device(DeviceKind::Mic).is_none(), "changed by hand, it's the person's own");
+    }
+
+    #[test]
+    fn a_kept_profile_picked_by_the_person_keeps_the_next_device_s_own_settings_apart() {
         let mut h = Hub::default();
         h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
         h.usb_gone("usb:1-1");
@@ -2598,17 +2632,19 @@ mod tests {
         h.switch_profile("On device: Mic").unwrap();
         h.usb_gone("usb:1-2");
         let _ = h.take_kept();
+        // Picked, it's the person's own: another Mic's own settings go into
+        // a new one, and the picked one goes on it like any other.
         h.usb_found(real("1-3", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 4.0)])));
-        assert_eq!(h.take_kept(), None);
-        assert_eq!(h.read("usb:1-3", "mic.gain"), Ok(17.0), "the kept profile goes on it like any other");
-        // Renamed, it's the person's own: the next one is made afresh.
+        assert_eq!(h.take_kept().map(|k| (k.profile, k.active)), Some(("On device: Mic (2)".into(), "On device: Mic".into())));
+        assert_eq!(h.read("usb:1-3", "mic.gain"), Ok(17.0));
+        // Renamed, it's the person's own too.
         h.switch_profile("My settings").unwrap();
-        h.rename_profile("On device: Mic", "Old mic").unwrap();
+        h.rename_profile("On device: Mic (2)", "Old mic").unwrap();
         h.usb_gone("usb:1-3");
         h.usb_found(real("1-4", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 9.0)])));
-        assert_eq!(h.take_kept().map(|k| k.profile), Some("On device: Mic".into()));
+        assert_eq!(h.take_kept().map(|k| k.profile), Some("On device: Mic (2)".into()));
         let old = h.shown_profiles().names();
-        assert!(old.contains(&"Old mic".to_string()) && old.len() == 3, "{old:?}");
+        assert!(old.contains(&"Old mic".to_string()) && old.len() == 4, "{old:?}");
     }
 
     #[test]
