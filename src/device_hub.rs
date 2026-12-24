@@ -653,9 +653,9 @@ impl qobject::DeviceHub {
                         hub.as_mut().hub_mut().sleep_seen(crate::wake::latest_sleep());
                         hub.as_mut().hub_mut().usb_found(info, settings);
                     }
-                    UsbEvent::Gone(id) => {
+                    UsbEvent::Gone(id, at) => {
                         hub.as_mut().hub_mut().sleep_seen(crate::wake::latest_sleep());
-                        hub.as_mut().hub_mut().usb_gone(&id);
+                        hub.as_mut().hub_mut().usb_gone_at(&id, at);
                     }
                     UsbEvent::Sent(id, answers) => hub.as_mut().hub_mut().usb_sent(&id, answers),
                     UsbEvent::SecondPort(id, port) => hub.as_mut().hub_mut().usb_second_port(&id, port),

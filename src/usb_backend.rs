@@ -237,8 +237,9 @@ pub enum UsbEvent {
     /// A device was found, or read again. Replaces any earlier entry with
     /// the same id. A Mic or Studio that could be read brings its settings.
     Found(DeviceInfo, Option<DeviceSettings>),
-    /// A device was unplugged.
-    Gone(String),
+    /// A device was unplugged, and when that was first heard (the USB
+    /// thread may hear of it later, after reading every device, say).
+    Gone(String, Instant),
     /// The devices plugged in at the start (or at a "Look again") have all
     /// been read.
     Settled,
@@ -396,6 +397,8 @@ impl Mixes {
 /// Jobs for the USB thread, in the order they came.
 enum Work {
     Hot(HotPlugMessage),
+    /// A device was unplugged, and when the plug thread heard it.
+    Gone(DeviceLocation, Instant),
     Recheck,
     Write(Vec<Outgoing>),
     Check { id: String, try_settings: bool },
@@ -452,7 +455,12 @@ impl UsbWatcher {
             .spawn(move || {
                 while let Ok(m) = hotplug_rx.recv() {
                     let stop = matches!(m, HotPlugMessage::ThreadStopped);
-                    if forward.send(Work::Hot(m)).is_err() || stop {
+                    // Stamped now: the USB thread may be busy for a while.
+                    let w = match m {
+                        HotPlugMessage::DeviceRemoved(loc) => Work::Gone(loc, Instant::now()),
+                        m => Work::Hot(m),
+                    };
+                    if forward.send(w).is_err() || stop {
                         return;
                     }
                 }
@@ -526,11 +534,13 @@ impl UsbWatcher {
                                 on_event(UsbEvent::SecondPort(id, p));
                             }
                         }
-                        Ok(Work::Hot(HotPlugMessage::DeviceRemoved(loc))) => {
+                        // (The plug thread sends these as `Work::Gone`.)
+                        Ok(Work::Hot(HotPlugMessage::DeviceRemoved(loc))) => queued.push_front(Work::Gone(loc, Instant::now())),
+                        Ok(Work::Gone(loc, at)) => {
                             open.remove(&loc);
                             mixes.remove(&loc);
                             known.remove(&loc);
-                            on_event(UsbEvent::Gone(device_id(&loc)));
+                            on_event(UsbEvent::Gone(device_id(&loc), at));
                         }
                         Ok(Work::Hot(HotPlugMessage::ThreadStopped)) | Err(beacn_lib::flume::RecvTimeoutError::Disconnected) => {
                             on_event(UsbEvent::Stopped);
@@ -972,7 +982,38 @@ pub(crate) mod tests {
         assert_eq!((d.kind, d.serial.as_str()), (DeviceKind::Mix, "SIMMIX0001"));
 
         mix.unplug();
-        assert_eq!(next_event(&rx), UsbEvent::Gone(d.id.clone()));
+        assert!(matches!(next_event(&rx), UsbEvent::Gone(id, _) if id == d.id));
+        sim::uninstall();
+    }
+
+    #[test]
+    fn an_unplug_heard_while_the_usb_thread_is_busy_keeps_when_it_happened() {
+        let _t = sim_turn();
+        let bus = sim::install();
+        let mic = bus.plug(parse_sim_list("mic").remove(0));
+        // Holds the USB thread for a while once, as reading every device
+        // again (or a device check) does.
+        let hold = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = mpsc::channel();
+        let h = hold.clone();
+        let w = UsbWatcher::start(move |e| {
+            let busy = e == UsbEvent::Settled && h.swap(false, Ordering::SeqCst);
+            let _ = tx.send(e);
+            if busy {
+                std::thread::sleep(Duration::from_millis(1500));
+            }
+        });
+        let d = found(&until_settled(&rx)).remove(0);
+        hold.store(true, Ordering::SeqCst);
+        w.recheck();
+        until_settled(&rx);
+        let unplugged = Instant::now();
+        mic.unplug();
+        let UsbEvent::Gone(id, went) = next_event(&rx) else { panic!("expected the Mic to go") };
+        let heard = Instant::now();
+        assert_eq!(id, d.id);
+        assert!(went >= unplugged, "stamped after the unplug");
+        assert!(went + Duration::from_millis(700) < heard, "stamped when it happened, not when the busy thread got to it: {:?}", heard - went);
         sim::uninstall();
     }
 
@@ -1506,7 +1547,7 @@ pub(crate) mod tests {
         let mut back = None;
         while back.is_none() || answered.is_none() || !gone {
             match next_event(&rx) {
-                UsbEvent::Gone(id) => {
+                UsbEvent::Gone(id, _) => {
                     assert_eq!(id, mic.id, "only the Mic left");
                     gone = true;
                 }
@@ -1584,7 +1625,7 @@ pub(crate) mod tests {
         dev.set_faults(Faults::default());
         // Unplugged: the answer comes even though there's no device.
         dev.unplug();
-        assert_eq!(next_event(&rx), UsbEvent::Gone(d.id.clone()));
+        assert!(matches!(next_event(&rx), UsbEvent::Gone(id, _) if id == d.id));
         w.write(vec![change(&st, &d.id, "mic.gain", 11.0, 2)]);
         let (_, a) = next_sent(&rx);
         assert_eq!(a[0].result.as_ref().err().map(String::as_str), Some(NOT_SENT_GONE));

@@ -412,12 +412,14 @@ pub struct Hub {
     /// Roughly when the computer last went to sleep and woke (see
     /// [`crate::wake::latest_sleep`]), as told before each USB event.
     sleep: crate::wake::Sleep,
-    /// Mics and Studios that went, and when: one that went after a sleep
-    /// began and no later than [`RESET_AFTER_WAKE`] after it woke, and
-    /// comes back within [`WAKE_LOOK`] of that sleep, was reset across the
-    /// sleep (usually in the first moments after waking, before
-    /// [`Hub::woke`]), so what it comes back with isn't its own.
-    gone_at: Vec<(String, Instant)>,
+    /// Mics and Studios that went: when they went (as the USB plug thread
+    /// first heard it), and when the window heard it. One that went after a
+    /// sleep began and no later than [`RESET_AFTER_WAKE`] after it woke,
+    /// and comes back within [`WAKE_LOOK`] of that sleep and of being heard
+    /// gone, was reset across the sleep (usually in the first seconds after
+    /// waking, before [`Hub::woke`]), so what it comes back with isn't its
+    /// own.
+    gone_at: Vec<(String, Instant, Instant)>,
     /// The latest device check: when it began, and when it ended (None
     /// while it runs).
     check: Option<(Instant, Option<Instant>)>,
@@ -680,7 +682,7 @@ impl Hub {
         if settings.is_some() {
             self.after_wake.retain(|(d, _)| *d != id);
             self.slept_gone.retain(|(d, _)| *d != id);
-            self.gone_at.retain(|(d, _)| *d != id);
+            self.gone_at.retain(|(d, ..)| *d != id);
             if !firmware_job() {
                 self.unsure.retain(|d| *d != id);
             }
@@ -920,7 +922,9 @@ impl Hub {
     /// came during a check is heard only once the check ends: the first
     /// moments after waking are counted from then.
     fn gone_across_sleep(&mut self, id: &str) -> bool {
-        self.gone_at.retain(|(_, at)| at.elapsed() < WAKE_LOOK);
+        // Kept from when it was heard: it may have waited a long while
+        // behind a device check.
+        self.gone_at.retain(|(.., heard)| heard.elapsed() < WAKE_LOOK);
         let Some(slept) = self.sleep.began else { return false };
         let Some(woke) = self.sleep.woke.filter(|w| *w >= slept) else { return false };
         let heard = match self.check {
@@ -930,13 +934,21 @@ impl Hub {
         if heard.elapsed() >= WAKE_LOOK {
             return false;
         }
-        self.gone_at.iter().any(|(d, at)| d == id && *at >= slept && *at <= heard + RESET_AFTER_WAKE)
+        self.gone_at.iter().any(|(d, went, _)| d == id && *went >= slept && *went <= heard + RESET_AFTER_WAKE)
     }
 
+    /// A device was unplugged just now.
+    #[cfg(test)]
     pub fn usb_gone(&mut self, id: &str) {
+        self.usb_gone_at(id, Instant::now());
+    }
+
+    /// A device was unplugged at about `went` (when the USB plug thread
+    /// heard it; the window may hear it much later).
+    pub fn usb_gone_at(&mut self, id: &str, went: Instant) {
         if self.scan.device(id).is_some_and(|d| d.kind.has_audio() && d.writable) {
-            self.gone_at.retain(|(d, _)| d != id);
-            self.gone_at.push((id.to_string(), Instant::now()));
+            self.gone_at.retain(|(d, ..)| d != id);
+            self.gone_at.push((id.to_string(), went, Instant::now()));
         }
         if let Some(kind) = self.scan.device(id).map(|d| d.kind) {
             let rising: Vec<String> = self.ramp.iter().filter(|r| r.id == id).map(|r| r.key.clone()).collect();
@@ -3361,6 +3373,38 @@ mod tests {
         h.usb_gone("usb:1-1");
         h.usb_found(real("1-1", DeviceKind::Mic), own());
         assert_eq!(h.take_kept(), None);
+    }
+
+    #[test]
+    fn a_reset_counts_from_when_the_mic_went_not_when_the_window_heard_it() {
+        let ago = |s| Instant::now().checked_sub(Duration::from_secs(s));
+        // The Mic went 3 s after waking, but the USB thread was busy reading
+        // every device again (and the window drawing Mix screens), so the
+        // window hears of it 25 s after waking.
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+        h.sleep_seen(crate::wake::Sleep { began: ago(28), woke: ago(25) });
+        h.usb_gone_at("usb:1-1", ago(22).unwrap());
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[("compressor.ratio", 7.0)])));
+        assert_eq!(h.take_kept(), None, "not settings of its own");
+        // One that went 25 s after waking was unplugged by the person, even
+        // if the window heard it at once.
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+        h.sleep_seen(crate::wake::Sleep { began: ago(28), woke: ago(25) });
+        h.usb_gone_at("usb:1-1", Instant::now());
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 9.0)])));
+        assert!(h.take_kept().is_some(), "its own settings are kept");
+        // Heard long after it went (behind a long device check that ran over
+        // the wake): still counts, as it comes back as soon as it's heard.
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+        h.check = ago(200).map(|from| (from, None));
+        h.check_ended();
+        h.sleep_seen(crate::wake::Sleep { began: ago(101), woke: ago(100) });
+        h.usb_gone_at("usb:1-1", ago(98).unwrap());
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[("compressor.ratio", 7.0)])));
+        assert_eq!(h.take_kept(), None, "not settings of its own");
     }
 
     #[test]
