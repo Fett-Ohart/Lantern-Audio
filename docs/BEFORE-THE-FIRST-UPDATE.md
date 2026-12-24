@@ -69,3 +69,22 @@ Worth settling before that last part is written or switched on:
   signature** (`sha256: None` at `src/fw_update.rs:266`, and `check_beacn_app`,
   `src/fw_unpack.rs:528`). The address names one version, 1.4.5.6, so a fixed
   checksum may be possible if Beacn leaves that file as it is.
+
+## Finding out what the USB support still lacks
+
+Added on December 24, 2026, also at the owner's request. This is our own view,
+not a lawyer's.
+
+- **Aim at the missing macOS call.** Find out which call Beacn's app makes that
+  Darling doesn't answer properly, then make it behave the way Apple documents
+  it. That only makes the Mac layer more complete. What the app says to the
+  microphone stays Beacn's business.
+- **Look at Beacn's licence terms before recording USB traffic.** Watching your
+  own device so that it works on another system is common in the Linux world,
+  but it can count as a mild form of reverse engineering, and the terms of their
+  software may say something about it.
+- **Record recognizing first, and only that.** The first recording is a session
+  in which the software just finds the microphone: open it, wait until the
+  device shows up, close it. Don't press Update in that session. It is
+  probably enough to see where things get stuck.
+- **Write down how each thing was found**, in [HOW-WE-FOUND-IT.md](HOW-WE-FOUND-IT.md).
