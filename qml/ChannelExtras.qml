@@ -14,36 +14,44 @@ Panel {
     // The mic's own come from the device itself.
     readonly property bool mic: chan === 1
     readonly property bool main: chan === 0
-    height: 240
+    // Room for whatever is shown under the title.
+    height: Math.max(240, (box.main ? limiter.y + limiter.height : box.mic ? micNote.y + micNote.height : chanFx.y + chanFx.height) + 12)
 
-    Row {
-        x: 20; y: 16; spacing: 8
-        Txt { text: box.main ? qsTr("Stream safety") : qsTr("Channel extras"); font.pixelSize: 15; font.weight: Font.DemiBold }
-        Rectangle {
-            objectName: "exp:extras"
-        visible: !box.mic
-            width: fxTag.width + 16; height: 22; radius: 11; color: Qt.alpha(box.t.accent2, 0.18); anchors.verticalCenter: parent.verticalCenter
-            Txt { id: fxTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: box.t.accent2 }
+    Column {
+        id: head
+        x: 20; y: 16; width: box.width - 40; spacing: 4
+        Row {
+            spacing: 8
+            Txt { text: box.main ? qsTr("Stream safety") : qsTr("Channel extras"); font.pixelSize: 15; font.weight: Font.DemiBold }
+            Rectangle {
+                objectName: "exp:extras"
+                visible: !box.mic
+                width: fxTag.width + 16; height: 22; radius: 11; color: Qt.alpha(box.t.accent2, 0.18); anchors.verticalCenter: parent.verticalCenter
+                Txt { id: fxTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: box.t.accent2 }
+            }
+            Info {
+                name: "extras"; anchors.verticalCenter: parent.verticalCenter
+                text: box.main ? qsTr("Catches sudden loud sounds before your viewers hear them. It only turns them down, only on the Stream mix, and adds a tiny delay to it. The first time you turn it on, and when Lantern Audio opens or closes after that, the stream's sound can drop out for a moment, so do those before you go live. The tiny delay stays after you turn it off, until the sound devices are turned off in Settings.")
+                    : qsTr("These change the channel's sound for you and everyone else who hears it, while Lantern Audio is running (in the tray is fine). A channel using one plays a tiny bit later. They come after the apps and before the faders. The first time you turn one on for a channel, and when Lantern Audio opens or closes after that, its sound can drop out for a moment, so do those before you go live. The tiny delay stays after you turn them off, until the sound devices are turned off in Settings.")
+            }
         }
-        Info {
-            name: "extras"; anchors.verticalCenter: parent.verticalCenter
-            text: box.main ? qsTr("Catches sudden loud sounds before your viewers hear them. It only turns them down, only on the Stream mix, and adds a tiny delay to it. The first time you turn it on, and when Lantern Audio opens or closes after that, the stream's sound can drop out for a moment, so do those before you go live. The tiny delay stays after you turn it off, until the sound devices are turned off in Settings.")
-                : qsTr("These change the channel's sound for you and everyone else who hears it, while Lantern Audio is running (in the tray is fine). A channel using one plays a tiny bit later. They come after the apps and before the faders. The first time you turn one on for a channel, and when Lantern Audio opens or closes after that, its sound can drop out for a moment, so do those before you go live. The tiny delay stays after you turn them off, until the sound devices are turned off in Settings.")
+        // On its own line, so it wraps in a narrow window.
+        Txt { objectName: "expnote:extras"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: box.t.dim; visible: !box.mic; text: qsTr("Only tried on a test sound system so far, so give it a listen before you go live.") }
+        Txt {
+            visible: !box.mic && SoundHub.state !== "on"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: box.t.faint
+            text: qsTr("These start working once Lantern Audio's sound devices are on in Settings.")
         }
-        Txt { anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 11; color: box.t.dim; visible: !box.mic; text: qsTr("Only tried on a test sound system so far, so give it a listen before you go live.") }
     }
     Txt {
-        visible: !box.mic && SoundHub.state !== "on"; x: 20; y: 40; font.pixelSize: 11; color: box.t.faint
-        text: qsTr("These start working once Lantern Audio's sound devices are on in Settings.")
-    }
-    Txt {
-        visible: box.mic; x: 20; y: 56; width: box.width - 40; wrapMode: Text.WordWrap; color: box.t.dim
+        id: micNote
+        visible: box.mic; x: 20; y: head.y + head.height + 14; width: box.width - 40; wrapMode: Text.WordWrap; color: box.t.dim
         text: qsTr("Your mic's EQ, noise gate and more are on the Mic page. The device itself does them.")
     }
 
     // Main Out: the limiter.
     Column {
-        visible: box.main; x: 20; y: 66; spacing: 14
+        id: limiter
+        visible: box.main; x: 20; y: head.y + head.height + 12; spacing: 14
         Toggle {
             objectName: "fx:limit"
             label: qsTr("Stop sudden loud sounds on the stream")
@@ -59,7 +67,8 @@ Panel {
 
     // A channel: the EQ, then the gate and the dipping.
     Item {
-        visible: !box.main && !box.mic; x: 20; y: 60; width: box.width - 40; height: 170
+        id: chanFx
+        visible: !box.main && !box.mic; x: 20; y: head.y + head.height + 8; width: box.width - 40; height: 170
         Row {
             spacing: 10
             Txt { text: "EQ"; color: box.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }

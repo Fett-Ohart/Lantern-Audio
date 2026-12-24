@@ -421,15 +421,19 @@ Flickable {
                 text: qsTr("Voice chat apps that don't let you pick a microphone then hear your Voice chat mix: your mic, and anything else you tick for it on the Routing page. It stays that way after you close Lantern Audio, and keeps working. Turning this off puts back the microphone you had before.")
             }
         }
-        Row {
-            visible: SoundHub.enabled; spacing: 8
-            Txt { text: qsTr("Extras"); font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
-            Rectangle {
-                objectName: "exp:soundextras"
-                width: sndTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18); anchors.verticalCenter: parent.verticalCenter
-                Txt { id: sndTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: page.t.accent2 }
+        Column {
+            visible: SoundHub.enabled; spacing: 4; width: parent.width
+            Row {
+                spacing: 8
+                Txt { text: qsTr("Extras"); font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+                Rectangle {
+                    objectName: "exp:soundextras"
+                    width: sndTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18); anchors.verticalCenter: parent.verticalCenter
+                    Txt { id: sndTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: page.t.accent2 }
+                }
             }
-            Txt { anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 11; color: page.t.dim; text: qsTr("Only tried on a test sound system so far, so give it a listen before you go live.") }
+            // On its own line, so it wraps in a narrow window.
+            Txt { objectName: "expnote:soundextras"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: page.t.dim; text: qsTr("Only tried on a test sound system so far, so give it a listen before you go live.") }
         }
         Row {
             visible: SoundHub.enabled; spacing: 10

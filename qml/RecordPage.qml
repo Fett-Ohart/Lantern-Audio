@@ -164,17 +164,21 @@ Flickable {
             Column {
                 id: padCol
                 x: 20; y: 18; width: parent.width - 40; spacing: 14
-                Row {
-                    spacing: 8
-                    Txt { text: qsTr("Sound buttons"); font.pixelSize: 16; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
-                    Info { name: "pads"; anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("Pick or drop a short sound file on a button, then press it to play. The sound goes into the channel you choose, so that channel's faders, mutes and routing decide who hears it. The first four can have shortcut keys, in Settings.") }
-                    Rectangle {
-                        objectName: "exp:pads"
-                        width: padTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18); anchors.verticalCenter: parent.verticalCenter
-                        Txt { id: padTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: page.t.accent2 }
+                Column {
+                    width: parent.width; spacing: 4
+                    Row {
+                        spacing: 8
+                        Txt { text: qsTr("Sound buttons"); font.pixelSize: 16; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+                        Info { name: "pads"; anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("Pick or drop a short sound file on a button, then press it to play. The sound goes into the channel you choose, so that channel's faders, mutes and routing decide who hears it. The first four can have shortcut keys, in Settings.") }
+                        Rectangle {
+                            objectName: "exp:pads"
+                            width: padTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18); anchors.verticalCenter: parent.verticalCenter
+                            Txt { id: padTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: page.t.accent2 }
+                        }
                     }
-                    Txt { anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 11; color: page.t.dim; text: qsTr("Only tried on a test sound system so far, so give it a listen before you go live.") }
+                    // On its own line, so it wraps in a narrow window.
+                    Txt { objectName: "expnote:pads"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: page.t.dim; text: qsTr("Only tried on a test sound system so far, so give it a listen before you go live.") }
                 }
                 Row {
                     spacing: 10

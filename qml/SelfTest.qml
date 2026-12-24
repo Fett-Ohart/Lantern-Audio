@@ -999,6 +999,10 @@ Item {
             const tags = ["extras", "channels", "inputs", "addchannel", "setups", "record", "replay", "pads", "miclevellock", "soundextras"]
             const missing = tags.filter((n) => { const x = find("exp:" + n); return x === null || x.children[0].text !== "Experimental" })
             check("each sound extra has its Experimental tag", missing.length === 0, missing.join(" "))
+            // Its sentence on a line of its own, wrapping inside the panel.
+            const spill = ["extras", "pads", "soundextras"].filter((n) => { const x = find("expnote:" + n)
+                return x === null || x.wrapMode !== Text.WordWrap || x.width <= 0 || x.width > x.parent.width + 0.5 || x.contentWidth > x.width + 0.5 })
+            check("their notes wrap inside their panels", spill.length === 0, spill.join(" "))
             check("the mixer setups say so too", shown(find("exp:setups")))
         })
         step("", function () {
