@@ -342,6 +342,8 @@ pub struct Hub {
     /// was. The profile keeps these, so an unplugged device or a crash
     /// gets them back.
     lent: HashMap<String, Vec<(String, f64)>>,
+    /// The profile that was in use when a device check was asked for.
+    check_profile: Option<String>,
     /// The EQ a ready-made one replaced, for Undo: per device, and per EQ.
     eq_before: HashMap<(String, For), Vec<(String, f64)>>,
     /// Finished listening tests: the person's own, and the ones made on
@@ -530,10 +532,19 @@ impl Hub {
         }
     }
 
+    /// A device check is about to start.
+    pub fn check_asked(&mut self) {
+        self.check_profile = Some(self.profiles.active_name().to_string());
+    }
+
     /// The settings of a device just before a check tries them, as it holds
     /// them right then. They go into the profile now, so a check that's cut
     /// short is put right at the next plug-in.
+    /// Another profile picked meanwhile keeps its own values.
     pub fn usb_before_check(&mut self, id: &str, now: DeviceSettings) {
+        if self.check_profile.take().is_some_and(|p| p != self.profiles.active_name()) {
+            return;
+        }
         let Some(dev) = self.scan.device(id).filter(|d| d.writable && d.problem.is_none()) else { return };
         let Some(st) = self.scan.settings.get_mut(id).filter(|st| st.kind == now.kind) else { return };
         for (path, v) in now.values {
@@ -2448,10 +2459,18 @@ mod tests {
         now.values.insert(path, 33.0.into());
         let volume = now.path_of("headphones.level").unwrap();
         now.values.insert(volume, (-47.0).into());
-        h.usb_before_check("usb:1-1", now);
+        h.check_asked();
+        h.usb_before_check("usb:1-1", now.clone());
         assert_eq!(h.read("usb:1-1", "headphones.level"), Ok(-47.0));
         assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(33.0));
         assert!(h.shown_profiles().active().values(DeviceKind::Studio).contains(&("mic.gain".into(), 33.0)));
+        // Unless another profile was picked in the meantime.
+        h.check_asked();
+        h.create_profile("Other").unwrap();
+        h.write("usb:1-1", "mic.gain", 20.0).unwrap();
+        settle(&mut h);
+        h.usb_before_check("usb:1-1", now);
+        assert!(h.shown_profiles().active().values(DeviceKind::Studio).contains(&("mic.gain".into(), 20.0)));
     }
 
     #[test]

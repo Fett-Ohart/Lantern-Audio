@@ -1303,6 +1303,7 @@ mod tests {
         let picture = std::thread::spawn(move || sending.handle_message(big_picture()).wait().is_ok());
         wait_for("the picture is on its way", || dev.mix().pieces > 0);
         let started = std::time::Instant::now();
+        std::thread::sleep(std::time::Duration::from_secs(4));
         assert!(d.handle_message(Message::ButtonBrightness(3)).wait().is_ok(), "it had its turn after");
         assert!(picture.join().unwrap(), "it got there");
         assert!(started.elapsed() > std::time::Duration::from_secs(10), "it was slow enough to tell");

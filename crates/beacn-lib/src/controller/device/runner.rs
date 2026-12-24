@@ -61,7 +61,7 @@ async fn send_image_with_interrupts(
     let overall_budget = Duration::from_secs(10);
     // Lantern Audio change: a picture the device keeps taking, however slowly, goes on to its end.
     // Only once something else has waited this long (being told to stop, say) is it cut off.
-    let others_wait = Duration::from_secs(15);
+    let others_wait = Duration::from_secs(12);
     let mut waiting_since: Option<Instant> = None;
     let overall_started = Instant::now();
     let chunk_retry = Duration::from_millis(300);
