@@ -764,7 +764,7 @@ impl Drop for UsbWatcher {
 /// `mixcreate`, or `all` for one of each. A model can carry a fault after a
 /// colon, for example `mic:busy` or `studio:noperm` (also `pc2` and `pc2odd`
 /// for a Studio with a second computer on its second port, `silent`, `short`,
-/// `garbled`, `stall`, `badvalues`, `noreads`, `nochange`, firmware backup reads `fwfail`, `fwshort`, `fwflaky`, and its switch into firmware mode `fwrefuse`, `fwnoswitch`, `fwstuck`, `fwvanish`, and putting a backup back `fwwritefail`, `fwpull`, `fwpower`, `fwgarble`), or `old` for older firmware
+/// `garbled`, `stall`, `badvalues`, `noreads`, `nochange`, firmware backup reads `fwfail`, `fwshort`, `fwflaky`, and its switch into firmware mode `fwrefuse`, `fwnoswitch`, `fwstuck`, `fwvanish`, and putting a backup back `fwwritefail`, `fwpull`, `fwpower`, `fwgarble`, and `forgets` for one that forgets its settings, screen and lights while the computer sleeps), or `old` for older firmware
 /// (before the headphone EQ for each ear). Simulated Mics and Studios hold
 /// every setting at its default. Returns false when the variable isn't set.
 ///
@@ -839,6 +839,7 @@ pub(crate) fn parse_sim_list(list: &str) -> Vec<beacn_lib::sim::SimSpec> {
             "fwpull" => f.firmware_vanish_mid_write = true,
             "fwpower" => f.firmware_power_loss_mid_write = true,
             "fwgarble" => f.firmware_write_garbled = true,
+            "forgets" => f.forgets_on_sleep = true,
             "old" => old = true,
             other => log::warn!("LANTERN_SIM: unknown fault {other:?}"),
         }

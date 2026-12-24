@@ -118,7 +118,8 @@ impl SimBus {
                 serial: spec.serial,
                 firmware: spec.firmware,
                 faults: spec.faults,
-                registers: spec.registers.into_iter().collect(),
+                registers: spec.registers.iter().copied().collect(),
+                registers_at_plug: spec.registers.into_iter().collect(),
                 pc2: spec.pc2.map(|apps| apps.into_iter().map(|(c, n)| (c as u8, n)).collect()),
                 ..DevState::default()
             }),
@@ -131,6 +132,14 @@ impl SimBus {
     /// Every device plugged in right now.
     pub fn devices(&self) -> Vec<SimDevice> {
         lock(&self.0.devices).iter().cloned().map(SimDevice).collect()
+    }
+
+    /// Lantern Audio change: the computer sleeps and wakes up. Devices stay
+    /// plugged in and connections stay open; those with the
+    /// `forgets_on_sleep` fault lose what they were set to (see
+    /// [`SimDevice::forget`]). How many forgot.
+    pub fn sleep_and_wake(&self) -> usize {
+        self.devices().iter().filter(|d| lock(&d.0.state).faults.forgets_on_sleep).map(|d| d.forget()).count()
     }
 }
 
@@ -272,6 +281,11 @@ pub struct Faults {
     /// Lantern Audio change: asking a Mix with newer firmware for its knobs
     /// and buttons times out.
     pub input_fails: bool,
+    /// Lantern Audio change: across the computer's sleep
+    /// ([`SimBus::sleep_and_wake`]) the device stays plugged in but forgets
+    /// what it was set to: a Mic or Studio holds the settings it was plugged
+    /// in with again, a Mix's screen, lights and brightness go dark.
+    pub forgets_on_sleep: bool,
 }
 
 /// One simulated device, as a test sees it.
@@ -295,6 +309,18 @@ impl SimDevice {
     }
     pub fn set_faults(&self, f: Faults) {
         lock(&self.0.state).faults = f;
+    }
+    /// Lantern Audio change: what a sleep does to a device with the
+    /// `forgets_on_sleep` fault, at once and whatever its faults.
+    pub fn forget(&self) {
+        let mut s = lock(&self.0.state);
+        s.registers = s.registers_at_plug.clone();
+        let m = &mut s.mix;
+        m.screen.iter_mut().for_each(|b| *b = 0);
+        m.screen_on = false;
+        m.brightness = 0;
+        m.button_brightness = 0;
+        m.lights = [[0; 3]; 7];
     }
     /// Every packet the library sent this device, in order.
     pub fn sent(&self) -> Vec<Vec<u8>> {
@@ -721,6 +747,9 @@ struct DevState {
     stalled: bool,
     opens: usize,
     registers: HashMap<[u8; 3], [u8; 4]>,
+    /// Lantern Audio change: the settings it was plugged in with, which a
+    /// device that forgets across a sleep holds again.
+    registers_at_plug: HashMap<[u8; 3], [u8; 4]>,
     reads: usize,
     firmware_reads: usize,
     /// Lantern Audio change: firmware put on the device (None: the made-up
