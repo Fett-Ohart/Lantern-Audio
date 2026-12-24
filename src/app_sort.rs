@@ -48,6 +48,11 @@ pub fn plan<'a>(g: &'a Graph, m: &Mixer, kept: &BTreeMap<String, usize>, left: &
         if m.names.get(ch + 1) != own.names.get(ch + 1) {
             continue;
         }
+        // Not linked yet, so there's no telling if it's for the surround
+        // output: the next look will.
+        if a.sends_to.is_empty() && g.by_name(&surround_node()).is_some() {
+            continue;
+        }
         // On the surround output: where a game wants to be. Only the default
         // output puts anything else there.
         if on_surround(a) && (m.surround_channel() == Some(ch) || ch == GAME || g.configured_default != Some(surround_node())) {
@@ -127,6 +132,7 @@ mod tests {
         m.fx.surround = true;
         assert_eq!(plan(&g(&app), &m, &BTreeMap::new(), &[]).len(), 1, "music isn't for the surround output");
         app.app = "Game.exe".into();
+        assert!(plan(&g(&Node { sends_to: vec![], ..app.clone() }), &m, &BTreeMap::new(), &[]).is_empty(), "no telling yet");
         for to in [5, 7] {
             m.surround_to = to;
             assert!(plan(&g(&app), &m, &BTreeMap::new(), &[]).is_empty(), "a game stays, wherever that's heard");

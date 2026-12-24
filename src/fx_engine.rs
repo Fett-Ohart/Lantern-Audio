@@ -553,8 +553,16 @@ mod tests {
             assert!(place == 3 || near(plain, want(false)), "SURROUND: {name} mixed down plainly");
             assert!(near(turned, want(true)), "SURROUND: {name} for two ears");
         }
-        // Off, and nothing of it is left.
+        // A stereo app: PipeWire may fill in a centre for it. Only noted.
+        let mut p = play(&crate::pw_config::surround_node(), "longtone.wav", &[]);
+        std::thread::sleep(Duration::from_millis(700));
+        let two = ears(&game, 1800);
         m.fx.surround = false;
+        settle(&mut t, &mut r, &m, &[], "surround off with stereo");
+        println!("SURROUND ok   a -9 dB stereo tone: {two:.1?} dB for two ears, {:.1?} dB plain", ears(&game, 1800));
+        let _ = p.kill();
+        let _ = p.wait();
+        // Off, and nothing of it is left.
         settle(&mut t, &mut r, &m, &[], "surround off at the end");
         assert!(read(&mut t).nodes.iter().all(|n| !n.name.contains("fxrun")), "SURROUND: the helper stayed");
 
