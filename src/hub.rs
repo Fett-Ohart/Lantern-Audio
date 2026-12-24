@@ -402,6 +402,13 @@ pub struct Hub {
     /// Devices that went while being looked over after a wake (a USB reset
     /// across the sleep), and when the computer woke.
     slept_gone: Vec<(String, Instant)>,
+    /// What a device didn't take back after a wake: device, setting and the
+    /// person's value. The device still holds what it forgot to, so these
+    /// aren't copied from it into the profile (any other change or read of
+    /// that device would otherwise replace the person's value) until the
+    /// profile goes on again, the device is plugged in again, the setting
+    /// is changed, or the device holds the person's value after all.
+    not_back: Vec<(String, String, f64)>,
 }
 
 /// A firmware job has the devices.
@@ -825,6 +832,8 @@ impl Hub {
             for (k, v) in wanted {
                 if self.read(id, &k).is_ok_and(|now| (now - v).abs() > 1e-9) {
                     self.profiles.record(place, &k, v);
+                    self.not_back.retain(|(d, key, _)| !(d == id && *key == k));
+                    self.not_back.push((id.to_string(), k, v));
                 }
             }
         }
@@ -892,6 +901,7 @@ impl Hub {
         }
         self.after_wake.retain(|(d, _)| d != id);
         self.wake_sent.retain(|(d, ..)| d != id);
+        self.not_back.retain(|(d, ..)| d != id);
         self.ports.remove(id);
         self.scan.remove(id);
         self.forget_places();
@@ -1125,6 +1135,9 @@ impl Hub {
         };
         log::debug!("{}: {id} {key} = {value}", backend.name());
         let stored = backend.write(id, key, value)?;
+        // Changed again (by hand, a profile, a reset): what's sent now is
+        // what counts.
+        self.not_back.retain(|(d, k, _)| !(d == id && k == key));
         if key == "studio.phantom" {
             // Setting phantom power by hand answers a profile's question
             // for that device.
@@ -1214,6 +1227,7 @@ impl Hub {
     /// off by a profile; turning it on waits for the person's yes, since some
     /// microphones can be harmed by it.
     fn apply_to(&mut self, dev: &DeviceInfo, profile: &Profile) {
+        self.not_back.retain(|(d, ..)| *d != dev.id);
         self.ramp.retain(|r| r.id != dev.id);
         self.phantom_ask.retain(|(id, _)| *id != dev.id);
         // What was there before belongs to the profile before.
@@ -1620,6 +1634,8 @@ impl Hub {
         let devs: Vec<DeviceInfo> =
             self.devices().into_iter().filter(|d| d.pretend == pretend && d.writable && d.problem.is_none()).collect();
         for dev in devs {
+            // The person's values were kept for the profile before.
+            self.not_back.retain(|(d, ..)| *d != dev.id);
             let place = self.place(&dev);
             if profile.has_kind(place) {
                 self.apply_to(&dev, profile);
@@ -1647,10 +1663,16 @@ impl Hub {
         let Ok(keys) = self.backend_for(&dev.id).and_then(|b| b.keys(&dev.id)) else { return };
         let asking = self.phantom_ask.iter().any(|(id, _)| *id == dev.id);
         let rising: Vec<&str> = self.ramp.iter().filter(|r| r.id == dev.id).map(|r| r.key.as_str()).collect();
+        // A setting the device didn't take back after a wake that it now
+        // holds as the person had it needs no more looking after.
+        let reads = |k: &str| self.read(&dev.id, k).ok();
+        let held: Vec<String> = self.not_back.iter().filter(|(d, k, v)| *d == dev.id && reads(k).is_some_and(|now| (now - v).abs() <= 1e-9)).map(|(_, k, _)| k.clone()).collect();
+        self.not_back.retain(|(d, k, _)| !(*d == dev.id && held.contains(k)));
+        let not_back: Vec<&str> = self.not_back.iter().filter(|(d, ..)| *d == dev.id).map(|(_, k, _)| k.as_str()).collect();
         let values: Vec<(&str, f64)> = keys
             .into_iter()
             .filter(|k| keepable(dev.kind, k) && *k != MUTE)
-            .filter(|k| !(asking && *k == "studio.phantom") && !rising.contains(k) && !self.is_lent(&dev.id, k))
+            .filter(|k| !(asking && *k == "studio.phantom") && !rising.contains(k) && !self.is_lent(&dev.id, k) && !not_back.contains(k))
             .filter_map(|k| self.read(&dev.id, k).ok().map(|v| (k, v)))
             .collect();
         let place = self.place(dev);
@@ -2910,10 +2932,62 @@ mod tests {
         assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(12.0), "the device holds its default");
         let p = h.shown_profiles().active().values(DeviceKind::Mic);
         assert!(p.contains(&("mic.gain".into(), 15.0)) && p.contains(&("compressor.ratio".into(), 6.0)), "the person's settings stay in the profile: {p:?}");
+        // Another change to that device, taken, and a Look again don't
+        // copy the default it still holds into the profile.
+        h.write_by_hand("usb:1-1", "eq.band2.gain", 2.0).unwrap();
+        take_all(&mut h, "usb:1-1");
+        let gain = |h: &Hub| h.shown_profiles().active().values(DeviceKind::Mic).into_iter().find(|(k, _)| k == "mic.gain").map(|(_, v)| v);
+        assert_eq!(gain(&h), Some(15.0), "still the person's gain after another change");
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[("compressor.ratio", 6.0), ("eq.band2.gain", 2.0)])));
+        take_all(&mut h, "usb:1-1");
+        assert_eq!(gain(&h), Some(15.0), "and after Look again");
         // So picking the profile again really tries again.
         h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
         assert!(h.take_outbox().iter().any(|o| o.change.key == "mic.gain"));
         assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(15.0));
+    }
+
+    #[test]
+    fn a_setting_not_taken_back_after_a_sleep_is_the_person_s_once_they_change_it() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.write("usb:1-1", "mic.gain", 15.0).unwrap();
+        take_all(&mut h, "usb:1-1");
+        h.woke();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[])));
+        let out = h.take_outbox();
+        h.usb_sent("usb:1-1", out.iter().map(|o| Sent { seq: o.seq, path: o.change.path.clone(), result: Err("no".into()) }).collect());
+        let gain = |h: &Hub| h.shown_profiles().active().values(DeviceKind::Mic).into_iter().find(|(k, _)| k == "mic.gain").map(|(_, v)| v);
+        assert_eq!(gain(&h), Some(15.0));
+        // Changed by hand: theirs, and kept as the device then holds it.
+        h.write_by_hand("usb:1-1", "mic.gain", 13.0).unwrap();
+        take_all(&mut h, "usb:1-1");
+        h.write_by_hand("usb:1-1", "eq.band2.gain", 2.0).unwrap();
+        take_all(&mut h, "usb:1-1");
+        assert_eq!(gain(&h), Some(13.0));
+        // Changed on the device itself after that and read again: that
+        // counts, as for any Look again.
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[("mic.gain", 11.0), ("eq.band2.gain", 2.0)])));
+        assert_eq!(gain(&h), Some(11.0));
+    }
+
+    #[test]
+    fn a_setting_not_taken_back_after_a_sleep_counts_again_after_a_replug() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.write("usb:1-1", "mic.gain", 15.0).unwrap();
+        take_all(&mut h, "usb:1-1");
+        h.woke();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[])));
+        let out = h.take_outbox();
+        h.usb_sent("usb:1-1", out.iter().map(|o| Sent { seq: o.seq, path: o.change.path.clone(), result: Err("no".into()) }).collect());
+        assert!(!h.not_back.is_empty());
+        h.usb_gone("usb:1-1");
+        assert!(h.not_back.is_empty(), "plugged in again, it gets the whole profile");
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[])));
+        assert!(take_all(&mut h, "usb:1-1").contains(&"mic.gain".to_string()));
+        assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(15.0));
+        assert!(h.not_back.is_empty());
     }
 
     #[test]
