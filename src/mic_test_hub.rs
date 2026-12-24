@@ -57,6 +57,12 @@ pub mod qobject {
         /// Stop everything and wipe the recordings.
         #[qinvokable]
         fn forget(self: Pin<&mut MicTest>);
+
+        /// Main Out's listening volume now (0 to 1, as its fader): a
+        /// recording is never played louder than the person's own mix
+        /// would be at that volume.
+        #[qinvokable]
+        fn listening_level(self: Pin<&mut MicTest>, level: f64);
     }
 }
 
@@ -154,16 +160,36 @@ fn judge(take: &[i16]) -> &'static str {
     }
 }
 
+/// Whether a take is played as soon as it's recorded: not a silent one, and
+/// not one that's too loud.
+fn plays_by_itself(level: &str) -> bool {
+    level != "silent" && level != "loud"
+}
+
+/// How loud a sound at full scale is heard through Main Out at this fader
+/// level: the sound system's volumes go by the cube of the fader.
+fn ceiling_for(level: f64) -> f32 {
+    (level.clamp(0.0, 1.0) as f32).powi(3)
+}
+
+/// Before Main Out's level is known: as if its fader were at half.
+const FIRST_CEILING: f32 = 0.125;
+
 /// The sound to play: as recorded, with soft edges so it comes in gently
 /// and the loop has no click, and a short silence at the end, so it's clear where it starts again.
-fn for_playing(take: &[i16]) -> Vec<f32> {
+/// Its loudest moment is never above `ceiling` (as loud as the person's
+/// own mix can be at their listening volume): a take that clipped is
+/// turned down, a quiet one is never turned up.
+fn for_playing(take: &[i16], ceiling: f32) -> Vec<f32> {
     const RISE: usize = RATE * 3 / 10; // 300 ms
     const FALL: usize = RATE / 20; // 50 ms
     let frames = take.len() / 2;
+    let peak = take.iter().map(|s| f32::from(s.unsigned_abs()) / 32768.0).fold(0.0f32, f32::max);
+    let gain = if peak > ceiling { ceiling / peak } else { 1.0 };
     let mut out: Vec<f32> = Vec::with_capacity(take.len() + RATE);
     for (i, f) in take.chunks_exact(2).enumerate() {
         let near = (i as f32 / RISE as f32).min((frames - 1 - i) as f32 / FALL as f32).min(1.0);
-        out.extend(f.iter().map(|s| f32::from(*s) / 32768.0 * near));
+        out.extend(f.iter().map(|s| f32::from(*s) / 32768.0 * near * gain));
     }
     out.resize(out.len() + RATE, 0.0); // half a second
     out
@@ -185,6 +211,7 @@ pub struct MicTestRust {
     output: String,
     pretend: bool,
     began: Instant,
+    ceiling: f32,
 }
 
 impl Default for MicTestRust {
@@ -205,6 +232,7 @@ impl Default for MicTestRust {
             output: String::new(),
             pretend: false,
             began: Instant::now(),
+            ceiling: FIRST_CEILING,
         }
     }
 }
@@ -340,8 +368,16 @@ impl qobject::MicTest {
         let n = r.kept.0.len() as i32;
         self.as_mut().set_takes(n);
         self.as_mut().set_level(QString::from(level));
-        if level != "silent" {
+        // A take that's too loud isn't played by itself: the panel says
+        // so, and Play is there.
+        if plays_by_itself(level) {
             self.play(0);
+        }
+    }
+
+    pub fn listening_level(self: Pin<&mut Self>, level: f64) {
+        if level.is_finite() {
+            self.rs().ceiling = ceiling_for(level);
         }
     }
 
@@ -349,7 +385,7 @@ impl qobject::MicTest {
         if self.is("recording") {
             return false;
         }
-        let Some(sound) = usize::try_from(which).ok().and_then(|i| self.rust().kept.0.get(i)).map(|t| for_playing(t)) else { return false };
+        let Some(sound) = usize::try_from(which).ok().and_then(|i| self.rust().kept.0.get(i)).map(|t| for_playing(t, self.rust().ceiling)) else { return false };
         self.as_mut().set_problem(QString::default());
         if !self.rust().pretend {
             // From one recording to the other, the stream is kept.
@@ -424,13 +460,13 @@ mod tests {
 
     #[test]
     fn playing_has_soft_edges_and_never_gets_louder() {
-        let s = for_playing(&vec![16384i16; RATE * 2]);
+        let s = for_playing(&vec![16384i16; RATE * 2], 1.0);
         assert_eq!(s.len(), RATE * 3);
         assert_eq!((s[0], s[RATE], s[RATE * 2 - 1]), (0.0, 0.5, 0.0));
         assert!(s[RATE / 10] < 0.1, "it comes in gently");
         assert!(s.windows(2).all(|w| (w[0] - w[1]).abs() < 0.001), "no jump anywhere");
         assert!(s[RATE * 2..].iter().all(|x| *x == 0.0));
-        assert_eq!(for_playing(&[5, 5]).len(), RATE + 2, "even one sample is fine");
+        assert_eq!(for_playing(&[5, 5], 1.0).len(), RATE + 2, "even one sample is fine");
     }
 
     /// Run by tests/pipewire_check.sh inside a private PipeWire: record the
@@ -453,5 +489,33 @@ mod tests {
         assert!((RATE..RATE * 5 / 2).contains(&take.len()), "about a second of stereo");
         assert!(mic.alive());
         println!("MICTEST PASSED");
+    }
+
+    #[test]
+    fn a_take_never_plays_louder_than_the_listening_volume() {
+        // A voice that clipped: every sample at the top.
+        let clipped: Vec<i16> = (0..RATE * 2 * 2).map(|i| if (i / 2) % 40 < 20 { 32767 } else { -32768 }).collect();
+        assert_eq!(judge(&clipped), "loud");
+        let peak = |s: &[f32]| s.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+        for level in [1.0, 0.8, 0.5, 0.2] {
+            let c = ceiling_for(level);
+            assert!(peak(&for_playing(&clipped, c)) <= c + 1e-6, "at {level}");
+        }
+        // A good take at a normal listening volume plays as recorded.
+        let good = vec![8192i16; RATE * 2];
+        assert!((peak(&for_playing(&good, ceiling_for(0.8))) - 0.25).abs() < 1e-3);
+        // A quiet one is never turned up, even with Main Out at the top.
+        let quiet = vec![300i16; RATE * 2];
+        assert!(peak(&for_playing(&quiet, ceiling_for(1.0))) <= 300.0 / 32768.0 + 1e-6);
+        // Before the window has said, it's as if Main Out were at half.
+        assert!(peak(&for_playing(&clipped, FIRST_CEILING)) <= ceiling_for(0.5) + 1e-6);
+        assert_eq!(ceiling_for(f64::NAN.max(2.0)), 1.0);
+    }
+
+    #[test]
+    fn a_take_thats_too_loud_isnt_played_by_itself() {
+        assert!(!plays_by_itself("loud"));
+        assert!(!plays_by_itself("silent"));
+        assert!(plays_by_itself("") && plays_by_itself("quiet"));
     }
 }

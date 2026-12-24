@@ -284,7 +284,16 @@ fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
     }
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let tmp = path.with_file_name(format!(".{name}.saving"));
-    std::fs::write(&tmp, text)?;
+    // A new file every time, never one left there before: in a folder others
+    // can write to, a link left at that name must not lead the write to
+    // another of the person's files.
+    use std::io::Write;
+    let _ = std::fs::remove_file(&tmp);
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+    f.write_all(text.as_bytes()).and_then(|()| f.sync_all()).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })?;
+    drop(f);
     std::fs::rename(&tmp, path).inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);
     })
@@ -1028,5 +1037,19 @@ mod tests {
         s.save().unwrap();
         let leftovers: Vec<_> = std::fs::read_dir(&d).unwrap().filter_map(|e| e.ok()).map(|e| e.file_name()).collect();
         assert_eq!(leftovers, vec![std::ffi::OsString::from("profiles.json")]);
+    }
+
+    #[test]
+    fn a_backup_never_writes_through_a_link_left_in_the_folder() {
+        let d = tmp();
+        let victim = d.join("victim.txt");
+        std::fs::write(&victim, "mine").unwrap();
+        let to = d.join("backup.json");
+        std::os::unix::fs::symlink(&victim, d.join(".backup.json.saving")).unwrap();
+        let mut s = ProfileStore::load(d.join("profiles.json"));
+        s.record(DeviceKind::Mic, "mic.gain", 11.0);
+        s.backup(&to).unwrap();
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "mine", "the other file is left alone");
+        assert!(std::fs::read_to_string(&to).unwrap().contains("mic.gain"));
     }
 }

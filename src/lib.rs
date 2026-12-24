@@ -98,9 +98,41 @@ pub fn build_label() -> &'static str {
     option_env!("LANTERN_BUILD_LABEL").unwrap_or("")
 }
 
+/// A log line with the home folder written as "~" and the user name left
+/// out of any other path ("/media/(you)/..."), so it can be shared.
+fn hide_private(text: &str, home: &str, user: &str) -> String {
+    let home = home.trim_end_matches('/');
+    let out = if home.len() > 1 { swap_whole(text, home, "~") } else { text.to_string() };
+    if user.len() > 1 && user != "root" { swap_whole(&out, &format!("/{user}"), "/(you)") } else { out }
+}
+
+/// `text` with every `part` that ends where a path's name ends put as `with`.
+fn swap_whole(text: &str, part: &str, with: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find(part) {
+        let after = &rest[i + part.len()..];
+        let whole = after.chars().next().is_none_or(|c| !(c.is_alphanumeric() || matches!(c, '_' | '-' | '.')));
+        out.push_str(&rest[..i]);
+        out.push_str(if whole { with } else { part });
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Everything `lantern-audio` does, by command. `src/main.rs` just calls this.
 pub fn run() -> Result<()> {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    // The log can be pasted into a bug report: paths say "~" for the home
+    // folder and never the user name.
+    let (home, user) = (std::env::var("HOME").unwrap_or_default(), std::env::var("USER").unwrap_or_default());
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
+        .format(move |buf, record| {
+            use std::io::Write;
+            let text = hide_private(&record.args().to_string(), &home, &user);
+            writeln!(buf, "[{} {:<5} {}] {text}", buf.timestamp(), record.level(), record.target())
+        })
+        .init();
     // Simulated devices instead of real USB, for tests and screenshots.
     usb_backend::install_sim_from_env();
 
@@ -426,5 +458,18 @@ mod license_tests {
         assert!(n >= 10, "{n}");
         assert!(root.join("crates/cxx-qt/LICENSES").read_dir().unwrap().count() >= 2);
         assert!(root.join("packaging/licenses/LGPL-3.0.txt").is_file());
+    }
+}
+
+#[cfg(test)]
+mod log_tests {
+    #[test]
+    fn the_log_leaves_out_the_home_folder_and_user_name() {
+        let h = |t: &str| super::hide_private(t, "/home/deck", "deck");
+        assert_eq!(h("writing /home/deck/.config/pipewire/x.conf"), "writing ~/.config/pipewire/x.conf");
+        assert_eq!(h("saved to /media/deck/usb/b.json and /run/media/deck"), "saved to /media/(you)/usb/b.json and /run/media/(you)");
+        assert_eq!(h("Steam Deck, /home/decker/x"), "Steam Deck, /home/decker/x");
+        assert_eq!(h("/home/deck"), "~");
+        assert_eq!(super::hide_private("/root/x", "", "root"), "/root/x");
     }
 }

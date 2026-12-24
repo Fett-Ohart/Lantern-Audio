@@ -21,7 +21,10 @@ Column {
     Connections { target: Qt.application; function onAboutToQuit() { MicTest.forget() } }
     Timer { interval: 50; repeat: true; running: mt.recording || mt.playing; onTriggered: MicTest.tick() }
 
-    function record() { MicTest.record(SoundHub.beacn_mic(DeviceHub.current_serial()), SoundHub.beacn_output(DeviceHub.current_serial()), DeviceHub.current_id.indexOf("demo:") === 0) }
+    // A recording is never played louder than Main Out's listening volume.
+    function level() { MicTest.listening_level(MixState.chans.get(0).you) }
+    function play(which) { mt.level(); MicTest.play(which) }
+    function record() { mt.level(); MicTest.record(SoundHub.beacn_mic(DeviceHub.current_serial()), SoundHub.beacn_output(DeviceHub.current_serial()), DeviceHub.current_id.indexOf("demo:") === 0) }
 
     Row {
         spacing: 8
@@ -36,14 +39,14 @@ Column {
             visible: MicTest.takes > 0; enabled: !mt.recording
             readonly property bool on: mt.playing && MicTest.playing === 0
             text: on ? "Stop" : "Play"
-            onClicked: on ? MicTest.stop() : MicTest.play(0)
+            onClicked: on ? MicTest.stop() : mt.play(0)
         }
         PillButton {
             objectName: "mictest:old"
             visible: MicTest.takes > 1; enabled: !mt.recording
             readonly property bool on: mt.playing && MicTest.playing === 1
             text: on ? "Stop" : "Play the one before"
-            onClicked: on ? MicTest.stop() : MicTest.play(1)
+            onClicked: on ? MicTest.stop() : mt.play(1)
         }
     }
     Rectangle {
@@ -62,6 +65,7 @@ Column {
             : MicTest.takes === 0 ? "Say something and hear how you sound to others."
             : MicTest.level === "silent" ? "That one is silent. Check that nothing else has muted your mic."
             : MicTest.level === "quiet" ? "That's very quiet. Try more input gain, or sit closer to the mic."
+            : MicTest.level === "loud" && !mt.playing ? "That's too loud in places, which can sound harsh. Try less input gain and record again, or press Play to hear it."
             : MicTest.level === "loud" ? "That's too loud in places, which can sound harsh. Try less input gain."
             : mt.playing ? "Playing in your Beacn headphones, over and over." : "That's a good level."
     }
