@@ -27,6 +27,10 @@ pub mod qobject {
         #[qproperty(bool, start_in_tray)]
         #[qproperty(bool, own_title_bar)]
         #[qproperty(bool, link_lock_sound)]
+        /// Lantern Link's mutes (src/link_hub.rs): what this PC sends, and
+        /// what it plays from other PCs.
+        #[qproperty(bool, link_send_muted)]
+        #[qproperty(bool, link_receive_muted)]
         #[qproperty(QString, link_pc_name)]
         #[qproperty(bool, start_at_login)]
         #[qproperty(bool, started_at_login)]
@@ -89,6 +93,9 @@ pub struct Saved {
     pub remote_control: bool,
     /// Shortcut keys that work in any window (off by default).
     pub shortcut_keys: bool,
+    /// Lantern Link's mutes (off by default).
+    pub link_send_muted: bool,
+    pub link_receive_muted: bool,
 }
 
 /// The name other PCs see when this one has none of its own.
@@ -297,6 +304,8 @@ impl Default for Saved {
             language: String::new(),
             remote_control: false,
             shortcut_keys: false,
+            link_send_muted: false,
+            link_receive_muted: false,
         }
     }
 }
@@ -344,6 +353,8 @@ pub fn load(path: &Path) -> Saved {
         language: saved.get("language").and_then(|v| v.as_str()).filter(|l| l.len() <= 8 && l.chars().all(|c| c.is_ascii_alphabetic() || c == '_')).unwrap_or("").to_string(),
         remote_control: on("remote_control"),
         shortcut_keys: on("shortcut_keys"),
+        link_send_muted: on("link_send_muted"),
+        link_receive_muted: on("link_receive_muted"),
     }
 }
 
@@ -366,6 +377,8 @@ pub fn store(path: &Path, s: &Saved) -> std::io::Result<()> {
         "language": s.language,
         "remote_control": s.remote_control,
         "shortcut_keys": s.shortcut_keys,
+        "link_send_muted": s.link_send_muted,
+        "link_receive_muted": s.link_receive_muted,
     });
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_string_pretty(&json)?)?;
@@ -397,6 +410,8 @@ pub struct AppSettingsRust {
     languages_json: QString,
     remote_control: bool,
     shortcut_keys: bool,
+    link_send_muted: bool,
+    link_receive_muted: bool,
     /// Whether the login entry is there (src/autostart.rs). Not kept in
     /// the settings file: the entry itself is the setting.
     start_at_login: bool,
@@ -425,6 +440,8 @@ impl Default for AppSettingsRust {
             languages_json: QString::from(&serde_json::json!(crate::lang::choices().into_iter().map(|(code, name)| serde_json::json!({ "code": code, "name": name })).collect::<Vec<_>>()).to_string()),
             remote_control: saved.remote_control,
             shortcut_keys: saved.shortcut_keys,
+            link_send_muted: saved.link_send_muted,
+            link_receive_muted: saved.link_receive_muted,
             start_at_login: crate::autostart::is_on(),
             started_at_login: std::env::var("LANTERN_LOGIN").is_ok_and(|v| v == "1"),
         }
@@ -447,6 +464,8 @@ impl qobject::AppSettings {
             language: self.language().to_string(),
             remote_control: *self.remote_control(),
             shortcut_keys: *self.shortcut_keys(),
+            link_send_muted: *self.link_send_muted(),
+            link_receive_muted: *self.link_receive_muted(),
         };
         if let Err(e) = store(&path, &s) {
             log::warn!("couldn't save settings to {}: {e}", path.display());
@@ -495,7 +514,7 @@ mod tests {
         let p = tmp("roundtrip");
         for t in THEMES {
             for demo in [false, true] {
-                let s = Saved { theme: t.into(), demo, language: "pt_BR".into(), welcome_done: demo, remote_control: !demo, shortcut_keys: demo, ..Saved::default() };
+                let s = Saved { theme: t.into(), demo, language: "pt_BR".into(), welcome_done: demo, remote_control: !demo, shortcut_keys: demo, link_send_muted: demo, link_receive_muted: !demo, ..Saved::default() };
                 store(&p, &s).unwrap();
                 assert_eq!(load(&p), s);
             }

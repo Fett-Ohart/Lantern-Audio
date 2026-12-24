@@ -247,7 +247,7 @@ Flickable {
             }
             Info {
                 name: "shortcutkeys"; anchors.verticalCenter: parent.verticalCenter
-                text: qsTr("Mute your mic or change your listening volume while a game or another app is in front. Your desktop asks which keys you want and looks after them. Lantern Audio is only told when one of these is pressed, and never sees anything else you type.")
+                text: qsTr("Mute your mic or a mixer channel, change your listening volume, switch profiles and more while a game or another app is in front. Your desktop asks which keys you want and looks after them. Lantern Audio is only told when one of these is pressed, and never sees anything else you type.")
             }
         }
         Txt {
@@ -260,18 +260,32 @@ Flickable {
                 : qsTr("Your desktop can't set shortcut keys for apps this way. You can still make your own in your desktop's keyboard settings: turn on the switch below, and use the command lantern-audio do mic toggle. (With the AppImage, put its own file name in place of lantern-audio.)")
         }
         Column {
+            id: keyList
             objectName: "shortcutkeyslist"
             visible: page.shortcutKeys && ShortcutKeys.state === "on"
             spacing: 6
+            // Under a heading for each kind, as the list comes.
+            property var list: JSON.parse(ShortcutKeys.keys_json || "[]")
+            function startsGroup(i) { return i === 0 || (i < list.length && list[i - 1].group !== list[i].group) }
             Repeater {
-                model: JSON.parse(ShortcutKeys.keys_json || "[]")
-                Row {
+                model: keyList.list
+                Column {
                     id: keyRow
                     required property var modelData
-                    objectName: "shortcut:" + modelData.id
-                    spacing: 12
-                    Txt { width: 330; text: keyRow.modelData.about; font.pixelSize: 12 }
-                    Txt { text: keyRow.modelData.keys || qsTr("No key picked"); font.pixelSize: 12; color: keyRow.modelData.keys ? page.t.accent : page.t.faint }
+                    required property int index
+                    spacing: 6
+                    Txt {
+                        visible: keyList.startsGroup(keyRow.index)
+                        objectName: "shortcutgroup:" + keyRow.modelData.group
+                        topPadding: keyRow.index === 0 ? 0 : 6
+                        text: keyRow.modelData.group; font.pixelSize: 12; font.weight: Font.DemiBold; color: page.t.dim
+                    }
+                    Row {
+                        objectName: "shortcut:" + keyRow.modelData.id
+                        spacing: 12
+                        Txt { width: 440; text: keyRow.modelData.about; font.pixelSize: 12; wrapMode: Text.WordWrap }
+                        Txt { text: keyRow.modelData.keys || qsTr("No key picked"); font.pixelSize: 12; color: keyRow.modelData.keys ? page.t.accent : page.t.faint }
+                    }
                 }
             }
             Item { width: 1; height: 2 }

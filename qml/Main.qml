@@ -103,6 +103,11 @@ ApplicationWindow {
     }
     RemoteBridge { id: remote; objectName: "remotebridge"; demo: settings.demo; devices: window.devices; onShowWindow: window.showFromTray() }
     Connections { target: ShortcutKeys; function onPressed(act) { remote.act(act) } }
+    Connections {
+        target: LinkHub
+        function onLive_send_mutedChanged() { if (settings.link_send_muted !== LinkHub.live_send_muted) { settings.link_send_muted = LinkHub.live_send_muted; settings.save() } }
+        function onLive_receive_mutedChanged() { if (settings.link_receive_muted !== LinkHub.live_receive_muted) { settings.link_receive_muted = LinkHub.live_receive_muted; settings.save() } }
+    }
     function setShortcutKeys(on) {
         settings.shortcut_keys = on
         settings.save()
@@ -241,6 +246,9 @@ ApplicationWindow {
         DeviceHub.refresh()
         if (!diagnostics.selftest) instance.listen()
         if (!diagnostics.selftest && settings.shortcut_keys) ShortcutKeys.turn_on()
+        // Link's mutes stay as they were left, even after a restart.
+        if (settings.link_send_muted) LinkHub.live_mute("send", "mute")
+        if (settings.link_receive_muted) LinkHub.live_mute("receive", "mute")
         // Started at login: wait in the tray (or minimized, with no tray).
         const quiet = !diagnostics.selftest && (settings.start_in_tray || settings.started_at_login)
         if (quiet && trayWorks) hiddenToTray = true

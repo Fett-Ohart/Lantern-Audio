@@ -25,12 +25,36 @@ Item {
     }
     function noChannel(which) { return "no There's no channel called " + which + "." }
 
+    // The ways a channel can be muted, as the numbers MixState.pressMute
+    // and src/mix_surface.rs use; "chosen" is the channel's Button choice
+    // (BUTTON_MUTES' order there).
+    readonly property var ways: ({ "all": 0, "stream": 1, "you": 2, "stream-only": 3, "chat": 4, "recordings": 5 })
+    readonly property var buttonWays: [1, 0, 2, 3, 4, 5]
+    function wayOf(i, mix) {
+        if (mix !== "chosen") return ways[mix]
+        const w = buttonWays[MixState.chans.get(i).press]
+        return w === undefined || (i === 0 && w > 2) ? 1 : w
+    }
+    function mutedWay(i, w) {
+        if (w === 0) return MixState.mutedIn(i, "you") && MixState.mutedIn(i, "stream")
+        if (w === 1) return MixState.mutedIn(i, "stream")
+        if (w === 2) return MixState.mutedIn(i, "you")
+        return MixState.mutedIn(i, "stream") || MixState.isQuiet(i, w - 2)
+    }
+    // False when Main Out can't be muted that way (it has no parts).
     function mute(i, how, mix) {
-        if (mix === "all") {
-            const both = MixState.mutedIn(i, "you") && MixState.mutedIn(i, "stream")
-            if (how === "toggle" || (how === "mute") !== both) MixState.pressMute(i, 0)
-        }
-        else if (how === "toggle" || (how === "mute") !== MixState.mutedIn(i, mix)) MixState.toggleMute(i, mix)
+        const w = wayOf(i, mix)
+        if (i === 0 && w > 2) return false
+        const heard = !MixState.mutedIn(i, "you")
+        if (how === "toggle" || (how === "mute") !== mutedWay(i, w)) MixState.pressMute(i, w)
+        // Back in the person's own ears with nobody at a fader: it comes up
+        // a little at a time, as a profile's levels do.
+        if (!heard && !MixState.mutedIn(i, "you")) gently()
+        return true
+    }
+    function gently() {
+        MixState.sender.stop()
+        SoundHub.update_mixer(JSON.stringify(Object.assign(MixState.snapshot(), { gentle: true })))
     }
 
     function status() {
@@ -41,7 +65,10 @@ Item {
                          youMuted: MixState.mutedIn(i, "you"), streamMuted: MixState.mutedIn(i, "stream") })
         }
         const mic = DeviceHub.real_mic_mute
-        return JSON.stringify({ channels: chans, profile: DeviceHub.active_profile, micMuted: mic < 0 ? null : mic === 1, demo: bridge.demo })
+        const create = JSON.parse(DeviceHub.mixes_json || "[]").find((d) => d.kind === "mixcreate")
+        const knobs = create ? (JSON.parse(MixDeck.state_json(create.id)).stream === true ? "stream" : "yours") : null
+        return JSON.stringify({ channels: chans, profile: DeviceHub.active_profile, micMuted: mic < 0 ? null : mic === 1, mixCreateKnobs: knobs,
+                               link: { sendMuted: LinkHub.live_send_muted, receiveMuted: LinkHub.live_receive_muted }, demo: bridge.demo })
     }
 
     // A key or a program can ask for a lot more volume at once, with nobody
@@ -85,6 +112,10 @@ Item {
         onTriggered: if (Object.keys(bridge.rising).length === 0) stop(); else bridge.climb()
     }
 
+    // The same way as the profile menu: headphones come up in steps and
+    // phantom power asks first (DeviceHub sees to both).
+    function loadProfile(name) { return DeviceHub.active_profile === name || DeviceHub.switch_profile(name) }
+
     Timer { id: unbleep; interval: 1000; onTriggered: SoundHub.bleep(2, false) }
     // Gives "ok", "ok <text>" or "no <why>".
     function act(text) {
@@ -115,16 +146,40 @@ Item {
             if (MixState.gone[Recording.pads_channel]) return "no The channel the sounds play in was removed. Pick another one on the Recording page."
             return Recording.press(a.pad - 1) ? "ok" : "no " + (Recording.problem || "There's nothing on that sound button yet.")
         }
+        // Which mix every Mix Create's knobs turn (and its screen shows):
+        // the same as its own mix button. A Mix has no such button.
+        if (a.do === "view") {
+            const creates = JSON.parse(DeviceHub.mixes_json || "[]").filter((d) => d.kind === "mixcreate")
+            if (creates.length === 0) return "no There's no Mix Create plugged in."
+            const now = creates.map((d) => JSON.parse(MixDeck.state_json(d.id)).stream === true)
+            const stream = a.how === "toggle" ? !now[0] : a.how === "stream"
+            creates.forEach((d, n) => { if (now[n] !== stream) { MixDeck.input(d.id, false, 0, 1); MixDeck.input(d.id, false, 0, 0) } })
+            return "ok " + (stream ? "Stream mix" : "Your mix")
+        }
+        // Lantern Link's mutes, for every paired PC (kept while Link is off).
+        if (a.do === "link") {
+            const m = LinkHub.live_mute(a.way, a.how)
+            if (m < 0) return "no Lantern Audio doesn't know that."
+            return "ok " + (m === 1 ? "Muted" : "Unmuted") + (LinkHub.live_running ? "" : " (Link with your PCs at home is off right now)")
+        }
         if (a.do === "swap") return MixState.swapListening(bridge.demo) ? "ok" : "no There's no second listening device to swap to."
         if (a.do === "profile") {
             if (JSON.parse(DeviceHub.profiles_json || "[]").indexOf(a.name) < 0) return "no There's no profile called " + a.name + "."
-            if (DeviceHub.active_profile === a.name) return "ok"
-            return DeviceHub.switch_profile(a.name) ? "ok" : "no That profile couldn't be switched to right now."
+            return loadProfile(a.name) ? "ok" : "no That profile couldn't be switched to right now."
+        }
+        // By its place in the list of profiles, or the one after this one.
+        if (a.do === "profileat" || a.do === "nextprofile") {
+            const names = JSON.parse(DeviceHub.profiles_json || "[]")
+            if (a.do === "profileat" && a.place > names.length)
+                return "no There's no profile " + a.place + ": your list has " + names.length + "."
+            if (a.do === "nextprofile" && names.length < 2) return "no There's no other profile to go to."
+            const name = a.do === "profileat" ? names[a.place - 1] : names[(names.indexOf(DeviceHub.active_profile) + 1) % names.length]
+            return loadProfile(name) ? "ok " + name : "no That profile couldn't be switched to right now."
         }
         const i = channel(a.channel)
         if (i < 0) return noChannel(a.channel)
         if (a.do === "mute") {
-            mute(i, a.how, a.mix)
+            if (!mute(i, a.how, a.mix)) return "no Main Out mutes everywhere, in Your mix or on the stream only."
             // "Unmute" everywhere goes back to how it was before, so a mute
             // made by hand in one mix stays. Say so.
             if (a.how !== "unmute" || a.mix !== "all") return "ok"

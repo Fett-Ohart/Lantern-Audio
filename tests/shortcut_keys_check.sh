@@ -18,6 +18,8 @@ check() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; bad=1; fi; 
 settings() { echo "{\"welcome_done\":true,\"close_action\":\"quit\",\"shortcut_keys\":$1,\"remote_control\":$2}" > "$XDG_CONFIG_HOME/lantern-audio/settings.json"; }
 wait_for() { for _ in $(seq 100); do eval "$1" && return 0; sleep 0.1; done; return 1; }
 muted() { [ "$("$app" do status | grep -o '"streamMuted":[a-z]*' | head -1)" = "\"streamMuted\":$1" ]; }
+# One channel's line of "do status", by its number.
+chan() { "$app" do status | grep -o "\"number\":$1,[^}]*"; }
 listening() { "$app" do status | grep -o '"you":[0-9]*' | head -1 | cut -d: -f2; }
 
 # ---- With a portal, both switches on ----
@@ -27,17 +29,33 @@ wait_for 'grep -q ready "$d/portal.log"'
 "$app" > "$d/app.log" 2>&1 & pid=$!
 wait_for 'grep -q "^bind" "$d/portal.log"'
 grep -q '^register io.github.fett_ohart.LanternAudio' "$d/portal.log"; check "tells the desktop which app it is" $?
-grep -q '^bind 11 oa(sa{sv})sa{sv} mine' "$d/portal.log"; check "asks for its eleven shortcuts in the right shape" $?
+# Every shortcut in src/shortcut_keys.rs's list.
+want=37
+grep -q "^bind $want oa(sa{sv})sa{sv} mine" "$d/portal.log"; check "asks for its $want shortcuts in the right shape" $?
 wait_for '"$app" do status > /dev/null 2>&1'; check "lantern-audio do status answers" $?
 sleep 0.5
 muted false; check "the stream starts unmuted" $?
 echo "press stream" >&7; wait_for 'muted true'; check "a pressed key mutes the stream" $?
 was=$(listening); echo "press louder" >&7; wait_for '[ "$(listening)" -eq $((was + 5)) ]'; check "a pressed key turns listening up ($was)" $?
+echo "press mute5all" >&7; wait_for 'chan 5 | grep -q "\"youMuted\":true,\"streamMuted\":true"'; check "a channel's key mutes it everywhere" $?
+"$app" do toggle 5 all > /dev/null && chan 5 | grep -q '"youMuted":false,"streamMuted":false'; check "and do unmutes it" $?
+"$app" do mute Chat chat > /dev/null && "$app" do mute "Main Out" recordings 2>&1 | grep -q "Main Out mutes"; check "do mutes by its ways, and Main Out has no parts" $?
 echo "stranger stream" >&7; echo "press nonsense" >&7; sleep 0.5; muted true; check "another session's presses and unknown keys do nothing" $?
 out=$("$app" do mic toggle); [ "$out" = Muted ] || [ "$out" = Unmuted ]; check "do mic toggle ($out)" $?
 "$app" do volume Chat 40 > /dev/null && "$app" do status | grep -q '"name":"Chat","number":2,"stream":[0-9]*,"streamMuted":[a-z]*,"you":40\|"name":"Chat","you":40'; check "do volume" $?
 "$app" do volume Chat 400 2> /dev/null; [ $? = 2 ]; check "a volume past 100 is turned down" $?
 "$app" do profile "No such profile" 2> /dev/null; [ $? = 1 ]; check "a profile that isn't there" $?
+first=$("$app" do profile number 1); "$app" do status | grep -q "\"profile\":\"$first\""; check "do profile number 1 ($first)" $?
+"$app" do profile number 8 2>&1 | grep -q "no profile 8"; check "a profile number past the list says so" $?
+"$app" do next profile > /dev/null 2>&1; echo "press nextprofile" >&7; echo "press profile1" >&7
+wait_for '"$app" do status | grep -q "\"profile\":\"$first\""'; check "the profile keys" $?
+# Demo mode has a pretend Mix Create.
+[ "$("$app" do view yours)" = "Your mix" ] && echo "press view" >&7 && wait_for '"$app" do status | grep -q "\"mixCreateKnobs\":\"stream\""'; check "the knobs' key switches a Mix Create to the Stream mix" $?
+[ "$("$app" do view toggle)" = "Your mix" ]; check "do view toggle" $?
+echo "press linksend" >&7; wait_for '"$app" do status | grep -q "\"sendMuted\":true"'; check "the Link key mutes what this PC sends" $?
+grep -q '"link_send_muted": true' "$XDG_CONFIG_HOME/lantern-audio/settings.json"; check "and it stays muted after a restart" $?
+"$app" do link unmute send | grep -q "^Unmuted" && "$app" do status | grep -q '"sendMuted":false'; check "do link unmute send" $?
+"$app" do link toggle receive | grep -q "^Muted" && "$app" do link toggle receive | grep -q "^Unmuted"; check "do link toggle receive" $?
 [ "$(stat -c %a "$LANTERN_INSTANCE_SOCKET")" = 600 ]; check "only this user can ask" $?
 for _ in $(seq 40); do "$app" do toggle Chat > /dev/null & done; wait_for '[ -z "$(jobs -r | grep toggle)" ]'; "$app" do status > /dev/null; check "forty at once" $?
 # The portal restarts: the keys are set up again by themselves.

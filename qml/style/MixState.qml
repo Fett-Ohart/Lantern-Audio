@@ -57,7 +57,7 @@ QtObject {
     readonly property var pressChoices: [qsTr("Button: stream"), qsTr("Button: all"), qsTr("Button: yours"), qsTr("Button: stream only"), qsTr("Button: chat only"), qsTr("Button: recordings")]
     readonly property var mainKnob: knobChoices.slice(0, 3)
     readonly property var mainPress: pressChoices.slice(0, 3)
-    readonly property string pressHelp: qsTr("What pressing a knob on a Mix or Mix Create mutes, and the button under it on a Mix Create. Stream means everything other people hear: the Stream mix, voice chat and the recordings. Stream only, chat only and recordings mute just that one. On Main Out, mute all silences everything, and stream is just the Stream mix.")
+    readonly property string pressHelp: qsTr("What pressing a knob on a Mix or Mix Create mutes, and the button under it on a Mix Create. Stream means everything other people hear: the Stream mix, voice chat and the recordings. Stream only, chat only and recordings mute just that one. On Main Out, mute all silences everything, and stream is just the Stream mix. Shortcut keys that mute a channel \"as its Button choice says\" follow the Button choice, with or without a Mix.")
 
     // Each channel's extra mutes, one letter each: everywhere, only the
     // Stream mix, only voice chat, only the recordings.

@@ -81,6 +81,34 @@ Panel {
             PillButton { objectName: "livefind"; visible: home.on; text: qsTr("Look again"); onClicked: LinkHub.live_find_now() }
         }
 
+        // Mutes for every paired PC at once (shortcut keys can do these too).
+        Row {
+            visible: home.on || LinkHub.live_send_muted || LinkHub.live_receive_muted
+            spacing: 8
+            PillButton {
+                objectName: "livemutesend"
+                text: LinkHub.live_send_muted ? qsTr("Unmute what this PC sends") : qsTr("Mute what this PC sends")
+                danger: LinkHub.live_send_muted
+                onClicked: LinkHub.live_mute("send", "toggle")
+            }
+            PillButton {
+                objectName: "livemutereceive"
+                text: LinkHub.live_receive_muted ? qsTr("Unmute what this PC plays") : qsTr("Mute what this PC plays")
+                danger: LinkHub.live_receive_muted
+                onClicked: LinkHub.live_mute("receive", "toggle")
+            }
+            Info { name: "livemutes"; anchors.verticalCenter: parent.verticalCenter
+                text: qsTr("Mutes Link for all your paired PCs at once, and stays muted until you unmute it, even after Lantern Audio restarts. While muted, Link keeps running but sends or plays silence. When you unmute, the sound fades back in over a second. Shortcut keys can do this too: see Settings.") }
+        }
+        Txt {
+            objectName: "livemuted"
+            visible: LinkHub.live_send_muted || LinkHub.live_receive_muted
+            width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: home.t.danger
+            text: LinkHub.live_send_muted && LinkHub.live_receive_muted ? qsTr("Link is muted both ways: your other PCs get silence from this PC, and their sound plays as silence here.")
+                : LinkHub.live_send_muted ? qsTr("Sending is muted: your other PCs get silence from this PC.")
+                : qsTr("Playing is muted: sound from your other PCs plays as silence here.")
+        }
+
         // The name other PCs see, and a way to change it.
         Row {
             spacing: 10
