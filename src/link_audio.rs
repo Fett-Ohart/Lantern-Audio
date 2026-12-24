@@ -431,4 +431,58 @@ mod tests {
         assert!(came && crash_gone, "LINKMIC: after a crash the stand-in should go too");
         println!("LINKMIC PASSED");
     }
+
+    /// Runs only with a real PipeWire (tests/pipewire_check.sh, which runs it
+    /// with MALLOC_PERTURB_ so freed memory is spoiled at once): streams of
+    /// every kind opened and closed over and over while sound flows. A call
+    /// PipeWire queued for a stream just before it closed must never run on
+    /// a freed stream (PipeWire before 1.5.85 doesn't clear them itself).
+    #[test]
+    #[ignore]
+    fn live_streams_open_and_close_while_sound_flows() {
+        use crate::meters::{Meters, Target};
+        use std::time::{Duration, Instant};
+        let from = Instant::now();
+        let mut closed = 0usize;
+        let mut meters = Meters::new().expect("PipeWire should be there");
+        let mut turn = 0usize;
+        let tone: Vec<i16> = (0..960).map(|i| (8000.0 * (std::f64::consts::TAU * f64::from(i) / 96.0).sin()) as i16).flat_map(|v| [v; 2]).collect();
+        while from.elapsed() < Duration::from_secs(12) {
+            turn += 1;
+            // Five at a time, all with sound running: captures of a channel and
+            // a mix that play, a Link mic with sound going in and something
+            // listening to it, and a player.
+            let mut caps: Vec<Capture> = ["lantern_audio.channel.chat", "lantern_audio.mix.you"].iter().filter_map(|n| Capture::new(n, true)).collect();
+            let mic_name = format!("lantern_audio.link.churn{}", turn % 3);
+            let mut mic = LinkSource::new(&mic_name, "Lantern Link: churn").expect("a Link source");
+            // Something listens to the Link mic, so its sound runs too.
+            if let Some(c) = Capture::named(&mic_name, false, ("lantern_audio.test_churn", "Lantern Audio test")) {
+                caps.push(c);
+            }
+            let mut player = crate::player::Player::new("lantern_audio.channel.system", "Lantern Audio churn");
+            let beep: Vec<f32> = (0..4800).map(|i| (0.1 * (std::f64::consts::TAU * f64::from(i) / 96.0).sin()) as f32).flat_map(|v| [v, v]).collect();
+            if let Some(p) = player.as_mut() {
+                p.play(&beep, true);
+            }
+            meters.set(&[Target { node: "lantern_audio.channel.chat".into(), sink: true }, Target { node: format!("lantern_audio.link.churn{}", turn % 3), sink: false }][..1 + turn % 2]);
+            let held = Duration::from_millis(150 + (turn as u64 * 37) % 400);
+            let t = Instant::now();
+            while t.elapsed() < held {
+                mic.push(&tone);
+                for c in caps.iter_mut() {
+                    while c.take_block().is_some() {}
+                }
+                let _ = meters.read();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            closed += caps.len() + 1 + usize::from(player.is_some());
+            drop(caps);
+            drop(mic);
+            drop(player);
+        }
+        drop(meters);
+        println!("CHURN {turn} rounds, {closed} streams closed while sound flowed");
+        assert!(closed > 80, "CHURN: too few streams were opened to tell");
+        println!("CHURN PASSED");
+    }
 }

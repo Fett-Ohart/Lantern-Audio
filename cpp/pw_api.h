@@ -27,6 +27,7 @@ struct Api {
     decltype(&pw_properties_new) props_new = nullptr;
     decltype(&pw_stream_new_simple) stream_new = nullptr;
     decltype(&pw_stream_connect) stream_connect = nullptr;
+    decltype(&pw_stream_disconnect) stream_disconnect = nullptr;
     decltype(&pw_stream_destroy) stream_destroy = nullptr;
     decltype(&pw_stream_dequeue_buffer) dequeue = nullptr;
     decltype(&pw_stream_queue_buffer) queue = nullptr;
@@ -53,6 +54,7 @@ inline Api &api() {
         LANTERN_SYM(props_new, pw_properties_new)
         LANTERN_SYM(stream_new, pw_stream_new_simple)
         LANTERN_SYM(stream_connect, pw_stream_connect)
+        LANTERN_SYM(stream_disconnect, pw_stream_disconnect)
         LANTERN_SYM(stream_destroy, pw_stream_destroy)
         LANTERN_SYM(dequeue, pw_stream_dequeue_buffer)
         LANTERN_SYM(queue, pw_stream_queue_buffer)
