@@ -26,7 +26,7 @@ then answer in plain words: on purpose, or forgotten?
      the update refuse to start unless a backup was just made and checked.
      `None` should then only be possible in the self-test.
 2. **The log that is deleted with the work folder.** Deleting everything at the
-   end is on purpose: step 7 of the plan says so (`src/fw_update.rs:23`), and
+   end is on purpose: step 7 of the plan says so (`src/fw_update.rs:21`), and
    the work folder goes at `src/fw_update.rs:640` and in `Drop` at line 522.
    `darling.log` lies in it, "for a bug report while it runs"
    (`src/fw_darling.rs:11`). What isn't written down is whether anybody thought
