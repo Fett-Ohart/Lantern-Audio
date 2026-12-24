@@ -494,6 +494,27 @@ mod tests {
     }
 
     #[test]
+    fn main_out_on_a_knob_turns_main_out_in_the_mix_shown() {
+        // Main Out is the mixer's first channel, on the first knob unless
+        // moved. (beacn-lib reads only the four knobs and eleven buttons, so
+        // there's no separate monitor knob or Main Out control to read.)
+        let m = mixer(9);
+        let t = Instant::now();
+        let mut s = surface(DeviceKind::MixCreate);
+        assert_eq!(s.input(MixInput::Turn(0, 2), t, &m), [Act::Level { chan: 0, stream: false, by: 2 }]);
+        press(&mut s, 0, &m);
+        assert_eq!(s.input(MixInput::Turn(0, -3), t, &m), [Act::Level { chan: 0, stream: true, by: -3 }]);
+        assert_eq!(s.screen(&m)[4]["right"], "Stream mix", "the screen says which one");
+        // Moved to the last knob, it's turned there.
+        let mut moved = m.clone();
+        moved.deck = vec![1, 2, 3, 0, 4, 5, 6, 7, 8];
+        assert_eq!(s.input(MixInput::Turn(3, 1), t, &moved), [Act::Level { chan: 0, stream: true, by: 1 }]);
+        // A Mix turns it in Your mix.
+        let mut mix = surface(DeviceKind::Mix);
+        assert_eq!(mix.input(MixInput::Turn(0, 1), t, &m), [Act::Level { chan: 0, stream: false, by: 1 }]);
+    }
+
+    #[test]
     fn a_mix_has_no_buttons_or_pages() {
         let m = mixer(9);
         let mut s = surface(DeviceKind::Mix);

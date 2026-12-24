@@ -189,6 +189,7 @@ Item {
     property string wakeMic: ""
     property int wakesBefore: 0
     property var mixBefore: ({})
+    property var mainBefore: ({})
     function deck() { return JSON.parse(MixDeck.state_json(DeviceHub.current_id)) }
     function simState() { return JSON.parse(DeviceHub.sim_mix_state(simMix)) }
     function mixIn(turn, index, value) { return DeviceHub.sim_mix_input(simMix, turn, index, value) }
@@ -315,6 +316,24 @@ Item {
         step("", function () { st.levelBefore = MixState.chans.get(2).you; mixIn(true, 2, 6) })
         waitFor("turning its knob moves the mixer", function () { return near(MixState.chans.get(2).you, Math.round(st.levelBefore * 100 + 6) / 100) },
                 function () { return st.levelBefore + " " + MixState.chans.get(2).you })
+        // Main Out is on the first knob: it turns Main Out in the mix shown.
+        step("", function () { st.mainBefore = MixState.snapshot(); mixIn(true, 0, 3) })
+        waitFor("its first knob turns Main Out, in both mixes while they're linked", function () {
+            return st.mainBefore.linked[0] && near(MixState.chans.get(0).you, Math.round(st.mainBefore.you[0] * 100 + 3) / 100) && near(MixState.chans.get(0).stream, Math.round(st.mainBefore.stream[0] * 100 + 3) / 100)
+        },
+                function () { return st.mainBefore.you[0] + " " + MixState.chans.get(0).you })
+        step("", function () { MixState.setLinked(0, false); mixTap(0) })
+        waitFor("the mix button turns it to the Stream mix", function () { return deck().stream === true })
+        step("", function () { mixIn(true, 0, -2) })
+        waitFor("then the knob turns Main Out in the Stream mix only", function () {
+            return near(MixState.chans.get(0).stream, Math.round(st.mainBefore.stream[0] * 100 + 1) / 100) && near(MixState.chans.get(0).you, Math.round(st.mainBefore.you[0] * 100 + 3) / 100)
+        }, function () { return JSON.stringify([MixState.chans.get(0).you, MixState.chans.get(0).stream]) })
+        step("", function () {
+            mixTap(0)
+            MixState.setLinked(0, st.mainBefore.linked[0])
+            MixState.chans.setProperty(0, "you", st.mainBefore.you[0]); MixState.chans.setProperty(0, "stream", st.mainBefore.stream[0])
+        })
+        waitFor("and back to Your mix", function () { return deck().stream === false })
         step("", function () { mixTap(12 + 2) })
         waitFor("its button mutes, and turns red", function () { return MixState.chans.get(2).streamMuted && closeTo(simState().lights[2], "#ff1018") },
                 function () { return JSON.stringify(simState().lights) })
