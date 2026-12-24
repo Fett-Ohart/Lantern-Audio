@@ -435,7 +435,8 @@ Flickable {
             visible: SoundHub.enabled; spacing: 10
             Toggle {
                 objectName: "keepdefaults"
-                enabled: SoundHub.default_outputs || SoundHub.default_mic; opacity: enabled ? 1 : 0.4
+                // (Left on, it can still be turned off.)
+                enabled: SoundHub.keep_defaults || SoundHub.default_outputs || SoundHub.default_mic; opacity: enabled ? 1 : 0.4
                 label: qsTr("Keep putting them back")
                 checked: SoundHub.keep_defaults
                 onToggled: (on) => SoundHub.set_keep_defaults_by_user(on)
