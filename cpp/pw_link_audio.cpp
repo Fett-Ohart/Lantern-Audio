@@ -238,10 +238,15 @@ void free_stream(Stream *s) {
             a.proxy_destroy(s->stand_in);
         }
         s->stand_in = nullptr;
-        if (s->stream) a.stream_destroy(s->stream);
-        s->stream = nullptr;
+        // Disconnected first, and freed only once the loop has stopped: a
+        // call PipeWire queued for the stream just before (its "process")
+        // still runs then, and must find the stream there. PipeWire before
+        // 1.5.85 frees a stream without clearing those calls.
+        if (s->stream) a.stream_disconnect(s->stream);
         a.unlock(s->loop);
         a.loop_stop(s->loop);
+        if (s->stream) a.stream_destroy(s->stream);
+        s->stream = nullptr;
         a.loop_destroy(s->loop);
     }
     delete s;
