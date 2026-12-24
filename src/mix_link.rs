@@ -80,6 +80,11 @@ pub struct MixOut {
     /// Goes up each time the device is to be sent everything again on the
     /// same connection (see [`MixOut::start_over`]).
     rounds: AtomicU64,
+    /// Knob turns heard sooner than [`FIRST_TURNS`] after this are left
+    /// out. Set when the connection opens and again by
+    /// [`MixOut::start_over`], since a Mix may have saved up turns made
+    /// while the computer slept.
+    listen_from: Mutex<Instant>,
     wanted: Mutex<Wanted>,
     changed: Condvar,
 }
@@ -91,7 +96,13 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 impl MixOut {
     fn new() -> MixOut {
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        MixOut { generation: NEXT.fetch_add(1, Ordering::Relaxed), rounds: AtomicU64::new(0), wanted: Mutex::default(), changed: Condvar::new() }
+        MixOut {
+            generation: NEXT.fetch_add(1, Ordering::Relaxed),
+            rounds: AtomicU64::new(0),
+            listen_from: Mutex::new(Instant::now()),
+            wanted: Mutex::default(),
+            changed: Condvar::new(),
+        }
     }
 
     /// Change how the lights and screen are set.
@@ -115,12 +126,20 @@ impl MixOut {
     /// The device may have forgotten its screen and lights (the computer
     /// slept and woke): send it everything again. Pictures come from whoever
     /// draws them, who sees [`MixOut::round`] change.
+    /// Knob turns heard in the first moments after are left out again.
     pub fn start_over(&self) {
+        *lock(&self.listen_from) = Instant::now();
         let mut w = lock(&self.wanted);
         w.again = true;
         self.rounds.fetch_add(1, Ordering::SeqCst);
         drop(w);
         self.changed.notify_all();
+    }
+
+    /// True in the first moments after opening or starting over, when a
+    /// knob turn may be one the device saved up.
+    fn too_soon_for_turns(&self) -> bool {
+        lock(&self.listen_from).elapsed() < FIRST_TURNS
     }
 
     /// Which connection this is and how often it started over: when it
@@ -211,13 +230,14 @@ impl MixLink {
         let dev = open_controller(loc.clone(), Some(input_tx), health_tx).wait()?;
         let (serial, firmware) = (dev.get_serial(), dev.get_version().to_string());
         let out = Arc::new(MixOut::new());
+        let listening = out.clone();
         let _ = std::thread::Builder::new().name("lantern-mix-in".into()).spawn(move || {
-            let woke = Instant::now();
             // Ends when the device closes.
             for i in input_rx.iter() {
                 // Nobody knows if a Mix adds up turns made while nothing was
-                // listening. Turned up a lot then, it would jump loud now.
-                if matches!(i, Interactions::DialChanged(..)) && woke.elapsed() < FIRST_TURNS {
+                // listening (before it opened, or while the computer slept).
+                // Turned up a lot then, it would jump loud now.
+                if matches!(i, Interactions::DialChanged(..)) && listening.too_soon_for_turns() {
                     log::debug!("left out a turn from before the Mix was ready");
                     continue;
                 }
@@ -486,6 +506,28 @@ mod tests {
         assert_eq!(start_over_all(), 1);
         drop(link);
         assert!(!dev.mix().locked_up);
+        sim::uninstall();
+    }
+
+    #[test]
+    fn turns_saved_up_while_the_computer_slept_are_left_out_after_the_wake() {
+        let _t = sim_turn();
+        sim::install();
+        let (dev, link, rx) = open(SimSpec::new(DeviceType::BeacnMix));
+        let out = out("usb:test").unwrap();
+        // Long open, so the connection's own first moments are over.
+        std::thread::sleep(FIRST_TURNS + Duration::from_millis(100));
+        dev.turn(0, 1);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(MixInput::Turn(0, 1)), "heard before the sleep");
+        sim::current().unwrap().sleep_and_wake();
+        out.start_over();
+        // What the device saved up while the computer slept comes at once.
+        dev.turn(1, 90);
+        std::thread::sleep(FIRST_TURNS);
+        dev.turn(2, -3);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(MixInput::Turn(2, -3)), "the saved-up turn is left out");
+        assert!(!link.ended());
+        drop(link);
         sim::uninstall();
     }
 
