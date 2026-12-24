@@ -468,7 +468,7 @@ Flickable {
             }
             Info {
                 name: "crossfade"; anchors.verticalCenter: parent.verticalCenter
-                text: qsTr("Your faders glide from one mixer setup to the next in about a second, instead of jumping. What gets quieter goes down first, then what gets louder comes up a little at a time, so nothing is suddenly loud. Moving a fader yourself while it glides stops it there. Switching a device profile already brings your headphones up gently.")
+                text: qsTr("Your faders glide from one mixer setup to the next in about a second, instead of jumping. What gets quieter goes down first, then what gets louder comes up a little at a time, so nothing is suddenly loud: not in your ears, your stream, voice chat or the recordings. Your mic doesn't glide: it goes on or off for the new setup at once. Moving a fader yourself while it glides stops it there. Switching a device profile already brings your headphones up gently.")
             }
         }
         Row {

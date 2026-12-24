@@ -1273,30 +1273,58 @@ pub fn climb(g: &Graph, changes: &mut Vec<Change>, silent: &[String], waiting: &
 /// steps with every mute and tick still as it was; then the new setup's
 /// mutes and ticks come in, with each fader that gets louder starting where
 /// it was heard (silent, if it wasn't) and coming up in steps no bigger than
-/// a gentle rise, so nothing gets louder all at once. Your mix and the
-/// Stream mix are both faded; Main Out's listening level belongs to the
-/// listening device and isn't touched.
+/// a gentle rise, so nothing gets louder all at once in any mix. A channel's
+/// Stream fader plays into the Stream mix, voice chat and both recordings,
+/// so it's held at its lowest for all of them: one that's heard in a mix it
+/// wasn't heard in before goes down to silence first and comes up from
+/// there. The mic isn't faded at all (a voice mustn't fade in, nor linger):
+/// its mutes, ticks and levels change at the first step. Main Out's
+/// listening level belongs to the listening device and isn't touched.
 pub fn crossfade(from: &Mixer, to: &Mixer) -> Vec<Mixer> {
-    // How loud each fader is heard: Your mix, then the Stream mix.
-    let heard = |m: &Mixer, stream: bool, i: usize| {
-        let muted = if stream { m.stream_muted[i] || m.is_quiet(i, 1) } else { m.you_muted[i] };
-        !muted && !m.is_quiet(i, 0) && (i == 0 || m.routed(usize::from(stream), i))
+    const MIC: usize = 1;
+    // The mixes a fader is heard in, one bit each: Your mix for a "you"
+    // fader; the Stream mix, voice chat and the recordings for a channel's
+    // Stream fader; and for Main Out's Stream fader, the Stream mix's mic.
+    let heard = |m: &Mixer, stream: bool, i: usize| -> u8 {
+        if i == 0 {
+            return u8::from(stream && !(m.stream_muted[0] || m.is_quiet(0, 0) || m.is_quiet(0, 1)));
+        }
+        let mixes = if stream { 1..MIXES.len() } else { 0..1 };
+        mixes.filter(|&mix| m.routed(mix, i) && !m.route_level(i, mix).1).fold(0, |b, mix| b | 1 << mix)
     };
     let level = |m: &Mixer, stream: bool, i: usize| if stream { m.stream[i] } else { m.you[i] };
     let set = |m: &mut Mixer, stream: bool, i: usize, v: f32| if stream { m.stream[i] = v } else { m.you[i] = v };
-    let faders: Vec<(bool, usize)> = [false, true].into_iter().flat_map(|s| (0..from.you.len().min(to.you.len())).map(move |i| (s, i))).filter(|(s, i)| *s || *i != 0).collect();
-    // Where each fader is heard at once the old setup has gone down.
+    let n_ch = from.you.len().min(to.you.len());
+    let faders: Vec<(bool, usize)> = [false, true].into_iter().flat_map(|s| (0..n_ch).map(move |i| (s, i))).filter(|&(s, i)| (s || i != 0) && i != MIC).collect();
+    // Where each fader is once the old setup has gone down: as low as either
+    // setup has it while it's heard in the same mixes, else silent.
     let low = |s: bool, i: usize| match (heard(from, s, i), heard(to, s, i)) {
-        (true, true) => level(from, s, i).min(level(to, s, i)),
-        (true, false) => 0.0,
-        _ => level(from, s, i),
+        (0, _) => level(from, s, i),
+        (a, b) if a == b => level(from, s, i).min(level(to, s, i)),
+        _ => 0.0,
+    };
+    // The mic as the new setup has it, from the first step.
+    let mic_now = |m: &mut Mixer| {
+        if n_ch <= MIC || m.quiet.len() <= MIC || to.quiet.len() <= MIC {
+            return;
+        }
+        (m.you[MIC], m.stream[MIC], m.you_muted[MIC], m.stream_muted[MIC]) = (to.you[MIC], to.stream[MIC], to.you_muted[MIC], to.stream_muted[MIC]);
+        m.quiet[MIC] = to.quiet[MIC].clone();
+        for (r, t) in m.routes.iter_mut().zip(&to.routes) {
+            if let (Some(a), Some(b)) = (r.get(..1), t.get(..1))
+                && a != b
+            {
+                r.replace_range(..1, b);
+            }
+        }
     };
     let mut out = Vec::new();
-    if faders.iter().any(|&(s, i)| heard(from, s, i) && low(s, i) < level(from, s, i) - 0.005) {
+    if faders.iter().any(|&(s, i)| heard(from, s, i) != 0 && low(s, i) < level(from, s, i) - 0.005) {
         for k in 1..=CROSSFADE_DOWN {
             let mut m = from.clone();
+            mic_now(&mut m);
             for &(s, i) in &faders {
-                if heard(from, s, i) {
+                if heard(from, s, i) != 0 {
                     let (a, b) = (level(from, s, i), low(s, i));
                     set(&mut m, s, i, if k == CROSSFADE_DOWN { b } else { a + (b - a) * k as f32 / CROSSFADE_DOWN as f32 });
                 }
@@ -1305,8 +1333,8 @@ pub fn crossfade(from: &Mixer, to: &Mixer) -> Vec<Mixer> {
         }
     }
     // Then up from there.
-    let start = |s: bool, i: usize| if heard(from, s, i) { low(s, i) } else { 0.0 };
-    let rises: Vec<(bool, usize, f32, f32)> = faders.iter().filter(|&&(s, i)| heard(to, s, i) && level(to, s, i) > start(s, i) + 0.005).map(|&(s, i)| (s, i, start(s, i), level(to, s, i))).collect();
+    let start = |s: bool, i: usize| if heard(from, s, i) == heard(to, s, i) { low(s, i) } else { 0.0 };
+    let rises: Vec<(bool, usize, f32, f32)> = faders.iter().filter(|&&(s, i)| heard(to, s, i) != 0 && level(to, s, i) > start(s, i) + 0.005).map(|&(s, i)| (s, i, start(s, i), level(to, s, i))).collect();
     let most = rises.iter().map(|(.., a, b)| b - a).fold(0.0f32, f32::max);
     let n = if rises.is_empty() { 0 } else { CROSSFADE_UP.max((most / RISE).ceil() as usize) };
     for k in 0..n {
@@ -2618,16 +2646,24 @@ mod tests {
         let steps = crossfade(&from, &to);
         assert_eq!(steps.last(), Some(&to));
         assert!(steps.len() >= CROSSFADE_DOWN + CROSSFADE_UP + 1 && steps.len() < 30, "{}", steps.len());
-        // Mutes and ticks stay as they were while things go down.
+        // Mutes and ticks stay as they were while things go down, but the
+        // mic's: it's never faded, so it's heard at once.
         let down = &steps[..CROSSFADE_DOWN];
-        assert!(down.iter().all(|m| m.you_muted == from.you_muted && m.routes == from.routes && m.quiet == from.quiet));
+        let but_mic = |m: &Mixer| {
+            let mut m = m.clone();
+            m.you_muted[1] = false;
+            m.routes.iter_mut().for_each(|r| r.replace_range(..1, "1"));
+            (m.you_muted, m.routes)
+        };
+        assert!(down.iter().all(|m| but_mic(m) == but_mic(&from) && m.quiet == from.quiet));
+        assert!(down.iter().all(|m| !m.you_muted[1] && m.routed(0, 1) && m.you[1] == to.you[1]), "the mic as the new setup has it");
         let bottom = &down[CROSSFADE_DOWN - 1];
         assert_eq!((bottom.you[4], bottom.you[3], bottom.stream[3], bottom.you[5], bottom.stream[5]), (0.0, 0.0, 0.1, 0.0, 0.0));
         assert!(down.windows(2).all(|w| (0..9).all(|i| w[1].you[i] <= w[0].you[i] && w[1].stream[i] <= w[0].stream[i])), "only down");
         assert_eq!(bottom.you[0], from.you[0], "Main Out's listening level is left alone");
-        // Then up: the Mic from silence, Chat from where it was.
+        // Then up: Chat from where it was.
         let up = &steps[CROSSFADE_DOWN..];
-        assert_eq!((up[0].you[1], up[0].you[2]), (0.0, from.you[2]));
+        assert_eq!(up[0].you[2], from.you[2]);
         assert!(up.iter().all(|m| m.you_muted == to.you_muted && m.routes == to.routes));
         for w in steps.windows(2) {
             for i in 0..9 {
@@ -2643,6 +2679,69 @@ mod tests {
         let mut q = from.clone();
         q.you[3] = 0.2;
         assert_eq!(crossfade(&from, &q).len(), CROSSFADE_DOWN + 1);
+    }
+
+    #[test]
+    fn a_crossfade_never_jumps_up_in_voice_chat_or_the_recordings() {
+        let (mut p, from) = loaded("crossfade_every_mix");
+        let mut from = from;
+        // Music into voice chat only (not the Stream mix), at a low Stream
+        // level; Game muted only in voice chat; Browser into the Stream mix
+        // only; System into the second recording only, muted for recordings.
+        from.routes = vec!["01111111".into(), "11001100".into(), "10100000".into(), "11011100".into(), "00000100".into()];
+        from.stream[3] = 0.1;
+        from.quiet[5] = "0010".into();
+        from.quiet[6] = "0001".into();
+        sync(&mut p, &from);
+        let mut to = from.clone();
+        to.stream[3] = 0.9; // louder where only voice chat hears it
+        to.quiet[5] = "0000".into(); // back into voice chat
+        to.quiet[6] = "0000".into(); // back into the recordings
+        to.routes[1] = "11000100".into(); // Browser out of the Stream mix...
+        to.routes[2] = "10110000".into(); // ...and into voice chat
+        to.stream[4] = 0.8;
+        // How loud each way into every mix is heard, and the Stream mix's mic.
+        let heard = |p: &mut Pretend| -> Vec<(String, f32)> {
+            let g = parse(&p.dump().unwrap());
+            let mut ways: Vec<String> = MIXES.iter().flat_map(|mix| CHANNELS.iter().skip(1).map(move |ch| format!("{PREFIX}route.{ch}.{mix}.out"))).collect();
+            ways.push(pw_config::mix_mic_node(1));
+            ways.into_iter()
+                .map(|name| {
+                    let l = g.by_name(&name).filter(|n| n.muted == Some(false) && (n.sends_to.is_empty() || n.sends_to.iter().any(|t| *t != pw_config::off_node()))).and_then(|n| n.level).unwrap_or(0.0);
+                    (name, l)
+                })
+                .collect()
+        };
+        let mut was = heard(&mut p);
+        for m in crossfade(&from, &to) {
+            sync(&mut p, &m);
+            let now = heard(&mut p);
+            for ((name, a), (_, b)) in was.iter().zip(&now) {
+                assert!(*b <= a + RISE + 1e-3, "{name} went from {a} to {b}");
+            }
+            was = now;
+        }
+        assert!(sync(&mut p, &to).is_empty(), "it ends on the new setup");
+    }
+
+    #[test]
+    fn a_crossfade_never_fades_the_mic() {
+        let from = Mixer::default();
+        let mut to = from.clone();
+        to.routes[1].replace_range(..1, "0"); // the mic off the Stream mix
+        to.stream[1] = 0.3;
+        to.you[3] = 0.1; // and something else to fade
+        let steps = crossfade(&from, &to);
+        assert!(steps.len() > 1);
+        assert!(steps.iter().all(|m| !m.routed(1, 1) && m.stream[1] == 0.3), "off the stream at the first step");
+        // Coming back is at once too: it never fades in.
+        let back = crossfade(&to, &from);
+        assert!(back.len() > 1 && back.iter().all(|m| m.routed(1, 1) && m.stream[1] == from.stream[1]));
+        // Only the mic changes: no crossfade at all.
+        let mut mic = from.clone();
+        mic.you_muted[1] = false;
+        mic.you[1] = 1.0;
+        assert_eq!(crossfade(&from, &mic), [mic.clone()]);
     }
 
     #[test]
@@ -2670,7 +2769,8 @@ mod tests {
             sync(&mut p, &m);
             let now = heard(&mut p);
             for (i, (a, b)) in was.iter().zip(&now).enumerate() {
-                assert!(*b <= a + RISE + 1e-3, "way {i} went from {a} to {b}");
+                // (The mic never fades in: it's heard at once.)
+                assert!(*b <= a + RISE + 1e-3 || i % CHANNELS.len() == 0, "way {i} went from {a} to {b}");
             }
             was = now;
         }
