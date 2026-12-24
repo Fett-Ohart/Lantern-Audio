@@ -1730,8 +1730,10 @@ impl Hub {
                     specs_for(d.kind).iter().filter_map(|s| Some((s.key.to_string(), self.read(&d.id, s.key).ok()?.into()))).collect();
                 // Which connection this is: one opened again knows nothing
                 // of what was sent before, and the change here says so.
-                let link = crate::mix_link::out(&d.id).map_or(0, |o| o.generation);
-                serde_json::json!({ "id": d.id, "kind": d.kind.code(), "link": link, "settings": settings })
+                let link = crate::mix_link::out(&d.id).map_or((0, 0), |o| o.round());
+                // (`again` changes when a Mix is to be sent everything again
+                // after the computer slept, so the window passes it on.)
+                serde_json::json!({ "id": d.id, "kind": d.kind.code(), "link": link.0, "again": link.1, "settings": settings })
             })
             .collect();
         Value::Array(list).to_string()

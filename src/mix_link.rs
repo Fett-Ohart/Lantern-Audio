@@ -65,6 +65,9 @@ struct Wanted {
     /// By part of the screen, so a part sent again replaces what was
     /// waiting; parts with a lower number are sent first.
     pictures: BTreeMap<u8, Picture>,
+    /// The device forgot what it showed (the computer slept): turn its
+    /// screen on and send the whole look again.
+    again: bool,
     close: bool,
     closed: bool,
 }
@@ -74,6 +77,9 @@ pub struct MixOut {
     /// Different for every connection, so a device plugged in again is
     /// known to need everything sent afresh.
     pub generation: u64,
+    /// Goes up each time the device is to be sent everything again on the
+    /// same connection (see [`MixOut::start_over`]).
+    rounds: AtomicU64,
     wanted: Mutex<Wanted>,
     changed: Condvar,
 }
@@ -85,7 +91,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 impl MixOut {
     fn new() -> MixOut {
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        MixOut { generation: NEXT.fetch_add(1, Ordering::Relaxed), wanted: Mutex::default(), changed: Condvar::new() }
+        MixOut { generation: NEXT.fetch_add(1, Ordering::Relaxed), rounds: AtomicU64::new(0), wanted: Mutex::default(), changed: Condvar::new() }
     }
 
     /// Change how the lights and screen are set.
@@ -104,6 +110,23 @@ impl MixOut {
     pub fn show(&self, part: u8, picture: Picture) {
         lock(&self.wanted).pictures.insert(part, picture);
         self.changed.notify_all();
+    }
+
+    /// The device may have forgotten its screen and lights (the computer
+    /// slept and woke): send it everything again. Pictures come from whoever
+    /// draws them, who sees [`MixOut::round`] change.
+    pub fn start_over(&self) {
+        let mut w = lock(&self.wanted);
+        w.again = true;
+        self.rounds.fetch_add(1, Ordering::SeqCst);
+        drop(w);
+        self.changed.notify_all();
+    }
+
+    /// Which connection this is and how often it started over: when it
+    /// changes, everything has to be sent again.
+    pub fn round(&self) -> (u64, u64) {
+        (self.generation, self.rounds.load(Ordering::SeqCst))
     }
 
     /// Ask for the connection to close, without waiting.
@@ -153,6 +176,13 @@ pub fn let_go_of_all() -> bool {
     all.iter().for_each(|o| o.ask_to_close());
     // Every one is waited for, even after one that wouldn't close.
     all.iter().filter(|o| !o.wait_closed()).count() == 0
+}
+
+/// Every open Mix starts over (see [`MixOut::start_over`]). How many.
+pub fn start_over_all() -> usize {
+    let all: Vec<Arc<MixOut>> = lock(&OPEN).values().cloned().collect();
+    all.iter().for_each(|o| o.start_over());
+    all.len()
 }
 
 /// An open Mix. Dropping it closes the device, screen and lights off.
@@ -279,6 +309,11 @@ fn send_loop(dev: Device, out: &MixOut, health: &Receiver<()>, id: &str) {
             let mut w = lock(&out.wanted);
             if w.close {
                 Next::Close
+            } else if std::mem::take(&mut w.again) {
+                // Its screen first, so it's on before any picture; the rest
+                // of the look follows, as nothing of it counts as sent.
+                sent = Look::default();
+                Next::Send(None, Message::Enabled(true))
             } else if let Some((part, m)) = next_message(&mut w, &mut sent) {
                 Next::Send(part, m)
             } else if pinged.elapsed() >= PING_EVERY {
@@ -403,6 +438,42 @@ mod tests {
         assert!(!dev.is_claimed() && !m.locked_up);
         assert!(!m.screen_on && m.button_brightness == 0, "left dark");
         assert!(super::out("usb:test").is_none());
+        sim::uninstall();
+    }
+
+    #[test]
+    fn a_mix_that_forgot_its_screen_in_a_sleep_is_sent_it_all_again() {
+        let _t = sim_turn();
+        sim::install();
+        let spec = SimSpec::new(DeviceType::BeacnMix).faults(Faults { forgets_on_sleep: true, ..Faults::default() });
+        let (dev, link, _rx) = open(spec);
+        let out = out("usb:test").unwrap();
+        let mut look = Look { screen: Some(60), dim_secs: Some(0), buttons: Some(5), ..Look::default() };
+        look.lights[1] = Some([9, 8, 7]);
+        out.set_look(look);
+        let jpeg = block(0x20c040, 200, 416);
+        out.show(1, Picture { x: 200, y: 0, jpeg: jpeg.clone() });
+        let shown = || {
+            let m = dev.mix();
+            m.screen_on && m.brightness == 60 && m.button_brightness == 5 && m.lights[1] == [9, 8, 7] && m.pixel(300, 100) != [0; 3]
+        };
+        until("the look and the picture", shown);
+        let round = out.round();
+        assert_eq!(sim::current().unwrap().sleep_and_wake(), 1);
+        assert!(!shown(), "dark after the sleep");
+        // The same look again changes nothing by itself: it counts as sent.
+        out.set_look(look);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!dev.mix().screen_on);
+        out.start_over();
+        assert_ne!(out.round(), round, "whoever draws the pictures can tell");
+        out.show(1, Picture { x: 200, y: 0, jpeg });
+        until("all of it back", shown);
+        assert_eq!(dev.mix().broken, 0);
+        assert!(!link.ended());
+        assert_eq!(start_over_all(), 1);
+        drop(link);
+        assert!(!dev.mix().locked_up);
         sim::uninstall();
     }
 
