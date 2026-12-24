@@ -13,7 +13,7 @@
 //! allocates, locks or waits once it's made. It only ever takes sound away;
 //! when it's turned off the noise comes back in the usual small steps.
 
-use crate::dsp::{db, ease, gain};
+use crate::dsp::{ease, gain};
 use nnnoiseless::DenoiseState;
 
 const FRAME: usize = DenoiseState::FRAME_SIZE;
@@ -219,6 +219,7 @@ fn clean(x: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dsp::db;
 
     fn noise(seed: &mut u32) -> f32 {
         *seed ^= *seed << 13;
