@@ -6,6 +6,35 @@ not from testing: nothing here was run, and no Beacn gear was involved. It
 doesn't replace what is already planned here. Where the owner or newer code
 says otherwise, they win.
 
+## Please check these first, and tell the owner
+
+For the Claude who works on this repository. The owner expects that both were
+left out on purpose, because the last part of the update isn't written yet, and
+wants to be sure that nothing was forgotten. Look at each in the newest code,
+then answer in plain words: on purpose, or forgotten?
+
+1. **The backup before an update.** The plan names it as step 2
+   (`src/fw_update.rs:11`), and the code for the step is there
+   (`src/fw_update.rs:672`). But the real job is made with `backup: None`
+   (`src/firmware_update.rs:333`), and `None` skips the step without a word
+   (`src/fw_update.rs:563`). No comment there says why. For the missing last
+   part there is one (`src/firmware_update.rs:255`), and it doesn't mention the
+   backup.
+   - On purpose: say where that is written down. If it is nowhere, add a comment
+     at line 333.
+   - Either way, before the last part is written: connect the backup, and make
+     the update refuse to start unless a backup was just made and checked.
+     `None` should then only be possible in the self-test.
+2. **The log that is deleted with the work folder.** Deleting everything at the
+   end is on purpose: step 7 of the plan says so (`src/fw_update.rs:23`), and
+   the work folder goes at `src/fw_update.rs:640` and in `Drop` at line 522.
+   `darling.log` lies in it, "for a bug report while it runs"
+   (`src/fw_darling.rs:11`). What isn't written down is whether anybody thought
+   of an update that fails: then the log is gone as well.
+   - Either way, before the last part is written: after a failed update, keep
+     that one log outside the work folder and tell the person where it is. The
+     downloads can still be deleted, as planned.
+
 ## Checklist, in this order
 
 1. **Only read first.** The device is found, has the right name and serial, and
