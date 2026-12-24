@@ -3784,6 +3784,8 @@ Item {
             var credit = find("credits")
             check("Solar's credit line shows in Settings", credit && shown(credit) && credit.text.indexOf("Solar icons by 480 Design, CC BY 4.0") >= 0
                   && credit.text.indexOf("creativecommons.org/licenses/by/4.0") >= 0)
+            check("and so do the surround sound's and noise removal's", credit.text.indexOf("Surround sound: the SADIE II Database, University of York, Apache License 2.0.") >= 0
+                  && credit.text.indexOf("Noise removal: nnnoiseless, from Xiph's RNNoise, BSD-3-Clause.") >= 0, credit.text)
             check("the icon and font trial choices are gone from Settings", !find("iconset") && !find("fontchoice"))
             win.page = 0
         })
