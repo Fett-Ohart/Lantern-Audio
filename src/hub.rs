@@ -462,11 +462,12 @@ const ON_DEVICE: [&str; 1] = [LEVEL];
 /// How long after a wake a device's next read is still looked over as the
 /// read after waking.
 pub const WAKE_LOOK: Duration = Duration::from_secs(60);
-/// A Mic or Studio that loses power across a sleep goes in the first moment
-/// or two after waking; one that goes later than this after the wake was
+/// A Mic or Studio that loses power across a sleep goes in the first
+/// seconds after waking (some USB hubs take several seconds to drop and
+/// find it again); one that goes later than this after the wake was
 /// unplugged by the person (and may come back as another Mic in the same
-/// port, with settings of its own).
-const RESET_AFTER_WAKE: Duration = Duration::from_secs(10);
+/// port, with settings of its own). Check the time on real gear.
+const RESET_AFTER_WAKE: Duration = Duration::from_secs(20);
 /// How loud the person's own mic is in the headphones.
 const MONITOR: &str = "headphones.monitor";
 
@@ -3360,6 +3361,21 @@ mod tests {
         h.usb_gone("usb:1-1");
         h.usb_found(real("1-1", DeviceKind::Mic), own());
         assert_eq!(h.take_kept(), None);
+    }
+
+    #[test]
+    fn a_mic_that_drops_late_after_waking_is_still_reset() {
+        // Some USB hubs take several seconds after waking before a device
+        // that lost power drops and comes back, and the USB thread may be
+        // busy reading every device again first.
+        let ago = |s| Instant::now().checked_sub(Duration::from_secs(s));
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+        h.sleep_seen(crate::wake::Sleep { began: ago(18), woke: ago(15) });
+        h.usb_gone("usb:1-1");
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[("compressor.ratio", 7.0)])));
+        assert_eq!(h.take_kept(), None, "not settings of its own");
+        assert!(take_all(&mut h, "usb:1-1").contains(&"mic.gain".to_string()), "the profile goes on");
     }
 
     #[test]
