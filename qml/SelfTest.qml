@@ -2356,6 +2356,9 @@ Item {
         step("delete the kept profile", function () {
             var pm = find("profilemenu")
             DeviceHub.select(win.devices.find((d) => d.serial === st.ownMic).id)
+            // Its note is up again (it doesn't block the menu).
+            DeviceHub.kept_json = JSON.stringify({ profile: "On device: Mic", device: "Mic", active: "My settings", full: false })
+            check("the kept note is up, offering its settings", shown(find("devicekept")) && shown(find("devicekept:use")))
             pm.choose("deleteother")
             var rows = pm.othersPopup.rows, names = []
             for (var i = 0; i < rows.count; i++) names.push(rows.itemAt(i).name)
@@ -2367,6 +2370,7 @@ Item {
             check("the kept profile is gone and the one in use stays", JSON.parse(DeviceHub.profiles_json).indexOf("On device: Mic") < 0
                   && DeviceHub.active_profile === "My settings", DeviceHub.profiles_json + " " + DeviceHub.active_profile)
             check("and nothing went on the Mic", near(v("mic.gain"), 12) && near(v("light.color1"), 0x3fe0ff) && !DeviceHub.ramping && DeviceHub.phantom_question === "", v("mic.gain"))
+            check("the note about the deleted profile closes", DeviceHub.kept_json === "" && !shown(find("devicekept")), DeviceHub.kept_json)
             win.page = 3; st.pageItem(3).tab = 0
         })
         wait(); wait()

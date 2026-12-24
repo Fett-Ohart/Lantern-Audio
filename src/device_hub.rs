@@ -1158,12 +1158,20 @@ impl qobject::DeviceHub {
     }
 
     pub fn rename_profile(mut self: Pin<&mut Self>, old: &QString, name: &QString) -> bool {
-        let r = self.as_mut().hub_mut().rename_profile(&old.to_string(), &name.to_string()).map(|_| String::new());
-        self.profile_done(r)
+        let old = old.to_string();
+        let r = self.as_mut().hub_mut().rename_profile(&old, &name.to_string());
+        if let Ok(new) = &r {
+            self.as_mut().kept_note_follow(&old, Some(new));
+        }
+        self.profile_done(r.map(|_| String::new()))
     }
 
     pub fn delete_profile(mut self: Pin<&mut Self>, name: &QString) -> bool {
-        let r = self.as_mut().hub_mut().delete_profile(&name.to_string()).map(|_| String::new());
+        let name = name.to_string();
+        let r = self.as_mut().hub_mut().delete_profile(&name).map(|_| String::new());
+        if r.is_ok() {
+            self.as_mut().kept_note_follow(&name, None);
+        }
         self.profile_done(r)
     }
 

@@ -1976,7 +1976,9 @@ impl Hub {
     }
 
     pub fn rename_profile(&mut self, old: &str, new: &str) -> Result<String, &'static str> {
-        self.shown_profiles_mut().rename(old, new)
+        let new = self.shown_profiles_mut().rename(old, new)?;
+        self.kept_follow(old, Some(&new));
+        Ok(new)
     }
 
     /// Delete a profile. If it was the active one, the next is put on the
@@ -1984,10 +1986,39 @@ impl Hub {
     pub fn delete_profile(&mut self, name: &str) -> Result<(), &'static str> {
         let demo = self.demo_profiles.is_some();
         let next = self.shown_profiles_mut().delete(name)?.cloned();
+        self.kept_follow(name, None);
         if let Some(p) = next {
             self.apply(&p, demo);
         }
         Ok(())
+    }
+
+    /// The profiles shown are the person's own, not demo mode's pretend
+    /// ones.
+    pub fn own_profiles_shown(&self) -> bool {
+        self.demo_profiles.is_none()
+    }
+
+    /// One of the profiles shown was renamed (to `new`) or deleted (None):
+    /// the notes about kept settings still to show follow it, and one about
+    /// a deleted profile is dropped. Pretend profiles change none: no note
+    /// is about them.
+    fn kept_follow(&mut self, old: &str, new: Option<&str>) {
+        if !self.own_profiles_shown() {
+            return;
+        }
+        match new {
+            None => self.kept.retain(|k| k.profile != old),
+            Some(new) => {
+                for k in self.kept.iter_mut() {
+                    for name in [&mut k.profile, &mut k.active] {
+                        if name == old {
+                            *name = new.to_string();
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// Back up the person's own profiles to one file.
@@ -2658,6 +2689,32 @@ mod tests {
         assert_eq!(store.names(), vec!["My settings".to_string(), "On device: Mic".to_string()]);
         let own = store.from_device(DeviceKind::Mic).unwrap().values(DeviceKind::Mic);
         assert!(own.contains(&("mic.gain".into(), 5.0)) && own.contains(&("light.color1".into(), 0x3fe0ff as f64)), "replaced, not added to: {own:?}");
+    }
+
+    #[test]
+    fn a_note_still_to_show_follows_its_profile_when_renamed_or_deleted() {
+        let kept_once = |h: &mut Hub| {
+            h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+            h.usb_gone("usb:1-1");
+            h.usb_found(real("1-2", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 17.0)])));
+        };
+        // Renamed before its note showed: the note names the new one.
+        let mut h = Hub::default();
+        kept_once(&mut h);
+        h.rename_profile("On device: Mic", "Friend's mic").unwrap();
+        h.rename_profile("My settings", "Mine").unwrap();
+        assert_eq!(h.take_kept(), Some(Kept { profile: "Friend's mic".into(), kind: DeviceKind::Mic, active: "Mine".into(), full: false }));
+        // Deleted before its note showed: no note about a profile that's gone.
+        let mut h = Hub::default();
+        kept_once(&mut h);
+        h.delete_profile("On device: Mic").unwrap();
+        assert_eq!(h.take_kept(), None);
+        // Deleting another profile leaves the note.
+        let mut h = Hub::default();
+        kept_once(&mut h);
+        h.create_profile("Spare").unwrap();
+        h.delete_profile("Spare").unwrap();
+        assert!(h.take_kept().is_some());
     }
 
     #[test]

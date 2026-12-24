@@ -27,6 +27,34 @@ impl qobject::DeviceHub {
         self.set_kept_json(QString::from(&next));
     }
 
+    /// One of the profiles shown was renamed (to `new`) or deleted (None):
+    /// the note showing follows it, or closes if its profile was deleted
+    /// (so "Use those settings" can't point at a profile that's gone). The
+    /// notes waiting their turn follow it in `Hub`. Pretend profiles change
+    /// nothing: no note is about them.
+    pub(crate) fn kept_note_follow(self: Pin<&mut Self>, old: &str, new: Option<&str>) {
+        if !self.hub().own_profiles_shown() {
+            return;
+        }
+        let Ok(mut note) = serde_json::from_str::<serde_json::Value>(&self.kept_json().to_string()) else { return };
+        let Some(new) = new else {
+            if note["profile"] == old {
+                self.clear_kept();
+            }
+            return;
+        };
+        let mut changed = false;
+        for field in ["profile", "active"] {
+            if note[field] == old {
+                note[field] = new.into();
+                changed = true;
+            }
+        }
+        if changed {
+            self.set_kept_json(QString::from(&note.to_string()));
+        }
+    }
+
     pub fn sim_set_setting(self: Pin<&mut Self>, serial: &QString, key: &QString, value: f64) -> bool {
         let Some(dev) = sim_device(&serial.to_string()) else { return false };
         let kind = crate::usb_backend::kind_of(dev.kind());
