@@ -2302,10 +2302,9 @@ Item {
         waitFor("it shows up and is read", function () { var d = win.devices.find((d) => d.serial === st.ownMic); return d && d.writable && !DeviceHub.scanning })
         wait(); wait()
         step("", function () {
-            check("a new Mic with its own light style is kept again", DeviceHub.kept_json !== "" && shown(find("devicekept")), DeviceHub.kept_json)
-            find("devicekept:ok").clicked()
-            check("OK closes the note", DeviceHub.kept_json === "" && !shown(find("devicekept")))
-            check("still one kept profile for Mics", JSON.parse(DeviceHub.profiles_json).filter((n) => n.indexOf("On device") === 0).length === 1, DeviceHub.profiles_json)
+            // (It holds only its defaults: nothing of its own to keep.)
+            check("a new Mic straight from the box keeps nothing", DeviceHub.kept_json === "" && !shown(find("devicekept")), DeviceHub.kept_json)
+            check("no kept profile for it", JSON.parse(DeviceHub.profiles_json).filter((n) => n.indexOf("On device") === 0).length === 0, DeviceHub.profiles_json)
             check("its gain can be changed as another computer would", DeviceHub.sim_set_setting(st.ownMic, "mic.gain", 5)
                   && DeviceHub.sim_set_setting(st.ownMic, "light.color1", 0x123456) && !DeviceHub.sim_set_setting(st.ownMic, "eq.band1.gain", 1))
             check("and it's plugged in again", DeviceHub.sim_replug(st.ownMic))
@@ -2758,10 +2757,10 @@ Item {
 
         // Profiles with a (simulated) real Studio
         step("profiles with a real device", function () {
-            // The Mics the firmware checks plugged in came with their own
-            // light style, so their settings were kept.
+            // The Mics the firmware checks plugged in held only their
+            // defaults, so nothing was kept from them.
             var kept = JSON.parse(DeviceHub.profiles_json).filter((n) => n.indexOf("On device: ") === 0)
-            check("new Mics' own settings went into one kept profile", kept.length === 1, DeviceHub.profiles_json)
+            check("new Mics holding only their defaults keep nothing", kept.length === 0, DeviceHub.profiles_json)
             kept.forEach((n) => DeviceHub.delete_profile(n))
             DeviceHub.clear_kept()
             var names = JSON.parse(DeviceHub.profiles_json)
