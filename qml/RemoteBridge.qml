@@ -25,12 +25,36 @@ Item {
     }
     function noChannel(which) { return "no There's no channel called " + which + "." }
 
+    // The ways a channel can be muted, as the numbers MixState.pressMute
+    // and src/mix_surface.rs use; "chosen" is the channel's Button choice
+    // (BUTTON_MUTES' order there).
+    readonly property var ways: ({ "all": 0, "stream": 1, "you": 2, "stream-only": 3, "chat": 4, "recordings": 5 })
+    readonly property var buttonWays: [1, 0, 2, 3, 4, 5]
+    function wayOf(i, mix) {
+        if (mix !== "chosen") return ways[mix]
+        const w = buttonWays[MixState.chans.get(i).press]
+        return w === undefined || (i === 0 && w > 2) ? 1 : w
+    }
+    function mutedWay(i, w) {
+        if (w === 0) return MixState.mutedIn(i, "you") && MixState.mutedIn(i, "stream")
+        if (w === 1) return MixState.mutedIn(i, "stream")
+        if (w === 2) return MixState.mutedIn(i, "you")
+        return MixState.mutedIn(i, "stream") || MixState.isQuiet(i, w - 2)
+    }
+    // False when Main Out can't be muted that way (it has no parts).
     function mute(i, how, mix) {
-        if (mix === "all") {
-            const both = MixState.mutedIn(i, "you") && MixState.mutedIn(i, "stream")
-            if (how === "toggle" || (how === "mute") !== both) MixState.pressMute(i, 0)
-        }
-        else if (how === "toggle" || (how === "mute") !== MixState.mutedIn(i, mix)) MixState.toggleMute(i, mix)
+        const w = wayOf(i, mix)
+        if (i === 0 && w > 2) return false
+        const heard = !MixState.mutedIn(i, "you")
+        if (how === "toggle" || (how === "mute") !== mutedWay(i, w)) MixState.pressMute(i, w)
+        // Back in the person's own ears with nobody at a fader: it comes up
+        // a little at a time, as a profile's levels do.
+        if (!heard && !MixState.mutedIn(i, "you")) gently()
+        return true
+    }
+    function gently() {
+        MixState.sender.stop()
+        SoundHub.update_mixer(JSON.stringify(Object.assign(MixState.snapshot(), { gentle: true })))
     }
 
     function status() {
@@ -124,7 +148,7 @@ Item {
         const i = channel(a.channel)
         if (i < 0) return noChannel(a.channel)
         if (a.do === "mute") {
-            mute(i, a.how, a.mix)
+            if (!mute(i, a.how, a.mix)) return "no Main Out mutes everywhere, in Your mix or on the stream only."
             // "Unmute" everywhere goes back to how it was before, so a mute
             // made by hand in one mix stays. Say so.
             if (a.how !== "unmute" || a.mix !== "all") return "ok"

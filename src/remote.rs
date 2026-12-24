@@ -18,7 +18,7 @@ lantern-audio do: ask the running Lantern Audio to do something.
 First turn on \"Let other programs on this PC control Lantern Audio\" in Settings.
 
     lantern-audio do mic mute|unmute|toggle
-    lantern-audio do mute|unmute|toggle <channel> [all|you|stream]
+    lantern-audio do mute|unmute|toggle <channel> [how]
     lantern-audio do volume <channel> <0-100, +5 or -5> [you|stream]
     lantern-audio do profile <name>
     lantern-audio do swap              Listen on your other listening device
@@ -29,7 +29,9 @@ First turn on \"Let other programs on this PC control Lantern Audio\" in Setting
     lantern-audio do status            Print the mixer as JSON
 
 A channel is its name (\"Main Out\", Chat, \"Extra 1\") or its number, 0 for
-Main Out to 8 for Extra 2.";
+Main Out to 8 for Extra 2. How it mutes: all (everywhere, the usual), you
+(Your mix), stream (everything others hear), stream-only, chat, recordings,
+or chosen (as its Button choice on the Channel page says).";
 
 /// The longest request, in bytes.
 pub const MAX: usize = 1000;
@@ -45,7 +47,9 @@ pub fn parse(words: &[String]) -> Result<Value, String> {
     match w.as_slice() {
         ["mic", how @ ("mute" | "unmute" | "toggle")] => Ok(json!({ "do": "mic", "how": how })),
         [how @ ("mute" | "unmute" | "toggle"), ch] => Ok(json!({ "do": "mute", "how": how, "channel": name(ch)?, "mix": "all" })),
-        [how @ ("mute" | "unmute" | "toggle"), ch, mix @ ("all" | "you" | "stream")] => Ok(json!({ "do": "mute", "how": how, "channel": name(ch)?, "mix": mix })),
+        [how @ ("mute" | "unmute" | "toggle"), ch, mix @ ("all" | "you" | "stream" | "stream-only" | "chat" | "recordings" | "chosen")] => {
+            Ok(json!({ "do": "mute", "how": how, "channel": name(ch)?, "mix": mix }))
+        }
         ["volume", ch, v] => volume(&name(ch)?, v, "you"),
         ["volume", ch, v, mix @ ("you" | "stream")] => volume(&name(ch)?, v, mix),
         ["profile", n] => Ok(json!({ "do": "profile", "name": name(n)? })),
@@ -142,6 +146,9 @@ mod tests {
         assert_eq!(p("mic|toggle").unwrap(), json!({ "do": "mic", "how": "toggle" }));
         assert_eq!(p("mute|Main Out").unwrap()["mix"], "all");
         assert_eq!(p("toggle|Chat|stream").unwrap(), json!({ "do": "mute", "how": "toggle", "channel": "Chat", "mix": "stream" }));
+        for mix in ["all", "you", "stream", "stream-only", "chat", "recordings", "chosen"] {
+            assert_eq!(p(&format!("mute|#3|{mix}")).unwrap(), json!({ "do": "mute", "how": "mute", "channel": "#3", "mix": mix }));
+        }
         assert_eq!(p("volume|Music|50").unwrap(), json!({ "do": "volume", "channel": "Music", "mix": "you", "by": false, "value": 50 }));
         assert_eq!(p("volume|Music|-5%|stream").unwrap()["value"], -5);
         assert_eq!(p("volume|Music|+0").unwrap()["by"], true);
@@ -156,7 +163,7 @@ mod tests {
     #[test]
     fn turns_everything_else_down() {
         for s in ["", "quit", "mic", "mic|on", "mute", "mute|", "mute|a|b", "volume|Music", "volume|Music|101", "volume|Music|1000", "volume|Music|5.5",
-                  "volume|Music|--5", "volume|Music|+", "volume|Music|NaN", "volume|Music|50|all", "profile", "profile| ", "phantom|on", "swap|x", "sound", "sound|0", "sound|9", "sound|x", "record", "record|start", "replay|on"] {
+                  "volume|Music|--5", "volume|Music|+", "volume|Music|NaN", "volume|Music|50|all", "mute|Chat|Chat", "mute|Chat|streamonly", "toggle|Chat|chosen|x", "volume|Chat|5|chosen", "profile", "profile| ", "phantom|on", "swap|x", "sound", "sound|0", "sound|9", "sound|x", "record", "record|start", "replay|on"] {
             assert!(p(s).is_err(), "{s:?}");
         }
         assert!(parse(&[]).is_err());
