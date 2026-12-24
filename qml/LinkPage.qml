@@ -387,6 +387,8 @@ Flickable {
                 }
                 PillButton { id: netPair; objectName: "linknetpair"; text: "Pair"; primary: true
                     onClicked: { LinkHub.net_enter_code(netCode.text); netCode.text = "" } }
+                PillButton { objectName: "linknetnotnow"; text: "Not now"
+                    onClicked: { LinkHub.net_turn_down(); netCode.text = "" } }
             }
             Txt { objectName: "linknetnote"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim
                 visible: text !== ""; text: page.netOn ? (LinkHub.net_error !== "" ? LinkHub.net_error : page.n.note) : "" }
