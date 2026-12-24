@@ -729,6 +729,9 @@ pub struct SoundSaved {
     pub previous_mic: Option<String>,
     /// The default output before that was turned on, to put it back.
     pub previous_default: Option<String>,
+    /// Keep putting those two back when something else changes them
+    /// (`KeepDefaults`). Off by default.
+    pub keep_defaults: bool,
     /// "Mute the mic" for a real Mic or Studio. The device has no mute of
     /// its own, so the Beacn mic is muted in PipeWire.
     pub mic_muted: bool,
@@ -855,6 +858,58 @@ pub fn put_default_back(now: Option<&str>, before: Option<&str>) -> bool {
     now.is_none_or(|n| n.starts_with(PREFIX) || Some(n) == before)
 }
 
+/// "Keep putting them back": while it's on, the default output and mic that
+/// Lantern Audio was asked to be (the System channel, the Voice chat mic)
+/// are put back whenever something else changes them, a moment after it's
+/// seen. Only those that are on are kept. If something keeps changing one
+/// straight back, it isn't fought: after `KEEP_TRIES` in `KEEP_WINDOW` that
+/// one is let be until the person turns the choice off and on again.
+/// The Link mic is never picked here (it isn't either of these).
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct KeepDefaults {
+    /// When each was put back lately: the output, then the mic.
+    put: [Vec<Instant>; 2],
+    /// Let be after too many tries.
+    pub stopped: [bool; 2],
+}
+
+pub const KEEP_TRIES: usize = 5;
+pub const KEEP_WINDOW: Duration = Duration::from_secs(60);
+/// After putting one back, PipeWire gets this long to show it before it's
+/// tried again (what was read may be a moment old).
+pub const KEEP_WAIT: Duration = Duration::from_secs(3);
+
+impl KeepDefaults {
+    /// What to put back now, for the output (`output`: the System channel's
+    /// node name, when that choice is on) and the mic (`mic`: the Voice chat
+    /// mic's). The second answer is true when one was just let be.
+    pub fn plan(&mut self, g: &Graph, output: Option<&str>, mic: Option<&str>, now: Instant) -> (Vec<Change>, bool) {
+        let mut out = Vec::new();
+        let mut gave_up = false;
+        let wants = [(output, g.configured_default.as_deref(), "Audio/Sink"), (mic, g.configured_mic.as_deref(), "Audio/Source")];
+        for (i, (want, now_is, class)) in wants.into_iter().enumerate() {
+            let Some(want) = want else { continue };
+            // Not there yet (sound devices still starting): nothing to point at.
+            if self.stopped[i] || now_is == Some(want) || g.by_name(want).is_none_or(|n| n.class != class) {
+                continue;
+            }
+            let put = &mut self.put[i];
+            put.retain(|t| now.saturating_duration_since(*t) < KEEP_WINDOW);
+            if put.last().is_some_and(|t| now.saturating_duration_since(*t) < KEEP_WAIT) {
+                continue;
+            }
+            if put.len() >= KEEP_TRIES {
+                self.stopped[i] = true;
+                gave_up = true;
+                continue;
+            }
+            put.push(now);
+            out.push(if i == 0 { Change::Default(Some(want.to_string())) } else { Change::DefaultMic(Some(want.to_string())) });
+        }
+        (out, gave_up)
+    }
+}
+
 /// Most apps remembered as taken out of the channels.
 pub const MAX_LEFT: usize = 200;
 
@@ -895,6 +950,7 @@ pub fn load(path: &Path) -> SoundSaved {
         previous_default: name("previous_default"),
         default_mic: v.get("default_mic").and_then(|v| v.as_bool()).unwrap_or(false),
         previous_mic: name("previous_mic"),
+        keep_defaults: v.get("keep_defaults").and_then(|v| v.as_bool()).unwrap_or(false),
         mic_muted: v.get("mic_muted").and_then(|v| v.as_bool()).unwrap_or(false),
         mic_from: name("mic_from"),
         mic_levels: v
@@ -941,7 +997,7 @@ pub fn store(path: &Path, s: &SoundSaved) -> std::io::Result<()> {
     let v = json!({ "mixer": s.mixer.to_json(), "listen_on": s.listen_on, "apps": s.apps,
                     "listen_second": s.listen_second, "listen_levels": s.listen_levels, "listen_level_of": s.listen_level_of,
                     "default_outputs": s.default_outputs, "previous_default": s.previous_default,
-                    "default_mic": s.default_mic, "previous_mic": s.previous_mic,
+                    "default_mic": s.default_mic, "previous_mic": s.previous_mic, "keep_defaults": s.keep_defaults,
                     "mic_muted": s.mic_muted, "port_out_mix": s.port_out_mix, "port_in_channel": s.port_in_channel, "inputs": s.inputs,
                     "rate": s.rate.code(), "mic_from": s.mic_from,
                     "mic_level_lock": s.mic_level_lock, "mic_levels": s.mic_levels, "sort_apps": s.sort_apps, "apps_left": s.apps_left,
@@ -2131,9 +2187,10 @@ mod tests {
         s.default_outputs = true;
         s.previous_default = Some("alsa_output.pci-0000_00_1f.3.analog-stereo".into());
         s.mic_muted = true;
+        s.keep_defaults = true;
         store(&path, &s).unwrap();
         assert_eq!(load(&path), s);
-        std::fs::write(&path, r#"{"mixer": {"names": ["", "x"], "routes": ["2", "11111111x"], "you": [9, -1, "a"]}, "listen_on": "a b", "apps": {"x": 0, "y": 99, "z": 3}, "default_outputs": "yes"}"#).unwrap();
+        std::fs::write(&path, r#"{"mixer": {"names": ["", "x"], "routes": ["2", "11111111x"], "you": [9, -1, "a"]}, "listen_on": "a b", "apps": {"x": 0, "y": 99, "z": 3}, "default_outputs": "yes", "keep_defaults": 1}"#).unwrap();
         let l = load(&path);
         assert_eq!(l.mixer.names[0], "Main Out");
         assert_eq!(l.mixer.names[1], "x");
@@ -2141,7 +2198,7 @@ mod tests {
         assert_eq!((l.mixer.you[0], l.mixer.you[1]), (1.0, 0.0));
         assert_eq!(l.listen_on, None);
         assert_eq!(l.apps.len(), 1);
-        assert!(!l.default_outputs);
+        assert!(!l.default_outputs && !l.keep_defaults);
     }
 
     #[test]
@@ -2482,6 +2539,61 @@ mod tests {
         assert!(put_default_back(Some(&ours), before) && put_default_back(Some(&ours), None) && put_default_back(None, before));
         assert!(put_default_back(before, before), "read a moment ago, before ours was set");
         assert!(!put_default_back(Some("alsa_input.headset"), before) && !put_default_back(Some("alsa_input.headset"), None));
+    }
+
+    #[test]
+    fn kept_defaults_come_back_calmly_and_never_fight_for_long() {
+        let (mut p, _) = loaded("keepdefaults");
+        let (out, mic) = (pw_config::channel_node(5), pw_config::mix_mic_node(2));
+        let t = Instant::now();
+        let mut k = KeepDefaults::default();
+        let graph = |p: &mut Pretend| parse(&p.dump().unwrap());
+        // The desktop's speakers are the default: the System channel goes back.
+        let (c, gave_up) = k.plan(&graph(&mut p), Some(&out), None, t);
+        assert_eq!(c, [Change::Default(Some(out.clone()))]);
+        assert!(!gave_up);
+        // Read a moment later, before PipeWire shows it: not sent twice.
+        assert!(k.plan(&graph(&mut p), Some(&out), None, t + Duration::from_secs(1)).0.is_empty());
+        apply_all(&mut p, &c);
+        assert!(k.plan(&graph(&mut p), Some(&out), None, t + KEEP_WAIT).0.is_empty(), "already ours");
+        // Only the ones that are on: the mic is left as it was.
+        assert_eq!(graph(&mut p).configured_mic.as_deref(), Some("alsa_input.usb-Beacn_Studio_LA0001-00.mono-fallback"));
+        // Someone picks the speakers again in the desktop's settings: put back.
+        p.apply(&Change::Default(Some("alsa_output.pci-0000_00_1f.3.analog-stereo".into()))).unwrap();
+        let (c, _) = k.plan(&graph(&mut p), Some(&out), Some(&mic), t + KEEP_WAIT * 2);
+        assert_eq!(c, [Change::Default(Some(out.clone())), Change::DefaultMic(Some(mic.clone()))]);
+        // The Link mic made the default by something else: the Voice chat
+        // mic goes back, never the Link mic.
+        p.apply(&Change::DefaultMic(Some("alsa_input.usb-Beacn_Studio_LA0001-00.Link__Line1__source".into()))).unwrap();
+        let (c, _) = k.plan(&graph(&mut p), None, Some(&mic), t + KEEP_WAIT * 3);
+        assert_eq!(c, [Change::DefaultMic(Some(mic.clone()))]);
+        // Something keeps changing the output straight back: after a few
+        // tries it's let be, and said once.
+        let mut k = KeepDefaults::default();
+        let mut sent = 0;
+        let mut said = 0;
+        for i in 0..20 {
+            p.apply(&Change::Default(Some("alsa_output.pci-0000_00_1f.3.analog-stereo".into()))).unwrap();
+            let (c, gave_up) = k.plan(&graph(&mut p), Some(&out), None, t + KEEP_WAIT * i);
+            sent += c.len();
+            said += usize::from(gave_up);
+            apply_all(&mut p, &c);
+        }
+        assert_eq!((sent, said), (KEEP_TRIES, 1));
+        assert!(k.stopped[0] && !k.stopped[1]);
+        // Turned off and on again (a fresh one): it tries again.
+        assert_eq!(KeepDefaults::default().plan(&graph(&mut p), Some(&out), None, t).0.len(), 1);
+        // Tries long apart are not a fight.
+        let mut k = KeepDefaults::default();
+        for i in 0..(KEEP_TRIES as u32 * 3) {
+            p.apply(&Change::Default(None)).unwrap();
+            let (c, _) = k.plan(&graph(&mut p), Some(&out), None, t + KEEP_WINDOW / 2 * i);
+            assert_eq!(c.len(), 1, "try {i}");
+            apply_all(&mut p, &c);
+        }
+        // Before Lantern Audio's devices are loaded there's nothing to point at.
+        let mut bare = Pretend::new(None);
+        assert!(KeepDefaults::default().plan(&graph(&mut bare), Some(&out), Some(&mic), t).0.is_empty());
     }
 
     #[test]

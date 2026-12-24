@@ -39,6 +39,8 @@ pub mod qobject {
         #[qproperty(bool, default_outputs)]
         /// The Voice chat mix is the computer's default mic.
         #[qproperty(bool, default_mic)]
+        /// Those two are put back when something else changes them.
+        #[qproperty(bool, keep_defaults)]
         /// The Beacn mic's level is put back when another app moves it.
         #[qproperty(bool, mic_level_lock)]
         /// The channels' extras at work now, by name, with commas between.
@@ -215,6 +217,16 @@ pub mod qobject {
         /// the one from before.
         #[qinvokable]
         fn set_default_mic_by_user(self: Pin<&mut SoundHub>, on: bool);
+
+        /// Keep putting the default output and mic chosen above back when
+        /// something else changes them.
+        #[qinvokable]
+        fn set_keep_defaults_by_user(self: Pin<&mut SoundHub>, on: bool);
+
+        /// Self-test only: change the default output (or mic) the way the
+        /// desktop's own sound settings would. False outside the self-test.
+        #[qinvokable]
+        fn selftest_outside_default(self: Pin<&mut SoundHub>, mic: bool, name: &QString) -> bool;
 
         /// The computer's default mic as PipeWire last reported it (for the
         /// self-test).
@@ -438,6 +450,7 @@ const NOT_FOUND: &str = "Lantern Audio couldn't find PipeWire, the sound system 
 const RESTART_FAILED: &str = "Your computer's sound couldn't be restarted from here. Log out and back in, and the change takes effect.";
 const EXTRAS_FAILED: &str = "The channels' EQ and other extras stopped working, so your sound goes straight through without them. Lantern Audio tries again in a minute.";
 const NOT_WRITTEN: &str = "Lantern Audio couldn't save its sound-device file in your home folder.";
+const KEEP_STOPPED: &str = "Something else on your computer keeps changing your default sound devices, so Lantern Audio stopped putting them back. Turn \"Keep putting them back\" off and on to try again.";
 
 pub struct SoundHubRust {
     state: QString,
@@ -447,6 +460,9 @@ pub struct SoundHubRust {
     update_pending: bool,
     default_outputs: bool,
     default_mic: bool,
+    keep_defaults: bool,
+    /// How the defaults have been put back lately (see `sg::KeepDefaults`).
+    keep: sg::KeepDefaults,
     sort_apps: bool,
     mic_level_lock: bool,
     extras: QString,
@@ -504,6 +520,8 @@ impl Default for SoundHubRust {
             update_pending: false,
             default_outputs: saved.default_outputs,
             default_mic: saved.default_mic,
+            keep_defaults: saved.keep_defaults,
+            keep: sg::KeepDefaults::default(),
             sort_apps: saved.sort_apps,
             mic_level_lock: saved.mic_level_lock,
             extras: QString::default(),
@@ -1185,6 +1203,9 @@ impl qobject::SoundHub {
                 self.as_mut().send(job);
             }
         }
+        if loaded && enabled {
+            self.as_mut().keep_defaults_in_place();
+        }
         if first || mic_before != mic_after || listen_before != listen_after || port_before != port_after {
             // PipeWire was read for the first time (the file now gets the
             // real mic and listening device), or the Beacn mic or the
@@ -1698,6 +1719,7 @@ impl qobject::SoundHub {
             Change::Default(self.rust().saved.previous_default.clone())
         };
         self.as_mut().rs().saved.default_outputs = on;
+        self.as_mut().keep_afresh();
         self.save();
         self.as_mut().set_default_outputs(on);
         if on || put_back {
@@ -1719,11 +1741,68 @@ impl qobject::SoundHub {
             Change::DefaultMic(self.rust().saved.previous_mic.clone())
         };
         self.as_mut().rs().saved.default_mic = on;
+        self.as_mut().keep_afresh();
         self.save();
         self.as_mut().set_default_mic(on);
         if on || put_back {
             self.send(Job::Change(change));
         }
+    }
+
+    pub fn set_keep_defaults_by_user(mut self: Pin<&mut Self>, on: bool) {
+        // Off and on again always starts afresh.
+        self.as_mut().keep_afresh();
+        if on == self.rust().saved.keep_defaults {
+            self.as_mut().set_keep_defaults(on);
+            return;
+        }
+        self.as_mut().rs().saved.keep_defaults = on;
+        self.save();
+        self.as_mut().set_keep_defaults(on);
+        if on {
+            // Look now rather than at the next slow look.
+            self.as_mut().keep_defaults_in_place();
+            self.send(Job::Look);
+        }
+    }
+
+    /// Forget the tries so far, and the note about having stopped.
+    fn keep_afresh(mut self: Pin<&mut Self>) {
+        self.as_mut().rs().keep = sg::KeepDefaults::default();
+        if self.problem().to_string() == crate::lang::t(KEEP_STOPPED) {
+            self.as_mut().set_problem(QString::default());
+        }
+    }
+
+    /// "Keep putting them back": put back what something else changed.
+    fn keep_defaults_in_place(mut self: Pin<&mut Self>) {
+        let s = &self.rust().saved;
+        if !s.keep_defaults || !*self.enabled() {
+            return;
+        }
+        let output = (s.default_outputs && s.has_channel(SYSTEM)).then(|| pw_config::channel_node(SYSTEM));
+        let mic = s.default_mic.then(|| pw_config::mix_mic_node(VOICE_CHAT));
+        let mut keep = std::mem::take(&mut self.as_mut().rs().keep);
+        let (changes, gave_up) = keep.plan(&self.rust().graph, output.as_deref(), mic.as_deref(), Instant::now());
+        self.as_mut().rs().keep = keep;
+        for c in changes {
+            log::info!("putting back the {} Lantern Audio was asked to keep", c.kind());
+            self.as_mut().send(Job::Change(c));
+        }
+        if gave_up {
+            log::warn!("something keeps changing the default sound devices; no longer putting them back");
+            self.as_mut().set_problem(QString::from(&crate::lang::t(KEEP_STOPPED)));
+        }
+    }
+
+    pub fn selftest_outside_default(mut self: Pin<&mut Self>, mic: bool, name: &QString) -> bool {
+        if !selftest() {
+            return false;
+        }
+        let name = Some(name.to_string()).filter(|n| !n.is_empty());
+        self.as_mut().send(Job::Change(if mic { Change::DefaultMic(name) } else { Change::Default(name) }));
+        self.send(Job::Look);
+        true
     }
 
     pub fn default_mic_now(&self) -> QString {

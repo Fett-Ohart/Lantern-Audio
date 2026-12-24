@@ -24,6 +24,7 @@ Item {
     property string simStudio: ""
     property string twin: ""
     property string micBefore: ""
+    property int keepRev: 0
     property string remoteBefore: ""
     property real twinGain: 0
     property string fwOwn: ""
@@ -1106,6 +1107,30 @@ Item {
         waitFor("and the mic from before comes back", function () { return !SoundHub.default_mic && st.micBefore !== "" && SoundHub.default_mic_now() === st.micBefore },
                 function () { return SoundHub.default_mic_now() })
         step("", function () { find("defaultoutputs").flip(); find("defaultmic").flip() })
+        waitFor("on again for the next check", function () { return SoundHub.default_output() === "lantern_audio.channel.system" })
+        // "Keep putting them back" (off by default).
+        step("keeping the defaults", function () {
+            check("keeping the defaults is offered, off by default", shown(find("keepdefaults")) && find("keepdefaults").enabled && !SoundHub.keep_defaults)
+            check("an app or the desktop can change the default", SoundHub.selftest_outside_default(false, "alsa_output.pci-0000_00_1f.3.analog-stereo"))
+        })
+        waitFor("with it off, another default is left alone", function () { return SoundHub.default_output() === "alsa_output.pci-0000_00_1f.3.analog-stereo" },
+                function () { return SoundHub.default_output() })
+        step("", function () { st.keepRev = SoundHub.revision })
+        waitFor("and stays", function () { return SoundHub.revision >= st.keepRev + 2 && SoundHub.default_output() === "alsa_output.pci-0000_00_1f.3.analog-stereo" },
+                function () { return SoundHub.default_output() }, 140)
+        step("", function () { find("keepdefaults").flip(); check("it can be turned on", SoundHub.keep_defaults) })
+        waitFor("turned on, the System channel comes back by itself", function () { return SoundHub.default_output() === "lantern_audio.channel.system" },
+                function () { return SoundHub.default_output() }, 140)
+        step("", function () { SoundHub.selftest_outside_default(true, "alsa_input.usb-Beacn_Studio_LA0001-00.Link__Line1__source") })
+        waitFor("and so does the Voice chat mic, never the Link mic", function () { return SoundHub.default_mic_now() === "lantern_audio.mic.voicechat" },
+                function () { return SoundHub.default_mic_now() }, 140)
+        step("", function () { find("keepdefaults").flip(); SoundHub.selftest_outside_default(false, "alsa_output.pci-0000_00_1f.3.analog-stereo") })
+        waitFor("turned off again, it stops", function () { return !SoundHub.keep_defaults && SoundHub.default_output() === "alsa_output.pci-0000_00_1f.3.analog-stereo" },
+                function () { return SoundHub.default_output() })
+        step("", function () { st.keepRev = SoundHub.revision })
+        waitFor("and leaves it be", function () { return SoundHub.revision >= st.keepRev + 2 && SoundHub.default_output() === "alsa_output.pci-0000_00_1f.3.analog-stereo" && SoundHub.problem === "" },
+                function () { return SoundHub.default_output() + " " + SoundHub.problem }, 140)
+        step("", function () { find("defaultoutputs").flip(); find("defaultoutputs").flip() })
         waitFor("on again for the next check", function () { return SoundHub.default_output() === "lantern_audio.channel.system" })
         step("turn sound devices off", function () {
             find("soundswitch").flip()

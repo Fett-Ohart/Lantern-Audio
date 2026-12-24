@@ -395,6 +395,20 @@ Flickable {
         Row {
             visible: SoundHub.enabled; spacing: 10
             Toggle {
+                objectName: "keepdefaults"
+                enabled: SoundHub.default_outputs || SoundHub.default_mic; opacity: enabled ? 1 : 0.4
+                label: qsTr("Keep putting them back")
+                checked: SoundHub.keep_defaults
+                onToggled: (on) => SoundHub.set_keep_defaults_by_user(on)
+            }
+            Info {
+                name: "keepdefaults"; anchors.verticalCenter: parent.verticalCenter
+                text: qsTr("Some apps and games change your default output or microphone by themselves. With this on, Lantern Audio puts back the ones you turned on above a moment later, whenever it's running. That includes a change you make yourself in your desktop's sound settings, so turn this off first if you want to pick another default for a while. If something keeps changing them straight back, Lantern Audio stops after a few tries and says so here, rather than fight over them.")
+            }
+        }
+        Row {
+            visible: SoundHub.enabled; spacing: 10
+            Toggle {
                 objectName: "fademutes"
                 label: qsTr("Fade when I mute or unmute a channel")
                 checked: SoundHub.fade
