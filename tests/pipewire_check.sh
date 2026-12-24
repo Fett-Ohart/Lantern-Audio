@@ -10,12 +10,16 @@
 # skipped with a note if any is missing. With pipewire-pulse and pactl it
 # also checks what the desktop's sound settings list (KDE asks this way).
 set -eu
+# LANTERN_PW_DEBUG=1 uses the debug build already there, instead of a
+# release build (quicker when only checking a change).
+rel="--release"
+[ "${LANTERN_PW_DEBUG:-}" = 1 ] && rel=""
 for t in pipewire wireplumber pw-dump dbus-run-session python3; do
     command -v "$t" >/dev/null 2>&1 || { echo "PIPEWIRE skipped: $t isn't installed"; exit 0; }
 done
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
-trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/meters.txt "$work"/linksound.txt "$work"/dump.json "$work"/gone.json "$work"/nothing.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
+trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/meters.txt "$work"/ownmeter.txt "$work"/churn.txt "$work"/linkmic.txt "$work"/linksound.txt "$work"/capture.txt "$work"/player.txt "$work"/mictest.txt "$work"/dump.json "$work"/gone.json "$work"/nothing.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
 mkdir -p "$work/run" "$work/cfg/pipewire/pipewire.conf.d" "$work/cfg/wireplumber"
 chmod 700 "$work/run"
 # WirePlumber's Bluetooth part stops it where there's no login manager.
@@ -29,33 +33,63 @@ context.objects = [
       media.class = Audio/Source/Virtual audio.position = [ FL FR ] object.linger = true } }
   { factory = adapter args = { factory.name = support.null-audio-sink node.name = "pretend_headphones"
       media.class = Audio/Sink audio.position = [ FL FR ] object.linger = true } }
+  { factory = adapter args = { factory.name = support.null-audio-sink node.name = "pretend_studio_link_out"
+      media.class = Audio/Sink audio.position = [ FL FR ] object.linger = true } }
+  { factory = adapter args = { factory.name = support.null-audio-sink node.name = "pretend_studio_link_in"
+      media.class = Audio/Source/Virtual audio.position = [ FL FR ] object.linger = true } }
 ]
 CONF
 (cd "$here" && LANTERN_PW_SAMPLE="$work/cfg/pipewire/pipewire.conf.d/50-lantern-audio.conf" \
-    cargo test --release --quiet --lib -- --ignored --exact pw_config::tests::write_sample_for_pipewire >/dev/null)
+    cargo test $rel --quiet --lib -- --ignored --exact pw_config::tests::write_sample_for_pipewire >/dev/null)
 # The live-control test, built now so it starts at once inside PipeWire.
-live=$(cd "$here" && cargo test --release --quiet --lib --no-run --message-format=json 2>/dev/null \
+live=$(cd "$here" && cargo test $rel --quiet --lib --no-run --message-format=json 2>/dev/null \
     | python3 -c "import json,sys
 for l in sys.stdin:
     try: m = json.loads(l)
     except Exception: continue
     if m.get('reason') == 'compiler-artifact' and m.get('executable') and m['target']['name'] == 'lantern_audio' and m['profile']['test']: print(m['executable'])" | head -1)
-# Ten seconds of silence for a pretend game to play.
-python3 -c "import wave; w = wave.open('$work/silence.wav', 'wb'); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000); w.writeframes(bytes(48000 * 4 * 10)); w.close()"
+# Two minutes of silence for a pretend game to play: the live-control test
+# needs the game the whole way through, and it has grown past ten seconds.
+python3 -c "import wave; w = wave.open('$work/silence.wav', 'wb'); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000); w.writeframes(bytes(48000 * 4 * 120)); w.close()"
 # Ten seconds of a tone at half volume (-6 dB) for the meters to hear.
 python3 -c "import wave, math, struct; w = wave.open('$work/tone.wav', 'wb'); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000); w.writeframes(b''.join(struct.pack('<hh', v, v) for v in (int(16384 * math.sin(2 * math.pi * 440 * i / 48000)) for i in range(48000 * 10)))); w.close()"
 cat > "$work/idof.py" <<'PY'
-import json, subprocess, sys
-for o in json.loads(subprocess.run(["pw-dump"], capture_output=True, text=True).stdout):
-    if o["type"].endswith("Node") and o["info"]["props"].get("node.name") == sys.argv[1]:
-        print(o["id"])
-        break
+# Prints the node's id, nothing if it isn't there, or "unknown" if PipeWire
+# couldn't be read (so a failed read is never taken as "it has gone").
+import json, subprocess, sys, time
+for _ in range(5):
+    try:
+        d = json.loads(subprocess.run(["pw-dump"], capture_output=True, text=True, timeout=20).stdout)
+    except Exception:
+        time.sleep(0.3)
+        continue
+    for o in d:
+        if o.get("type", "").endswith("Node") and o.get("info", {}).get("props", {}).get("node.name") == sys.argv[1]:
+            print(o["id"])
+            break
+    sys.exit(0)
+print("unknown")
 PY
-export XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/cfg"
+mkdir -p "$work/state"
+# (WirePlumber keeps what it remembers here, not in this computer's own folder.)
+export XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/cfg" XDG_STATE_HOME="$work/state"
 unset PIPEWIRE_REMOTE PULSE_SERVER || true
 cd "$work"
 export LIVE="$live"
-timeout 75 dbus-run-session -- sh -c '
+timeout 500 dbus-run-session -- sh -c '
+    # Take a pretend device away and wait until PipeWire says it has gone
+    # (asks again if the first try missed it), so a later snapshot never
+    # still sees it.
+    unplug () {
+        for n in "$@"; do
+            for i in 1 2 3 4 5 6 7 8 9 10; do
+                id=$(python3 idof.py "$n")
+                [ -z "$id" ] && break
+                [ "$id" != unknown ] && pw-cli destroy "$id" > /dev/null 2>&1
+                sleep 0.5
+            done
+        done
+    }
     pipewire > pw.log 2>&1 & P=$!
     sleep 1
     wireplumber > wp.log 2>&1 & W=$!
@@ -63,8 +97,10 @@ timeout 75 dbus-run-session -- sh -c '
     if command -v pipewire-pulse >/dev/null && command -v pactl >/dev/null; then
         pipewire-pulse > pp.log 2>&1 & Q=$!
     fi
+    # The rate a Beacn Studio'"'"'s second port needs, set live the way the app does.
+    sleep 1; pw-metadata -n settings 0 clock.force-rate 96000 > /dev/null 2>&1 || true
     for i in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 1; pw-dump > dump.json 2>/dev/null || true
-        python3 -c "import json,sys; d=json.load(open(\"dump.json\")); sys.exit(0 if sum(o[\"type\"].endswith(\"Link\") for o in d) >= 170 else 1)" 2>/dev/null && break
+        python3 -c "import json,sys; d=json.load(open(\"dump.json\")); sys.exit(0 if sum(o[\"type\"].endswith(\"Link\") for o in d) >= 178 else 1)" 2>/dev/null && break
     done
     pw-play -P "{ application.name = \"Pretend game\" }" silence.wav > /dev/null 2>&1 & G=$!
     sleep 1
@@ -75,10 +111,22 @@ timeout 75 dbus-run-session -- sh -c '
     fi
     if [ -n "$LIVE" ]; then
         "$LIVE" --ignored --exact --nocapture sound_graph::tests::live_control_on_a_real_pipewire > live.txt 2>&1 || true
-        pw-play --target lantern_audio.channel.chat tone.wav > /dev/null 2>&1 & T=$!
+        # Two and a half minutes of the tone: the meters and the Link checks may
+        # need to be opened again, and the tone must last through all of them.
+        python3 -c "import wave; r = wave.open(\"tone.wav\"); d = r.readframes(r.getnframes()); w = wave.open(\"tone90.wav\", \"wb\"); w.setparams(r.getparams()); w.writeframes(d * 15); w.close()"
+        pw-play --target lantern_audio.channel.chat tone90.wav > /dev/null 2>&1 & T=$!
         "$LIVE" --ignored --exact --nocapture meters::tests::live_meters_on_a_real_pipewire > meters.txt 2>&1 || true
+        # MALLOC_PERTURB_ spoils freed memory at once, so a stream used after
+        # it was freed crashes every time rather than once in a while.
+        MALLOC_PERTURB_=170 "$LIVE" --ignored --exact --nocapture meters::tests::live_meters_show_only_their_own_node > ownmeter.txt 2>&1 || true
+        MALLOC_PERTURB_=170 "$LIVE" --ignored --exact --nocapture link_audio::tests::live_streams_open_and_close_while_sound_flows > churn.txt 2>&1 || true
         "$LIVE" --ignored --exact --nocapture link_audio::tests::live_link_sound_on_a_real_pipewire > linksound.txt 2>&1 || true
+        "$LIVE" --ignored --exact --nocapture link_audio::tests::live_capture_keeps_only_its_own_node > capture.txt 2>&1 || true
         kill $T 2>/dev/null || true
+        # The tone is off by now: it plays in the headphones too, through
+        # Your mix, and would be heard along with the beep.
+        "$LIVE" --ignored --exact --nocapture player::tests::live_player_on_a_real_pipewire > player.txt 2>&1 || true
+        "$LIVE" --ignored --exact --nocapture mic_test_hub::tests::live_recording_on_a_real_pipewire > mictest.txt 2>&1 || true
     fi
     # Unplug the mic and the headphones, with another mic about and a Lantern
     # channel as the default output: the routes must go quiet, not pick up
@@ -86,17 +134,39 @@ timeout 75 dbus-run-session -- sh -c '
     pw-cli create-node adapter "{ factory.name = support.null-audio-sink node.name = pretend_laptop_mic media.class = Audio/Source priority.session = 2000 object.linger = true audio.position = [ FL FR ] }" > /dev/null 2>&1
     pw-metadata -n default 0 default.configured.audio.sink "{\"name\":\"lantern_audio.channel.system\"}" Spa:String:JSON > /dev/null 2>&1
     sleep 1
-    for n in pretend_mic pretend_headphones; do pw-cli destroy "$(python3 idof.py $n)" > /dev/null 2>&1; done
+    unplug pretend_mic pretend_headphones
     sleep 2
     pw-dump > gone.json 2>/dev/null || true
     # No real mic or output left, and no default picked by hand: the
     # defaults on the desktop must be silent, not a mix mic or a channel.
-    pw-cli destroy "$(python3 idof.py pretend_laptop_mic)" > /dev/null 2>&1
+    unplug pretend_laptop_mic pretend_studio_link_out pretend_studio_link_in
     pw-metadata -n default -d 0 default.configured.audio.sink > /dev/null 2>&1
     pw-metadata -n default -d 0 default.configured.audio.source > /dev/null 2>&1
     sleep 2
     pw-dump > nothing.json 2>/dev/null || true
     kill $G $W $P; wait' 2>/dev/null || true
+# A bare sound system, without Lantern Audio's devices and with no mic at
+# all: the one place a Link mic could become the default mic by itself.
+if [ -n "$LIVE" ]; then
+    mkdir -p "$work/bare/run" "$work/bare/cfg/wireplumber" "$work/bare/state"
+    chmod 700 "$work/bare/run"
+    [ -f "$work/cfg/wireplumber/wireplumber.conf" ] && cp "$work/cfg/wireplumber/wireplumber.conf" "$work/bare/cfg/wireplumber/"
+    # No real sound cards either, so a PC's own mic can't be found.
+    mkdir -p "$work/bare/cfg/wireplumber/main.lua.d"
+    echo "alsa_monitor.enabled = false" > "$work/bare/cfg/wireplumber/main.lua.d/51-no-cards.lua"
+    # The same for WirePlumber 0.5, which reads no Lua settings.
+    mkdir -p "$work/bare/cfg/wireplumber/wireplumber.conf.d"
+    echo 'wireplumber.profiles = { main = { monitor.alsa = disabled, monitor.bluez = disabled, monitor.v4l2 = disabled, monitor.libcamera = disabled } }' > "$work/bare/cfg/wireplumber/wireplumber.conf.d/51-no-cards.conf"
+    XDG_RUNTIME_DIR="$work/bare/run" XDG_CONFIG_HOME="$work/bare/cfg" XDG_STATE_HOME="$work/bare/state" \
+    timeout 120 dbus-run-session -- sh -c '
+        pipewire > /dev/null 2>&1 & P=$!
+        for i in $(seq 50); do [ -S "$XDG_RUNTIME_DIR/pipewire-0" ] && break; sleep .1; done
+        wireplumber > /dev/null 2>&1 & W=$!
+        for i in $(seq 50); do pw-metadata 0 2> /dev/null | grep -q Found && break; sleep .1; done
+        sleep 1
+        "$LIVE" --ignored --exact --nocapture link_audio::tests::live_link_mic_is_never_the_default_by_itself > linkmic.txt 2>&1 || true
+        kill $W $P; wait' 2>/dev/null || true
+fi
 python3 - "$here" <<'PY'
 import json, sys
 d = json.load(open("dump.json"))
@@ -142,13 +212,24 @@ for m, r in zip(mixes, routes):
 check("unticked routes go nowhere", not leaks, leaks)
 check("your mix plays on the listening device", links.count(("lantern_audio.listen.out", "pretend_headphones")) == 2
       and links.count(("lantern_audio.mix.you", "lantern_audio.listen.in")) == 2)
+check("a mix goes out of the Studio's second port", links.count(("lantern_audio.portout.out", "pretend_studio_link_out")) == 2
+      and links.count(("lantern_audio.mix.stream", "lantern_audio.portout.in")) == 2)
+check("the Studio's second port plays into a channel", links.count(("pretend_studio_link_in", "lantern_audio.portin.in")) == 2
+      and links.count(("lantern_audio.portin.out", "lantern_audio.channel.extra2")) == 2)
+rate = None
+for o in d:
+    if o["type"].endswith("Metadata") and o.get("props", {}).get("metadata.name") == "settings":
+        for m in o.get("metadata") or []:
+            if m.get("subject") == 0 and m.get("key") == "clock.force-rate":
+                rate = m.get("value")
+check("the sound can be held at 96 kHz live (as the app does for the second port)", str(rate) == "96000", rate)
 loops = [l for l in links if l[0] and l[1] and l[0].startswith("lantern_audio.channel") and l[1].startswith("lantern_audio.mix")]
 check("no channel is linked straight into a mix (only through its route)", not loops, loops)
 import os
 if os.path.exists("sinks.txt") and os.path.getsize("sinks.txt") > 0:
     sinks = [l.split("\t")[1] for l in open("sinks.txt") if "\t" in l]
     sources = [l.split("\t")[1] for l in open("sources.txt") if "\t" in l]
-    want = {"lantern_audio.channel." + c for c in chans} | {"lantern_audio.nooutput", "pretend_headphones"}
+    want = {"lantern_audio.channel." + c for c in chans} | {"lantern_audio.nooutput", "pretend_headphones", "pretend_studio_link_out"}
     check("the desktop's output list has the channels, the silent no-output and nothing else of ours", set(sinks) == want, sinks)
     ours = {s for s in sources if s.startswith("lantern_audio.") and not s.endswith(".monitor")}
     check("the desktop's mic list has the four mix mics and the silent no-mic", ours == set(mics) | {"lantern_audio.nomic"}, sorted(ours))
@@ -173,6 +254,14 @@ if os.path.exists("linksound.txt"):
     check("Link reads Chat in 5 ms blocks and plays it out of a Link mic", "LINKSOUND PASSED" in m, m.splitlines()[-6:])
 else:
     check("Link sound test ran", False, "no linksound.txt")
+for f, mark, what in [("churn.txt", "CHURN PASSED", "streams of every kind open and close while sound flows, and none is used after it is freed"),
+                      ("linkmic.txt", "LINKMIC PASSED", "a Link mic is never the default mic by itself, and its stand-in goes with it, even after a crash"),
+                      ("ownmeter.txt", "OWNMETER PASSED", "a meter shows only its own node, and finds it again by itself"),
+                      ("capture.txt", "CAPTURE PASSED", "a capture keeps sound only from its own node, and ends if it's linked elsewhere"),
+                      ("player.txt", "PLAYER PASSED", "a listening-test beep reaches the left ear only, and never moves to another output"),
+                      ("mictest.txt", "MICTEST PASSED", "a mic test records the mic")]:
+    m = open(f).read() if os.path.exists(f) else ""
+    check(what, mark in m, m.splitlines()[-6:])
 if os.path.exists("gone.json"):
     g = json.load(open("gone.json"))
     gname = {o["id"]: o["info"]["props"].get("node.name", "") for o in g if o["type"].endswith("Node")}

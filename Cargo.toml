@@ -17,10 +17,12 @@ lantern-lock = { path = "crates/lantern-lock" }
 anyhow = "1"
 log = "0.4"
 env_logger = "0.11"
-ctrlc = "3"
+ctrlc = { version = "3", features = ["termination"] }
 serde_json = "1"
 # SHA-256 checksums for firmware backups (MIT OR Apache-2.0, RustCrypto), our own copy in crates/sha2.
 sha2 = "0.10.9"
+# Firmware updater: unpacks Beacn's installer (MIT OR Apache-2.0), our own copy in crates/flate2.
+flate2 = "1"
 # Qt 6 window, through the CXX-Qt bridge (MIT/Apache-2.0, KDAB).
 cxx = "1"
 cxx-qt = "0.10"
@@ -50,3 +52,4 @@ cxxbridge-macro = { path = "crates/cxx/cxxbridge-macro" }
 snow = { path = "crates/snow" }
 spake2 = { path = "crates/spake2" }
 sha2 = { path = "crates/sha2" }
+flate2 = { path = "crates/flate2" }

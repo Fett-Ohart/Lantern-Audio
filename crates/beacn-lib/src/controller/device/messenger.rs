@@ -10,6 +10,9 @@ use web_time::{Duration, Instant};
 pub struct Messenger {
     usb: UsbWriter,
     enabled: bool,
+    /// Lantern Audio change: a picture whose first pieces went out but whose end marker didn't.
+    /// A device let go of like that can lock up until it's unplugged.
+    unfinished: Option<Vec<[u8; 1024]>>,
 }
 
 impl Messenger {
@@ -17,6 +20,7 @@ impl Messenger {
         Ok(Self {
             usb: UsbWriter::new(interface, timeout)?,
             enabled: false,
+            unfinished: None,
         })
     }
 
@@ -113,6 +117,40 @@ impl Messenger {
         }
 
         chunks
+    }
+
+    /// Lantern Audio change: note that a picture has been started, or finished (`None`).
+    pub(crate) fn set_unfinished(&mut self, chunks: Option<Vec<[u8; 1024]>>) {
+        self.unfinished = chunks;
+    }
+
+    /// Lantern Audio change: before letting go of the device, send a picture that was cut off
+    /// again from its start, so the device isn't left waiting for the rest. Gives up when the
+    /// device is gone or the time is up.
+    pub(crate) async fn finish_picture(&mut self, budget: Duration) {
+        let Some(chunks) = self.unfinished.take() else {
+            return;
+        };
+        let started = Instant::now();
+        'attempt: while started.elapsed() < budget {
+            for chunk in &chunks {
+                // The time is for the whole picture, not for each piece.
+                let left = budget.saturating_sub(started.elapsed());
+                if left.is_zero() {
+                    break 'attempt;
+                }
+                match self.send_chunk(chunk, left.min(Duration::from_millis(300))).await {
+                    Ok(()) => {}
+                    Err(TransferError::Disconnected) => return,
+                    Err(_) => {
+                        sleep(Duration::from_millis(10)).await;
+                        continue 'attempt;
+                    }
+                }
+            }
+            return;
+        }
+        log::error!("Couldn't finish a picture before letting go of the device");
     }
 
     pub(crate) async fn send_chunk(

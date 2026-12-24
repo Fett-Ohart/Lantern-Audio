@@ -15,6 +15,13 @@ Flickable {
     property bool demo: false
     signal rescan()
     signal tryDemo()
+    // Lantern checks a device's firmware itself after an update, from what
+    // this page sees.
+    // The whole list goes at once, so a device missing from it reads as
+    // unplugged.
+    onDevicesChanged: FirmwareUpdate.seen_all(devices.filter((d) => d.demo !== true && d.serial).map((d) => d.serial + "\t" + (d.firmware || "")).join("\n"))
+    // A pretend Mix's knob or button was used on this page.
+    signal mixInput(string id, bool turn, int index, int value)
     readonly property var t: Theme.c
     // A device that can't be opened for lack of permission brings up the
     // allow button; it stays up afterwards to show how it went, until the
@@ -33,6 +40,26 @@ Flickable {
     clip: true; boundsBehavior: Flickable.StopAtBounds
     ScrollBar.vertical: ScrollBar { policy: page.contentHeight > page.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
 
+    // A small word to press on a card.
+    component CardLink: Txt {
+        id: link
+        property string says: text
+        signal pressed()
+        anchors.verticalCenter: parent.verticalCenter
+        font.pixelSize: 11; color: linkArea.containsMouse || link.activeFocus ? page.t.accent : page.t.dim
+        MouseArea { id: linkArea; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: link.pressed() }
+        activeFocusOnTab: true
+        Accessible.role: Accessible.Button
+        Accessible.name: link.says
+        Accessible.onPressAction: link.pressed()
+        Keys.onSpacePressed: link.pressed()
+        Keys.onReturnPressed: link.pressed()
+        Keys.onEnterPressed: link.pressed()
+        Rectangle {
+            visible: link.activeFocus; anchors.fill: parent; anchors.margins: -4; radius: 4
+            color: "transparent"; border.width: 1; border.color: page.t.accent
+        }
+    }
     function icon(kind) { return kind === "mix" || kind === "mixcreate" ? "device" : (kind === "studio" ? "strip" : "mic") }
 
     Column {
@@ -66,7 +93,7 @@ Flickable {
                     readonly property bool picked: modelData.id === DeviceHub.current_id
                     objectName: "devicecard:" + modelData.id
                     readonly property bool sim: modelData.id.indexOf("usb:sim.") === 0
-                    width: 300; height: Math.max(132, info.implicitHeight + 52)
+                    width: 300; height: Math.max(132, info.implicitHeight + 56)
                     border.color: picked ? page.t.accent : page.t.border
                     border.width: picked ? 2 : 1
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: DeviceHub.select(card.modelData.id) }
@@ -74,7 +101,7 @@ Flickable {
                     // only with keyboard focus (a click doesn't focus the card).
                     activeFocusOnTab: true
                     Accessible.role: Accessible.Button
-                    Accessible.name: card.modelData.model + (card.picked ? ", picked" : "")
+                    Accessible.name: (card.modelData.name !== "" ? card.modelData.name + ", " : "") + card.modelData.model + (card.picked ? ", picked" : "")
                     Accessible.description: card.modelData.error !== "" ? card.modelData.error : "Serial " + card.modelData.serial
                     Accessible.onPressAction: DeviceHub.select(card.modelData.id)
                     Keys.onSpacePressed: DeviceHub.select(card.modelData.id)
@@ -89,33 +116,30 @@ Flickable {
                     Column {
                         id: info
                         x: 66; y: 16; spacing: 4; width: parent.width - 80
-                        Txt { text: card.modelData.model; font.pixelSize: 17; font.weight: Font.DemiBold; width: parent.width; elide: Text.ElideRight }
+                        Txt { objectName: "devicename:" + card.modelData.id; text: card.modelData.name !== "" ? card.modelData.name : card.modelData.model; font.pixelSize: 17; font.weight: Font.DemiBold; width: parent.width; elide: Text.ElideRight }
+                        Txt { visible: card.modelData.name !== ""; text: card.modelData.model; color: page.t.dim; font.pixelSize: 12 }
                         Txt { visible: card.modelData.error === ""; text: "Serial " + (card.modelData.serial !== "" ? card.modelData.serial : "unreadable"); color: page.t.dim; font.pixelSize: 12 }
                         Txt { visible: card.modelData.error === ""; text: "Firmware " + card.modelData.firmware; color: page.t.dim; font.pixelSize: 12 }
+                        FirmwareUpdatePanel {
+                            visible: card.modelData.error === "" && card.modelData.demo !== true && card.modelData.serial !== ""
+                            device: card.modelData
+                        }
                         Txt { visible: card.modelData.error !== ""; objectName: "problem:" + card.modelData.id; text: card.modelData.error; color: page.t.danger; font.pixelSize: 12; width: parent.width; wrapMode: Text.WordWrap }
                         Txt { visible: card.modelData.error === "" && !card.modelData.writable; text: "Press Look again to read its settings"; color: page.t.faint; font.pixelSize: 11 }
                     }
                     Row {
                         anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 12; spacing: 8
-                        Txt {
-                            id: unplug
-                            visible: card.modelData.demo === true
+                        CardLink {
+                            objectName: "rename:" + card.modelData.id
+                            visible: card.modelData.serial !== "" && card.modelData.error === ""
+                            text: "Rename"; says: "Rename " + (card.modelData.name !== "" ? card.modelData.name : card.modelData.model)
+                            onPressed: nameBox.ask(card.modelData)
+                        }
+                        CardLink {
                             objectName: "unplug:" + card.modelData.id
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: "Unplug"; font.pixelSize: 11; color: unplugArea.containsMouse || unplug.activeFocus ? page.t.accent : page.t.faint
-                            MouseArea { id: unplugArea; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                                onClicked: DeviceHub.demo_unplug(card.modelData.id) }
-                            activeFocusOnTab: true
-                            Accessible.role: Accessible.Button
-                            Accessible.name: "Unplug the pretend " + card.modelData.model
-                            Accessible.onPressAction: DeviceHub.demo_unplug(card.modelData.id)
-                            Keys.onSpacePressed: DeviceHub.demo_unplug(card.modelData.id)
-                            Keys.onReturnPressed: DeviceHub.demo_unplug(card.modelData.id)
-                            Keys.onEnterPressed: DeviceHub.demo_unplug(card.modelData.id)
-                            Rectangle {
-                                visible: unplug.activeFocus; anchors.fill: parent; anchors.margins: -4; radius: 4
-                                color: "transparent"; border.width: 1; border.color: page.t.accent
-                            }
+                            visible: card.modelData.demo === true
+                            text: "Unplug"; says: "Unplug the pretend " + card.modelData.model
+                            onPressed: DeviceHub.demo_unplug(card.modelData.id)
                         }
                         Rectangle {
                             visible: card.sim
@@ -142,6 +166,23 @@ Flickable {
             }
         }
 
+        // "Check this device" for a picked real Mic or Studio.
+        GearCheckPanel {
+            readonly property var picked: page.devices.find((d) => d.id === DeviceHub.current_id) || null
+            visible: picked !== null && picked.demo !== true && picked.error === "" && (picked.kind === "mic" || picked.kind === "studio")
+            device: picked
+            width: Math.min(parent.width, 760)
+        }
+
+        // A picked Mix or Mix Create that works: its screen, knobs and
+        // settings. (Not one that couldn't be opened.)
+        MixPanel {
+            objectName: "mixpanel"
+            visible: page.mixPicked && page.devices.some((d) => d.id === DeviceHub.current_id && d.error === "")
+            width: parent.width
+            onInput: (id, turn, index, value) => page.mixInput(id, turn, index, value)
+        }
+
         // Firmware backup for the picked device (read-only). It stays while
         // the device is away in its firmware mode.
         FirmwarePanel {
@@ -152,48 +193,6 @@ Flickable {
             width: Math.min(parent.width, 760)
         }
 
-        // Settings for a picked Mix or Mix Create
-        Txt {
-            objectName: "mixnotsent"
-            visible: page.mixPicked && DeviceHub.current_id.indexOf("demo:") !== 0
-            width: Math.min(parent.width, 760); wrapMode: Text.WordWrap; color: page.t.dim
-            text: "These settings show here but can't be sent to a real Mix yet."
-        }
-        Flow {
-            visible: page.mixPicked
-            width: parent.width; spacing: 14
-            Section {
-                title: "Screen and buttons"; group: "display"; width: implicitWidth; height: implicitHeight
-                Column {
-                    spacing: 10
-                    Row {
-                        spacing: 10
-                        Knob { key: "display.brightness"; label: "Screen" }
-                        Knob { key: "buttons.brightness"; label: "Buttons" }
-                        Column { spacing: 6; anchors.verticalCenter: parent.verticalCenter
-                            Txt { text: "Dim the screen after"; font.pixelSize: 11; color: page.t.dim }
-                            KeyDrop { key: "display.dim_after"; width: 160 } }
-                    }
-                    Txt { text: "Button colour"; font.pixelSize: 11; color: page.t.dim }
-                    Swatches { key: "buttons.color" }
-                    Toggle { visible: DeviceHub.current_kind === "mixcreate"; key: "faders.touch"; label: "Touch-sensitive faders" }
-                }
-            }
-            Section {
-                title: "Knob colours"; group: "knobs"; width: implicitWidth; height: implicitHeight
-                Column {
-                    spacing: 8
-                    Txt { text: "Knob 1"; font.pixelSize: 11; color: page.t.dim }
-                    Swatches { key: "knob1.color" }
-                    Txt { text: "Knob 2"; font.pixelSize: 11; color: page.t.dim }
-                    Swatches { key: "knob2.color" }
-                    Txt { text: "Knob 3"; font.pixelSize: 11; color: page.t.dim }
-                    Swatches { key: "knob3.color" }
-                    Txt { text: "Knob 4"; font.pixelSize: 11; color: page.t.dim }
-                    Swatches { key: "knob4.color" }
-                }
-            }
-        }
         Txt {
             visible: !page.mixPicked && DeviceHub.current_kind !== ""
             text: "Settings for a Mic or Studio are on the Mic and Headphones pages."; color: page.t.faint
@@ -213,6 +212,38 @@ Flickable {
             anchors.horizontalCenter: parent.horizontalCenter; spacing: 10; visible: !page.scanning
             PillButton { text: "Look again"; onClicked: page.rescan() }
             PillButton { objectName: "demoagain"; text: page.demo ? "Bring back the pretend devices" : "Try demo mode"; primary: true; onClicked: page.tryDemo() }
+        }
+    }
+
+    readonly property alias namePopup: nameBox
+    Popup {
+        id: nameBox
+        objectName: "devicerename"
+        parent: page; width: 340; padding: 14; modal: true; focus: true
+        x: (page.width - width) / 2; y: Math.max(24, page.height / 3 - height / 2)
+        background: Rectangle { radius: Math.min(page.t.radius, 10); color: page.t.popup; border.color: page.t.border }
+        // The card can go while this is open (unplugged), so what it needs
+        // is kept here.
+        property string which: ""
+        property string model: ""
+        function ask(d) { which = d.id; model = d.model; field.text = d.name; err.text = ""; open(); field.forceActiveFocus(); field.selectAll() }
+        function done() { err.text = DeviceHub.rename_device(which, field.text); if (err.text === "") close() }
+        contentItem: Column {
+            spacing: 8
+            Txt { text: "Name this " + nameBox.model; font.weight: Font.DemiBold; font.pixelSize: 14 }
+            TextField {
+                id: field
+                objectName: "devicerename:field"
+                width: 310; height: 34; maximumLength: 40; placeholderText: nameBox.model
+                font.pixelSize: 14; font.family: Theme.font; color: page.t.text; placeholderTextColor: page.t.faint; selectByMouse: true
+                background: Rectangle { radius: Math.min(page.t.radius, 8); color: page.t.panel2; border.color: field.activeFocus ? page.t.accent : page.t.border }
+                onAccepted: nameBox.done()
+            }
+            Txt { id: err; objectName: "devicerename:error"; visible: text !== ""; color: page.t.danger; width: 310; wrapMode: Text.WordWrap; font.pixelSize: 12 }
+            Txt { width: 310; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim; text: "The name stays on this computer. Leave it empty to go back to " + nameBox.model + "." }
+            Row { spacing: 8; x: 310 - width
+                PillButton { text: "Cancel"; onClicked: nameBox.close() }
+                PillButton { objectName: "devicerename:ok"; text: "Save"; primary: true; onClicked: nameBox.done() } }
         }
     }
 }

@@ -15,6 +15,7 @@ Panel {
     property string group: ""
     property string hint: ""
     property string help: ""           // a plain explanation behind a small (?)
+    property bool experimental: false   // waits for a check on real gear
     default property alias content: body.data
     readonly property bool partOn: onKey === "" ? true : ({ r: DeviceHub.revision, v: DeviceHub.value(onKey) }).v === 1
     readonly property bool available: onKey === "" ? true : ({ r: DeviceHub.revision, v: DeviceHub.has(onKey) }).v
@@ -28,6 +29,12 @@ Panel {
         x: 14; y: 12; spacing: 10
         Toggle { visible: sec.onKey !== ""; key: sec.onKey; anchors.verticalCenter: parent.verticalCenter; Accessible.name: sec.title }
         Txt { text: sec.title; font.pixelSize: 14; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+        Rectangle {
+            visible: sec.experimental
+            width: expTag.implicitWidth + 18; height: 22; radius: 11; anchors.verticalCenter: parent.verticalCenter
+            color: Qt.alpha(sec.t.accent2, 0.2)
+            Txt { id: expTag; anchors.centerIn: parent; text: "Experimental"; font.pixelSize: 11; color: sec.t.accent2 }
+        }
         Info { text: sec.help; name: sec.group || sec.title; anchors.verticalCenter: parent.verticalCenter }
     }
     Txt {

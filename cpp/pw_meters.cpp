@@ -7,7 +7,9 @@
 // or a mic, mixed down to one channel, and keeps the loudest sample since
 // the meters last looked. The streams are passive, so they never keep a
 // device awake, and they never move to another device if theirs goes away
-// (a meter showing the wrong sound would be worse than a still one).
+// (a meter showing the wrong sound would be worse than a still one). Where
+// the session manager joins one to another node anyway, its sound doesn't
+// count, and it's opened again until it's on its own (see pw_watch.h).
 //
 // PipeWire is opened at run time (dlopen), not linked, so Lantern Audio
 // still starts on a computer without PipeWire; the meters just stay still.
@@ -41,7 +43,10 @@ void lantern_meters_free(void *) {}
 
 #else
 
+#include <chrono>
+
 #include "pw_api.h"
+#include "pw_watch.h"
 
 namespace {
 
@@ -56,7 +61,20 @@ struct Slot {
     std::atomic<std::uint32_t> peak{0};
     // Set by PipeWire's thread when the stream stopped (its device went).
     std::atomic<bool> dead{false};
+    lantern_pw::Watch watch;
+    // When it was last opened, and how often since it was last on its node.
+    // Each time it's given longer (3, 6, then 12 seconds), so meters never
+    // crowd a sound system that's still starting.
+    std::chrono::steady_clock::time_point began{};
+    int tries = 0;
+    std::chrono::seconds patience() const { return lantern_pw::kPatience * (tries < 2 ? 1 : tries < 3 ? 2 : 4); }
+    // When sound last came in from its node (steady clock, in ms).
+    std::atomic<std::int64_t> fed{0};
 };
+
+std::int64_t now_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 
 struct Meters {
     pw_thread_loop *loop = nullptr;
@@ -78,7 +96,7 @@ void on_process(void *data) {
     pw_buffer *b = a.dequeue(s->stream);
     if (!b) return;
     spa_buffer *buf = b->buffer;
-    if (buf->n_datas > 0 && buf->datas[0].data && buf->datas[0].chunk) {
+    if (s->watch.keep() && buf->n_datas > 0 && buf->datas[0].data && buf->datas[0].chunk) {
         const spa_chunk *c = buf->datas[0].chunk;
         std::uint32_t max = buf->datas[0].maxsize;
         std::uint32_t off = c->offset < max ? c->offset : max;
@@ -89,6 +107,7 @@ void on_process(void *data) {
             float v = std::fabs(f[i]);
             if (std::isfinite(v) && v > peak) peak = v;
         }
+        s->fed.store(now_ms());
         if (peak > 0.0f) keep_peak(s, peak > 4.0f ? 4.0f : peak);
     }
     a.queue(s->stream, b);
@@ -96,6 +115,7 @@ void on_process(void *data) {
 
 void on_state(void *data, pw_stream_state, pw_stream_state state, const char *) {
     Slot *s = static_cast<Slot *>(data);
+    s->watch.state(state);
     if (state == PW_STREAM_STATE_ERROR || state == PW_STREAM_STATE_UNCONNECTED) s->dead.store(true);
 }
 
@@ -112,9 +132,11 @@ const pw_stream_events &events() {
 
 // Called with the loop locked.
 void stop_slot(Slot *s) {
+    s->watch.stop();
     if (s->stream) api().stream_destroy(s->stream);
     s->stream = nullptr;
     s->peak.store(0);
+    s->fed.store(0);
     s->dead.store(false);
 }
 
@@ -122,6 +144,8 @@ void stop_slot(Slot *s) {
 void start_slot(Meters *m, Slot *s) {
     Api &a = api();
     if (s->name.empty()) return;
+    s->began = std::chrono::steady_clock::now();
+    s->tries++;
     pw_properties *props = a.props_new(
         PW_KEY_MEDIA_TYPE, "Audio",
         PW_KEY_MEDIA_CATEGORY, "Monitor",
@@ -147,9 +171,22 @@ void start_slot(Meters *m, Slot *s) {
     info.format = SPA_AUDIO_FORMAT_F32;
     info.channels = 1;
     const spa_pod *params[1] = {spa_format_audio_raw_build(&b, SPA_PARAM_EnumFormat, &info)};
-    auto flags = static_cast<pw_stream_flags>(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS);
-    if (a.stream_connect(s->stream, PW_DIRECTION_INPUT, PW_ID_ANY, flags, params, 1) < 0) stop_slot(s);
+    // RT_PROCESS: PipeWire's sound thread reads the meter itself, so no call
+    // is queued on the meters' shared loop. A queued call could run after
+    // its stream was freed (PipeWire before 1.5.85), and the meters' many
+    // sound threads would all write to that one loop's queue, which only
+    // one thread may. on_process uses only atomics.
+    auto flags = static_cast<pw_stream_flags>(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS | PW_STREAM_FLAG_RT_PROCESS);
+    if (a.stream_connect(s->stream, PW_DIRECTION_INPUT, PW_ID_ANY, flags, params, 1) < 0 || !s->watch.start(s->stream, s->name.c_str())) stop_slot(s);
 }
+
+// Whether a meter's stream is over: it stopped, its node went away, or it
+// has been kept off its node for too long. Called with the loop locked.
+bool over(const Slot *s) { return s->dead.load() || s->watch.gone() || s->watch.waited(s->patience()); }
+
+// Not opened again more often than it's given to find its node, so one that
+// ends at once isn't opened over and over.
+bool too_soon(const Slot *s) { return std::chrono::steady_clock::now() - s->began < s->patience(); }
 
 } // namespace
 
@@ -183,9 +220,11 @@ int lantern_meters_set(void *handle, std::size_t count, const char *const *names
         Slot *s = m->slots[i];
         std::string name = names[i] ? names[i] : "";
         bool sink = capture_sink[i] != 0;
-        bool running = s->stream && !s->dead.load();
-        if (running && name == s->name && sink == s->sink) continue;
+        bool running = s->stream && !over(s);
+        bool same = name == s->name && sink == s->sink;
+        if (same && (running || too_soon(s))) continue;
         stop_slot(s);
+        if (!same) s->tries = 0;
         s->name = name;
         s->sink = sink;
         start_slot(m, s);
@@ -194,17 +233,42 @@ int lantern_meters_set(void *handle, std::size_t count, const char *const *names
     return 0;
 }
 
-// The loudest sample each meter heard since the last read (0 to 4).
+// The loudest sample each meter heard since the last read (0 to 4), or -1
+// for one with no node, one that isn't on its node (yet), and a mic that
+// gives no sound at all because it's asleep: none of that is silence. One
+// that has waited too long is opened again here.
 void lantern_meters_read(void *handle, float *out, std::size_t count) {
     Meters *m = static_cast<Meters *>(handle);
+    bool all = true;
     for (std::size_t i = 0; i < count; i++) {
-        float v = 0.0f;
-        if (m && i < m->slots.size()) {
-            std::uint32_t bits = m->slots[i]->peak.exchange(0, std::memory_order_relaxed);
+        float v = -1.0f;
+        if (m && i < m->slots.size() && !m->slots[i]->name.empty()) {
+            Slot *s = m->slots[i];
+            std::uint32_t bits = s->peak.exchange(0, std::memory_order_relaxed);
             std::memcpy(&v, &bits, sizeof v);
+            if (!s->watch.linked()) {
+                v = -1.0f;
+                all = false;
+            } else {
+                s->tries = 0;
+                if (!s->sink && now_ms() - s->fed.load() > 500) v = -1.0f;
+            }
         }
         out[i] = v;
     }
+    if (!m || all) return;
+    Api &a = api();
+    a.lock(m->loop);
+    for (Slot *s : m->slots) {
+        // (One that couldn't be opened at all waits for the next set.)
+        if (!s->stream || !over(s)) continue;
+        if (too_soon(s)) continue;
+        stop_slot(s);
+        start_slot(m, s);
+        // One at a time: opening takes a moment, and the window waits.
+        break;
+    }
+    a.unlock(m->loop);
 }
 
 void lantern_meters_free(void *handle) {

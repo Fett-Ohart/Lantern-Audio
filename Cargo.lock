@@ -1153,8 +1153,6 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 [[package]]
 name = "flate2"
 version = "1.1.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
 dependencies = [
  "crc32fast",
  "miniz_oxide 0.9.1",
@@ -1629,6 +1627,7 @@ dependencies = [
  "cxx-qt-build",
  "cxx-qt-lib",
  "env_logger",
+ "flate2",
  "lantern-link",
  "lantern-lock",
  "log",

@@ -13,6 +13,11 @@
 // dropped and counted). Nothing here touches the network: Lantern Link
 // decides what is sent and to whom.
 //
+// A capture takes sound only from the node it was opened for, whatever the
+// session manager joins it to (see pw_watch.h), and it ends if it isn't fed
+// by that node, and by it alone, within a few seconds, so whoever opened it
+// opens it again.
+//
 // Like the meters, PipeWire is opened at run time; without its headers at
 // build time the functions below do nothing.
 
@@ -24,7 +29,7 @@
 #include <vector>
 
 extern "C" {
-void *lantern_link_capture_new(const char *target, int capture_sink);
+void *lantern_link_capture_new(const char *target, int capture_sink, const char *node_name, const char *description);
 std::size_t lantern_link_capture_take(void *handle, std::int16_t *out, std::size_t samples);
 int lantern_link_capture_alive(void *handle);
 std::uint64_t lantern_link_capture_dropped(void *handle);
@@ -39,7 +44,7 @@ void lantern_link_source_free(void *handle);
 
 #ifndef LANTERN_HAVE_PIPEWIRE
 
-void *lantern_link_capture_new(const char *, int) { return nullptr; }
+void *lantern_link_capture_new(const char *, int, const char *, const char *) { return nullptr; }
 std::size_t lantern_link_capture_take(void *, std::int16_t *, std::size_t) { return 0; }
 int lantern_link_capture_alive(void *) { return 0; }
 std::uint64_t lantern_link_capture_dropped(void *) { return 0; }
@@ -55,6 +60,7 @@ void lantern_link_source_free(void *) {}
 #include <atomic>
 
 #include "pw_api.h"
+#include "pw_watch.h"
 
 namespace {
 
@@ -130,6 +136,14 @@ struct Stream {
     pw_stream *stream = nullptr;
     Store store;
     std::atomic<bool> dead{false};
+    // Captures only: where the sound comes from (see pw_watch.h).
+    bool watching = false;
+    lantern_pw::Watch watch;
+    // Link sources only: a silent mic of their own, just above them (see
+    // lantern_link_source_new). It's made on the stream's own connection,
+    // so PipeWire takes it away with the stream, even if Lantern crashes.
+    pw_proxy *stand_in = nullptr;
+    spa_hook stand_in_hook{};
 };
 
 const spa_pod *s16_stereo(spa_pod_builder *b) {
@@ -144,6 +158,7 @@ const spa_pod *s16_stereo(spa_pod_builder *b) {
 
 void on_state(void *data, pw_stream_state, pw_stream_state state, const char *) {
     Stream *s = static_cast<Stream *>(data);
+    s->watch.state(state);
     if (state == PW_STREAM_STATE_ERROR || state == PW_STREAM_STATE_UNCONNECTED) s->dead.store(true);
 }
 
@@ -152,7 +167,8 @@ void capture_process(void *data) {
     pw_buffer *b = api().dequeue(s->stream);
     if (!b) return;
     spa_buffer *buf = b->buffer;
-    if (buf->n_datas > 0 && buf->datas[0].data && buf->datas[0].chunk) {
+    // Sound from anywhere but the node it's for is kept out.
+    if (s->watch.keep() && buf->n_datas > 0 && buf->datas[0].data && buf->datas[0].chunk) {
         const spa_chunk *c = buf->datas[0].chunk;
         std::uint32_t max = buf->datas[0].maxsize;
         std::uint32_t off = c->offset < max ? c->offset : max;
@@ -216,20 +232,72 @@ void free_stream(Stream *s) {
     auto &a = api();
     if (s->loop) {
         a.lock(s->loop);
-        if (s->stream) a.stream_destroy(s->stream);
-        s->stream = nullptr;
+        s->watch.stop();
+        if (s->stand_in) {
+            spa_hook_remove(&s->stand_in_hook);
+            a.proxy_destroy(s->stand_in);
+        }
+        s->stand_in = nullptr;
+        // Disconnected first, and freed only once the loop has stopped: a
+        // call PipeWire queued for the stream just before (its "process")
+        // still runs then, and must find the stream there. PipeWire before
+        // 1.5.85 frees a stream without clearing those calls.
+        if (s->stream) a.stream_disconnect(s->stream);
         a.unlock(s->loop);
         a.loop_stop(s->loop);
+        if (s->stream) a.stream_destroy(s->stream);
+        s->stream = nullptr;
         a.loop_destroy(s->loop);
     }
     delete s;
 }
 
 // Start a stream on its own loop thread, or give back nullptr.
-Stream *open_stream(pw_properties *props, const pw_stream_events &events, pw_direction dir, pw_stream_flags flags) {
+// The stand-in failed, or someone took it away: the Link source could be
+// the default by itself again, so it ends (and Link opens it again).
+void stand_in_lost(void *data) { static_cast<Stream *>(data)->dead.store(true); }
+void stand_in_error(void *data, int, int, const char *) { stand_in_lost(data); }
+
+const pw_proxy_events &stand_in_events() {
+    static pw_proxy_events e = [] {
+        pw_proxy_events x{};
+        x.version = PW_VERSION_PROXY_EVENTS;
+        x.removed = stand_in_lost;
+        x.error = stand_in_error;
+        return x;
+    }();
+    return e;
+}
+
+// A silent mic just above a Link source (see lantern_link_source_new), on
+// the stream's own connection. Call with the loop locked, right after the
+// stream connects, so PipeWire hears of both together.
+bool make_stand_in(Stream *s, const char *node_name) {
+    auto &a = api();
+    const std::string name = std::string(node_name) + ".none";
+    const spa_dict_item items[] = {
+        {"factory.name", "support.null-audio-sink"},
+        {PW_KEY_NODE_NAME, name.c_str()},
+        {PW_KEY_NODE_DESCRIPTION, "No mic (Lantern Link)"},
+        {PW_KEY_MEDIA_CLASS, "Audio/Source/Virtual"},
+        {PW_KEY_NODE_VIRTUAL, "true"},
+        {PW_KEY_PRIORITY_SESSION, "-1"},
+        {"audio.position", "[ FL FR ]"},
+    };
+    const spa_dict dict = SPA_DICT_INIT_ARRAY(items);
+    pw_core *core = a.stream_core(s->stream);
+    if (!core) return false;
+    s->stand_in = static_cast<pw_proxy *>(pw_core_create_object(core, "adapter", PW_TYPE_INTERFACE_Node, PW_VERSION_NODE, &dict, 0));
+    if (!s->stand_in) return false;
+    a.proxy_listen(s->stand_in, &s->stand_in_hook, &stand_in_events(), s);
+    return true;
+}
+
+Stream *open_stream(pw_properties *props, const pw_stream_events &events, pw_direction dir, pw_stream_flags flags, const char *target = nullptr, const char *stand_in = nullptr) {
     auto &a = api();
     if (!props) return nullptr;
     Stream *s = new Stream;
+    s->watching = target != nullptr;
     s->loop = a.loop_new("lantern-link-sound", nullptr);
     if (!s->loop || a.loop_start(s->loop) < 0) {
         // (props leaks here; only when PipeWire itself fails to start.)
@@ -247,6 +315,9 @@ Stream *open_stream(pw_properties *props, const pw_stream_events &events, pw_dir
         const spa_pod *params[1] = {s16_stereo(&b)};
         ok = a.stream_connect(s->stream, dir, PW_ID_ANY, flags, params, 1) >= 0;
     }
+    // Still locked: PipeWire hears of the stream and its stand-in together.
+    if (ok && stand_in) ok = make_stand_in(s, stand_in);
+    if (ok && s->watching) ok = s->watch.start(s->stream, target);
     a.unlock(s->loop);
     if (!ok) {
         free_stream(s);
@@ -257,9 +328,9 @@ Stream *open_stream(pw_properties *props, const pw_stream_events &events, pw_dir
 
 } // namespace
 
-void *lantern_link_capture_new(const char *target, int capture_sink) {
+void *lantern_link_capture_new(const char *target, int capture_sink, const char *node_name, const char *description) {
     auto &a = api();
-    if (!a.ok || !target || !*target) return nullptr;
+    if (!a.ok || !target || !*target || !node_name || !*node_name || !description) return nullptr;
     pw_properties *props = a.props_new(
         PW_KEY_MEDIA_TYPE, "Audio",
         PW_KEY_MEDIA_CATEGORY, "Capture",
@@ -272,12 +343,14 @@ void *lantern_link_capture_new(const char *target, int capture_sink) {
         PW_KEY_TARGET_OBJECT, target,
         PW_KEY_STREAM_CAPTURE_SINK, capture_sink ? "true" : "false",
         PW_KEY_APP_NAME, "Lantern Audio",
-        PW_KEY_NODE_NAME, "lantern_audio.link_send",
-        PW_KEY_NODE_DESCRIPTION, "Lantern Link (sending)",
+        // What the computer's sound settings show it as.
+        PW_KEY_NODE_NAME, node_name,
+        PW_KEY_NODE_DESCRIPTION, description,
+        PW_KEY_MEDIA_NAME, description,
         PW_KEY_NODE_LATENCY, "240/48000",
         nullptr);
     auto flags = static_cast<pw_stream_flags>(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS);
-    return open_stream(props, capture_events(), PW_DIRECTION_INPUT, flags);
+    return open_stream(props, capture_events(), PW_DIRECTION_INPUT, flags, target);
 }
 
 std::size_t lantern_link_capture_take(void *handle, std::int16_t *out, std::size_t samples) {
@@ -288,7 +361,16 @@ std::size_t lantern_link_capture_take(void *handle, std::int16_t *out, std::size
 
 int lantern_link_capture_alive(void *handle) {
     Stream *s = static_cast<Stream *>(handle);
-    return s && !s->dead.load() ? 1 : 0;
+    if (!s || s->dead.load() || s->watch.gone()) return 0;
+    if (s->watch.linked() || !s->loop) return 1;
+    // Not linked where it should be for too long (or never): it's over, and
+    // whoever opened it opens it again.
+    auto &a = api();
+    a.lock(s->loop);
+    bool waited = s->watch.waited();
+    a.unlock(s->loop);
+    if (waited) s->dead.store(true);
+    return waited ? 0 : 1;
 }
 
 std::uint64_t lantern_link_capture_dropped(void *handle) {
@@ -300,6 +382,14 @@ std::uint64_t lantern_link_capture_dropped(void *handle) {
 
 void lantern_link_capture_free(void *handle) { free_stream(static_cast<Stream *>(handle)); }
 
+// A Link source is a mic that plays what another PC sends. It must never
+// become this PC's default mic by itself (then every app that uses the
+// default mic would hear the other PC): only when the person picks it. The
+// session manager makes the device with the highest priority.session the
+// default, and with no other mic about, that's whichever is left. So the
+// source comes last (-2), and a silent mic of its own comes just above it
+// (-1), below every real mic and Lantern Audio's own no-mic (5). A mic the
+// person picks as the default still wins, the Link source included.
 void *lantern_link_source_new(const char *node_name, const char *description) {
     auto &a = api();
     if (!a.ok || !node_name || !*node_name) return nullptr;
@@ -310,9 +400,11 @@ void *lantern_link_source_new(const char *node_name, const char *description) {
         PW_KEY_NODE_NAME, node_name,
         PW_KEY_NODE_DESCRIPTION, description && *description ? description : "Lantern Link",
         PW_KEY_NODE_LATENCY, "240/48000",
+        PW_KEY_PRIORITY_SESSION, "-2",
         nullptr);
     auto flags = static_cast<pw_stream_flags>(PW_STREAM_FLAG_MAP_BUFFERS);
-    return open_stream(props, source_events(), PW_DIRECTION_OUTPUT, flags);
+    // Without its stand-in it isn't opened at all.
+    return open_stream(props, source_events(), PW_DIRECTION_OUTPUT, flags, nullptr, node_name);
 }
 
 void lantern_link_source_push(void *handle, const std::int16_t *samples, std::size_t count) {

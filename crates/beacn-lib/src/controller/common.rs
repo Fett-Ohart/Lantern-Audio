@@ -23,6 +23,7 @@ pub(crate) trait BeacnControlDeviceInternal: Sealed {
         interaction: Option<Sender<Interactions>>,
         health_tx: Sender<()>,
         poll_timer: Duration,
+        controls: bool,
     ) -> BResult<Arc<Box<dyn BeacnControlDevice>>>
     where
         Self: Sized;
@@ -50,6 +51,12 @@ pub trait BeacnControlAPI:
                         display_size.0,
                         display_size.1
                     );
+                }
+
+                // Lantern Audio change: the guard refuses the end of a picture this big, and a
+                // picture cut off halfway can lock the device up. Never start it.
+                if i.len() > crate::guard::MAX_PICTURE {
+                    beacn_bail!("Image is too big, {} bytes", i.len());
                 }
 
                 // Load out the image, and get the width + height
@@ -88,8 +95,10 @@ pub trait BeacnControlAPI:
 
             #[allow(clippy::collapsible_match)]
             Message::DisplayDimTime(t) => {
-                if !(30..=300).contains(&t.as_secs()) {
-                    let err = "Dim timeout must be between 30 and 300 seconds";
+                // Lantern Audio change: zero means never dim, and up to an hour is fine (the
+                // timer runs here, not on the device).
+                if !t.is_zero() && !(30..=3600).contains(&t.as_secs()) {
+                    let err = "Dim timeout must be zero (never), or between 30 and 3600 seconds";
                     beacn_bail!(anyhow!("{err}"));
                 }
             }
@@ -99,12 +108,21 @@ pub trait BeacnControlAPI:
         // Wrap the message up in a oneshot, then send it to the control thread.
         let (tx, rx) = oneshot::channel();
 
-        self.get_sender()?
+        let sender = self.get_sender()?;
+        sender
             .send_async(ControlThreadSender::SendMessage(message.clone(), tx))
             .await
             .map_err(Error::from)?;
 
-        rx.await.map_err(Error::from)?;
+        // Lantern Audio change: a message queued just as the thread ends is never answered, so
+        // stop waiting once the thread is gone.
+        futures_lite::future::or(async { rx.await.map_err(Error::from) }, async {
+            while !sender.is_disconnected() {
+                crate::timers::sleep(Duration::from_millis(250)).await;
+            }
+            Err(anyhow!("The device's thread has ended"))
+        })
+        .await?;
 
         // This is mostly for consistencies sake, settings don't persist, and outside general
         // device errors, we don't actually KNOW if this applied correctly, but it's nicer to read.

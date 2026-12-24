@@ -8,6 +8,7 @@ use cxx_qt_build::{CxxQtBuilder, QmlModule};
 fn pipewire_includes() -> Option<Vec<String>> {
     println!("cargo::rerun-if-env-changed=PKG_CONFIG_PATH");
     println!("cargo::rerun-if-changed=cpp/pw_api.h");
+    println!("cargo::rerun-if-changed=cpp/pw_watch.h");
     let out = std::process::Command::new("pkg-config").args(["--cflags-only-I", "libpipewire-0.3"]).output().ok()?;
     if !out.status.success() {
         println!("cargo::warning=PipeWire's development files weren't found, so the meters stay still. Install libpipewire-0.3-dev (Debian, Ubuntu), pipewire-devel (Fedora) or pipewire (Arch) to build them.");
@@ -18,6 +19,7 @@ fn pipewire_includes() -> Option<Vec<String>> {
 }
 
 fn main() {
+    println!("cargo::rerun-if-env-changed=LANTERN_BUILD_LABEL");
     let pipewire = pipewire_includes();
     let builder = CxxQtBuilder::new_qml_module(QmlModule::new("LanternAudio")
             .qml_file("qml/Main.qml")
@@ -40,8 +42,10 @@ fn main() {
                 "qml/LinkHomePanel.qml",
                 "qml/ChannelPage.qml",
                 "qml/MicPage.qml",
+                "qml/MicTestPanel.qml",
                 "qml/HeadphonesPage.qml",
                 "qml/RoutingPage.qml",
+                "qml/PortRoutes.qml",
                 "qml/RouteCell.qml",
                 "qml/Knob.qml",
                 "qml/Toggle.qml",
@@ -55,6 +59,9 @@ fn main() {
                 "qml/EqEditor.qml",
                 "qml/ViewPick.qml",
                 "qml/EqGraph.qml",
+                "qml/EarTuning.qml",
+                "qml/EarTestBox.qml",
+                "qml/EqPresets.qml",
                 "qml/DevicePicker.qml",
                 "qml/EmptyState.qml",
                 "qml/LightRing.qml",
@@ -62,8 +69,12 @@ fn main() {
                 "qml/TitleBar.qml",
                 "qml/LinkPage.qml",
                 "qml/ProfileMenu.qml",
+                "qml/FirmwareUpdatePanel.qml",
+                "qml/GearCheckPanel.qml",
+                "qml/MixBridge.qml",
+                "qml/MixPanel.qml",
             ]))
-        .files(["src/app_instance.rs", "src/app_settings.rs", "src/device_hub.rs", "src/diagnostics.rs", "src/firmware_hub.rs", "src/link_hub.rs", "src/sound_hub.rs", "src/usb_access.rs"])
+        .files(["src/app_instance.rs", "src/app_settings.rs", "src/device_hub.rs", "src/diagnostics.rs", "src/ear_test_hub.rs", "src/firmware_hub.rs", "src/firmware_update.rs", "src/link_hub.rs", "src/mic_test_hub.rs", "src/mix_deck.rs", "src/sound_hub.rs", "src/usb_access.rs"])
         // The tray icon (PNG, so it shows even where Qt's SVG support isn't
         // installed) and the app's font.
         .qrc_resources([
@@ -77,13 +88,17 @@ fn main() {
         // For the self-test's whole-window pictures (QQuickWindow).
         .qt_module("Quick")
         .cpp_file("cpp/widgets_app.cpp")
+        // The screen of a Mix or Mix Create (see src/mix_draw.rs).
+        .cpp_file("cpp/mix_screen.cpp")
         // Our own tray icon over D-Bus (see cpp/tray.cpp).
         .qt_module("DBus")
         .cpp_file("cpp/tray.cpp")
         // Sound levels for the meters, and Link sound in and out, through
         // PipeWire (see cpp/pw_meters.cpp and cpp/pw_link_audio.cpp).
         .cpp_file("cpp/pw_meters.cpp")
-        .cpp_file("cpp/pw_link_audio.cpp");
+        .cpp_file("cpp/pw_link_audio.cpp")
+        // The soft beeps of the ear tuning test.
+        .cpp_file("cpp/pw_player.cpp");
     // SAFETY: only adds include folders and one define for our own file.
     let builder = unsafe {
         builder.cc_builder(|cc| {

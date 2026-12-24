@@ -6,7 +6,8 @@
 //! kept for testing. The window changes a Mic's or Studio's settings, each
 //! one checked first (see `crate::beacn_model::checked_change`), and
 //! beacn-lib's guard lets only setting changes through, never firmware
-//! commands (see `crate::usb_backend`). Nothing sends images to a display.
+//! commands (see `crate::usb_backend`). A Mix's or Mix Create's screen gets
+//! pictures only through `crate::mix_link`.
 
 mod app_instance;
 mod app_settings;
@@ -15,12 +16,22 @@ mod beacn_model;
 mod demo_backend;
 mod device_api;
 mod device_hub;
+mod device_names;
 mod devices;
 mod diagnostics;
+mod ear_test_hub;
+mod ear_tuning;
+mod eq_presets;
 mod firmware_backup;
 mod firmware_hub;
 mod firmware_restore;
 mod firmware_switch;
+mod hearing;
+mod firmware_update;
+mod fw_darling;
+mod fw_unpack;
+mod fw_update;
+mod gear_check;
 mod hub;
 pub(crate) use lantern_link::link_api;
 mod link_demo;
@@ -29,13 +40,23 @@ mod link_net;
 mod link_live;
 mod link_router;
 mod meters;
+mod mix_deck;
+mod mix_check;
+mod mix_draw;
+mod mix_jpeg;
+mod mix_link;
+mod mix_surface;
 mod link_audio;
 pub(crate) use lantern_link::link_udp;
+mod mic_test_hub;
+mod player;
 mod profiles;
 mod pw_config;
 mod schema;
+mod second_port;
 mod sound_graph;
 mod sound_hub;
+mod updater_look;
 mod usb_access;
 mod usb_backend;
 
@@ -50,6 +71,11 @@ USAGE:
     lantern-audio login       Start hidden in the tray (what Settings, When I log in, uses)
     lantern-audio list        Find connected Beacn devices and show model, serial and firmware
     lantern-audio settings    Read and print every current setting on a Mic or Studio
+    lantern-audio check       Check a connected Mic or Studio by itself, looking only.
+                              'lantern-audio check settings' also tries each setting and puts it back;
+                              'lantern-audio check undo' puts settings back if that was interrupted
+    lantern-audio check mix   Listen to a connected Mix's knobs for 20 seconds, and nothing more.
+                              'lantern-audio check mix screen' also shows four plain colours on it
     lantern-audio watch       Show plug/unplug events and Mix / Mix Create dial and button input
     lantern-audio selftest    Click through every screen in every style with pretend devices and
                               report problems (add a folder name to also save screenshots there)
@@ -57,6 +83,20 @@ USAGE:
     lantern-audio version     Show which version this is
 
 Set RUST_LOG=debug for more detail.";
+
+/// The version, with the label of a test build after it (set at build time
+/// with LANTERN_BUILD_LABEL, for example "Mic test 1").
+pub fn version_text() -> String {
+    match build_label() {
+        "" => env!("CARGO_PKG_VERSION").to_string(),
+        l => format!("{} ({l})", env!("CARGO_PKG_VERSION")),
+    }
+}
+
+/// The label of a test build, or "".
+pub fn build_label() -> &'static str {
+    option_env!("LANTERN_BUILD_LABEL").unwrap_or("")
+}
 
 /// Everything `lantern-audio` does, by command. `src/main.rs` just calls this.
 pub fn run() -> Result<()> {
@@ -133,9 +173,13 @@ pub fn run() -> Result<()> {
         }
         "list" => devices::list(),
         "settings" => devices::settings(),
+        "check" if std::env::args().nth(2).as_deref() == Some("mix") => mix_check::run(std::env::args().nth(3).as_deref().unwrap_or("")),
+        "check" => devices::check(std::env::args().nth(2).as_deref().unwrap_or("")),
+        // The updater's real-device check (see updater_look.rs).
+        "updater-look" => updater_look::run(),
         "watch" => devices::watch(),
         "version" | "-V" | "--version" => {
-            println!("Lantern Audio {}", env!("CARGO_PKG_VERSION"));
+            println!("Lantern Audio {}", version_text());
             Ok(())
         }
         "help" | "-h" | "--help" => {
@@ -214,6 +258,9 @@ fn open_window() -> i32 {
         // Qt 6.5 and later look here by default; Qt 6.4 needs telling, or the
         // window's own parts (Theme, faders, meters) can't be found.
         engine.as_mut().add_import_path(&QString::from("qrc:/qt/qml"));
+        // The window's copy of a Mix's screen.
+        // SAFETY: the live engine, on the main thread; the pointer isn't kept.
+        unsafe { mix_draw::add_pictures(std::ptr::from_mut(engine.as_mut().get_unchecked_mut()).cast()) };
         engine.load(&QUrl::from("qrc:/qt/qml/LanternAudio/qml/Main.qml"));
     }
     // SAFETY: main thread, after the window was loaded (or failed to).

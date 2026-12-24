@@ -20,6 +20,11 @@ impl Timer {
         self.triggered = false;
     }
 
+    /// Lantern Audio change: never fire, until it's reset.
+    pub fn stop(&mut self) {
+        self.deadline = None;
+    }
+
     /// Resolves once the current deadline elapses.
     pub async fn wait(&mut self) {
         let deadline = match (self.triggered, self.deadline) {

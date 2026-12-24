@@ -48,6 +48,9 @@ pub const LIVE_PORT: u16 = lantern_link::net::HOME_PORT;
 /// How often to say hello to the home network while Link is on.
 const FIND_EVERY_US: u64 = 3_000_000;
 
+/// Said when another PC asks to pair and this one has the box to type in.
+const TYPE_THE_CODE: &str = "A PC wants to pair: type the code it shows. Only do this if you asked it to pair.";
+
 /// A paired PC that hasn't been heard from for this long has gone (turned
 /// off, or left the network). It comes back by itself when it's around.
 const GONE_US: u64 = 15_000_000;
@@ -462,7 +465,7 @@ impl LiveState {
                     // both PCs pressed Pair at once, this one may be showing
                     // its own code instead.
                     if self.link.peer(id).is_some_and(|p| p.state == PeerState::WaitingForCode) {
-                        self.note = "A PC wants to pair: type the code it shows. Only do this if you asked it to pair.".into();
+                        self.note = TYPE_THE_CODE.into();
                     }
                 }
                 LinkEvent::Paired(id) => {
@@ -985,7 +988,14 @@ impl LinkLive {
     pub fn pair(&self, id: &str) -> Result<String, LinkError> {
         self.with(|s| {
             let id = Self::id_of(s, id).ok_or(LinkError::UnknownPeer)?;
-            s.link.start_pairing(id)
+            let code = s.link.start_pairing(id)?;
+            // The other PC may have asked just before. This one shows its own
+            // code now, so it no longer says to type the other's.
+            if s.asked == Some(id) && s.note == TYPE_THE_CODE {
+                s.asked = None;
+                s.note.clear();
+            }
+            Ok(code)
         })
     }
 

@@ -35,7 +35,40 @@ pub mod qobject {
         #[qproperty(bool, ramping)]
         #[qproperty(QString, phantom_question)]
         #[qproperty(i32, real_mic_mute)]
+        #[qproperty(QString, check_id)]
+        #[qproperty(bool, checking)]
+        #[qproperty(f64, check_progress)]
+        #[qproperty(bool, check_good)]
+        #[qproperty(QString, check_summary)]
+        #[qproperty(QString, check_report)]
+        #[qproperty(QString, second_port_json)]
+        /// The Mix and Mix Creates that work now, with their settings
+        /// (see `Hub::mixes_json`), for MixDeck.
+        #[qproperty(QString, mixes_json)]
         type DeviceHub = super::DeviceHubRust;
+
+        /// "Check this device" on the picked Mic or Studio: looking only, or
+        /// also trying each setting and putting it back.
+        #[qinvokable]
+        fn check_device(self: Pin<&mut DeviceHub>, try_settings: bool) -> bool;
+
+        /// Stop the check. Settings it was trying are still put back.
+        #[qinvokable]
+        fn stop_check(self: Pin<&mut DeviceHub>);
+
+        /// A knob turned (`turn`, knob 0 to 3, steps) or a button pressed or
+        /// let go (its number, 1 or 0) on a plugged-in Mix or Mix Create.
+        #[qsignal]
+        fn mix_input(self: Pin<&mut DeviceHub>, id: QString, turn: bool, index: i32, value: i32);
+
+        /// Self-test only: turn a knob or push a button on a simulated Mix.
+        #[qinvokable]
+        fn sim_mix_input(self: Pin<&mut DeviceHub>, serial: &QString, turn: bool, index: i32, value: i32) -> bool;
+
+        /// Self-test only: what a simulated Mix's screen and lights show, as
+        /// JSON.
+        #[qinvokable]
+        fn sim_mix_state(self: &DeviceHub, serial: &QString) -> QString;
 
         /// One step of a profile raising headphone volume gently. The window
         /// calls this on a short timer while `ramping` is true.
@@ -49,6 +82,17 @@ pub mod qobject {
         /// Look for connected devices again.
         #[qinvokable]
         fn refresh(self: Pin<&mut DeviceHub>);
+
+        /// Ask the picked Studio again which apps on the computer on its
+        /// second port are playing. The answer updates `second_port_json`.
+        #[qinvokable]
+        fn check_second_port(self: Pin<&mut DeviceHub>);
+
+        /// Move an app on the picked Studio's second computer (by the name
+        /// shown) to a channel: 0 main, 1 to 4 Link 1 to 4. False with
+        /// `last_error` when it can't be. Experimental.
+        #[qinvokable]
+        fn move_port_app(self: Pin<&mut DeviceHub>, name: &QString, channel: i32) -> bool;
 
         /// Turn demo mode (pretend devices) on or off.
         #[qinvokable]
@@ -70,6 +114,91 @@ pub mod qobject {
         /// `last_error` if the device refused it.
         #[qinvokable]
         fn set_value(self: Pin<&mut DeviceHub>, key: &QString, value: f64) -> bool;
+
+        /// Put a setting back after Lantern moved it for a while (for the
+        /// listening test). Louder comes back a little at a time.
+        #[qinvokable]
+        fn ease_back(self: Pin<&mut DeviceHub>, key: &QString, value: f64);
+
+        /// Set the picked device's headphones up for the listening test
+        /// (no mono, balance or own mic), remembering how they were.
+        #[qinvokable]
+        fn lend_for_test(self: Pin<&mut DeviceHub>);
+
+        /// Whether the headphones are set up for it yet: 1 for yes, -1
+        /// while the device is still changing, 0 when it didn't take one.
+        #[qinvokable]
+        fn test_ready(self: &DeviceHub) -> i32;
+
+        /// The picked device's own serial, "" when it isn't known: tells
+        /// its sound apart from another Beacn device's.
+        #[qinvokable]
+        fn current_serial(self: &DeviceHub) -> QString;
+
+        /// The listening test on this device is over: put back what
+        /// `lend_for_test` changed, louder things a little at a time.
+        #[qinvokable]
+        fn end_test(self: Pin<&mut DeviceHub>, id: &QString);
+
+        /// One headphone EQ for both ears (the left one's), or one each.
+        #[qinvokable]
+        fn link_ears(self: Pin<&mut DeviceHub>, on: bool) -> bool;
+
+        /// A change made by hand needs a word about the listener's ears:
+        /// "boost" (an EQ band went up a lot, which makes the headphones
+        /// louder) or "gap" (the other ear's band was moved along, so the
+        /// ears stay close).
+        #[qsignal]
+        fn ear_warning(self: Pin<&mut DeviceHub>, what: QString);
+
+        /// The ready-made EQs for "headphones" or "voice", as a JSON list of
+        /// names and what each is for.
+        #[qinvokable]
+        fn eq_presets(self: &DeviceHub, which: &QString) -> QString;
+
+        /// The ready-made EQ the picked device has now, or "" when it's the
+        /// person's own.
+        #[qinvokable]
+        fn eq_preset(self: &DeviceHub, which: &QString) -> QString;
+
+        /// Put a ready-made EQ on the picked device.
+        #[qinvokable]
+        fn use_eq_preset(self: Pin<&mut DeviceHub>, which: &QString, name: &QString) -> bool;
+
+        /// Go back to the EQ from before a ready-made one was picked.
+        #[qinvokable]
+        fn can_undo_eq(self: &DeviceHub, which: &QString) -> bool;
+
+        #[qinvokable]
+        fn undo_eq(self: Pin<&mut DeviceHub>, which: &QString) -> bool;
+
+        /// The saved listening tests for the picked device (JSON: id, name,
+        /// made, and each ear's results).
+        #[qinvokable]
+        fn tunings(self: &DeviceHub) -> QString;
+
+        /// Keep a finished test (`EarTest.results()`) and start using it.
+        /// Gives back what's wrong, or "" when it's done.
+        #[qinvokable]
+        fn save_tuning(self: Pin<&mut DeviceHub>, name: &QString, results: &QString) -> QString;
+
+        #[qinvokable]
+        fn rename_device(self: Pin<&mut DeviceHub>, id: &QString, name: &QString) -> QString;
+
+        #[qinvokable]
+        fn rename_tuning(self: Pin<&mut DeviceHub>, id: f64, name: &QString) -> QString;
+
+        #[qinvokable]
+        fn delete_tuning(self: Pin<&mut DeviceHub>, id: f64);
+
+        /// Use a saved listening test for the headphones (0 for none), with
+        /// how much of it for the lower and the higher sounds (0 to 100).
+        #[qinvokable]
+        fn use_tuning(self: Pin<&mut DeviceHub>, id: f64, low: f64, high: f64) -> bool;
+
+        /// What the headphone EQ adds at each pitch of the listening test.
+        #[qinvokable]
+        fn ear_eq(self: &DeviceHub) -> QString;
 
         /// Put a group of settings back to their defaults.
         #[qinvokable]
@@ -131,6 +260,23 @@ pub mod qobject {
         #[qinvokable]
         fn delete_profile(self: Pin<&mut DeviceHub>, name: &QString) -> bool;
 
+        /// The active profile's snapshots, newest first, as a JSON list of
+        /// names and when each was made (seconds since 1970).
+        #[qinvokable]
+        fn snapshots(self: &DeviceHub) -> QString;
+
+        /// Keep the active profile as it is now, to go back to later.
+        #[qinvokable]
+        fn take_snapshot(self: Pin<&mut DeviceHub>, name: &QString) -> bool;
+
+        /// Put a snapshot's settings back. What was there is kept as a
+        /// snapshot of its own.
+        #[qinvokable]
+        fn go_back(self: Pin<&mut DeviceHub>, name: &QString) -> bool;
+
+        #[qinvokable]
+        fn delete_snapshot(self: Pin<&mut DeviceHub>, name: &QString) -> bool;
+
         /// Ask where to save a backup of every profile, and save it there.
         #[qinvokable]
         fn back_up_profiles(self: Pin<&mut DeviceHub>) -> bool;
@@ -156,7 +302,10 @@ pub mod qobject {
 }
 
 use crate::device_api::DeviceKind;
-use crate::hub::Hub;
+use crate::device_names;
+use crate::ear_tuning;
+use crate::eq_presets::For;
+use crate::hub::{EarNote, Hub};
 use crate::profiles::ProfileStore;
 use std::path::{Path, PathBuf};
 
@@ -175,11 +324,20 @@ fn restore_message(r: crate::profiles::Restored) -> String {
         1 => text.push_str(" 1 more didn't fit, because you have 100 profiles now, the most Lantern Audio keeps."),
         n => text.push_str(&format!(" {n} more didn't fit, because you have 100 profiles now, the most Lantern Audio keeps.")),
     }
+    match r.snapshots_left_out {
+        0 => {}
+        1 => text.push_str(" 1 of their snapshots didn't fit, so keep the backup file."),
+        n => text.push_str(&format!(" {n} of their snapshots didn't fit, so keep the backup file.")),
+    }
     text
 }
 
+/// Why a change wasn't made while "Check this device" is under way.
+const WAIT_FOR_CHECK: &str = "Lantern Audio is checking this device. Try again when the check is done.";
+
 /// Why a change wasn't sent when the device watcher isn't running.
 const NOT_WATCHING: &str = "Lantern Audio isn't watching for devices right now. Press Look again on the Devices page.";
+use crate::mix_link::MixInput;
 use crate::usb_backend::{UsbEvent, UsbWatcher};
 use core::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
@@ -205,6 +363,16 @@ pub struct DeviceHubRust {
     /// follows it, so a profile change reaches PipeWire whichever device
     /// the pages show.
     real_mic_mute: i32,
+    /// "Check this device": the device's id, whether it's under way, how far
+    /// it is, and what it found.
+    check_id: QString,
+    checking: bool,
+    check_progress: f64,
+    check_good: bool,
+    check_summary: QString,
+    check_report: QString,
+    second_port_json: QString,
+    mixes_json: QString,
     hub: Hub,
     usb: Option<UsbWatcher>,
 }
@@ -233,10 +401,24 @@ impl Default for DeviceHubRust {
             ramping: false,
             phantom_question: QString::default(),
             real_mic_mute: -1,
+            check_id: QString::default(),
+            checking: false,
+            check_progress: 0.0,
+            check_good: false,
+            check_summary: QString::default(),
+            check_report: QString::default(),
+            second_port_json: QString::from("{\"known\":false,\"connected\":false,\"apps\":[],\"problem\":\"\"}"),
+            mixes_json: QString::from("[]"),
             hub: {
                 let mut hub = Hub::default();
                 if let Some(path) = crate::profiles::profiles_path() {
                     hub.set_profiles(ProfileStore::load(path));
+                }
+                if let Some(path) = ear_tuning::tunings_path() {
+                    hub.set_tunings(ear_tuning::Tunings::load(path));
+                }
+                if let Some(path) = device_names::names_path() {
+                    hub.set_names(device_names::DeviceNames::load(path));
                 }
                 hub
             },
@@ -318,6 +500,12 @@ impl qobject::DeviceHub {
         self.as_mut().set_phantom_question(QString::from(&ask));
         let mute = real_mic_mute(self.hub());
         self.as_mut().set_real_mic_mute(mute);
+        let port = cur.as_ref().map(|d| self.hub().second_port_json(&d.id)).unwrap_or_else(|| crate::second_port::unknown_json().to_string());
+        if *self.second_port_json() != QString::from(&port) {
+            self.as_mut().set_second_port_json(QString::from(&port));
+        }
+        let mixes = self.hub().mixes_json();
+        self.as_mut().set_mixes_json(QString::from(&mixes));
         let r = *self.revision();
         self.as_mut().set_revision(r.wrapping_add(1));
     }
@@ -350,14 +538,34 @@ impl qobject::DeviceHub {
         let watcher = UsbWatcher::start(move |ev| {
             // If the window has closed in the meantime, there is nothing to update.
             let _ = qt_thread.queue(move |mut hub| {
+                if let UsbEvent::Mix(id, i) = ev {
+                    let (turn, index, value) = match i {
+                        MixInput::Turn(k, n) => (true, k, i32::from(n)),
+                        MixInput::Button(b, down) => (false, b, i32::from(down)),
+                    };
+                    hub.mix_input(QString::from(&id), turn, i32::from(index), value);
+                    return;
+                }
                 match ev {
+                    UsbEvent::Checking(_, p) => {
+                        // Many of these: only the bar moves.
+                        hub.as_mut().set_check_progress(p);
+                        return;
+                    }
+                    UsbEvent::BeforeCheck(id, now) => hub.as_mut().hub_mut().usb_before_check(&id, now),
+                    UsbEvent::Checked(_, result) => hub.as_mut().check_done(result),
                     UsbEvent::Found(info, settings) => hub.as_mut().hub_mut().usb_found(info, settings),
                     UsbEvent::Gone(id) => hub.as_mut().hub_mut().usb_gone(&id),
                     UsbEvent::Sent(id, answers) => hub.as_mut().hub_mut().usb_sent(&id, answers),
+                    UsbEvent::SecondPort(id, port) => hub.as_mut().hub_mut().usb_second_port(&id, port),
                     UsbEvent::Settled => hub.as_mut().set_scanning(false),
+                    UsbEvent::Mix(..) => {}
                     UsbEvent::Stopped => {
                         log::warn!("Stopped watching for devices; Look again starts again");
                         hub.as_mut().set_scanning(false);
+                        if *hub.checking() {
+                            hub.as_mut().check_done(Err(NOT_WATCHING.into()));
+                        }
                     }
                 }
                 hub.publish();
@@ -366,6 +574,44 @@ impl qobject::DeviceHub {
         // SAFETY: as above.
         unsafe { self.as_mut().rust_mut().get_unchecked_mut().usb = Some(watcher) };
         self.publish();
+    }
+
+    pub fn check_second_port(self: Pin<&mut Self>) {
+        let Some(id) = self.current() else { return };
+        if let Some(w) = &self.rust().usb
+            && w.running()
+        {
+            w.check_second_port(&id);
+        }
+        self.publish();
+    }
+
+    pub fn move_port_app(mut self: Pin<&mut Self>, name: &QString, channel: i32) -> bool {
+        let Some(id) = self.current() else { return false };
+        let Ok(channel) = u8::try_from(channel) else { return false };
+        let result = self.as_mut().hub_mut().move_port_app(&id, &name.to_string(), channel);
+        let ok = match result {
+            Ok(None) => true,
+            Ok(Some(raw)) => match &self.rust().usb {
+                Some(w) if w.running() => {
+                    w.move_port_app(&id, &raw, channel);
+                    true
+                }
+                _ => {
+                    self.as_mut().set_last_error(QString::from(NOT_WATCHING));
+                    false
+                }
+            },
+            Err(why) => {
+                self.as_mut().set_last_error(QString::from(why));
+                false
+            }
+        };
+        if ok {
+            self.as_mut().set_last_error(QString::default());
+        }
+        self.publish();
+        ok
     }
 
     pub fn set_demo_mode(mut self: Pin<&mut Self>, on: bool) {
@@ -389,6 +635,51 @@ impl qobject::DeviceHub {
         self.hub().read(&id, &key.to_string()).is_ok()
     }
 
+    pub fn check_device(mut self: Pin<&mut Self>, try_settings: bool) -> bool {
+        let Some(dev) = self.hub().current() else { return false };
+        // Not while a profile is still changing the device.
+        if *self.checking() || dev.pretend || dev.problem.is_some() || !dev.kind.has_audio() || self.hub().ramping() || self.hub().phantom_question().is_some() || self.hub().in_test(&dev.id) {
+            return false;
+        }
+        self.as_mut().set_check_id(QString::from(&dev.id));
+        self.as_mut().set_check_progress(0.0);
+        self.as_mut().set_check_summary(QString::default());
+        self.as_mut().set_check_report(QString::default());
+        self.as_mut().hub_mut().check_asked();
+        match self.rust().usb.as_ref().filter(|w| w.running()) {
+            Some(w) => w.check(&dev.id, try_settings),
+            None => {
+                self.as_mut().check_done(Err(NOT_WATCHING.into()));
+                return false;
+            }
+        }
+        self.as_mut().set_checking(true);
+        true
+    }
+
+    pub fn stop_check(self: Pin<&mut Self>) {
+        if let Some(w) = &self.rust().usb {
+            w.stop_check();
+        }
+    }
+
+    fn check_done(mut self: Pin<&mut Self>, result: Result<crate::gear_check::Report, String>) {
+        if result.as_ref().is_ok_and(|r| r.left_off) {
+            // Read again and put the profile back on it before showing or
+            // keeping any of its settings.
+            let id = self.check_id().to_string();
+            self.as_mut().hub_mut().distrust(&id);
+        }
+        let (good, summary, report) = match result {
+            Ok(r) => (r.good(), r.summary(), r.text()),
+            Err(why) => (false, why, String::new()),
+        };
+        self.as_mut().set_check_good(good);
+        self.as_mut().set_check_summary(QString::from(&summary));
+        self.as_mut().set_check_report(QString::from(&report));
+        self.as_mut().set_checking(false);
+    }
+
     pub fn step_ramp(mut self: Pin<&mut Self>) {
         self.as_mut().hub_mut().step_ramp();
         self.publish();
@@ -408,15 +699,23 @@ impl qobject::DeviceHub {
             return false;
         };
         let key = key.to_string();
-        if key == "headphones.level" {
-            // Turning the volume by hand stops a profile's gentle rise.
-            self.as_mut().hub_mut().stop_ramp(&id);
+        // Changes would wait in line behind a check and arrive all at once
+        // after it. (The mute isn't sent to the device, so it always works.)
+        if *self.checking() && *self.check_id() == QString::from(&id) && key != "mic.mute" {
+            self.as_mut().set_last_error(QString::from(WAIT_FOR_CHECK));
+            self.publish();
+            return false;
         }
-        let result = self.as_mut().hub_mut().write(&id, &key, value);
+        let result = self.as_mut().hub_mut().write_by_hand(&id, &key, value);
         match result {
-            Ok(_) => {
+            Ok(note) => {
                 self.as_mut().set_last_error(QString::default());
-                self.publish();
+                self.as_mut().publish();
+                match note {
+                    Some(EarNote::Boost) => self.ear_warning(QString::from("boost")),
+                    Some(EarNote::Gap) => self.ear_warning(QString::from("gap")),
+                    None => {}
+                }
                 true
             }
             Err(e) => {
@@ -425,6 +724,135 @@ impl qobject::DeviceHub {
                 false
             }
         }
+    }
+
+    pub fn ease_back(mut self: Pin<&mut Self>, key: &QString, value: f64) {
+        let Some(id) = self.current() else { return };
+        // As for a change by hand: not while the device is being checked.
+        if *self.checking() && *self.check_id() == QString::from(&id) {
+            self.as_mut().set_last_error(QString::from(WAIT_FOR_CHECK));
+            self.publish();
+            return;
+        }
+        if let Err(e) = self.as_mut().hub_mut().ease_back(&id, &key.to_string(), value) {
+            log::warn!("putting {key} back on {id}: {e}");
+        }
+        self.publish();
+    }
+
+    pub fn lend_for_test(mut self: Pin<&mut Self>) {
+        let Some(id) = self.current() else { return };
+        self.as_mut().hub_mut().lend_for_test(&id);
+        self.publish();
+    }
+
+    pub fn current_serial(&self) -> QString {
+        QString::from(self.hub().current().map_or(String::new(), |d| d.serial).as_str())
+    }
+
+    pub fn test_ready(&self) -> i32 {
+        match self.current().and_then(|id| self.hub().test_ready(&id)) {
+            Some(ready) => ready.into(),
+            None => -1,
+        }
+    }
+
+    pub fn end_test(mut self: Pin<&mut Self>, id: &QString) {
+        self.as_mut().hub_mut().end_test(&id.to_string());
+        self.publish();
+    }
+
+    pub fn link_ears(mut self: Pin<&mut Self>, on: bool) -> bool {
+        let Some(id) = self.current() else { return false };
+        let ok = self.as_mut().hub_mut().link_ears(&id, on);
+        self.publish();
+        ok
+    }
+
+    pub fn eq_presets(&self, which: &QString) -> QString {
+        let list = For::from_code(&which.to_string()).map(For::presets).unwrap_or_default();
+        let list: Vec<_> = list.iter().map(|p| serde_json::json!({ "name": p.name, "about": p.about })).collect();
+        QString::from(&serde_json::Value::Array(list).to_string())
+    }
+
+    pub fn eq_preset(&self, which: &QString) -> QString {
+        let found = self.current().zip(For::from_code(&which.to_string())).and_then(|(id, w)| self.hub().eq_preset(&id, w));
+        QString::from(found.unwrap_or(""))
+    }
+
+    pub fn use_eq_preset(mut self: Pin<&mut Self>, which: &QString, name: &QString) -> bool {
+        let Some((id, w)) = self.current().zip(For::from_code(&which.to_string())) else { return false };
+        let ok = self.as_mut().hub_mut().use_eq_preset(&id, w, &name.to_string());
+        self.publish();
+        ok
+    }
+
+    pub fn can_undo_eq(&self, which: &QString) -> bool {
+        self.current().zip(For::from_code(&which.to_string())).is_some_and(|(id, w)| self.hub().can_undo_eq(&id, w))
+    }
+
+    pub fn undo_eq(mut self: Pin<&mut Self>, which: &QString) -> bool {
+        let Some((id, w)) = self.current().zip(For::from_code(&which.to_string())) else { return false };
+        let ok = self.as_mut().hub_mut().undo_eq(&id, w);
+        self.publish();
+        ok
+    }
+
+    pub fn tunings(&self) -> QString {
+        let Some(id) = self.current() else { return QString::from("[]") };
+        let list = self.hub().tunings(&id).all().iter();
+        let list: Vec<_> = list.map(|t| serde_json::json!({ "id": t.id, "name": t.name, "made": t.made, "ears": t.ears })).collect();
+        QString::from(&serde_json::Value::Array(list).to_string())
+    }
+
+    pub fn save_tuning(mut self: Pin<&mut Self>, name: &QString, results: &QString) -> QString {
+        let Some(id) = self.current() else { return QString::from("No device is picked") };
+        let Ok(ears) = serde_json::from_str(&results.to_string()) else { return QString::from(ear_tuning::msg::NOT_DONE) };
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        let added = self.as_mut().hub_mut().tunings_mut(&id).add(&name.to_string(), ears, now.as_secs(), now.as_nanos() as u64);
+        match added {
+            Ok(t) => {
+                let get = |k: &str| self.hub().read(&id, k).unwrap_or(50.0);
+                let (low, high) = (get("headphones.tuning.low"), get("headphones.tuning.high"));
+                self.use_tuning(t as f64, low, high);
+                QString::default()
+            }
+            Err(why) => QString::from(why),
+        }
+    }
+
+    pub fn rename_device(mut self: Pin<&mut Self>, id: &QString, name: &QString) -> QString {
+        let r = self.as_mut().hub_mut().name_device(&id.to_string(), &name.to_string());
+        self.publish();
+        QString::from(&r.err().unwrap_or_default())
+    }
+
+    pub fn rename_tuning(mut self: Pin<&mut Self>, tuning: f64, name: &QString) -> QString {
+        let Some(id) = self.current() else { return QString::default() };
+        let r = self.as_mut().hub_mut().tunings_mut(&id).rename(tuning as u32, &name.to_string());
+        self.publish();
+        QString::from(r.err().unwrap_or(""))
+    }
+
+    pub fn delete_tuning(mut self: Pin<&mut Self>, tuning: f64) {
+        if let Some(id) = self.current() {
+            if let Err(why) = self.as_mut().hub_mut().delete_tuning(&id, tuning as u32) {
+                self.as_mut().set_last_error(QString::from(why));
+            }
+        }
+        self.publish();
+    }
+
+    pub fn use_tuning(mut self: Pin<&mut Self>, tuning: f64, low: f64, high: f64) -> bool {
+        let Some(id) = self.current() else { return false };
+        let ok = self.as_mut().hub_mut().use_tuning(&id, tuning as u32, low, high);
+        self.publish();
+        ok
+    }
+
+    pub fn ear_eq(&self) -> QString {
+        let eq = self.current().map(|id| self.hub().ear_eq_at_pitches(&id)).unwrap_or_default();
+        QString::from(&serde_json::json!(eq).to_string())
     }
 
     pub fn reset_group(mut self: Pin<&mut Self>, group: &QString) -> i32 {
@@ -512,6 +940,36 @@ impl qobject::DeviceHub {
             > 0
     }
 
+    pub fn sim_mix_input(self: Pin<&mut Self>, serial: &QString, turn: bool, index: i32, value: i32) -> bool {
+        use beacn_lib::controller::Buttons::*;
+        let serial = serial.to_string();
+        let Some(dev) = beacn_lib::sim::current().and_then(|b| b.devices().into_iter().find(|d| d.serial() == serial)) else { return false };
+        if turn {
+            dev.turn(index.clamp(0, 3) as usize, value.clamp(-127, 127) as i8);
+            return true;
+        }
+        let buttons = [AudienceMix, PageLeft, PageRight, Dial1, Dial2, Dial3, Dial4, Audience1, Audience2, Audience3, Audience4];
+        let Some(b) = buttons.into_iter().find(|b| *b as i32 == index) else { return false };
+        dev.button(b, value != 0);
+        true
+    }
+
+    pub fn sim_mix_state(&self, serial: &QString) -> QString {
+        let serial = serial.to_string();
+        let Some(dev) = beacn_lib::sim::current().and_then(|b| b.devices().into_iter().find(|d| d.serial() == serial)) else {
+            return QString::from("{}");
+        };
+        let m = dev.mix();
+        // A few spots tell pictures apart: the middle of each column's
+        // colour band.
+        let bands: Vec<_> = (0..4).map(|k| m.pixel(k * 200 + 100, 23)).collect();
+        QString::from(
+            &serde_json::json!({ "open": dev.is_claimed(), "on": m.screen_on, "brightness": m.brightness, "buttons": m.button_brightness,
+                                 "lights": m.lights, "shown": m.shown, "broken": m.broken, "locked": m.locked_up, "bands": bands })
+            .to_string(),
+        )
+    }
+
     pub fn clear_notice(mut self: Pin<&mut Self>) {
         self.as_mut().set_notice(QString::default());
     }
@@ -544,6 +1002,27 @@ impl qobject::DeviceHub {
 
     pub fn delete_profile(mut self: Pin<&mut Self>, name: &QString) -> bool {
         let r = self.as_mut().hub_mut().delete_profile(&name.to_string()).map(|_| String::new());
+        self.profile_done(r)
+    }
+
+    pub fn snapshots(&self) -> QString {
+        let list = &self.hub().shown_profiles().active().snapshots;
+        let list: Vec<_> = list.iter().rev().map(|s| serde_json::json!({ "name": s.name, "made": s.made })).collect();
+        QString::from(&serde_json::Value::Array(list).to_string())
+    }
+
+    pub fn take_snapshot(mut self: Pin<&mut Self>, name: &QString) -> bool {
+        let r = self.as_mut().hub_mut().take_snapshot(&name.to_string());
+        self.profile_done(r.map(|n| format!("Saved the snapshot “{n}”.")))
+    }
+
+    pub fn go_back(mut self: Pin<&mut Self>, name: &QString) -> bool {
+        let r = self.as_mut().hub_mut().go_back(&name.to_string());
+        self.profile_done(r.map(|()| format!("Back to “{name}”. What you had is kept as “{}”.", crate::profiles::BEFORE_GOING_BACK)))
+    }
+
+    pub fn delete_snapshot(mut self: Pin<&mut Self>, name: &QString) -> bool {
+        let r = self.as_mut().hub_mut().delete_snapshot(&name.to_string()).map(|()| String::new());
         self.profile_done(r)
     }
 
@@ -645,10 +1124,11 @@ mod tests {
 
     #[test]
     fn restore_says_how_many_were_left_out() {
-        assert_eq!(restore_message(Restored { added: 2, left_out: 0 }), "Added 2 profiles. Pick one from the Profile list to use it.");
-        let partial = restore_message(Restored { added: 1, left_out: 3 });
+        assert_eq!(restore_message(Restored { added: 2, left_out: 0, snapshots_left_out: 0 }), "Added 2 profiles. Pick one from the Profile list to use it.");
+        let partial = restore_message(Restored { added: 1, left_out: 3, snapshots_left_out: 0 });
         assert!(partial.starts_with("Added 1 profile."), "{partial}");
         assert!(partial.contains("3 more didn't fit"), "{partial}");
-        assert!(restore_message(Restored { added: 4, left_out: 1 }).contains(" 1 more didn't fit"));
+        assert!(restore_message(Restored { added: 1, left_out: 0, snapshots_left_out: 2 }).contains("2 of their snapshots didn't fit"));
+        assert!(restore_message(Restored { added: 4, left_out: 1, snapshots_left_out: 0 }).contains(" 1 more didn't fit"));
     }
 }

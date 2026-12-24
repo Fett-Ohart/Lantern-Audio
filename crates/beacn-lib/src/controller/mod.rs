@@ -64,6 +64,33 @@ pub async fn open_control_device_with_timer(
     health_tx: Sender<()>,
     poll_timer: Duration,
 ) -> BResult<Arc<Box<dyn BeacnControlDevice>>> {
+    open_with(location, interaction, health_tx, poll_timer, false).await
+}
+
+/// Lantern Audio change: open a Mix or Mix Create to use it as a controller.
+/// Its own thread may then send button lights and screen pictures (see
+/// `guard::allow_controls`); the plain way of opening it can't.
+///
+/// Dropping the device finishes the picture being sent, then lets go of it.
+/// `health_tx` hears about it once that's done, so wait for it before the
+/// program ends: stopping partway through a picture can lock the device.
+/// (Not in a browser: that permission belongs to a thread of its own.)
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn open_controller(
+    location: DeviceLocation,
+    interaction: Option<Sender<Interactions>>,
+    health_tx: Sender<()>,
+) -> BResult<Arc<Box<dyn BeacnControlDevice>>> {
+    open_with(location, interaction, health_tx, Duration::from_millis(50), true).await
+}
+
+async fn open_with(
+    location: DeviceLocation,
+    interaction: Option<Sender<Interactions>>,
+    health_tx: Sender<()>,
+    poll_timer: Duration,
+    controls: bool,
+) -> BResult<Arc<Box<dyn BeacnControlDevice>>> {
     let Some(device) = find_device(location).await else {
         beacn_bail!("Device not found");
     };
@@ -71,10 +98,10 @@ pub async fn open_control_device_with_timer(
     let pid = device.descriptor.product_id();
     match pid {
         _ if PID_BEACN_MIX.contains(&pid) => {
-            BeacnMix::connect(device, interaction, health_tx, poll_timer).await
+            BeacnMix::connect(device, interaction, health_tx, poll_timer, controls).await
         }
         _ if PID_BEACN_MIX_CREATE.contains(&pid) => {
-            BeacnMixCreate::connect(device, interaction, health_tx, poll_timer).await
+            BeacnMixCreate::connect(device, interaction, health_tx, poll_timer, controls).await
         }
         _ => beacn_bail!("Unknown Device"),
     }

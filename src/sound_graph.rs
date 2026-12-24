@@ -45,6 +45,60 @@ pub struct Graph {
     /// starts), when pw-dump gave it. A new cookie means PipeWire restarted,
     /// even if nothing here asked it to.
     pub cookie: Option<u64>,
+    /// The sample rate PipeWire was told to run at (its settings
+    /// metadata's `clock.force-rate`), when one is set.
+    pub forced_rate: Option<u32>,
+}
+
+/// The sample rate the person picked for the computer's sound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RateChoice {
+    /// 96 kHz while a Beacn Studio's second port is there (it needs it),
+    /// otherwise the computer's own choice.
+    #[default]
+    Auto,
+    Hz48,
+    Hz96,
+}
+
+impl RateChoice {
+    pub fn code(self) -> &'static str {
+        match self {
+            RateChoice::Auto => "auto",
+            RateChoice::Hz48 => "48000",
+            RateChoice::Hz96 => "96000",
+        }
+    }
+    pub fn from_code(s: &str) -> Option<Self> {
+        match s {
+            "auto" => Some(RateChoice::Auto),
+            "48000" => Some(RateChoice::Hz48),
+            "96000" => Some(RateChoice::Hz96),
+            _ => None,
+        }
+    }
+}
+
+/// The rate PipeWire should be held at for this choice, or 0 for none.
+pub fn wanted_rate(g: &Graph, choice: RateChoice) -> u32 {
+    match choice {
+        RateChoice::Hz48 => 48000,
+        RateChoice::Hz96 => 96000,
+        RateChoice::Auto if g.studio_link(true, 1).is_some() || g.studio_link(false, 1).is_some() => 96000,
+        RateChoice::Auto => 0,
+    }
+}
+
+/// The change that holds PipeWire at the wanted rate. A rate set by
+/// someone else is cleared only if Lantern Audio set it (`ours`), so the
+/// person's own setting is never undone.
+pub fn plan_rate(g: &Graph, want: u32, ours: Option<u32>) -> Option<Change> {
+    let now = g.forced_rate.unwrap_or(0);
+    if want != 0 {
+        (now != want).then_some(Change::ForceRate(want))
+    } else {
+        (now != 0 && ours == Some(now)).then_some(Change::ForceRate(0))
+    }
 }
 
 /// Whether a node is a Beacn device's, by its ALSA name. The name comes from
@@ -60,6 +114,35 @@ pub fn pipewire_restarted(before: &Graph, after: &Graph) -> bool {
     matches!((before.cookie, after.cookie), (Some(a), Some(b)) if a != b)
 }
 
+/// Which of the Studio's second-port ("Link") channels a node is, from the
+/// names Linux's sound setup (alsa-ucm-conf's Beacn Studio "Link" profile)
+/// gives them: outputs `Line1`..`Line4` are Link 4..Link 1, inputs
+/// `Line5`..`Line8` are Link 4..Link 1. Returns (is an output, 1 to 4).
+///
+/// PipeWire names such a node like
+/// `alsa_output.usb-Beacn_Studio_SERIAL-00.Link__Line4__sink`. Taken from
+/// alsa-ucm-conf's files, not seen on a real Studio yet (check on real gear).
+pub fn link_slot(n: &Node) -> Option<(bool, u8)> {
+    if !is_beacn(n) {
+        return None;
+    }
+    let at = n.name.find("__Line")? + "__Line".len();
+    let rest = &n.name[at..];
+    let digit = rest.chars().next()?.to_digit(10)? as u8;
+    let tail = &rest[1..];
+    match (n.class.as_str(), digit) {
+        ("Audio/Sink", 1..=4) if tail.starts_with("__sink") => Some((true, 5 - digit)),
+        ("Audio/Source", 5..=8) if tail.starts_with("__source") => Some((false, 9 - digit)),
+        _ => None,
+    }
+}
+
+/// A node that is one of the Studio's second-port channels, never its
+/// headphones or mic.
+pub fn is_link_node(n: &Node) -> bool {
+    link_slot(n).is_some()
+}
+
 impl Graph {
     pub fn by_name(&self, name: &str) -> Option<&Node> {
         self.nodes.iter().find(|n| n.name == name)
@@ -68,22 +151,50 @@ impl Graph {
     pub fn has_lantern(&self) -> bool {
         self.by_name(&pw_config::mix_node(0)).is_some()
     }
-    /// Real outputs (never Lantern Audio's own), for "Your listening device".
+    /// Real outputs (never Lantern Audio's own, and never the Studio's
+    /// second port, which goes to another computer), for "Your listening
+    /// device".
     pub fn outputs(&self) -> Vec<&Node> {
-        self.nodes.iter().filter(|n| n.class == "Audio/Sink" && !n.name.starts_with(PREFIX) && pw_config::usable_node_name(&n.name)).collect()
+        self.nodes
+            .iter()
+            .filter(|n| n.class == "Audio/Sink" && !n.name.starts_with(PREFIX) && !is_link_node(n) && pw_config::usable_node_name(&n.name))
+            .collect()
     }
     /// The Beacn mic's node: a Mic or a Studio (its own mic input).
+    /// Never one of the Studio's second-port inputs.
     pub fn beacn_mic(&self) -> Option<&Node> {
-        self.nodes.iter().find(|n| n.class == "Audio/Source" && n.name.starts_with("alsa_input.") && is_beacn(n) && pw_config::usable_node_name(&n.name))
+        beacn_mics(self).next()
     }
-    /// The Beacn headphone output, if one is plugged in.
+    /// The Beacn headphone output, if one is plugged in. Never one of the
+    /// Studio's second-port outputs.
     pub fn beacn_output(&self) -> Option<&Node> {
-        self.outputs().into_iter().find(|n| n.name.starts_with("alsa_output.") && is_beacn(n))
+        self.outputs().into_iter().find(|n| n.name.starts_with("alsa_output.") && is_beacn(n) && !is_link_node(n))
+    }
+    /// The headphones, or the mic, of the Beacn device with this serial. With
+    /// only one Beacn device in the sound system it's that one, whatever its
+    /// name says; with more and no match, none, rather than the wrong one.
+    pub fn output_of(&self, serial: &str) -> Option<&Node> {
+        one_of(self.outputs().into_iter().filter(|n| n.name.starts_with("alsa_output.") && is_beacn(n)).collect(), serial)
+    }
+    pub fn mic_of(&self, serial: &str) -> Option<&Node> {
+        one_of(beacn_mics(self).collect(), serial)
+    }
+    /// The Studio's second-port output (`out` true) or input for a Link
+    /// channel (1 to 4).
+    pub fn studio_link(&self, out: bool, channel: u8) -> Option<&Node> {
+        self.nodes.iter().find(|n| link_slot(n) == Some((out, channel)) && pw_config::usable_node_name(&n.name))
     }
     /// Apps playing sound (not Lantern Audio's own streams).
     pub fn apps(&self) -> Vec<&Node> {
         self.nodes.iter().filter(|n| n.class == "Stream/Output/Audio" && !n.name.starts_with(PREFIX)).collect()
     }
+}
+
+fn one_of<'a>(nodes: Vec<&'a Node>, serial: &str) -> Option<&'a Node> {
+    // PipeWire writes anything but plain letters and digits as "_".
+    let plain: String = serial.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '.' { c } else { '_' }).collect();
+    let named = nodes.iter().copied().find(|n| !plain.is_empty() && n.name.contains(&format!("_{plain}-")));
+    named.or_else(|| nodes.first().copied().filter(|_| nodes.len() == 1))
 }
 
 fn props_str(p: &Value, key: &str) -> String {
@@ -97,6 +208,7 @@ pub fn parse(dump: &str) -> Graph {
     let mut links = Vec::new();
     let mut configured_default = None;
     let mut cookie = None;
+    let mut forced_rate = None;
     for o in &objects {
         let kind = o.get("type").and_then(|v| v.as_str()).unwrap_or("");
         let info = o.get("info").unwrap_or(&Value::Null);
@@ -136,6 +248,17 @@ pub fn parse(dump: &str) -> Graph {
             if let (Some(a), Some(b)) = (out, inp) {
                 links.push((a, b));
             }
+        } else if kind.ends_with(":Metadata") && o.get("props").and_then(|p| p.get("metadata.name")).and_then(|v| v.as_str()) == Some("settings") {
+            for m in o.get("metadata").and_then(|v| v.as_array()).into_iter().flatten() {
+                if m.get("subject").and_then(|v| v.as_u64()) == Some(0) && m.get("key").and_then(|v| v.as_str()) == Some("clock.force-rate") {
+                    let v = match m.get("value") {
+                        Some(Value::Number(n)) => n.as_u64(),
+                        Some(Value::String(t)) => t.trim().parse().ok(),
+                        _ => None,
+                    };
+                    forced_rate = v.filter(|r| (8000..=768_000).contains(r)).map(|r| r as u32);
+                }
+            }
         } else if kind.ends_with(":Metadata") && o.get("props").and_then(|p| p.get("metadata.name")).and_then(|v| v.as_str()) == Some("default") {
             for m in o.get("metadata").and_then(|v| v.as_array()).into_iter().flatten() {
                 if m.get("key").and_then(|v| v.as_str()) == Some("default.configured.audio.sink") {
@@ -152,7 +275,7 @@ pub fn parse(dump: &str) -> Graph {
             from.sends_to.push(to);
         }
     }
-    Graph { nodes: nodes.into_values().collect(), configured_default, cookie }
+    Graph { nodes: nodes.into_values().collect(), configured_default, cookie, forced_rate }
 }
 
 /// One change to the running graph.
@@ -166,6 +289,9 @@ pub enum Change {
     /// software volume (the node's Props), never the device's hardware
     /// mixer: nothing is sent to the device.
     SourceMute { id: u32, on: bool },
+    /// Hold PipeWire at this sample rate (its settings metadata's
+    /// `clock.force-rate`), or let it pick again (0). Live, no restart.
+    ForceRate(u32),
     /// Forget where a stream was sent (its target.object), so it goes back
     /// to the desktop's default output.
     Forget { id: u32 },
@@ -180,6 +306,7 @@ impl Change {
     pub fn kind(&self) -> String {
         match self {
             Change::Target { id, .. } => format!("move node {id}"),
+            Change::ForceRate(r) => format!("sample rate {r}"),
             Change::Level { id, .. } => format!("level of node {id}"),
             Change::Mute { id, .. } => format!("mute of node {id}"),
             Change::SourceMute { id, .. } => format!("mic mute of node {id}"),
@@ -218,13 +345,22 @@ pub struct Mixer {
     /// lists the pages show (Main Out has its own, shorter lists).
     pub knob: Vec<u8>,
     pub press: Vec<u8>,
+    /// Extra mutes for each channel, one letter each ("1" is muted):
+    /// everywhere, only the Stream mix, only voice chat, only the
+    /// recordings. Main Out has only the first two.
+    pub quiet: Vec<String>,
+    /// The channels on a Mix's or Mix Create's knobs, in order.
+    pub deck: Vec<u8>,
+    /// Channels that keep their knob on every page.
+    pub deck_lock: Vec<bool>,
 }
 
 /// How many colours a style has for the channels.
 const COLORS: u8 = 9;
-/// How many knob and press choices a channel has (Main Out: 3 and 2).
-const KNOB_CHOICES: [u8; 2] = [3, 3];
-const PRESS_CHOICES: [u8; 2] = [2, 3];
+/// How many knob and button choices a channel has (Main Out has only the
+/// first three).
+const KNOB_CHOICES: [u8; 2] = [3, 6];
+const PRESS_CHOICES: [u8; 2] = [3, 6];
 
 const DEFAULT_NAMES: [&str; 9] = ["Main Out", "Mic", "Chat", "Music", "Browser", "Game", "System", "Extra 1", "Extra 2"];
 const DEFAULT_ROUTES: [&str; 5] = ["01111111", "11111111", "10000000", "11011100", "00010000"];
@@ -242,6 +378,9 @@ impl Default for Mixer {
             linked: vec![true; 9],
             knob: vec![0, 0, 0, 1, 0, 0, 0, 0, 0],
             press: vec![0, 0, 0, 0, 0, 1, 0, 0, 0],
+            quiet: vec!["0000".into(); 9],
+            deck: (0..9).collect(),
+            deck_lock: vec![false; 9],
         }
     }
 }
@@ -316,13 +455,41 @@ impl Mixer {
         pick("colors", [COLORS, COLORS], &mut m.colors);
         pick("knob", KNOB_CHOICES, &mut m.knob);
         pick("press", PRESS_CHOICES, &mut m.press);
+        if v.get("quiet").is_none() {
+            // Saved before the finer mutes: Main Out's lists held other
+            // choices then, so it starts from the default.
+            let d = Mixer::default();
+            (m.knob[0], m.press[0]) = (d.knob[0], d.press[0]);
+        }
+        if let Some(a) = v.get("quiet").and_then(|v| v.as_array()) {
+            for (i, q) in a.iter().take(9).enumerate() {
+                if let Some(s) = q.as_str().filter(|s| s.len() == 4 && s.chars().all(|c| c == '0' || c == '1')) {
+                    m.quiet[i] = s.to_string();
+                }
+            }
+        }
+        if let Some(a) = v.get("deck").and_then(|v| v.as_array()) {
+            // An empty list is a choice too (nothing on the knobs).
+            m.deck.clear();
+            for n in a.iter().filter_map(|x| x.as_u64()).filter(|n| *n < 9) {
+                if !m.deck.contains(&(n as u8)) {
+                    m.deck.push(n as u8);
+                }
+            }
+        }
+        if let Some(a) = v.get("deckLock").and_then(|v| v.as_array()) {
+            for (i, x) in a.iter().take(9).enumerate() {
+                m.deck_lock[i] = x.as_bool().unwrap_or(false);
+            }
+        }
         m
     }
 
     pub fn to_json(&self) -> Value {
         json!({ "names": self.names, "routes": self.routes, "you": self.you, "stream": self.stream,
                 "youMuted": self.you_muted, "streamMuted": self.stream_muted,
-                "colors": self.colors, "linked": self.linked, "knob": self.knob, "press": self.press })
+                "colors": self.colors, "linked": self.linked, "knob": self.knob, "press": self.press,
+                "quiet": self.quiet, "deck": self.deck, "deckLock": self.deck_lock })
     }
 
     pub fn routed(&self, mix: usize, ch: usize) -> bool {
@@ -337,7 +504,29 @@ impl Mixer {
     /// A route's fader: Your mix follows the channel's "you" fader, the other
     /// mixes its "stream" fader. Muted, or with Main Out muted, means silent.
     fn route_level(&self, ch: usize, mix: usize) -> (f32, bool) {
-        if mix == 0 { (self.you[ch], self.you_muted[ch]) } else { (self.stream[ch], self.stream_muted[ch]) }
+        let (level, muted) = if mix == 0 { (self.you[ch], self.you_muted[ch]) } else { (self.stream[ch], self.stream_muted[ch]) };
+        // The extra mutes: everywhere, then the one for this mix (Stream,
+        // voice chat, or either recording).
+        let only = match mix {
+            0 => 0,
+            1 => 1,
+            2 => 2,
+            _ => 3,
+        };
+        // Main Out muted everywhere silences voice chat and the recordings
+        // too. That's done on the channels going into them, not on those
+        // mics themselves: a mic muted in the desktop's own sound settings
+        // must stay muted. (Your mix and the Stream mix are muted in `plan`.)
+        // Your mix and the Stream mix too: a Studio's second port and
+        // Lantern Link take their sound before that mute.
+        // Unmuted again for just one of the two, Main Out keeps voice chat or
+        // the recordings muted by themselves.
+        let main = self.routed(mix, ch) && (self.is_quiet(0, 0) || (mix >= 2 && self.is_quiet(0, only)));
+        (level, muted || main || self.is_quiet(ch, 0) || (only > 0 && self.is_quiet(ch, only)))
+    }
+
+    fn is_quiet(&self, ch: usize, which: usize) -> bool {
+        self.quiet[ch].as_bytes().get(which) == Some(&b'1')
     }
 }
 
@@ -347,6 +536,12 @@ pub struct SoundSaved {
     pub mixer: Mixer,
     /// The listening device the user picked (a node name), if any.
     pub listen_on: Option<String>,
+    /// A second one to swap to (by holding a knob on a Mix, say).
+    pub listen_second: Option<String>,
+    /// How loud Your mix was on a device when it last stopped playing there.
+    pub listen_levels: BTreeMap<String, f32>,
+    /// The device Main Out's level now belongs to.
+    pub listen_level_of: Option<String>,
     /// Which channel each app plays into, by app name.
     pub apps: BTreeMap<String, usize>,
     /// "Make Lantern channels my default outputs".
@@ -356,6 +551,78 @@ pub struct SoundSaved {
     /// "Mute the mic" for a real Mic or Studio. The device has no mute of
     /// its own, so the Beacn mic is muted in PipeWire.
     pub mic_muted: bool,
+    /// The Studio's second port: which mix goes out of it (a place in
+    /// `MIXES`) and which channel its sound plays into (the device file's
+    /// numbering, 1 = Chat to 7 = Extra 2). Experimental.
+    pub port_out_mix: Option<usize>,
+    pub port_in_channel: Option<usize>,
+    /// The sample rate the person picked (Settings > Sound devices).
+    pub rate: RateChoice,
+}
+
+impl SoundSaved {
+    /// The second port's routes, with the Studio's own nodes from the
+    /// running graph (Link 1 each way).
+    pub fn port_routes(&self, g: &Graph) -> pw_config::PortRoutes {
+        pw_config::PortRoutes {
+            out_mix: self.port_out_mix,
+            out_to: g.studio_link(true, 1).map(|n| n.name.clone()),
+            in_from: g.studio_link(false, 1).map(|n| n.name.clone()),
+            in_channel: self.port_in_channel,
+        }
+    }
+}
+
+/// The most Main Out starts at on a listening device not heard on before:
+/// the speakers' level could be far too loud in new headphones.
+pub const NEW_DEVICE_LEVEL: f32 = 0.5;
+
+impl SoundSaved {
+    /// Your mix now plays on this device, whether it was picked, swapped to,
+    /// or is standing in for one that was unplugged. Keeps the old device's
+    /// level and puts back this one's, so nobody gets the speakers' level in
+    /// their headphones. Gives the new level when it changed.
+    pub fn follow_listening(&mut self, now: &str) -> Option<f32> {
+        if self.listen_level_of.as_deref() == Some(now) {
+            return None;
+        }
+        let before = self.listen_level_of.replace(now.to_string());
+        if let Some(b) = &before {
+            self.listen_levels.insert(b.clone(), self.mixer.you[0]);
+        }
+        // Only the devices in use are remembered.
+        let keep = [before.as_deref(), Some(now), self.listen_on.as_deref(), self.listen_second.as_deref()];
+        self.listen_levels.retain(|k, _| keep.contains(&Some(k.as_str())));
+        // The first device ever keeps the mixer's own level.
+        let new = if before.is_some() { self.mixer.you[0].min(NEW_DEVICE_LEVEL) } else { self.mixer.you[0] };
+        let level = Some(self.listen_levels.get(now).copied().unwrap_or(new)).filter(|l| *l != self.mixer.you[0])?;
+        self.mixer.you[0] = level;
+        Some(level)
+    }
+
+    pub fn listen(&self) -> Listen {
+        Listen { on: self.listen_on.clone(), level_of: self.listen_level_of.clone(), levels: self.listen_levels.clone() }
+    }
+}
+
+/// Where Your mix should play, and the levels for each device.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Listen {
+    pub on: Option<String>,
+    pub level_of: Option<String>,
+    pub levels: BTreeMap<String, f32>,
+}
+
+impl Listen {
+    /// The level for a device: the mixer's, unless that belongs to another
+    /// device and this one has its own (a device came or went a moment ago,
+    /// and `follow_listening` hasn't run yet).
+    pub fn level(&self, device: Option<&str>, mixer: f32) -> f32 {
+        match device {
+            Some(d) if self.level_of.is_some() && self.level_of.as_deref() != Some(d) => self.levels.get(d).copied().unwrap_or(mixer.min(NEW_DEVICE_LEVEL)),
+            _ => mixer,
+        }
+    }
 }
 
 pub fn sound_path() -> Option<PathBuf> {
@@ -379,10 +646,24 @@ pub fn load(path: &Path) -> SoundSaved {
     SoundSaved {
         mixer: Mixer::from_json(v.get("mixer").unwrap_or(&Value::Null)),
         listen_on: name("listen_on"),
+        listen_second: name("listen_second"),
+        listen_level_of: name("listen_level_of"),
+        listen_levels: v
+            .get("listen_levels")
+            .and_then(|v| v.as_object())
+            .into_iter()
+            .flatten()
+            .take(20)
+            .filter(|(k, _)| pw_config::usable_node_name(k))
+            .filter_map(|(k, l)| Some((k.clone(), l.as_f64().filter(|l| (0.0..=1.0).contains(l))? as f32)))
+            .collect(),
         apps,
         default_outputs: v.get("default_outputs").and_then(|v| v.as_bool()).unwrap_or(false),
         previous_default: name("previous_default"),
         mic_muted: v.get("mic_muted").and_then(|v| v.as_bool()).unwrap_or(false),
+        port_out_mix: v.get("port_out_mix").and_then(|v| v.as_u64()).map(|m| m as usize).filter(|m| *m < MIXES.len()),
+        rate: v.get("rate").and_then(|v| v.as_str()).and_then(RateChoice::from_code).unwrap_or_default(),
+        port_in_channel: v.get("port_in_channel").and_then(|v| v.as_u64()).map(|c| c as usize).filter(|c| (1..CHANNELS.len()).contains(c)),
     }
 }
 
@@ -391,8 +672,10 @@ pub fn store(path: &Path, s: &SoundSaved) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     let v = json!({ "mixer": s.mixer.to_json(), "listen_on": s.listen_on, "apps": s.apps,
+                    "listen_second": s.listen_second, "listen_levels": s.listen_levels, "listen_level_of": s.listen_level_of,
                     "default_outputs": s.default_outputs, "previous_default": s.previous_default,
-                    "mic_muted": s.mic_muted });
+                    "mic_muted": s.mic_muted, "port_out_mix": s.port_out_mix, "port_in_channel": s.port_in_channel,
+                    "rate": s.rate.code() });
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_string_pretty(&v)?)?;
     std::fs::rename(&tmp, path)
@@ -452,30 +735,70 @@ pub fn plan(g: &Graph, m: &Mixer, mic: Option<&str>, listen: Option<&str>) -> Ve
         // Never into one of our own nodes: that would feed Your mix back
         // into itself.
         let dev = listen.filter(|d| pw_config::usable_node_name(d)).map(String::from).unwrap_or_else(pw_config::off_node);
-        if n.sends_to != [dev.clone()] {
-            out.push(Change::Target { id: n.id, to: dev });
-        }
-        if !close(n.level, m.you[0]) {
-            out.push(Change::Level { id: n.id, level: m.you[0] });
-        }
-        if n.muted != Some(m.you_muted[0]) {
-            out.push(Change::Mute { id: n.id, on: m.you_muted[0] });
+        let to = (n.sends_to != [dev.clone()]).then_some(Change::Target { id: n.id, to: dev });
+        let level = (!close(n.level, m.you[0])).then_some(Change::Level { id: n.id, level: m.you[0] });
+        // Quieter comes before moving to another device, so headphones never
+        // get a moment of the speakers' louder level.
+        let quieter = n.level.is_none_or(|l| m.you[0] < l);
+        let (first, then) = if quieter { (level, to) } else { (to, level) };
+        out.extend(first);
+        out.extend(then);
+        let muted = m.you_muted[0] || m.is_quiet(0, 0);
+        if n.muted != Some(muted) {
+            out.push(Change::Mute { id: n.id, on: muted });
         }
     }
     if let Some(n) = g.by_name(&pw_config::mix_mic_node(1)) {
         if !close(n.level, m.stream[0]) {
             out.push(Change::Level { id: n.id, level: m.stream[0] });
         }
-        if n.muted != Some(m.stream_muted[0]) {
-            out.push(Change::Mute { id: n.id, on: m.stream_muted[0] });
+        let muted = m.stream_muted[0] || m.is_quiet(0, 0) || m.is_quiet(0, 1);
+        if n.muted != Some(muted) {
+            out.push(Change::Mute { id: n.id, on: muted });
+        }
+    }
+    out
+}
+
+/// While Your mix still plays on any device but the one picked (`listen`),
+/// take a rise in its level out of `changes`: headphones never get the
+/// speakers' louder level. True while it's still there.
+pub fn hold_raise(g: &Graph, changes: &mut Vec<Change>, listen: Option<&str>) -> bool {
+    let Some(n) = g.by_name(&format!("{PREFIX}listen.out")) else { return false };
+    if !n.sends_to.iter().any(|t| Some(t.as_str()) != listen && !t.starts_with(PREFIX)) {
+        return false;
+    }
+    changes.retain(|c| !matches!(c, Change::Level { id, level } if *id == n.id && n.level.is_none_or(|l| *level > l)));
+    true
+}
+
+/// The changes that bring the Studio's second-port loopbacks in line with
+/// the person's choice: the mix going out, and the channel its sound plays
+/// into. Only what differs is changed.
+pub fn plan_port(g: &Graph, port: &pw_config::PortRoutes) -> Vec<Change> {
+    let mut out = Vec::new();
+    for (name, (from, to)) in [(pw_config::port_out_name(), port.out_ends()), (pw_config::port_in_name(), port.in_ends())] {
+        if let Some(n) = g.by_name(&format!("{name}.in"))
+            && !g.nodes.iter().any(|s| s.name == from && s.sends_to.contains(&n.name))
+        {
+            out.push(Change::Target { id: n.id, to: from });
+        }
+        if let Some(n) = g.by_name(&format!("{name}.out"))
+            && n.sends_to != [to.clone()]
+        {
+            out.push(Change::Target { id: n.id, to });
         }
     }
     out
 }
 
 /// Every Beacn mic in the graph (a Mic or a Studio's own mic input).
+/// Never the Studio's second-port inputs: muting the mic must not mute the
+/// second computer.
 fn beacn_mics(g: &Graph) -> impl Iterator<Item = &Node> {
-    g.nodes.iter().filter(|n| n.class == "Audio/Source" && n.name.starts_with("alsa_input.") && is_beacn(n) && pw_config::usable_node_name(&n.name))
+    g.nodes.iter().filter(|n| {
+        n.class == "Audio/Source" && n.name.starts_with("alsa_input.") && is_beacn(n) && !is_link_node(n) && pw_config::usable_node_name(&n.name)
+    })
 }
 
 /// "Mute the mic": every Beacn mic is kept muted in PipeWire while it's on
@@ -591,6 +914,8 @@ impl Tools for Real {
             // wpctl would set the device's own (hardware) mute.
             Change::SourceMute { id, on } => run("pw-cli", &["set-param", &id.to_string(), "Props", if *on { "{ mute: true }" } else { "{ mute: false }" }], t),
             Change::Forget { id } => run("pw-metadata", &["-d", &id.to_string(), "target.object"], t),
+            Change::ForceRate(0) => run("pw-metadata", &["-n", "settings", "0", "clock.force-rate", "0"], t),
+            Change::ForceRate(r) => run("pw-metadata", &["-n", "settings", "0", "clock.force-rate", &r.to_string()], t),
             Change::Default(Some(name)) => {
                 let v = json!({ "name": name }).to_string();
                 run("pw-metadata", &["-n", "default", "0", "default.configured.audio.sink", &v, "Spa:String:JSON"], t)
@@ -627,6 +952,13 @@ impl Pretend {
         p.add("alsa_output.usb-Beacn_Studio_LA0001-00.analog-stereo", "Beacn Studio headphones", "Audio/Sink", "");
         p.add("alsa_output.pci-0000_00_1f.3.analog-stereo", "Speakers", "Audio/Sink", "");
         p.add("alsa_input.usb-Beacn_Studio_LA0001-00.mono-fallback", "Beacn Studio mic", "Audio/Source", "");
+        // The Studio's second port, as Linux's "Link" profile names it.
+        for n in 1..=4 {
+            p.add(&format!("alsa_output.usb-Beacn_Studio_LA0001-00.Link__Line{n}__sink"), &format!("Link {}", 5 - n), "Audio/Sink", "");
+        }
+        for n in 5..=8 {
+            p.add(&format!("alsa_input.usb-Beacn_Studio_LA0001-00.Link__Line{n}__source"), &format!("Link {}", 9 - n), "Audio/Source", "");
+        }
         for (name, app) in [("pretend.game", "Steam game"), ("pretend.music", "Music player"), ("pretend.browser", "Web browser"), ("pretend.chat", "Voice chat")] {
             p.add(name, app, "Stream/Output/Audio", app);
         }
@@ -710,6 +1042,8 @@ impl Tools for Pretend {
             meta.push(json!({ "subject": 0, "key": "default.configured.audio.sink", "type": "Spa:String:JSON", "value": { "name": d } }));
         }
         objects.push(json!({ "id": 5, "type": "PipeWire:Interface:Metadata", "props": { "metadata.name": "default" }, "metadata": meta }));
+        let settings: Vec<Value> = self.graph.forced_rate.map(|r| json!({ "subject": 0, "key": "clock.force-rate", "type": "", "value": r })).into_iter().collect();
+        objects.push(json!({ "id": 6, "type": "PipeWire:Interface:Metadata", "props": { "metadata.name": "settings" }, "metadata": settings }));
         Ok(Value::Array(objects).to_string())
     }
 
@@ -732,6 +1066,10 @@ impl Tools for Pretend {
             }
             Change::Default(d) => {
                 self.graph.configured_default = d.clone();
+                Ok(())
+            }
+            Change::ForceRate(r) => {
+                self.graph.forced_rate = (*r != 0).then_some(*r);
                 Ok(())
             }
         }
@@ -933,6 +1271,155 @@ mod tests {
     }
 
     #[test]
+    fn extra_mutes_silence_only_their_mixes() {
+        let mut m = Mixer::default();
+        let muted = |m: &Mixer, ch: usize| (0..5).map(|mix| m.route_level(ch, mix).1).collect::<Vec<_>>();
+        assert_eq!(muted(&m, 3), [false; 5]);
+        for (quiet, want) in [
+            ("1000", [true; 5]),
+            ("0100", [false, true, false, false, false]),
+            ("0010", [false, false, true, false, false]),
+            ("0001", [false, false, false, true, true]),
+        ] {
+            m.quiet[3] = quiet.into();
+            assert_eq!(muted(&m, 3), want, "{quiet}");
+            assert_eq!(muted(&m, 4), [false; 5], "other channels aren't touched");
+        }
+        // "Mute stream" still silences everything other people hear.
+        m.quiet[3] = "0000".into();
+        m.stream_muted[3] = true;
+        assert_eq!(muted(&m, 3), [false, true, true, true, true]);
+    }
+
+    #[test]
+    fn main_out_muted_everywhere_leaves_nothing_audible() {
+        let (mut p, mut m) = loaded("main-quiet");
+        sync(&mut p, &m);
+        // Someone muted the voice chat mic in the desktop's sound settings.
+        let mic = parse(&p.dump().unwrap()).by_name(&pw_config::mix_mic_node(2)).unwrap().id;
+        p.apply(&Change::Mute { id: mic, on: true }).unwrap();
+        m.quiet[0] = "1000".into();
+        sync(&mut p, &m);
+        let g = parse(&p.dump().unwrap());
+        let muted = |name: &str| g.by_name(name).unwrap().muted == Some(true);
+        assert!(muted(&format!("{PREFIX}listen.out")) && muted(&pw_config::mix_mic_node(1)));
+        for (mix, name) in MIXES.iter().enumerate() {
+            for (ch, ch_name) in CHANNELS.iter().enumerate().filter(|(ch, _)| m.routed(mix, ch + 1)) {
+                assert!(muted(&format!("{PREFIX}route.{ch_name}.{name}.out")), "channel {ch} into {name}");
+            }
+        }
+        // Your mix back by itself: voice chat stays silent.
+        m.quiet[0] = "0011".into();
+        m.stream_muted[0] = true;
+        sync(&mut p, &m);
+        let g = parse(&p.dump().unwrap());
+        let muted = |name: &str| g.by_name(name).unwrap().muted == Some(true);
+        assert!(!muted(&format!("{PREFIX}listen.out")) && !muted(&format!("{PREFIX}route.music.you.out")));
+        assert!(muted(&pw_config::mix_mic_node(1)) && muted(&format!("{PREFIX}route.mic.voicechat.out")) && muted(&format!("{PREFIX}route.mic.rec2.out")));
+        m.stream_muted[0] = false;
+        m.quiet[0] = "0000".into();
+        sync(&mut p, &m);
+        let g = parse(&p.dump().unwrap());
+        let muted = |name: &str| g.by_name(name).unwrap().muted == Some(true);
+        assert!(!muted(&format!("{PREFIX}listen.out")) && !muted(&format!("{PREFIX}route.mic.voicechat.out")));
+        assert!(muted(&pw_config::mix_mic_node(2)), "the desktop's own mute stays");
+    }
+
+    #[test]
+    fn each_listening_device_keeps_its_own_level() {
+        let mut s = SoundSaved { listen_on: Some("phones".into()), ..SoundSaved::default() };
+        s.mixer.you[0] = 0.2;
+        assert_eq!(s.follow_listening("phones"), None);
+        // The headphones are unplugged and the speakers turned up.
+        assert_eq!(s.follow_listening("speakers"), None, "nothing known of the speakers yet");
+        s.mixer.you[0] = 0.9;
+        // Until the window hears of it, the sound thread already knows.
+        assert_eq!(s.listen().level(Some("phones"), 0.9), 0.2);
+        assert_eq!(s.listen().level(Some("speakers"), 0.9), 0.9);
+        assert_eq!(s.listen().level(Some("new"), 0.9), NEW_DEVICE_LEVEL, "never the speakers' level");
+        assert_eq!(s.listen().level(Some("new"), 0.3), 0.3);
+        assert_eq!(s.follow_listening("phones"), Some(0.2));
+        assert_eq!(s.mixer.you[0], 0.2);
+        assert_eq!(s.follow_listening("phones"), None);
+        assert_eq!(s.follow_listening("speakers"), Some(0.9));
+        assert_eq!(s.follow_listening("new headphones"), Some(NEW_DEVICE_LEVEL));
+        assert_eq!(s.follow_listening("speakers"), Some(0.9));
+        // Only devices in use are remembered.
+        for i in 0..50 {
+            s.follow_listening(&format!("other{i}"));
+        }
+        assert!(s.listen_levels.len() <= 4 && s.listen_levels.contains_key("phones"));
+        let path = tmpdir("levels").join("sound.json");
+        store(&path, &s).unwrap();
+        assert_eq!(load(&path), s);
+    }
+
+    #[test]
+    fn main_out_choices_from_before_the_finer_mutes_start_again() {
+        let old = json!({ "knob": [2, 1, 0], "press": [1, 1, 0] });
+        let m = Mixer::from_json(&old);
+        assert_eq!((m.knob[0], m.press[0], m.knob[1], m.press[1]), (0, 0, 1, 1));
+        let new = json!({ "knob": [2, 1, 0], "press": [1, 1, 0], "quiet": [] });
+        let m = Mixer::from_json(&new);
+        assert_eq!((m.knob[0], m.press[0]), (2, 1));
+    }
+
+    #[test]
+    fn knob_order_and_locks_are_kept_and_odd_ones_cleaned() {
+        let v = json!({ "deck": [3, 3, 12, "x", 0], "deckLock": [true, 5], "quiet": ["1000", "9", "0101"] });
+        let m = Mixer::from_json(&v);
+        assert_eq!(m.deck, [3, 0]);
+        assert!(m.deck_lock[0] && !m.deck_lock[1]);
+        assert_eq!(m.quiet[..3], ["1000", "0000", "0101"]);
+        assert_eq!(Mixer::from_json(&m.to_json()), m);
+        assert!(Mixer::from_json(&json!({ "deck": [] })).deck.is_empty(), "no knobs at all is a choice");
+        assert_eq!(Mixer::from_json(&json!({})).deck.len(), 9);
+    }
+
+    #[test]
+    fn louder_waits_until_the_mix_has_left_the_old_device() {
+        let (mut p, mut m) = loaded("swap-louder");
+        sync(&mut p, &m);
+        let g = parse(&p.dump().unwrap());
+        let n = g.by_name(&format!("{PREFIX}listen.out")).unwrap().clone();
+        let (old, new) = (n.sends_to[0].clone(), g.outputs().iter().map(|o| o.name.clone()).find(|o| *o != n.sends_to[0]).unwrap());
+        m.you[0] = 0.2;
+        sync(&mut p, &m);
+        let g = parse(&p.dump().unwrap());
+        m.you[0] = 0.9;
+        let raises = |c: &[Change]| c.iter().any(|c| matches!(c, Change::Level { id, .. } if *id == n.id));
+        let mut c = plan(&g, &m, None, Some(&new));
+        assert!(raises(&c));
+        assert!(hold_raise(&g, &mut c, Some(&new)));
+        assert!(!raises(&c) && c.iter().any(|c| matches!(c, Change::Target { id, .. } if *id == n.id)), "only the move");
+        c.iter().for_each(|c| p.apply(c).unwrap());
+        let g = parse(&p.dump().unwrap());
+        let mut c = plan(&g, &m, None, Some(&new));
+        assert!(!hold_raise(&g, &mut c, Some(&new)) && raises(&c), "then the level");
+        // Picked away and picked again before it had moved: still held.
+        let mut c = plan(&g, &m, None, Some("a_third_one"));
+        assert!(hold_raise(&g, &mut c, Some("a_third_one")) && !raises(&c));
+        // Quieter never waits.
+        m.you[0] = 0.1;
+        let mut c = plan(&g, &m, None, Some(&old));
+        assert!(hold_raise(&g, &mut c, Some(&old)) && raises(&c));
+    }
+
+    #[test]
+    fn quieter_comes_before_moving_to_another_listening_device() {
+        let (mut p, mut m) = loaded("swap-order");
+        sync(&mut p, &m);
+        let g = parse(&p.dump().unwrap());
+        let other = g.outputs().iter().map(|n| n.name.clone()).find(|n| Some(n) != listening_device(&g, None).as_ref()).unwrap();
+        m.you[0] = 0.2;
+        let c = plan(&g, &m, g.beacn_mic().map(|n| n.name.as_str()), Some(&other));
+        assert!(matches!(c[..], [Change::Level { .. }, Change::Target { .. }]), "{c:?}");
+        m.you[0] = 0.95;
+        let c = plan(&g, &m, g.beacn_mic().map(|n| n.name.as_str()), Some(&other));
+        assert!(matches!(c[..], [Change::Target { .. }, Change::Level { .. }]), "{c:?}");
+    }
+
+    #[test]
     fn no_mic_means_the_mic_routes_hear_nothing() {
         let (mut p, m) = loaded("nomic");
         sync(&mut p, &m);
@@ -1067,16 +1554,17 @@ mod tests {
         let v = serde_json::json!({
             "colors": [9, 8, -1, 2.5, "3", null, 255, 0, 100000, 4],
             "linked": [false, 1, "no", null, true],
-            "knob": [3, 2, 3, 1, -1, 0],
-            // Main Out has two press choices, the others three.
-            "press": [2, 2, 3, 1, 1.0, 0],
+            // Main Out has three choices for each, the others six.
+            "quiet": [],
+            "knob": [3, 2, 6, 1, -1, 5],
+            "press": [3, 2, 6, 1, 1.0, 5],
         });
         let m = Mixer::from_json(&v);
         let d = Mixer::default();
         assert_eq!(m.colors, vec![d.colors[0], 8, d.colors[2], d.colors[3], d.colors[4], d.colors[5], d.colors[6], 0, d.colors[8]], "ten given, nine read");
         assert_eq!(m.linked, vec![false, true, true, true, true, true, true, true, true]);
-        assert_eq!(m.knob, vec![d.knob[0], 2, d.knob[2], 1, d.knob[4], 0, 0, 0, 0]);
-        assert_eq!(m.press, vec![d.press[0], 2, d.press[2], 1, d.press[4], 0, 0, 0, 0]);
+        assert_eq!(m.knob, vec![d.knob[0], 2, d.knob[2], 1, d.knob[4], 5, 0, 0, 0]);
+        assert_eq!(m.press, vec![d.press[0], 2, d.press[2], 1, d.press[4], 5, 0, 0, 0]);
     }
 
     #[test]
@@ -1108,6 +1596,149 @@ mod tests {
         // just turned off.
         assert!(plan_mic_mute(&g, false, false).is_empty());
         assert_eq!(plan_mic_mute(&g, false, true), vec![Change::SourceMute { id: mic, on: false }]);
+    }
+
+    fn node(name: &str, class: &str) -> Node {
+        Node { name: name.into(), class: class.into(), ..Node::default() }
+    }
+
+    #[test]
+    fn the_studios_second_port_devices_are_told_apart() {
+        let s = "alsa_output.usb-Beacn_Studio_X-00.Link__";
+        assert_eq!(link_slot(&node(&format!("{s}Line4__sink"), "Audio/Sink")), Some((true, 1)));
+        assert_eq!(link_slot(&node(&format!("{s}Line1__sink"), "Audio/Sink")), Some((true, 4)));
+        let i = "alsa_input.usb-Beacn_Studio_X-00.Link__";
+        assert_eq!(link_slot(&node(&format!("{i}Line8__source"), "Audio/Source")), Some((false, 1)));
+        assert_eq!(link_slot(&node(&format!("{i}Line5__source"), "Audio/Source")), Some((false, 4)));
+        // Not second-port channels: the headphones and mic, a wrong
+        // direction or number, someone else's device, an odd name.
+        for (n, c) in [
+            (format!("{s}Headphones__sink"), "Audio/Sink"),
+            (format!("{i}Mic__source"), "Audio/Source"),
+            (format!("{s}Line5__sink"), "Audio/Sink"),
+            (format!("{i}Line2__source"), "Audio/Source"),
+            (format!("{s}Line4__source"), "Audio/Sink"),
+            ("alsa_output.usb-Other_Card-00.Link__Line4__sink".to_string(), "Audio/Sink"),
+            (format!("{s}Line"), "Audio/Sink"),
+            (format!("{s}Line9__sink"), "Audio/Sink"),
+        ] {
+            assert_eq!(link_slot(&node(&n, c)), None, "{n}");
+        }
+    }
+
+    #[test]
+    fn a_test_plays_on_the_picked_beacn_device() {
+        let out = |s: &str| node(&format!("alsa_output.usb-Beacn_{s}-00.analog-stereo"), "Audio/Sink");
+        let g = Graph { nodes: vec![out("Mic_AB_12"), out("Studio_CD34")], ..Graph::default() };
+        assert!(g.output_of("CD34").unwrap().name.contains("Studio"));
+        assert!(g.output_of("AB 12").unwrap().name.contains("Mic"));
+        assert!(g.output_of("").is_none() && g.output_of("D34").is_none(), "never a guess between two");
+        let one = Graph { nodes: vec![out("Mic_AB12")], ..Graph::default() };
+        assert!(one.output_of("something else").is_some());
+    }
+
+    #[test]
+    fn the_second_port_is_never_taken_for_the_headphones_or_the_mic() {
+        let mut p = Pretend::new(None);
+        let g = parse(&p.dump().unwrap());
+        assert_eq!(g.beacn_mic().unwrap().name, "alsa_input.usb-Beacn_Studio_LA0001-00.mono-fallback");
+        assert_eq!(g.beacn_output().unwrap().name, "alsa_output.usb-Beacn_Studio_LA0001-00.analog-stereo");
+        assert!(g.outputs().iter().all(|n| !is_link_node(n)), "the second port is no listening device");
+        assert_eq!(g.studio_link(true, 1).unwrap().name, "alsa_output.usb-Beacn_Studio_LA0001-00.Link__Line4__sink");
+        assert_eq!(g.studio_link(false, 1).unwrap().name, "alsa_input.usb-Beacn_Studio_LA0001-00.Link__Line8__source");
+        // Even when the second port's devices come first in PipeWire's list.
+        let mut g2 = g.clone();
+        g2.nodes.sort_by_key(|n| !is_link_node(n));
+        assert!(!is_link_node(g2.beacn_mic().unwrap()) && !is_link_node(g2.beacn_output().unwrap()));
+        // Muting the mic never mutes the second computer.
+        let c = plan_mic_mute(&g2, true, false);
+        assert_eq!(c.len(), 1);
+        let _ = &mut p;
+    }
+
+    #[test]
+    fn a_mix_goes_out_of_the_second_port_and_its_sound_into_a_channel() {
+        let d = tmpdir("port");
+        let conf = d.join("50-lantern-audio.conf");
+        let mut p = Pretend::new(Some(conf.clone()));
+        let g = parse(&p.dump().unwrap());
+        let saved = SoundSaved { port_out_mix: Some(1), port_in_channel: Some(7), ..SoundSaved::default() };
+        let mut l = Mixer::default().layout(g.beacn_mic().map(|n| n.name.clone()), listening_device(&g, None));
+        l.port = saved.port_routes(&g);
+        pw_config::write_at(&conf, &l).unwrap();
+        p.restart().unwrap();
+        let g = parse(&p.dump().unwrap());
+        // Loaded as the file says: nothing more to move.
+        assert!(plan_port(&g, &saved.port_routes(&g)).is_empty(), "{:?}", plan_port(&g, &saved.port_routes(&g)));
+        let out = g.by_name("lantern_audio.portout.out").unwrap();
+        assert_eq!(out.sends_to, ["alsa_output.usb-Beacn_Studio_LA0001-00.Link__Line4__sink"]);
+        assert!(g.by_name(&pw_config::mix_node(1)).unwrap().sends_to.contains(&"lantern_audio.portout.in".to_string()));
+        assert_eq!(g.by_name("lantern_audio.portin.out").unwrap().sends_to, [pw_config::channel_node(7)]);
+        // Turned off: both park on Lantern Audio's silent nodes, live.
+        let none = SoundSaved::default();
+        let c = plan_port(&g, &none.port_routes(&g));
+        assert_eq!(c.len(), 4, "{c:?}");
+        apply_all(&mut p, &c);
+        let g = parse(&p.dump().unwrap());
+        assert!(plan_port(&g, &none.port_routes(&g)).is_empty());
+        assert_eq!(g.by_name("lantern_audio.portout.out").unwrap().sends_to, [pw_config::off_node()]);
+        assert_eq!(g.by_name("lantern_audio.portin.out").unwrap().sends_to, [pw_config::off_node()]);
+        // A choice with no Studio there goes nowhere.
+        let mut gone = g.clone();
+        gone.nodes.retain(|n| !is_link_node(n));
+        assert_eq!(saved.port_routes(&gone).out_ends(), (pw_config::no_output_node(), pw_config::off_node()));
+        assert_eq!(saved.port_routes(&gone).in_ends(), (pw_config::no_mic_node(), pw_config::off_node()));
+    }
+
+    #[test]
+    fn the_studios_second_port_holds_the_sound_at_96_khz() {
+        let mut p = Pretend::new(None);
+        let g = parse(&p.dump().unwrap());
+        assert_eq!(g.forced_rate, None);
+        // Automatic: 96 kHz while the second port's devices are there.
+        assert_eq!(wanted_rate(&g, RateChoice::Auto), 96000);
+        let c = plan_rate(&g, 96000, None).unwrap();
+        assert_eq!(c, Change::ForceRate(96000));
+        p.apply(&c).unwrap();
+        let g = parse(&p.dump().unwrap());
+        assert_eq!(g.forced_rate, Some(96000));
+        assert_eq!(plan_rate(&g, 96000, Some(96000)), None, "nothing more to do");
+        // The Studio goes: ours is cleared, someone else's never is.
+        let mut gone = g.clone();
+        gone.nodes.retain(|n| !is_link_node(n));
+        assert_eq!(wanted_rate(&gone, RateChoice::Auto), 0);
+        assert_eq!(plan_rate(&gone, 0, Some(96000)), Some(Change::ForceRate(0)));
+        assert_eq!(plan_rate(&gone, 0, None), None);
+        assert_eq!(plan_rate(&gone, 0, Some(48000)), None);
+        // A fixed choice holds whatever is plugged in.
+        assert_eq!(wanted_rate(&gone, RateChoice::Hz96), 96000);
+        assert_eq!(wanted_rate(&g, RateChoice::Hz48), 48000);
+        assert_eq!(plan_rate(&g, 48000, Some(96000)), Some(Change::ForceRate(48000)));
+        // Odd values in PipeWire's metadata are ignored.
+        let odd = r#"[{"id":6,"type":"PipeWire:Interface:Metadata","props":{"metadata.name":"settings"},"metadata":[{"subject":0,"key":"clock.force-rate","value":"lots"}]}]"#;
+        assert_eq!(parse(odd).forced_rate, None);
+        let s = r#"[{"id":6,"type":"PipeWire:Interface:Metadata","props":{"metadata.name":"settings"},"metadata":[{"subject":0,"key":"clock.force-rate","value":"96000"}]}]"#;
+        assert_eq!(parse(s).forced_rate, Some(96000));
+        for r in [RateChoice::Auto, RateChoice::Hz48, RateChoice::Hz96] {
+            assert_eq!(RateChoice::from_code(r.code()), Some(r));
+        }
+        assert_eq!(RateChoice::from_code("44100"), None);
+    }
+
+    #[test]
+    fn second_port_choices_are_saved_and_odd_ones_dropped() {
+        let d = tmpdir("portsave");
+        let path = d.join("sound.json");
+        let s = SoundSaved { port_out_mix: Some(4), port_in_channel: Some(1), rate: RateChoice::Hz48, ..SoundSaved::default() };
+        store(&path, &s).unwrap();
+        let back = load(&path);
+        assert_eq!((back.port_out_mix, back.port_in_channel, back.rate), (Some(4), Some(1), RateChoice::Hz48));
+        // Out of range (a sixth mix, the mic channel, a ninth channel) or the wrong type: dropped.
+        for (o, i) in [("5", "0"), ("-1", "8"), ("\"1\"", "true")] {
+            std::fs::write(&path, format!("{{\"port_out_mix\": {o}, \"port_in_channel\": {i}}}")).unwrap();
+            let back = load(&path);
+            assert_eq!((back.port_out_mix, back.port_in_channel), (None, None), "{o} {i}");
+        }
     }
 
     #[test]
@@ -1162,7 +1793,7 @@ mod tests {
                     t.apply(x).expect("change");
                 }
                 last = c.iter().map(|x| {
-                    let id = match x { Change::Target { id, .. } | Change::Level { id, .. } | Change::Mute { id, .. } | Change::SourceMute { id, .. } | Change::Forget { id } => *id, Change::Default(_) => 0 };
+                    let id = match x { Change::Target { id, .. } | Change::Level { id, .. } | Change::Mute { id, .. } | Change::SourceMute { id, .. } | Change::Forget { id } => *id, Change::Default(_) | Change::ForceRate(_) => 0 };
                     let n = g.nodes.iter().find(|n| n.id == id);
                     format!("{x:?} on {:?} now {:?}", n.map(|n| &n.name), n.map(|n| (&n.sends_to, n.level, n.muted)))
                 }).collect();

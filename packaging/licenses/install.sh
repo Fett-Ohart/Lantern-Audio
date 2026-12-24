@@ -6,7 +6,7 @@
 #
 # The folder gets Lantern Audio's own license (GPL-3.0-or-later), the
 # notices, and the license texts of everything copied into the program:
-# beacn-lib, CXX-Qt, CXX, snow, spake2, the Manrope font, the Solar icons,
+# beacn-lib, CXX-Qt, CXX, snow, spake2, flate2, the Manrope font, the Solar icons,
 # and every Rust library (rust-crates.txt, made by gather.py). Nothing is
 # downloaded, so it works in offline package builds.
 set -eu
@@ -28,6 +28,8 @@ put crates/snow/LICENSE-MIT licenses/snow/LICENSE-MIT
 put crates/snow/LICENSE-APACHE licenses/snow/LICENSE-APACHE
 put crates/spake2/LICENSE-MIT licenses/spake2/LICENSE-MIT
 put crates/spake2/LICENSE-APACHE licenses/spake2/LICENSE-APACHE
+put crates/flate2/LICENSE-MIT licenses/flate2/LICENSE-MIT
+put crates/flate2/LICENSE-APACHE licenses/flate2/LICENSE-APACHE
 put assets/fonts/manrope/OFL.txt licenses/manrope-font/OFL.txt
 put assets/vendor/solar/LICENSE licenses/solar-icons/LICENSE
 put packaging/licenses/rust-crates.txt licenses/rust-crates.txt

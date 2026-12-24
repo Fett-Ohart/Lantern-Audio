@@ -111,9 +111,16 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
 
 - **Mixer:** channels for your mic, chat, music, browser, game, system sounds
   and two extras, with your mix, the stream mix and a routing grid.
-- **Mic:** voice settings (equaliser, noise gate, compressor, de-esser and
-  more) and lighting.
-- **Headphones:** volume, hearing your own mic, balance and a headphone EQ.
+- **Mic:** voice settings (equaliser with ready-made starting points, noise
+  gate, compressor, de-esser and more) and lighting. "Hear yourself"
+  (experimental) records up to 10 seconds of your mic and plays it back in
+  your Beacn headphones; the recording stays in memory, is never saved or
+  sent, and is wiped when you leave the page.
+- **Headphones:** volume, hearing your own mic, balance and a headphone EQ
+  with ready-made starting points. "Tuned to your ears" (experimental) is a
+  listening test with quiet beeps that adjusts the EQ to how well each ear
+  hears; its results stay on your computer. A note shows when a boost gets
+  big, and the two ears are kept close to each other in loudness.
 - **Routing:** tick a box to send a channel to a mix.
 - **Plain help:** settings most people won't know, like the noise gate or
   "Lock the sound", have a small (?) beside them. Point at it, click or tap
@@ -122,12 +129,25 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   above. It also has a demo with pretend PCs, and a test with the Lantern
   Link test app on a PC somewhere else.
 - **Devices:** connected gear shows up by itself when you plug it in, with
-  its serial number and firmware version. Each Mic and Studio's settings are
-  read from it and shown on the Mic and Headphones pages, and changes you make
-  are sent to it, each one checked against the device's safe range first. If
+  its serial number and firmware version, and you can give it a name. Each
+  Mic and Studio's settings are read from it and shown on the Mic and
+  Headphones pages, and changes you make are sent to it, each one checked against the device's safe range first. If
   a device doesn't take a change, its old value is put back with a note.
   If a device can't be opened or read, it says why in plain words. So far
   this is tested on simulated devices only.
+- **Beacn Mix and Mix Create** (experimental): the device's own screen shows
+  Lantern Audio's mixer, four channels at a time, with their names, levels,
+  mutes and meters. Turn a knob for the level, press it to mute, and hold it
+  for half a second to swap between two listening devices, which each keep
+  their own volume. On a Mix Create the buttons under the knobs mute too, the
+  mix button picks which mix the knobs turn, the half-moon buttons show the
+  next four channels, and the lights follow the channels' colours. The
+  Devices page picks which channels are on the knobs, in what order, and
+  which stay put on every page. It works while the window is hidden in the
+  tray. This has **only been tested on simulated devices**: if a real one's
+  screen freezes, close Lantern Audio, unplug the device, plug it back in,
+  and please send a bug report. Other apps for it can't use it while Lantern
+  Audio is open.
 - **Firmware backup** (read-only, on the Devices page): save a copy of a
   device's firmware in a folder you pick, with a checksum and a small info
   file (model, version, date, never your serial number). Lantern Audio reads
@@ -155,7 +175,8 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   goes wrong on real gear, your device could stop working.
 - **Profiles:** your devices' settings are kept in profiles you can name,
   switch between, back up to one file and restore. When a device is plugged
-  back in, it gets the active profile's settings again. Profiles also keep
+  back in, it gets the active profile's settings again. A profile can keep
+  snapshots, moments to go back to. Profiles also keep
   the mic's mute (the Mic and Studio have no mute of their own to set, so
   Lantern Audio mutes the mic in your computer's sound instead), headphone
   volume and 48V phantom power, with two safeguards: a
@@ -173,9 +194,10 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   pretend devices.
 - **Meters** show the real sound in each channel, the mic, Your mix and the
   Stream mix, and the Mic page's light ring preview follows your voice. They
-  only listen while the Mixer or Mic page is on screen (never while the app
-  is hidden in the tray), only measure how loud the sound is, and keep or
-  send nothing. Your desktop may show its "microphone in use" sign while
+  only listen while the Mixer or Mic page is on screen, or while a Mix or Mix
+  Create shows them on its own screen (then without the mic, and you can turn
+  that off on the Devices page). They only measure how loud the sound is, and
+  keep or send nothing. Your desktop may show its "microphone in use" sign while
   they're on screen.
 - **Tray icon** like on Windows: closing or minimizing hides the window to the
   tray, and Quit is in the tray menu. Both can be changed in Settings, and
@@ -195,7 +217,8 @@ devices for all four models:
 2. **Reading settings** from each device (done; Mix settings are kept by
    the app, since the Mix keeps few of its own).
 3. **Changing settings**, with safe limits on every value (done for the Mic
-   and Studio; the Mix's settings are kept by the app).
+   and Studio), and the Mix and Mix Create's knobs, buttons, screen and lights
+   (done on simulated ones).
 4. **Saving and restoring** profiles, backup to one file, and start at login
    in the tray to keep your settings applied after a reboot or replug (done).
 5. **Sound through PipeWire:** Lantern's channels show up as ordinary sound
@@ -225,8 +248,10 @@ here. Backups are yours: Lantern Audio never uploads or shares them.
 
 - **Not checked on real Beacn gear yet.** Everything for real devices is
   tested against simulated Mic, Studio, Mix and Mix Create devices only.
-  Still to check on real gear: the headphone "fx" and "Deep bass" settings,
-  the headphone EQ on firmware 1.3.0.0, and whether your desktop shows its
+  Still to check on real gear: everything about the Mix and Mix Create's
+  knobs, buttons, screen and lights, the headphone "fx" and "Deep bass" settings,
+  the headphone EQ on firmware 1.3.0.0, the listening test, "Hear yourself",
+  and whether your desktop shows its
   "microphone in use" sign while the meters are on screen.
 - **Two-way Link between two real PCs isn't tried yet.** It's tested between
   two copies of Lantern Audio on one PC, and one-way sound has worked between

@@ -254,6 +254,12 @@ pub(crate) trait BeacnAudioMessageLocal:
         let completion = transfer(&mut endpoints.in_ep, Vec::with_capacity(1024), timeout).await?;
         let buf = &completion[..];
 
+        // Lantern Audio change: a reply too short to hold its own header is
+        // an error, not a crash (reading the length below slices 3 bytes).
+        if buf.len() < 4 {
+            beacn_bail!("Linked-app reply was too short ({} bytes)", buf.len());
+        }
+
         // Extract the header
         let data_length = LittleEndian::read_u24(&buf[0..3]) as usize;
         if data_length == 0xFFFFFF {
@@ -308,6 +314,13 @@ pub(crate) trait BeacnAudioMessageLocal:
 
         // Build the packet
         let name_bytes = link.name.as_bytes();
+
+        // Lantern Audio change: the length is one byte and counts the name
+        // plus 6 trailing bytes, so a name over 249 bytes would wrap round
+        // into a wrong length. Refuse it (and an empty name) before sending.
+        if name_bytes.is_empty() || name_bytes.len() > 255 - 6 {
+            beacn_bail!("An app name must be 1 to 249 bytes long");
+        }
 
         // I'm honestly unsure about this, it seems to appear with every packet when moving
         // apps between channels, so I'll include it.

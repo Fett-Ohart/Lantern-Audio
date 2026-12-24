@@ -31,7 +31,7 @@ ApplicationWindow {
     minimumWidth: 900
     minimumHeight: 560
     visible: false               // shown once settings are read; see startUp()
-    title: "Lantern Audio"
+    title: "Lantern Audio" + (diagnostics.build_label() !== "" ? " (" + diagnostics.build_label() + ")" : "")
     // See-through, so our own title bar can draw a soft shadow round the
     // window. Everything inside is painted by `root`.
     color: "transparent"
@@ -53,8 +53,11 @@ ApplicationWindow {
     // nothing listens, so the mic isn't held open. Order: Main Out, Mic,
     // Chat..Extra 2, Stream.
     property var levels: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    // The mic's meter is really on the mic. Until it is, its level isn't
+    // silence, it just isn't known.
+    property bool micHeard: false
     readonly property bool metering: !settings.demo && window.visible && window.visibility !== Window.Minimized
-                                     && window.drawn && (window.page === 0 || window.page === 3)
+                                     && window.drawn && (window.page === 0 || window.page === 3 || (window.page === 4 && headphonesPage.listening))
     // On Wayland a minimized window still reads as visible and not
     // minimized; it only stops being drawn, once the desktop stops asking
     // for frames it's offered. Looked at twice a second; while the meters
@@ -72,6 +75,7 @@ ApplicationWindow {
     onVisibleChanged: if (visible) drawn = !pretendNotDrawn
     onMeteringChanged: {
         SoundHub.set_metering(metering)
+        micHeard = false
         if (!metering) levels = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     }
     Timer {
@@ -89,8 +93,11 @@ ApplicationWindow {
                 out.push(target >= prev ? target : Math.max(target, prev - 0.025))
             }
             window.levels = out
+            window.micHeard = got.length > 1 && Number(got[1]) >= 0
         }
     }
+    // A Mix's or Mix Create's screen, lights, knobs and buttons.
+    MixBridge { id: mixBridge; objectName: "mixbridge"; demo: settings.demo; windowMeters: window.metering; windowLevels: window.levels }
     Diagnostics { id: diagnostics }
     AppInstance { id: instance; onShow_requested: window.showFromTray() }
 
@@ -447,10 +454,11 @@ ApplicationWindow {
                 devices: window.devices; scanning: DeviceHub.scanning; demo: settings.demo
                 onRescan: DeviceHub.refresh()
                 onTryDemo: window.setDemo(true)
+                onMixInput: (id, turn, index, value) => mixBridge.input(id, turn, index, value)
             }
             ChannelPage { anchors.fill: parent; visible: window.page === 2; demo: settings.demo }
-            MicPage { anchors.fill: parent; visible: window.page === 3; devices: window.devices; micLevel: window.metering ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
-            HeadphonesPage { anchors.fill: parent; visible: window.page === 4; devices: window.devices; onTryDemo: window.setDemo(true) }
+            MicPage { anchors.fill: parent; visible: window.page === 3; onScreen: visible && window.visible && window.drawn; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
+            HeadphonesPage { id: headphonesPage; anchors.fill: parent; visible: window.page === 4; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
             RoutingPage { anchors.fill: parent; visible: window.page === 5; demo: settings.demo }
             SettingsPage {
                 anchors.fill: parent; visible: window.page === 6
