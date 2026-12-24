@@ -69,6 +69,7 @@ const LISTENING: &str = "Mic and listening";
 const CHANNELS: &str = "Mixer channels";
 const PROFILES: &str = "Profiles";
 const SOUNDS: &str = "Sound buttons";
+const MIX_CREATE: &str = "Mix Create";
 
 /// The mixer's channels as qml/style/MixState.qml first names them. A key
 /// goes by the channel's place, so renaming one never breaks its key.
@@ -111,6 +112,7 @@ pub fn keys() -> &'static [Key] {
             key("sound3", "Press sound button 3", SOUNDS, &["sound", "3"]),
             key("sound4", "Press sound button 4", SOUNDS, &["sound", "4"]),
             key("replay", "Save the instant replay", SOUNDS, &["replay"]),
+            key("view", "Switch the knobs between Your mix and the Stream mix", MIX_CREATE, &["view", "toggle"]),
         ])
         .collect()
     });
@@ -246,6 +248,7 @@ mod tests {
         assert!(act_for("mute9").is_none());
         assert_eq!(act_for("profile2").unwrap(), json!({ "do": "profileat", "place": 2 }));
         assert_eq!(act_for("nextprofile").unwrap(), json!({ "do": "nextprofile" }));
+        assert_eq!(act_for("view").unwrap(), json!({ "do": "view", "how": "toggle" }));
         assert_eq!(keys().iter().find(|k| k.id == "mute3").unwrap().about, "Channel 3 (Music at first): mute or unmute, as its Button choice says");
     }
 

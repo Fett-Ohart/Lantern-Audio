@@ -65,7 +65,9 @@ Item {
                          youMuted: MixState.mutedIn(i, "you"), streamMuted: MixState.mutedIn(i, "stream") })
         }
         const mic = DeviceHub.real_mic_mute
-        return JSON.stringify({ channels: chans, profile: DeviceHub.active_profile, micMuted: mic < 0 ? null : mic === 1, demo: bridge.demo })
+        const create = JSON.parse(DeviceHub.mixes_json || "[]").find((d) => d.kind === "mixcreate")
+        const knobs = create ? (JSON.parse(MixDeck.state_json(create.id)).stream === true ? "stream" : "yours") : null
+        return JSON.stringify({ channels: chans, profile: DeviceHub.active_profile, micMuted: mic < 0 ? null : mic === 1, mixCreateKnobs: knobs, demo: bridge.demo })
     }
 
     // A key or a program can ask for a lot more volume at once, with nobody
@@ -142,6 +144,16 @@ Item {
             if (bridge.demo || SoundHub.state !== "on") return "no Lantern Audio's sound devices aren't on."
             if (MixState.gone[Recording.pads_channel]) return "no The channel the sounds play in was removed. Pick another one on the Recording page."
             return Recording.press(a.pad - 1) ? "ok" : "no " + (Recording.problem || "There's nothing on that sound button yet.")
+        }
+        // Which mix every Mix Create's knobs turn (and its screen shows):
+        // the same as its own mix button. A Mix has no such button.
+        if (a.do === "view") {
+            const creates = JSON.parse(DeviceHub.mixes_json || "[]").filter((d) => d.kind === "mixcreate")
+            if (creates.length === 0) return "no There's no Mix Create plugged in."
+            const now = creates.map((d) => JSON.parse(MixDeck.state_json(d.id)).stream === true)
+            const stream = a.how === "toggle" ? !now[0] : a.how === "stream"
+            creates.forEach((d, n) => { if (now[n] !== stream) { MixDeck.input(d.id, false, 0, 1); MixDeck.input(d.id, false, 0, 0) } })
+            return "ok " + (stream ? "Stream mix" : "Your mix")
         }
         if (a.do === "swap") return MixState.swapListening(bridge.demo) ? "ok" : "no There's no second listening device to swap to."
         if (a.do === "profile") {
