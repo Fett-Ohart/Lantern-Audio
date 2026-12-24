@@ -70,6 +70,11 @@ Flickable {
                 Row {
                     spacing: 8
                     Txt { text: qsTr("Record channels"); font.pixelSize: 16; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+                    Rectangle {
+                        objectName: "exp:record"
+                        width: recTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18); anchors.verticalCenter: parent.verticalCenter
+                        Txt { id: recTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: page.t.accent2 }
+                    }
                     Info { name: "record"; anchors.verticalCenter: parent.verticalCenter
                         text: qsTr("Makes a separate sound file for each thing you pick, all starting together, so you can edit them apart. Channels are recorded at full volume, whatever their faders say, but one that's muted on the stream is silent in its file too, and so is your mic while you bleep it. Each file takes about 700 MB an hour. If other people's voices are in it, let them know you're recording.") }
                 }
@@ -119,6 +124,11 @@ Flickable {
                 Row {
                     spacing: 8
                     Txt { text: qsTr("Instant replay"); font.pixelSize: 16; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+                    Rectangle {
+                        objectName: "exp:replay"
+                        width: repTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18); anchors.verticalCenter: parent.verticalCenter
+                        Txt { id: repTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: page.t.accent2 }
+                    }
                     Info { name: "replay"; anchors.verticalCenter: parent.verticalCenter
                         text: qsTr("While it's on, Lantern Audio remembers the last bit of sound, and Save keeps it as a file. Until you save, it's only in this computer's memory, and turning it off forgets it. It's always off when Lantern Audio starts.") }
                 }
@@ -159,6 +169,12 @@ Flickable {
                     Txt { text: qsTr("Sound buttons"); font.pixelSize: 16; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
                     Info { name: "pads"; anchors.verticalCenter: parent.verticalCenter
                         text: qsTr("Pick or drop a short sound file on a button, then press it to play. The sound goes into the channel you choose, so that channel's faders, mutes and routing decide who hears it. The first four can have shortcut keys, in Settings.") }
+                    Rectangle {
+                        objectName: "exp:pads"
+                        width: padTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18); anchors.verticalCenter: parent.verticalCenter
+                        Txt { id: padTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: page.t.accent2 }
+                    }
+                    Txt { anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 11; color: page.t.dim; text: qsTr("Only tried on a test sound system so far, so give it a listen before you go live.") }
                 }
                 Row {
                     spacing: 10

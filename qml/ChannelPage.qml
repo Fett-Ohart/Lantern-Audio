@@ -111,7 +111,12 @@ Flickable {
             visible: page.sel > 1; x: 296; y: 38; spacing: 10
             PillButton { objectName: "removechannel"; text: qsTr("Remove this channel"); onClicked: MixState.setGone(page.sel, true) }
             Info { name: "removechannel"; anchors.verticalCenter: parent.verticalCenter
-                text: qsTr("Takes the channel off the mixer and out of your computer's sound settings. It goes silent at once, and its apps move to your System channel, coming up slowly. Its settings are kept: \"Add a channel\" on the Mixer page brings it back. Removing System also turns off using it as your default output.") }
+                text: qsTr("Takes the channel off the mixer and out of your computer's sound settings. It goes silent at once, and its apps move to your System channel, coming up slowly. Its settings are kept: \"Add a channel\" on the Mixer page brings it back. Removing System also turns off using it as your default output. Experimental: only tried on a test sound system so far.") }
+            Rectangle {
+                objectName: "exp:channels"
+                width: chanTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18); anchors.verticalCenter: parent.verticalCenter
+                Txt { id: chanTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: page.t.accent2 }
+            }
         }
         Txt { x: 20; y: 92; text: qsTr("Colour"); color: page.t.dim; font.pixelSize: 12 }
         Row {
@@ -279,7 +284,12 @@ Flickable {
             Row {
                 visible: page.sel > 1; spacing: 8
                 Txt { text: qsTr("Also plays an input"); color: page.t.dim; font.pixelSize: 12 }
-                Info { name: "inputpick"; text: qsTr("Puts a capture card, a second mic or anything else plugged in as an input on this channel. Up to two channels can have one. If it's a mic and you listen on speakers, mute this channel in your mix, or the speakers can squeal. \"Mute the mic\" only mutes a Beacn mic, so mute this channel to silence another one.") }
+                Info { name: "inputpick"; text: qsTr("Puts a capture card, a second mic or anything else plugged in as an input on this channel. Up to two channels can have one. If it's a mic and you listen on speakers, mute this channel in your mix, or the speakers can squeal. \"Mute the mic\" only mutes a Beacn mic, so mute this channel to silence another one. Experimental: only tried on a test sound system so far.") }
+                Rectangle {
+                    objectName: "exp:inputs"
+                    width: inTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18); anchors.verticalCenter: parent.verticalCenter
+                    Txt { id: inTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: page.t.accent2 }
+                }
             }
             Drop {
                 id: inputPick

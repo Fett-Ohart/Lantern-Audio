@@ -24,6 +24,8 @@ Item {
     property string simStudio: ""
     property string twin: ""
     property string micBefore: ""
+    property int keepRev: 0
+    property real fadeAt: 0
     property string remoteBefore: ""
     property real twinGain: 0
     property string fwOwn: ""
@@ -189,6 +191,7 @@ Item {
     property real ringWas: 0
     property int wakesBefore: 0
     property var mixBefore: ({})
+    property var mainBefore: ({})
     function deck() { return JSON.parse(MixDeck.state_json(DeviceHub.current_id)) }
     function simState() { return JSON.parse(DeviceHub.sim_mix_state(simMix)) }
     function mixIn(turn, index, value) { return DeviceHub.sim_mix_input(simMix, turn, index, value) }
@@ -315,6 +318,24 @@ Item {
         step("", function () { st.levelBefore = MixState.chans.get(2).you; mixIn(true, 2, 6) })
         waitFor("turning its knob moves the mixer", function () { return near(MixState.chans.get(2).you, Math.round(st.levelBefore * 100 + 6) / 100) },
                 function () { return st.levelBefore + " " + MixState.chans.get(2).you })
+        // Main Out is on the first knob: it turns Main Out in the mix shown.
+        step("", function () { st.mainBefore = MixState.snapshot(); mixIn(true, 0, 3) })
+        waitFor("its first knob turns Main Out, in both mixes while they're linked", function () {
+            return st.mainBefore.linked[0] && near(MixState.chans.get(0).you, Math.round(st.mainBefore.you[0] * 100 + 3) / 100) && near(MixState.chans.get(0).stream, Math.round(st.mainBefore.stream[0] * 100 + 3) / 100)
+        },
+                function () { return st.mainBefore.you[0] + " " + MixState.chans.get(0).you })
+        step("", function () { MixState.setLinked(0, false); mixTap(0) })
+        waitFor("the mix button turns it to the Stream mix", function () { return deck().stream === true })
+        step("", function () { mixIn(true, 0, -2) })
+        waitFor("then the knob turns Main Out in the Stream mix only", function () {
+            return near(MixState.chans.get(0).stream, Math.round(st.mainBefore.stream[0] * 100 + 1) / 100) && near(MixState.chans.get(0).you, Math.round(st.mainBefore.you[0] * 100 + 3) / 100)
+        }, function () { return JSON.stringify([MixState.chans.get(0).you, MixState.chans.get(0).stream]) })
+        step("", function () {
+            mixTap(0)
+            MixState.setLinked(0, st.mainBefore.linked[0])
+            MixState.chans.setProperty(0, "you", st.mainBefore.you[0]); MixState.chans.setProperty(0, "stream", st.mainBefore.stream[0])
+        })
+        waitFor("and back to Your mix", function () { return deck().stream === false })
         step("", function () { mixTap(12 + 2) })
         waitFor("its button mutes, and turns red", function () { return MixState.chans.get(2).streamMuted && closeTo(simState().lights[2], "#ff1018") },
                 function () { return JSON.stringify(simState().lights) })
@@ -916,6 +937,53 @@ Item {
             find("fademutes").flip()
             check("and off", !SoundHub.fade)
         })
+        // "Crossfade when I switch mixer setups" (off by default).
+        step("crossfading setups", function () {
+            check("the crossfade is offered in Settings, off by default", find("crossfade") !== null && SoundHub.enabled && !SoundHub.crossfade)
+            find("crossfade").flip()
+            check("and can be turned on", SoundHub.crossfade)
+            MixState.setOneLevel(3, "you", 0.3)
+            MixState.addSetup("Fade test")
+            MixState.setOneLevel(3, "you", 0.9)
+            MixState.switchSetup("Main")
+            const v = MixState.chans.get(3).you
+            check("switching goes down over a few steps, not at once", MixState.fader.running && v < 0.9 && v > 0.35, v)
+        })
+        waitFor("and gets there", function () { return !MixState.fader.running && near(MixState.chans.get(3).you, 0.3) }, function () { return MixState.chans.get(3).you })
+        step("", function () {
+            MixState.switchSetup("Fade test")
+            const v = MixState.chans.get(3).you
+            check("going back comes up a step at a time", MixState.fader.running && v <= 0.3 + 0.051, v)
+            st.fadeAt = v
+        })
+        waitFor("each step only a little louder", function () { const v = MixState.chans.get(3).you; return v > st.fadeAt && v <= st.fadeAt + 0.051 },
+                function () { return st.fadeAt + " " + MixState.chans.get(3).you })
+        waitFor("up to where that setup had it", function () { return !MixState.fader.running && near(MixState.chans.get(3).you, 0.9) }, function () { return MixState.chans.get(3).you })
+        step("", function () {
+            MixState.switchSetup("Main")
+            const kept = JSON.parse(MixState.meant())
+            check("a setup half way there is kept where it was going", near(kept.you[3], 0.3), kept.you[3])
+        })
+        step("", function () { MixState.setOneLevel(3, "you", 0.6) })
+        wait(); wait(); wait()
+        step("", function () {
+            check("a fader moved by hand while it glides stays put", !MixState.fader.running && near(MixState.chans.get(3).you, 0.6), MixState.chans.get(3).you)
+            MixState.switchSetup("Fade test")
+            MixState.deleteSetup()
+        })
+        waitFor("deleting a setup crossfades too", function () { return !MixState.fader.running && SoundHub.setup === "Main" && near(MixState.chans.get(3).you, 0.6) },
+                function () { return SoundHub.setup + " " + MixState.chans.get(3).you })
+        step("the sound extras are marked experimental", function () {
+            const tags = ["extras", "channels", "inputs", "addchannel", "setups", "record", "replay", "pads", "miclevellock", "soundextras"]
+            const missing = tags.filter((n) => { const x = find("exp:" + n); return x === null || x.children[0].text !== "Experimental" })
+            check("each sound extra has its Experimental tag", missing.length === 0, missing.join(" "))
+            check("the mixer setups say so too", shown(find("exp:setups")))
+        })
+        step("", function () {
+            find("crossfade").flip()
+            check("the crossfade turns off", !SoundHub.crossfade && find("setuppick").count === 1)
+            MixState.chans.setProperty(3, "you", st.setupBefore[0])
+        })
         step("add and take away channels", function () {
             st.levelBefore = MixState.chans.get(3).you
             MixState.selected = 0
@@ -1108,6 +1176,30 @@ Item {
         waitFor("and the mic from before comes back", function () { return !SoundHub.default_mic && st.micBefore !== "" && SoundHub.default_mic_now() === st.micBefore },
                 function () { return SoundHub.default_mic_now() })
         step("", function () { find("defaultoutputs").flip(); find("defaultmic").flip() })
+        waitFor("on again for the next check", function () { return SoundHub.default_output() === "lantern_audio.channel.system" })
+        // "Keep putting them back" (off by default).
+        step("keeping the defaults", function () {
+            check("keeping the defaults is offered, off by default", shown(find("keepdefaults")) && find("keepdefaults").enabled && !SoundHub.keep_defaults)
+            check("an app or the desktop can change the default", SoundHub.selftest_outside_default(false, "alsa_output.pci-0000_00_1f.3.analog-stereo"))
+        })
+        waitFor("with it off, another default is left alone", function () { return SoundHub.default_output() === "alsa_output.pci-0000_00_1f.3.analog-stereo" },
+                function () { return SoundHub.default_output() })
+        step("", function () { st.keepRev = SoundHub.revision })
+        waitFor("and stays", function () { return SoundHub.revision >= st.keepRev + 2 && SoundHub.default_output() === "alsa_output.pci-0000_00_1f.3.analog-stereo" },
+                function () { return SoundHub.default_output() }, 140)
+        step("", function () { find("keepdefaults").flip(); check("it can be turned on", SoundHub.keep_defaults) })
+        waitFor("turned on, the System channel comes back by itself", function () { return SoundHub.default_output() === "lantern_audio.channel.system" },
+                function () { return SoundHub.default_output() }, 140)
+        step("", function () { SoundHub.selftest_outside_default(true, "alsa_input.usb-Beacn_Studio_LA0001-00.Link__Line1__source") })
+        waitFor("and so does the Voice chat mic, never the Link mic", function () { return SoundHub.default_mic_now() === "lantern_audio.mic.voicechat" },
+                function () { return SoundHub.default_mic_now() }, 140)
+        step("", function () { find("keepdefaults").flip(); SoundHub.selftest_outside_default(false, "alsa_output.pci-0000_00_1f.3.analog-stereo") })
+        waitFor("turned off again, it stops", function () { return !SoundHub.keep_defaults && SoundHub.default_output() === "alsa_output.pci-0000_00_1f.3.analog-stereo" },
+                function () { return SoundHub.default_output() })
+        step("", function () { st.keepRev = SoundHub.revision })
+        waitFor("and leaves it be", function () { return SoundHub.revision >= st.keepRev + 2 && SoundHub.default_output() === "alsa_output.pci-0000_00_1f.3.analog-stereo" && SoundHub.problem === "" },
+                function () { return SoundHub.default_output() + " " + SoundHub.problem }, 140)
+        step("", function () { find("defaultoutputs").flip(); find("defaultoutputs").flip() })
         waitFor("on again for the next check", function () { return SoundHub.default_output() === "lantern_audio.channel.system" })
         step("turn sound devices off", function () {
             find("soundswitch").flip()

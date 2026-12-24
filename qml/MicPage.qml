@@ -124,6 +124,11 @@ Item {
                             name: "miclevellock"; anchors.verticalCenter: parent.verticalCenter
                             text: qsTr("Some voice chat apps turn your mic up and down by themselves. While this is on, Lantern Audio puts your Beacn mic back to the level it has now in your computer's sound settings, within a few seconds. A mic turned all the way down stays down. Experimental: it hasn't been tried on a real Beacn mic yet.")
                         }
+                        Rectangle {
+                            objectName: "exp:miclevellock"
+                            width: lockTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18); anchors.verticalCenter: parent.verticalCenter
+                            Txt { id: lockTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: page.t.accent2 }
+                        }
                     }
                     Toggle { visible: page.studio; key: "studio.phantom"; label: qsTr("Phantom power (48 V)"); helpName: "phantom"
                         help: qsTr("Power that some microphones need through their cable, mostly condenser mics. Only turn it on if your mic needs it.") }

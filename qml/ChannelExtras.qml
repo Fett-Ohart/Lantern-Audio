@@ -19,11 +19,18 @@ Panel {
     Row {
         x: 20; y: 16; spacing: 8
         Txt { text: box.main ? qsTr("Stream safety") : qsTr("Channel extras"); font.pixelSize: 15; font.weight: Font.DemiBold }
+        Rectangle {
+            objectName: "exp:extras"
+        visible: !box.mic
+            width: fxTag.width + 16; height: 22; radius: 11; color: Qt.alpha(box.t.accent2, 0.18); anchors.verticalCenter: parent.verticalCenter
+            Txt { id: fxTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: box.t.accent2 }
+        }
         Info {
             name: "extras"; anchors.verticalCenter: parent.verticalCenter
             text: box.main ? qsTr("Catches sudden loud sounds before your viewers hear them. It only turns them down, only on the Stream mix, and adds a tiny delay to it. The first time you turn it on, and when Lantern Audio opens or closes after that, the stream's sound can drop out for a moment, so do those before you go live. The tiny delay stays after you turn it off, until the sound devices are turned off in Settings.")
                 : qsTr("These change the channel's sound for you and everyone else who hears it, while Lantern Audio is running (in the tray is fine). A channel using one plays a tiny bit later. They come after the apps and before the faders. The first time you turn one on for a channel, and when Lantern Audio opens or closes after that, its sound can drop out for a moment, so do those before you go live. The tiny delay stays after you turn them off, until the sound devices are turned off in Settings.")
         }
+        Txt { anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 11; color: box.t.dim; visible: !box.mic; text: qsTr("Only tried on a test sound system so far, so give it a listen before you go live.") }
     }
     Txt {
         visible: !box.mic && SoundHub.state !== "on"; x: 20; y: 40; font.pixelSize: 11; color: box.t.faint

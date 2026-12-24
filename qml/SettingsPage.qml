@@ -422,6 +422,30 @@ Flickable {
             }
         }
         Row {
+            visible: SoundHub.enabled; spacing: 8
+            Txt { text: qsTr("Extras"); font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+            Rectangle {
+                objectName: "exp:soundextras"
+                width: sndTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18); anchors.verticalCenter: parent.verticalCenter
+                Txt { id: sndTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: page.t.accent2 }
+            }
+            Txt { anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 11; color: page.t.dim; text: qsTr("Only tried on a test sound system so far, so give it a listen before you go live.") }
+        }
+        Row {
+            visible: SoundHub.enabled; spacing: 10
+            Toggle {
+                objectName: "keepdefaults"
+                enabled: SoundHub.default_outputs || SoundHub.default_mic; opacity: enabled ? 1 : 0.4
+                label: qsTr("Keep putting them back")
+                checked: SoundHub.keep_defaults
+                onToggled: (on) => SoundHub.set_keep_defaults_by_user(on)
+            }
+            Info {
+                name: "keepdefaults"; anchors.verticalCenter: parent.verticalCenter
+                text: qsTr("Some apps and games change your default output or microphone by themselves. With this on, Lantern Audio puts back the ones you turned on above a moment later, whenever it's running. That includes a change you make yourself in your desktop's sound settings, so turn this off first if you want to pick another default for a while. If something keeps changing them straight back, Lantern Audio stops after a few tries and says so here, rather than fight over them.")
+            }
+        }
+        Row {
             visible: SoundHub.enabled; spacing: 10
             Toggle {
                 objectName: "fademutes"
@@ -432,6 +456,19 @@ Flickable {
             Info {
                 name: "fademutes"; anchors.verticalCenter: parent.verticalCenter
                 text: qsTr("A very short fade instead of a sudden cut. Your mic never fades: muting it is always instant.")
+            }
+        }
+        Row {
+            visible: SoundHub.enabled; spacing: 10
+            Toggle {
+                objectName: "crossfade"
+                label: qsTr("Crossfade when I switch mixer setups")
+                checked: SoundHub.crossfade
+                onToggled: (on) => SoundHub.set_crossfade_by_user(on)
+            }
+            Info {
+                name: "crossfade"; anchors.verticalCenter: parent.verticalCenter
+                text: qsTr("Your faders glide from one mixer setup to the next in about a second, instead of jumping. What gets quieter goes down first, then what gets louder comes up a little at a time, so nothing is suddenly loud. Moving a fader yourself while it glides stops it there. Switching a device profile already brings your headphones up gently.")
             }
         }
         Row {

@@ -339,6 +339,7 @@ QtObject {
     property bool helped: false
     function showSetup(text) {
         if (text === "") return false
+        endFade()
         const o = JSON.parse(text), up = {}, from = {}
         for (let i = 1; i < chans.count; i++) {
             const c = chans.get(i)
@@ -374,8 +375,52 @@ QtObject {
             if (Object.keys(left).length === 0) stop()
         }
     }
+    // "Crossfade when I switch mixer setups": the mixers still to show, one
+    // a step (src/sound_graph.rs `crossfade` plans them), where it's going,
+    // and the last one shown, so a fader moved by hand meanwhile wins.
+    property var fadeSteps: []
+    property string fadeTo: ""
+    property var fadeShown: null
+    function goToSetup(text, before) {
+        if (text === "") return false
+        if (!SoundHub.crossfade) return showSetup(text)
+        let plan
+        try { plan = JSON.parse(SoundHub.crossfade_steps(before, text)) } catch (e) { plan = null }
+        if (!plan || !plan.steps || plan.steps.length < 2) { endFade(); return showSetup(text) }
+        goals = ({}); glide.stop(); sender.stop()
+        fadeTo = text; fadeShown = null; fadeSteps = plan.steps
+        fader.interval = plan.every
+        fadeStep()
+        fader.start()
+        return true
+    }
+    function endFade() { fader.stop(); fadeSteps = []; fadeTo = ""; fadeShown = null }
+    // Where the crossfade is going, with any fader moved by hand since the
+    // last step kept where it was put. The second answer: one was.
+    function fadeGoal() {
+        const o = JSON.parse(fadeTo)
+        let handled = false
+        if (fadeShown) for (let i = 0; i < chans.count; i++) {
+            const c = chans.get(i)
+            for (const k of ["you", "stream"]) if (Math.abs(c[k] - fadeShown[k][i]) > 0.001) { o[k][i] = c[k]; handled = true }
+        }
+        return [o, handled]
+    }
+    function fadeStep() {
+        const [goal, handled] = fadeGoal()
+        if (handled) { endFade(); showSetup(JSON.stringify(goal)); return }
+        const m = fadeSteps[0]
+        fadeSteps = fadeSteps.slice(1)
+        load(JSON.stringify(m))
+        fadeShown = m
+        sender.stop()
+        SoundHub.update_mixer(JSON.stringify(Object.assign(snapshot(), { gentle: true })))
+        if (fadeSteps.length === 0) endFade()
+    }
+    property Timer fader: Timer { interval: 120; repeat: true; onTriggered: mix.fadeStep() }
     // The mixer to keep in a setup: one still coming up counts as there.
     function meant() {
+        if (fadeTo !== "") return JSON.stringify(fadeGoal()[0])
         const o = snapshot()
         for (const i in goals) if (Math.abs(o.you[i] - sets[i]) <= 0.001) o.you[i] = goals[i]
         return JSON.stringify(o)
@@ -383,6 +428,12 @@ QtObject {
     // Lantern Audio is closing: a fader still on its way up is saved where
     // it's going, not half-way. (The sound itself still gets there in steps.)
     function settle() {
+        if (fadeTo !== "") {
+            const goal = Object.assign(fadeGoal()[0], { gentle: true })
+            endFade()
+            SoundHub.update_mixer(JSON.stringify(goal))
+            return JSON.stringify(goal)
+        }
         if (Object.keys(goals).length === 0 && !sender.running) return ""
         const text = meant()
         goals = ({})
@@ -391,8 +442,9 @@ QtObject {
         SoundHub.update_mixer(text)
         return text
     }
-    function switchSetup(name) { return showSetup(SoundHub.switch_setup(name, meant())) }
-    function deleteSetup() { return showSetup(SoundHub.delete_setup(meant())) }
+    // (The crossfade starts from what's heard now, which may be on its way.)
+    function switchSetup(name) { const now = JSON.stringify(snapshot()); return goToSetup(SoundHub.switch_setup(name, meant()), now) }
+    function deleteSetup() { const now = JSON.stringify(snapshot()); return goToSetup(SoundHub.delete_setup(meant()), now) }
     function addSetup(name) { return SoundHub.add_setup(name, meant()) }
 
     // Send changes to SoundHub a few times a second while they keep coming,

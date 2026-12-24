@@ -135,7 +135,7 @@ Column {
         // ---- Which channels are on the knobs ----------------------------
         Section {
             title: qsTr("Channels on the knobs")
-            help: qsTr("Tick the channels you want on the knobs and put them in order. Four fit at a time") + (panel.create ? qsTr("; the half-moon buttons go to the next four") : "") + qsTr(". A locked channel keeps its knob on every page (three at most).")
+            help: qsTr("Tick the channels you want on the knobs and put them in order. Four fit at a time") + (panel.create ? qsTr("; the half-moon buttons go to the next four") : "") + qsTr(". A locked channel keeps its knob on every page (three at most). Main Out can have a knob too: it turns Main Out in the mix the device is showing") + (panel.create ? qsTr(", Your mix or the Stream mix, and both while its two faders are linked.") : qsTr(", Your mix."))
             width: 330; height: implicitHeight
             Column {
                 spacing: 4

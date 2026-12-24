@@ -39,6 +39,8 @@ pub mod qobject {
         #[qproperty(bool, default_outputs)]
         /// The Voice chat mix is the computer's default mic.
         #[qproperty(bool, default_mic)]
+        /// Those two are put back when something else changes them.
+        #[qproperty(bool, keep_defaults)]
         /// The Beacn mic's level is put back when another app moves it.
         #[qproperty(bool, mic_level_lock)]
         /// The channels' extras at work now, by name, with commas between.
@@ -51,6 +53,8 @@ pub mod qobject {
         #[qproperty(QString, setup)]
         /// Channels fade when they're muted or unmuted.
         #[qproperty(bool, fade)]
+        /// Faders glide from one mixer setup to the next.
+        #[qproperty(bool, crossfade)]
         /// A bleep covers the mic now.
         #[qproperty(bool, bleeping)]
         /// New apps are sorted into channels by what they are.
@@ -164,6 +168,16 @@ pub mod qobject {
         #[qinvokable]
         fn set_fade_by_user(self: Pin<&mut SoundHub>, on: bool);
 
+        /// Turn the crossfade between mixer setups on or off.
+        #[qinvokable]
+        fn set_crossfade_by_user(self: Pin<&mut SoundHub>, on: bool);
+
+        /// The mixers to show one after another to go from one setup to
+        /// another: {"every": ms, "steps": [mixer, ...]}. Empty if either
+        /// doesn't read.
+        #[qinvokable]
+        fn crossfade_steps(self: &SoundHub, from: &QString, to: &QString) -> QString;
+
         /// Use another mixer setup, or delete the one in use. `mixer` is the
         /// mixer as it is now, only to keep: the sound changes when the page
         /// sends what it shows next. Gives the mixer to show, or "" if that
@@ -215,6 +229,16 @@ pub mod qobject {
         /// the one from before.
         #[qinvokable]
         fn set_default_mic_by_user(self: Pin<&mut SoundHub>, on: bool);
+
+        /// Keep putting the default output and mic chosen above back when
+        /// something else changes them.
+        #[qinvokable]
+        fn set_keep_defaults_by_user(self: Pin<&mut SoundHub>, on: bool);
+
+        /// Self-test only: change the default output (or mic) the way the
+        /// desktop's own sound settings would. False outside the self-test.
+        #[qinvokable]
+        fn selftest_outside_default(self: Pin<&mut SoundHub>, mic: bool, name: &QString) -> bool;
 
         /// The computer's default mic as PipeWire last reported it (for the
         /// self-test).
@@ -438,6 +462,7 @@ const NOT_FOUND: &str = "Lantern Audio couldn't find PipeWire, the sound system 
 const RESTART_FAILED: &str = "Your computer's sound couldn't be restarted from here. Log out and back in, and the change takes effect.";
 const EXTRAS_FAILED: &str = "The channels' EQ and other extras stopped working, so your sound goes straight through without them. Lantern Audio tries again in a minute.";
 const NOT_WRITTEN: &str = "Lantern Audio couldn't save its sound-device file in your home folder.";
+const KEEP_STOPPED: &str = "Something else on your computer keeps changing your default sound devices, so Lantern Audio stopped putting them back. Turn \"Keep putting them back\" off and on to try again.";
 
 pub struct SoundHubRust {
     state: QString,
@@ -447,6 +472,9 @@ pub struct SoundHubRust {
     update_pending: bool,
     default_outputs: bool,
     default_mic: bool,
+    keep_defaults: bool,
+    /// How the defaults have been put back lately (see `sg::KeepDefaults`).
+    keep: sg::KeepDefaults,
     sort_apps: bool,
     mic_level_lock: bool,
     extras: QString,
@@ -454,6 +482,7 @@ pub struct SoundHubRust {
     setups_json: QString,
     setup: QString,
     fade: bool,
+    crossfade: bool,
     bleeping: bool,
     /// Who holds it now, one bit each.
     bleepers: u8,
@@ -504,6 +533,8 @@ impl Default for SoundHubRust {
             update_pending: false,
             default_outputs: saved.default_outputs,
             default_mic: saved.default_mic,
+            keep_defaults: saved.keep_defaults,
+            keep: sg::KeepDefaults::default(),
             sort_apps: saved.sort_apps,
             mic_level_lock: saved.mic_level_lock,
             extras: QString::default(),
@@ -511,6 +542,7 @@ impl Default for SoundHubRust {
             setups_json: QString::from(&json!(saved.setups.names()).to_string()),
             setup: QString::from(&saved.setups.active()),
             fade: saved.fade,
+            crossfade: saved.crossfade,
             bleeping: false,
             bleepers: 0,
             bleeps: Vec::new(),
@@ -1185,6 +1217,9 @@ impl qobject::SoundHub {
                 self.as_mut().send(job);
             }
         }
+        if loaded && enabled {
+            self.as_mut().keep_defaults_in_place();
+        }
         if first || mic_before != mic_after || listen_before != listen_after || port_before != port_after {
             // PipeWire was read for the first time (the file now gets the
             // real mic and listening device), or the Beacn mic or the
@@ -1592,6 +1627,18 @@ impl qobject::SoundHub {
         self.send(job);
     }
 
+    pub fn set_crossfade_by_user(mut self: Pin<&mut Self>, on: bool) {
+        self.as_mut().rs().saved.crossfade = on;
+        self.as_mut().set_crossfade(on);
+        self.save();
+    }
+
+    pub fn crossfade_steps(&self, from: &QString, to: &QString) -> QString {
+        let (Some(a), Some(b)) = (read_mixer(from), read_mixer(to)) else { return QString::default() };
+        let steps: Vec<_> = sg::crossfade(&a, &b).iter().map(Mixer::to_json).collect();
+        QString::from(&json!({ "every": sg::CROSSFADE_STEP.as_millis() as u64, "steps": steps }).to_string())
+    }
+
     fn setups_changed(mut self: Pin<&mut Self>) {
         let s = &self.rust().saved.setups;
         let (names, at) = (QString::from(&json!(s.names()).to_string()), QString::from(&s.active()));
@@ -1698,6 +1745,7 @@ impl qobject::SoundHub {
             Change::Default(self.rust().saved.previous_default.clone())
         };
         self.as_mut().rs().saved.default_outputs = on;
+        self.as_mut().keep_afresh();
         self.save();
         self.as_mut().set_default_outputs(on);
         if on || put_back {
@@ -1719,11 +1767,68 @@ impl qobject::SoundHub {
             Change::DefaultMic(self.rust().saved.previous_mic.clone())
         };
         self.as_mut().rs().saved.default_mic = on;
+        self.as_mut().keep_afresh();
         self.save();
         self.as_mut().set_default_mic(on);
         if on || put_back {
             self.send(Job::Change(change));
         }
+    }
+
+    pub fn set_keep_defaults_by_user(mut self: Pin<&mut Self>, on: bool) {
+        // Off and on again always starts afresh.
+        self.as_mut().keep_afresh();
+        if on == self.rust().saved.keep_defaults {
+            self.as_mut().set_keep_defaults(on);
+            return;
+        }
+        self.as_mut().rs().saved.keep_defaults = on;
+        self.save();
+        self.as_mut().set_keep_defaults(on);
+        if on {
+            // Look now rather than at the next slow look.
+            self.as_mut().keep_defaults_in_place();
+            self.send(Job::Look);
+        }
+    }
+
+    /// Forget the tries so far, and the note about having stopped.
+    fn keep_afresh(mut self: Pin<&mut Self>) {
+        self.as_mut().rs().keep = sg::KeepDefaults::default();
+        if self.problem().to_string() == crate::lang::t(KEEP_STOPPED) {
+            self.as_mut().set_problem(QString::default());
+        }
+    }
+
+    /// "Keep putting them back": put back what something else changed.
+    fn keep_defaults_in_place(mut self: Pin<&mut Self>) {
+        let s = &self.rust().saved;
+        if !s.keep_defaults || !*self.enabled() {
+            return;
+        }
+        let output = (s.default_outputs && s.has_channel(SYSTEM)).then(|| pw_config::channel_node(SYSTEM));
+        let mic = s.default_mic.then(|| pw_config::mix_mic_node(VOICE_CHAT));
+        let mut keep = std::mem::take(&mut self.as_mut().rs().keep);
+        let (changes, gave_up) = keep.plan(&self.rust().graph, output.as_deref(), mic.as_deref(), Instant::now());
+        self.as_mut().rs().keep = keep;
+        for c in changes {
+            log::info!("putting back the {} Lantern Audio was asked to keep", c.kind());
+            self.as_mut().send(Job::Change(c));
+        }
+        if gave_up {
+            log::warn!("something keeps changing the default sound devices; no longer putting them back");
+            self.as_mut().set_problem(QString::from(&crate::lang::t(KEEP_STOPPED)));
+        }
+    }
+
+    pub fn selftest_outside_default(mut self: Pin<&mut Self>, mic: bool, name: &QString) -> bool {
+        if !selftest() {
+            return false;
+        }
+        let name = Some(name.to_string()).filter(|n| !n.is_empty());
+        self.as_mut().send(Job::Change(if mic { Change::DefaultMic(name) } else { Change::Default(name) }));
+        self.send(Job::Look);
+        true
     }
 
     pub fn default_mic_now(&self) -> QString {
