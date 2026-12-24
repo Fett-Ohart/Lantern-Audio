@@ -2649,7 +2649,13 @@ mod tests {
         let mut was: Vec<f32> = watch.iter().map(|n| level(&mut p, n)).collect();
         assert_eq!((was[0], was[2]), (0.0, 0.0));
         let mut silent = vec!["system".to_string()];
-        let system = was[4];
+        // With Main Out muted, what goes into Your mix is muted too, so where
+        // System ends up is read from a mixer that was never muted.
+        let system = {
+            let (mut q, _) = loaded("climb-end");
+            sync(&mut q, &m);
+            level(&mut q, &watch[4])
+        };
         for turn in 0..60 {
             let g = parse(&p.dump().unwrap());
             let mic = g.beacn_mic().map(|n| n.name.clone());
