@@ -427,7 +427,7 @@ ApplicationWindow {
                             width: 74; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
                             // A longer word, or Console's capitals, get a little smaller rather than cut.
                             fontSizeMode: Text.HorizontalFit; minimumPixelSize: 8
-                            font.pixelSize: 11; font.letterSpacing: 0; text: navItem.modelData[1]
+                            font.pixelSize: 11; font.letterSpacing: 0; text: navItem.pageNo === 8 ? qsTr("Recording") : navItem.modelData[1]
                             color: navItem.on ? window.t.accent : window.t.dim
                         }
                         MouseArea { id: navArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: window.page = navItem.pageNo }

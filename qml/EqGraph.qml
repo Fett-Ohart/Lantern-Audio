@@ -25,6 +25,15 @@ Item {
     readonly property real fmax: 20000
     readonly property real dbRange: 15
     objectName: "eqgraph:" + prefix
+    // What the parts of a voice sound like, for a low, middle or high voice:
+    // [words, from Hz, to Hz]. Rough guides, as every voice is different.
+    property string voice: ""           // "", "low", "middle" or "high"
+    readonly property var zones: {
+        if (voice === "") return []
+        var up = voice === "low" ? 0.8 : voice === "high" ? 1.6 : 1.1
+        return [[qsTr("Rumble"), 20, 75 * up], [qsTr("Body"), 100 * up, 220 * up], [qsTr("Boxy"), 300 * up, 600 * up], [qsTr("Nasal"), 800 * up, 1300 * up],
+                [qsTr("Clear"), 2300, 4200], [qsTr("S sounds"), 5000, 8500], [qsTr("Air"), 10500, 17000]]
+    }
     implicitHeight: 230
 
     // The keyboard way in: Tab reaches the graph, Left and Right pick a
@@ -159,6 +168,21 @@ Item {
                 g.strokeStyle = on ? accent : grid; g.lineWidth = 2.5; g.stroke()
                 g.lineTo(width, height / 2); g.lineTo(0, height / 2); g.closePath()
                 g.globalAlpha = 0.12; g.fillStyle = on ? accent : grid; g.fill()
+            }
+        }
+        Repeater {
+            model: eq.zones
+            Item {
+                id: zone
+                required property var modelData
+                required property int index
+                x: eq.xOf(modelData[1]); width: eq.xOf(modelData[2]) - x; height: plot.height
+                Rectangle { anchors.fill: parent; color: eq.t.text; opacity: zone.index % 2 ? 0.045 : 0.07 }
+                Txt {
+                    objectName: "eqzone"
+                    anchors.horizontalCenter: parent.horizontalCenter; y: 6
+                    text: zone.modelData[0]; font.pixelSize: 11; color: eq.t.dim
+                }
             }
         }
         Repeater {

@@ -119,7 +119,7 @@ Panel {
         Column {
             x: 7; y: 6; spacing: 3
             Repeater {
-                model: s.ch.apps
+                model: s.idx === 1 ? s.ch.apps.slice(0, 1) : s.ch.apps
                 Txt { required property var modelData; required property int index
                     text: modelData; font.pixelSize: 11; font.weight: Font.DemiBold; width: 125; elide: Text.ElideRight
                     color: index === 0 && s.idx <= 1 ? s.t.accent : s.t.dim }

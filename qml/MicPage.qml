@@ -80,7 +80,7 @@ Item {
 
             Section {
                 title: qsTr("Mic"); group: "mic"
-                help: qsTr("Input gain is how much sound the mic picks up. To computer is how loud your voice goes to your computer.")
+                help: qsTr("Input gain is how much sound the mic picks up. To computer is how loud your voice goes to your computer. Hear your mic is how loud you hear your own voice in the mic's headphones.")
                 width: implicitWidth; height: implicitHeight
                 Column {
                     spacing: 10
@@ -89,11 +89,13 @@ Item {
                         spacing: 6
                         Knob { key: "mic.gain" }
                         Knob { key: "mic.output_gain"; label: qsTr("To computer") }
+                        // The same setting as on the Headphones page.
+                        Knob { key: "headphones.monitor" }
                     }
                     VoiceGuide {
                         id: guide
                         objectName: "guide"
-                        width: Math.max(240, micKnobs.width)
+                        width: Math.max(360, micKnobs.width)
                         // With two mics the meter hears the mixer's one, so
                         // it can't say anything about the other.
                         readonly property var mics: JSON.parse(SoundHub.mics_json || "[]")
@@ -165,7 +167,19 @@ Item {
                         EqPresets { which: "voice"
                             help: qsTr("Starting points for different voices. Picking one replaces the EQ below; Undo brings yours back. Change anything you like after.") }
                     }
-                    EqEditor { prefix: "eq"; width: eqSec.width - 28 }
+                    Row {
+                        spacing: 10
+                        Txt { text: qsTr("Show what's where for"); font.pixelSize: 11; color: page.t.dim; anchors.verticalCenter: parent.verticalCenter }
+                        Drop {
+                            id: voiceKind
+                            objectName: "voicekind"
+                            width: 150; currentIndex: 2
+                            model: [qsTr("Nothing"), qsTr("A low voice"), qsTr("A middle voice"), qsTr("A high voice")]
+                            Accessible.name: qsTr("Show what's where for")
+                        }
+                        Info { text: qsTr("Marks which part of the curve makes a voice sound boomy, nasal, clear and so on. It only helps you find your way and changes nothing. Every voice is a bit different."); name: "voicekind"; anchors.verticalCenter: parent.verticalCenter }
+                    }
+                    EqEditor { objectName: "voiceeq"; prefix: "eq"; width: eqSec.width - 28; voice: ["", "low", "middle", "high"][voiceKind.currentIndex] || "" }
                 }
             }
 

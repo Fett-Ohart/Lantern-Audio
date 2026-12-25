@@ -555,13 +555,15 @@ Item {
             st.knobHad = had
         })
         wait(); wait()
-        shot("midnight-knob-typing")
+        step("", function () { diagnostics.grab_window("midnight-knob-typing") })
+        wait()
         step("", function () {
             var k = find("knob:mic.gain")
             check("the box opens with the knob's number in it", k.typingOpen && k.typingText === k.text(10), k.typingText)
             diagnostics.key(Qt.Key_1); diagnostics.key(Qt.Key_5); diagnostics.key(Qt.Key_Return)
             check("typing a number and Enter sets it", near(k.value, 15), k.value)
             k.setValue(st.knobHad)
+            win.page = 2
         })
         wait()
         wait()
@@ -3964,6 +3966,20 @@ Item {
             win.width = 1464; win.height = 840
         })
         wait()
+
+        // The voice graph on the Mic page, with a pretend voice. Last of all,
+        // as it takes the graph's level over for good.
+        step("", function () { win.page = 3; st.pageItem(3).tab = 0; find("guide").level = 0.3 })
+        for (var vg = 0; vg < 45; vg++) step("", (function (n) { return function () { find("guide").level = 0.45 + 0.35 * Math.abs(Math.sin(n / 4)) } })(vg))
+        step("the voice graph", function () {
+            var g = find("guide")
+            check("the voice graph remembers the last seconds", shown(g) && g.past.length > 10, g.past.length)
+            check("it shows the loudest moment", /-1[0-9]/.test(find("voicepeak").text), find("voicepeak").text)
+            check("and says that's good", g.word === "good", g.word + " " + g.peak)
+            check("the EQ shows where parts of a voice are", shown(findIn(find("voiceeq"), "eqzone")))
+        })
+        shot("midnight-voice-graph")
+        step("", function () { var g = find("guide"); g.level = 1; check("too loud is said at once", g.word === "loud") })
 
         // Let the window finish starting before the first step.
         tick.start()
