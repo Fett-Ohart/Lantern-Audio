@@ -284,6 +284,12 @@ pub mod qobject {
         #[qinvokable]
         fn beacn_mic(self: &SoundHub, serial: &QString) -> QString;
 
+        /// Main Out's listening volume on the headphones of the Beacn device
+        /// with this serial (0 to 1, as the fader), whether or not Your mix
+        /// plays there now; -1 when they aren't there.
+        #[qinvokable]
+        fn level_on_beacn(self: &SoundHub, serial: &QString) -> f64;
+
         /// The device file as it is on disk (for the self-test).
         #[qinvokable]
         fn saved_config(self: &SoundHub) -> QString;
@@ -636,6 +642,12 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
     let mut cookie: Option<u64> = None;
     // The picked listening device is unplugged: Your mix waits in silence.
     let mut listen_gone = false;
+    // The device Your mix last played on (its name and node), and whether
+    // it has been looked at since the start: Your mix landing on another
+    // one, or on the same one back as a new node it isn't playing on yet,
+    // comes up from silence.
+    let mut heard_on: Option<(String, u32)> = None;
+    let mut heard_before = false;
     // Main Out's way out, who's picked and where it was to go, when planned:
     // looked at again right before it moves (see below).
     let mut listen_check: Option<(u32, Option<String>, Option<String>)> = None;
@@ -881,6 +893,24 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             if hushed() {
                 mixer.hush_mic();
             }
+            // Your mix on a device it wasn't playing on a moment ago (back
+            // after an unplug or a sleep, picked or not, or moved to
+            // another one): it starts from silence and comes up in small
+            // steps, never straight to its level. (The same device back as
+            // a new node the sound system already plays on at a level is
+            // left as it is.)
+            let now = device.as_ref().and_then(|d| graph.by_name(d).map(|n| (d.clone(), n.id)));
+            let same = now.as_ref().zip(heard_on.as_ref()).is_some_and(|(a, b)| a.0 == b.0);
+            let playing = graph
+                .by_name(&format!("{}listen.out", pw_config::PREFIX))
+                .is_some_and(|n| now.as_ref().is_some_and(|(d, _)| n.sends_to.contains(d)) && n.level.is_some_and(|l| l > 0.01));
+            if now.is_some() && now != heard_on && heard_before && !(same && playing) {
+                mixer.you[0] = 0.0;
+                climbing = Some(Instant::now());
+                climbs = 0;
+            }
+            heard_on = now;
+            heard_before = true;
             let listen = device;
             // Back after being unplugged: Your mix comes up from silence in
             // small steps, as anything that returns does.
@@ -1993,6 +2023,12 @@ impl qobject::SoundHub {
         QString::from(self.rust().graph.output_of(&serial.to_string()).map_or("", |n| n.name.as_str()))
     }
 
+    pub fn level_on_beacn(&self, serial: &QString) -> f64 {
+        let me = self.rust();
+        let Some(out) = me.graph.output_of(&serial.to_string()) else { return -1.0 };
+        f64::from(me.saved.listen().level(Some(&out.name), me.saved.mixer.you[0]))
+    }
+
     pub fn beacn_mic(&self, serial: &QString) -> QString {
         QString::from(self.rust().graph.mic_of(&serial.to_string()).map_or("", |n| n.name.as_str()))
     }
@@ -2214,6 +2250,10 @@ mod tests {
         next_reads: std::collections::VecDeque<bool>,
         log: Vec<crate::sound_graph::Change>,
         kept: Option<crate::sound_graph::Node>,
+        /// Moves of Your mix take this many reads to happen, as the real
+        /// sound system's can.
+        slow_moves: usize,
+        on_the_way: Vec<(usize, crate::sound_graph::Change)>,
     }
 
     const PHONES: &str = "alsa_output.usb-Beacn_Studio_LA0001-00.analog-stereo";
@@ -2238,11 +2278,30 @@ mod tests {
                 n.serial += 500;
                 self.p.graph.nodes.push(n);
             }
+            let due: Vec<crate::sound_graph::Change> = {
+                st.on_the_way.iter_mut().for_each(|(n, _)| *n = n.saturating_sub(1));
+                let (due, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut st.on_the_way).into_iter().partition(|(n, _)| *n == 0);
+                st.on_the_way = wait;
+                due.into_iter().map(|(_, c)| c).collect()
+            };
             drop(st);
+            for c in due {
+                let _ = self.p.apply(&c);
+            }
             self.p.dump()
         }
         fn apply(&mut self, c: &crate::sound_graph::Change) -> Result<(), String> {
-            self.state.lock().unwrap().log.push(c.clone());
+            let mut st = self.state.lock().unwrap();
+            st.log.push(c.clone());
+            if st.slow_moves > 0
+                && let crate::sound_graph::Change::Target { id, .. } = c
+                && self.p.graph.nodes.iter().any(|n| n.id == *id && n.name == "lantern_audio.listen.out")
+            {
+                let n = st.slow_moves;
+                st.on_the_way.push((n, c.clone()));
+                return Ok(());
+            }
+            drop(st);
             self.p.apply(c)
         }
         fn restart(&mut self) -> Result<(), String> {
@@ -2327,6 +2386,147 @@ mod tests {
         }).collect();
         assert!(levels.len() > 5 && levels[0] <= 0.06, "Main Out should start from silence: {levels:?}");
         assert!(levels.windows(2).all(|w| w[1] <= w[0] + 0.051), "and come up in small steps: {levels:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The app's own message for Your mix, nothing picked: the mixer's
+    /// level belongs to `level_of`.
+    fn nothing_picked(level_of: &str, you: f32, levels: &[(&str, f32)]) -> super::Job {
+        let mut j = sync(false);
+        if let super::Job::Sync { mixer, listen, .. } = &mut j {
+            mixer.you[0] = you;
+            *listen = crate::sound_graph::Listen { on: None, level_of: Some(level_of.into()), levels: levels.iter().map(|(k, v)| (k.to_string(), *v)).collect() };
+        }
+        j
+    }
+
+    /// Main Out's levels in the log since it moved onto `device`, and whether
+    /// each step from silence was small.
+    fn levels_after_moving_to(state: &std::sync::Arc<std::sync::Mutex<PlugState>>, out: u32, device: &str) -> Vec<f32> {
+        use crate::sound_graph::Change;
+        let log = state.lock().unwrap().log.clone();
+        let from = log.iter().rposition(|c| matches!(c, Change::Target { id, to } if *id == out && to == device)).expect("moved there");
+        // A level set right before the move counts too: it's heard there.
+        let start = log[..from].iter().rposition(|c| matches!(c, Change::Level { id, .. } if *id == out)).filter(|i| from - i <= 1).unwrap_or(from);
+        log[start..].iter().filter_map(|c| match c {
+            Change::Level { id, level } if *id == out => Some(*level),
+            _ => None,
+        }).collect()
+    }
+
+    fn small_steps(levels: &[f32], to: f32) {
+        assert!(levels.first().is_some_and(|l| *l <= 0.06), "starts from (near) silence: {levels:?}");
+        assert!(levels.windows(2).all(|w| w[1] - w[0] <= 0.051), "small steps: {levels:?}");
+        assert!(levels.iter().all(|l| *l <= to + 0.001), "never above its level: {levels:?}");
+        assert!(levels.last().is_some_and(|l| (l - to).abs() < 0.01), "gets back to its level: {levels:?}");
+    }
+
+    #[test]
+    fn picked_headphones_back_after_an_unplug_come_up_in_small_steps() {
+        let (jobs, reports, state, dir) = plugs("back-picked");
+        let level = |r: &super::Report| r.graph.as_ref().and_then(|g| g.by_name("lantern_audio.listen.out")).and_then(|n| n.level);
+        let mut job = listen_on_phones();
+        if let super::Job::Sync { mixer, .. } = &mut job {
+            mixer.you[0] = 0.8;
+        }
+        let again = || {
+            let mut j = listen_on_phones();
+            if let super::Job::Sync { mixer, .. } = &mut j {
+                mixer.you[0] = 0.8;
+            }
+            j
+        };
+        jobs.send(job).unwrap();
+        let out = main_out_id(&reports);
+        assert!(wait_for(&reports, |r| level(r).is_some_and(|l| (l - 0.8).abs() < 0.01)));
+        state.lock().unwrap().gone = true;
+        jobs.send(again()).unwrap();
+        assert!(wait_for(&reports, |r| level(r).is_some_and(|l| l < 0.01)));
+        state.lock().unwrap().gone = false;
+        jobs.send(again()).unwrap();
+        assert!(wait_for(&reports, |r| main_out(r) == Some(vec![PHONES.into()])));
+        assert!(wait_for(&reports, |r| level(r).is_some_and(|l| (l - 0.8).abs() < 0.01)), "back to its level");
+        small_steps(&levels_after_moving_to(&state, out, PHONES), 0.8);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn with_nothing_picked_your_mix_comes_up_in_small_steps_wherever_it_goes() {
+        const SPEAKERS: &str = "alsa_output.pci-0000_00_1f.3.analog-stereo";
+        let (jobs, reports, state, dir) = plugs("back-unpicked");
+        let level = |r: &super::Report| r.graph.as_ref().and_then(|g| g.by_name("lantern_audio.listen.out")).and_then(|n| n.level);
+        jobs.send(nothing_picked(PHONES, 0.8, &[])).unwrap();
+        let out = main_out_id(&reports);
+        assert!(wait_for(&reports, |r| level(r).is_some_and(|l| (l - 0.8).abs() < 0.01)));
+        // Unplugged: it goes to the speakers (as the desktop would), at
+        // their own level and from silence.
+        state.lock().unwrap().gone = true;
+        jobs.send(nothing_picked(PHONES, 0.8, &[])).unwrap();
+        assert!(wait_for(&reports, |r| main_out(r) == Some(vec![SPEAKERS.into()])));
+        jobs.send(nothing_picked(SPEAKERS, 0.5, &[(PHONES, 0.8)])).unwrap();
+        assert!(wait_for(&reports, |r| level(r).is_some_and(|l| (l - 0.5).abs() < 0.01)));
+        small_steps(&levels_after_moving_to(&state, out, SPEAKERS), 0.5);
+        // Back: to the headphones, from silence up to their own level.
+        state.lock().unwrap().gone = false;
+        jobs.send(nothing_picked(SPEAKERS, 0.5, &[(PHONES, 0.8)])).unwrap();
+        assert!(wait_for(&reports, |r| main_out(r) == Some(vec![PHONES.into()])));
+        jobs.send(nothing_picked(PHONES, 0.8, &[(SPEAKERS, 0.5)])).unwrap();
+        assert!(wait_for(&reports, |r| level(r).is_some_and(|l| (l - 0.8).abs() < 0.01)));
+        small_steps(&levels_after_moving_to(&state, out, PHONES), 0.8);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_slow_move_never_makes_up_the_steps_it_held_back() {
+        const SPEAKERS: &str = "alsa_output.pci-0000_00_1f.3.analog-stereo";
+        let (jobs, reports, state, dir) = plugs("back-slow");
+        let level = |r: &super::Report| r.graph.as_ref().and_then(|g| g.by_name("lantern_audio.listen.out")).and_then(|n| n.level);
+        jobs.send(nothing_picked(PHONES, 0.8, &[])).unwrap();
+        let out = main_out_id(&reports);
+        assert!(wait_for(&reports, |r| level(r).is_some_and(|l| (l - 0.8).abs() < 0.01)));
+        state.lock().unwrap().slow_moves = 6;
+        state.lock().unwrap().gone = true;
+        jobs.send(nothing_picked(PHONES, 0.8, &[])).unwrap();
+        assert!(wait_for(&reports, |r| main_out(r) == Some(vec![SPEAKERS.into()])));
+        jobs.send(nothing_picked(SPEAKERS, 0.5, &[(PHONES, 0.8)])).unwrap();
+        assert!(wait_for(&reports, |r| level(r).is_some_and(|l| (l - 0.5).abs() < 0.01)));
+        state.lock().unwrap().gone = false;
+        jobs.send(nothing_picked(SPEAKERS, 0.5, &[(PHONES, 0.8)])).unwrap();
+        assert!(wait_for(&reports, |r| main_out(r) == Some(vec![PHONES.into()])));
+        jobs.send(nothing_picked(PHONES, 0.8, &[(SPEAKERS, 0.5)])).unwrap();
+        assert!(wait_for(&reports, |r| level(r).is_some_and(|l| (l - 0.8).abs() < 0.01)));
+        // Every level heard on the headphones, from when they really
+        // got Your mix.
+        use crate::sound_graph::Change;
+        let log = state.lock().unwrap().log.clone();
+        let asked = log.iter().rposition(|c| matches!(c, Change::Target { id, to } if *id == out && to == PHONES)).unwrap();
+        let levels: Vec<f32> = log[asked..].iter().filter_map(|c| match c { Change::Level { id, level } if *id == out => Some(*level), _ => None }).collect();
+        assert!(levels.windows(2).all(|w| w[1] - w[0] <= 0.051), "small steps even after a slow move: {levels:?}");
+        assert!(levels.first().is_some_and(|l| *l <= 0.06), "{levels:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn picked_headphones_that_arrive_after_the_start_come_up_in_small_steps() {
+        let (jobs, reports, state, dir) = plugs("late");
+        // Not there yet when Lantern Audio starts.
+        state.lock().unwrap().gone = true;
+        let level = |r: &super::Report| r.graph.as_ref().and_then(|g| g.by_name("lantern_audio.listen.out")).and_then(|n| n.level);
+        let job = || {
+            let mut j = listen_on_phones();
+            if let super::Job::Sync { mixer, .. } = &mut j {
+                mixer.you[0] = 0.8;
+            }
+            j
+        };
+        jobs.send(job()).unwrap();
+        assert!(wait_for(&reports, |r| level(r).is_some_and(|l| l < 0.01)), "silent while they're not there");
+        state.lock().unwrap().log.clear();
+        state.lock().unwrap().gone = false;
+        jobs.send(job()).unwrap();
+        let out = main_out_id(&reports);
+        assert!(wait_for(&reports, |r| level(r).is_some_and(|l| (l - 0.8).abs() < 0.01)), "up to its level");
+        small_steps(&levels_after_moving_to(&state, out, PHONES), 0.8);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

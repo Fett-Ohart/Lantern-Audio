@@ -1525,7 +1525,9 @@ pub fn plan_port_level(g: &Graph, m: &Mixer, out_mix: Option<usize>) -> Vec<Chan
         if muted && n.muted != Some(true) {
             out.push(Change::Mute { id: n.id, on: true });
         }
-        if !close(n.level, level) {
+        // (Any other mix: only a level Lantern Audio set for the stream is
+        // put back. Nothing is touched where nothing was set.)
+        if (out_mix == Some(1) || n.level.is_some()) && !close(n.level, level) {
             out.push(Change::Level { id: n.id, level });
         }
         if !muted && n.muted == Some(true) {
@@ -3393,8 +3395,10 @@ mod tests {
         }
         // Another mix goes out as it is.
         m.stream_muted[0] = true;
-        apply_all(&mut p, &plan_port_level(&parse(&p.dump().unwrap()), &m, Some(1)));
-        apply_all(&mut p, &plan_port_level(&parse(&p.dump().unwrap()), &m, Some(2)));
+        let c = plan_port_level(&parse(&p.dump().unwrap()), &m, Some(1));
+        apply_all(&mut p, &c);
+        let c = plan_port_level(&parse(&p.dump().unwrap()), &m, Some(2));
+        apply_all(&mut p, &c);
         assert_eq!(port(&mut p), (Some(1.0), Some(false)));
         assert!(plan_port_level(&parse(&p.dump().unwrap()), &m, Some(2)).is_empty());
     }

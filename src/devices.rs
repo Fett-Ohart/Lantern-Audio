@@ -157,9 +157,16 @@ fn save_before(path: &std::path::Path, serial: &str, s: &crate::beacn_model::Dev
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
+    // It names the device's serial: readable by this user only, and never
+    // written through a link left in its place.
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
     let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, j.to_string())?;
-    std::fs::File::open(&tmp)?.sync_all()?;
+    let _ = std::fs::remove_file(&tmp);
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+    f.write_all(j.to_string().as_bytes())?;
+    f.sync_all()?;
+    drop(f);
     std::fs::rename(&tmp, path)
 }
 
@@ -319,6 +326,27 @@ mod tests {
         assert_eq!(load_before(&path, DeviceKind::Mic), Some(("AB12".into(), s)));
         assert_eq!(load_before(&path, DeviceKind::Studio), None);
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn the_kept_settings_are_readable_by_this_user_only() {
+        use crate::device_api::DeviceKind;
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("lantern-before-mode-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let path = d.join("check-before.json");
+        // One left from before, readable by anyone, is replaced.
+        std::fs::write(&path, "{}").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        // And a link left where the temporary file goes leads nowhere.
+        let victim = d.join("victim");
+        std::fs::write(&victim, "mine").unwrap();
+        std::os::unix::fs::symlink(&victim, path.with_extension("tmp")).unwrap();
+        let s = crate::beacn_model::DeviceSettings::new(DeviceKind::Mic, beacn_lib::version::VersionNumber(1, 3, 0, 0));
+        save_before(&path, "AB12", &s).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "mine");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

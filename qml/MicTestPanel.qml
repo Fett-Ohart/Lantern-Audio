@@ -19,9 +19,16 @@ Column {
     Component.onDestruction: MicTest.forget()
     Connections { target: DeviceHub; function onCurrent_idChanged() { MicTest.forget() } }
     Connections { target: Qt.application; function onAboutToQuit() { MicTest.forget() } }
-    Timer { interval: 50; repeat: true; running: mt.recording || mt.playing; onTriggered: MicTest.tick() }
+    Timer { interval: 50; repeat: true; running: mt.recording || mt.playing; onTriggered: { if (mt.playing) mt.level(); MicTest.tick() } }
 
-    function record() { gainAt = gainNow; MicTest.record(SoundHub.beacn_mic(DeviceHub.current_serial()), SoundHub.beacn_output(DeviceHub.current_serial()), DeviceHub.current_id.indexOf("demo:") === 0) }
+    // A recording is never played louder than Main Out's listening volume.
+    // (Main Out's level on the Beacn's own headphones, where it plays.)
+    function level() {
+        var l = SoundHub.level_on_beacn(DeviceHub.current_serial())
+        MicTest.listening_level(l >= 0 ? l : MixState.chans.get(0).you)
+    }
+    function play(which) { mt.level(); MicTest.play(which) }
+    function record() { mt.level(); gainAt = gainNow; MicTest.record(SoundHub.beacn_mic(DeviceHub.current_serial()), SoundHub.beacn_output(DeviceHub.current_serial()), DeviceHub.current_id.indexOf("demo:") === 0) }
 
     Row {
         spacing: 8
@@ -36,14 +43,14 @@ Column {
             visible: MicTest.takes > 0; enabled: !mt.recording
             readonly property bool on: mt.playing && MicTest.playing === 0
             text: on ? qsTr("Stop") : qsTr("Play")
-            onClicked: on ? MicTest.stop() : MicTest.play(0)
+            onClicked: on ? MicTest.stop() : mt.play(0)
         }
         PillButton {
             objectName: "mictest:old"
             visible: MicTest.takes > 1; enabled: !mt.recording
             readonly property bool on: mt.playing && MicTest.playing === 1
             text: on ? qsTr("Stop") : qsTr("Play the one before")
-            onClicked: on ? MicTest.stop() : MicTest.play(1)
+            onClicked: on ? MicTest.stop() : mt.play(1)
         }
     }
     Rectangle {
@@ -93,6 +100,7 @@ Column {
             : MicTest.suggest > 0 && mt.gainAt >= mt.gain.max && MicTest.level !== "silent" ? qsTr("You're a bit quiet, and the gain is already at its most. Sit closer to the mic, then record again.")
             : MicTest.takes === 0 ? qsTr("Talk normally for 10 seconds. Lantern Audio then plays it back and suggests your input gain.")
             : MicTest.suggest > 0 && MicTest.level !== "silent" ? qsTr("You're a bit quiet. Turn the gain up, then record again to check.")
+            : MicTest.level === "loud" && !mt.playing ? qsTr("That's too loud in places. Turn the gain down and record again, or press Play to hear it.")
             : MicTest.suggest < 0 ? qsTr("You're a bit loud. Turn the gain down, then record again to check.")
             : MicTest.level === "silent" ? qsTr("That one is silent. Check that nothing else has muted your mic.")
             : MicTest.level === "quiet" ? qsTr("That's very quiet. Try more input gain, or sit closer to the mic.")

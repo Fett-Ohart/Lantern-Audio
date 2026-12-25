@@ -4263,7 +4263,7 @@ mod tests {
             steps += 1;
         }
         assert!(!h.ramping(), "the rise stopped");
-        let at = |h: &Hub, nth: usize| h.shown_profiles().active().values(Place { kind: DeviceKind::Mic, nth }).iter().find(|(k, _)| k == level).map(|(_, v)| *v);
+        let at = |h: &Hub, nth: u8| h.shown_profiles().active().values(Place { kind: DeviceKind::Mic, nth }).iter().find(|(k, _)| k.as_str() == level).map(|(_, v)| *v);
         assert_eq!(at(&h, 1), Some(-40.0), "the first Mic's own level is left alone");
         assert_eq!(at(&h, 2), Some(-40.0), "the second one keeps what it really holds");
     }
