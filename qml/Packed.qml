@@ -30,10 +30,11 @@ Item {
     }
     // (A timer, not Qt.callLater: that one still calls after the page is gone.)
     Timer { id: soon; interval: 0; onTriggered: pack.place() }
-    function again() { soon.restart() }
-    onWidthChanged: again()
+    onWidthChanged: soon.restart()
+    // (Straight to the timer: a function of this file would still be called
+    // while the window is taken down, when the file's own names are gone.)
     Component.onCompleted: {
-        for (let i = 0; i < pack.children.length; i++) { const c = pack.children[i]; c.widthChanged.connect(again); c.heightChanged.connect(again); c.visibleChanged.connect(again) }
+        for (let i = 0; i < pack.children.length; i++) { const c = pack.children[i]; c.widthChanged.connect(soon.restart); c.heightChanged.connect(soon.restart); c.visibleChanged.connect(soon.restart) }
         place()
     }
 }

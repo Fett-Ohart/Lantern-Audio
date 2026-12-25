@@ -134,7 +134,13 @@ fn mine() -> Result<(), String> {
     }
     crate::app_settings::ask_about_sound_again();
     crate::pw_config::remove_at(&file).map_err(|e| e.to_string())?;
-    if session { tools.restart() } else { Ok(()) }
+    // (Everything is put back by now; without the restart it's heard at the
+    // next login.)
+    if session && let Err(e) = tools.restart() {
+        log::warn!("restarting the sound: {e}");
+        println!("Log out and in again to finish.");
+    }
+    Ok(())
 }
 
 pub fn run(who: Option<&str>) -> i32 {

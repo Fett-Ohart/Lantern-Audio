@@ -637,8 +637,9 @@ ApplicationWindow {
                 property bool testing: false        // the self-test opens it
                 visible: testing || (!settings.sound_asked && !settings.demo && !diagnostics.selftest && window.tourSeen
                                      && (stage !== "ask" || SoundHub.state === "off"))
-                onYes: settings.set_login_start(true)
-                onFinished: { window.focusPast(soundOffer); testing = false; settings.sound_asked = true; settings.save() }
+                property bool startedLogin: false  // it wasn't on before the yes
+                onYes: { startedLogin = !settings.start_at_login; settings.set_login_start(true) }
+                onFinished: (on) => { if (!on && startedLogin) settings.set_login_start(false); startedLogin = false; window.focusPast(soundOffer); testing = false; settings.sound_asked = true; settings.save() }
             }
 
             // The look round the app, the first time its window opens.

@@ -349,7 +349,7 @@ fn objects(dump: &str) -> Option<Vec<Value>> {
         for o in list.ok()? {
             let Some(id) = o.get("id").and_then(|v| v.as_u64()) else { continue };
             match at.get(&id) {
-                Some(&i) => all[i] = o,
+                Some(&i) => newer(&mut all[i], o),
                 None => {
                     at.insert(id, all.len());
                     all.push(o);
@@ -359,6 +359,27 @@ fn objects(dump: &str) -> Option<Vec<Value>> {
     }
     all.retain(|o| !matches!(o.get("info"), Some(Value::Null)));
     Some(all)
+}
+
+/// What pw-dump said again about an object it had already printed. The later
+/// word wins, but a part it leaves out (such as the params, when only the
+/// state changed) stays as it was. Another type under the same number is
+/// another object.
+fn newer(old: &mut Value, new: Value) {
+    let same = old.get("type") == new.get("type") || new.get("type").is_none();
+    match (old.as_object_mut(), new) {
+        (Some(o), Value::Object(n)) if same => {
+            for (k, v) in n {
+                match (o.get_mut(&k).filter(|_| k == "info").and_then(Value::as_object_mut), v) {
+                    (Some(info), Value::Object(more)) => info.extend(more),
+                    (_, v) => {
+                        o.insert(k, v);
+                    }
+                }
+            }
+        }
+        (_, new) => *old = new,
+    }
 }
 
 /// Read `pw-dump`'s output. Anything odd in it is skipped, never trusted.
@@ -3089,6 +3110,15 @@ mod tests {
         assert!(look(&mut p, &m).2.is_empty());
     }
 
+    #[test]
+    fn a_part_left_out_the_second_time_stays_known() {
+        let first = r#"[{"id":5,"type":"PipeWire:Interface:Node","info":{"state":"idle","props":{"node.name":"a"}}},{"id":6,"type":"PipeWire:Interface:Node","info":{"props":{"node.name":"gone"}}},{"id":7,"type":"PipeWire:Interface:Node","info":{"props":{"node.name":"old"}}}]"#;
+        let then = r#"[{"id":5,"type":"PipeWire:Interface:Node","info":{"state":"running"}},{"id":6,"info":null},{"id":7,"type":"PipeWire:Interface:Link","info":{"state":"active"}}]"#;
+        let all = objects(&format!("{first}\n{then}")).unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0]["info"], json!({"state": "running", "props": {"node.name": "a"}}));
+        assert_eq!(all[1]["info"], json!({"state": "active"}), "another object under the same number starts afresh");
+    }
     #[test]
     fn a_default_picked_since_is_never_put_back() {
         let (ours, before) = (pw_config::mix_mic_node(2), Some("alsa_input.webcam"));

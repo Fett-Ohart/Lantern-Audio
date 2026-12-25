@@ -35,7 +35,7 @@ which receives test sounds (see `LINK-TEST.md`).
 | Test sounds (`test_sound.rs`) | Done: test tones, an original music loop, and a left-then-right beep. The receiver checks every block sample for sample. |
 | Lantern Link test app (`crates/lantern-link-tester`) | Done: Windows and Linux builds, with the real lock (a fresh key each run). Receives, plays (Windows sound, or the first of `pacat`/`aplay`/`pw-play` on Linux), shows delay and gaps, saves a report that says how the link was locked. The Linux build is one self-contained file (musl) and opens its own terminal window when double-clicked. Tested locked against Lantern Audio on Linux and under Wine 9 (Dec 16 2026): every block arrived exactly. Expected to work on real Windows; to confirm at the end. See `LINK-TEST.md`. |
 | Lantern Audio side, test (`src/link_net.rs`, Link page) | Done: "Test with a PC somewhere else" (in demo mode) lets the test app connect, pair and receive a test sound. |
-| Lantern Audio side, real (`src/link_live.rs`, "Your PCs at home" on the Link page) | Done and tested between two copies on one PC: PCs running Lantern Audio find each other on the home network, pair once with a code and find each other again by themselves after that. For each paired PC you pick Sends to it, Receives from it, Both or Off, and which mix to send (Stream mix, Your mix or Voice chat mic). Sound only goes when the other PC is set to receive it there, so a PC set to Off or Sends to it gets nothing, and a new pairing (Sends to it on both sides) sends nothing until one side picks Receive or Both. The Stream mix is read from its mic, after Main Out's Stream fader and mute, so a muted Stream mix sends silence. Sound you receive plays out of its own device, "Lantern Link: from" and the other PC's name. Addresses stay hidden until Show. Pairings are kept in `~/.config/lantern-audio/link-pcs.json` (0600: each PC's name, public key, last home address and your choices; no secrets). Not yet tried between two real PCs. |
+| Lantern Audio side, real (`src/link_live.rs`, "Your PCs at home" on the Link page) | Done and tested between two copies on one PC: PCs running Lantern Audio find each other on the home network, pair once with a code and find each other again by themselves after that. For each paired PC you pick Sends to it, Receives from it, Both or Off, and which mix to send (Stream mix, Your mix or Voice chat mic). Sound only goes when the other PC is set to receive it there, so a PC set to Off or Sends to it gets nothing, and a new pairing (Sends to it on both sides) sends nothing until one side picks Receive or Both. The Stream mix is read from its mic, after Main Out's Stream fader and mute, so a muted Stream mix sends silence. Sound you receive plays on the device you listen on, with its own volume and mute, and is also there as its own device, "Lantern Link: from" and the other PC's name, for OBS or a voice chat. It is never part of a mix, so it can't travel back. "Off" ends the connection to that PC and tells it so; it stays paired and doesn't come back by itself. Addresses stay hidden until Show. Pairings are kept in `~/.config/lantern-audio/link-pcs.json` (0600: each PC's name, public key, last home address and your choices; no secrets). First tried between two real PCs on Dec 25 2026 (Linux Mint and a Windows laptop); the repairs from that try are checked in a test PipeWire. |
 | Demo (`src/link_demo.rs`, Link page) | Done: "This PC", a pretend "Streaming PC" and a pretend stranger on one PC. |
 | Two separate copies (`tests/link_two_copies.rs`) | Done: two processes pair (one wrong code first) and send one second of sound each way at real speed. |
 | Sound in and out (PipeWire, `src/link_audio.rs`) | Done and checked in a test PipeWire: a Lantern mix read in 5 ms blocks, and Link sound played out of its own device. |
@@ -93,6 +93,18 @@ Later: very gently speeding up or slowing down playback so the two sound
 cards' small clock differences never build up over hours (the long test run
 measures how big that drift is).
 
+## Playing it on the computer
+
+PipeWire is asked for pieces of 1024 frames (about 21 ms). Asking for much
+smaller ones made the whole computer's sound run at that pace, which a busy
+PC can't always keep up with: the sound crackled on both ends. The player
+keeps about 35 ms in store, more after it ran dry once, and takes or leaves a
+single frame now and then so two sound cards' clocks can't drift apart.
+
+Before it is heard, received sound passes a guard (`loud.rs`): peaks are held
+just below full, and if it stays very loud for most of a second it stops,
+with a plain message and "Play again".
+
 ## Sound format
 
 48,000 samples a second, 2 channels, 16-bit, in blocks of 240 frames (5 ms).
@@ -113,6 +125,10 @@ fake. The flag bits:
 - bit 0, "unlocked is fine": its "Lock the sound" switch is off. Sound goes
   unlocked only when both PCs said so and they're on the home network; the
   receiver checks both switches before taking an unlocked block.
+- bit 2, "switched off": the person set this PC to Off there, or closed Link.
+  The sender lets go of the session after it, and the receiver shows "Not
+  connected" at once instead of waiting for the silence. An older copy
+  ignores the bit and notices the silence.
 - bit 1, "send me your sound": it plays this PC's sound (its way for this PC
   is Receives from it or Both, or it's the test app receiving). Without it
   nothing is sent, locked or not.

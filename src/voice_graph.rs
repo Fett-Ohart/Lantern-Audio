@@ -250,5 +250,6 @@ mod tests {
         let v = VoiceGraph::new("no.such.mic");
         std::thread::sleep(Duration::from_secs(1));
         assert_eq!(v.now().0, Heard::Nothing, "no mic, no picture");
+        println!("VOICE PASSED");
     }
 }

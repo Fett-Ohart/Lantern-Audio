@@ -27,14 +27,12 @@ Linux.
 > Lantern Audio itself.
 
 > **Early version.** The **Beacn Mic is tested on real hardware**: finding
-> it, reading all its settings, changing them, and the Mic keeping them.
-> **Everything else is tested with simulated devices** so far: the Studio, Mix
-> and Mix Create, and firmware backups. They're made to work as well as we can
-> check without the real thing, and every screen works in demo mode too.
-> Lantern Link has already worked between two real Linux PCs
-> (see below). Lantern Audio doesn't update firmware; it can only back it up
-> and (very experimental) put your own backup back. See
-> [Known issues](#known-issues) for what's still open, and
+> it, reading all its settings, changing them, and the Mic keeping them. It
+> matched what we expected from the simulated one almost exactly.
+> **The Studio, Mix and Mix Create are tested with simulated devices** so
+> far. We expect the same of them, but surprises are possible. Every screen
+> works in demo mode too. Lantern Audio doesn't back up or update firmware.
+> See [Known issues](#known-issues) for what's still open, and
 > [How to help](#how-to-help) if you'd like to pitch in.
 
 ## Handy extras
@@ -50,6 +48,8 @@ Linux.
   control Lantern Audio" in Settings, then `lantern-audio do mic toggle`.
   `lantern-audio do help` lists the rest. It works only for you, on this PC,
   and never over the network.
+- **Each app's own loudness and mute**, on the Mixer's Apps tab. Your
+  computer remembers them for the app; the channel's fader comes on top.
 - **Sorting apps into channels** by what they are, if you turn it on. Moving
   one yourself always wins.
 - **Keep my mic's level**, for when other apps keep turning it down, and a
@@ -87,7 +87,7 @@ your PCs, for example from the PC with your Beacn gear to a streaming PC, and
 back the other way too. It's made for Lantern Audio and comes built into it.
 It's also designed to work on its own for other uses: the standalone
 Lantern Link app is being built in its own repo,
-[Lantern-Link](https://github.com/Fett-Ohart/Lantern-Link) (no download yet).
+[Lantern-Link](https://github.com/Fett-Ohart/Lantern-Link).
 
 - **Built in:** it's part of Lantern Audio, on its own page. There is no
   separate program to install on Linux.
@@ -102,9 +102,16 @@ Lantern Link app is being built in its own repo,
   read, and PCs you paired over the internet stay saved for next time.
 - **Your pick for each PC:** send to it, receive from it, both, or off, and
   which mix to send (Stream mix, Your mix or Voice chat mic; sending a mix
-  needs Lantern's sound devices turned on in Settings). Sound you receive
-  shows up as its own sound device, so OBS or your voice chat app can use it
-  like a mic.
+  needs Lantern's sound devices turned on in Settings). "Off" ends the
+  connection to that one PC, and it stays paired for next time.
+- **Heard where you listen:** sound from another PC plays on the device you
+  listen on, with its own volume and mute, and is never sent back to the PC
+  it came from. It also shows up as its own sound device, so OBS or your
+  voice chat app can use it like a mic.
+- **Careful with your ears:** if what arrives is suddenly far too loud,
+  Lantern Link holds it down, and stops playing it if it stays that way. One
+  press plays it again.
+- **See how it's doing:** the delay right now and moving bars for each PC.
 - **Locked:** pairing uses SPAKE2, so the code itself never goes over the
   network, and Noise to swap and pin the two PCs' keys. The sound is
   encrypted too, unless you turn that off for your home network. Over the
@@ -118,13 +125,14 @@ Lantern Link app is being built in its own repo,
 **Tested for real:** on Dec 16 2026, Lantern Audio on a SteamOS desktop sent
 locked test sound over Wi-Fi to a Linux Mint laptop for 4.6 minutes. All
 21,312 sound blocks arrived exactly as sent, none were lost, the delay was
-43 ms on average, and it sounded smooth. Finding each other and two-way
-sound between two copies of Lantern Audio are tested on one PC so far; the
-next step is trying them between two real PCs.
+43 ms on average, and it sounded smooth. On Dec 25 2026 a Linux Mint PC with
+Lantern Audio and a Windows laptop with the Lantern Link app found each other,
+paired, and sent music over Wi-Fi. That try also showed what needed repair,
+and those repairs are in this version, tested on one PC so far.
 
-**Windows:** a small Lantern Link test app for Windows receives test sound.
-It has been tested under Wine only so far, and should work on real Windows;
-that will be checked at the end.
+**Windows:** the standalone Lantern Link app has its own early test builds
+for Windows, on
+[its own page](https://github.com/Fett-Ohart/Lantern-Link/releases).
 
 For Lantern Audio users, Lantern Link takes the place of Beacn's Link. It's
 built from scratch with our own original code, and it's unofficial and not
@@ -186,8 +194,8 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   Mic and Studio's settings are read from it and shown on the Mic and
   Headphones pages, and changes you make are sent to it, each one checked against the device's safe range first. If
   a device doesn't take a change, its old value is put back with a note.
-  If a device can't be opened or read, it says why in plain words. So far
-  this is tested on simulated devices only.
+  If a device can't be opened or read, it says why in plain words. This is
+  tested on a real Mic, and on a simulated Studio.
 - **Beacn Mix and Mix Create** (experimental): the device's own screen shows
   Lantern Audio's mixer, four channels at a time, with their names, levels,
   mutes and meters. Turn a knob for the level, press it to mute, and hold it
@@ -201,31 +209,6 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   screen freezes, close Lantern Audio, unplug the device, plug it back in,
   and please send a bug report. Other apps for it can't use it while Lantern
   Audio is open.
-- **Firmware backup** (read-only, on the Devices page): save a copy of a
-  device's firmware in a folder you pick, with a checksum and a small info
-  file (model, version, date, never your serial number). Lantern Audio reads
-  it twice and keeps it only if both reads match, and "Check a backup" tells
-  you whether a saved copy is still intact. It never writes to the device and
-  never uploads anything. To read it, Lantern Audio switches the device into
-  its USB firmware mode for a moment (its sound stops), reads, and switches
-  it back, with a Stop button and each step said on screen. Reading from real
-  Beacn gear is **experimental**: it hasn't been tested on real devices yet.
-  It only sends read requests and the standard USB requests to switch modes
-  (never anything that writes), and only to a device whose USB details say it
-  can give its firmware back. If a device doesn't come back by itself, unplug
-  it, wait a few seconds and plug it back in. If it can't read, it says why
-  and changes nothing. Please send what happens through the bug report button.
-- **Put a backup back** (very experimental, on the Devices page): writes a
-  backup made by Lantern Audio back onto the same model, for example to undo
-  an update. It only takes a Lantern Audio backup that still matches its
-  checksum and info file, for the same model; it asks before writing; it
-  saves what's on the device first; and after writing it reads the device
-  back and checks it matches the backup byte for byte. If writing stops part
-  way, the device waits in its firmware mode and "Try again" finishes it.
-  This has **only been tested on simulated devices**, with made-up firmware.
-  On real Beacn gear the button is greyed out until you turn it on through
-  three warnings, and it switches off again when Lantern Audio closes. If it
-  goes wrong on real gear, your device could stop working.
 - **Profiles:** your devices' settings are kept in profiles you can name,
   switch between, back up to one file and restore. When a device is plugged
   back in, it gets the active profile's settings again. A profile can keep
@@ -236,15 +219,20 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   profile that makes your headphones louder raises them a little at a time,
   and one that would turn phantom power on asks first, because some older
   ribbon mics can be harmed by it.
-- **Sound devices** (off until you turn them on in Settings): Lantern's
+- **Sound devices:** the first time it opens, Lantern Audio asks whether it
+  should look after your computer's sound. Say yes and it sets everything up,
+  plays three notes to check, and puts it all back if you heard nothing. Say
+  "Not now" and nothing changes; it's in Settings for later. Lantern's
   channels show up as outputs in your desktop's sound settings, and its
   mixes as microphones for voice chat and recording. Routing ticks, faders
   and mutes on the mixer move the real sound straight away, apps can be
   sent into a channel from the mixer's Apps tab, and the System channel can
   be your default output. It's one small file in your home folder, made for
   PipeWire, which most Linux desktops use; turning it off removes the file.
-  So far this is tested with a pretend PipeWire and a real PipeWire with
-  pretend devices.
+  It keeps working while Lantern Audio is closed, and removing the .deb, Arch
+  or Fedora package puts your sound back as it was. If the headphones you
+  listen on are unplugged, the sound moves to the next device instead of going
+  silent.
 - **Meters** show the real sound in each channel, the mic, Your mix and the
   Stream mix, and the Mic page's light ring preview follows your voice. They
   only listen while the Mixer or Mic page is on screen, or while a Mix or Mix
@@ -287,15 +275,16 @@ devices for all four models:
    build and check out, Arch and Fedora files are written, and when your
    gear is locked the app offers one button, "Allow Lantern Audio to use
    your Beacn gear", that asks for your password and adds the rule; still
-   to come: Flathub). See
+   to come: installing with one command, and updates through your system's
+   own updater). See
    [packaging/README.md](packaging/README.md).
 
 Also planned: an optional mic mute hotkey (off by default), a privacy-safe
 bug report button for the whole app (Lantern Link has one already), SteamOS Gaming Mode support, two of the
-same device at once, Flathub updates and translations.
+same device at once and translations.
 
-The app doesn't update firmware, and Beacn's firmware files are never shipped
-here. Backups are yours: Lantern Audio never uploads or shares them.
+The app doesn't back up or update firmware, and Beacn's firmware files are
+never shipped here.
 
 ## Known issues
 
@@ -320,17 +309,17 @@ here. Backups are yours: Lantern Audio never uploads or shares them.
   gains nothing from it and can come out a little quieter, so keep it for
   games with 5.1 or 7.1.
 - **"Also plays an input"** may not offer a virtual mic made by another app.
-- **Two-way Link between two real PCs isn't tried yet.** It's tested between
-  two copies of Lantern Audio on one PC, and one-way sound has worked between
-  two real PCs.
+- **Lantern Link's newest repairs aren't tried between two real PCs yet.**
+  They're tested between two copies of Lantern Audio on one PC.
 - **"Your mix" sent over Link is taken before the Main Out fader and mute,**
   so turning down or muting Main Out doesn't change what the other PC hears.
   This is on purpose for now, but it may surprise you.
 - **The AppImage needs a system from 2024 or newer** (glibc 2.39+), so it
   won't start on older systems such as Linux Mint 21.
-- **Windows:** there is only the small Lantern Link test app, which receives
-  test sound and has been tried under Wine only. The Windows app that sends
-  sound isn't started yet.
+- **An AppImage can't tidy up after itself.** Before you delete it, press
+  "Put my sound back" in Settings.
+- **Windows:** Lantern Audio itself is for Linux only. For a Windows PC there
+  is the standalone Lantern Link app, still in early test builds.
 - Bug checks keep running in rounds, and anything new they find shows up
   here.
 
@@ -338,8 +327,9 @@ here. Backups are yours: Lantern Audio never uploads or shares them.
 
 There is an **early test build**, not a finished release:
 [Lantern Audio 0.1.1 (early test build)](https://github.com/Fett-Ohart/Lantern-Audio/releases/tag/v0.1.1-early).
-Its Beacn features have only been tested on simulated devices; the next version
-has been tried with a real Beacn Mic (see [Known issues](#known-issues)).
+Its Beacn features have only been tested on simulated devices; the next
+version, 0.9, has been tried with a real Beacn Mic (see
+[Known issues](#known-issues)).
 
 - .deb: [lantern-audio_0.1.1_amd64.deb](https://github.com/Fett-Ohart/Lantern-Audio/releases/download/v0.1.1-early/lantern-audio_0.1.1_amd64.deb)
 - AppImage: [Lantern_Audio-0.1.1-x86_64.AppImage](https://github.com/Fett-Ohart/Lantern-Audio/releases/download/v0.1.1-early/Lantern_Audio-0.1.1-x86_64.AppImage)
@@ -394,6 +384,8 @@ Command-line tools for testing:
   run it off screen)
 - `lantern-link-tester` (in `crates/lantern-link-tester`) is the Lantern Link
   test app; see [docs/LINK-TEST.md](docs/LINK-TEST.md)
+- `lantern-audio put-back` puts your computer's sound back as it was before
+  Lantern Audio (removing a package does this by itself)
 - `lantern-audio version` shows which version you have
 
 ## Reporting a bug
@@ -454,7 +446,7 @@ A few ground rules:
   restart);
 - two separate copies of the app pairing and sending sound to each other;
 - `lantern-audio selftest`, which opens the real window off screen and clicks
-  through every page in every look (about 600 checks, with a pretend
+  through every page in every look (over 1,200 checks, with a pretend
   PipeWire for the sound devices and a pretend second PC for Lantern Link);
 - `tests/tray_check.py`, which talks to the tray icon the same way KDE does
   (needs `dbus-run-session`, `xvfb-run` and the Python `dbus-next` package;

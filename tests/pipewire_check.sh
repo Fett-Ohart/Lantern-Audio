@@ -19,7 +19,7 @@ for t in pipewire wireplumber pw-dump dbus-run-session python3; do
 done
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
-trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/meters.txt "$work"/ownmeter.txt "$work"/churn.txt "$work"/linkmic.txt "$work"/linksound.txt "$work"/capture.txt "$work"/player.txt "$work"/mictest.txt "$work"/extras.txt "$work"/surround.txt "$work"/record.txt "$work"/sounds.txt "$work"/dump.json "$work"/gone.json "$work"/nothing.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
+trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/meters.txt "$work"/ownmeter.txt "$work"/churn.txt "$work"/linkmic.txt "$work"/linksound.txt "$work"/linkhear.txt "$work"/pages.txt "$work"/notice.txt "$work"/voice.txt "$work"/capture.txt "$work"/player.txt "$work"/mictest.txt "$work"/extras.txt "$work"/surround.txt "$work"/record.txt "$work"/sounds.txt "$work"/dump.json "$work"/gone.json "$work"/nothing.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
 mkdir -p "$work/run" "$work/cfg/pipewire/pipewire.conf.d" "$work/cfg/wireplumber"
 chmod 700 "$work/run"
 # A PipeWire with nothing of Lantern's in it.
@@ -144,6 +144,12 @@ timeout 1200 dbus-run-session -- sh -c '
         MALLOC_PERTURB_=170 "$LIVE" --ignored --exact --nocapture link_audio::tests::live_streams_open_and_close_while_sound_flows > churn.txt 2>&1 || true
         "$LIVE" --ignored --exact --nocapture link_audio::tests::live_link_sound_on_a_real_pipewire > linksound.txt 2>&1 || true
         "$LIVE" --ignored --exact --nocapture link_audio::tests::live_capture_keeps_only_its_own_node > capture.txt 2>&1 || true
+        # Sound from another PC, heard where the person listens. (An output of
+        # its own, so nothing else is heard on it.)
+        pw-cli create-node adapter "{ factory.name = support.null-audio-sink node.name = pretend_speakers media.class = Audio/Sink object.linger = true audio.position = [ FL FR ] }" > /dev/null 2>&1
+        sleep 1
+        "$LIVE" --ignored --exact --nocapture link_live::tests::live_link_plays_where_the_person_listens > linkhear.txt 2>&1 || true
+        unplug pretend_speakers
         kill $T 2>/dev/null || true
         # The channels'"'"' extras (EQ, limiter), with a fresh tone in Chat.
         python3 -c "import wave; r = wave.open(\"tone.wav\"); d = r.readframes(r.getnframes()); w = wave.open(\"longtone.wav\", \"wb\"); w.setparams(r.getparams()); w.writeframes(d * 60); w.close()"
@@ -312,6 +318,10 @@ if os.path.exists("linksound.txt"):
 else:
     check("Link sound test ran", False, "no linksound.txt")
 for f, mark, what in [("churn.txt", "CHURN PASSED", "streams of every kind open and close while sound flows, and none is used after it is freed"),
+                      ("pages.txt", "PAGES PASSED", "the bars move again after every page change"),
+                      ("notice.txt", "NOTICE PASSED", "a new app is noticed at once"),
+                      ("voice.txt", "VOICE PASSED", "the live picture of a voice comes back every time"),
+                      ("linkhear.txt", "LINK SOUND PASSED", "sound from another PC plays where the person listens, whole and once"),
                       ("linkmic.txt", "LINKMIC PASSED", "a Link mic is never the default mic by itself, and its stand-in goes with it, even after a crash"),
                       ("ownmeter.txt", "OWNMETER PASSED", "a meter shows only its own node, and finds it again by itself"),
                       ("capture.txt", "CAPTURE PASSED", "a capture keeps sound only from its own node, and ends if it's linked elsewhere"),

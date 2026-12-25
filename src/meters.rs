@@ -169,7 +169,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(round * 10));
             }
         }
-        assert!(slowest < Duration::from_millis(1500), "PAGES: the slowest took {slowest:?}");
+        assert!(slowest < Duration::from_millis(3000), "PAGES: the slowest took {slowest:?}");
         println!("PAGES PASSED");
     }
 

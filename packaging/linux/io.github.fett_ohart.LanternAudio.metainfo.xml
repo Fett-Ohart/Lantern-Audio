@@ -56,6 +56,17 @@
     <modalias>usb:v33AEp*</modalias>
   </provides>
   <releases>
+    <release version="0.9.0" date="2026-12-26">
+      <description>
+        <p>
+          The Beacn Mic is confirmed on real hardware. Lantern Audio can set
+          up your computer's sound the first time it opens and puts it back
+          when it's removed. Each app has its own loudness and mute, the Mic
+          page shows your voice live, and sound from another PC plays where
+          you listen.
+        </p>
+      </description>
+    </release>
     <release version="0.1.1" date="2026-12-25" type="development">
       <description>
         <p>

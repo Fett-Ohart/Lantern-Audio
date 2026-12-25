@@ -37,14 +37,20 @@ On simulated devices:
 - Mix and Mix Create knobs, buttons, screens and lights
 - The Studio's second USB port and the 48/96 kHz setting
 - Mic extras: ear tuning, hearing warnings, profile snapshots, "Hear yourself"
-- Firmware backup
-- Lantern Link sound. One-way sound has also worked between two real PCs.
+- Lantern Link sound. A Linux PC and a Windows laptop have also paired and
+  played music to each other for real; the repairs from that try are tested
+  here only.
+- Sound from another PC played where you listen, a guard against sudden very
+  loud sound, live delay and level bars, and "Off" ending one PC's connection
+- The first-start question, and putting everything back, in the app and when a
+  package is removed
+- Each app's own loudness and mute
+- Listening on when the headphones are unplugged
 - An EQ and noise gate for each channel, music that dips while you talk, a
   stream limiter, and mixer setups
 - Noise removal and surround sound for headphones
 - Adding and removing channels, recording, instant replay and sound buttons
 - Recovering after sleep, and 37 shortcut keys
-- The experimental firmware updater won't start without a fresh, checked backup
 - Knobs that go by how far you drag, with minus and plus buttons and typing
 - A live graph of your voice, and an EQ that names where a voice sounds boomy,
   nasal or clear
@@ -79,24 +85,24 @@ in that one switching the channels on can stop all sound: update it):
 Still open everywhere:
 
 - The Mic has no standard firmware (DFU) part while it runs, so a firmware
-  backup of it isn't possible yet. Lantern Audio says so and sends nothing.
-- The firmware updater has never run on a real device. Don't use it on gear you
-  need. Read [docs/BEFORE-THE-FIRST-UPDATE.md](docs/BEFORE-THE-FIRST-UPDATE.md)
+  backup of it isn't possible. The backup page is left out since 0.9; its code
+  is still here.
+- The firmware updater isn't finished, has never run on a real device and is
+  switched off. Read [docs/BEFORE-THE-FIRST-UPDATE.md](docs/BEFORE-THE-FIRST-UPDATE.md)
   first.
-- Putting a firmware backup back has only been tried on simulated devices.
 - Not built, because they need real gear to work out: the Studio's knob hold,
   Mic sleep, the Mix Create's monitor knob, and Beacn Headset support.
 - A muted word's bleep can run on for a moment in chat and recordings.
-- No Flathub package or SteamOS Gaming Mode helper. It's ready for
+- No package source with one-command installs yet (planned for 1.0), and no
+  SteamOS Gaming Mode helper. It's ready for
   translations, but none are written yet.
 
 ## What's next
 
-1. Try this build on the real Mic: the mixer, the headphone page, unplugging
-   while in use, and sleep.
+1. Try this build on the real Mic: unplugging while in use, and sleep.
 2. Test the knobs, buttons and screen on a real Mix.
 3. Find out whether Beacn's app sees a real device through the updater's helper.
-4. Put out a new download, so the fixes above reach everyone.
+4. Put out 0.9, so the fixes above reach everyone.
 5. Find someone with a Studio and someone with a Mix Create to test.
 
 ## How to build it
