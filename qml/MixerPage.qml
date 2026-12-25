@@ -314,7 +314,7 @@ Flickable {
     Rectangle {
         objectName: "channelsoff"
         visible: !page.demo && !page.soundOn
-        x: 10; y: 604; width: 290; height: offCol.height + 24; radius: Math.min(page.t.radius, 10)
+        x: 10; y: 604; width: 274; height: offCol.height + 24; radius: Math.min(page.t.radius, 10)
         color: page.t.panel2; border.color: page.t.accent
         Column {
             id: offCol

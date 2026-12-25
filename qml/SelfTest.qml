@@ -34,6 +34,7 @@ Item {
     property string remoteBefore: ""
     property real twinGain: 0
     property string fwOwn: ""
+    property string fwSound: ""
     property string simMic: ""
     property string simOld: ""
     property var fwStudio: null
@@ -3210,6 +3211,7 @@ Item {
             check("the note about closing goes once it's done", !shown(find("closeblocked")))
             FirmwareUpdate.dismiss()
         })
+        waitFor("every sound setting is as it was before the update", function () { return DeviceHub.settings_json() === st.fwSound })
         wait()
         step("firmware update: no backup", function () {
             FirmwareUpdate.pretend("9.9.9.9", "nobackup")
