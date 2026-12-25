@@ -120,6 +120,26 @@ ApplicationWindow {
         function onLive_send_mutedChanged() { if (settings.link_send_muted !== LinkHub.live_send_muted) { settings.link_send_muted = LinkHub.live_send_muted; settings.save() } }
         function onLive_receive_mutedChanged() { if (settings.link_receive_muted !== LinkHub.live_receive_muted) { settings.link_receive_muted = LinkHub.live_receive_muted; settings.save() } }
     }
+    // Sound from other PCs plays where this person listens: Your mix's
+    // device with Lantern's channels on, the computer's own output without.
+    // Straight to it, so it's never in a mix that goes back to that PC.
+    function tellLinkWhere() {
+        let on = ""
+        if (SoundHub.state === "on") on = SoundHub.listen_on
+        else if (SoundHub.state === "off") on = SoundHub.default_output()
+        if (on.startsWith("lantern_audio.")) on = ""
+        const c = MixState.chans.count > 0 ? MixState.chans.get(0) : null
+        const mixed = SoundHub.state === "on" && c !== null
+        LinkHub.live_hear_on(on, mixed ? c.you : 1, mixed ? c.youMuted === true : false)
+    }
+    Connections { target: MixState.chans; function onDataChanged() { window.tellLinkWhere() } }
+    Connections {
+        target: SoundHub
+        function onRevisionChanged() { window.tellLinkWhere() }
+        function onListen_onChanged() { window.tellLinkWhere() }
+        function onStateChanged() { window.tellLinkWhere() }
+    }
+    Connections { target: LinkHub; function onLive_runningChanged() { window.tellLinkWhere() } }
     function setShortcutKeys(on) {
         settings.shortcut_keys = on
         settings.save()

@@ -475,8 +475,10 @@ local function other_output ()
   for si in linkables_om:iterate { Constraint { "media.class", "=", "Audio/Sink" } } do
     local q = si.properties
     local name = q["node.name"] or ""
-    if name:sub(1, #PREFIX) ~= PREFIX and not gone_nodes[name] then
-      local lower = name:lower()
+    local lower = name:lower()
+    -- (A Beacn Studio's second port goes to another computer.)
+    local port = lower:find("beacn") and lower:find("__line")
+    if name:sub(1, #PREFIX) ~= PREFIX and not gone_nodes[name] and not port then
       local score = tonumber(q["priority.session"]) or 0
       if lower:find("hdmi") or lower:find("displayport") or lower:find("iec958") then
         score = score - 100000

@@ -3025,23 +3025,23 @@ mod tests {
     }
 
     #[test]
-    fn unplugged_listening_headphones_leave_your_mix_silent_and_it_comes_back_in_steps() {
+    fn unplugged_listening_headphones_move_your_mix_and_it_comes_back_in_steps() {
         use crate::sound_graph::Change;
+        const SPEAKERS: &str = "alsa_output.pci-0000_00_1f.3.analog-stereo";
         let (jobs, reports, state, dir) = plugs("unplug");
         jobs.send(listen_on_phones()).unwrap();
         let out = main_out_id(&reports);
-        // Unplugged: silence, never the speakers.
+        // Unplugged: on the speakers, as the desktop would, never silence.
         state.lock().unwrap().gone = true;
-        let off = crate::pw_config::off_node();
-        assert!(wait_for(&reports, |r| main_out(r) == Some(vec![off.clone()])), "Your mix should go silent while the headphones are gone");
-        let rests = |r: &super::Report| r.graph.as_ref().and_then(|g| g.by_name("lantern_audio.listen.out")).is_some_and(|n| n.level.is_some_and(|l| l < 0.01));
-        assert!(wait_for(&reports, rests), "Main Out should rest at silence while they're gone");
+        assert!(wait_for(&reports, |r| main_out(r) == Some(vec![SPEAKERS.into()])), "Your mix should play on the speakers while the headphones are gone");
         for _ in 0..3 {
             jobs.send(super::Job::Look).unwrap();
-            assert!(reports.recv_timeout(std::time::Duration::from_secs(8)).is_ok_and(|r| main_out(&r) == Some(vec![off.clone()])), "still silent");
+            assert!(reports.recv_timeout(std::time::Duration::from_secs(8)).is_ok_and(|r| main_out(&r) == Some(vec![SPEAKERS.into()])), "still there");
         }
         let moves = main_out_moves(&state, out);
-        assert!(moves.iter().all(|m| *m == off || m == PHONES) && moves.contains(&off), "Main Out went somewhere nobody picked: {moves:?}");
+        let off = crate::pw_config::off_node();
+        assert!(moves.iter().all(|m| *m == off || m == PHONES || m == SPEAKERS), "Main Out went somewhere else: {moves:?}");
+        assert!(moves.iter().any(|m| m == SPEAKERS), "{moves:?}");
         // Plugged in again (a new node): back on them, from silence in steps.
         state.lock().unwrap().log.clear();
         state.lock().unwrap().gone = false;
@@ -3284,7 +3284,7 @@ mod tests {
             j
         };
         jobs.send(job()).unwrap();
-        assert!(wait_for(&reports, |r| level(r).is_some_and(|l| l < 0.01)), "silent while they're not there");
+        assert!(wait_for(&reports, |r| main_out(r).is_some_and(|t| t != [PHONES.to_string()])), "somewhere else while they're not there");
         state.lock().unwrap().log.clear();
         state.lock().unwrap().gone = false;
         jobs.send(job()).unwrap();
@@ -3761,7 +3761,7 @@ mod tests {
         let mut p = Pretend::new(Some(conf));
         p.restart().unwrap();
         let (jobs, reports) = run_worker(Box::new(NoHelper(p)));
-        let mut told = |m: &sg::Mixer| {
+        let told = |m: &sg::Mixer| {
             jobs.send(super::Job::Sync { gentle: Default::default(), ways: vec!["stream".into()], mixer: Box::new(m.clone()), listen: Default::default(), apps: Default::default(), mic_muted: false, mic_from: None, mic_lock: None, fade: false, port: (None, None, vec![]), rate: sg::RateChoice::Auto }).unwrap();
             let (tx, rx) = std::sync::mpsc::sync_channel(1);
             jobs.send(super::Job::Done(tx)).unwrap();

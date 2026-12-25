@@ -248,7 +248,7 @@ fn system_name() -> String {
 pub fn failure_report(step: &str, kind: &str, totals: Option<&LinkTotals>) -> String {
     let mut t = format!(
         "Lantern Audio {} on {}\nLink step: {step}\nWhat went wrong: {kind}\nLock: {}\n",
-        env!("CARGO_PKG_VERSION"),
+        crate::version_text(),
         system_name(),
         lantern_lock::ABOUT
     );
@@ -911,7 +911,7 @@ mod tests {
     fn a_report_holds_versions_and_counts_only() {
         let t = LinkTotals { refused: 3, outside: 1, malformed: 2, ..Default::default() };
         let r = failure_report("loading the key", "key file damaged", Some(&t));
-        assert!(r.starts_with(&format!("Lantern Audio {} on ", env!("CARGO_PKG_VERSION"))), "{r}");
+        assert!(r.starts_with(&format!("Lantern Audio {} on ", crate::version_text())), "{r}");
         assert!(r.contains("Link step: loading the key\nWhat went wrong: key file damaged\n"), "{r}");
         assert!(r.contains(lantern_lock::ABOUT) && r.contains("3 refused, 1 from outside allowed networks, 2 unreadable"), "{r}");
         // No paths (the home folder holds the user's name).

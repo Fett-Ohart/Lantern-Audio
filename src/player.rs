@@ -9,9 +9,14 @@ use std::ffi::{CString, c_char, c_void};
 /// Samples per second, for each of the two sides.
 pub const RATE: usize = 48_000;
 
+// SAFETY: the handle is used by one thread at a time; the C++ side guards
+// what it shares with the sound thread.
+unsafe impl Send for Player {}
+
 unsafe extern "C" {
     fn lantern_player_new(target: *const c_char, description: *const c_char) -> *mut c_void;
     fn lantern_player_play(handle: *mut c_void, samples: *const f32, frames: usize, again: i32);
+    fn lantern_player_feed(handle: *mut c_void, samples: *const f32, frames: usize);
     fn lantern_player_stop(handle: *mut c_void);
     #[cfg(test)]
     fn lantern_player_busy(handle: *mut c_void) -> i32;
@@ -50,6 +55,12 @@ impl Player {
     pub fn play(&mut self, samples: &[f32], again: bool) {
         // SAFETY: a valid slice; `frames` pairs are inside it, and it's copied.
         unsafe { lantern_player_play(self.handle, samples.as_ptr(), samples.len() / 2, again as i32) }
+    }
+
+    /// Sound that keeps coming, a little at a time (from another PC).
+    pub fn feed(&mut self, samples: &[f32]) {
+        // SAFETY: a valid slice; `frames` pairs are inside it, and it's copied.
+        unsafe { lantern_player_feed(self.handle, samples.as_ptr(), samples.len() / 2) }
     }
 
     pub fn stop(&mut self) {
@@ -135,6 +146,46 @@ pub fn tone(pitch: f64, db: f64) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Sound that comes in bursts, from a PC whose clock isn't quite this
+    /// one's, plays without a hole.
+    #[test]
+    fn sound_that_keeps_coming_plays_evenly() {
+        for (each, name) in [(1025usize, "a bit fast"), (1024, "even"), (1023, "a bit slow")] {
+            // SAFETY: an offline player of our own, freed by Drop.
+            let mut p = Player { handle: unsafe { lantern_player_offline() } };
+            let (mut n, mut silent, mut worst, mut last) = (0usize, 0, 0f32, None::<f32>);
+            for round in 0..2000 {
+                // Two at once, every other time, like Wi-Fi.
+                if round % 2 == 0 {
+                    let s: Vec<f32> = (0..each * 2)
+                        .flat_map(|i| {
+                            let v = ((n + i) as f32 / 48_000.0 % 1.0 * 200.0 * std::f32::consts::TAU).sin() * 0.5;
+                            [v, v]
+                        })
+                        .collect();
+                    n += each * 2;
+                    p.feed(&s);
+                }
+                let mut out = vec![0f32; 2048];
+                // SAFETY: room for 1024 pairs.
+                unsafe { lantern_player_render(p.handle, out.as_mut_ptr(), 1024) };
+                if round < 60 {
+                    continue;
+                }
+                for v in out.iter().step_by(2) {
+                    if let Some(l) = last {
+                        worst = worst.max((v - l).abs());
+                    }
+                    last = Some(*v);
+                }
+                silent += usize::from(out.iter().all(|v| v.abs() < 0.01));
+            }
+            assert_eq!(silent, 0, "{name}");
+            // The tone's own steepest step is 0.013; a step left out, 0.026.
+            assert!(worst < 0.03, "{name}: a click of {worst}");
+        }
+    }
 
     #[test]
     fn a_tone_goes_round_without_a_seam() {

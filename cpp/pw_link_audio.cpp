@@ -36,6 +36,7 @@ std::uint64_t lantern_link_capture_dropped(void *handle);
 void lantern_link_capture_free(void *handle);
 
 void *lantern_link_source_new(const char *node_name, const char *description);
+std::uint32_t lantern_sound_piece(int least);
 void lantern_link_source_push(void *handle, const std::int16_t *samples, std::size_t count);
 std::size_t lantern_link_source_queued(void *handle);
 int lantern_link_source_alive(void *handle);
@@ -44,6 +45,7 @@ void lantern_link_source_free(void *handle);
 
 #ifndef LANTERN_HAVE_PIPEWIRE
 
+std::uint32_t lantern_sound_piece(int) { return 0; }
 void *lantern_link_capture_new(const char *, int, const char *, const char *) { return nullptr; }
 std::size_t lantern_link_capture_take(void *, std::int16_t *, std::size_t) { return 0; }
 int lantern_link_capture_alive(void *) { return 0; }
@@ -177,6 +179,7 @@ void capture_process(void *data) {
         // Whole frames only.
         std::size_t n = (size / (sizeof(std::int16_t) * kChannels)) * kChannels;
         s->store.put(p, n);
+        lantern_pw::saw_piece(static_cast<std::uint32_t>(n / kChannels));
     }
     api().queue(s->stream, b);
 }
@@ -354,11 +357,16 @@ void *lantern_link_capture_new(const char *target, int capture_sink, const char 
         PW_KEY_NODE_NAME, node_name,
         PW_KEY_NODE_DESCRIPTION, description,
         PW_KEY_MEDIA_NAME, description,
-        PW_KEY_NODE_LATENCY, "240/48000",
+        // (Less than the usual 1024 makes the whole sound system, all of
+        // Lantern's devices too, work in tiny pieces: a slower PC can't keep
+        // up and everything crackles.)
+        PW_KEY_NODE_LATENCY, "1024/48000",
         nullptr);
     auto flags = static_cast<pw_stream_flags>(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS);
     return open_stream(props, capture_events(), PW_DIRECTION_INPUT, flags, target);
 }
+
+std::uint32_t lantern_sound_piece(int least) { return least ? lantern_pw::piece_least.load() : lantern_pw::piece_now.load(); }
 
 std::size_t lantern_link_capture_take(void *handle, std::int16_t *out, std::size_t samples) {
     Stream *s = static_cast<Stream *>(handle);
@@ -406,7 +414,10 @@ void *lantern_link_source_new(const char *node_name, const char *description) {
         PW_KEY_APP_NAME, "Lantern Audio",
         PW_KEY_NODE_NAME, node_name,
         PW_KEY_NODE_DESCRIPTION, description && *description ? description : "Lantern Link",
-        PW_KEY_NODE_LATENCY, "240/48000",
+        // (Less than the usual 1024 makes the whole sound system, all of
+        // Lantern's devices too, work in tiny pieces: a slower PC can't keep
+        // up and everything crackles.)
+        PW_KEY_NODE_LATENCY, "1024/48000",
         PW_KEY_PRIORITY_SESSION, "-2",
         nullptr);
     auto flags = static_cast<pw_stream_flags>(PW_STREAM_FLAG_MAP_BUFFERS);

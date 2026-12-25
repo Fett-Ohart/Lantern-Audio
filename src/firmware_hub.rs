@@ -222,34 +222,6 @@ fn run_with(t: &Target, folder: &Path, stop: &dyn Fn() -> bool, progress: &mut d
     (saved, out.back)
 }
 
-/// The firmware updater's backup, made before anything else: the same
-/// read as the Back up button (switch, read twice, compare, come back,
-/// save, read back from disk) into a new folder inside `parent`. Only for
-/// the updater, which already holds the one-firmware-job flag. Refuses
-/// when the device didn't come back to normal afterwards.
-pub(crate) fn backup_for_update(id: &str, kind: DeviceKind, firmware: &str, parent: &Path, stop: &dyn Fn() -> bool) -> Result<PathBuf, String> {
-    let t = Target { id: id.to_string(), kind, firmware: firmware.to_string() };
-    match fw::route(&t.id) {
-        Route::Pretend => return Err(BackupError::Pretend.to_string()),
-        Route::Unknown => return Err(BackupError::Unplugged.to_string()),
-        Route::Real { .. } => {
-            let r = fw::readiness(&t, Path::new(SYS_USB));
-            if r.state != "experimental" {
-                return Err(r.text);
-            }
-        }
-        Route::Simulated(_) => {}
-    }
-    std::fs::create_dir_all(parent).map_err(|e| format!("the backups folder couldn't be made: {e}"))?;
-    let _ = std::fs::set_permissions(parent, std::os::unix::fs::PermissionsExt::from_mode(0o700));
-    let (result, back) = run_with(&t, parent, stop, &mut |_| {}, true);
-    match (result, back) {
-        (Ok(path), Back::Normal | Back::Untouched) => Ok(path),
-        (Ok(_), other) => Err(back_message(&t, other).trim().to_string()),
-        (Err(e), _) => Err(e.to_string()),
-    }
-}
-
 fn saved_message(t: &Target, path: &Path) -> String {
     let fake = if matches!(fw::route(&t.id), Route::Simulated(_)) { " It's a made-up test image from a simulated device, not real firmware." } else { "" };
     let where_ = path.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -748,37 +720,4 @@ fn selftest_path(folder: &QString) -> PathBuf {
         return folder;
     }
     std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_default().join(folder)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The updater's backup on the simulated bus: made while the updater
-    /// holds the one-firmware-job flag, saved and readable, and the device
-    /// is back to normal afterwards.
-    #[test]
-    fn the_updaters_backup_is_a_whole_checked_backup() {
-        let _turn = crate::usb_backend::tests::sim_turn();
-        use beacn_lib::manager::DeviceType;
-        use beacn_lib::sim::{self, SimSpec};
-        sw::SimUsb::forget_all();
-        let bus = sim::install();
-        let dev = bus.plug(SimSpec::new(DeviceType::BeacnMix));
-        let dir = std::env::temp_dir().join(format!("lantern-hub-update-backup-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let id = format!("usb:sim.{}", dev.address());
-        let held = sw::ModeFlag::claim().expect("nothing else holds the flag");
-        let saved = backup_for_update(&id, DeviceKind::Mix, "1.1.4.7", &dir.join("backups"), &|| false).unwrap();
-        drop(held);
-        let info = fw::verify_for(&saved, DeviceKind::Mix).unwrap();
-        assert_eq!(info.firmware, "1.1.4.7");
-        assert!(bus.devices().iter().any(|d| d.is_plugged()), "the device came back");
-        assert!(dev.sent().is_empty(), "the backup sent no setting packets");
-        // A demo device has no firmware to back up, so an update can't start.
-        assert!(backup_for_update("demo:mic", DeviceKind::Mic, "1", &dir, &|| false).is_err());
-        sim::uninstall();
-        sw::SimUsb::forget_all();
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }

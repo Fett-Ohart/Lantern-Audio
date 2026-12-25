@@ -6,12 +6,26 @@
 // PipeWire. Include only when LANTERN_HAVE_PIPEWIRE is defined.
 #pragma once
 
+#include <atomic>
+#include <cstdint>
 #include <cstring>
 #include <dlfcn.h>
 #include <pipewire/pipewire.h>
 #include <spa/param/audio/format-utils.h>
 
 namespace lantern_pw {
+
+// How big the pieces are the sound system works in, as our own streams see
+// them: the last one and the smallest, in samples (0: none seen). For the
+// problem report: very small ones make a slow PC crackle.
+inline std::atomic<std::uint32_t> piece_now{0};
+inline std::atomic<std::uint32_t> piece_least{0};
+inline void saw_piece(std::uint32_t frames) {
+    if (frames == 0) return;
+    piece_now.store(frames);
+    std::uint32_t least = piece_least.load();
+    if (least == 0 || frames < least) piece_least.store(frames);
+}
 
 // The few PipeWire functions we use, looked up once.
 struct Api {

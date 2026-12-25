@@ -46,7 +46,10 @@ Flickable {
         return JSON.stringify({
             display: Qt.platform.pluginName, demo: page.demo,
             sound: SoundHub.enabled, soundState: SoundHub.state, rate: rate, soundProblem: SoundHub.problem,
-            link: LinkHub.live_running && link.on === true, linkProblem: LinkHub.live_error,
+            link: LinkHub.live_running && link.on === true,
+            // Numbers only, never which PC.
+            linkPcs: (link.pcs || []).filter((p) => p.saved).map((p) => ({ way: p.way, here: p.here, mix: p.mix, sent: p.sent, received: p.received, lost: p.lost, late: p.late,
+                dry: p.dry, delay: p.delayMs, delayMax: p.delayMax, wait: p.waitMs, stopped: p.tooLoud === true })), linkProblem: LinkHub.live_error,
             access: UsbAccess.installed, deviceProblem: DeviceHub.last_error,
             devices: page.devices.map((d) => ({ model: d.model, firmware: d.firmware, demo: d.demo === true, problem: d.error }))
         })

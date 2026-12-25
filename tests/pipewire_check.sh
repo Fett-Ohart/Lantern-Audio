@@ -135,6 +135,9 @@ timeout 1200 dbus-run-session -- sh -c '
         python3 -c "import wave; r = wave.open(\"tone.wav\"); d = r.readframes(r.getnframes()); w = wave.open(\"tone90.wav\", \"wb\"); w.setparams(r.getparams()); w.writeframes(d * 15); w.close()"
         pw-play --target lantern_audio.channel.chat tone90.wav > /dev/null 2>&1 & T=$!
         "$LIVE" --ignored --exact --nocapture meters::tests::live_meters_on_a_real_pipewire > meters.txt 2>&1 || true
+        "$LIVE" --ignored --exact --nocapture meters::tests::live_meters_come_back_after_a_page_change > pages.txt 2>&1 || true
+        "$LIVE" --ignored --exact --nocapture sound_notice::tests::live_a_new_app_is_noticed_at_once > notice.txt 2>&1 || true
+        "$LIVE" --ignored --exact --nocapture voice_graph::tests::live_the_voice_picture_comes_back > voice.txt 2>&1 || true
         # MALLOC_PERTURB_ spoils freed memory at once, so a stream used after
         # it was freed crashes every time rather than once in a while.
         MALLOC_PERTURB_=170 "$LIVE" --ignored --exact --nocapture meters::tests::live_meters_show_only_their_own_node > ownmeter.txt 2>&1 || true
@@ -333,9 +336,10 @@ if os.path.exists("gone.json"):
               for o in g if o["type"].endswith("Link")]
     unplugged = not {"pretend_mic", "pretend_headphones"} & set(gname.values()) and "pretend_laptop_mic" in gname.values()
     moved = [l for l in glinks if (l[1] or "").startswith("lantern_audio.route.mic.") and l[0] != "lantern_audio.nomic"]
-    moved += [l for l in glinks if l[0] == "lantern_audio.listen.out" and l[1] != "lantern_audio.off"]
-    check("with the mic and headphones unplugged, no route moves to another device", unplugged and not moved,
+    check("with the mic unplugged, no route moves to another mic", unplugged and not moved,
           moved or sorted(n for n in gname.values() if n.startswith("pretend")))
+    heard = {l[1] for l in glinks if l[0] == "lantern_audio.listen.out"}
+    check("with the headphones unplugged, Your mix plays on another real output, without the app running", heard == {"pretend_studio_link_out"}, heard)
 else:
     check("unplugging test ran", False, "no gone.json")
 if os.path.exists("nothing.json"):

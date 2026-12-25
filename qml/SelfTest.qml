@@ -872,7 +872,7 @@ Item {
         step("sound devices on", function () {
             check("no problem is shown", SoundHub.problem === "" && !shown(find("soundproblem")), SoundHub.problem)
             check("the default output choice shows once sound devices are on", shown(find("defaultoutputs")))
-            check("your mix plays on the Beacn headphones by default", SoundHub.listen_on === "alsa_output.usb-Beacn_Studio_LA0001-00.analog-stereo", SoundHub.listen_on)
+            check("your mix plays where the sound played before", SoundHub.listen_on === "alsa_output.pci-0000_00_1f.3.analog-stereo", SoundHub.listen_on)
             var outs = JSON.parse(SoundHub.outputs_json).map((o) => o.label)
             check("the listening device list holds only real outputs", outs.length === 2 && outs.indexOf("Speakers") >= 0 && outs.indexOf("Beacn Studio headphones") >= 0, outs.join(", "))
         })
@@ -938,10 +938,11 @@ Item {
         waitFor("the mixer lists the apps playing sound", function () { return MixState.liveApps.length === 4 && shown(find("appchannel:0")) },
                 function () { return SoundHub.apps_json })
         step("listening device and apps", function () {
-            check("the listening device box shows the Beacn headphones", find("listening").currentText === "Beacn Studio headphones", find("listening").currentText)
+            check("the listening device box shows that device", find("listening").currentText === "Speakers", find("listening").currentText)
+            SoundHub.pick_listening("alsa_output.usb-Beacn_Studio_LA0001-00.analog-stereo")
+            check("a device not heard on before starts no louder than half", MixState.chans.get(0).you <= 0.5 + 1e-6, MixState.chans.get(0).you)
             st.levelBefore = MixState.chans.get(0).you
             SoundHub.pick_listening("alsa_output.pci-0000_00_1f.3.analog-stereo")
-            check("a device not heard on before starts no louder than half", MixState.chans.get(0).you <= 0.5 + 1e-6, MixState.chans.get(0).you)
             check("picking another listening device rewrites the file", SoundHub.saved_config().indexOf("alsa_output.pci-0000_00_1f.3.analog-stereo") >= 0)
             SoundHub.pick_listening("lantern_audio.channel.chat")
             SoundHub.pick_listening("not.a.real.device")
@@ -1034,7 +1035,7 @@ Item {
         })
         // "Crossfade when I switch mixer setups" (off by default).
         step("crossfading setups", function () {
-            check("the crossfade is offered in Settings, off by default", find("crossfade") !== null && SoundHub.enabled && !SoundHub.crossfade)
+            check("the crossfade is offered on the Experimental page, off by default", find("crossfade") !== null && SoundHub.enabled && !SoundHub.crossfade)
             find("crossfade").flip()
             check("and can be turned on", SoundHub.crossfade)
             MixState.setOneLevel(3, "you", 0.3)
@@ -1347,6 +1348,8 @@ Item {
         step("", function () { find("defaultmic").flip() })
         waitFor("and the mic from before comes back", function () { return !SoundHub.default_mic && st.micBefore !== "" && SoundHub.default_mic_now() === st.micBefore },
                 function () { return SoundHub.default_mic_now() })
+        step("", function () { win.page = 9 })
+        wait()
         step("", function () {
             check("with nothing to put back, keeping the defaults is dimmed", !SoundHub.default_outputs && !SoundHub.default_mic && !find("keepdefaults").enabled && !shown(find("keepdefaults:idle")),
                   SoundHub.default_outputs + " " + SoundHub.default_mic + " " + find("keepdefaults").enabled)
@@ -1389,6 +1392,7 @@ Item {
             check("turning sound devices off removes the file", !SoundHub.enabled && SoundHub.saved_config() === "")
             check("turning them off also gives back the default output", !SoundHub.default_outputs)
         })
+        step("", function () { win.page = 6 })
         waitFor("turning sound devices off puts back the default output", function () { return SoundHub.default_output() === "alsa_output.pci-0000_00_1f.3.analog-stereo" },
                 function () { return SoundHub.default_output() })
         waitFor("and the default mic", function () { return !SoundHub.default_mic && SoundHub.default_mic_now() === st.micBefore }, function () { return SoundHub.default_mic_now() })
@@ -1422,8 +1426,7 @@ Item {
             check("the light ring follows the real mic level", find("lightring").live && find("lightring").level === 0)
         })
         step("", function () { win.page = 6 })
-        wait()
-        step("", function () { check("meters stop on pages without them", !win.metering) })
+        waitFor("meters stop on pages without them, a moment later", function () { return !win.metering }, undefined, 250)
         step("", function () { win.setDemo(true); win.page = 0 })
         wait()
         step("", function () {
@@ -1701,7 +1704,7 @@ Item {
             find("livecodefield:Streaming PC (pretend)").text = st.wrongCode
             find("livetyped:Streaming PC (pretend)").clicked()
         })
-        waitFor("a wrong code ends the pairing and says how to go on", function () { LinkHub.live_refresh(); return !shown(find("livecodefield:Streaming PC (pretend)")) && JSON.parse(LinkHub.live_json).note.indexOf("good for one try") > 0 }, function () { return LinkHub.live_json })
+        waitFor("a wrong code ends the pairing and says how to go on", function () { LinkHub.live_refresh(); return !shown(find("livecodefield:Streaming PC (pretend)")) && JSON.parse(LinkHub.live_json).note.indexOf("Wrong code") === 0 && shown(find("livenewcode")) }, function () { return LinkHub.live_json })
         step("", function () { st.pairCode = LinkHub.live_test_partner_asks() })
         waitFor("the next code is asked for", function () { LinkHub.live_refresh(); return shown(find("livecodefield:Streaming PC (pretend)")) }, function () { return LinkHub.live_json })
         step("link home used code", function () {
@@ -1719,7 +1722,7 @@ Item {
             check("Both can be picked", find("liveway:Streaming PC (pretend):both").primary)
             check("the other PC sends to this one too", LinkHub.live_test_partner_way("both"))
         })
-        waitFor("sound from the other PC plays here", function () { LinkHub.live_refresh(); return find("livesound:Streaming PC (pretend)").text.indexOf("Playing its sound") > 0 }, function () { return find("livesound:Streaming PC (pretend)").text })
+        waitFor("sound from the other PC plays here", function () { LinkHub.live_refresh(); return find("livesound:Streaming PC (pretend)").text.indexOf("You hear its sound") > 0 }, function () { return find("livesound:Streaming PC (pretend)").text })
         step("link home mix", function () {
             find("livemix:Streaming PC (pretend):voicechat").clicked()
             check("the mix to send can be changed", find("livemix:Streaming PC (pretend):voicechat").primary && find("livesound:Streaming PC (pretend)").text.indexOf("Sending Voice chat mic") === 0, find("livesound:Streaming PC (pretend)").text)

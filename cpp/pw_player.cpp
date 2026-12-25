@@ -26,6 +26,7 @@ void lantern_player_play(void *handle, const float *samples, std::size_t frames,
 void lantern_player_stop(void *handle);
 int lantern_player_busy(void *handle);
 int lantern_player_alive(void *handle);
+void lantern_player_feed(void *handle, const float *samples, std::size_t frames);
 int lantern_player_ready(void *handle);
 void lantern_player_free(void *handle);
 // Where the stream is now, in words, for the check on a real PipeWire. It
@@ -44,6 +45,7 @@ void lantern_player_play(void *, const float *, std::size_t, int) {}
 void lantern_player_stop(void *) {}
 int lantern_player_busy(void *) { return 0; }
 int lantern_player_alive(void *) { return 0; }
+void lantern_player_feed(void *, const float *, std::size_t) {}
 int lantern_player_ready(void *) { return 0; }
 void lantern_player_free(void *) {}
 void lantern_player_where(void *, char *out, std::size_t size) { if (out && size) *out = 0; }
@@ -53,12 +55,14 @@ int lantern_player_tell(void *, char, std::uint32_t, std::uint32_t, std::uint32_
 
 #else
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <map>
 #include <mutex>
 #include <string>
@@ -133,6 +137,53 @@ struct Player {
     bool leaving = false; // `now` is fading out
     std::size_t at = 0;
     float gain = 1.0f;
+    // Sound that keeps coming (from another PC), once `feed` was used.
+    bool fed = false, flowing = false;
+    std::deque<float> feed;
+    float last[2] = {0.0f, 0.0f};
+    float feed_gain = 0.0f;
+    // More waits after the sound ran dry; and the least that waited lately.
+    std::size_t extra = 0;
+    std::size_t least = SIZE_MAX;
+    int looks = 0, nudge = 0;
+
+    // Play what keeps coming. A little waits at all times, so sound that
+    // comes in bursts over Wi-Fi plays evenly; and the two PCs' clocks never
+    // run quite alike, so now and then one step is left out or played twice
+    // to stay near that amount.
+    void flow(float *out, std::uint32_t frames) {
+        const std::size_t aim = std::max<std::size_t>(kRate * 35 / 1000, frames + kRate / 100) + extra;
+        const std::size_t low = frames + kRate / 200;
+        std::size_t have = feed.size() / kChannels;
+        if (have > aim * 4) {
+            feed.erase(feed.begin(), feed.begin() + static_cast<std::ptrdiff_t>((have - aim) * kChannels));
+            have = aim;
+            feed_gain = 0.0f;
+        }
+        if (!flowing && have >= aim) { flowing = true; feed_gain = 0.0f; }
+        least = std::min(least, have);
+        if (++looks >= 25) {
+            nudge = least < low ? -1 : least > low + kRate / 50 ? 1 : 0;
+            least = SIZE_MAX;
+            looks = 0;
+        }
+        for (std::uint32_t i = 0; i < frames; i++) {
+            if (flowing && feed.size() < kChannels) {
+                flowing = false;
+                extra = std::min<std::size_t>(extra + kRate / 50, kRate / 10);
+            }
+            if (!flowing) {
+                // Ran dry: down to silence softly, without a click.
+                for (std::uint32_t c = 0; c < kChannels; c++) out[i * kChannels + c] = last[c] *= 0.98f;
+                continue;
+            }
+            if (feed_gain < 1.0f) feed_gain = std::min(1.0f, feed_gain + kFadeStep);
+            for (std::uint32_t c = 0; c < kChannels; c++) out[i * kChannels + c] = last[c] = feed[c] * feed_gain;
+            if (nudge < 0 && i % 480 == 120) continue;
+            feed.erase(feed.begin(), feed.begin() + kChannels);
+            if (nudge > 0 && i % 480 == 120 && feed.size() >= kChannels) feed.erase(feed.begin(), feed.begin() + kChannels);
+        }
+    }
 
     bool playing() const { return !now.empty() || !next.empty(); }
 
@@ -146,8 +197,12 @@ struct Player {
                 now.clear();
                 leaving = false;
             }
+            // (What comes meanwhile is old by the time the way is right.)
+            feed.clear();
+            flowing = false;
             return;
         }
+        if (fed) return flow(out, frames);
         for (std::uint32_t i = 0; i < frames; i++) {
             if (now.empty() && !next.empty()) {
                 now.swap(next);
@@ -370,6 +425,19 @@ void lantern_player_play(void *handle, const float *samples, std::size_t frames,
     }
     // (What was waiting before.)
     wipe(fresh);
+}
+
+void lantern_player_feed(void *handle, const float *samples, std::size_t frames) {
+    auto *p = static_cast<Player *>(handle);
+    if (!p || !samples) return;
+    std::lock_guard<std::mutex> g(p->m);
+    p->fed = true;
+    // Half a second at most.
+    if (p->feed.size() > kRate) p->feed.clear();
+    for (std::size_t i = 0; i < frames * kChannels; i++) {
+        float x = samples[i];
+        p->feed.push_back(std::isfinite(x) ? std::clamp(x, -1.0f, 1.0f) : 0.0f);
+    }
 }
 
 void lantern_player_stop(void *handle) {

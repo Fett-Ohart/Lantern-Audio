@@ -19,11 +19,19 @@ unsafe extern "C" {
     fn lantern_link_capture_alive(handle: *mut c_void) -> i32;
     fn lantern_link_capture_dropped(handle: *mut c_void) -> u64;
     fn lantern_link_capture_free(handle: *mut c_void);
+    fn lantern_sound_piece(least: i32) -> u32;
     fn lantern_link_source_new(node_name: *const c_char, description: *const c_char) -> *mut c_void;
     fn lantern_link_source_push(handle: *mut c_void, samples: *const i16, count: usize);
     fn lantern_link_source_queued(handle: *mut c_void) -> usize;
     fn lantern_link_source_alive(handle: *mut c_void) -> i32;
     fn lantern_link_source_free(handle: *mut c_void);
+}
+
+/// How big the pieces are the sound system works in: lately, and the
+/// smallest since Lantern started (0 while nothing was read).
+pub fn sound_pieces() -> (u32, u32) {
+    // SAFETY: only reads two counters.
+    unsafe { (lantern_sound_piece(0), lantern_sound_piece(1)) }
 }
 
 /// Who's listening, as a node's name and the words people see: anyone who

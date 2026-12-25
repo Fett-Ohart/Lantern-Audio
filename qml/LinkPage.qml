@@ -507,9 +507,8 @@ Flickable {
         Txt {
             width: parent.width; wrapMode: Text.WordWrap; color: page.t.faint; font.pixelSize: 12
             text: qsTr("Lantern Link is our own product for sending sound privately between your PCs, made for Lantern Audio and built into it. It's original code, unofficial and not affiliated with Beacn. ")
-                + (page.demo ? qsTr("In demo mode it runs between pretend copies on this PC, or sends test sounds to the Lantern Link test app on another PC. ")
-                             : qsTr("It links PCs that run Lantern Audio or the Lantern Link app. "))
-                + qsTr("A small Lantern Link app for Windows PCs comes later.")
+                + (page.demo ? qsTr("In demo mode it runs between pretend copies on this PC, or sends test sounds to the Lantern Link test app on another PC.")
+                             : qsTr("It links PCs that run Lantern Audio or the Lantern Link app, which Windows PCs can use too."))
         }
     }
 }

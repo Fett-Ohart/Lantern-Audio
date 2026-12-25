@@ -39,9 +39,18 @@ Panel {
     height: Math.max(260, body.y + body.height + 24)
 
     Timer { interval: 250; repeat: true; running: home.visible && LinkHub.live_running; onTriggered: LinkHub.live_refresh() }
+    // The sound bars of the connected PCs.
+    property var bars: ({})
+    Timer { interval: 50; repeat: true; running: home.visible && LinkHub.live_running && home.pcs.some((p) => p.state === "paired" && p.here)
+        onTriggered: { try { home.bars = JSON.parse(LinkHub.live_levels() || "{}") } catch (e) { home.bars = {} } } }
 
     function wayText(w) { return w === "send" ? qsTr("Send") : w === "receive" ? qsTr("Receive") : w === "both" ? qsTr("Both") : qsTr("Off") }
     function stateText(p) {
+        if (p.saved && p.state !== "showing" && p.state !== "waiting") {
+            if (p.way === "off") return qsTr("Not connected (Off)")
+            if (p.offThere) return qsTr("Not connected (switched off on that PC)")
+        }
+        if (p.silent) return qsTr("Lost contact, looking for it")
         if (p.state === "paired") return p.here ? (p.inAnotherHome ? qsTr("Paired over the internet and connected") : qsTr("Paired and connected")) : qsTr("Paired, not connected right now")
         if (p.state === "away") return qsTr("Paired, not connected right now")
         if (p.state === "showing") return qsTr("Type this code on that PC:")
@@ -49,19 +58,20 @@ Panel {
         return qsTr("Found, not paired")
     }
     function soundText(p) {
+        if (p.saved && p.way === "off") return qsTr("No connection to this PC, and it doesn't come back by itself. It stays paired: press one of the others to connect again.")
         if (p.state !== "paired" || !p.here) return ""
         var parts = []
         // That PC only gets sound while it's set to Receive or Both there.
         if (p.way === "send" || p.way === "both") parts.push(qsTr("Sending ") + p.mixName + (p.theyPlay ? "" : qsTr(" once that PC picks Receive or Both")))
-        if (p.way === "receive" || p.way === "both") parts.push(p.playing ? qsTr("Playing its sound on \"Lantern Link: from ") + p.name + "\"" : qsTr("Ready to play its sound"))
-        if (parts.length === 0) return qsTr("Nothing goes either way (Off). That PC is told not to send anything.")
+        if (p.way === "receive" || p.way === "both") parts.push(p.tooLoud ? qsTr("Its sound is stopped") : !p.playing ? qsTr("Ready to play its sound: nothing comes from it yet")
+            : p.heard ? qsTr("You hear its sound where you listen to everything else") : p.hear ? qsTr("Its sound arrives, but there's nothing to play it on") : qsTr("Its sound arrives, only for apps like OBS"))
         return parts.join(". ") + (p.locked ? qsTr(". Locked.") : qsTr(". Not locked (both PCs at home with the switch off)."))
     }
 
     Txt { x: 20; y: 16; text: qsTr("Your PCs at home"); font.pixelSize: 16; font.weight: Font.DemiBold }
     Txt { id: homeDesc; objectName: "linkhomedesc"; x: 20; y: 42; width: parent.width - 40; wrapMode: Text.WordWrap; color: home.t.dim; font.pixelSize: 12
         text: qsTr("Link this PC with your other PCs that run Lantern Audio, on your home network. Pair once with a code and they find each other by themselves after that. ")
-            + qsTr("For each PC you pick whether this PC sends its sound, plays the sound that PC sends, or both. Sound you receive shows up as its own Lantern device, like a mic.") }
+            + qsTr("For each PC you pick whether this PC sends its sound, plays the sound that PC sends, or both. Sound you receive plays where you listen, and apps like OBS can record it as \"Lantern Link: from\" that PC.") }
 
     Column {
         id: body
@@ -208,6 +218,21 @@ Panel {
                 height: cardCol.y + cardCol.height + 14
                 Icon { x: 16; y: 16; name: "stream"; width: 24; height: 24; color: card.p.state === "paired" && card.p.here ? home.t.accent : home.t.dim }
                 Column {
+                    objectName: "livebars:" + card.p.name
+                    visible: card.p.state === "paired" && card.p.here && card.p.way !== "off"
+                    x: card.width - width - 18; y: 22; spacing: 5
+                    readonly property var now: home.bars[card.p.id] || [0, 0]
+                    Repeater {
+                        model: 2
+                        Rectangle {
+                            id: bar
+                            required property int index
+                            width: 190; height: 6; radius: 3; color: home.t.track
+                            Rectangle { width: parent.width * Math.max(0, Math.min(1, bar.parent.now[bar.index])); height: 6; radius: 3; color: home.t.accent }
+                        }
+                    }
+                }
+                Column {
                     id: cardCol
                     x: 52; y: 14; width: card.width - 68; spacing: 8
                     Row {
@@ -215,13 +240,14 @@ Panel {
                         Txt { text: card.p.name; font.weight: Font.DemiBold; elide: Text.ElideRight; width: Math.min(implicitWidth, 360) }
                         Txt { text: card.p.short; color: home.t.faint; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
                         Txt { objectName: "livestate:" + card.p.name; text: home.stateText(card.p); color: home.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+                        Txt { objectName: "livedelay:" + card.p.name; visible: card.p.state === "paired" && card.p.here && card.p.delayMs > 0; text: qsTr("%1 ms delay").arg(Math.round(card.p.delayMs)); color: home.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
                         Txt { objectName: "livecode:" + card.p.name; visible: card.p.state === "showing"; text: card.p.code; font.pixelSize: 20; font.letterSpacing: 3; font.weight: Font.Bold; color: home.t.accent; anchors.verticalCenter: parent.verticalCenter }
                     }
                     // Saved here, but its saved key doesn't connect: it's off,
                     // or it removed this PC while this one was off.
                     Txt {
                         objectName: "liveawayhint:" + card.p.name
-                        visible: card.p.state === "away"
+                        visible: card.p.state === "away" && card.p.way !== "off" && !card.p.offThere
                         width: cardCol.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: home.t.dim
                         text: card.p.inAnotherHome && !home.awayOn
                             ? qsTr("This PC is in another home. Turn on \"Link with a PC in another home\" below to connect to it.")
@@ -232,7 +258,7 @@ Panel {
                         objectName: "livepair:" + card.p.name
                         // Also on a saved PC that isn't connected: if it's on,
                         // it may have removed this PC while this one was off.
-                        visible: card.p.state === "found" || (card.p.state === "away" && (!card.p.inAnotherHome || home.awayOn))
+                        visible: card.p.state === "found" || (card.p.state === "away" && card.p.way !== "off" && !card.p.offThere && (!card.p.inAnotherHome || home.awayOn))
                         text: qsTr("Pair"); primary: true
                         onClicked: LinkHub.live_pair(card.p.id)
                     }
@@ -276,7 +302,7 @@ Panel {
                             }
                         }
                         Info { name: "liveway"; anchors.verticalCenter: parent.verticalCenter
-                            text: qsTr("Pick whether this PC sends its sound to the other PC, plays sound from it, or both.") }
+                            text: qsTr("Pick whether this PC sends its sound to the other PC, plays sound from it, or both. Off ends the connection to that PC until you press one of the others; it stays paired.") }
                     }
                     Row {
                         visible: card.p.saved && (card.p.way === "send" || card.p.way === "both")
@@ -294,6 +320,50 @@ Panel {
                         }
                         Info { name: "livemix"; anchors.verticalCenter: parent.verticalCenter
                             text: qsTr("Stream mix is what your stream hears. Your mix is what you hear in your headphones. Voice chat mic is what your voice chat app hears.") }
+                    }
+                    // Its sound, here: heard or not, and how loud.
+                    Row {
+                        id: hearRow
+                        visible: card.p.saved && (card.p.way === "receive" || card.p.way === "both")
+                        spacing: 8
+                        // The slider's own place while it's being moved.
+                        property real mine: -1
+                        Txt { text: qsTr("Play it:"); color: home.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; width: 80 }
+                        Repeater {
+                            model: [[true, qsTr("Where you listen")], [false, qsTr("Only for OBS and other apps")]]
+                            PillButton {
+                                required property var modelData
+                                objectName: "livehear:" + card.p.name + ":" + modelData[0]
+                                text: modelData[1]
+                                primary: card.p.hear === modelData[0]
+                                onClicked: LinkHub.live_set_hear(card.p.id, modelData[0], card.p.level)
+                            }
+                        }
+                        Slider {
+                            id: hearBar
+                            objectName: "livelevel:" + card.p.name
+                            visible: card.p.hear
+                            width: 160; height: 30; from: 0; to: 1; anchors.verticalCenter: parent.verticalCenter
+                            value: hearRow.mine >= 0 ? hearRow.mine : card.p.level
+                            hoverEnabled: true
+                            onMoved: { hearRow.mine = value; LinkHub.live_set_hear(card.p.id, true, value) }
+                            onPressedChanged: if (!pressed) hearRow.mine = -1
+                            Accessible.name: qsTr("How loud %1 plays").arg(card.p.name)
+                            background: Rectangle { x: hearBar.leftPadding; y: hearBar.topPadding + hearBar.availableHeight / 2 - 2; width: hearBar.availableWidth; height: 4; radius: 2; color: home.t.track
+                                border.color: hearBar.visualFocus ? home.t.accent : home.t.border; border.width: hearBar.visualFocus ? 2 : 1
+                                Rectangle { width: hearBar.visualPosition * parent.width; height: 4; radius: 2; color: home.t.accent } }
+                            handle: Rectangle { x: hearBar.leftPadding + hearBar.visualPosition * (hearBar.availableWidth - 14); y: hearBar.topPadding + hearBar.availableHeight / 2 - 7
+                                width: 14; height: 14; radius: 7; color: home.t.cap; border.color: home.t.border }
+                        }
+                        Txt { visible: card.p.hear; width: 38; text: Math.round(hearBar.value * 100) + "%"; font.pixelSize: 12; color: home.t.dim; anchors.verticalCenter: parent.verticalCenter }
+                        Info { name: "livehear"; anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("Its sound plays in your headphones or speakers, together with Your mix, and Main Out's slider turns both up or down. It's never part of what this PC sends. Apps like OBS can record it either way: pick \"Lantern Link: from\" that PC as a mic there.") }
+                    }
+                    PillButton {
+                        objectName: "liveagain:" + card.p.name
+                        visible: card.p.tooLoud === true
+                        text: qsTr("Play again"); primary: true
+                        onClicked: LinkHub.live_play_again(card.p.id)
                     }
                     Txt {
                         objectName: "livesound:" + card.p.name
@@ -331,6 +401,13 @@ Panel {
             visible: home.on && home.l.note !== ""
             width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12
             text: home.on ? home.l.note : ""
+        }
+        // After a wrong code: a new one is one press away.
+        PillButton {
+            objectName: "livenewcode"
+            visible: home.on && !!home.l.retry
+            text: qsTr("New code"); primary: true
+            onClicked: LinkHub.live_pair(home.l.retry)
         }
         ReportBox { visible: home.on && home.l.report !== ""; report: home.on ? home.l.report : "" }
         Txt {

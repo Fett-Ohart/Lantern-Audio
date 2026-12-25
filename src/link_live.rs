@@ -32,6 +32,7 @@ use crate::link_api::*;
 use crate::link_router::{RouterInfo, RouterLook, RouterRun};
 use crate::link_udp::UdpLink;
 use lantern_link::lock::KEY_LEN;
+use lantern_link::loud::Loud;
 use lantern_lock::NoiseLock;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -163,6 +164,17 @@ pub const MIXES: [(&str, &str, &str); 3] = [
     ("voicechat", "Voice chat mic", "lantern_audio.mix.voicechat"),
 ];
 
+/// Sound bars fall by half in this long after the last loud moment.
+const FALL_S: f32 = 0.15;
+
+fn note_peaks(all: &mut HashMap<LinkId, (f32, f32, Instant)>, id: LinkId, samples: &[i16]) {
+    let side = |k: usize| f32::from(samples.iter().skip(k).step_by(2).map(|s| s.unsigned_abs()).max().unwrap_or(0)) / 32768.0;
+    let now = Instant::now();
+    let e = all.entry(id).or_insert((0.0, 0.0, now));
+    let fall = 0.5f32.powf(now.duration_since(e.2).as_secs_f32() / FALL_S);
+    *e = (side(0).max(e.0 * fall), side(1).max(e.1 * fall), now);
+}
+
 fn mix_node(key: &str) -> Option<&'static str> {
     MIXES.iter().find(|m| m.0 == key).map(|m| m.2)
 }
@@ -191,6 +203,21 @@ pub trait SoundOut: Send {
 }
 
 type OpenMix = Box<dyn FnMut(&str) -> Option<Box<dyn MixIn>> + Send>;
+/// Where this PC's person listens: the output, its loudness and mute.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HearOn {
+    /// The output's own name, or "" when there's none to play on.
+    pub output: String,
+    /// Main Out's slider (1.0 at the top) and mute.
+    pub level: f32,
+    pub muted: bool,
+}
+
+/// A slider's place as loudness, like every other slider here.
+fn loudness(level: f32) -> f32 {
+    level.clamp(0.0, 1.0).powi(3)
+}
+
 type OpenOut = Box<dyn FnMut(&str, &str) -> Option<Box<dyn SoundOut>> + Send>;
 
 /// Opens mixes to read and devices to play into.
@@ -198,6 +225,10 @@ pub struct SoundSystem {
     pub open_mix: OpenMix,
     /// Node name and the name shown in sound settings.
     pub open_out: OpenOut,
+    /// Plays on the output the person listens on (its name, and the name
+    /// shown in sound settings). Straight to it, never through a mix, so it
+    /// can't be part of anything this PC sends.
+    pub open_hear: OpenOut,
 }
 
 impl MixIn for crate::link_audio::Capture {
@@ -218,6 +249,16 @@ impl SoundOut for crate::link_audio::LinkSource {
     }
 }
 
+impl SoundOut for crate::player::Player {
+    fn push(&mut self, samples: &[i16]) {
+        let s: Vec<f32> = samples.iter().map(|x| f32::from(*x) / 32768.0).collect();
+        self.feed(&s)
+    }
+    fn alive(&self) -> bool {
+        crate::player::Player::alive(self)
+    }
+}
+
 impl SoundSystem {
     /// The real one: PipeWire.
     pub fn pipewire() -> SoundSystem {
@@ -225,6 +266,7 @@ impl SoundSystem {
             // A mix's monitor is read as a sink; a mix's mic as a source.
             open_mix: Box::new(|node| crate::link_audio::Capture::new(node, node.starts_with("lantern_audio.mix.")).map(|c| Box::new(c) as Box<dyn MixIn>)),
             open_out: Box::new(|node, label| crate::link_audio::LinkSource::new(node, label).map(|s| Box::new(s) as Box<dyn SoundOut>)),
+            open_hear: Box::new(|output, label| crate::player::Player::new(output, label).map(|s| Box::new(s) as Box<dyn SoundOut>)),
         }
     }
 }
@@ -237,6 +279,11 @@ pub struct SavedPc {
     pub address: String,
     pub way: Way,
     pub mix: String,
+    /// Its sound plays where this person listens (it's always there as an
+    /// input for OBS as well).
+    pub hear: bool,
+    /// Its own slider, 1.0 at the top.
+    pub level: f32,
 }
 
 impl SavedPc {
@@ -296,6 +343,8 @@ pub fn load_saved(path: &Path) -> Vec<SavedPc> {
             address: addr.to_string(),
             way: it["way"].as_str().and_then(Way::from_key).unwrap_or_default(),
             mix,
+            hear: it["hear"].as_bool().unwrap_or(true),
+            level: it["level"].as_f64().filter(|l| (0.0..=1.0).contains(l)).unwrap_or(1.0) as f32,
         };
         if !out.iter().any(|o| o.key == pc.key) {
             out.push(pc);
@@ -310,7 +359,7 @@ pub fn store_saved(path: &Path, pcs: &[SavedPc]) -> std::io::Result<()> {
     let items: Vec<Value> = pcs
         .iter()
         .take(MAX_SAVED)
-        .map(|p| json!({ "key": hex(&p.key), "name": p.name, "address": p.address, "way": p.way.key(), "mix": p.mix }))
+        .map(|p| json!({ "key": hex(&p.key), "name": p.name, "address": p.address, "way": p.way.key(), "mix": p.mix, "hear": p.hear, "level": p.level }))
         .collect();
     let text = serde_json::to_string_pretty(&Value::Array(items)).unwrap_or_else(|_| "[]".into());
     crate::profiles::write_new(path, text.as_bytes(), Some(0o600))
@@ -341,8 +390,23 @@ struct LiveState {
     out: HashMap<LinkId, Outgoing>,
     /// Devices playing sound from paired PCs.
     playing: HashMap<LinkId, Box<dyn SoundOut>>,
+    /// The same sound, where the person listens, and on which output that is.
+    hearing: HashMap<LinkId, (String, Box<dyn SoundOut>)>,
+    hear_on: HearOn,
+    /// The loudness it plays at now (it moves there without a jump).
+    hear_gain: HashMap<LinkId, f32>,
+    retry_hear: HashMap<LinkId, Instant>,
+    /// The loudest left and right lately, sent to or got from each PC.
+    peaks: HashMap<LinkId, (f32, f32, Instant)>,
+    /// Sound that ran away is stopped.
+    loud: HashMap<LinkId, Loud>,
     /// Pairing: the PC that asked us (its code is typed here).
     asked: Option<LinkId>,
+    /// The PC whose code was just typed here: if pairing stops now, that
+    /// code was wrong.
+    typed: Option<LinkId>,
+    /// The PC a pairing just failed with, for the "New code" button.
+    retry: Option<LinkId>,
     note: String,
     report: String,
     lock_sound: bool,
@@ -472,8 +536,13 @@ impl LiveState {
             || (self.saved.iter().any(|s| s.id() == id) && self.link.pairings().iter().any(|(p, _, _)| *p == id))
     }
 
+    /// Switched off here: no connection to it.
+    fn off(&self, id: LinkId) -> bool {
+        self.saved.iter().any(|s| s.id() == id && s.way == Way::Off)
+    }
+
     fn around(&self, id: LinkId) -> bool {
-        self.paired_here(id) && self.link.quiet_us(id).is_some_and(|q| q < GONE_US)
+        self.paired_here(id) && !self.off(id) && !self.link.off_there(id) && self.link.quiet_us(id).is_some_and(|q| q < GONE_US)
     }
 
     fn tick(&mut self) {
@@ -489,6 +558,8 @@ impl LiveState {
                 LinkEvent::Found(_) => {}
                 LinkEvent::PairingAsked(id) => {
                     self.asked = Some(id);
+                    self.typed = None;
+                    self.retry = None;
                     // Only when this PC has a box to type the code in: if
                     // both PCs pressed Pair at once, this one may be showing
                     // its own code instead.
@@ -511,11 +582,14 @@ impl LiveState {
                             // new name is taken below once it's steady.
                             s.key = key;
                             s.address = address;
+                            if s.way == Way::Off {
+                                s.way = Way::Send;
+                            }
                         } else {
                             if self.saved.len() >= MAX_SAVED {
                                 self.saved.remove(0);
                             }
-                            self.saved.push(SavedPc { key, name: clean_name(&name), address, way: Way::Send, mix: "stream".into() });
+                            self.saved.push(SavedPc { key, name: clean_name(&name), address, way: Way::Send, mix: "stream".into(), hear: true, level: 1.0 });
                         }
                         self.save();
                     }
@@ -524,8 +598,16 @@ impl LiveState {
                     if self.asked == Some(id) {
                         self.asked = None;
                     }
-                    self.note = "Pairing stopped: the code didn't match, or it ran out. A code is good for one try, so press Pair again to get a new one.".into();
-                    self.report = crate::link_net::failure_report("pairing", "pairing stopped before the keys were swapped", Some(&self.link.totals()));
+                    let wrong = self.typed.take() == Some(id);
+                    self.retry = Some(id);
+                    self.note = if wrong {
+                        "Wrong code, try again. Each code works for one try only: press New code, and type the one shown here on the other PC."
+                    } else {
+                        "Pairing stopped: the wrong code was typed on the other PC, or the code ran out. Press New code to try again."
+                    }
+                    .into();
+                    let why = if wrong { "the code typed here was wrong, so nothing was paired" } else { "pairing stopped before the keys were swapped (a wrong code, or it ran out)" };
+                    self.report = crate::link_net::failure_report("pairing", why, Some(&self.link.totals()));
                 }
                 LinkEvent::Forgotten(id) => {
                     // The other PC removed this one: forget it here too.
@@ -676,6 +758,7 @@ impl LiveState {
             for p in self.saved.iter().filter(|p| p.away()) {
                 let _ = self.link.remember(p.id(), p.key, &p.name, &p.address);
                 self.link.set_wants_sound(p.id(), p.way.receives());
+            self.link.set_off(p.id(), p.way == Way::Off);
             }
             let port = self.link.address().parse::<SocketAddr>().map(|a| a.port()).unwrap_or(LIVE_PORT);
             self.router = Some(RouterRun::start(look, port));
@@ -771,6 +854,7 @@ impl LiveState {
                     let b = Block { seq: o.seq, sent_us: now, samples: samples.clone() };
                     o.seq = o.seq.wrapping_add(1);
                     if self.link.send(*id, &b).is_ok() {
+                        note_peaks(&mut self.peaks, *id, &b.samples);
                         *self.sent.entry(*id).or_default() += 1;
                     }
                 }
@@ -793,14 +877,25 @@ impl LiveState {
             self.retry_out.insert(id, soon);
         }
         self.retry_out.retain(|_, at| *at > Instant::now());
+        self.hearing.retain(|_, (on, o)| *on == self.hear_on.output && o.alive());
+        self.retry_hear.retain(|_, at| *at > Instant::now());
+        self.loud.retain(|id, _| plans.iter().any(|(p, way, _, _)| p == id && way.receives()));
         self.play_gain.retain(|id, _| plans.iter().any(|(p, way, _, _)| p == id && way.receives()));
         for (id, way, _, name) in &plans {
             if !way.receives() || !self.paired_here(*id) {
                 self.playing.remove(id);
+                self.hearing.remove(id);
                 while self.link.play(*id, now).is_some() {}
                 continue;
             }
-            while let Some(b) = self.link.play(*id, now) {
+            while let Some(mut b) = self.link.play(*id, now) {
+                let loud = self.loud.entry(*id).or_insert_with(Loud::new);
+                let was = loud.tripped();
+                if loud.through(&mut b.samples) && !was {
+                    self.note = format!("The sound from {name} got dangerously loud, so Lantern stopped it to protect your ears. This can happen when a mic hears its own sound from the other PC's speakers. Turn those speakers down or mute the mic, then press Play again.");
+                }
+                note_peaks(&mut self.peaks, *id, &b.samples);
+                self.hear(*id, name, &b.samples, soon);
                 if !self.playing.contains_key(id) {
                     if self.retry_out.contains_key(id) {
                         // Nowhere to play it yet.
@@ -824,6 +919,43 @@ impl LiveState {
                     o.push(&samples);
                 }
             }
+        }
+    }
+
+    /// Play a paired PC's sound where the person listens.
+    fn hear(&mut self, id: LinkId, name: &str, samples: &[i16], soon: Instant) {
+        let Some((wanted, level)) = self.saved.iter().find(|p| p.id() == id).map(|p| (p.hear, p.level)) else { return };
+        if !wanted || self.hear_on.output.is_empty() {
+            self.hearing.remove(&id);
+            self.hear_gain.remove(&id);
+            return;
+        }
+        if !self.hearing.contains_key(&id) {
+            if self.retry_hear.contains_key(&id) {
+                return;
+            }
+            match (self.sound.open_hear)(&self.hear_on.output, &format!("Lantern Link: from {name}")) {
+                Some(o) => {
+                    self.hearing.insert(id, (self.hear_on.output.clone(), o));
+                    self.hear_gain.insert(id, 0.0);
+                }
+                None => {
+                    self.retry_hear.insert(id, soon);
+                    return;
+                }
+            }
+        }
+        let quiet = self.mutes.receive || self.hear_on.muted;
+        let to = if quiet { 0.0 } else { loudness(level) * loudness(self.hear_on.level) };
+        let gain = self.hear_gain.entry(id).or_insert(0.0);
+        // Down at once, up over a second at most.
+        let from = *gain;
+        let end = if to > from { (from + 1.0 / UNMUTE_BLOCKS as f32).min(to) } else { to };
+        *gain = end;
+        let n = samples.len().max(1) as f32;
+        let out: Vec<i16> = samples.iter().enumerate().map(|(k, s)| (f32::from(*s) * (from + (end - from) * (k as f32 / n))).round() as i16).collect();
+        if let Some((_, o)) = self.hearing.get_mut(&id) {
+            o.push(&out);
         }
     }
 
@@ -872,13 +1004,25 @@ impl LiveState {
                     "sent": self.sent.get(&p.id).copied().unwrap_or(0),
                     "received": s.received,
                     "played": s.played,
-                    "lost": s.lost,
-                    "delayMs": s.delay_ms_avg,
+                    "lost": s.lost, "late": s.late, "dry": s.underruns, "delayMax": s.delay_ms_max, "waitMs": s.buffer_ms,
+                    // Nothing heard for a few seconds: gone, or a network
+                    // that's struggling.
+                    "silent": self.around(p.id) && self.link.quiet_us(p.id).is_some_and(|q| q > 3_000_000),
+                    // How long sound takes: to here if it comes, or to that
+                    // PC (which tells it) if it only goes.
+                    "delayMs": if saved.is_some_and(|x| x.way.receives()) && s.delay_ms_avg > 0.0 { s.delay_ms_avg }
+                        else { self.link.remote_stats(p.id).map_or(s.delay_ms_avg, |r| r.delay_ms_avg.max(s.delay_ms_avg)) },
                     "locked": self.link.sound_locked(p.id).unwrap_or(true),
                     "playing": self.playing.contains_key(&p.id),
+                    "hear": saved.is_none_or(|s| s.hear), "level": saved.map_or(1.0, |s| s.level),
+                    // It plays where the person listens right now.
+                    "heard": self.hearing.contains_key(&p.id),
+                    "tooLoud": self.loud.get(&p.id).is_some_and(Loud::tripped),
                     // That PC plays this one's sound (it's set to Receive or
                     // Both there), so sound goes to it.
                     "theyPlay": self.link.peer_wants_sound(p.id),
+                    // Switched off on that PC.
+                    "offThere": self.link.off_there(p.id),
                     "inAnotherHome": self.link.peer_addr(p.id).is_some_and(|a| !lantern_link::net::allowed(a.ip())),
                 })
             })
@@ -890,7 +1034,7 @@ impl LiveState {
             .filter(|s| self.link.peer(s.id()).is_none())
             .map(|s| json!({ "id": hex(&s.id().0), "short": s.id().short(), "name": s.name, "address": s.address, "state": "away", "code": "",
                              "here": false, "saved": true, "way": s.way.key(), "mix": s.mix, "mixName": mix_label(&s.mix),
-                             "sent": 0, "received": 0, "played": 0, "lost": 0, "delayMs": 0.0, "locked": true, "playing": false, "theyPlay": false,
+                             "sent": 0, "received": 0, "played": 0, "lost": 0, "delayMs": 0.0, "locked": true, "playing": false, "theyPlay": false, "offThere": false, "hear": s.hear, "level": s.level, "heard": false, "tooLoud": false,
                              "inAnotherHome": s.away() }))
             .collect();
         let mut all = pcs;
@@ -907,6 +1051,7 @@ impl LiveState {
             "pcs": all,
             "asked": self.asked.map(|a| hex(&a.0)).unwrap_or_default(),
             "note": self.note,
+            "retry": self.retry.map(|a| hex(&a.0)).unwrap_or_default(),
             "report": self.report,
             "lockReal": self.link.lock_is_real(),
             "lockSound": self.lock_sound,
@@ -992,7 +1137,15 @@ impl LinkLive {
             mixes: HashMap::new(),
             out: HashMap::new(),
             playing: HashMap::new(),
+            hearing: HashMap::new(),
+            hear_on: HearOn::default(),
+            hear_gain: HashMap::new(),
+            retry_hear: HashMap::new(),
+            peaks: HashMap::new(),
+            loud: HashMap::new(),
             asked: None,
+            typed: None,
+            retry: None,
             note: String::new(),
             report: String::new(),
             lock_sound: true,
@@ -1041,7 +1194,13 @@ impl LinkLive {
     pub fn pair(&self, id: &str) -> Result<String, LinkError> {
         self.with(|s| {
             let id = Self::id_of(s, id).ok_or(LinkError::UnknownPeer)?;
+            s.link.set_off(id, false);
             let code = s.link.start_pairing(id)?;
+            if s.retry.take().is_some() {
+                s.note.clear();
+                s.report.clear();
+            }
+            s.typed = None;
             // The other PC may have asked just before. This one shows its own
             // code now, so it no longer says to type the other's.
             if s.asked == Some(id) && s.note == TYPE_THE_CODE {
@@ -1056,7 +1215,10 @@ impl LinkLive {
     pub fn enter_code(&self, id: &str, code: &str) -> Result<(), LinkError> {
         self.with(|s| {
             let id = Self::id_of(s, id).ok_or(LinkError::UnknownPeer)?;
-            s.link.enter_code(id, code)
+            s.link.set_off(id, false);
+            s.link.enter_code(id, code)?;
+            s.typed = Some(id);
+            Ok(())
         })
     }
 
@@ -1108,6 +1270,7 @@ impl LinkLive {
             p.way = way;
             s.save();
             s.link.set_wants_sound(id, way.receives());
+            s.link.set_off(id, way == Way::Off);
             Ok(())
         })
     }
@@ -1134,6 +1297,52 @@ impl LinkLive {
 
     /// Mute or unmute what this PC sends and what it plays, for every
     /// paired PC.
+    /// The sound bars of each connected PC: left and right, 0 to 1.
+    pub fn levels(&self) -> Value {
+        self.with(|s| {
+            let at = |v: f32| f64::from(crate::meters::position(v));
+            let list = s.peaks.iter().map(|(id, (l, r, t))| {
+                let fall = 0.5f32.powf(t.elapsed().as_secs_f32() / FALL_S);
+                (hex(&id.0), json!([at(l * fall), at(r * fall)]))
+            });
+            Value::Object(list.collect())
+        })
+    }
+
+    /// Where the person listens, for sound that comes from other PCs.
+    pub fn set_hear_on(&self, on: HearOn) {
+        self.with(|s| s.hear_on = on)
+    }
+
+    /// Whether a paired PC's sound plays where the person listens, and its
+    /// own slider.
+    pub fn set_hear(&self, id: &str, hear: bool, level: f32) -> Result<(), LinkError> {
+        self.with(|s| {
+            let id = Self::id_of(s, id).ok_or(LinkError::UnknownPeer)?;
+            let p = s.saved_mut(id).ok_or(LinkError::NotPaired)?;
+            p.hear = hear;
+            p.level = if level.is_finite() { level.clamp(0.0, 1.0) } else { 1.0 };
+            s.save();
+            Ok(())
+        })
+    }
+
+    /// Let the sound of a PC through again that was stopped for being
+    /// dangerously loud.
+    pub fn play_again(&self, id: &str) -> Result<(), LinkError> {
+        self.with(|s| {
+            let id = Self::id_of(s, id).ok_or(LinkError::UnknownPeer)?;
+            if let Some(l) = s.loud.get_mut(&id) {
+                l.again();
+            }
+            // Softly, from silence.
+            s.hear_gain.insert(id, 0.0);
+            s.play_gain.insert(id, 0.0);
+            s.note.clear();
+            Ok(())
+        })
+    }
+
     pub fn set_mutes(&self, m: Mutes) {
         self.with(|s| s.mutes = m)
     }
@@ -1257,6 +1466,7 @@ pub fn test_sound_system() -> SoundSystem {
     SoundSystem {
         open_mix: Box::new(|_| Some(Box::new(Tone { n: 0, start: std::time::Instant::now() }) as Box<dyn MixIn>)),
         open_out: Box::new(|_, _| Some(Box::new(Nowhere) as Box<dyn SoundOut>)),
+        open_hear: Box::new(|_, _| Some(Box::new(Nowhere) as Box<dyn SoundOut>)),
     }
 }
 
@@ -1266,10 +1476,14 @@ impl Drop for LinkLive {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
-        // Close the mixes being read and the Link devices. Nothing is sent
-        // to paired PCs (a goodbye would unpair them); they see this PC
-        // gone after a short while.
+        // Close the mixes being read and the Link devices, and tell the
+        // paired PCs (they stay paired), so they don't show this one as
+        // connected until they notice.
         self.with(|s| {
+            for id in s.saved.iter().map(|p| p.id()).collect::<Vec<_>>() {
+                s.link.set_off(id, true);
+            }
+            s.hearing.clear();
             s.mixes.clear();
             s.playing.clear();
         });
@@ -1317,6 +1531,11 @@ mod tests {
         peak: Arc<AtomicUsize>,
         /// The loudest sample ever played.
         loudest: Arc<AtomicUsize>,
+        /// The outputs the person listens on that were opened, and the same
+        /// counts for them.
+        hear_on: Arc<Mutex<Vec<String>>>,
+        hear_blocks: Arc<AtomicUsize>,
+        hear_peak: Arc<AtomicUsize>,
     }
     struct Out(Arc<AtomicUsize>, Arc<AtomicBool>, Arc<AtomicUsize>, Arc<AtomicUsize>);
     impl SoundOut for Out {
@@ -1336,7 +1555,8 @@ mod tests {
 
     fn fake(h: &Heard) -> SoundSystem {
         let (m, o, b, pk, top) = (h.mixes.clone(), h.opened.clone(), h.blocks.clone(), h.peak.clone(), h.loudest.clone());
-        let (d1, d2) = (h.down.clone(), h.down.clone());
+        let (d1, d2, d3) = (h.down.clone(), h.down.clone(), h.down.clone());
+        let (ho, hb, hp, ht) = (h.hear_on.clone(), h.hear_blocks.clone(), h.hear_peak.clone(), Arc::new(AtomicUsize::new(0)));
         SoundSystem {
             open_mix: Box::new(move |node| {
                 m.lock().unwrap().push(node.to_string());
@@ -1345,6 +1565,10 @@ mod tests {
             open_out: Box::new(move |node, label| {
                 o.lock().unwrap().push((node.to_string(), label.to_string()));
                 Some(Box::new(Out(b.clone(), d2.clone(), pk.clone(), top.clone())) as Box<dyn SoundOut>)
+            }),
+            open_hear: Box::new(move |output, _| {
+                ho.lock().unwrap().push(output.to_string());
+                Some(Box::new(Out(hb.clone(), d3.clone(), hp.clone(), ht.clone())) as Box<dyn SoundOut>)
             }),
         }
     }
@@ -1547,6 +1771,43 @@ mod tests {
     }
 
     #[test]
+    fn received_sound_plays_where_the_person_listens() {
+        let (a, b) = two(None);
+        let (a_id, b_id) = pair(&a, &b);
+        let on = |output: &str, level: f32, muted: bool| HearOn { output: output.into(), level, muted };
+        a.live.set_way(&b_id, Way::Send).unwrap();
+        b.live.set_way(&a_id, Way::Receive).unwrap();
+        // Nowhere to play yet: it still arrives for OBS.
+        assert!(wait(|| b.heard.blocks.load(Ordering::Relaxed) > 20));
+        assert!(b.heard.hear_on.lock().unwrap().is_empty());
+        b.live.set_hear_on(on("headphones", 1.0, false));
+        let full = || b.heard.peak.load(Ordering::Relaxed);
+        let peak = || b.heard.hear_peak.load(Ordering::Relaxed);
+        assert!(wait(|| full() > 1000 && peak().abs_diff(full()) < 60), "as loud as it came: {} of {}", peak(), full());
+        assert_eq!(*b.heard.hear_on.lock().unwrap(), ["headphones"]);
+        // Both show moving bars.
+        assert!(b.live.levels()[&a_id][0].as_f64().unwrap() > 0.1 && a.live.levels()[&b_id][1].as_f64().unwrap() > 0.1);
+        // Its own slider, and Main Out's, each at half: an eighth each.
+        b.live.set_hear(&a_id, true, 0.5).unwrap();
+        assert!(wait(|| peak().abs_diff(full() / 8) < 60), "{} of {}", peak(), full());
+        b.live.set_hear_on(on("headphones", 0.0, false));
+        assert!(wait(|| peak() == 0));
+        b.live.set_hear_on(on("headphones", 1.0, true));
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(peak(), 0, "muted with Main Out");
+        // Another device: it moves there.
+        b.live.set_hear_on(on("speakers", 1.0, false));
+        assert!(wait(|| b.heard.hear_on.lock().unwrap().last().map(String::as_str) == Some("speakers") && peak() > 100));
+        // Only for OBS.
+        b.live.set_hear(&a_id, false, 0.5).unwrap();
+        assert!(wait(|| pc(&b.live.snapshot(), "Gaming PC").is_some_and(|p| p["heard"] == false && p["playing"] == true)));
+        let n = b.heard.hear_blocks.load(Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(b.heard.hear_blocks.load(Ordering::Relaxed) <= n + 1);
+        assert!(a.heard.hear_on.lock().unwrap().is_empty(), "the PC that only sends plays nothing");
+    }
+
+    #[test]
     fn sending_but_not_receiving_plays_nothing() {
         let (a, b) = two(None);
         let (_a_id, _b_id) = pair(&a, &b);
@@ -1569,8 +1830,10 @@ mod tests {
         assert!(wait(|| b.live.snapshot()["asked"] == a_id.as_str()));
         let wrong = if code == "000000" { "111111" } else { "000000" };
         let _ = b.live.enter_code(&a_id, wrong);
-        assert!(wait(|| b.live.snapshot()["note"].as_str().unwrap().contains("didn't match")));
-        assert!(wait(|| a.live.snapshot()["note"].as_str().unwrap().contains("didn't match")), "the PC that showed the code says so too");
+        assert!(wait(|| b.live.snapshot()["note"].as_str().unwrap().contains("Wrong code")));
+        assert!(wait(|| a.live.snapshot()["note"].as_str().unwrap().contains("wrong code")), "the PC that showed the code says so too");
+        assert_eq!(b.live.snapshot()["retry"], a_id.as_str(), "a new code is one press away");
+        assert_eq!(a.live.snapshot()["retry"], b_id.as_str());
         // The code is used up on both PCs: the right one is too late now.
         assert_eq!(b.live.enter_code(&a_id, &code), Err(LinkError::NoPairingStarted));
         std::thread::sleep(Duration::from_millis(1300));
@@ -1599,7 +1862,7 @@ mod tests {
         let code = ask();
         let wrong = if code == "314159" { "271828" } else { "314159" };
         b.live.enter_code(&a_id, wrong).unwrap();
-        assert!(wait(|| b.live.snapshot()["note"].as_str().unwrap().contains("didn't match")));
+        assert!(wait(|| b.live.snapshot()["note"].as_str().unwrap().contains("Wrong code")));
         ask();
         assert_eq!(b.live.enter_code(&a_id, wrong), Err(LinkError::CodeUsed));
         assert_eq!(b.live.used_codes(), [wrong]);
@@ -1994,7 +2257,7 @@ mod tests {
             use lantern_link::lock::Lock;
             NoiseLock::generate().unwrap().public_key()
         };
-        let friend = SavedPc { key, name: "Friend's PC".into(), address: "81.2.69.160:47801".into(), way: Way::Receive, mix: "stream".into() };
+        let friend = SavedPc { key, name: "Friend's PC".into(), address: "81.2.69.160:47801".into(), way: Way::Receive, mix: "stream".into(), hear: true, level: 1.0 };
         store_saved(&dir.join("a.json"), &[friend]).unwrap();
         let a = one("Gaming PC", Some(&dir), "a.json");
         let id = LinkId::from_key(&key);

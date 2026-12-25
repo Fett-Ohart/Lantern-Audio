@@ -291,6 +291,8 @@ def main():
     finally:
         stop_all()
         time.sleep(0.5)
+        do("mute" if first[1]["streamMuted"] else "unmute", "1", "stream")
+        do("unmute", "1", "chat")
         for c, n in (("music", 3), ("game", 5), ("browser", 4), ("chat", 2)):
             for mix, key in (("you", "you"), ("stream", "stream")):
                 do("volume", NUM[c], str(first[n][key]), mix)
@@ -355,6 +357,10 @@ def test(mozart, circus, onoff):
     say(all(abs(m[x][t] - full[x][t]) < 0.5 for x in full for t in PILOT), "back at 100% both are as loud as before", show(m))
 
     print("\n3. Mutes", flush=True)
+    # The Mic is in some of the mixes, and its own faint noise would be
+    # taken for a tune there: it's muted while this is measured.
+    for way in ("stream-only", "chat"):
+        do("mute", "1", way)
     more = dict(POINTS, voicechat=MIX("voicechat"))
     base = measure(more)
     for channel, mine, other in (("music", "mozart", "circus"), ("game", "circus", "mozart")):
