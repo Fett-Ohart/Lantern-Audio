@@ -12,7 +12,8 @@
 //! only added once systemd says that limit counts.
 //!
 //! If PipeWire still doesn't come back with the channels, whatever the
-//! reason, [`undo`] takes Lantern's files away and starts it as it was.
+//! reason, [`take_away`] removes Lantern's files and [`revive`] starts it as
+//! it was.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -41,7 +42,7 @@ fn text() -> String {
 fn systemctl(args: &[&str]) -> Result<String, String> {
     let mut all = vec!["--user"];
     all.extend(args);
-    crate::sound_graph::run("systemctl", &all, Duration::from_secs(10))
+    crate::sound_graph::run("systemctl", &all, Duration::from_secs(5))
 }
 
 /// What `systemctl show` says about PipeWire's service: its limit, if
@@ -57,21 +58,23 @@ fn limit_from(shown: &str) -> Option<u64> {
     }
 }
 
-/// The limit of a PipeWire that runs without systemd.
-fn limit_running() -> Option<u64> {
+/// The "Soft" (counts now) or "Hard" (highest it may ask for) limit of the
+/// PipeWire that's running.
+fn running(which: &str) -> Option<u64> {
     let uid = |d: &Path| std::fs::metadata(d).map(|m| std::os::unix::fs::MetadataExt::uid(&m)).ok();
     let me = uid(Path::new("/proc/self"))?;
     std::fs::read_dir("/proc").ok()?.flatten().map(|e| e.path()).find_map(|d| {
         if std::fs::read_to_string(d.join("comm")).ok()?.trim() != "pipewire" || uid(&d) != Some(me) {
             return None;
         }
-        limit_in(&std::fs::read_to_string(d.join("limits")).ok()?)
+        limit_in(&std::fs::read_to_string(d.join("limits")).ok()?, which)
     })
 }
 
-fn limit_in(limits: &str) -> Option<u64> {
-    let soft = limits.lines().find_map(|l| l.strip_prefix("Max open files"))?.split_whitespace().next()?;
-    if soft == "unlimited" { Some(u64::MAX) } else { soft.parse().ok() }
+fn limit_in(limits: &str, which: &str) -> Option<u64> {
+    let mut both = limits.lines().find_map(|l| l.strip_prefix("Max open files"))?.split_whitespace();
+    let n = both.nth(usize::from(which == "Hard"))?;
+    if n == "unlimited" { Some(u64::MAX) } else { n.parse().ok() }
 }
 
 /// Make room for the device file at `device_file`. False when PipeWire
@@ -89,7 +92,10 @@ pub fn make(device_file: &Path) -> bool {
         log::warn!("systemd didn't read the higher limit: {e}");
     }
     let shown = systemctl(&["show", "pipewire.service", "-p", "LimitNOFILESoft", "-p", "ActiveState"]).unwrap_or_default();
-    let limit = limit_from(&shown).or_else(limit_running);
+    // systemd can't give more than the highest it may give itself, and
+    // what it runs has that as its own highest.
+    let highest = running("Hard").unwrap_or(u64::MAX);
+    let limit = limit_from(&shown).map(|l| l.min(highest)).or_else(|| running("Soft"));
     let ok = limit.is_some_and(|l| l >= NEED);
     if !ok {
         log::warn!("PipeWire may have {limit:?} open files, too few for the channels (they need {NEED})");
@@ -113,26 +119,60 @@ pub fn remove(device_file: &Path) {
     }
 }
 
-/// PipeWire has given up starting, with Lantern's devices in place.
-pub fn stopped() -> bool {
-    crate::pw_config::config_path().is_some_and(|p| p.exists())
-        && ["pipewire.service", "pipewire.socket"].iter().any(|u| systemctl(&["show", u, "-p", "ActiveState"]).is_ok_and(|s| s.trim() == "ActiveState=failed"))
+/// How PipeWire is doing, as systemd sees it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Health {
+    /// It has given up starting it.
+    pub failed: bool,
+    /// How often it crashed and was started again.
+    pub crashes: u32,
+    /// Lantern's device file is there.
+    pub ours: bool,
 }
 
-/// Take Lantern's devices away and start the sound as it was.
-pub fn undo() -> Result<(), String> {
-    let file = crate::pw_config::config_path().filter(|p| p.exists()).ok_or("there are no devices of ours to take away")?;
+pub fn health() -> Health {
+    let ours = crate::pw_config::config_path().is_some_and(|p| p.exists());
+    let service = systemctl(&["show", "pipewire.service", "-p", "ActiveState", "-p", "NRestarts"]).unwrap_or_default();
+    let socket = systemctl(&["show", "pipewire.socket", "-p", "ActiveState"]).unwrap_or_default();
+    let failed = |s: &str| s.lines().any(|l| l == "ActiveState=failed");
+    Health { failed: failed(&service) || failed(&socket), crashes: crashes_in(&service), ours }
+}
+
+fn crashes_in(shown: &str) -> u32 {
+    shown.lines().find_map(|l| l.strip_prefix("NRestarts=")?.parse().ok()).unwrap_or(0)
+}
+
+/// Held while Lantern's device file is written or taken away. True once
+/// it was taken away because the sound didn't start with it: then only the
+/// person turning the devices on again may write it.
+static TAKEN: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
+
+pub fn files() -> std::sync::MutexGuard<'static, bool> {
+    TAKEN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Take Lantern's devices away because the sound doesn't start with them.
+pub fn take_away() -> Result<(), String> {
+    let file = crate::pw_config::config_path().ok_or("no settings folder")?;
+    let mut taken = files();
     crate::pw_config::remove_at(&file).map_err(|e| e.to_string())?;
+    *taken = true;
+    Ok(())
+}
+
+/// Start the sound again after it stopped for good. `again`: this was done
+/// moments ago, so one that runs by now is left alone.
+pub fn revive(again: bool) -> Result<(), String> {
     // systemd remembers the failed starts and refuses more until told.
     let _ = systemctl(&["reset-failed", "pipewire.socket", "pipewire.service", "wireplumber.service", "pipewire-pulse.socket", "pipewire-pulse.service"]);
-    systemctl(&["restart", "pipewire.socket", "pipewire.service"])?;
+    let started = systemctl(&[if again { "start" } else { "restart" }, "pipewire.socket", "pipewire.service"]);
     // These went down along with it. Not every computer has them all.
     for u in ["wireplumber.service", "pipewire-pulse.socket", "pipewire-pulse.service", "filter-chain.service"] {
         if systemctl(&["is-enabled", u]).is_ok() {
             let _ = systemctl(&["start", u]);
         }
     }
-    Ok(())
+    started.map(|_| ())
 }
 
 #[cfg(test)]
@@ -145,7 +185,10 @@ mod tests {
         assert_eq!(limit_from("LimitNOFILESoft=infinity\nActiveState=active\n"), Some(u64::MAX));
         assert_eq!(limit_from("ActiveState=inactive\nLimitNOFILESoft=65536\n"), None, "systemd doesn't run it here");
         assert_eq!(limit_from(""), None);
-        assert_eq!(limit_in("Limit                     Soft Limit           Hard Limit           Units\nMax open files            1024                 1048576              files\n"), Some(1024));
+        let limits = "Limit                     Soft Limit           Hard Limit           Units\nMax open files            1024                 1048576              files\n";
+        assert_eq!((limit_in(limits, "Soft"), limit_in(limits, "Hard")), (Some(1024), Some(1048576)));
+        assert_eq!(crashes_in("ActiveState=failed\nNRestarts=5\n"), 5);
+        assert_eq!(crashes_in(""), 0);
         assert!(1024 < NEED && NEED <= LIMIT);
     }
 
@@ -155,5 +198,31 @@ mod tests {
         assert_eq!(p, Path::new("/h/.config/systemd/user/pipewire.service.d/50-lantern-audio.conf"));
         assert!(path_for(Path::new("/tmp/x/50-lantern-audio.conf")).is_none());
         assert!(text().contains("[Service]\nLimitNOFILE=65536\n"));
+    }
+
+    /// By hand, on a PC with PipeWire: whether there's room for the
+    /// channels (LANTERN_ROOM=check), or add them with the usual mixer and
+    /// restart the sound (LANTERN_ROOM=add), just as Settings does.
+    #[test]
+    #[ignore]
+    fn live_room_on_this_pc() {
+        use crate::sound_graph::Tools;
+        let file = crate::pw_config::config_path().unwrap();
+        let room = make(&file);
+        println!("ROOM {room}");
+        if std::env::var("LANTERN_ROOM").as_deref() != Ok("add") {
+            return;
+        }
+        assert!(room);
+        let mut real = crate::sound_graph::Real::default();
+        let g = crate::sound_graph::parse(&real.dump().unwrap());
+        let listen = crate::sound_graph::listening_device(&g, None);
+        let mic = g.beacn_mic().map(|n| n.name.clone());
+        crate::pw_config::write_at(&file, &crate::sound_graph::Mixer::default().layout(mic, listen)).unwrap();
+        real.restart().unwrap();
+        std::thread::sleep(Duration::from_secs(8));
+        let there = crate::sound_graph::parse(&real.dump().unwrap()).has_lantern();
+        println!("ADDED {there}");
+        assert!(there);
     }
 }

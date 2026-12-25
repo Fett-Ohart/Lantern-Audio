@@ -465,6 +465,8 @@ impl Change {
     }
 }
 
+pub use crate::sound_room::Health;
+
 /// What the PipeWire tools can do. The real one runs them; the pretend one
 /// keeps a graph in memory.
 pub trait Tools: Send {
@@ -487,13 +489,22 @@ pub trait Tools: Send {
     fn extras_ours(&mut self) -> bool {
         true
     }
-    /// PipeWire has given up starting with Lantern's devices in place.
-    fn stopped(&mut self) -> bool {
-        false
+    /// How PipeWire is doing, and whether Lantern's device file is there.
+    fn health(&mut self) -> Health {
+        Health::default()
     }
-    /// Take Lantern's devices away and start the sound without them.
-    fn undo(&mut self) -> Result<(), String> {
+    /// There's room for Lantern's devices in PipeWire.
+    fn room(&mut self) -> bool {
+        true
+    }
+    /// Take Lantern's devices away.
+    fn take_away(&mut self) -> Result<(), String> {
         Err("nothing to take away".into())
+    }
+    /// Start the sound again after it stopped for good (`again`: tried
+    /// moments ago).
+    fn revive(&mut self, _again: bool) -> Result<(), String> {
+        Ok(())
     }
 }
 
@@ -1820,6 +1831,10 @@ impl Tools for Real {
         apply(c)
     }
     fn restart(&mut self) -> Result<(), String> {
+        if crate::sound_room::health().failed {
+            // (try-restart leaves a service that gave up as it is.)
+            return crate::sound_room::revive(false);
+        }
         run("systemctl", &["--user", "try-restart", "pipewire.service", "wireplumber.service"], Duration::from_secs(20))?;
         // pipewire-pulse isn't on every computer; restart it if it's there.
         let _ = run("systemctl", &["--user", "try-restart", "pipewire-pulse.service"], Duration::from_secs(20));
@@ -1840,11 +1855,17 @@ impl Tools for Real {
     fn extras_ours(&mut self) -> bool {
         self.helper.there()
     }
-    fn stopped(&mut self) -> bool {
-        crate::sound_room::stopped()
+    fn health(&mut self) -> Health {
+        crate::sound_room::health()
     }
-    fn undo(&mut self) -> Result<(), String> {
-        crate::sound_room::undo()
+    fn room(&mut self) -> bool {
+        pw_config::config_path().is_none_or(|p| crate::sound_room::make(&p))
+    }
+    fn take_away(&mut self) -> Result<(), String> {
+        crate::sound_room::take_away()
+    }
+    fn revive(&mut self, again: bool) -> Result<(), String> {
+        crate::sound_room::revive(again)
     }
 }
 

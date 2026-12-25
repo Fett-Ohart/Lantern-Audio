@@ -22,6 +22,8 @@ work=$(mktemp -d)
 trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/meters.txt "$work"/ownmeter.txt "$work"/churn.txt "$work"/linkmic.txt "$work"/linksound.txt "$work"/capture.txt "$work"/player.txt "$work"/mictest.txt "$work"/extras.txt "$work"/surround.txt "$work"/record.txt "$work"/sounds.txt "$work"/dump.json "$work"/gone.json "$work"/nothing.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
 mkdir -p "$work/run" "$work/cfg/pipewire/pipewire.conf.d" "$work/cfg/wireplumber"
 chmod 700 "$work/run"
+# A PipeWire with nothing of Lantern's in it.
+cp /usr/share/pipewire/pipewire.conf "$work/cfg/pipewire/nolantern.conf"
 # WirePlumber's Bluetooth part stops it where there's no login manager.
 for f in /usr/share/wireplumber/wireplumber.conf /etc/wireplumber/wireplumber.conf; do
     [ -f "$f" ] && sed '/bluetooth.lua, type/d' "$f" > "$work/cfg/wireplumber/wireplumber.conf"
@@ -107,7 +109,7 @@ timeout 1200 dbus-run-session -- sh -c '
             done
         done
     }
-    pipewire > pw.log 2>&1 & P=$!
+    ( ulimit -Sn 65536 2>/dev/null || ulimit -Sn "$(ulimit -Hn)"; exec pipewire ) > pw.log 2>&1 & P=$!
     sleep 1
     wireplumber > wp.log 2>&1 & W=$!
     Q=""
@@ -167,6 +169,8 @@ timeout 1200 dbus-run-session -- sh -c '
     sleep 1
     unplug pretend_mic pretend_headphones
     sleep 2
+    ls "/proc/$P/fd" | wc -l > files.txt
+    [ -n "$LIVE" ] && LANTERN_ROOM=check "$LIVE" --ignored --exact --nocapture sound_room::tests::live_room_on_this_pc > big.txt 2>&1
     pw-dump > gone.json 2>/dev/null || true
     # No real mic or output left, and no default picked by hand: the
     # defaults on the desktop must be silent, not a mix mic or a channel.
@@ -175,7 +179,13 @@ timeout 1200 dbus-run-session -- sh -c '
     pw-metadata -n default -d 0 default.configured.audio.source > /dev/null 2>&1
     sleep 2
     pw-dump > nothing.json 2>/dev/null || true
-    kill $G $W $P; wait' 2>/dev/null || true
+    kill $G $W $P; wait
+    # The limit most systems start programs with: Lantern must see that its
+    # channels do not fit, and not add them.
+    sh -c "ulimit -Sn 1024; exec pipewire -c nolantern.conf" > /dev/null 2>&1 & P=$!
+    sleep 1
+    [ -n "$LIVE" ] && "$LIVE" --ignored --exact --nocapture sound_room::tests::live_room_on_this_pc > small.txt 2>&1
+    kill $P; wait' 2>/dev/null || true
 # A bare sound system, without Lantern Audio's devices and with no mic at
 # all: the one place a Link mic could become the default mic by itself.
 if [ -n "$LIVE" ]; then
@@ -214,6 +224,11 @@ chans = ["chat", "music", "browser", "game", "system", "extra1", "extra2"]
 mixes = ["you", "stream", "voicechat", "rec2", "rec3"]
 names = set(name.values())
 check("every channel is a sound output", all("lantern_audio.channel." + c in names for c in chans))
+text = lambda f: open(f).read() if __import__("os").path.exists(f) else "not run"
+files = int(text("files.txt"))
+check("the open files PipeWire needs for every channel fit in what Lantern asks for", 1024 < files < 8192 * 0.6, files)
+check("with a raised limit there is room for the channels", "ROOM true" in text("big.txt"), text("big.txt")[-300:])
+check("with the usual limit of 1,024 they are not added", "ROOM false" in text("small.txt"), text("small.txt")[-300:])
 check("every mix is there", all("lantern_audio.mix." + m in names for m in mixes))
 cls = {p.get("node.name"): p.get("media.class") for p in nodes.values()}
 check("mixes are kept to Lantern Audio", all(cls.get("lantern_audio.mix." + m) == "Audio/Sink/Internal" for m in mixes))
