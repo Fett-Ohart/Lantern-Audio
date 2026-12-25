@@ -56,6 +56,14 @@
     <modalias>usb:v33AEp*</modalias>
   </provides>
   <releases>
+    <release version="0.1.1" date="2026-12-25" type="development">
+      <description>
+        <p>
+          Fixes adding Lantern Audio's channels to your sound settings,
+          which on many computers stopped the sound altogether.
+        </p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-16" type="development">
       <description>
         <p>

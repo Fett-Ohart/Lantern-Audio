@@ -74,7 +74,7 @@ in that one switching the channels on can stop all sound: update it):
 - If the device you listen on is unplugged, the sound can play on another output
   for a few seconds.
 
-`mic-test-6` has the fixes for all of these except the mute switch.
+`mic-test-6` has the fixes for all of these except the first two.
 
 Still open everywhere:
 
