@@ -12,7 +12,7 @@
 //     the upper service's registry ID finds the lower one;
 //   - a parent dictionary that has an IOParentMatch of its own walks on from that parent.
 // On macOS some families' own matching (USB's, for one) refuses a dictionary with IOParentMatch, whatever its
-// value. Such services are left out of the last two checks. Those also need a service that has another service
+// value. Such services are left out of the last two checks, and so is what lies above an entry with several parents. Those also need a service that has another service
 // above it; a registry without one prints a NOTE and checks only the first three.
 // Without support for the key the first check fails: any dictionary with IOParentMatch finds nothing.
 // Prints PASS or the FAIL lines; exit status 0 on PASS.
@@ -61,21 +61,25 @@ static int contains(const uint64_t* ids, int count, uint64_t id)
 	return 0;
 }
 
-// The registry IDs of the services above an entry in the IOService plane, through every parent.
+// The registry IDs of the services above an entry in the IOService plane. The walk ends at an entry with more than
+// one parent: which one the matching follows is not visible from here.
 static void addAncestors(io_registry_entry_t entry, uint64_t* ids, int* count)
 {
 	io_iterator_t parents;
 	if (IORegistryEntryGetParentIterator(entry, kIOServicePlane, &parents) != KERN_SUCCESS)
 		return;
-	io_registry_entry_t parent;
-	while ((parent = IOIteratorNext(parents)) != IO_OBJECT_NULL)
+	io_registry_entry_t parent = IOIteratorNext(parents);
+	io_registry_entry_t second = IOIteratorNext(parents);
+	if (parent != IO_OBJECT_NULL && second == IO_OBJECT_NULL && *count < kMaxAncestors)
 	{
-		uint64_t id = entryID(parent);
-		if (IOObjectConformsTo(parent, "IOService") && !contains(ids, *count, id) && *count < kMaxAncestors)
-			ids[(*count)++] = id;
+		if (IOObjectConformsTo(parent, "IOService"))
+			ids[(*count)++] = entryID(parent);
 		addAncestors(parent, ids, count);
-		IOObjectRelease(parent);
 	}
+	if (parent != IO_OBJECT_NULL)
+		IOObjectRelease(parent);
+	if (second != IO_OBJECT_NULL)
+		IOObjectRelease(second);
 	IOObjectRelease(parents);
 }
 
