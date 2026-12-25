@@ -11,6 +11,7 @@ Panel {
     property int idx: 0
     property real level: 0
     signal open()              // the chevron: show this channel on the Channel page
+    signal openMic()           // the Mic's own knobs, on the Mic page
     readonly property color cc: t.chan[(ch.colorSlot === undefined ? idx : ch.colorSlot) % t.chan.length]
     objectName: "strip:" + idx
     width: 147; height: 452
@@ -124,7 +125,16 @@ Panel {
                     color: index === 0 && s.idx <= 1 ? s.t.accent : s.t.dim }
             }
         }
-        Txt { visible: s.ch.apps.length === 0; text: qsTr("No apps yet"); font.pixelSize: 11; color: s.t.faint; anchors.centerIn: parent }
+        // The Mic's own strip only sets how loud it is in the two mixes. How
+        // loud your voice is comes from the Mic page, so lead there.
+        PillButton {
+            objectName: "micknobs"
+            visible: s.idx === 1
+            anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 5
+            height: 26; width: parent.width - 10; text: qsTr("Gain and voice")
+            onClicked: s.openMic()
+        }
+        Txt { visible: s.ch.apps.length === 0 && s.idx !== 1; text: qsTr("No apps yet"); font.pixelSize: 11; color: s.t.faint; anchors.centerIn: parent }
     }
     Drop { x: 8; y: 392; width: parent.width - 16; model: s.ch.main ? MixState.mainKnob : MixState.knobChoices
         currentIndex: s.ch.knob; onActivated: (i) => MixState.chans.setProperty(s.idx, "knob", i) }

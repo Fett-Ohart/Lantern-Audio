@@ -196,7 +196,9 @@ bool lantern_test_key(int key)
 {
     QWindow* w = main_window();
     if (!w) return false;
-    QKeyEvent down(QEvent::KeyPress, key, Qt::NoModifier);
+    // Printable keys carry their letter, or text boxes would ignore them.
+    const QString text = key >= 0x20 && key < 0x7f ? QString(QChar(key)).toLower() : QString();
+    QKeyEvent down(QEvent::KeyPress, key, Qt::NoModifier, text);
     QGuiApplication::sendEvent(w, &down);
     QKeyEvent up(QEvent::KeyRelease, key, Qt::NoModifier);
     QGuiApplication::sendEvent(w, &up);

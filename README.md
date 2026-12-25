@@ -20,11 +20,12 @@ Linux.
 > Beacn's own apps are in this project, and the screenshots below are of
 > Lantern Audio itself.
 
-> **Early version.** Every screen works in demo mode, with pretend devices.
-> Support for real devices (finding them, reading and changing settings,
-> profiles, sound devices and meters) is built and tested against simulated
-> Mic, Studio, Mix and Mix Create devices; checks on real Beacn hardware come
-> at the end. Lantern Link has already worked between two real Linux PCs
+> **Early version.** The **Beacn Mic is tested on real hardware**: finding
+> it, reading all its settings, changing them, and the Mic keeping them.
+> **Everything else is tested with simulated devices** so far: the Studio, Mix
+> and Mix Create, and firmware backups. They're made to work as well as we can
+> check without the real thing, and every screen works in demo mode too.
+> Lantern Link has already worked between two real Linux PCs
 > (see below). Lantern Audio doesn't update firmware; it can only back it up
 > and (very experimental) put your own backup back. See
 > [Known issues](#known-issues) for what's still open, and
@@ -68,7 +69,10 @@ Linux.
 - **A bug report you can read first:** it's only ever copied by you, never
   sent, and leaves out serial numbers, addresses and names.
 
-These are tested with pretend devices, not on real Beacn gear yet.
+These extras are tested with simulated devices, not on real Beacn gear yet.
+
+**Picking this up or building it?** [STATUS.md](STATUS.md) says what works,
+what's broken, what's next and how to build it.
 
 ## Lantern Link
 
@@ -286,8 +290,9 @@ here. Backups are yours: Lantern Audio never uploads or shares them.
 
 ## Known issues
 
-- **Not checked on real Beacn gear yet.** Everything for real devices is
-  tested against simulated Mic, Studio, Mix and Mix Create devices only.
+- **Only partly checked on real Beacn gear.** On a real Mic (firmware
+  1.2.0.177) reading, changing and keeping the settings works. The Studio, Mix
+  and Mix Create have been tested as simulated devices only.
   Still to check on real gear: everything about the Mix and Mix Create's
   knobs, buttons, screen and lights, the headphone "fx" and "Deep bass" settings,
   the headphone EQ on firmware 1.3.0.0, the listening test, "Hear yourself",

@@ -19,6 +19,7 @@ Flickable {
     ScrollBar.vertical: ScrollBar { policy: page.contentHeight > page.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
 
     signal openChannel(int i)
+    signal openMic()
     readonly property var chans: MixState.chans
     // Apps sending sound to each channel (pretend ones in demo mode).
     readonly property var apps: MixState.appsShown(demo)
@@ -76,6 +77,7 @@ Flickable {
                        linked: model.linked, main: model.main, colorSlot: model.colorSlot, knob: model.knob, press: model.press, apps: page.apps[index] })
                 level: page.levels[index] || 0
                 onOpen: page.openChannel(index)
+                onOpenMic: page.openMic()
             }
         }
         // Channels taken away, to add again.
@@ -115,9 +117,14 @@ Flickable {
             // While the picked one is unplugged it's shown as such, first,
             // and the others can still be picked.
             readonly property bool gone: !page.demo && SoundHub.listen_gone
-            model: page.demo ? [qsTr("Desk headset"), qsTr("Speakers")] : gone ? [qsTr("Not plugged in")].concat(page.outputs.map(o => o.label)) : (page.outputs.length > 0 ? page.outputs.map(o => o.label) : [qsTr("No device yet")])
-            currentIndex: page.demo ? MixState.demoListen : gone ? 0 : Math.max(0, page.outputs.findIndex(o => o.name === SoundHub.listen_on))
-            onActivated: (i) => { const k = gone ? i - 1 : i; if (page.demo) MixState.demoListen = i; else if (k >= 0 && k < page.outputs.length) SoundHub.pick_listening(page.outputs[k].name) }
+            // Nothing plays through Lantern while its channels are off or no
+            // device is in use yet. Say so: showing the first in the list
+            // looked as if that one had been picked.
+            readonly property bool none: !page.demo && !gone && page.outputs.length > 0 && !page.outputs.some(o => o.name === SoundHub.listen_on)
+            readonly property bool extra: gone || none
+            model: page.demo ? [qsTr("Desk headset"), qsTr("Speakers")] : none ? [qsTr("None yet")].concat(page.outputs.map(o => o.label)) : gone ? [qsTr("Not plugged in")].concat(page.outputs.map(o => o.label)) : (page.outputs.length > 0 ? page.outputs.map(o => o.label) : [qsTr("No device yet")])
+            currentIndex: page.demo ? MixState.demoListen : extra ? 0 : Math.max(0, page.outputs.findIndex(o => o.name === SoundHub.listen_on))
+            onActivated: (i) => { const k = extra ? i - 1 : i; if (page.demo) MixState.demoListen = i; else if (k >= 0 && k < page.outputs.length) SoundHub.pick_listening(page.outputs[k].name) }
         }
         // The second device to listen on. Holding a knob on a Mix or Mix
         // Create for half a second, or the button here, swaps the two.

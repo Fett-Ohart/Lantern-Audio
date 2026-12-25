@@ -416,7 +416,20 @@ ApplicationWindow {
                         border.color: on && window.t.metal ? window.t.accent : "transparent"
                         border.width: on && window.t.metal ? 1 : 0
                         Rectangle { visible: navItem.on && !window.t.metal; width: 3; height: 26; radius: 2; color: window.t.accent; anchors.verticalCenter: parent.verticalCenter; x: -10 }
-                        Icon { anchors.centerIn: parent; name: navItem.modelData[0]; width: Math.min(28, navItem.height - 16); height: width; lw: 1.8; color: navItem.on ? window.t.accent : window.t.dim }
+                        // The page's name stands under its icon; a short window has
+                        // room for the icon only, and the name shows on hover.
+                        readonly property bool named: height >= 50
+                        Icon { anchors.horizontalCenter: parent.horizontalCenter; y: navItem.named ? 7 : (navItem.height - height) / 2; name: navItem.modelData[0]; width: navItem.named ? 25 : Math.min(28, navItem.height - 16); height: width; lw: 1.8; color: navItem.on ? window.t.accent : window.t.dim }
+                        Txt {
+                            objectName: "navname"
+                            visible: navItem.named
+                            anchors.horizontalCenter: parent.horizontalCenter; y: navItem.height - height - 5
+                            width: 74; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
+                            // A longer word, or Console's capitals, get a little smaller rather than cut.
+                            fontSizeMode: Text.HorizontalFit; minimumPixelSize: 8
+                            font.pixelSize: 11; font.letterSpacing: 0; text: navItem.modelData[1]
+                            color: navItem.on ? window.t.accent : window.t.dim
+                        }
                         MouseArea { id: navArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: window.page = navItem.pageNo }
                         ToolTip.visible: navArea.containsMouse || navItem.activeFocus; ToolTip.delay: 500; ToolTip.text: navItem.modelData[1]
                         // Tab reaches each page button, Space or Enter opens it. The
@@ -523,6 +536,7 @@ ApplicationWindow {
             MixerPage {
                 anchors.fill: parent; visible: window.page === 0; demo: settings.demo; live: window.levels
                 onOpenChannel: (i) => { MixState.selected = i; window.page = 2 }
+                onOpenMic: { micPage.tab = 0; window.page = 3 }
             }
             DevicesPage {
                 anchors.fill: parent; visible: window.page === 1
@@ -532,7 +546,7 @@ ApplicationWindow {
                 onMixInput: (id, turn, index, value) => mixBridge.input(id, turn, index, value)
             }
             ChannelPage { anchors.fill: parent; visible: window.page === 2; demo: settings.demo }
-            MicPage { anchors.fill: parent; visible: window.page === 3; onScreen: visible && window.visible && window.drawn; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
+            MicPage { id: micPage; anchors.fill: parent; visible: window.page === 3; onScreen: visible && window.visible && window.drawn; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
             HeadphonesPage { id: headphonesPage; anchors.fill: parent; visible: window.page === 4; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
             RoutingPage { anchors.fill: parent; visible: window.page === 5; demo: settings.demo }
             SettingsPage {

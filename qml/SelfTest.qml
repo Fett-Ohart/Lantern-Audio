@@ -28,6 +28,7 @@ Item {
     property real fadeAt: 0
     property bool fadeMuted: false
     property bool fadeTick: false
+    property real knobHad: 0
 
     property string remoteBefore: ""
     property real twinGain: 0
@@ -538,6 +539,31 @@ Item {
             find("strip:4").open()
             check("the chevron opens that channel on the Channel page", win.page === 2 && MixState.selected === 4, win.page + " " + MixState.selected)
         })
+        step("", function () { win.page = 0 })
+        wait()
+        step("the Mic's strip leads to its knobs", function () {
+            check("only the Mic's strip has the button", shown(findIn(find("strip:1"), "micknobs")) && !shown(findIn(find("strip:2"), "micknobs")))
+            findIn(find("strip:1"), "micknobs").clicked()
+            check("it opens the Mic page's Voice tab", win.page === 3 && st.pageItem(3).tab === 0, win.page)
+        })
+        wait()
+        step("a knob's number box", function () {
+            var k = find("knob:mic.gain")
+            var had = k.value
+            k.setValue(10)
+            k.openTyping()
+            st.knobHad = had
+        })
+        wait(); wait()
+        shot("midnight-knob-typing")
+        step("", function () {
+            var k = find("knob:mic.gain")
+            check("the box opens with the knob's number in it", k.typingOpen && k.typingText === k.text(10), k.typingText)
+            diagnostics.key(Qt.Key_1); diagnostics.key(Qt.Key_5); diagnostics.key(Qt.Key_Return)
+            check("typing a number and Enter sets it", near(k.value, 15), k.value)
+            k.setValue(st.knobHad)
+        })
+        wait()
         wait()
         step("rename a channel", function () {
             var got = MixState.rename(4, "  Browser games  ")
@@ -642,6 +668,34 @@ Item {
             check("a mouse drag reaches the window", diagnostics.drag(p.x, p.y, p.x, p.y - 90, 12))
             check("dragging a dial up turns it up", k.value > v, v + " -> " + k.value)
             check("dragging a dial doesn't scroll the page", fl.contentY === 0, fl.contentY)
+            // Only the distance counts, wherever on the dial the drag starts
+            // (project owner, Dec 25 2026: "linked to the cursor location on
+            // the dial"): right is more too, and so is up from its right edge.
+            k.setValue(8)
+            diagnostics.drag(p.x, p.y, p.x + 40, p.y, 8)
+            check("dragging a dial right turns it up", k.value > 8, k.value)
+            k.setValue(8)
+            diagnostics.drag(p.x + k.size / 2 - 4, p.y, p.x + k.size / 2 - 4, p.y - 40, 8)
+            check("up is more from the dial's right edge too", k.value > 8, k.value)
+            k.setValue(16)
+            diagnostics.drag(p.x, p.y, p.x, p.y - 40, 8)
+            var held = k.value
+            diagnostics.drag(p.x, p.y, p.x, p.y, 1)
+            diagnostics.drag(p.x, p.y, p.x, p.y, 1)
+            check("letting go and clicking again changes nothing", k.value === held && held > 16, held + " -> " + k.value)
+            k.setValue(10)
+            var more = findIn(k, "knobmore"), less = findIn(k, "knobless")
+            var mp = more.mapToItem(null, 10, 10), lp = less.mapToItem(null, 10, 10)
+            diagnostics.drag(mp.x, mp.y, mp.x, mp.y, 1)
+            check("the plus button is one step more", near(k.value, 10 + k.spec.step), k.value)
+            diagnostics.drag(lp.x, lp.y, lp.x, lp.y, 1)
+            diagnostics.drag(lp.x, lp.y, lp.x, lp.y, 1)
+            check("the minus button is one step less", near(k.value, 10 - k.spec.step), k.value)
+            check("a typed number is used", k.typeValue(" 14 dB") && near(k.value, 14), k.value)
+            check("a comma works as a point", near(k.typed("2,5"), 2.5) && near(k.typed("-28"), -28) && near(k.typed("\u22123.5 dB"), -3.5))
+            check("a typed number stays inside the range", k.typeValue("400") && near(k.value, k.spec.max), k.value)
+            check("words are not a number", !k.typeValue("loud") && near(k.value, k.spec.max), k.value)
+            k.setValue(12)
             v = k.value
             diagnostics.wheel(p.x, p.y, -120)
             check("the mouse wheel on a dial turns it", k.value < v, v + " -> " + k.value)
@@ -3906,6 +3960,7 @@ Item {
         step("", function () {
             check("large window works", root.width === 1920)
             check("a tall window keeps the side rail's full size", find("nav:6").height === 56)
+            check("each page's name stands under its icon", [0, 1, 2, 3, 4, 5, 6, 7].every((n) => { const t = findIn(find("nav:" + n), "navname"); return t && t.visible && !t.truncated }))
             win.width = 1464; win.height = 840
         })
         wait()
