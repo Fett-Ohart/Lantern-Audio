@@ -10,6 +10,9 @@ Item {
     id: bridge
     property bool demo: false
     property var devices: []
+    // The window's Mix bridge: what a press sets off (a hold that just
+    // finished, say) is acted on, never dropped.
+    property var mixBridge: null
     signal showWindow()
     visible: false
 
@@ -152,11 +155,12 @@ Item {
         // Which mix every Mix Create's knobs turn (and its screen shows):
         // the same as its own mix button. A Mix has no such button.
         if (a.do === "view") {
+            const press = (id, v) => { if (bridge.mixBridge) bridge.mixBridge.input(id, false, 0, v); else MixDeck.input(id, false, 0, v) }
             const creates = JSON.parse(DeviceHub.mixes_json || "[]").filter((d) => d.kind === "mixcreate")
             if (creates.length === 0) return "no There's no Mix Create plugged in."
             const now = creates.map((d) => JSON.parse(MixDeck.state_json(d.id)).stream === true)
             const stream = a.how === "toggle" ? !now[0] : a.how === "stream"
-            creates.forEach((d, n) => { if (now[n] !== stream) { MixDeck.input(d.id, false, 0, 1); MixDeck.input(d.id, false, 0, 0) } })
+            creates.forEach((d, n) => { if (now[n] !== stream) { press(d.id, 1); press(d.id, 0) } })
             return "ok " + (stream ? "Stream mix" : "Your mix")
         }
         // Lantern Link's mutes, for every paired PC (kept while Link is off).

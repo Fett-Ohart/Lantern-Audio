@@ -167,18 +167,6 @@ fn full_report(buf: &[u8]) -> Option<[u8; 64]> {
     Some(input)
 }
 
-#[cfg(test)]
-mod report_tests {
-    #[test]
-    fn a_short_report_is_left_out() {
-        assert_eq!(super::full_report(&[]), None);
-        assert_eq!(super::full_report(&[0; 9]), None);
-        let r = super::full_report(&[7; 10]).unwrap();
-        assert_eq!((r[9], r[10]), (7, 0));
-        assert_eq!(super::full_report(&[1; 80]).unwrap(), [1; 64]);
-    }
-}
-
 pub(crate) trait BeacnControlDeviceRunner: Sealed {
     async fn spawn_event_handler(
         control: Weak<Box<dyn BeacnControlDevice>>,
@@ -613,5 +601,17 @@ impl PollTick {
         if let PollTick::Interval(ticker) = self {
             ticker.advance();
         }
+    }
+}
+
+#[cfg(test)]
+mod report_tests {
+    #[test]
+    fn a_short_report_is_left_out() {
+        assert_eq!(super::full_report(&[]), None);
+        assert_eq!(super::full_report(&[0; 9]), None);
+        let r = super::full_report(&[7; 10]).unwrap();
+        assert_eq!((r[9], r[10]), (7, 0));
+        assert_eq!(super::full_report(&[1; 80]).unwrap(), [1; 64]);
     }
 }

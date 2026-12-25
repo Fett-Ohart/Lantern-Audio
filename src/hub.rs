@@ -687,6 +687,9 @@ impl Hub {
         let id = info.id.clone();
         let across_sleep = self.gone_across_sleep(&id);
         let was_shown = self.scan.device(&id).is_some_and(|d| d.writable);
+        // Muted while it couldn't be reached: it never goes live by itself
+        // when it can be again (see the end).
+        let muted_unreachable = self.scan.device(&id).is_some_and(|d| d.problem.is_some()) && self.scan.kept.get(&(id.clone(), MUTE.to_string())).is_some_and(|v| *v > 0.5);
         // Settings the window could already show; one that wasn't read
         // before ("Press Look again to read it again") still gets the
         // profile's value when it's read now.
@@ -718,19 +721,14 @@ impl Hub {
         // Not reachable over USB: its other settings wait, but the mute is
         // made in PipeWire, so the profile's mute is on it at once (it never
         // goes live because USB can't be reached).
-        if let Some(dev) = self.scan.device(&id).filter(|d| d.problem.is_some() && d.kind.has_audio() && !d.pretend) {
-            // Its place without giving it one (it may not have said its
-            // serial): the one it had, or the only one of its kind.
-            let alone = !self.devices().iter().any(|o| o.id != id && o.kind == dev.kind && !o.pretend);
-            let place = match self.places.get(&id) {
-                Some((serial, nth)) if *serial == dev.serial || dev.serial.is_empty() => Some(Place { kind: dev.kind, nth: *nth }),
-                _ => alone.then_some(Place { kind: dev.kind, nth: 1 }),
-            };
-            if let Some(place) = place
-                && let Some((_, m)) = self.profiles.active().values(place).into_iter().find(|(k, _)| k == MUTE)
-            {
-                self.scan.kept.insert((id.clone(), MUTE.to_string()), m);
-            }
+        // A mute already kept for it (set while it couldn't be reached, or
+        // before) stays: looking again never changes it.
+        if let Some(dev) = self.scan.device(&id).filter(|d| d.problem.is_some() && d.kind.has_audio() && !d.pretend)
+            && !self.scan.kept.contains_key(&(id.clone(), MUTE.to_string()))
+            && let Some(place) = self.known_place(&dev)
+            && let Some((_, m)) = self.profiles.active().values(place).into_iter().find(|(k, _)| k == MUTE)
+        {
+            self.scan.kept.insert((id.clone(), MUTE.to_string()), m);
         }
         if let Some(dev) = self.scan.device(&id).filter(|d| d.writable) {
             let profile = self.profiles.active().clone();
@@ -757,7 +755,24 @@ impl Hub {
                 self.snapshot(&dev);
             }
         }
+        if muted_unreachable && self.scan.device(&id).is_some_and(|d| d.problem.is_none()) && self.read(&id, MUTE).is_ok_and(|v| v < 0.5) {
+            // It goes on muted; unmuting is the person's to do.
+            let _ = self.put_one(&id, MUTE, 1.0);
+        }
         self.fix_current();
+    }
+
+    /// A device's place without giving it one (one that can't be reached
+    /// may not have said its serial): the one it had, or the only one of
+    /// its kind.
+    fn known_place(&self, dev: &DeviceInfo) -> Option<Place> {
+        match self.places.get(&dev.id) {
+            Some((serial, nth)) if *serial == dev.serial || dev.serial.is_empty() => Some(Place { kind: dev.kind, nth: *nth }),
+            _ => {
+                let alone = !self.devices().iter().any(|o| o.id != dev.id && o.kind == dev.kind && o.pretend == dev.pretend);
+                alone.then_some(Place { kind: dev.kind, nth: 1 })
+            }
+        }
     }
 
     /// A Mic or Studio just plugged in may hold settings of its own, made on
@@ -1287,8 +1302,15 @@ impl Hub {
         if let Some(dev) = backend.device(id)
             && !self.is_lent(id, key)
         {
-            let place = self.place(&dev);
-            self.store_for(dev.pretend).record(place, key, stored);
+            // (One that can't be reached isn't given a place for it.)
+            let place = if dev.problem.is_some() { self.known_place(&dev) } else { Some(self.place(&dev)) };
+            match place {
+                Some(place) => self.store_for(dev.pretend).record(place, key, stored),
+                // Its place isn't known, but the mute is every mic's: the
+                // profile hears it all the same.
+                None if key == MUTE => self.store_for(dev.pretend).record_mute_everywhere(stored),
+                None => {}
+            }
         }
         Ok(stored)
     }
@@ -1360,7 +1382,7 @@ impl Hub {
         self.demo_profiles.as_ref().unwrap_or(&self.profiles)
     }
 
-    fn shown_profiles_mut(&mut self) -> &mut ProfileStore {
+    pub(crate) fn shown_profiles_mut(&mut self) -> &mut ProfileStore {
         let demo = self.demo_profiles.is_some();
         self.store_for(demo)
     }
@@ -1812,6 +1834,16 @@ impl Hub {
     /// profiles, real ones otherwise. Devices the profile has nothing for
     /// keep their settings, and those go into the profile.
     fn apply(&mut self, profile: &Profile, pretend: bool) {
+        // One that can't be reached over USB still takes the profile's mute
+        // (it's PipeWire's): it never goes live when it's back.
+        let unreachable: Vec<DeviceInfo> = self.devices().into_iter().filter(|d| d.pretend == pretend && d.problem.is_some() && d.kind.has_audio()).collect();
+        for dev in unreachable {
+            if let Some(place) = self.known_place(&dev)
+                && let Some((_, m)) = profile.values(place).into_iter().find(|(k, _)| k == MUTE)
+            {
+                self.scan.kept.insert((dev.id.clone(), MUTE.to_string()), m);
+            }
+        }
         let devs: Vec<DeviceInfo> =
             self.devices().into_iter().filter(|d| d.pretend == pretend && d.writable && d.problem.is_none()).collect();
         for dev in devs {
@@ -2088,8 +2120,10 @@ impl Hub {
     pub fn switch_profile(&mut self, name: &str) -> Result<(), &'static str> {
         // The listening test has the headphones set up for its beeps: a
         // profile going on now would spoil it (and be spoiled by it).
-        if !self.lent.is_empty() && self.shown_profiles().active_name() != name {
-            return Err(IN_TEST);
+        if !self.lent.is_empty() {
+            // The one that's on already: nothing to do, and putting it on
+            // again would undo the test's setup.
+            return if self.shown_profiles().active_name() == name { Ok(()) } else { Err(IN_TEST) };
         }
         let demo = self.demo_profiles.is_some();
         let p = self.shown_profiles_mut().switch(name)?.clone();
@@ -3982,6 +4016,7 @@ mod tests {
         assert_eq!(h.shown_profiles().active_name(), here);
         // Picking the one that's already on changes nothing and is fine.
         assert_eq!(h.switch_profile(&here), Ok(()));
+        assert!(h.in_test("usb:1-1"), "the test's setup is left as it is");
     }
 
     /// What a device holds just before a check goes into the profile, also

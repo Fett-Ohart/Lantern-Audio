@@ -1546,8 +1546,14 @@ pub fn plan_port_level(g: &Graph, m: &Mixer, out_mix: Option<usize>) -> Vec<Chan
             out.push(Change::Mute { id: n.id, on: true });
         }
         // (Any other mix: only a level Lantern Audio set for the stream is
-        // put back. Nothing is touched where nothing was set.)
+        // put back. Nothing is touched where nothing was set.) Louder comes
+        // a small step at a time, never at once: the second computer hears
+        // it (see `port_rising`).
         if (out_mix == Some(1) || n.level.is_some()) && !close(n.level, level) {
+            let level = match n.level {
+                Some(now) if level > now + RISE => now + RISE,
+                _ => level,
+            };
             out.push(Change::Level { id: n.id, level });
         }
         if !muted && n.muted == Some(true) {
@@ -1555,6 +1561,12 @@ pub fn plan_port_level(g: &Graph, m: &Mixer, out_mix: Option<usize>) -> Vec<Chan
         }
     }
     out
+}
+
+/// Whether the second port's level is still on its way up (so the sound
+/// thread looks again soon, for the next small step).
+pub fn port_rising(g: &Graph, m: &Mixer, out_mix: Option<usize>) -> bool {
+    plan_port_level(g, m, out_mix).iter().any(|c| matches!(c, Change::Level { id, level } if g.nodes.iter().any(|n| n.id == *id && n.level.is_some_and(|l| *level > l + 1e-4))))
 }
 
 /// Every Beacn mic in the graph (a Mic or a Studio's own mic input).
@@ -3431,12 +3443,21 @@ mod tests {
             let back = plan_port_level(&parse(&p.dump().unwrap()), &Mixer { stream: m.stream.clone(), ..Mixer::default() }, Some(1));
             apply_all(&mut p, &back);
         }
-        // Another mix goes out as it is.
+        // Another mix goes out as it is: up from the stream's level in small
+        // steps, never at once.
         m.stream_muted[0] = true;
         let c = plan_port_level(&parse(&p.dump().unwrap()), &m, Some(1));
         apply_all(&mut p, &c);
-        let c = plan_port_level(&parse(&p.dump().unwrap()), &m, Some(2));
-        apply_all(&mut p, &c);
+        let mut steps = vec![];
+        for _ in 0..40 {
+            let g = parse(&p.dump().unwrap());
+            if !port_rising(&g, &m, Some(2)) && plan_port_level(&g, &m, Some(2)).is_empty() {
+                break;
+            }
+            apply_all(&mut p, &plan_port_level(&g, &m, Some(2)));
+            steps.push(port(&mut p).0.unwrap());
+        }
+        assert!(steps.windows(2).all(|w| w[1] - w[0] <= RISE + 1e-4) && steps.first().is_some_and(|l| *l <= 0.4 + RISE + 1e-4), "{steps:?}");
         assert_eq!(port(&mut p), (Some(1.0), Some(false)));
         assert!(plan_port_level(&parse(&p.dump().unwrap()), &m, Some(2)).is_empty());
         // Your mix: silent while Main Out mutes it, by its button or

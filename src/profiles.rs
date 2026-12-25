@@ -557,6 +557,19 @@ impl ProfileStore {
         }
     }
 
+    /// The mic's mute in every entry of the active profile that has one,
+    /// with no new entry made (for a mic whose place isn't known yet: the
+    /// mute is the same for every mic anyway).
+    pub fn record_mute_everywhere(&mut self, value: f64) {
+        let v = if value > 0.5 { 1.0 } else { 0.0 };
+        for m in self.profiles[self.active].kinds.values_mut().filter_map(|k| k.get_mut("mic.mute")) {
+            if *m != v {
+                *m = v;
+                self.dirty = true;
+            }
+        }
+    }
+
     /// The name itself if it's free, else "Name (2)" and so on: cut so the
     /// whole fits, and cleaned again (the cut can leave a space or half an
     /// emoji). None when every number is taken.

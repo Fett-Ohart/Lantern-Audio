@@ -1353,6 +1353,35 @@ mod tests {
         assert_eq!((real_mic_mute(&h), h.read("usb:1-2", "mic.mute")), (1, Ok(1.0)));
         h.write_by_hand("usb:1-2", "mic.mute", 0.0).unwrap();
         assert_eq!(real_mic_mute(&h), 0);
+        // Looking again while it still can't be reached changes nothing.
+        h.write_by_hand("usb:1-2", "mic.mute", 1.0).unwrap();
+        h.usb_found(real("1-2", Some(crate::usb_backend::PROBLEM_BUSY)), None);
+        assert_eq!(real_mic_mute(&h), 1, "looking again never unmutes");
+        // A profile picked meanwhile puts its own mute on it, as on any mic
+        // (the person picked it); the one picked back puts muted back.
+        h.create_profile("Unmuted").unwrap();
+        h.write_by_hand("usb:1-2", "mic.mute", 0.0).unwrap();
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        assert_eq!(real_mic_mute(&h), 1);
+        // Muted while it couldn't be reached, but the profile's own entry
+        // says unmuted (it never heard the press): back on USB, it stays
+        // muted all the same.
+        h.shown_profiles_mut().record(crate::device_api::DeviceKind::Mic, "mic.mute", 0.0);
+        h.usb_found(real("1-2", None), Some(settings()));
+        assert_eq!(real_mic_mute(&h), 1, "never live again by itself when USB is back");
+        // Two that can't be reached (so neither has a known place): a mute
+        // pressed then still reaches the profile, so a third mic plugged in
+        // never unmutes them.
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", None), Some(settings()));
+        h.usb_gone("usb:1-1");
+        let busy = |loc: &str| DeviceInfo { serial: String::new(), ..real(loc, Some(crate::usb_backend::PROBLEM_BUSY)) };
+        h.usb_found(busy("1-2"), None);
+        h.usb_found(busy("1-3"), None);
+        h.write_by_hand("usb:1-2", "mic.mute", 1.0).unwrap();
+        h.usb_found(real("1-1", None), Some(settings()));
+        assert_eq!(real_mic_mute(&h), 1);
+        assert_eq!(h.read("usb:1-3", "mic.mute"), Ok(1.0));
     }
 
     #[test]

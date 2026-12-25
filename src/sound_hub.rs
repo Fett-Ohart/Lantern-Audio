@@ -651,6 +651,8 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
     // one, or on the same one back as a new node it isn't playing on yet,
     // comes up from silence.
     let mut heard_on: Option<(String, u32)> = None;
+    // The second port's level last round, to see that its climb moves.
+    let mut port_before: Option<f32> = None;
     let mut heard_before = false;
     // Main Out's way out, who's picked and where it was to go, when planned:
     // looked at again right before it moves (see below).
@@ -678,6 +680,9 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
     let mut everyone = false;
     loop {
         you_step = None;
+        // Where Your mix was heard before this round, for when this round's
+        // move doesn't go through (see below).
+        let heard_was = heard_on.clone();
         if waiting.is_empty() {
             let until = Instant::now() + every;
             loop {
@@ -742,7 +747,9 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                         problem = Some(RESTART_FAILED.to_string());
                     }
                 }
-                std::thread::sleep(Duration::from_millis(if selftest() { 50 } else { 1500 }));
+                // (Looked at sooner while the mic is muted: it comes back
+                // live after a restart until it's muted again.)
+                std::thread::sleep(Duration::from_millis(if selftest() { 50 } else if mic_muted { 300 } else { 1500 }));
                 moved.clear();
                 timed_out.clear();
             }
@@ -800,9 +807,16 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             }
             cookie = graph.cookie;
         }
-        // A muted mic is looked at often too, so one plugged in again is
-        // muted again at once.
-        every = Duration::from_secs(if settling && !graph.has_lantern() {
+        // A muted mic is looked at often while it may come back unmuted (just
+        // after a restart, or while it's not there), so it's muted again
+        // within a moment; one that's there and muted needs no more than
+        // the usual look.
+        let mic_away = sg::beacn_mics(&graph).next().is_none();
+        every = if mic_muted && settling {
+            Duration::from_millis(500)
+        } else if mic_muted && mic_away {
+            Duration::from_secs(1)
+        } else { Duration::from_secs(if settling && !graph.has_lantern() {
             1
         } else if graph.has_lantern() || mic_muted || mic_lock.is_some() || sg::wanted_rate(&graph, rate) != 0 {
             // (Also while the sound is held at a rate: a Studio's second
@@ -810,7 +824,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             2
         } else {
             10
-        });
+        }) };
         // The mic's mute holds whether or not Lantern's devices are on.
         let mut changes = sg::plan_mic_mute(&graph, mic_muted, std::mem::take(&mut unmute));
         changes.extend(level_lock.plan(&graph, mic_lock.as_ref()));
@@ -931,6 +945,13 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             listen_check = graph.by_name(&format!("{}listen.out", pw_config::PREFIX)).map(|n| (n.id, picked, listen.clone()));
             let mut mix_changes = sg::plan(&graph, &mixer, mic.as_deref(), listen.as_deref());
             mix_changes.extend(sg::plan_port_level(&graph, &mixer, port.0));
+            // (Only while it really moves: a step PipeWire keeps turning
+            // down waits for the usual look.)
+            let port_now = graph.by_name(&format!("{}.out", pw_config::port_out_name())).and_then(|n| n.level);
+            if sg::port_rising(&graph, &mixer, port.0) && port_now != port_before {
+                every = every.min(CLIMB_STEP);
+            }
+            port_before = port_now;
             if sg::hold_raise(&graph, &mut mix_changes, listen.as_deref()) {
                 // Moving takes PipeWire a moment; look again soon.
                 every = Duration::from_millis(300);
@@ -1051,6 +1072,11 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             if let Err(e) = tools.apply(c) {
                 log::warn!("sound change ({}): {e}", c.kind());
                 failed.extend(node.into_iter().flat_map(|id| sg::both_ends(&graph, id)));
+                // "Mute the mic" turned off: tried again next round, or the
+                // mic would stay muted while the page shows it on.
+                if matches!(c, sg::Change::SourceMute { on: false, .. }) {
+                    unmute = true;
+                }
                 if e.ends_with("took too long") {
                     // PipeWire isn't answering: don't wait a few seconds on
                     // each of the rest. The mixer's changes are planned
@@ -1070,6 +1096,9 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                         }
                     }
                     sg::retry_app_moves(&graph, &changes[again..], &mut moved);
+                    if changes[i + 1..].iter().any(|c| matches!(c, sg::Change::SourceMute { on: false, .. })) {
+                        unmute = true;
+                    }
                     every = Duration::from_secs(1);
                     stalled = true;
                     break;
@@ -1080,6 +1109,13 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             // Not everything went through, so what was to start from silence
             // may not have.
             from_silence.extend(silenced);
+            // Nor Your mix's move from silence, if it was Main Out's that
+            // didn't: the next round starts it from silence again, never at
+            // the level it had elsewhere.
+            let lo = graph.by_name(&format!("{}listen.out", pw_config::PREFIX)).map(|n| n.id);
+            if stalled || lo.is_some_and(|id| failed.contains(&id)) {
+                heard_on = heard_was;
+            }
         }
         if let Some((id, step, want)) = you_step
             && !stalled
@@ -2308,6 +2344,9 @@ mod tests {
         on_the_way: Vec<(usize, crate::sound_graph::Change)>,
         /// How often the sound system was read.
         reads: usize,
+        /// Every change of one whole round fails, as when the sound system
+        /// is busy: 1 arms it at the next read, 2 fails until the read after.
+        fail_round: u8,
     }
 
     const PHONES: &str = "alsa_output.usb-Beacn_Studio_LA0001-00.analog-stereo";
@@ -2319,6 +2358,10 @@ mod tests {
         fn dump(&mut self) -> Result<String, String> {
             let mut st = self.state.lock().unwrap();
             st.reads += 1;
+            st.fail_round = match st.fail_round {
+                1 => 2,
+                _ => 0,
+            };
             let gone = st.next_reads.pop_front().unwrap_or(st.gone);
             let there = self.p.graph.by_name(PHONES).is_some();
             if gone && there {
@@ -2347,6 +2390,9 @@ mod tests {
         }
         fn apply(&mut self, c: &crate::sound_graph::Change) -> Result<(), String> {
             let mut st = self.state.lock().unwrap();
+            if st.fail_round == 2 {
+                return Err("busy".into());
+            }
             st.log.push(c.clone());
             if st.slow_moves > 0
                 && let crate::sound_graph::Change::Target { id, .. } = c
@@ -2551,6 +2597,53 @@ mod tests {
         assert!(wait_for(&reports, |r| level(r).is_some_and(|l| (l - 0.2).abs() < 0.01)));
         let after = levels(sent_at);
         assert!(after.iter().all(|l| *l <= before + 0.001), "went higher after being turned down from {before}: {after:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Back on the headphones, but the round's changes didn't go through:
+    /// the next round still starts it from silence.
+    #[test]
+    fn a_failed_round_still_brings_your_mix_back_from_silence() {
+        const SPEAKERS: &str = "alsa_output.pci-0000_00_1f.3.analog-stereo";
+        let (jobs, reports, state, dir) = plugs("back-failed");
+        let level = |r: &super::Report| r.graph.as_ref().and_then(|g| g.by_name("lantern_audio.listen.out")).and_then(|n| n.level);
+        jobs.send(nothing_picked(PHONES, 0.8, &[])).unwrap();
+        let out = main_out_id(&reports);
+        assert!(wait_for(&reports, |r| level(r).is_some_and(|l| (l - 0.8).abs() < 0.01)));
+        state.lock().unwrap().gone = true;
+        jobs.send(nothing_picked(PHONES, 0.8, &[])).unwrap();
+        assert!(wait_for(&reports, |r| main_out(r) == Some(vec![SPEAKERS.into()])));
+        jobs.send(nothing_picked(SPEAKERS, 0.5, &[(PHONES, 0.8)])).unwrap();
+        assert!(wait_for(&reports, |r| level(r).is_some_and(|l| (l - 0.5).abs() < 0.01)));
+        // Back on the headphones, and that round's changes all fail.
+        {
+            let mut st = state.lock().unwrap();
+            st.gone = false;
+            st.fail_round = 1;
+        }
+        jobs.send(nothing_picked(SPEAKERS, 0.5, &[(PHONES, 0.8)])).unwrap();
+        assert!(wait_for(&reports, |r| main_out(r) == Some(vec![PHONES.into()])));
+        jobs.send(nothing_picked(PHONES, 0.8, &[(SPEAKERS, 0.5)])).unwrap();
+        assert!(wait_for(&reports, |r| level(r).is_some_and(|l| (l - 0.8).abs() < 0.01)), "back to its level");
+        small_steps(&levels_after_moving_to(&state, out, PHONES), 0.8);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// "Mute the mic" turned off while the sound system is busy: tried again,
+    /// never left muted while the page shows it on.
+    #[test]
+    fn turning_the_mic_mute_off_is_tried_again_when_it_fails() {
+        let (jobs, reports, state, dir) = plugs("unmute-again");
+        let muted = |r: &super::Report| r.graph.as_ref().and_then(|g| crate::sound_graph::beacn_mics(g).next().map(|n| n.muted == Some(true)));
+        let mut on = listen_on_phones();
+        if let super::Job::Sync { mic_muted, .. } = &mut on {
+            *mic_muted = true;
+        }
+        jobs.send(on).unwrap();
+        assert!(wait_for(&reports, |r| muted(r) == Some(true)), "muted first");
+        state.lock().unwrap().fail_round = 1;
+        jobs.send(listen_on_phones()).unwrap();
+        assert!(wait_for(&reports, |r| muted(r) == Some(false)), "and unmuted in the end");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -36,7 +36,10 @@ Flickable {
     }
     // Everything others hear, muted on Main Out.
     function streamMuted() { return MixState.mutedIn(0, "stream") || MixState.isQuiet(0, 1) }
-    function sendMutes() { allMuted = streamMuted(); if (Recording.recording || Recording.replaying) Recording.set_mutes(mutes()) }
+    // (Also between asking for the replay and its first news, so a mute
+    // pressed then reaches it.)
+    property bool keeping: false
+    function sendMutes() { allMuted = streamMuted(); if (Recording.recording || Recording.replaying || keeping) Recording.set_mutes(mutes()) }
     property bool allMuted: false
     Component.onCompleted: sendMutes()
     Connections { target: MixState.chans; function onDataChanged() { page.sendMutes() } }
@@ -265,6 +268,6 @@ Flickable {
     property int changing: -1
     readonly property var pads: { try { return JSON.parse(Recording.pads_json) } catch (e) { return [] } }
     readonly property var lengths: [[30, qsTr("30 seconds")], [60, qsTr("minute")], [120, qsTr("2 minutes")], [300, qsTr("5 minutes")]]
-    function keep(on) { Recording.keep_replay(on ? (repOf.currentIndex === 0 ? "stream" : "you") : "", lengths[repLong.currentIndex][0], mutes()) }
+    function keep(on) { keeping = on; Recording.keep_replay(on ? (repOf.currentIndex === 0 ? "stream" : "you") : "", lengths[repLong.currentIndex][0], mutes()) }
     function pickFor(i) { Recording.pick_sound(i) }
 }
