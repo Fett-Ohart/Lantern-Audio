@@ -35,6 +35,7 @@ fn main() {
             .qml_file(cxx_qt_build::QmlFile::from("qml/style/Theme.qml").singleton(true))
             .qml_file(cxx_qt_build::QmlFile::from("qml/style/MixState.qml").singleton(true))
             .qml_file(cxx_qt_build::QmlFile::from("qml/style/IconPaths.qml").singleton(true))
+            .qml_file(cxx_qt_build::QmlFile::from("qml/easy/Look.qml").singleton(true))
             .qml_files([
                 "qml/MixerPage.qml",
                 "qml/DevicesPage.qml",
@@ -96,6 +97,27 @@ fn main() {
                 "qml/RemoteBridge.qml",
                 "qml/MixBridge.qml",
                 "qml/MixPanel.qml",
+                // The Simple view (not joined to the window yet).
+                "qml/easy/EasyAppPanel.qml",
+                "qml/easy/EasyButton.qml",
+                "qml/easy/EasyDrop.qml",
+                "qml/easy/EasyIcon.qml",
+                "qml/easy/EasyLantern.qml",
+                "qml/easy/EasyMic.qml",
+                "qml/easy/EasyMicRow.qml",
+                "qml/easy/EasyMicState.qml",
+                "qml/easy/EasyMixer.qml",
+                "qml/easy/EasyMute.qml",
+                "qml/easy/EasyPick.qml",
+                "qml/easy/EasyRail.qml",
+                "qml/easy/EasyRing.qml",
+                "qml/easy/EasyRow.qml",
+                "qml/easy/EasySlider.qml",
+                "qml/easy/EasySound.qml",
+                "qml/easy/EasySwitch.qml",
+                "qml/easy/EasyText.qml",
+                "qml/easy/EasyVoice.qml",
+                "qml/easy/EasyWho.qml",
             ]))
         .files(["src/app_instance.rs", "src/app_settings.rs", "src/device_hub.rs", "src/diagnostics.rs", "src/ear_test_hub.rs", "src/firmware_hub.rs", "src/firmware_update.rs", "src/link_hub.rs", "src/shortcut_keys.rs", "src/mic_test_hub.rs", "src/mix_deck.rs", "src/record_hub.rs", "src/sound_hub.rs", "src/usb_access.rs"])
         // The tray icon (PNG, so it shows even where Qt's SVG support isn't
