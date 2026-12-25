@@ -10,6 +10,15 @@ Rust, made for KDE Plasma and other Linux desktops on Wayland or X11 (SteamOS
 desktop mode included), and its layout follows the official app so it feels
 familiar.
 
+> **If you use the 0.1.0 download:** please don't switch on "Add Lantern
+> Audio's channels" in it yet: on many PCs it stops the sound. A fixed
+> version is coming. If it already happened, this brings the sound back: in
+> Lantern Audio's Settings switch "Add Lantern Audio's channels" off, then
+> restart the computer. If Lantern Audio doesn't open, delete this one file
+> in your home folder and restart:
+> `.config/pipewire/pipewire.conf.d/50-lantern-audio.conf` (Ctrl+H in the
+> file manager shows folders that start with a dot).
+
 It comes with **Lantern Link**, our own product for sending sound privately
 between your PCs, built right into the app with nothing extra to install on
 Linux.
