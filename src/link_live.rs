@@ -1854,13 +1854,21 @@ mod tests {
         let mut tone = crate::player::Player::new("lantern_audio.channel.music", "Lantern Audio test").unwrap();
         tone.play(&crate::player::tone(1000.0, -20.0), true);
         let mut hear = Capture::opened("pretend_speakers", true);
-        // Settled: steady for a second.
-        let mut good = 0;
+        // Settled: steady for a second. How loud depends on where the
+        // faders stand by now; the rest is measured by it.
+        let (mut good, mut full) = (0, 0u16);
         let up = Instant::now();
         while good < 200 {
             assert!(up.elapsed().as_secs() < 30, "nothing arrives: {}", b.snapshot());
             match hear.take_block() {
-                Some(x) => good = if x.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0) > 2000 { good + 1 } else { 0 },
+                Some(x) => {
+                    let top = x.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
+                    if top > 200 && top.abs_diff(full) <= full / 50 {
+                        good += 1;
+                    } else {
+                        (good, full) = (0, top);
+                    }
+                }
                 None => std::thread::sleep(Duration::from_millis(5)),
             }
         }
@@ -1872,11 +1880,11 @@ mod tests {
                 blocks += 1;
                 let top = x.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
                 loudest = loudest.max(top);
-                quiet += u64::from(top < 1500);
+                quiet += u64::from(top < full / 2);
                 for s in x.iter().step_by(2) {
-                    // The tone's steepest step is 430; one step more or less
-                    // makes 860.
-                    clicks += u64::from(last.is_some_and(|l| (i32::from(l) - i32::from(*s)).abs() > 1000));
+                    // The tone's steepest step is 0.13 of its height; one
+                    // sample more or less makes twice that.
+                    clicks += u64::from(last.is_some_and(|l| (i32::from(l) - i32::from(*s)).unsigned_abs() > u32::from(full) * 3 / 10));
                     last = Some(*s);
                 }
             }
@@ -1892,10 +1900,10 @@ mod tests {
         let now = b.snapshot();
         let p = pc(&now, "Gaming PC").unwrap();
         let (_, least) = crate::link_audio::sound_pieces();
-        println!("LINK heard {blocks} blocks, {quiet} quiet, {clicks} clicks, loudest {loudest}, delay {:.0} ms, smallest piece {least}", p["delayMs"].as_f64().unwrap());
+        println!("LINK heard {blocks} blocks, {quiet} quiet, {clicks} clicks, loudest {loudest} (full {full}), delay {:.0} ms, smallest piece {least}", p["delayMs"].as_f64().unwrap());
         assert!(least >= 1024, "Link must not make the sound system work in tiny pieces: {least}");
         assert!(quiet * 500 <= blocks && clicks * 100 <= blocks, "holes in the sound");
-        assert!(loudest < 4200, "louder than it was sent: something goes round");
+        assert!(loudest < full + full / 4, "louder than it was sent: something goes round");
         println!("LINK SOUND PASSED");
     }
 

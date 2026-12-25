@@ -237,7 +237,7 @@ mod tests {
     #[test]
     #[ignore]
     fn live_the_voice_picture_comes_back() {
-        let node = std::env::var("VOICE_NODE").unwrap_or_else(|_| "lantern_audio.mix.you.mic".into());
+        let node = std::env::var("VOICE_NODE").unwrap_or_else(|_| "lantern_audio.mic.stream".into());
         for round in 0..10 {
             let from = Instant::now();
             let v = VoiceGraph::new(&node);

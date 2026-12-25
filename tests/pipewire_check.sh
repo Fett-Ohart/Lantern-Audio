@@ -12,6 +12,8 @@
 set -eu
 # LANTERN_PW_DEBUG=1 uses the debug build already there, instead of a
 # release build (quicker when only checking a change).
+# LANTERN_PW_ONLY="voice_graph fx_engine" runs only the live tests whose name
+# holds one of these words (to try a failed one again); the rest then fail.
 rel="--release"
 [ "${LANTERN_PW_DEBUG:-}" = 1 ] && rel=""
 for t in pipewire wireplumber pw-dump dbus-run-session python3; do
@@ -94,6 +96,10 @@ mkdir -p "$work/state"
 export XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/cfg" XDG_STATE_HOME="$work/state"
 unset PIPEWIRE_REMOTE PULSE_SERVER || true
 cd "$work"
+if [ -n "${LANTERN_PW_ONLY:-}" ]; then
+    { echo '#!/bin/sh'; echo "for w in $LANTERN_PW_ONLY; do case \"\$*\" in *\"\$w\"*) exec '$live' \"\$@\";; esac; done"; echo 'echo "left out"'; } > "$work/live.sh"
+    chmod +x "$work/live.sh"; live="$work/live.sh"
+fi
 export LIVE="$live" APP="$app" REL="$rel"
 timeout 1200 dbus-run-session -- sh -c '
     # Take a pretend device away and wait until PipeWire says it has gone
@@ -155,7 +161,8 @@ timeout 1200 dbus-run-session -- sh -c '
         python3 -c "import wave; r = wave.open(\"tone.wav\"); d = r.readframes(r.getnframes()); w = wave.open(\"longtone.wav\", \"wb\"); w.setparams(r.getparams()); w.writeframes(d * 60); w.close()"
         pw-play --target lantern_audio.channel.chat longtone.wav > /dev/null 2>&1 & T=$!
         sleep 1
-        LANTERN_FX_PROGRAM="$APP" "$LIVE" --ignored --exact --nocapture fx_engine::tests::live_extras_on_a_real_pipewire > extras.txt 2>&1 || true
+        # (In small pieces: the steps and gaps are measured to 5 ms.)
+        PIPEWIRE_LATENCY=240/48000 LANTERN_FX_PROGRAM="$APP" "$LIVE" --ignored --exact --nocapture fx_engine::tests::live_extras_on_a_real_pipewire > extras.txt 2>&1 || true
         # (Too slow for the sound thread in a debug build.)
         # (Freed memory is spoiled here too: the helper opens and closes its
         # own streams many times in this one.)
