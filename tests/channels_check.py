@@ -273,6 +273,9 @@ def main():
         if o.get("type", "").endswith("Link"):
             i = o["info"]
             src, dst = names.get(i["output-node-id"], {}), names.get(i["input-node-id"], {})
+            # (Sound settings only draw a level bar with theirs.)
+            if str(dst.get("resample.peaks", "")).lower() == "true" or dst.get("media.name") == "Peak detect":
+                continue
             if src.get("node.name", "").startswith("lantern_audio.mic.") and not dst.get("node.name", "").startswith("lantern_audio."):
                 sys.exit(f"{dst.get('application.name') or dst.get('node.name')} is using a Lantern mix as its microphone. Not starting.")
     before = {"defaults": cmd("pactl", "info", check=False), "status": status(), "pids": pids()}
