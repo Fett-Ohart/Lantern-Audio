@@ -523,7 +523,14 @@ impl qobject::FirmwareUpdate {
         let spawned = std::thread::Builder::new().name("lantern-firmware-update".into()).spawn(move || {
             // A Mix stays open for its knobs; it's closed first and opened
             // again once the flag is down.
-            let outcome = if crate::mix_link::let_go_of_all() { fw_update::run(job, &ui) } else { Outcome::Failed(Fail::Busy) };
+            // Whatever happens in it, even a crash in the code, the window
+            // hears that it ended: otherwise closing and Quit would stay
+            // refused until the app was killed.
+            let outcome = if crate::mix_link::let_go_of_all() {
+                guarded(|| fw_update::run(job, &ui))
+            } else {
+                Outcome::Failed(Fail::Busy)
+            };
             drop(mode);
             match &outcome {
                 Outcome::Failed(f) => log::warn!("firmware update didn't finish: {}", f.detail()),
@@ -628,9 +635,23 @@ impl qobject::FirmwareUpdate {
     }
 }
 
+/// The update's outcome, also when the code panics on the way: never
+/// "nothing was changed" then, since it can't be told how far it got.
+fn guarded(run: impl FnOnce() -> Outcome) -> Outcome {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).unwrap_or_else(|_| Outcome::Failed(Fail::Interrupted("Lantern Audio stopped on an error of its own".into())))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_crash_in_the_update_still_ends_it_for_the_window() {
+        let out = guarded(|| panic!("a bug"));
+        assert!(matches!(out, Outcome::Failed(Fail::Interrupted(_))), "{out:?}");
+        assert!(!Fail::Interrupted(String::new()).message("Mic").contains("Nothing was changed"));
+        assert!(matches!(guarded(|| Outcome::Failed(Fail::Busy)), Outcome::Failed(Fail::Busy)));
+    }
     use std::path::{Path, PathBuf};
     use std::sync::atomic::AtomicBool;
 

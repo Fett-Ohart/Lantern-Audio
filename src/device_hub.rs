@@ -518,13 +518,15 @@ fn real_mic_mute(hub: &Hub) -> i32 {
     let mut out = -1;
     for d in hub.devices() {
         let code = d.kind.code();
-        if d.pretend || d.problem.is_some() || (code != "mic" && code != "studio") {
+        if d.pretend || (code != "mic" && code != "studio") {
             continue;
         }
         match hub.read(&d.id, "mic.mute") {
             Ok(v) if v > 0.5 => return 1,
             // `writable` is set once a Mic's or Studio's settings were read.
-            Ok(_) if d.writable => out = 0,
+            // One that can't be reached over USB counts once a mute was set
+            // for it (unmuted by the person, say): the mute is PipeWire's.
+            Ok(_) if d.writable || (d.problem.is_some() && hub.mute_was_set(&d.id)) => out = 0,
             _ => {}
         }
     }
@@ -537,7 +539,9 @@ fn mute_every_mic(hub: &mut Hub, how: i32) -> i32 {
     // A real mic another app is using is still a real mic: never mute a
     // pretend one in its place and say it's done.
     let real = mics.iter().any(|d| !d.pretend);
-    mics.retain(|d| d.pretend != real && d.problem.is_none());
+    // (One that can't be reached over USB is muted too: the mute is made in
+    // PipeWire, not on the device.)
+    mics.retain(|d| d.pretend != real);
     let muted = |hub: &Hub, d: &crate::device_api::DeviceInfo| hub.read(&d.id, "mic.mute").is_ok_and(|v| v > 0.5);
     let on = match how {
         0 => false,
@@ -761,7 +765,8 @@ impl qobject::DeviceHub {
     pub fn move_port_app(mut self: Pin<&mut Self>, name: &QString, channel: i32) -> bool {
         let Some(id) = self.current() else { return false };
         let Ok(channel) = u8::try_from(channel) else { return false };
-        let result = self.as_mut().hub_mut().move_port_app(&id, &name.to_string(), channel);
+        let sendable = self.rust().usb.as_ref().is_some_and(|w| w.running());
+        let result = self.as_mut().hub_mut().move_port_app(&id, &name.to_string(), channel, sendable);
         let ok = match result {
             Ok(None) => true,
             Ok(Some(raw)) => match &self.rust().usb {
@@ -1303,6 +1308,53 @@ mod tests {
     use super::*;
     use crate::profiles::Restored;
 
+    /// The mic can be muted and unmuted while it can't be reached over USB
+    /// (not allowed yet, or another app has it), and stays as it was set
+    /// when USB comes back.
+    #[test]
+    fn the_mic_mutes_while_it_cant_be_reached_over_usb() {
+        use crate::device_api::{DeviceInfo, DeviceKind};
+        let real = |loc: &str, problem: Option<&str>| DeviceInfo { id: format!("usb:{loc}"), kind: DeviceKind::Mic, serial: "S".into(), firmware: "1".into(), pretend: false, writable: false, problem: problem.map(String::from) };
+        let settings = || crate::beacn_model::default_settings(DeviceKind::Mic, beacn_lib::version::VersionNumber(1, 3, 2, 40));
+        for problem in [crate::usb_backend::PROBLEM_BUSY, crate::usb_backend::PROBLEM_PERMISSION] {
+            let mut h = Hub::default();
+            h.usb_found(real("1-2", Some(problem)), None);
+            assert_eq!(real_mic_mute(&h), -1, "nothing set yet: PipeWire is left as it is");
+            h.write_by_hand("usb:1-2", "mic.mute", 1.0).unwrap();
+            assert_eq!(real_mic_mute(&h), 1);
+            assert_eq!(h.read("usb:1-2", "mic.mute"), Ok(1.0), "shown as muted");
+            // Other settings still wait for USB.
+            assert!(h.read("usb:1-2", "mic.gain").is_err());
+            h.write_by_hand("usb:1-2", "mic.mute", 0.0).unwrap();
+            assert_eq!(real_mic_mute(&h), 0, "and unmuted again");
+            // The shortcut key reaches it too.
+            assert_eq!(mute_every_mic(&mut h, -1), 1);
+            assert_eq!(real_mic_mute(&h), 1);
+            // USB comes back: still muted, never live by itself.
+            h.usb_gone("usb:1-2");
+            h.usb_found(real("1-2", None), Some(settings()));
+            for _ in 0..60 {
+                for o in h.take_outbox() {
+                    let a = crate::hub::Sent { seq: o.seq, path: o.change.path.clone(), result: Ok(o.change.message) };
+                    h.usb_sent(&o.id, vec![a]);
+                }
+                h.step_ramp();
+            }
+            assert_eq!(real_mic_mute(&h), 1, "{problem}");
+            assert_eq!(h.read("usb:1-2", "mic.mute"), Ok(1.0));
+        }
+        // Muted while fine, then another app takes it: still shown muted,
+        // and the person can unmute.
+        let mut h = Hub::default();
+        h.usb_found(real("1-2", None), Some(settings()));
+        h.write_by_hand("usb:1-2", "mic.mute", 1.0).unwrap();
+        h.usb_gone("usb:1-2");
+        h.usb_found(real("1-2", Some(crate::usb_backend::PROBLEM_BUSY)), None);
+        assert_eq!((real_mic_mute(&h), h.read("usb:1-2", "mic.mute")), (1, Ok(1.0)));
+        h.write_by_hand("usb:1-2", "mic.mute", 0.0).unwrap();
+        assert_eq!(real_mic_mute(&h), 0);
+    }
+
     #[test]
     fn mute_follows_every_real_mic_and_not_pretend_ones() {
         use crate::device_api::{DeviceInfo, DeviceKind};
@@ -1353,12 +1405,14 @@ mod tests {
         assert_eq!(h.read("usb:1-4", "mic.mute"), Ok(1.0));
         assert_eq!(mute_every_mic(&mut h, -1), 0);
         assert_eq!(h.read("usb:1-4", "mic.mute"), Ok(0.0));
-        // Only a real mic that's in use elsewhere: say so, and leave the
-        // pretend ones alone.
+        // Only a real mic that's in use elsewhere: it's muted all the same
+        // (the mute is PipeWire's), and the pretend ones are left alone.
         let mut h = Hub::default();
         h.set_demo(true);
         h.usb_found(DeviceInfo { problem: Some("busy".into()), ..real("1-5", DeviceKind::Mic) }, None);
-        assert_eq!(mute_every_mic(&mut h, 1), -1);
+        assert_eq!(mute_every_mic(&mut h, 1), 1);
+        assert_eq!(h.read("usb:1-5", "mic.mute"), Ok(1.0));
+        assert!(h.devices().iter().filter(|d| d.pretend && d.kind.has_audio()).all(|d| h.read(&d.id, "mic.mute") != Ok(1.0)));
     }
 
     #[test]

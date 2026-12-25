@@ -119,8 +119,15 @@ fn is_hidden_format(c: char) -> bool {
     matches!(
         c,
         '\u{200b}'..='\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2060}'..='\u{2069}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            // Blank-looking letters: a name of them alone shows as nothing,
+            // and one at the end makes a twin of another app's name.
+            | '\u{115f}'
+            | '\u{1160}'
+            | '\u{2800}'
+            | '\u{3164}'
+            | '\u{ffa0}'
             | '\u{feff}'
             | '\u{00ad}'
             | '\u{061c}'
@@ -254,6 +261,11 @@ mod tests {
         assert_eq!(clean_name(" A\tB\n\nC\u{0}\u{7} "), "A B C");
         assert_eq!(clean_name("zero\u{200b}width\u{feff}"), "zerowidth");
         assert_eq!(clean_name("a\u{061c}b\u{180e}c\u{fffa}d\u{e0041}e"), "abcde");
+        // Blank-looking letters: alone it's no name, and at the end it's
+        // the same name (so the second one gets a number).
+        assert_eq!(clean_name("\u{3164}\u{115f}\u{ffa0}\u{2800}"), "");
+        let p = SecondPort::from_links(Some(vec![link(LinkChannel::Link1, "Discord"), link(LinkChannel::Link1, "Discord\u{3164}"), link(LinkChannel::Link1, "\u{3164}")]));
+        assert_eq!(p.apps.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Discord", "Discord (2)"]);
         // Markup stays as plain text (the window never reads it as markup).
         assert_eq!(clean_name("<b>Loud</b>"), "<b>Loud</b>");
         let long = "x".repeat(300);

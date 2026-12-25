@@ -114,8 +114,10 @@ Item {
     }
 
     // The same way as the profile menu: headphones come up in steps and
-    // phantom power asks first (DeviceHub sees to both).
-    function loadProfile(name) { return DeviceHub.active_profile === name || DeviceHub.switch_profile(name) }
+    // phantom power asks first (DeviceHub sees to both). The one that's on
+    // already is put on again too, as the menu does: after a wake that's
+    // how the person gets back what a device forgot.
+    function loadProfile(name) { return DeviceHub.switch_profile(name) }
 
     Timer { id: unbleep; interval: 1000; onTriggered: SoundHub.bleep(2, false) }
     // Gives "ok", "ok <text>" or "no <why>".

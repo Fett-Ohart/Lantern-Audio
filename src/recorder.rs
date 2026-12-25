@@ -254,8 +254,9 @@ pub enum Job {
     /// Record these into this folder, with these muted (as in `Mutes`).
     Start(PathBuf, Vec<What>, u16),
     Stop,
-    /// Keep the last seconds of this node, or stop and forget them.
-    Replay(Option<(String, u32)>),
+    /// Keep the last seconds of this node, or stop and forget them, with
+    /// these muted (as in `Mutes`).
+    Replay(Option<(String, u32)>, u16),
     /// Save them in this folder under this name.
     Save(PathBuf, String),
     /// The mixer's channels that are muted on the stream, one bit each, and
@@ -441,7 +442,8 @@ pub fn run(mut rec: Recorder, jobs: &mpsc::Receiver<Job>, tell: impl Fn(News)) {
                 rec.stop();
                 Ok(())
             }
-            Ok(Job::Replay(want)) => {
+            Ok(Job::Replay(want, mutes)) => {
+                rec.mutes = mutes;
                 rec.replay(want.as_ref().map(|(n, s)| (n.as_str(), *s)), now);
                 Ok(())
             }
@@ -647,6 +649,22 @@ mod tests {
         r.tick(Instant::now()).unwrap();
         let ring = &r.replay.as_ref().unwrap().ring;
         assert!(!ring.is_empty() && ring.iter().all(|s| *s == 0));
+        // Started from the window: the mutes come with it, so the replay is
+        // silent from its first sample there too.
+        nodes.lock().unwrap().insert("lantern_audio.mix.stream".into(), Some(VecDeque::from(vec![vec![100; 960]; 4])));
+        let (tx, rx) = mpsc::channel();
+        tx.send(Job::Mutes(0)).unwrap();
+        tx.send(Job::Replay(Some(("lantern_audio.mix.stream".into(), 5)), 1 << STREAM)).unwrap();
+        let worker = {
+            let nodes = nodes.clone();
+            std::thread::spawn(move || run(Recorder::new(desk(&nodes), plenty), &rx, |_| {}))
+        };
+        std::thread::sleep(Duration::from_millis(200));
+        tx.send(Job::Save(d.clone(), "r".into())).unwrap();
+        tx.send(Job::Quit).unwrap();
+        worker.join().unwrap();
+        let saved = read(&d.join("r.wav"));
+        assert!(!saved.is_empty() && saved.iter().all(|s| *s == 0), "the muted stream isn't in the replay");
         let _ = std::fs::remove_dir_all(&d);
     }
 

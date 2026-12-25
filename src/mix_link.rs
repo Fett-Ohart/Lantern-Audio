@@ -141,7 +141,10 @@ impl MixOut {
     /// True in the first moments after opening or starting over, when a
     /// knob turn may be one the device saved up.
     fn too_soon_for_turns(&self) -> bool {
-        lock(&self.listen_from).elapsed() < FIRST_TURNS
+        // Also from the moment the computer wakes: the connection only
+        // starts over once things have settled, and turns the Mix saved up
+        // while it slept may come before that.
+        lock(&self.listen_from).elapsed() < FIRST_TURNS || just_woke(&crate::wake::latest_sleep())
     }
 
     /// Which connection this is and how often it started over: when it
@@ -195,6 +198,12 @@ static OPEN: Mutex<BTreeMap<String, Arc<MixOut>>> = Mutex::new(BTreeMap::new());
 
 /// Turns of a knob heard this soon after opening are left out.
 pub const FIRST_TURNS: Duration = Duration::from_millis(900);
+
+/// Woken so lately that the Mix connection hasn't started over yet (it
+/// waits for things to settle first), or only just has.
+fn just_woke(s: &crate::wake::Sleep) -> bool {
+    s.woke.is_some_and(|w| w.elapsed() < crate::wake::SETTLE + FIRST_TURNS)
+}
 
 /// Held while a device is being opened, so letting go of them all can't miss
 /// one that's halfway.
@@ -347,10 +356,56 @@ fn next_message(w: &mut Wanted, sent: &mut Look) -> Option<(Option<u8>, Message)
     w.pictures.pop_first().map(|(part, p)| (Some(part), Message::Image(p.x, p.y, p.jpeg)))
 }
 
+/// Tries of each part's picture that didn't get through, and of the rest
+/// of the look: counted apart, so failed pings never use them up.
+#[derive(Default)]
+struct Retries {
+    pictures: BTreeMap<u8, u8>,
+    look: u8,
+}
+
+#[derive(Debug, PartialEq)]
+enum Retry {
+    Picture(u8),
+    Look,
+    No,
+}
+
+/// A few more tries each, then it's left until it changes or the
+/// connection starts over.
+const TRIES: u8 = 4;
+
+impl Retries {
+    fn is_look(part: Option<u8>, m: &Message) -> bool {
+        part.is_none() && !matches!(m, Message::KeepAlive | Message::Enabled(_) | Message::Image(..))
+    }
+    fn went(&mut self, part: Option<u8>, m: &Message) {
+        if let Some(part) = part {
+            self.pictures.remove(&part);
+        } else if Self::is_look(part, m) {
+            self.look = 0;
+        }
+    }
+    fn failed(&mut self, part: Option<u8>, m: &Message) -> Retry {
+        match part {
+            Some(part) if matches!(m, Message::Image(..)) => {
+                let n = self.pictures.entry(part).or_insert(0);
+                *n += 1;
+                if *n < TRIES { Retry::Picture(part) } else { Retry::No }
+            }
+            _ if Self::is_look(part, m) && self.look + 1 < TRIES => {
+                self.look += 1;
+                Retry::Look
+            }
+            _ => Retry::No,
+        }
+    }
+}
+
 fn send_loop(dev: Device, out: &MixOut, health: &Receiver<()>, id: &str) {
     let mut sent = Look::default();
     let mut pinged = Instant::now();
-    let mut failed = 0;
+    let mut tries = Retries::default();
     loop {
         let next = {
             let mut w = lock(&out.wanted);
@@ -386,18 +441,22 @@ fn send_loop(dev: Device, out: &MixOut, health: &Receiver<()>, id: &str) {
         };
         let again = message.clone();
         match dev.handle_message(message).wait() {
-            Ok(_) => failed = 0,
+            Ok(_) => tries.went(part, &again),
             Err(e) => {
-                // A picture that didn't get through is tried a few more
-                // times, unless a newer one for that part is waiting.
-                // Anything else means the device's thread has ended, and
-                // `health` will say so.
+                // A picture or a part of the look that didn't get through is
+                // tried a few more times (a picture unless a newer one for
+                // that part is waiting). Anything else means the device's
+                // thread has ended, and `health` will say so.
                 log::debug!("{id} didn't take a change: {e}");
-                failed += 1;
-                if failed < 4
-                    && let (Some(part), Message::Image(x, y, jpeg)) = (part, again)
-                {
-                    lock(&out.wanted).pictures.entry(part).or_insert(Picture { x, y, jpeg });
+                match tries.failed(part, &again) {
+                    Retry::Picture(part) => {
+                        if let Message::Image(x, y, jpeg) = again {
+                            lock(&out.wanted).pictures.entry(part).or_insert(Picture { x, y, jpeg });
+                        }
+                    }
+                    // Nothing of the look counts as sent: it all goes again.
+                    Retry::Look => sent = Look::default(),
+                    Retry::No => {}
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
@@ -415,6 +474,39 @@ fn send_loop(dev: Device, out: &MixOut, health: &Receiver<()>, id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A picture or a light that didn't get through is tried again, each
+    /// counted on its own: failed pings never use up a picture's tries.
+    #[test]
+    fn what_didnt_get_through_is_tried_again_on_its_own_count() {
+        let mut r = Retries::default();
+        let pic = || Message::Image(0, 0, std::sync::Arc::new(vec![1]));
+        for _ in 0..10 {
+            assert_eq!(r.failed(None, &Message::KeepAlive), Retry::No);
+        }
+        assert_eq!(r.failed(Some(2), &pic()), Retry::Picture(2), "pings didn't use its tries");
+        assert_eq!(r.failed(Some(3), &pic()), Retry::Picture(3));
+        assert_eq!(r.failed(None, &Message::ButtonBrightness(5)), Retry::Look, "a light goes again too");
+        assert_eq!(r.failed(Some(2), &pic()), Retry::Picture(2));
+        assert_eq!(r.failed(Some(2), &pic()), Retry::Picture(2));
+        assert_eq!(r.failed(Some(2), &pic()), Retry::No, "then it's left");
+        r.went(Some(2), &pic());
+        assert_eq!(r.failed(Some(2), &pic()), Retry::Picture(2), "a new count once one got through");
+    }
+
+    /// Knob turns from the first seconds after a wake are left out until
+    /// the connection has started over and settled.
+    #[test]
+    fn turns_right_after_a_wake_are_left_out() {
+        use crate::wake::Sleep;
+        let now = Instant::now();
+        assert!(!just_woke(&Sleep { began: None, woke: None }));
+        assert!(just_woke(&Sleep { began: None, woke: Some(now) }));
+        assert!(just_woke(&Sleep { began: None, woke: now.checked_sub(Duration::from_secs(3)) }));
+        if let Some(long_ago) = now.checked_sub(crate::wake::SETTLE + FIRST_TURNS + Duration::from_secs(1)) {
+            assert!(!just_woke(&Sleep { began: None, woke: Some(long_ago) }));
+        }
+    }
     use crate::usb_backend::tests::sim_turn;
     use beacn_lib::controller::Buttons;
     use beacn_lib::manager::DeviceType;

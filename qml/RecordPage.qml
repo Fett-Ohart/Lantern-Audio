@@ -265,6 +265,6 @@ Flickable {
     property int changing: -1
     readonly property var pads: { try { return JSON.parse(Recording.pads_json) } catch (e) { return [] } }
     readonly property var lengths: [[30, qsTr("30 seconds")], [60, qsTr("minute")], [120, qsTr("2 minutes")], [300, qsTr("5 minutes")]]
-    function keep(on) { Recording.keep_replay(on ? (repOf.currentIndex === 0 ? "stream" : "you") : "", lengths[repLong.currentIndex][0]) }
+    function keep(on) { Recording.keep_replay(on ? (repOf.currentIndex === 0 ? "stream" : "you") : "", lengths[repLong.currentIndex][0], mutes()) }
     function pickFor(i) { Recording.pick_sound(i) }
 }

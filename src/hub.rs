@@ -181,7 +181,12 @@ impl ScanBackend {
     /// doesn't keep itself), or nowhere with the reason why.
     fn value(&self, dev: &DeviceInfo, key: &str) -> Result<f64, DeviceError> {
         let spec = spec_for(dev.kind, key).ok_or_else(|| DeviceError::UnknownSetting(key.to_string()))?;
-        if let Some(p) = &dev.problem {
+        // The mute is made in PipeWire, not sent to the device, so it works
+        // while the device can't be reached over USB too (the person must
+        // always be able to mute).
+        if let Some(p) = &dev.problem
+            && !(key == MUTE && dev.kind.has_audio())
+        {
             return Err(DeviceError::Unsupported(p.clone()));
         }
         if !dev.kind.has_audio() || APP_KEPT.contains(&key) {
@@ -398,8 +403,9 @@ pub struct Hub {
     lights_out: bool,
     /// Settings Lantern Audio was still raising on a Mic or Studio when it
     /// was unplugged: the device holds a step on the way, not a setting of
-    /// its own, so they don't count when it comes back.
-    rose: Vec<(DeviceKind, String)>,
+    /// its own, so they don't count when it comes back. By kind and serial:
+    /// with two of a kind, only the one that was rising.
+    rose: Vec<(DeviceKind, String, String)>,
     /// Lantern Audio is closing and has turned the light rings off: what
     /// the devices say from now on isn't kept in the profile.
     closing: bool,
@@ -709,6 +715,23 @@ impl Hub {
             // devices say counts again.
             self.closing = false;
         }
+        // Not reachable over USB: its other settings wait, but the mute is
+        // made in PipeWire, so the profile's mute is on it at once (it never
+        // goes live because USB can't be reached).
+        if let Some(dev) = self.scan.device(&id).filter(|d| d.problem.is_some() && d.kind.has_audio() && !d.pretend) {
+            // Its place without giving it one (it may not have said its
+            // serial): the one it had, or the only one of its kind.
+            let alone = !self.devices().iter().any(|o| o.id != id && o.kind == dev.kind && !o.pretend);
+            let place = match self.places.get(&id) {
+                Some((serial, nth)) if *serial == dev.serial || dev.serial.is_empty() => Some(Place { kind: dev.kind, nth: *nth }),
+                _ => alone.then_some(Place { kind: dev.kind, nth: 1 }),
+            };
+            if let Some(place) = place
+                && let Some((_, m)) = self.profiles.active().values(place).into_iter().find(|(k, _)| k == MUTE)
+            {
+                self.scan.kept.insert((id.clone(), MUTE.to_string()), m);
+            }
+        }
         if let Some(dev) = self.scan.device(&id).filter(|d| d.writable) {
             let profile = self.profiles.active().clone();
             let place = self.place(&dev);
@@ -758,8 +781,9 @@ impl Hub {
             .filter_map(|k| self.read(&dev.id, k).ok().map(|v| (k, v)))
             .collect();
         let place = self.place(dev);
-        let rose: Vec<String> = self.rose.iter().filter(|(k, _)| *k == dev.kind).map(|(_, key)| key.clone()).collect();
-        self.rose.retain(|(k, _)| *k != dev.kind);
+        let mine = |(k, serial, _): &(DeviceKind, String, String)| *k == dev.kind && *serial == dev.serial;
+        let rose: Vec<String> = self.rose.iter().filter(|r| mine(r)).map(|(_, _, key)| key.clone()).collect();
+        self.rose.retain(|r| !mine(r));
         let own: Vec<(&str, f64)> = own.into_iter().filter(|(k, _)| !rose.iter().any(|r| r == k)).collect();
         let want: HashMap<String, f64> = profile.values(place).into_iter().collect();
         // Lantern Audio turned the ring off when it last closed.
@@ -935,7 +959,9 @@ impl Hub {
     /// main, 1 to 4 Link 1 to 4). A pretend Studio's moves happen here; for
     /// a real one this gives the name to send, and shows the move at once
     /// until the Studio is read again.
-    pub fn move_port_app(&mut self, id: &str, shown: &str, channel: u8) -> Result<Option<String>, &'static str> {
+    /// `sendable` says whether a real Studio can be told now: when it can't,
+    /// nothing is shown as moved.
+    pub fn move_port_app(&mut self, id: &str, shown: &str, channel: u8, sendable: bool) -> Result<Option<String>, &'static str> {
         let dev = self.devices().into_iter().find(|d| d.id == id && d.kind == DeviceKind::Studio).ok_or(second_port::APP_GONE)?;
         if second_port::channel_from(channel).is_none() || dev.problem.is_some() {
             return Err(second_port::NOT_MOVED);
@@ -946,6 +972,9 @@ impl Hub {
         }
         let p = self.ports.get_mut(id).ok_or(second_port::APP_GONE)?;
         let raw = p.app_to_move(shown).ok_or(second_port::APP_GONE)?.raw.clone();
+        if !sendable {
+            return Err(NOT_WATCHING);
+        }
         p.moved(shown, channel);
         p.note = None;
         Ok(Some(raw))
@@ -995,10 +1024,10 @@ impl Hub {
             self.gone_at.retain(|(d, ..)| d != id);
             self.gone_at.push((id.to_string(), went, Instant::now()));
         }
-        if let Some(kind) = self.scan.device(id).map(|d| d.kind) {
+        if let Some(dev) = self.scan.device(id) {
             let rising: Vec<String> = self.ramp.iter().filter(|r| r.id == id).map(|r| r.key.clone()).collect();
-            self.rose.retain(|(k, _)| *k != kind);
-            self.rose.extend(rising.into_iter().map(|key| (kind, key)));
+            self.rose.retain(|(k, serial, _)| !(*k == dev.kind && *serial == dev.serial));
+            self.rose.extend(rising.into_iter().map(|key| (dev.kind, dev.serial.clone(), key)));
         }
         if let Some((_, at)) = self.after_wake.iter().find(|(d, _)| d == id) {
             self.slept_gone.retain(|(d, _)| d != id);
@@ -1229,7 +1258,8 @@ impl Hub {
         if key == MUTE {
             let Some(me) = self.devices().into_iter().find(|d| d.id == id) else { return Ok(stored) };
             for d in self.devices() {
-                let other = d.id != id && d.kind.has_audio() && d.pretend == me.pretend && d.problem.is_none();
+                // (One that can't be reached over USB too: see `value`.)
+                let other = d.id != id && d.kind.has_audio() && d.pretend == me.pretend;
                 if other && let Err(e) = self.put_just_one(&d.id, key, value) {
                     log::warn!("muting {}: {e}", d.id);
                 }
@@ -1290,6 +1320,12 @@ impl Hub {
         if let Some(dev) = self.backend_for(id).ok().and_then(|b| b.device(id)) {
             self.put_values(&dev, was, "the listening test");
         }
+    }
+
+    /// Whether a mute was set for this device (by the person, a profile or
+    /// the shortcut), rather than only read as the default.
+    pub fn mute_was_set(&self, id: &str) -> bool {
+        self.scan.kept.contains_key(&(id.to_string(), MUTE.to_string()))
     }
 
     pub fn in_test(&self, id: &str) -> bool {
@@ -1819,6 +1855,10 @@ impl Hub {
             .filter(|k| keepable(dev.kind, k) && *k != MUTE)
             .filter(|k| !(asking && *k == "studio.phantom") && !rising.contains(k) && !self.is_lent(&dev.id, k) && !not_back.contains(k))
             .filter_map(|k| self.read(&dev.id, k).ok().map(|v| (k, v)))
+            // A ring that's dark while Lantern turns rings off at closing
+            // may be dark from that, not the person's choice (as in
+            // `keep_own`).
+            .filter(|(k, v)| !(self.lights_out && *k == LIGHT && *v == 0.0))
             .collect();
         let place = self.place(dev);
         let store = self.store_for(dev.pretend);
@@ -2490,7 +2530,8 @@ mod tests {
         busy.problem = Some("busy".into());
         s.upsert(busy, Some(mic_settings()));
         assert_eq!(s.read("usb:1-1", "mic.gain"), Err(DeviceError::Unsupported("busy".into())));
-        assert!(s.keys("usb:1-1").unwrap().is_empty());
+        // Only the mute, which is made in PipeWire.
+        assert_eq!(s.keys("usb:1-1").unwrap(), ["mic.mute"]);
         // Read again with no problem but no settings: the old ones are gone.
         s.upsert(real("1-1", DeviceKind::Mic), None);
         assert_eq!(s.read("usb:1-1", "mic.gain"), Err(DeviceError::Unsupported(NOT_READ.into())));
@@ -2684,17 +2725,21 @@ mod tests {
         let demo: Value = serde_json::from_str(&h.second_port_json(&id)).unwrap();
         assert_eq!(demo["connected"], true);
         assert_eq!(demo["apps"].as_array().unwrap().len(), 3);
-        assert_eq!(h.move_port_app(&id, "Game", 4), Ok(None));
+        assert_eq!(h.move_port_app(&id, "Game", 4, true), Ok(None));
         let demo: Value = serde_json::from_str(&h.second_port_json(&id)).unwrap();
         assert_eq!(demo["apps"][0]["channelName"], "Link 4");
-        assert!(h.move_port_app(&id, "Game", 5).is_err() && h.move_port_app(&id, "Nobody", 1).is_err());
+        assert!(h.move_port_app(&id, "Game", 5, true).is_err() && h.move_port_app(&id, "Nobody", 1, true).is_err());
         // A real Studio: the name to send is the one the second computer
         // sent; the move shows at once.
         h.usb_second_port("usb:1-1", p.clone());
-        assert_eq!(h.move_port_app("usb:1-1", "Game", 3), Ok(Some("Game".to_string())));
+        // Nothing that can tell the Studio: it isn't shown as moved.
+        assert_eq!(h.move_port_app("usb:1-1", "Game", 3, false), Err(NOT_WATCHING));
+        let j: Value = serde_json::from_str(&h.second_port_json("usb:1-1")).unwrap();
+        assert_ne!(j["apps"][0]["channel"], 3);
+        assert_eq!(h.move_port_app("usb:1-1", "Game", 3, true), Ok(Some("Game".to_string())));
         let j: Value = serde_json::from_str(&h.second_port_json("usb:1-1")).unwrap();
         assert_eq!(j["apps"][0]["channel"], 3);
-        assert!(h.move_port_app("usb:1-2", "Game", 1).is_err(), "a Mic has no second port");
+        assert!(h.move_port_app("usb:1-2", "Game", 1, true).is_err(), "a Mic has no second port");
     }
 
     #[test]
@@ -3050,6 +3095,19 @@ mod tests {
         h.usb_gone("usb:1-2");
         h.usb_found(real("1-3", DeviceKind::Mic), Some(mic_with(&[("headphones.level", -37.0)])));
         assert_eq!(h.take_kept(), None, "the step on the way doesn't count");
+        // With two Mics: another one unplugged afterwards (not rising)
+        // leaves the first one's note alone.
+        let mut h = Hub::default();
+        h.usb_found(DeviceInfo { serial: "A".into(), ..real("1-1", DeviceKind::Mic) }, Some(mic_with(&[("headphones.level", -20.0)])));
+        h.usb_found(DeviceInfo { serial: "B".into(), ..real("1-2", DeviceKind::Mic) }, Some(mic_settings()));
+        settle(&mut h);
+        h.usb_gone("usb:1-1");
+        h.usb_found(DeviceInfo { serial: "A".into(), ..real("1-1", DeviceKind::Mic) }, Some(mic_with(&[("headphones.level", -40.0)])));
+        assert!(h.ramping());
+        h.usb_gone("usb:1-1");
+        h.usb_gone("usb:1-2");
+        h.usb_found(DeviceInfo { serial: "A".into(), ..real("1-1", DeviceKind::Mic) }, Some(mic_with(&[("headphones.level", -37.0)])));
+        assert_eq!(h.take_kept(), None, "still a step on the way");
     }
 
     #[test]
@@ -3090,6 +3148,15 @@ mod tests {
         h.usb_gone("usb:1-2");
         h.usb_found(real("1-3", DeviceKind::Mic), Some(mic_with(&[("light.brightness", 0.0)])));
         assert!(h.take_kept().is_some());
+        // A second Mic the profile has nothing for yet: its dark ring isn't
+        // copied into the profile either.
+        let mut h = Hub::default();
+        h.set_lights_out(true);
+        h.usb_found(DeviceInfo { serial: "A".into(), ..real("1-1", DeviceKind::Mic) }, Some(mic_settings()));
+        h.usb_found(DeviceInfo { serial: "B".into(), ..real("1-2", DeviceKind::Mic) }, Some(mic_with(&[("light.brightness", 0.0)])));
+        let second = Place { kind: DeviceKind::Mic, nth: 2 };
+        let vals = h.shown_profiles().active().values(second);
+        assert!(!vals.is_empty() && !vals.iter().any(|(k, v)| k == LIGHT && *v == 0.0), "{vals:?}");
     }
 
     #[test]

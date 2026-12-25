@@ -309,6 +309,14 @@ fn read_json(path: &Path) -> Result<Value, &'static str> {
 /// Write a file all at once: to a temporary file beside it, then renamed
 /// over the old one, so a crash never leaves half a file.
 fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
+    write_new(path, text.as_bytes(), None)
+}
+
+/// Write a whole file through a new temporary file beside it (synced, then
+/// renamed into place), made with `mode` when given (0o600 for anything
+/// with device names, PC names or addresses in it). Never through a link
+/// or an old file left at the temporary name.
+pub(crate) fn write_new(path: &Path, bytes: &[u8], mode: Option<u32>) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -319,8 +327,17 @@ fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
     // another of the person's files.
     use std::io::Write;
     let _ = std::fs::remove_file(&tmp);
-    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-    f.write_all(text.as_bytes()).and_then(|()| f.sync_all()).inspect_err(|_| {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    if let Some(m) = mode {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(m);
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    let mut f = o.open(&tmp)?;
+    f.write_all(bytes).and_then(|()| f.sync_all()).inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);
     })?;
     drop(f);
@@ -347,7 +364,16 @@ impl ProfileStore {
         if !path.exists() {
             return s;
         }
-        let parsed = read_json(&path).ok().and_then(|v| {
+        let read = read_json(&path);
+        if read == Err(msg::UNREADABLE) {
+            // Not broken, only not readable now (its permissions, a disk
+            // error): left where it is, and nothing is saved over it this
+            // time.
+            log::warn!("the profiles file couldn't be read; it's left as it is and changes aren't saved this time");
+            s.path = None;
+            return s;
+        }
+        let parsed = read.ok().and_then(|v| {
             let list = v.get("profiles")?.as_array()?;
             let active = v.get("active").and_then(Value::as_str).map(str::to_string);
             Some((list.iter().filter_map(profile_from_json).collect::<Vec<_>>(), active))
@@ -368,7 +394,15 @@ impl ProfileStore {
             }
             _ => {
                 log::warn!("the profiles file couldn't be read; starting with a fresh one and keeping the old one beside it");
-                let _ = std::fs::rename(&path, path.with_extension("json.broken"));
+                // Never over one kept from an earlier time.
+                let aside = (1..100)
+                    .map(|n| if n == 1 { path.with_extension("json.broken") } else { path.with_extension(format!("json.broken-{n}")) })
+                    .find(|p| std::fs::symlink_metadata(p).is_err());
+                if let Some(aside) = aside {
+                    let _ = std::fs::rename(&path, aside);
+                } else {
+                    s.path = None;
+                }
             }
         }
         s
@@ -1151,6 +1185,33 @@ mod tests {
     }
 
     #[test]
+    fn a_profiles_file_that_cant_be_read_now_is_left_alone_and_never_saved_over() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp();
+        let path = d.join("profiles.json");
+        std::fs::write(&path, r#"{"profiles":[{"name":"Mine"}]}"#).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // (Root reads it anyway: nothing to check then.)
+        if std::fs::read(&path).is_err() {
+            let mut s = ProfileStore::load(path.clone());
+            s.record(DeviceKind::Mic, "mic.gain", 4.0);
+            let _ = s.save();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            assert!(std::fs::read_to_string(&path).unwrap().contains("Mine"), "not replaced");
+            assert!(!path.with_extension("json.broken").exists());
+        }
+        // Broken twice: the first one kept aside stays too.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::write(&path, "{ first").unwrap();
+        let _ = ProfileStore::load(path.clone());
+        std::fs::write(&path, "{ second").unwrap();
+        let _ = ProfileStore::load(path.clone());
+        assert_eq!(std::fs::read_to_string(path.with_extension("json.broken")).unwrap(), "{ first");
+        assert_eq!(std::fs::read_to_string(path.with_extension("json.broken-2")).unwrap(), "{ second");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn a_broken_profiles_file_is_kept_aside_not_lost() {
         let d = tmp();
         let path = d.join("profiles.json");
@@ -1275,5 +1336,26 @@ mod tests {
         s.backup(&to).unwrap();
         assert_eq!(std::fs::read_to_string(&victim).unwrap(), "mine", "the other file is left alone");
         assert!(std::fs::read_to_string(&to).unwrap().contains("mic.gain"));
+    }
+
+    /// Files with device names, PC names or addresses (the PipeWire setup,
+    /// the paired PCs, the settings) are this user's only, also when an
+    /// older file was readable by others, and never written through a link.
+    #[test]
+    fn a_private_file_is_this_users_only_and_never_written_through_a_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp();
+        let to = d.join("link-pcs.json");
+        std::fs::write(&to, "old").unwrap();
+        std::fs::set_permissions(&to, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let victim = d.join("victim.txt");
+        std::fs::write(&victim, "mine").unwrap();
+        std::os::unix::fs::symlink(&victim, d.join(".link-pcs.json.saving")).unwrap();
+        write_new(&to, b"new", Some(0o600)).unwrap();
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "new");
+        assert_eq!(std::fs::metadata(&to).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "mine");
+        assert!(!d.join(".link-pcs.json.saving").exists());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

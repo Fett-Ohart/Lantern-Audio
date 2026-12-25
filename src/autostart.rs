@@ -178,11 +178,7 @@ pub fn refresh_at(path: &Path, program: Option<&Path>) {
 }
 
 fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
-    let dir = path.parent().ok_or_else(|| std::io::Error::other("no folder"))?;
-    std::fs::create_dir_all(dir)?;
-    let tmp = path.with_extension("desktop.tmp");
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, path)
+    crate::profiles::write_new(path, text.as_bytes(), None)
 }
 
 /// The same, for the person's own autostart folder.

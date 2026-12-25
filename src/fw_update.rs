@@ -468,7 +468,10 @@ impl OwnInstaller {
         fs::symlink_metadata(&self.path).is_ok_and(|m| m.is_file() && mark(&m) == self.mark)
     }
 
-    fn copy_to(&self, to: &Path, progress: &dyn Fn(f64), cancelled: &dyn Fn() -> bool) -> Result<(), Option<Fail>> {
+    /// Copy it into the work folder, and check the copy's fingerprint just
+    /// as a download's is (`want`): the person's own file must be the very
+    /// installer Lantern Audio knows before Beacn's app ever runs from it.
+    fn copy_to(&self, to: &Path, want: Option<&str>, progress: &dyn Fn(f64), cancelled: &dyn Fn() -> bool) -> Result<(), Option<Fail>> {
         if !self.unchanged() {
             return Err(Some(Fail::WrongFile("changed or gone since it was picked".into())));
         }
@@ -491,7 +494,17 @@ impl OwnInstaller {
             io::Write::write_all(&mut out, &buf[..n]).map_err(io)?;
             progress(done as f64 / self.mark.0.max(1) as f64);
         }
-        if done == self.mark.0 { Ok(()) } else { Err(Some(Fail::WrongFile("cut short while it was read".into()))) }
+        if done != self.mark.0 {
+            return Err(Some(Fail::WrongFile("cut short while it was read".into())));
+        }
+        drop(out);
+        // (The copy is what's used, so the copy is what's checked.)
+        if let Some(want) = want
+            && sha256_file(to).map_err(io)? != want
+        {
+            return Err(Some(Fail::WrongFile("not the installer Lantern Audio knows (fingerprint)".into())));
+        }
+        Ok(())
     }
 
     /// Done with it: remove the person's file, as the box said it would.
@@ -998,7 +1011,10 @@ pub fn keep_log(log: &Path, dir: &Path, serials: &[String]) -> io::Result<Option
     f.take(KEEP_LOG_BYTES as u64).read_to_end(&mut bytes)?;
     let mut text = String::from_utf8_lossy(&bytes).into_owned();
     if skip > 0 {
-        text = format!("[the start of the log was left out]\n{text}");
+        // The line it starts in the middle of goes too: the end of a serial
+        // or a path cut in two wouldn't be found by the scrub below.
+        let rest = text.find('\n').map_or("", |i| &text[i + 1..]);
+        text = format!("[the start of the log was left out]\n{rest}");
     }
     let text = scrub(&text, &private_words(serials));
     fs::create_dir_all(dir)?;
@@ -1190,7 +1206,7 @@ fn run_in(job: Job, work: &Path, ui: &dyn Progress, serials: &mut Vec<String>) -
     ui.step(Step::Download);
     let pkg = work.join("installer.pkg");
     match &own_installer {
-        Some(own) => stop!(own.copy_to(&pkg, &|p| ui.progress(Some(p)), &cancelled)),
+        Some(own) => stop!(own.copy_to(&pkg, installer.sha256, &|p| ui.progress(Some(p)), &cancelled)),
         None => stop!(fetcher.fetch(&installer, &pkg, &|p| ui.progress(Some(p)), &cancelled)),
     }
 
@@ -1420,6 +1436,33 @@ mod tests {
         fs::write(&file, b"my holiday photos").unwrap();
         assert!(matches!(run(j, &ui), Outcome::Failed(Fail::WrongFile(_))));
         assert_eq!(fs::read(&file).unwrap(), b"my holiday photos");
+        fs::remove_dir_all(&cache).unwrap();
+    }
+
+    /// The person's own file is held to the same fingerprint as Beacn's
+    /// download, before Beacn's app runs from it.
+    #[test]
+    fn the_persons_file_must_have_the_known_installers_fingerprint() {
+        let cache = tmp("own-sha");
+        for right in [false, true] {
+            let file = own_file(&cache);
+            let (ui, mut j) = (Recorder::default(), job(&cache, Some("2.0.0.0"), None));
+            let (kit, _, mut fetcher) = pretend::downloads();
+            fetcher.files.retain(|(u, _)| *u == pretend::KIT_URL);
+            j.kit = Some(kit);
+            j.fetcher = Box::new(fetcher);
+            let sha: &'static str = if right { Box::leak(sha256_file(&file).unwrap().into_boxed_str()) } else { "00" };
+            j.installer.sha256 = Some(sha);
+            j.own_installer = Some(OwnInstaller::check(&file, &j.installer).unwrap());
+            let out = run(j, &ui);
+            if right {
+                assert_eq!(out, Outcome::Updated("2.0.0.0".into()));
+            } else {
+                assert!(matches!(&out, Outcome::Failed(Fail::WrongFile(w)) if w.contains("fingerprint")), "{out:?}");
+                assert!(!ui.steps.lock().unwrap().contains(&Step::Start), "Beacn's app never ran");
+                assert!(file.exists(), "and the file is left alone");
+            }
+        }
         fs::remove_dir_all(&cache).unwrap();
     }
 
@@ -1995,6 +2038,22 @@ mod tests {
             assert!(!text.to_lowercase().contains(&user.to_lowercase()), "{text}");
         }
         assert_eq!(fs::metadata(&kept).unwrap().permissions().mode() & 0o777, 0o600);
+        fs::remove_dir_all(&cache).unwrap();
+    }
+
+    /// A long log is kept from a whole line on: a serial cut in two where
+    /// the kept part starts can't slip past the scrub.
+    #[test]
+    fn a_long_log_never_keeps_the_end_of_a_cut_serial() {
+        let cache = tmp("cutlog");
+        let log = cache.join("darling.log");
+        let mut text = format!("{}\nSERIALXYZ123\n", "A".repeat(100));
+        text.push_str(&"B".repeat(KEEP_LOG_BYTES - 9));
+        fs::write(&log, &text).unwrap();
+        let kept = keep_log(&log, &cache.join("logs"), &["SERIALXYZ123".into()]).unwrap().unwrap();
+        let out = fs::read_to_string(&kept).unwrap();
+        assert!(!out.contains("XYZ") && !out.contains("123"), "{}", &out[..80]);
+        assert!(out.starts_with("[the start of the log was left out]\nBBB"));
         fs::remove_dir_all(&cache).unwrap();
     }
 

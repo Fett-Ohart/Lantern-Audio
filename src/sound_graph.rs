@@ -1438,6 +1438,9 @@ pub fn crossfade_on(from: &Mixer, to: &Mixer, done: usize) -> (Vec<Mixer>, usize
         if !m.stream_muted.is_empty() && !to.stream_muted.is_empty() {
             m.stream_muted[0] |= to.stream_muted[0];
         }
+        if !m.you_muted.is_empty() && !to.you_muted.is_empty() {
+            m.you_muted[0] |= to.you_muted[0];
+        }
         for (r, t) in m.routes.iter_mut().zip(&to.routes) {
             if let (Some(a), Some(b)) = (r.get(..1), t.get(..1))
                 && a != b
@@ -1530,7 +1533,14 @@ pub fn plan_port(g: &Graph, port: &pw_config::PortRoutes) -> Vec<Change> {
 pub fn plan_port_level(g: &Graph, m: &Mixer, out_mix: Option<usize>) -> Vec<Change> {
     let mut out = Vec::new();
     if let Some(n) = g.by_name(&format!("{}.out", pw_config::port_out_name())) {
-        let (level, muted) = if out_mix == Some(1) { (m.stream[0], m.stream_muted[0] || m.is_quiet(0, 0) || m.is_quiet(0, 1)) } else { (1.0, false) };
+        // Your mix goes out at its own level, but silent while Main Out mutes
+        // it (its button, or "mute everywhere"): a muted mix is muted
+        // wherever it goes.
+        let (level, muted) = match out_mix {
+            Some(1) => (m.stream[0], m.stream_muted[0] || m.is_quiet(0, 0) || m.is_quiet(0, 1)),
+            Some(0) => (1.0, m.you_muted[0] || m.is_quiet(0, 0)),
+            _ => (1.0, false),
+        };
         // A mute goes first, an unmute after the level.
         if muted && n.muted != Some(true) {
             out.push(Change::Mute { id: n.id, on: true });
@@ -3078,6 +3088,10 @@ mod tests {
         quiet_stream.stream_muted[0] = true;
         quiet_stream.you[3] = 0.1;
         assert!(crossfade(&from, &quiet_stream).iter().all(|m| m.stream_muted[0]));
+        let mut quiet_you = from.clone();
+        quiet_you.you_muted[0] = true;
+        quiet_you.you[3] = 0.1;
+        assert!(crossfade(&from, &quiet_you).iter().all(|m| m.you_muted[0]), "Main Out muted in Your mix at once");
     }
 
     #[test]
@@ -3425,6 +3439,21 @@ mod tests {
         apply_all(&mut p, &c);
         assert_eq!(port(&mut p), (Some(1.0), Some(false)));
         assert!(plan_port_level(&parse(&p.dump().unwrap()), &m, Some(2)).is_empty());
+        // Your mix: silent while Main Out mutes it, by its button or
+        // everywhere, and at its own level otherwise.
+        for how in 0..2 {
+            let mut m = Mixer::default();
+            match how {
+                0 => m.you_muted[0] = true,
+                _ => m.quiet[0] = "1000".into(),
+            }
+            let c = plan_port_level(&parse(&p.dump().unwrap()), &m, Some(0));
+            apply_all(&mut p, &c);
+            assert_eq!(port(&mut p), (Some(1.0), Some(true)), "your mix muted way {how}");
+            let c = plan_port_level(&parse(&p.dump().unwrap()), &Mixer::default(), Some(0));
+            apply_all(&mut p, &c);
+            assert_eq!(port(&mut p), (Some(1.0), Some(false)));
+        }
     }
 
     /// One look by the sound thread at the rate: plan, and make the change

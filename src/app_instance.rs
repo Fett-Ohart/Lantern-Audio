@@ -82,8 +82,19 @@ pub fn socket_path() -> PathBuf {
     }
     // No runtime folder (rare): fall back to a private per-user folder in
     // /tmp (see `private_dir`).
-    let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(fallback_dir);
+    // The runtime folder only when it's really this user's own and closed
+    // to others: set to a shared folder by mistake (sudo -E, a script),
+    // another user could take the socket first.
+    let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_absolute() && is_private(p)).unwrap_or_else(fallback_dir);
     dir.join("lantern-audio.sock")
+}
+
+/// A real folder (not a link), owned by this user, that nobody else can
+/// get into. Only looked at, never changed.
+fn is_private(dir: &Path) -> bool {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let Ok(me) = std::fs::metadata("/proc/self").map(|m| m.uid()) else { return false };
+    std::fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_dir() && m.uid() == me && m.permissions().mode() & 0o077 == 0)
 }
 
 /// Make sure a folder is private: a real folder (not a link), owned by this
@@ -492,5 +503,24 @@ mod tests {
         s.write_all(b"rm -rf /\n").unwrap();
         drop(s);
         assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+    }
+
+    /// A runtime folder others can get into is passed over for the private
+    /// one in /tmp.
+    #[test]
+    fn a_shared_runtime_folder_is_never_used_for_the_socket() {
+        use std::os::unix::fs::PermissionsExt;
+        let shared = std::env::temp_dir().join(format!("lantern-shared-rt-{}", std::process::id()));
+        std::fs::create_dir_all(&shared).unwrap();
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(!is_private(&shared));
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(is_private(&shared));
+        let link = shared.with_extension("link");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&shared, &link).unwrap();
+        assert!(!is_private(&link), "a link isn't the folder itself");
+        let _ = std::fs::remove_file(&link);
+        let _ = std::fs::remove_dir_all(&shared);
     }
 }

@@ -388,9 +388,8 @@ pub fn store(path: &Path, s: &Saved) -> std::io::Result<()> {
         "link_receive_muted": s.link_receive_muted,
         "lights_out": s.lights_out,
     });
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(&json)?)?;
-    std::fs::rename(&tmp, path)
+    // (It has this PC's Link name in it: this user's only.)
+    crate::profiles::write_new(path, serde_json::to_string_pretty(&json)?.as_bytes(), Some(0o600))
 }
 
 /// The demo setting to write to the file. Demo mode turned on for one run

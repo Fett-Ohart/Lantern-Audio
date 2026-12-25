@@ -1087,9 +1087,21 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             && !failed.contains(&id)
         {
             std::thread::sleep(CLIMB_STEP);
-            let next = (step + sg::RISE).min(want);
-            if let Err(e) = tools.apply(&Change::Level { id, level: next }) {
-                log::warn!("sound change (level): {e}");
+            // Anything that came meanwhile (a lower level, a mute) goes
+            // first: the second step would be planned from before it.
+            while let Ok(mut j) = jobs.try_recv() {
+                if let (Some(Job::Sync { .. }), Job::Sync { gentle: new, .. }) = (waiting.back(), &mut j)
+                    && let Some(Job::Sync { gentle, .. }) = waiting.pop_back()
+                {
+                    new.and(gentle);
+                }
+                waiting.push_back(j);
+            }
+            if !waiting.iter().any(|j| matches!(j, Job::Sync { .. })) {
+                let next = (step + sg::RISE).min(want);
+                if let Err(e) = tools.apply(&Change::Level { id, level: next }) {
+                    log::warn!("sound change (level): {e}");
+                }
             }
         }
         // After a timeout, don't wait on PipeWire again to read it back;
@@ -2495,6 +2507,50 @@ mod tests {
         // sound system, where a read takes a quarter of a second or more.
         let reads = state.lock().unwrap().reads;
         assert!(reads <= 12, "{reads} reads to come back from silence");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Turned down in the middle of a climb back: it never goes on up past
+    /// where it was (the climb's second step waits for the new level).
+    #[test]
+    fn turned_down_during_a_climb_it_never_goes_higher() {
+        use crate::sound_graph::Change;
+        let (jobs, reports, state, dir) = plugs("climb-down");
+        let level = |r: &super::Report| r.graph.as_ref().and_then(|g| g.by_name("lantern_audio.listen.out")).and_then(|n| n.level);
+        let at = |you: f32| {
+            let mut j = listen_on_phones();
+            if let super::Job::Sync { mixer, .. } = &mut j {
+                mixer.you[0] = you;
+            }
+            j
+        };
+        jobs.send(at(0.8)).unwrap();
+        let out = main_out_id(&reports);
+        assert!(wait_for(&reports, |r| level(r).is_some_and(|l| (l - 0.8).abs() < 0.01)));
+        state.lock().unwrap().gone = true;
+        jobs.send(at(0.8)).unwrap();
+        assert!(wait_for(&reports, |r| level(r).is_some_and(|l| l < 0.01)));
+        let back_at = {
+            let mut st = state.lock().unwrap();
+            st.gone = false;
+            st.log.len()
+        };
+        jobs.send(at(0.8)).unwrap();
+        assert!(wait_for(&reports, |r| level(r).is_some_and(|l| l >= 0.3)));
+        let levels = |from: usize| -> Vec<f32> {
+            state.lock().unwrap().log[from..].iter().filter_map(|c| match c {
+                Change::Level { id, level } if *id == out => Some(*level),
+                _ => None,
+            }).collect()
+        };
+        let (sent_at, before) = {
+            let n = state.lock().unwrap().log.len();
+            jobs.send(at(0.2)).unwrap();
+            (n, levels(back_at).into_iter().fold(0.0f32, f32::max))
+        };
+        assert!(wait_for(&reports, |r| level(r).is_some_and(|l| (l - 0.2).abs() < 0.01)));
+        let after = levels(sent_at);
+        assert!(after.iter().all(|l| *l <= before + 0.001), "went higher after being turned down from {before}: {after:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

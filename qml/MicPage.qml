@@ -112,6 +112,16 @@ Item {
                         font.pixelSize: 12; color: page.t.danger
                         text: qsTr("Lantern Audio can't mute the mic without PipeWire, so it isn't muted now.")
                     }
+                    // Without USB the mute still works (it's PipeWire's), but
+                    // not for what doesn't go through PipeWire.
+                    Txt {
+                        objectName: "mic:usbmutenote"
+                        readonly property var dev: page.devices.find((d) => d.id === DeviceHub.current_id)
+                        visible: SoundHub.state !== "missing" && !!dev && dev.error !== ""
+                        width: Math.max(240, micKnobs.width); wrapMode: Text.WordWrap
+                        font.pixelSize: 12; color: page.t.dim
+                        text: qsTr("Lantern Audio can't reach this mic over USB right now, so only the mute works here. It silences the mic for every app that gets sound through your desktop's sound system, but an app that records straight from the mic can still hear you, and the mic's own light won't show it.")
+                    }
                     Row {
                         spacing: 8
                         Toggle {

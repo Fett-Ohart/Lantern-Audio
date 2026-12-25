@@ -57,7 +57,7 @@ pub mod qobject {
 
         /// Keep the last `seconds` of "stream" or "you", or stop ("").
         #[qinvokable]
-        fn keep_replay(self: Pin<&mut Recording>, mix: &QString, seconds: i32);
+        fn keep_replay(self: Pin<&mut Recording>, mix: &QString, seconds: i32, mutes: i32);
 
         #[qinvokable]
         fn save_replay(self: Pin<&mut Recording>, when: &QString) -> bool;
@@ -377,7 +377,7 @@ impl qobject::Recording {
         }
     }
 
-    pub fn keep_replay(mut self: Pin<&mut Self>, mix: &QString, seconds: i32) {
+    pub fn keep_replay(mut self: Pin<&mut Self>, mix: &QString, seconds: i32, mutes: i32) {
         self.as_mut().set_problem(QString::default());
         let node = match mix.to_string().as_str() {
             "stream" => Some(pw_config::mix_node(1)),
@@ -385,7 +385,8 @@ impl qobject::Recording {
             _ => None,
         };
         if node.is_some() || self.rust().jobs.is_some() {
-            self.send(Job::Replay(node.map(|n| (n, seconds.clamp(5, 300) as u32))));
+            // With what's muted now, from its first moment.
+            self.send(Job::Replay(node.map(|n| (n, seconds.clamp(5, 300) as u32)), (mutes & 0x3ff) as u16));
         }
     }
 
@@ -422,8 +423,7 @@ impl qobject::Recording {
         let Some(path) = self.rust().path.clone() else { return };
         let text = serde_json::to_string_pretty(&self.rust().saved.to_json()).unwrap_or_default();
         // A new file first, so a full disk never leaves half of one.
-        let new = path.with_extension("json.new");
-        let done = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&new, text)).and_then(|()| std::fs::rename(&new, &path));
+        let done = crate::profiles::write_new(&path, text.as_bytes(), Some(0o600));
         if let Err(e) = done {
             log::warn!("couldn't save the sound buttons: {e}");
         }

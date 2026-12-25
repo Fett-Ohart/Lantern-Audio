@@ -104,6 +104,11 @@ pub fn to_line(words: &[String]) -> String {
 
 /// A line from the socket, or None if it isn't a "do" request. The words
 /// are checked again on this side: the sender may be any program.
+/// Text for a terminal, with control characters (escape codes) left out.
+fn printable(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).collect()
+}
+
 pub fn from_line(line: &str) -> Option<Result<Value, String>> {
     let rest = line.trim_end().strip_prefix("do ")?;
     let words: Result<Vec<String>, _> = serde_json::from_str(rest);
@@ -135,12 +140,14 @@ pub fn run(words: &[String]) -> i32 {
         }
         Some(a) => match a.trim_end().split_once(' ').unwrap_or((a.trim_end(), "")) {
             ("ok", "") => 0,
+            // Shown in a terminal: nothing in it may move the cursor or
+            // change what's on the screen.
             ("ok", more) => {
-                println!("{more}");
+                println!("{}", printable(more));
                 0
             }
             (_, why) => {
-                eprintln!("{why}");
+                eprintln!("{}", printable(why));
                 1
             }
         },
@@ -150,6 +157,11 @@ pub fn run(words: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_shown_in_the_terminal_holds_no_escape_codes() {
+        assert_eq!(printable("ok \u{1b}[2J\u{1b}]0;title\u{7}done"), "ok [2J]0;titledone");
+    }
 
     fn p(s: &str) -> Result<Value, String> {
         parse(&s.split('|').map(String::from).collect::<Vec<_>>())
