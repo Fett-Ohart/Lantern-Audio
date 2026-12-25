@@ -30,6 +30,9 @@ Linux.
 > [Known issues](#known-issues) for what's still open, and
 > [How to help](#how-to-help) if you'd like to pitch in.
 
+**Picking this up or building it?** [STATUS.md](STATUS.md) says what works,
+what's broken, what's next and how to build it.
+
 ## Lantern Link
 
 Lantern Link is its own product: a private, locked way to send sound between
