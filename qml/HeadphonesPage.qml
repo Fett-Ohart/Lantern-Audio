@@ -18,6 +18,7 @@ Item {
     readonly property bool listening: earTest.listening
     readonly property alias earTestBox: earTest      // for the self-test
     signal tryDemo()
+    signal openChannel()
     readonly property var t: Theme.c
     readonly property bool linked: ({ r: DeviceHub.revision, v: DeviceHub.value("headphones.eq.linked") === 1 }).v
     readonly property bool earEq: ({ r: DeviceHub.revision, v: DeviceHub.has("headphones.eq.left.band1.on") }).v
@@ -94,6 +95,20 @@ Item {
                         Toggle { key: "headphones.mono"; label: qsTr("Mono (same sound in both ears)") }
                         Toggle { key: "headphones.fx"; label: qsTr("Hear your mic with its effects") }
                     }
+                }
+            }
+
+            // The device does the headphone EQ itself, for its own socket.
+            Panel {
+                objectName: "socketnote"
+                visible: page.earEq || page.oldEq
+                width: Math.min(col.width, 900); height: sock.height + 24; inset: true
+                Row {
+                    id: sock
+                    x: 14; y: 12; spacing: 14
+                    Txt { width: Math.min(col.width, 900) - 28 - 14 - toChannel.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim; anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("Everything on this page is for headphones plugged into the Beacn device itself. For any other headphones or speakers, use the EQ on the Channel page.") }
+                    PillButton { id: toChannel; objectName: "socketnote:open"; text: qsTr("Open the Channel page"); anchors.verticalCenter: parent.verticalCenter; onClicked: page.openChannel() }
                 }
             }
 

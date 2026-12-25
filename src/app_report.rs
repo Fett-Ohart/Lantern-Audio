@@ -142,6 +142,22 @@ pub fn compose(version: &str, c: &Computer, app: &Value) -> String {
         format!("Lantern Link: {}", yes("link")),
         format!("Beacn gear access: {}", or(text(app, "access", 20), "not known")),
     ];
+    let (now, least) = crate::link_audio::sound_pieces();
+    if now > 0 {
+        l.push(format!("Sound pieces: {now} samples, smallest {least}"));
+    }
+    for (i, p) in app.get("linkPcs").and_then(Value::as_array).into_iter().flatten().take(8).enumerate() {
+        let n = |k: &str| p.get(k).and_then(Value::as_f64).unwrap_or(0.0).round() as i64;
+        let on = |k: &str| p.get(k).and_then(Value::as_bool) == Some(true);
+        l.push(format!(
+            "Linked PC {}: {}, {}{}; sent {}, received {}, lost {}, late {}, ran dry {}; delay {} ms (highest {}), waiting time {} ms",
+            i + 1,
+            if on("here") { "connected" } else { "not connected" },
+            or(text(p, "way", 10), "send"),
+            if on("stopped") { ", stopped for being too loud" } else { "" },
+            n("sent"), n("received"), n("lost"), n("late"), n("dry"), n("delay"), n("delayMax"), n("wait")
+        ));
+    }
     let devices = app.get("devices").and_then(Value::as_array).cloned().unwrap_or_default();
     if devices.is_empty() {
         l.push("Beacn gear: none plugged in".into());

@@ -11,6 +11,7 @@ Column {
     property string prefix: "eq"
     property string mirror: ""
     property string voice: ""           // see EqGraph
+    property bool live: false           // see EqGraph
     readonly property var t: Theme.c
     readonly property alias graph: graph
     readonly property string bandKey: prefix + ".band" + graph.picked + "."
@@ -18,7 +19,7 @@ Column {
     function also(what) { return mirrorKey === "" ? "" : mirrorKey + what }
     spacing: 12
 
-    EqGraph { id: graph; prefix: ed.prefix; mirror: ed.mirror; voice: ed.voice; width: ed.width; height: 230 }
+    EqGraph { id: graph; prefix: ed.prefix; mirror: ed.mirror; voice: ed.voice; live: ed.live; width: ed.width; height: 230 }
     Row {
         spacing: 14
         Column {

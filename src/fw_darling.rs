@@ -196,6 +196,7 @@ impl HiddenSession {
     }
 
     /// Darling's own output so far (stays in the work folder).
+    #[cfg(test)]
     pub fn log(&self) -> String {
         fs::read_to_string(self.work.join("darling.log")).unwrap_or_default()
     }

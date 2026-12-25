@@ -171,6 +171,27 @@ pub mod qobject {
         #[qinvokable]
         fn live_mute(self: Pin<&mut LinkHub>, which: &QString, how: &QString) -> i32;
 
+        /// Where the person listens (an output's own name, or "" for
+        /// nowhere), Main Out's slider and mute: sound from other PCs plays
+        /// there.
+        #[qinvokable]
+        fn live_hear_on(self: Pin<&mut LinkHub>, output: &QString, level: f64, muted: bool);
+
+        /// Whether a paired PC's sound plays where the person listens, and
+        /// its own slider (0 to 1).
+        #[qinvokable]
+        fn live_set_hear(self: Pin<&mut LinkHub>, id: &QString, hear: bool, level: f64) -> bool;
+
+        /// The sound bars of the connected PCs, as JSON: each PC's id with
+        /// its left and right, 0 to 1.
+        #[qinvokable]
+        fn live_levels(self: &LinkHub) -> QString;
+
+        /// Let a PC's sound through again that was stopped for being
+        /// dangerously loud.
+        #[qinvokable]
+        fn live_play_again(self: Pin<&mut LinkHub>, id: &QString) -> bool;
+
         /// "send", "receive", "both" or "off".
         #[qinvokable]
         fn live_set_way(self: Pin<&mut LinkHub>, id: &QString, way: &QString) -> bool;
@@ -210,7 +231,7 @@ pub mod qobject {
 }
 
 use crate::link_demo::LinkDemo;
-use crate::link_live::{LinkLive, Mutes, SoundSystem, Way};
+use crate::link_live::{HearOn, LinkLive, Mutes, SoundSystem, Way};
 use crate::link_net::{LinkNet, RouterLook};
 use lantern_link::upnp::fake;
 use core::pin::Pin;
@@ -247,6 +268,7 @@ pub struct LinkHubRust {
     live_send_muted: bool,
     live_receive_muted: bool,
     live: Option<LinkLive>,
+    hear_on: HearOn,
     live_last_note: String,
     /// Self-test only: a pretend second PC.
     test_partner: Option<LinkLive>,
@@ -541,6 +563,7 @@ impl qobject::LinkHub {
             Ok(l) => {
                 l.set_lock_sound(self.rust().lock_sound.unwrap_or(true));
                 l.keep_used_codes(self.rust().used_codes.clone());
+                l.set_hear_on(self.rust().hear_on.clone());
                 self.as_mut().rust_mut().live = Some(l);
                 self.as_mut().set_live_error(QString::default());
                 self.as_mut().set_live_running(true);
@@ -694,6 +717,31 @@ impl qobject::LinkHub {
 
     fn live_forget(self: Pin<&mut Self>, id: &QString) -> bool {
         let r = self.rust().live.as_ref().map(|l| l.forget(&id.to_string()));
+        self.live_result(r)
+    }
+
+    fn live_hear_on(mut self: Pin<&mut Self>, output: &QString, level: f64, muted: bool) {
+        let on = HearOn { output: output.to_string(), level: if level.is_finite() { level as f32 } else { 0.0 }, muted };
+        if self.rust().hear_on == on {
+            return;
+        }
+        if let Some(l) = &self.rust().live {
+            l.set_hear_on(on.clone());
+        }
+        self.as_mut().rust_mut().hear_on = on;
+    }
+
+    fn live_set_hear(self: Pin<&mut Self>, id: &QString, hear: bool, level: f64) -> bool {
+        let r = self.rust().live.as_ref().map(|l| l.set_hear(&id.to_string(), hear, level as f32));
+        self.live_result(r)
+    }
+
+    fn live_levels(&self) -> QString {
+        self.rust().live.as_ref().map(|l| QString::from(&l.levels().to_string())).unwrap_or_default()
+    }
+
+    fn live_play_again(self: Pin<&mut Self>, id: &QString) -> bool {
+        let r = self.rust().live.as_ref().map(|l| l.play_again(&id.to_string()));
         self.live_result(r)
     }
 

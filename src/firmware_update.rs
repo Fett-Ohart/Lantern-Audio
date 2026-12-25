@@ -79,6 +79,11 @@ pub mod qobject {
         #[qinvokable]
         fn seen_all(self: &FirmwareUpdate, list: &QString);
 
+        /// Whether updating firmware is offered at all: not before there's a
+        /// helper to do it with.
+        #[qinvokable]
+        fn offered(self: &FirmwareUpdate) -> bool;
+
         /// Whether this Linux is new enough for the updater.
         #[qinvokable]
         fn system_ok(self: &FirmwareUpdate) -> bool;
@@ -94,8 +99,8 @@ pub mod qobject {
 
         /// Self-test only: what the pretend helper does next. `firmware` is
         /// what the device comes back with ("" for nothing newer); `fail` is
-        /// a failure to act out ("", "offline", "notfound", "tooold",
-        /// "nobackup").
+        /// a failure to act out ("", "offline", "notfound" or
+        /// "tooold").
         #[qinvokable]
         fn pretend(self: Pin<&mut FirmwareUpdate>, firmware: &QString, fail: &QString);
     }
@@ -396,8 +401,8 @@ impl fw_update::Driver for DarlingDriver {
     }
 }
 
-/// A real update: Beacn's app in our Darling, after a backup of the
-/// device's current firmware that must be made and check out first.
+/// A real update: Beacn's app in our Darling. The window has saved the
+/// settings by now, and doesn't get here if it couldn't.
 fn real_job(target: fw_update::Target, seen: SeenList) -> Job {
     Job {
         target,
@@ -408,9 +413,7 @@ fn real_job(target: fw_update::Target, seen: SeenList) -> Job {
         fetcher: Box::new(fw_update::CurlFetcher),
         driver: Box::new(DarlingDriver),
         seen: Box::new(FromWindow { seen }),
-        backup: fw_update::BeforeUpdate::Backup(Box::new(|t, stop| {
-            crate::firmware_hub::backup_for_update(&t.device_id, t.kind, &t.firmware, &fw_update::backup_dir(), stop)
-        })),
+        backup: fw_update::BeforeUpdate::SettingsSaved,
         back_within: Duration::from_secs(120),
         need_space: fw_update::NEED_SPACE,
         system: fw_update::system_libc(),
@@ -420,27 +423,13 @@ fn real_job(target: fw_update::Target, seen: SeenList) -> Job {
     }
 }
 
-/// The self-test's update: pretend downloads and helper, and a pretend
-/// backup saved in the self-test's own folder (it goes through the same
-/// save and check as a real one).
+/// The self-test's update: pretend downloads and helper.
 fn pretend_job(target: fw_update::Target, new: &str, fail: &str) -> Job {
     let (kit, installer, mut fetcher) = fw_update::pretend::downloads();
     fetcher.offline = fail == "offline";
     let seen = Arc::new(Mutex::new(None));
     // The self-test's own throwaway folder.
     let cache: PathBuf = std::env::var_os("XDG_CONFIG_HOME").map(Into::into).unwrap_or_else(std::env::temp_dir);
-    let backups = cache.join("lantern-audio-selftest-backups");
-    let backup = if fail == "nobackup" {
-        fw_update::BeforeUpdate::Backup(Box::new(|_, _| Err("the pretend backup failed".into())))
-    } else {
-        fw_update::BeforeUpdate::Backup(Box::new(move |t, _| {
-            std::fs::create_dir_all(&backups).map_err(|e| e.to_string())?;
-            let bt = crate::firmware_backup::Target { id: t.device_id.clone(), kind: t.kind, firmware: t.firmware.clone() };
-            let image = vec![0x5a; 8 * 1024];
-            let info = crate::firmware_backup::BackupInfo::new(&bt, &image, true, &crate::firmware_backup::now_utc());
-            crate::firmware_backup::save(&backups, &image, &info).map_err(|e| e.to_string())
-        }))
-    };
     Job {
         target,
         cache: cache.clone(),
@@ -455,7 +444,7 @@ fn pretend_job(target: fw_update::Target, new: &str, fail: &str) -> Job {
             step_time: Duration::from_millis(150),
         }),
         seen: Box::new(fw_update::PretendSeen { seen }),
-        backup,
+        backup: fw_update::BeforeUpdate::SettingsSaved,
         back_within: Duration::from_secs(5),
         need_space: 0,
         system: None,
@@ -628,6 +617,10 @@ impl qobject::FirmwareUpdate {
             self.as_mut().set_message(QString::default());
             self.as_mut().set_device_id(QString::default());
         }
+    }
+
+    pub fn offered(&self) -> bool {
+        fw_update::HELPER_KIT.is_some()
     }
 
     /// Whether this Linux is new enough for the updater (the Update button
@@ -951,14 +944,13 @@ mod tests {
     }
 
     #[test]
-    fn a_real_update_always_backs_up_first_keeps_its_log_and_keeps_the_computer_awake() {
+    fn a_real_update_keeps_its_log_and_keeps_the_computer_awake() {
         let t = fw_update::Target { device_id: "usb:1.2".into(), kind: DeviceKind::Mic, serial: "S".into(), firmware: "1.2".into() };
         let j = real_job(t.clone(), Arc::default());
-        assert!(matches!(j.backup, fw_update::BeforeUpdate::Backup(_)), "a real update never skips the backup");
+        assert!(matches!(j.backup, fw_update::BeforeUpdate::SettingsSaved));
         assert_eq!(j.log_dir, Some(fw_update::log_dir()));
         assert!(j.keep_awake);
-        // The self-test's update makes its (pretend) backup too.
-        assert!(matches!(pretend_job(t, "9", "").backup, fw_update::BeforeUpdate::Backup(_)));
+        assert!(matches!(pretend_job(t, "9", "").backup, fw_update::BeforeUpdate::SettingsSaved));
     }
 
     #[test]

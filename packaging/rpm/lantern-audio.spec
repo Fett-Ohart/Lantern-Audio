@@ -10,7 +10,7 @@
 # and the build run with --offline. As written, this spec only builds on a
 # machine with network access (for example a plain `rpmbuild`).
 Name:           lantern-audio
-Version:        0.1.1
+Version:        0.9.0
 Release:        1%{?dist}
 Summary:        Unofficial Linux app for Beacn audio gear
 License:        GPL-3.0-or-later
@@ -48,6 +48,12 @@ sh packaging/licenses/install.sh %{buildroot}%{_docdir}/%{name}
 %post
 %udev_rules_update
 
+%preun
+# Really removed (not an update): everyone's sound goes back first.
+if [ $1 -eq 0 ]; then
+    %{_bindir}/lantern-audio put-back everyone || :
+fi
+
 %postun
 %udev_rules_update
 
@@ -61,6 +67,12 @@ sh packaging/licenses/install.sh %{buildroot}%{_docdir}/%{name}
 %{_udevrulesdir}/70-lantern-audio-beacn.rules
 
 %changelog
+* Sat Dec 26 2026 Joshua C <107557387+Fett-Ohart@users.noreply.github.com> - 0.9.0-1
+- The Beacn Mic is confirmed on real hardware.
+- Lantern Audio offers to look after the computer's sound at the first start,
+  and removing the package puts the sound back.
+- Each app has its own loudness and mute; Lantern Link plays where you listen.
+
 * Fri Dec 25 2026 Joshua C <107557387+Fett-Ohart@users.noreply.github.com> - 0.1.1-1
 - Adding the channels no longer stops the sound on computers with the usual
   limit on open files.

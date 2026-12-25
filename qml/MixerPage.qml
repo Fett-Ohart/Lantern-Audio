@@ -33,7 +33,9 @@ Flickable {
     property real mainYou: 0
     function readMainYou() { mainYou = chans.count > 0 ? chans.get(0).you : 0 }
     Connections { target: MixState.chans; function onDataChanged() { page.readMainYou() } }
-    Component.onCompleted: readMainYou()
+    Component.onCompleted: { readMainYou(); contentItem.transform = [middle] }
+    // In a window wider than the mixer it stands in the middle.
+    Translate { id: middle; x: Math.max(0, Math.floor((page.width - 1386) / 2)) }
 
     // Real levels from the window (Main Out, Mic, Chat..Extra 2, Stream).
     property var live: []
@@ -64,14 +66,20 @@ Flickable {
     }
     onDemoChanged: if (!demo) demoLevels = [0, 0, 0, 0, 0, 0, 0, 0, 0]
 
-    Row {
-        x: 8; y: 8; spacing: 6
+    // The strips' order on screen: System beside Main Out, the rest as
+    // numbered. Only the drawing: names, settings and a Mix's knobs keep
+    // their channel numbers.
+    readonly property var order: [0, 6, 1, 2, 3, 4, 5, 7, 8]
+    function placeOf(i) { return order.slice(0, order.indexOf(i)).filter((k) => !MixState.gone[k]).length }
+    Item {
+        x: 8; y: 8
         Repeater {
             model: chans
             ChannelStrip {
                 required property int index
                 required property var model
                 idx: index
+                x: page.placeOf(index) * 153
                 visible: !MixState.gone[index]
                 ch: ({ name: model.name, you: model.you, stream: model.stream, youMuted: model.youMuted || MixState.isQuiet(index, 0), streamMuted: model.streamMuted || MixState.isQuiet(index, 0),
                        linked: model.linked, main: model.main, colorSlot: model.colorSlot, knob: model.knob, press: model.press, apps: page.apps[index] })
@@ -84,6 +92,7 @@ Flickable {
         Panel {
             objectName: "addchannel"
             visible: MixState.here.length < 9
+            x: MixState.gone.filter((g) => !g).length * 153
             width: 147; height: 452
             Column {
                 x: 12; y: 14; width: parent.width - 24; spacing: 8
@@ -123,7 +132,9 @@ Flickable {
             readonly property bool none: !page.demo && !gone && page.outputs.length > 0 && !page.outputs.some(o => o.name === SoundHub.listen_on)
             readonly property bool extra: gone || none
             model: page.demo ? [qsTr("Desk headset"), qsTr("Speakers")] : none ? [qsTr("None yet")].concat(page.outputs.map(o => o.label)) : gone ? [qsTr("Not plugged in")].concat(page.outputs.map(o => o.label)) : (page.outputs.length > 0 ? page.outputs.map(o => o.label) : [qsTr("No device yet")])
-            currentIndex: page.demo ? MixState.demoListen : extra ? 0 : Math.max(0, page.outputs.findIndex(o => o.name === SoundHub.listen_on))
+            // Depends on the model too: a new list (a device came or went)
+            // puts the box back to its first entry.
+            currentIndex: model === undefined ? -1 : page.demo ? MixState.demoListen : extra ? 0 : Math.max(0, page.outputs.findIndex(o => o.name === SoundHub.listen_on))
             onActivated: (i) => { const k = extra ? i - 1 : i; if (page.demo) MixState.demoListen = i; else if (k >= 0 && k < page.outputs.length) SoundHub.pick_listening(page.outputs[k].name) }
         }
         // The second device to listen on. Holding a knob on a Mix or Mix
@@ -132,7 +143,7 @@ Flickable {
             objectName: "listening2"
             x: 14; y: 58; width: 192
             model: page.demo ? [qsTr("Desk headset"), qsTr("Speakers")] : [qsTr("No second device")].concat(page.outputs.map(o => o.label))
-            currentIndex: page.demo ? 1 - MixState.demoListen : 1 + page.outputs.findIndex(o => o.name === SoundHub.listen_second)
+            currentIndex: model === undefined ? -1 : page.demo ? 1 - MixState.demoListen : 1 + page.outputs.findIndex(o => o.name === SoundHub.listen_second)
             onActivated: (i) => { if (page.demo) MixState.demoListen = 1 - i; else SoundHub.pick_second_listening(i > 0 && i <= page.outputs.length ? page.outputs[i - 1].name : "") }
         }
         Icon {
@@ -144,6 +155,7 @@ Flickable {
             width: 18; height: 18; x: 213; y: 61
             function go() { if (can) MixState.swapListening(page.demo) }
             MouseArea { id: swapArea; anchors.fill: parent; anchors.margins: -5; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: swap.go() }
+            Tip { area: swapArea; text: swap.can ? qsTr("Swap to your second listening device.") : qsTr("Pick a second listening device first, then this swaps the two.") }
             activeFocusOnTab: can
             Accessible.role: Accessible.Button
             Accessible.name: qsTr("Swap the two listening devices")
@@ -173,9 +185,9 @@ Flickable {
         Meter { x: 352; y: -42; width: 4; height: 196; rotation: 90; level: page.levels[0] || 0 }
         Txt {
             objectName: "listengone"
-            visible: !page.demo && SoundHub.listen_gone
+            visible: !page.demo && (SoundHub.listen_gone || SoundHub.listen_instead)
             x: 250; y: 60; width: 260; elide: Text.ElideRight; color: page.t.dim; font.pixelSize: 11
-            text: qsTr("Your mix is silent until it's back.")
+            text: SoundHub.listen_gone ? qsTr("Your mix is silent until it's back.") : qsTr("Yours isn't there, so it plays here.")
         }
         Txt { text: qsTr("Stream output"); x: 520; y: 8; font.weight: Font.DemiBold }
         // Pretend only: picking the stream's output isn't made yet.
@@ -233,13 +245,15 @@ Flickable {
             visible: parent.live
             x: 14; y: 10; width: parent.width - 28; height: parent.height - 20
             clip: true; spacing: 6
-            model: parent.live ? MixState.liveApps : []
+            // Counted, so a new report changes what a row shows and doesn't
+            // make the rows again under a slider being dragged.
+            model: parent.live ? MixState.liveApps.length : 0
             delegate: Row {
                 id: arow
-                required property var modelData
                 required property int index
+                readonly property var modelData: MixState.liveApps[index] || ({ id: 0, name: "", channel: 0, level: 1, muted: false })
                 spacing: 12
-                Txt { width: 300; text: arow.modelData.name; elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter }
+                Txt { width: 210; text: arow.modelData.name; elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter }
                 Drop {
                     id: appBox
                     objectName: "appchannel:" + arow.index
@@ -260,12 +274,19 @@ Flickable {
                     // show that again. (A move that works brings a new list.)
                     // "Not a Lantern channel" forgets the app's channel and
                     // sends it back to the default output.
+                    property int openedFor: 0
+                    popup.onAboutToShow: openedFor = arow.modelData.id
                     onActivated: (i) => {
-                        var ok = i < MixState.places.length ? SoundHub.move_app(arow.modelData.id, MixState.places[i].i)
+                        // Another app may have this row by now.
+                        const other = openedFor !== 0 && openedFor !== arow.modelData.id
+                        openedFor = 0
+                        var ok = other ? false
+                               : i < MixState.places.length ? SoundHub.move_app(arow.modelData.id, MixState.places[i].i)
                                : (arow.modelData.channel >= 2 && SoundHub.forget_app(arow.modelData.id))
                         if (!ok) appBox.currentIndex = Qt.binding(appBox.shownIndex)
                     }
                 }
+                AppLevel { objectName: "applevel:" + arow.index; app: arow.modelData; anchors.verticalCenter: parent.verticalCenter }
             }
         }
     }
@@ -335,5 +356,4 @@ Flickable {
                 text: qsTr("Restart sound now"); onClicked: SoundHub.restart_sound() }
         }
     }
-    SetupPanel { objectName: "setups"; x: 1116; y: 600; width: 250 }
 }

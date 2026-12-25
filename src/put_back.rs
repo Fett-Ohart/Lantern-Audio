@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lantern Audio contributors
+//! `lantern-audio put-back`: the computer's sound as it was before Lantern
+//! Audio, for when it's removed. A package's remove script runs it with
+//! `everyone`, as root, before it takes the program away (never for an
+//! update): the devices Lantern Audio made sit in each person's own home
+//! folder, so each person's part is done as that person, not as root.
+//! What they set up in Lantern Audio stays, for if they come back.
+
+use crate::sound_graph::{self as sg, Change, Tools};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+/// Lantern's device file, inside a home folder.
+const DEVICE_FILE: &str = ".config/pipewire/pipewire.conf.d/50-lantern-audio.conf";
+/// The most one person's part may take.
+const PATIENCE: Duration = Duration::from_secs(45);
+
+/// People with a home folder of their own, from /etc/passwd: name, number
+/// and home.
+fn people(passwd: &str) -> Vec<(String, u32, PathBuf)> {
+    passwd
+        .lines()
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split(':').collect();
+            let (name, uid, home) = (*f.first()?, f.get(2)?.parse().ok()?, Path::new(*f.get(5)?));
+            let person = (1000..65534).contains(&uid) && home.is_absolute() && home != Path::new("/") && !name.starts_with('-');
+            person.then(|| (name.to_owned(), uid, home.to_owned()))
+        })
+        .collect()
+}
+
+/// As root: everyone on this computer who has Lantern Audio's devices.
+fn everyone() {
+    let Ok(me) = std::env::current_exe() else { return };
+    let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+    for (name, uid, home) in people(&passwd) {
+        if !home.join(DEVICE_FILE).exists() {
+            continue;
+        }
+        // (That person's session, if there is one: the sound to restart.)
+        let run = format!("/run/user/{uid}");
+        // (In a session of its own and with nothing to type into, so a
+        // person's own programs never get at the terminal of whoever
+        // removes the package.)
+        let mut c = Command::new("setsid");
+        c.args(["--wait", "runuser", "-u", &name, "--"]).arg(&me).arg("put-back");
+        c.stdin(std::process::Stdio::null());
+        c.env_clear().env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin").env("HOME", &home).env("USER", &name).current_dir("/");
+        if Path::new(&run).is_dir() {
+            c.env("XDG_RUNTIME_DIR", &run).env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={run}/bus"));
+        }
+        let done = c.spawn().is_ok_and(|mut child| {
+            let from = Instant::now();
+            loop {
+                match child.try_wait() {
+                    Ok(Some(s)) => break s.success(),
+                    Ok(None) if from.elapsed() < PATIENCE => std::thread::sleep(Duration::from_millis(100)),
+                    _ => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break false;
+                    }
+                }
+            }
+        });
+        if !done {
+            eprintln!("Lantern Audio couldn't put one person's sound back. They can delete the file ~/{DEVICE_FILE} and log in again.");
+        }
+    }
+}
+
+/// End this person's running Lantern Audio, or it would keep its devices.
+fn close_running() {
+    let uid = |p: &Path| std::fs::metadata(p).map(|m| std::os::unix::fs::MetadataExt::uid(&m)).ok();
+    let (me, mine) = (std::process::id(), uid(Path::new("/proc/self")));
+    let running = || -> Vec<u32> {
+        let Ok(all) = std::fs::read_dir("/proc") else { return Vec::new() };
+        all.flatten()
+            .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
+            .filter(|p| *p != me)
+            .filter(|p| {
+                let d = PathBuf::from(format!("/proc/{p}"));
+                std::fs::read_to_string(d.join("comm")).is_ok_and(|c| c.trim() == "lantern-audio") && uid(&d) == mine
+            })
+            .collect()
+    };
+    let there = running();
+    if there.is_empty() {
+        return;
+    }
+    let ids: Vec<String> = there.iter().map(u32::to_string).collect();
+    let _ = Command::new("kill").args(&ids).status();
+    let from = Instant::now();
+    while !running().is_empty() && from.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The changes that give the default output and mic back, for what's kept
+/// in sound.json. (None for one the person has picked themselves since.)
+fn defaults(g: &sg::Graph, saved: &sg::SoundSaved) -> Vec<Change> {
+    let ours = |now: &Option<String>| now.as_ref().is_some_and(|n| n.starts_with(crate::pw_config::PREFIX));
+    let mut out = Vec::new();
+    if ours(&g.configured_default) {
+        out.push(Change::Default(saved.previous_default.clone().or_else(|| saved.usual_output.clone())));
+    }
+    if ours(&g.configured_mic) {
+        out.push(Change::DefaultMic(saved.previous_mic.clone()));
+    }
+    out
+}
+
+/// One person's own part.
+fn mine() -> Result<(), String> {
+    close_running();
+    let _ = crate::autostart::set(false);
+    let file = crate::pw_config::config_path().ok_or("there's no settings folder")?;
+    if !file.exists() {
+        return Ok(());
+    }
+    let session = std::env::var_os("XDG_RUNTIME_DIR").is_some_and(|d| Path::new(&d).is_dir());
+    let mut tools = sg::Real::default();
+    if let Some(path) = sg::sound_path().filter(|p| p.exists()) {
+        let mut saved = sg::load(&path);
+        // (Not logged in: their default goes to another output by itself once
+        // Lantern's is gone. What it was stays written down.)
+        let mut back = session;
+        if session && let Ok(text) = tools.dump() {
+            for c in defaults(&sg::parse(&text), &saved) {
+                if let Err(e) = tools.apply(&c) {
+                    log::warn!("{}: {e}", c.kind());
+                    back = false;
+                }
+            }
+            // (WirePlumber writes its choice down a moment later.)
+            std::thread::sleep(Duration::from_millis(1500));
+        } else {
+            back = false;
+        }
+        // (Written down as put back only if it was.)
+        if back {
+            (saved.default_outputs, saved.default_mic) = (false, false);
+            let _ = sg::store(&path, &saved);
+        }
+    }
+    crate::app_settings::ask_about_sound_again();
+    crate::pw_config::remove_at(&file).map_err(|e| e.to_string())?;
+    // (Everything is put back by now; without the restart it's heard at the
+    // next login.)
+    if session && let Err(e) = tools.restart() {
+        log::warn!("restarting the sound: {e}");
+        println!("Log out and in again to finish.");
+    }
+    Ok(())
+}
+
+pub fn run(who: Option<&str>) -> i32 {
+    if who == Some("everyone") {
+        everyone();
+        return 0;
+    }
+    match mine() {
+        Ok(()) => {
+            println!("Your computer's sound is as it was before Lantern Audio.");
+            0
+        }
+        Err(e) => {
+            eprintln!("Lantern Audio couldn't put your sound back: {e}");
+            1
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_people_with_a_home_are_visited() {
+        let p = people("root:x:0:0:root:/root:/bin/bash\nann:x:1000:1000:Ann,,,:/home/ann:/bin/bash\n-x:x:1001:1001::/home/x:/bin/sh\nnobody:x:65534:65534::/nonexistent:/usr/sbin/nologin\nbob:x:1002:1002::/data/bob:/bin/zsh\nbroken\nslash:x:1003:1003::/:/bin/sh\n");
+        assert_eq!(p, [("ann".into(), 1000, "/home/ann".into()), ("bob".into(), 1002, PathBuf::from("/data/bob"))]);
+    }
+
+    #[test]
+    fn the_defaults_go_back_unless_the_person_changed_them() {
+        let saved = sg::SoundSaved { previous_default: Some("alsa_output.headset".into()), ..Default::default() };
+        let mut g = sg::Graph { configured_default: Some("lantern_audio.channel.system".into()), ..Default::default() };
+        assert_eq!(defaults(&g, &saved), [Change::Default(Some("alsa_output.headset".into()))]);
+        g.configured_default = Some("alsa_output.speakers".into());
+        assert_eq!(defaults(&g, &saved), []);
+        g.configured_mic = Some("lantern_audio.mic.voicechat".into());
+        assert_eq!(defaults(&g, &saved), [Change::DefaultMic(None)]);
+    }
+}

@@ -52,6 +52,7 @@ Item {
         id: b
         property string kind
         property string tip
+        readonly property MouseArea hover: area
         property bool danger: false
         signal clicked()
         width: 46; height: bar.height
@@ -86,5 +87,6 @@ Item {
             }
         }
         MouseArea { id: area; anchors.fill: parent; hoverEnabled: true; onClicked: b.clicked() }
+        Tip { area: b.hover; text: b.tip }
     }
 }

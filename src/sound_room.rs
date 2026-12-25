@@ -25,8 +25,8 @@ pub const NEED: u64 = 8192;
 /// Lantern's file in `<config>/systemd/user/`, for a device file in
 /// `<config>/pipewire/pipewire.conf.d/`. None for one kept anywhere else.
 pub fn path_for(device_file: &Path) -> Option<PathBuf> {
-    let [loader, _] = crate::pw_config::guard_paths(device_file)?;
-    let config = loader.ancestors().nth(3)?;
+    let wp = crate::pw_config::wp_dir(device_file)?;
+    let config = wp.parent()?;
     Some(config.join("systemd/user/pipewire.service.d/50-lantern-audio.conf"))
 }
 

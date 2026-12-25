@@ -56,13 +56,20 @@ ApplicationWindow {
     // The mic's meter is really on the mic. Until it is, its level isn't
     // silence, it just isn't known.
     property bool micHeard: false
-    readonly property bool metering: !settings.demo && window.visible && window.visibility !== Window.Minimized
-                                     && window.drawn && (window.page === 0 || window.page === 3 || (window.page === 4 && headphonesPage.listening))
-    // On Wayland a minimized window still reads as visible and not
-    // minimized; it only stops being drawn, once the desktop stops asking
-    // for frames it's offered. Looked at twice a second; while the meters
-    // run, a frame is offered each time, so silent meters (nothing to
-    // redraw) still find out.
+    readonly property bool metersHere: window.page === 0 || window.page === 3 || (window.page === 4 && headphonesPage.listening)
+    // After going to another page they keep listening for a few seconds, so
+    // a look at another page and back doesn't stop the bars.
+    onMetersHereChanged: if (!metersHere) metersLinger.restart()
+    Timer { id: metersLinger; interval: 8000 }
+    readonly property bool metering: !settings.demo && window.visible && window.drawn && (metersHere || metersLinger.running)
+    // Whether the window can be seen (see lantern_window_exposed): what Qt
+    // itself says isn't enough. On Wayland a minimized window still reads
+    // as visible and not minimized; it only stops being drawn, once the
+    // desktop stops asking for frames it's offered. And on X11 one of the
+    // two answers can stay wrong after a window was put away and brought
+    // back, which stopped the meters for good. Looked at twice a second;
+    // while the meters run, a frame is offered each time, so silent meters
+    // (nothing to redraw) still find out.
     property bool drawn: true
     property bool pretendNotDrawn: false     // self-test only
     Timer {
@@ -113,6 +120,29 @@ ApplicationWindow {
         function onLive_send_mutedChanged() { if (settings.link_send_muted !== LinkHub.live_send_muted) { settings.link_send_muted = LinkHub.live_send_muted; settings.save() } }
         function onLive_receive_mutedChanged() { if (settings.link_receive_muted !== LinkHub.live_receive_muted) { settings.link_receive_muted = LinkHub.live_receive_muted; settings.save() } }
     }
+    // Sound from other PCs plays where this person listens: Your mix's
+    // device with Lantern's channels on, the computer's own output without.
+    // Straight to it, so it's never in a mix that goes back to that PC.
+    function tellLinkWhere() {
+        // (While the sound restarts, it stays as it was: never louder.)
+        if (SoundHub.state === "restarting" || SoundHub.state === "starting") return
+        let on = ""
+        if (SoundHub.state === "on") on = SoundHub.listen_on
+        else on = SoundHub.heard_output()
+        if (on.startsWith("lantern_audio.")) on = ""
+        const c = MixState.chans.count > 0 ? MixState.chans.get(0) : null
+        // Main Out's level and mute count whenever Lantern's channels are in.
+        const mixed = SoundHub.state !== "off" && c !== null
+        LinkHub.live_hear_on(on, mixed ? c.you : 1, mixed ? c.youMuted === true : false)
+    }
+    Connections { target: MixState.chans; function onDataChanged() { window.tellLinkWhere() } }
+    Connections {
+        target: SoundHub
+        function onRevisionChanged() { window.tellLinkWhere() }
+        function onListen_onChanged() { window.tellLinkWhere() }
+        function onStateChanged() { window.tellLinkWhere() }
+    }
+    Connections { target: LinkHub; function onLive_runningChanged() { window.tellLinkWhere() } }
     function setShortcutKeys(on) {
         settings.shortcut_keys = on
         settings.save()
@@ -401,7 +431,7 @@ ApplicationWindow {
                     id: navRep
                     // [icon, name, page number]. Link sits after Routing; its page
                     // number comes after Settings so older page numbers stay put.
-                    model: [["mixer", qsTr("Mixer"), 0], ["device", qsTr("Devices"), 1], ["strip", qsTr("Channel"), 2], ["mic", qsTr("Mic"), 3], ["headphones", qsTr("Headphones"), 4], ["route", qsTr("Routing"), 5], ["record", qsTr("Recording and sounds"), 8], ["link", qsTr("Lantern Link"), 7], ["gear", qsTr("Settings"), 6]]
+                    model: [["mixer", qsTr("Mixer"), 0], ["device", qsTr("Devices"), 1], ["strip", qsTr("Channel"), 2], ["mic", qsTr("Mic"), 3], ["headphones", qsTr("Headphones"), 4], ["route", qsTr("Routing"), 5], ["record", qsTr("Recording and sounds"), 8], ["link", qsTr("Lantern Link"), 7], ["gear", qsTr("Settings"), 6], ["flask", qsTr("Experimental"), 9]]
                     Rectangle {
                         id: navItem
                         required property var modelData
@@ -431,7 +461,7 @@ ApplicationWindow {
                             color: navItem.on ? window.t.accent : window.t.dim
                         }
                         MouseArea { id: navArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: window.page = navItem.pageNo }
-                        ToolTip.visible: navArea.containsMouse || navItem.activeFocus; ToolTip.delay: 500; ToolTip.text: navItem.modelData[1]
+                        Tip { area: navArea; text: navItem.named ? "" : navItem.modelData[1]; x: navItem.width + 10; y: (navItem.height - height) / 2 }
                         // Tab reaches each page button, Space or Enter opens it. The
                         // ring shows only with keyboard focus (a click doesn't focus).
                         activeFocusOnTab: true
@@ -463,7 +493,7 @@ ApplicationWindow {
                     color: hideArea.containsMouse ? Qt.alpha(window.t.text, 0.06) : "transparent"
                     Icon { anchors.centerIn: parent; name: "tray"; width: 22; height: 22; lw: 1.8; color: hideArea.containsMouse ? window.t.accent : window.t.faint }
                     MouseArea { id: hideArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: window.hideToTray() }
-                    ToolTip.visible: hideArea.containsMouse || hideButton.activeFocus; ToolTip.delay: 500; ToolTip.text: qsTr("Hide to the tray")
+                    Tip { area: hideArea; text: qsTr("Hide to the tray") }
                     activeFocusOnTab: true
                     Accessible.role: Accessible.Button
                     Accessible.name: qsTr("Hide to the tray")
@@ -491,7 +521,7 @@ ApplicationWindow {
                     Txt { x: 20; width: 42; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 11; color: recBadge.tone; elide: Text.ElideRight
                         text: Recording.recording ? Math.floor(Recording.seconds / 60) + ":" + String(Recording.seconds % 60).padStart(2, "0") : qsTr("Replay") }
                     MouseArea { id: recArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: window.page = 8 }
-                    ToolTip.visible: recArea.containsMouse || recBadge.activeFocus; ToolTip.delay: 500; ToolTip.text: what
+                    Tip { area: recArea; text: recBadge.what }
                     activeFocusOnTab: true
                     Accessible.role: Accessible.Button
                     Accessible.name: what
@@ -547,7 +577,7 @@ ApplicationWindow {
             }
             ChannelPage { anchors.fill: parent; visible: window.page === 2; demo: settings.demo }
             MicPage { id: micPage; anchors.fill: parent; visible: window.page === 3; onScreen: visible && window.visible && window.drawn; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
-            HeadphonesPage { id: headphonesPage; anchors.fill: parent; visible: window.page === 4; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
+            HeadphonesPage { id: headphonesPage; onOpenChannel: { if (MixState.selected < 2) MixState.selected = 6; window.page = 2 } anchors.fill: parent; visible: window.page === 4; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
             RoutingPage { anchors.fill: parent; visible: window.page === 5; demo: settings.demo }
             SettingsPage {
                 id: settingsPage
@@ -574,8 +604,6 @@ ApplicationWindow {
                 onStartInTrayPicked: (on) => { settings.start_in_tray = on; settings.save() }
                 ownTitleBar: settings.own_title_bar
                 onOwnTitleBarPicked: (on) => { settings.own_title_bar = on; settings.save() }
-                lightsOut: settings.lights_out
-                onLightsOutPicked: (on) => { settings.lights_out = on; settings.save(); DeviceHub.set_lights_out(on) }
             }
             LinkPage {
                 anchors.fill: parent; visible: window.page === 7
@@ -595,13 +623,38 @@ ApplicationWindow {
             }
 
             RecordPage { objectName: "recordpage"; anchors.fill: parent; visible: window.page === 8; demo: settings.demo }
+            ExperimentalPage {
+                objectName: "experimentalpage"
+                anchors.fill: parent; visible: window.page === 9
+                demo: settings.demo
+                lightsOut: settings.lights_out
+                onLightsOutPicked: (on) => { settings.lights_out = on; settings.save(); DeviceHub.set_lights_out(on) }
+                onOpenPage: (n) => { window.page = n }
+            }
+
+            // Offers to look after the computer's sound, once.
+            SoundOffer {
+                id: soundOffer
+                z: 6
+                anchors.fill: parent
+                property bool testing: false        // the self-test opens it
+                visible: testing || (!settings.sound_asked && !settings.demo && !diagnostics.selftest && window.tourSeen
+                                     && (stage !== "ask" || SoundHub.state === "off"))
+                // Whoever has the channels on already isn't asked, also not
+                // when they switch them off one day.
+                readonly property bool settled: SoundHub.state === "on" && stage === "ask" && !testing && !settings.demo && !diagnostics.selftest
+                onSettledChanged: if (settled && !settings.sound_asked) { settings.sound_asked = true; settings.save() }
+                property bool startedLogin: false  // it wasn't on before the yes
+                onYes: { startedLogin = !settings.start_at_login; settings.set_login_start(true) }
+                onFinished: (on) => { if (!on && startedLogin) settings.set_login_start(false); startedLogin = false; window.focusPast(soundOffer); testing = false; settings.sound_asked = true; settings.save() }
+            }
 
             // The look round the app, the first time its window opens.
             Welcome {
                 id: tour
                 objectName: "tour"
                 z: 4
-                visible: window.tourAgain || (!settings.welcome_done && window.tourSeen && !diagnostics.selftest)
+                visible: window.tourAgain || (!settings.welcome_done && window.tourSeen && !soundOffer.visible && !diagnostics.selftest)
                 anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 20
                 width: Math.min(parent.width - 40, 400)
                 onTurnTo: (page, place) => { window.page = page; if (place !== "") Qt.callLater(settingsPage.bring, place) }

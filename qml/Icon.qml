@@ -44,6 +44,13 @@ Canvas {
         if (c.name === "lantern") { L(9,3,15,3); R(7,6,10,13,3); L(12,6,12,4); C(12,12.5,2.6,true); L(8,21,16,21) }
         // Our own record sign.
         if (c.name === "record") { C(12, 12, 9, false); C(12, 12, 4, true) }
+        // Our own flask, for the Experimental page.
+        if (c.name === "flask") {
+            L(9, 3, 15, 3)
+            g.beginPath(); g.moveTo(10, 3); g.lineTo(10, 9); g.lineTo(4.8, 18.2); g.quadraticCurveTo(3.6, 21, 6.4, 21); g.lineTo(17.6, 21)
+            g.quadraticCurveTo(20.4, 21, 19.2, 18.2); g.lineTo(14, 9); g.lineTo(14, 3); g.stroke()
+            L(7, 15, 17, 15)
+        }
         g.restore();
     }
 }

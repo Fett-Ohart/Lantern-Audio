@@ -21,8 +21,8 @@ Rectangle {
     }
     Rectangle { // top highlight line on glass and metal
         visible: (parent.t.glow || parent.t.metal) && !parent.inset
-        anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right; anchors.margins: 1
-        height: 1; radius: 1
+        anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right; anchors.topMargin: 1
+        anchors.leftMargin: parent.radius; anchors.rightMargin: parent.radius; height: 1
         color: parent.t.metal ? "#30ffffff" : "#26ffffff"
     }
 }

@@ -41,8 +41,14 @@ fn main() {
                 "qml/SettingsPage.qml",
                 "qml/SetupPanel.qml",
                 "qml/Icon.qml",
+                "qml/Packed.qml",
                 "qml/Panel.qml",
                 "qml/StartPanel.qml",
+                "qml/Tip.qml",
+                "qml/SoundOffer.qml",
+                "qml/VoiceCurve.qml",
+                "qml/AppLevel.qml",
+                "qml/ExperimentalPage.qml",
                 "qml/Txt.qml",
                 "qml/Drop.qml",
                 "qml/Meter.qml",
@@ -126,6 +132,8 @@ fn main() {
         // PipeWire (see cpp/pw_meters.cpp and cpp/pw_link_audio.cpp).
         .cpp_file("cpp/pw_meters.cpp")
         .cpp_file("cpp/pw_link_audio.cpp")
+        // Hearing at once that an app plays (see src/sound_notice.rs).
+        .cpp_file("cpp/pw_notice.cpp")
         // The channels' extras (see src/fx_engine.rs).
         .cpp_file("cpp/pw_fx.cpp")
         // The soft beeps of the ear tuning test.

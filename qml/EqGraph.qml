@@ -28,6 +28,7 @@ Item {
     // What the parts of a voice sound like, for a low, middle or high voice:
     // [words, from Hz, to Hz]. Rough guides, as every voice is different.
     property string voice: ""           // "", "low", "middle" or "high"
+    property bool live: false           // draw the voice heard right now behind it
     readonly property var zones: {
         if (voice === "") return []
         var up = voice === "low" ? 0.8 : voice === "high" ? 1.6 : 1.1
@@ -119,6 +120,27 @@ Item {
         }
         return sum
     }
+    // Bands at the same place would lie on top of each other (a new Mic has
+    // three at 1 kHz), with only the last one in reach. So a handle that
+    // would cover another one stands beside it, with a line to its own place.
+    // The one being dragged stays under the pointer.
+    property int dragged: 0
+    readonly property var spots: {
+        var out = [], order = [], w = plot.width
+        for (var i = 0; i < bands; i++) if (i + 1 !== dragged) order.push(i)
+        if (dragged > 0) order.unshift(dragged - 1)
+        for (var k = 0; k < order.length; k++) {
+            var n = order[k], b = values[n], x = xOf(b.freq), y = yOf(handleDb(b)), at = x
+            for (var turn = 1; turn < 2 * bands; turn++) {
+                var free = at >= 11 && at <= w - 11 || turn === 1
+                for (var m = 0; m < out.length && free; m++) if (out[m] && Math.abs(out[m].x - at) < 22 && Math.abs(out[m].y - y) < 22) free = false
+                if (free) break
+                at = x + (turn % 2 ? 1 : -1) * Math.ceil(turn / 2) * 24
+            }
+            out[n] = { x: at, y: y, own: x }
+        }
+        return out
+    }
     // Where a band's handle sits: bands with no gain sit on the 0 dB line.
     function handleDb(b) { return hasGain(b.type) ? b.gain : 0 }
 
@@ -142,6 +164,7 @@ Item {
         color: eq.t.well
         border.color: eq.t.border
         clip: true
+        VoiceCurve { anchors.fill: parent; visible: eq.live; running: eq.live; pretend: DeviceHub.current_id.indexOf("demo:") === 0 }
         Canvas {
             id: curve
             anchors.fill: parent
@@ -194,7 +217,14 @@ Item {
                 readonly property bool isPicked: eq.picked === index + 1
                 objectName: "eqhandle:" + eq.prefix + ":" + (index + 1)
                 width: 22; height: 22; radius: 11
-                x: eq.xOf(b.freq) - 11; y: eq.yOf(eq.handleDb(b)) - 11
+                readonly property var spot: eq.spots[index]
+                x: spot.x - 11; y: spot.y - 11
+                z: isPicked ? 2 : 1
+                Rectangle {
+                    visible: Math.abs(h.spot.x - h.spot.own) > 1
+                    z: -1; y: 10; height: 1.5; color: eq.t.accent; opacity: 0.6
+                    x: 11 + Math.min(0, h.spot.own - h.spot.x); width: Math.abs(h.spot.own - h.spot.x)
+                }
                 color: isPicked ? eq.t.accent : Qt.alpha(eq.t.accent, 0.25)
                 border.color: eq.t.accent; border.width: 1.5
                 opacity: b.on && b.type !== 0 ? 1 : 0.4
@@ -204,13 +234,19 @@ Item {
                     color: "transparent"; border.width: 1.5; border.color: eq.t.text
                 }
                 MouseArea {
-                    anchors.fill: parent; anchors.margins: -6
+                    anchors.fill: parent; anchors.margins: -3
                     cursorShape: Qt.SizeAllCursor
                     preventStealing: true
-                    onPressed: eq.picked = h.index + 1
+                    // A click only picks it; it moves once it's dragged.
+                    property point from: Qt.point(0, 0)
+                    onPressed: (e) => { eq.picked = h.index + 1; from = mapToItem(plot, e.x, e.y) }
+                    onReleased: eq.dragged = 0
+                    onCanceled: eq.dragged = 0
                     onPositionChanged: (e) => {
                         if (!pressed) return
                         var p = mapToItem(plot, e.x, e.y)
+                        if (eq.dragged === 0 && Math.abs(p.x - from.x) + Math.abs(p.y - from.y) < 4) return
+                        eq.dragged = h.index + 1
                         eq.moveBand(h.index + 1, eq.fOf(p.x), eq.dbOf(p.y))
                     }
                 }

@@ -6,11 +6,26 @@
 // PipeWire. Include only when LANTERN_HAVE_PIPEWIRE is defined.
 #pragma once
 
+#include <atomic>
+#include <cstdint>
+#include <cstring>
 #include <dlfcn.h>
 #include <pipewire/pipewire.h>
 #include <spa/param/audio/format-utils.h>
 
 namespace lantern_pw {
+
+// How big the pieces are the sound system works in, as our own streams see
+// them: the last one and the smallest, in samples (0: none seen). For the
+// problem report: very small ones make a slow PC crackle.
+inline std::atomic<std::uint32_t> piece_now{0};
+inline std::atomic<std::uint32_t> piece_least{0};
+inline void saw_piece(std::uint32_t frames) {
+    if (frames == 0) return;
+    piece_now.store(frames);
+    std::uint32_t least = piece_least.load();
+    if (least == 0 || frames < least) piece_least.store(frames);
+}
 
 // The few PipeWire functions we use, looked up once.
 struct Api {
@@ -33,6 +48,10 @@ struct Api {
     decltype(&pw_stream_queue_buffer) queue = nullptr;
     decltype(&pw_stream_get_core) stream_core = nullptr;
     decltype(&pw_stream_get_node_id) stream_node = nullptr;
+    decltype(&pw_context_new) context_new = nullptr;
+    decltype(&pw_context_connect) context_connect = nullptr;
+    decltype(&pw_context_destroy) context_destroy = nullptr;
+    decltype(&pw_core_disconnect) core_disconnect = nullptr;
     decltype(&pw_proxy_destroy) proxy_destroy = nullptr;
     decltype(&pw_proxy_add_listener) proxy_listen = nullptr;
 };
@@ -60,6 +79,10 @@ inline Api &api() {
         LANTERN_SYM(queue, pw_stream_queue_buffer)
         LANTERN_SYM(stream_core, pw_stream_get_core)
         LANTERN_SYM(stream_node, pw_stream_get_node_id)
+        LANTERN_SYM(context_new, pw_context_new)
+        LANTERN_SYM(context_connect, pw_context_connect)
+        LANTERN_SYM(context_destroy, pw_context_destroy)
+        LANTERN_SYM(core_disconnect, pw_core_disconnect)
         LANTERN_SYM(proxy_destroy, pw_proxy_destroy)
         LANTERN_SYM(proxy_listen, pw_proxy_add_listener)
 #undef LANTERN_SYM
@@ -68,6 +91,14 @@ inline Api &api() {
         return x;
     }();
     return a;
+}
+
+// Whether to read a node's front two channels alone ("true"), rather than
+// with the others mixed in: for a Beacn mic, whose third and fourth channels
+// aren't rear speakers but the voice from before its clean-up and a quieter
+// copy (see MIC_RULE in src/pw_config.rs).
+inline const char *dont_remix(const char *node) {
+    return strcasestr(node, "beacn") && std::strstr(node, "surround-40") ? "true" : "false";
 }
 
 } // namespace lantern_pw

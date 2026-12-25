@@ -379,7 +379,7 @@ Item {
         waitFor("it's read again", function () { return !DeviceHub.scanning })
         step("after the wake", function () {
             check("nothing is said about a normal wake", DeviceHub.notice === "" && !shown(find("devicenotice")), DeviceHub.notice)
-            check("Settings says it's experimental, with a (?)", find("wakeexperimental") !== null && find("info:wake") !== null
+            check("the Experimental page says so, with a (?)", findIn(find("experimentalpage"), "wakenote") !== null && find("info:wake") !== null
                   && find("wakenote").text.indexOf("wakes from sleep") > 0)
             // As src/hub.rs `forgotten` does: quieter stays, the factory
             // volume or louder goes back to the profile's.
@@ -851,6 +851,22 @@ Item {
         waitFor("that button switches them on and offers the restart", function () { return SoundHub.enabled && SoundHub.saved_config() !== "" && shown(find("channelsoff:restart")) && !shown(find("channelsoff:on")) }, function () { return SoundHub.state })
         step("", function () { SoundHub.set_enabled_by_user(false); win.page = 6 })
         waitFor("and off again", function () { return SoundHub.state === "off" && SoundHub.saved_config() === "" }, function () { return SoundHub.state })
+        // The question at the first start, all the way there and back.
+        step("the first start's question", function () {
+            check("it isn't asked in the self-test by itself", !shown(find("soundoffer")))
+            find("soundoffer").testing = true
+            check("it asks first, and changes nothing yet", shown(find("soundoffer:yes")) && shown(find("soundoffer:later")) && !shown(find("soundoffer:undo")) && !SoundHub.enabled)
+        })
+        shot("midnight-sound-offer")
+        step("", function () {
+            st.confBefore = SoundHub.default_output()
+            find("soundoffer:yes").clicked()
+        })
+        waitFor("yes sets it all up and asks about the notes", function () { return SoundHub.state === "on" && shown(find("soundoffer:heard")) && SoundHub.default_output() === "lantern_audio.channel.system" },
+                function () { return SoundHub.state + " " + find("soundoffer").stage + " " + SoundHub.default_output() })
+        step("", function () { find("soundoffer:undo").clicked() })
+        waitFor("one button puts it all back", function () { return SoundHub.state === "off" && SoundHub.saved_config() === "" && !shown(find("soundoffer")) && SoundHub.default_output() === st.confBefore },
+                function () { return SoundHub.state + " " + SoundHub.default_output() + " / " + st.confBefore })
         step("sound devices switch", function () {
             check("Settings shows the sound devices switch", shown(find("soundswitch")))
             check("no restart is asked for while nothing changed", !shown(find("soundrestart")))
@@ -872,7 +888,7 @@ Item {
         step("sound devices on", function () {
             check("no problem is shown", SoundHub.problem === "" && !shown(find("soundproblem")), SoundHub.problem)
             check("the default output choice shows once sound devices are on", shown(find("defaultoutputs")))
-            check("your mix plays on the Beacn headphones by default", SoundHub.listen_on === "alsa_output.usb-Beacn_Studio_LA0001-00.analog-stereo", SoundHub.listen_on)
+            check("your mix plays where the sound played before", SoundHub.listen_on === "alsa_output.pci-0000_00_1f.3.analog-stereo", SoundHub.listen_on)
             var outs = JSON.parse(SoundHub.outputs_json).map((o) => o.label)
             check("the listening device list holds only real outputs", outs.length === 2 && outs.indexOf("Speakers") >= 0 && outs.indexOf("Beacn Studio headphones") >= 0, outs.join(", "))
         })
@@ -938,10 +954,11 @@ Item {
         waitFor("the mixer lists the apps playing sound", function () { return MixState.liveApps.length === 4 && shown(find("appchannel:0")) },
                 function () { return SoundHub.apps_json })
         step("listening device and apps", function () {
-            check("the listening device box shows the Beacn headphones", find("listening").currentText === "Beacn Studio headphones", find("listening").currentText)
+            check("the listening device box shows that device", find("listening").currentText === "Speakers", find("listening").currentText)
+            SoundHub.pick_listening("alsa_output.usb-Beacn_Studio_LA0001-00.analog-stereo")
+            check("a device not heard on before starts no louder than half", MixState.chans.get(0).you <= 0.5 + 1e-6, MixState.chans.get(0).you)
             st.levelBefore = MixState.chans.get(0).you
             SoundHub.pick_listening("alsa_output.pci-0000_00_1f.3.analog-stereo")
-            check("a device not heard on before starts no louder than half", MixState.chans.get(0).you <= 0.5 + 1e-6, MixState.chans.get(0).you)
             check("picking another listening device rewrites the file", SoundHub.saved_config().indexOf("alsa_output.pci-0000_00_1f.3.analog-stereo") >= 0)
             SoundHub.pick_listening("lantern_audio.channel.chat")
             SoundHub.pick_listening("not.a.real.device")
@@ -1034,7 +1051,7 @@ Item {
         })
         // "Crossfade when I switch mixer setups" (off by default).
         step("crossfading setups", function () {
-            check("the crossfade is offered in Settings, off by default", find("crossfade") !== null && SoundHub.enabled && !SoundHub.crossfade)
+            check("the crossfade is offered on the Experimental page, off by default", find("crossfade") !== null && SoundHub.enabled && !SoundHub.crossfade)
             find("crossfade").flip()
             check("and can be turned on", SoundHub.crossfade)
             MixState.setOneLevel(3, "you", 0.3)
@@ -1088,14 +1105,14 @@ Item {
         waitFor("to the setup left", function () { return !MixState.fader.running && SoundHub.setup === "Main" && near(MixState.chans.get(3).you, 0.3) },
                 function () { return SoundHub.setup + " " + MixState.chans.get(3).you })
         step("the sound extras are marked experimental", function () {
-            const tags = ["extras", "channels", "inputs", "addchannel", "setups", "record", "replay", "pads", "miclevellock", "soundextras"]
+            const tags = ["extras", "channels", "inputs", "addchannel", "record", "replay", "pads", "miclevellock"]
             const missing = tags.filter((n) => { const x = find("exp:" + n); return x === null || x.children[0].text !== "Experimental" })
             check("each sound extra has its Experimental tag", missing.length === 0, missing.join(" "))
             // Its sentence on a line of its own, wrapping inside the panel.
             const spill = ["extras", "pads", "soundextras"].filter((n) => { const x = find("expnote:" + n)
                 return x === null || x.wrapMode !== Text.WordWrap || x.width <= 0 || x.width > x.parent.width + 0.5 || x.contentWidth > x.width + 0.5 })
             check("their notes wrap inside their panels", spill.length === 0, spill.join(" "))
-            check("the mixer setups say so too", shown(find("exp:setups")))
+            check("the mixer setups are on the Experimental page", findIn(find("experimentalpage"), "setups") !== null)
         })
         step("", function () {
             find("crossfade").flip()
@@ -1347,6 +1364,8 @@ Item {
         step("", function () { find("defaultmic").flip() })
         waitFor("and the mic from before comes back", function () { return !SoundHub.default_mic && st.micBefore !== "" && SoundHub.default_mic_now() === st.micBefore },
                 function () { return SoundHub.default_mic_now() })
+        step("", function () { win.page = 9 })
+        wait()
         step("", function () {
             check("with nothing to put back, keeping the defaults is dimmed", !SoundHub.default_outputs && !SoundHub.default_mic && !find("keepdefaults").enabled && !shown(find("keepdefaults:idle")),
                   SoundHub.default_outputs + " " + SoundHub.default_mic + " " + find("keepdefaults").enabled)
@@ -1389,6 +1408,7 @@ Item {
             check("turning sound devices off removes the file", !SoundHub.enabled && SoundHub.saved_config() === "")
             check("turning them off also gives back the default output", !SoundHub.default_outputs)
         })
+        step("", function () { win.page = 6 })
         waitFor("turning sound devices off puts back the default output", function () { return SoundHub.default_output() === "alsa_output.pci-0000_00_1f.3.analog-stereo" },
                 function () { return SoundHub.default_output() })
         waitFor("and the default mic", function () { return !SoundHub.default_mic && SoundHub.default_mic_now() === st.micBefore }, function () { return SoundHub.default_mic_now() })
@@ -1422,8 +1442,7 @@ Item {
             check("the light ring follows the real mic level", find("lightring").live && find("lightring").level === 0)
         })
         step("", function () { win.page = 6 })
-        wait()
-        step("", function () { check("meters stop on pages without them", !win.metering) })
+        waitFor("meters stop on pages without them, a moment later", function () { return !win.metering }, undefined, 250)
         step("", function () { win.setDemo(true); win.page = 0 })
         wait()
         step("", function () {
@@ -1701,7 +1720,7 @@ Item {
             find("livecodefield:Streaming PC (pretend)").text = st.wrongCode
             find("livetyped:Streaming PC (pretend)").clicked()
         })
-        waitFor("a wrong code ends the pairing and says how to go on", function () { LinkHub.live_refresh(); return !shown(find("livecodefield:Streaming PC (pretend)")) && JSON.parse(LinkHub.live_json).note.indexOf("good for one try") > 0 }, function () { return LinkHub.live_json })
+        waitFor("a wrong code ends the pairing and says how to go on", function () { LinkHub.live_refresh(); return !shown(find("livecodefield:Streaming PC (pretend)")) && JSON.parse(LinkHub.live_json).note.indexOf("Wrong code") === 0 && shown(find("livenewcode")) }, function () { return LinkHub.live_json })
         step("", function () { st.pairCode = LinkHub.live_test_partner_asks() })
         waitFor("the next code is asked for", function () { LinkHub.live_refresh(); return shown(find("livecodefield:Streaming PC (pretend)")) }, function () { return LinkHub.live_json })
         step("link home used code", function () {
@@ -1719,7 +1738,7 @@ Item {
             check("Both can be picked", find("liveway:Streaming PC (pretend):both").primary)
             check("the other PC sends to this one too", LinkHub.live_test_partner_way("both"))
         })
-        waitFor("sound from the other PC plays here", function () { LinkHub.live_refresh(); return find("livesound:Streaming PC (pretend)").text.indexOf("Playing its sound") > 0 }, function () { return find("livesound:Streaming PC (pretend)").text })
+        waitFor("sound from the other PC plays here", function () { LinkHub.live_refresh(); return find("livesound:Streaming PC (pretend)").text.indexOf("You hear its sound") > 0 }, function () { return find("livesound:Streaming PC (pretend)").text })
         step("link home mix", function () {
             find("livemix:Streaming PC (pretend):voicechat").clicked()
             check("the mix to send can be changed", find("livemix:Streaming PC (pretend):voicechat").primary && find("livesound:Streaming PC (pretend)").text.indexOf("Sending Voice chat mic") === 0, find("livesound:Streaming PC (pretend)").text)
@@ -2650,6 +2669,8 @@ Item {
         // Firmware backup (read-only) from the simulated Studio.
         step("firmware backup", function () {
             st.fwStudio = win.devices.find((d) => d.kind === "studio")
+            check("firmware backup isn't offered", !shown(find("firmwarepanel")))
+            pageItem(1).firmwareBackup = true
             check("the firmware backup panel shows for the picked device", shown(find("firmwarepanel")))
             check("it has a (?) that says it only reads", find("info:firmware") !== null
                   && find("info:firmware").text.indexOf("it never changes it") >= 0)
@@ -3010,6 +3031,8 @@ Item {
             var panel = find("firmwarepanel")
             panel.device = Qt.binding(function () { return panel.picked })
             check("the panel goes back to the picked device", panel.device !== null && panel.device.id === st.fwStudio.id)
+            pageItem(1).firmwareBackup = false
+            check("and it's put away again", !shown(panel))
         })
         wait()
 
@@ -3143,6 +3166,9 @@ Item {
         wait()
         step("firmware update: press Update", function () {
             st.fwDev = win.devices.find((d) => d.serial === st.simFw)
+            check("updating firmware isn't offered while it can't be done", FirmwareUpdate.offered() === pageItem(1).firmwareUpdate
+                  && shown(find("fwupdate:" + st.fwDev.id)) === FirmwareUpdate.offered())
+            pageItem(1).firmwareUpdate = true
             check("each real device has an Update firmware button", shown(find("fwupdate:" + st.fwDev.id)))
             st.fwSound = DeviceHub.settings_json()
             FirmwareUpdate.pretend("9.9.9.9", "")
@@ -3155,7 +3181,8 @@ Item {
             check("pressing Update first opens Lantern's own small window", c.opened, c.visible)
             check("nothing starts before Continue", !FirmwareUpdate.busy)
             check("it says the app is downloaded and deleted afterwards", findIn(c.contentItem, "fwconsent:text").text.indexOf("deletes it") >= 0)
-            check("it says a copy of the firmware is saved first", findIn(c.contentItem, "fwconsent:backup").text.indexOf("won't update without one") >= 0)
+            check("it says there's no way back to the old firmware", findIn(c.contentItem, "fwconsent:oneway").text.indexOf("no way back") >= 0)
+            check("it says the settings are saved first", findIn(c.contentItem, "fwconsent:sound").text.indexOf("saved first") >= 0)
             var l = findIn(c.contentItem, "fwconsent:link")
             check("it links to Beacn's own download page", shown(l) && find("firmware:" + st.fwDev.id).beacnPage === "https://beacn.com/pages/downloads")
             l.forceActiveFocus(Qt.TabFocusReason)
@@ -3207,22 +3234,10 @@ Item {
         step("firmware update: done", function () {
             var said = find("fwmessage:" + st.fwDev.id).text
             check("it says the new firmware in plain words", FirmwareUpdate.outcome === "updated" && said.indexOf("Done. Your Beacn Mic now has firmware 9.9.9.9.") === 0, FirmwareUpdate.message)
-            check("and where the copy of the old firmware is", said.indexOf("A copy of its old firmware is saved in") > 0, said)
             check("the note about closing goes once it's done", !shown(find("closeblocked")))
             FirmwareUpdate.dismiss()
         })
         waitFor("every sound setting is as it was before the update", function () { return DeviceHub.settings_json() === st.fwSound })
-        wait()
-        step("firmware update: no backup", function () {
-            FirmwareUpdate.pretend("9.9.9.9", "nobackup")
-            st.fwConsentAndGo(st.fwDev.id)
-        })
-        waitFor("without a backup the update doesn't go on", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome === "failed" },
-                function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
-        step("", function () {
-            check("it says no copy could be saved and nothing changed", FirmwareUpdate.message.indexOf("couldn't save a copy") >= 0 && FirmwareUpdate.message.indexOf("Nothing was changed") >= 0, FirmwareUpdate.message)
-            FirmwareUpdate.dismiss()
-        })
         wait()
         step("firmware update: offline", function () {
             check("after OK the button is back", shown(find("fwupdate:" + st.fwDev.id)) && !shown(find("fwmessage:" + st.fwDev.id)))
@@ -3286,6 +3301,7 @@ Item {
         step("firmware update: finished", function () {
             check("the file is gone, as it said", !FirmwareUpdate.pretend_exists(st.fwOwn))
             FirmwareUpdate.dismiss()
+            pageItem(1).firmwareUpdate = FirmwareUpdate.offered()
             check("the Mic can be unplugged", DeviceHub.sim_unplug(st.simFw))
             st.simMic = DeviceHub.sim_plug("mic:busy")
         })
@@ -3833,9 +3849,10 @@ Item {
             check("the Settings page shows the choices", find("closeaction").currentIndex === 1 && find("minimizeaction").currentIndex === 1)
         })
         step("light rings at closing", function () {
+            win.page = 9
             var lo = find("lightsout")
-            check("turning the light ring off at closing is offered, off by default, tagged experimental",
-                  shown(lo) && !lo.checked && !settings.lights_out && shown(find("lightsoutexperimental")) && shown(find("lightsoutnote")))
+            check("turning the light ring off at closing is offered, off by default, on the Experimental page",
+                  shown(lo) && !lo.checked && !settings.lights_out && shown(find("lightsoutnote")))
             lo.flip()
             check("it can be turned on, and is saved", settings.lights_out && lo.checked && diagnostics.saved_settings().indexOf("\"lights_out\": true") >= 0)
             lo.flip()
