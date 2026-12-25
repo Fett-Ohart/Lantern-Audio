@@ -1309,7 +1309,7 @@ pub fn quieter_first(g: &Graph, changes: &mut [Change]) {
 
 /// The most a fader in the person's own ears goes up in one step when it
 /// wasn't their hand that moved it (about 3 dB, further down more).
-const RISE: f32 = 0.05;
+pub const RISE: f32 = 0.05;
 
 /// Hold back whatever would get louder in the person's own ears by more than
 /// a step: Main Out, and each channel's way into Your mix. The channels in

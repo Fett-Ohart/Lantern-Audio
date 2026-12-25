@@ -651,6 +651,9 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
     // Main Out's way out, who's picked and where it was to go, when planned:
     // looked at again right before it moves (see below).
     let mut listen_check: Option<(u32, Option<String>, Option<String>)> = None;
+    // Main Out's second step this round: its node, this round's step and
+    // where it's going.
+    let mut you_step: Option<(u32, f32, f32)>;
     // The channels' extras, whether their helper has work, and its last
     // trouble (told once).
     let mut extras = crate::fx::Runner::default();
@@ -670,6 +673,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
     // For the other mixes too, not only the person's own.
     let mut everyone = false;
     loop {
+        you_step = None;
         if waiting.is_empty() {
             let until = Instant::now() + every;
             loop {
@@ -933,9 +937,28 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             }
             // Only a climb that has got there ends one, never the clock: a
             // slow or failed read in the middle must not let it all go.
+            // Main Out's level as wanted this round (once nothing holds its
+            // rise back), for a second step below.
+            let lo_id = graph.by_name(&format!("{}listen.out", pw_config::PREFIX)).map(|n| n.id);
+            let you_want = lo_id.and_then(|id| mix_changes.iter().find_map(|c| match c {
+                Change::Level { id: i, level } if *i == id => Some((id, *level)),
+                _ => None,
+            }));
             if let Some(since) = climbing {
                 silenced = std::mem::take(&mut from_silence);
-                if sg::climb(&graph, &mut mix_changes, &silenced, &returning, everyone) {
+                let more = sg::climb(&graph, &mut mix_changes, &silenced, &returning, everyone);
+                // Main Out climbing back: a second step of the same size
+                // follows a moment after this round's (a round takes the
+                // sound system a while to read), so it takes about three
+                // seconds, never a bigger step.
+                you_step = you_want.and_then(|(id, want)| {
+                    let step = mix_changes.iter().find_map(|c| match c {
+                        Change::Level { id: i, level } if *i == id => Some(*level),
+                        _ => None,
+                    })?;
+                    (step < want - 0.005).then_some((id, step, want))
+                });
+                if more {
                     // (Once nothing gets any louder, what's left waits for
                     // a link. It's still held down, only looked at less
                     // often, and nothing else waits for it.)
@@ -1054,9 +1077,22 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             // may not have.
             from_silence.extend(silenced);
         }
-        // After a timeout, don't wait on PipeWire again to read it back.
+        if let Some((id, step, want)) = you_step
+            && !stalled
+            && !listen_waits
+            && !failed.contains(&id)
+        {
+            std::thread::sleep(CLIMB_STEP);
+            let next = (step + sg::RISE).min(want);
+            if let Err(e) = tools.apply(&Change::Level { id, level: next }) {
+                log::warn!("sound change (level): {e}");
+            }
+        }
+        // After a timeout, don't wait on PipeWire again to read it back;
+        // nor while a climb goes on (the next round reads it anyway).
         if (!changes.is_empty() || !fades.is_empty())
             && !stalled
+            && climbing.is_none()
             && let Ok(text) = tools.dump()
         {
             let again = sg::parse(&text);
@@ -2254,6 +2290,8 @@ mod tests {
         /// sound system's can.
         slow_moves: usize,
         on_the_way: Vec<(usize, crate::sound_graph::Change)>,
+        /// How often the sound system was read.
+        reads: usize,
     }
 
     const PHONES: &str = "alsa_output.usb-Beacn_Studio_LA0001-00.analog-stereo";
@@ -2264,6 +2302,7 @@ mod tests {
         }
         fn dump(&mut self) -> Result<String, String> {
             let mut st = self.state.lock().unwrap();
+            st.reads += 1;
             let gone = st.next_reads.pop_front().unwrap_or(st.gone);
             let there = self.p.graph.by_name(PHONES).is_some();
             if gone && there {
@@ -2445,8 +2484,13 @@ mod tests {
         state.lock().unwrap().gone = false;
         jobs.send(again()).unwrap();
         assert!(wait_for(&reports, |r| main_out(r) == Some(vec![PHONES.into()])));
+        state.lock().unwrap().reads = 0;
         assert!(wait_for(&reports, |r| level(r).is_some_and(|l| (l - 0.8).abs() < 0.01)), "back to its level");
         small_steps(&levels_after_moving_to(&state, out, PHONES), 0.8);
+        // Two steps a round, and one read: about three seconds on a real
+        // sound system, where a read takes a quarter of a second or more.
+        let reads = state.lock().unwrap().reads;
+        assert!(reads <= 12, "{reads} reads to come back from silence");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
