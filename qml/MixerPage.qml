@@ -33,7 +33,9 @@ Flickable {
     property real mainYou: 0
     function readMainYou() { mainYou = chans.count > 0 ? chans.get(0).you : 0 }
     Connections { target: MixState.chans; function onDataChanged() { page.readMainYou() } }
-    Component.onCompleted: readMainYou()
+    Component.onCompleted: { readMainYou(); contentItem.transform = [middle] }
+    // In a window wider than the mixer it stands in the middle.
+    Translate { id: middle; x: Math.max(0, Math.floor((page.width - 1386) / 2)) }
 
     // Real levels from the window (Main Out, Mic, Chat..Extra 2, Stream).
     property var live: []
@@ -185,7 +187,7 @@ Flickable {
             objectName: "listengone"
             visible: !page.demo && (SoundHub.listen_gone || SoundHub.listen_instead)
             x: 250; y: 60; width: 260; elide: Text.ElideRight; color: page.t.dim; font.pixelSize: 11
-            text: SoundHub.listen_gone ? qsTr("Your mix is silent until it's back.") : qsTr("Your usual one isn't there, so it plays here.")
+            text: SoundHub.listen_gone ? qsTr("Your mix is silent until it's back.") : qsTr("Yours isn't there, so it plays here.")
         }
         Txt { text: qsTr("Stream output"); x: 520; y: 8; font.weight: Font.DemiBold }
         // Pretend only: picking the stream's output isn't made yet.
@@ -243,13 +245,15 @@ Flickable {
             visible: parent.live
             x: 14; y: 10; width: parent.width - 28; height: parent.height - 20
             clip: true; spacing: 6
-            model: parent.live ? MixState.liveApps : []
+            // Counted, so a new report changes what a row shows and doesn't
+            // make the rows again under a slider being dragged.
+            model: parent.live ? MixState.liveApps.length : 0
             delegate: Row {
                 id: arow
-                required property var modelData
                 required property int index
+                readonly property var modelData: MixState.liveApps[index] || ({ id: 0, name: "", channel: 0, level: 1, muted: false })
                 spacing: 12
-                Txt { width: 300; text: arow.modelData.name; elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter }
+                Txt { width: 210; text: arow.modelData.name; elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter }
                 Drop {
                     id: appBox
                     objectName: "appchannel:" + arow.index
@@ -270,12 +274,19 @@ Flickable {
                     // show that again. (A move that works brings a new list.)
                     // "Not a Lantern channel" forgets the app's channel and
                     // sends it back to the default output.
+                    property int openedFor: 0
+                    popup.onAboutToShow: openedFor = arow.modelData.id
                     onActivated: (i) => {
-                        var ok = i < MixState.places.length ? SoundHub.move_app(arow.modelData.id, MixState.places[i].i)
+                        // Another app may have this row by now.
+                        const other = openedFor !== 0 && openedFor !== arow.modelData.id
+                        openedFor = 0
+                        var ok = other ? false
+                               : i < MixState.places.length ? SoundHub.move_app(arow.modelData.id, MixState.places[i].i)
                                : (arow.modelData.channel >= 2 && SoundHub.forget_app(arow.modelData.id))
                         if (!ok) appBox.currentIndex = Qt.binding(appBox.shownIndex)
                     }
                 }
+                AppLevel { objectName: "applevel:" + arow.index; app: arow.modelData; anchors.verticalCenter: parent.verticalCenter }
             }
         }
     }
@@ -345,5 +356,4 @@ Flickable {
                 text: qsTr("Restart sound now"); onClicked: SoundHub.restart_sound() }
         }
     }
-    SetupPanel { objectName: "setups"; x: 1116; y: 600; width: 250 }
 }

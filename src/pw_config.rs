@@ -437,6 +437,8 @@ local SAFE_IN = "lantern_audio.nomic"
 local SAFE_OUT = "lantern_audio.off"
 -- Parked routes, by node id: the target each goes back to.
 local parked = {}
+-- Where each of them is meanwhile, by node id.
+local parked_on = {}
 -- Routes waiting to go back, by node id.
 local returning = {}
 -- Nodes that went away, by name and serial, until they come back.
@@ -463,7 +465,101 @@ local function guarded (p)
       and (flag == "true" or flag == "1")
 end
 
+-- Your mix never goes silent because its headset went away: it plays on
+-- another real output until that one is back, as the computer's sound does
+-- without Lantern Audio. The likeliest one to be heard is the one with the
+-- highest priority; a screen comes last.
+local LISTEN = PREFIX .. "listen.out"
+local function other_output ()
+  local best, most
+  for si in linkables_om:iterate { Constraint { "media.class", "=", "Audio/Sink" } } do
+    local q = si.properties
+    local name = q["node.name"] or ""
+    local lower = name:lower()
+    -- (A Beacn Studio's second port goes to another computer.)
+    local port = lower:find("beacn") and lower:find("__line")
+    if name:sub(1, #PREFIX) ~= PREFIX and not gone_nodes[name] and not port then
+      local score = tonumber(q["priority.session"]) or 0
+      if lower:find("hdmi") or lower:find("displayport") or lower:find("iec958") then
+        score = score - 100000
+      end
+      if not most or score > most then
+        best, most = name, score
+      end
+    end
+  end
+  return best
+end
+
+-- As loud as it may be on an output it only stands on meanwhile: half of
+-- the fader (its cube). What was right for speakers could hurt in a headset.
+local MEANWHILE = 0.5 * 0.5 * 0.5
+-- How loud Your mix was, by node id, for when its own device is back.
+local before = {}
+-- The same in a file: WirePlumber remembers the lowered volume, so after a
+-- restart or a login on the stand-in it still has to come up again.
+local memory = State("lantern-audio")
+local kept = nil
+for k, v in pairs(memory:load() or {}) do
+  local at, x = tonumber((k:gsub("^loud%.", ""))), tonumber(v)
+  if at and x then
+    kept = kept or {}
+    kept[at] = x
+  end
+end
+
+local function keep (volumes)
+  kept = volumes
+  local t = {}
+  for i, x in ipairs(volumes or {}) do
+    t["loud." .. i] = tostring(x)
+  end
+  memory:save(t)
+end
+
+local function set_loud (id, volumes)
+  local node = nodes_om:lookup { Constraint { "bound-id", "=", id, type = "gobject" } }
+  if not node or #volumes == 0 then
+    return
+  end
+  local v = { "Spa:Float" }
+  for _, x in ipairs(volumes) do
+    table.insert(v, x)
+  end
+  node:set_params("Props", Pod.Object {
+    "Spa:Pod:Object:Param:Props", "Props", channelVolumes = Pod.Array(v) })
+end
+
+local function hold_down (id)
+  local node = nodes_om:lookup { Constraint { "bound-id", "=", id, type = "gobject" } }
+  if not node or before[id] then
+    return
+  end
+  for p in node:iterate_params("Props") do
+    local pod = p:parse()
+    local now = pod and pod.properties and pod.properties.channelVolumes
+    if type(now) == "table" then
+      local was, less = {}, {}
+      for _, x in ipairs(now) do
+        if type(x) == "number" then
+          table.insert(was, x)
+          table.insert(less, math.min(x, MEANWHILE))
+        end
+      end
+      if #was > 0 then
+        before[id] = kept or was
+        keep(before[id])
+        set_loud(id, less)
+        return
+      end
+    end
+  end
+end
+
 local function safe_for (p)
+  if p["node.name"] == LISTEN then
+    return other_output() or SAFE_OUT
+  end
   if (p["media.class"] or ""):find("Input") then
     return SAFE_IN
   end
@@ -493,10 +589,39 @@ end
 local function wanted (m, p)
   local id = tonumber(p["node.id"])
   local want = parked[id] or m:find(id, "target.object") or p["target.object"]
-  if want == "-1" or want == safe_for(p) then
+  if want == "-1" or want == SAFE_IN or want == SAFE_OUT then
     return nil
   end
   return want
+end
+
+local function park (m, si, want)
+  local id = tonumber(si.properties["node.id"])
+  local to = safe_for(si.properties)
+  parked[id] = want
+  parked_on[id] = to
+  Log.info(si, "lantern-audio: " .. want .. " is gone, parking on " .. to)
+  if si.properties["node.name"] == LISTEN and to ~= SAFE_OUT then
+    hold_down(id)
+  end
+  m:set(id, "target.object", "Spa:String", to)
+end
+
+-- Back on its own device: as loud as before, once the sound has moved over.
+local function loud_again (id, want)
+  local was = before[id] or kept
+  if not was then
+    return
+  end
+  before[id] = was
+  Core.timeout_add(500, function ()
+    if before[id] == was and not parked[id] and linkable(want) then
+      set_loud(id, was)
+      before[id] = nil
+      keep(nil)
+    end
+    return false
+  end)
 end
 
 local function check (si)
@@ -510,7 +635,10 @@ local function check (si)
   if not want then
     return
   end
-  if parked[id] then
+  if parked[id] and not linkable(want) and missing(parked_on[id]) then
+    -- Where it was put meanwhile went away too.
+    park(m, si, want)
+  elseif parked[id] then
     if linkable(want) and not returning[id] then
       -- Wait one round trip, so the policy has the target's item too.
       returning[id] = true
@@ -520,13 +648,14 @@ local function check (si)
         if m and parked[id] == want and linkable(want) then
           parked[id] = nil
           m:set(id, "target.object", "Spa:String", want)
+          loud_again(id, want)
         end
       end)
     end
   elseif missing(want) then
-    parked[id] = want
-    Log.info(si, "lantern-audio: " .. want .. " is gone, parking on " .. safe_for(p))
-    m:set(id, "target.object", "Spa:String", safe_for(p))
+    park(m, si, want)
+  elseif kept and not before[id] and p["node.name"] == LISTEN and linkable(want) then
+    loud_again(id, want)
   end
 end
 
@@ -546,7 +675,8 @@ local function check_for (p)
     local sp = si.properties
     if guarded(sp) then
       local want = wanted(m, sp)
-      if want and (want == name or want == serial) then
+      local at = parked_on[tonumber(sp["node.id"])]
+      if want and (want == name or want == serial or (at and at == name)) then
         check(si)
       end
     end
@@ -591,6 +721,7 @@ linkables_om:connect("object-removed", function (_, si)
   if guarded(p) and id then
     parked[id] = nil
     returning[id] = nil
+    before[id] = nil
   else
     check_for(p)
   end
@@ -604,8 +735,10 @@ metadata_om:connect("object-added", function (_, m)
     -- Someone else (the app, or a sound settings page) picked a target:
     -- that choice stands, and is checked like any other.
     local si = linkables_om:lookup { Constraint { "node.id", "=", tostring(subject) } }
-    if si and value ~= safe_for(si.properties) then
+    if si and value ~= parked_on[subject] then
       parked[subject] = nil
+      -- (Whoever picked it says how loud, too.)
+      before[subject] = nil
       check(si)
     end
   end)

@@ -263,6 +263,8 @@ pub const WRONG_FILE: &str = "That file isn't Beacn's Mac installer. Its name en
 /// The device being updated.
 #[derive(Clone, Debug)]
 pub struct Target {
+    /// (Only the tests look at it since the update has no firmware copy.)
+    #[cfg_attr(not(test), allow(dead_code))]
     pub device_id: String,
     pub kind: DeviceKind,
     pub serial: String,
@@ -835,6 +837,7 @@ impl SkipBackup {
     }
 }
 
+#[cfg(test)]
 fn skipping_allowed() -> bool {
     cfg!(test)
 }
@@ -1170,7 +1173,9 @@ fn run_in(job: Job, work: &Path, ui: &dyn Progress, serials: &mut Vec<String>) -
     let look_only = matches!(backup, BeforeUpdate::Skip(SkipBackup(SkipWhy::LookOnly)));
     match backup {
         BeforeUpdate::SettingsSaved | BeforeUpdate::Skip(SkipBackup(SkipWhy::LookOnly)) => {}
+        #[cfg(test)]
         BeforeUpdate::Skip(_) if skipping_allowed() => {}
+        #[cfg(test)]
         BeforeUpdate::Skip(_) => return Outcome::Failed(Fail::Backup("a real update needs a backup".into())),
         BeforeUpdate::Backup(make) => {
             ui.step(Step::Backup);

@@ -107,6 +107,16 @@ pub mod qobject {
         #[qinvokable]
         fn set_enabled_by_user(self: Pin<&mut SoundHub>, on: bool) -> bool;
 
+        /// Take Lantern Audio's devices away and restart the sound without
+        /// them, on the output it had before.
+        #[qinvokable]
+        fn put_back(self: Pin<&mut SoundHub>);
+
+        /// Three soft notes on a channel (as the mixer counts them), to hear
+        /// that it works.
+        #[qinvokable]
+        fn test_sound(self: Pin<&mut SoundHub>, channel: i32) -> bool;
+
         /// Restart the computer's sound so a changed device file is used.
         #[qinvokable]
         fn restart_sound(self: Pin<&mut SoundHub>);
@@ -231,6 +241,17 @@ pub mod qobject {
         #[qinvokable]
         fn set_app_mute(self: Pin<&mut SoundHub>, id: i32, on: bool) -> bool;
 
+        /// Listen to the Beacn mic for the picture of your voice behind its
+        /// EQ, while that's on screen.
+        #[qinvokable]
+        fn set_voice_graph(self: Pin<&mut SoundHub>, on: bool);
+
+        /// That picture now: "-" when the mic isn't heard, "" when it has
+        /// been silent for a while, else the loudness of each pitch from
+        /// 20 Hz to 20 kHz in dB, with commas between.
+        #[qinvokable]
+        fn voice_graph(self: Pin<&mut SoundHub>) -> QString;
+
         /// A channel name as it will be kept (the same cleaning as the
         /// device file), or "" when it can't be used.
         #[qinvokable]
@@ -333,11 +354,16 @@ pub mod qobject {
         /// the self-test).
         #[qinvokable]
         fn default_output(self: &SoundHub) -> QString;
+        /// The real output this computer's sound is heard on now, or "".
+        #[qinvokable]
+        fn heard_output(self: &SoundHub) -> QString;
     }
 
     impl cxx_qt::Threading for SoundHub {}
 }
 
+use crate::player::Player;
+use crate::voice_graph::{Heard, VoiceGraph};
 use crate::meters::{self, Meters, Target};
 use crate::pw_config;
 use crate::sound_graph::{self as sg, Change, Graph, Listen, Mixer, SoundSaved, Tools};
@@ -532,7 +558,7 @@ const EXTRAS_FAILED: &str = "The channels' EQ and other extras stopped working, 
 const UNDONE: &str = "Your computer's sound didn't start with Lantern Audio's channels, so Lantern Audio took them away again and started your sound without them.";
 const NO_ROOM: &str = "Your computer's sound system doesn't have room for Lantern Audio's channels, so they weren't added. Your sound stays as it was.";
 const NOT_WRITTEN: &str = "Lantern Audio couldn't save its sound-device file in your home folder.";
-const KEEP_STOPPED: &str = "Something else on your computer keeps changing your default sound devices, so Lantern Audio stopped putting them back. Turn \"Keep putting them back\" off and on to try again.";
+const KEEP_STOPPED: &str = "Something else on your computer keeps changing your default sound devices, so Lantern Audio stopped putting them back. Turn \"Keep my default sound devices the way I set them\" on the Experimental page off and on to try again.";
 
 pub struct SoundHubRust {
     state: QString,
@@ -588,6 +614,9 @@ pub struct SoundHubRust {
     /// PipeWire restarted or went away since the meters were made: their
     /// listeners belong to the old one, so they're made again.
     remeter: bool,
+    voice_graph: Option<VoiceGraph>,
+    /// What plays the test sound.
+    chime: Option<Player>,
     /// When meters that were missing were last opened again.
     meters_tried: Option<Instant>,
     /// The person asked for a restart, and hasn't turned the sound devices
@@ -650,6 +679,8 @@ impl Default for SoundHubRust {
             window_metering: false,
             mix_metering: false,
             remeter: false,
+            voice_graph: None,
+            chime: None,
             meters_tried: None,
             restart_asked: false,
             room_asked: false,
@@ -789,7 +820,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
     let mut heard_before = false;
     // Main Out's way out, who's picked and where it was to go, when planned:
     // looked at again right before it moves (see below).
-    let mut listen_check: Option<(u32, Option<String>, Option<String>, Option<String>)> = None;
+    let mut listen_check: Option<(u32, Option<String>, Option<String>, Option<String>)>;
     // Main Out's second step this round: its node, this round's step and
     // where it's going.
     let mut you_step: Option<(u32, f32, f32)>;
@@ -1574,8 +1605,12 @@ impl qobject::SoundHub {
             "level": a.level.unwrap_or(1.0), "muted": a.muted.unwrap_or(false) })).collect();
         let mics: Vec<_> = sg::beacn_mics(g).map(|n| json!({ "name": n.name, "label": if n.description.is_empty() { &n.name } else { &n.description } })).collect();
         let mic_gone = g.beacn_mic().is_none() && !mics.is_empty();
-        let listen_gone = loaded && self.rust().saved.listen_on.as_ref().is_some_and(|p| !g.outputs().iter().any(|n| n.name == *p));
-        let listen_instead = loaded && self.rust().saved.listen_on.is_none() && self.rust().saved.usual().is_some_and(|p| !g.outputs().iter().any(|n| n.name == *p));
+        // The one they listen on is unplugged: Your mix plays on another, or
+        // there's none at all.
+        let mine = self.rust().saved.listen_on.clone().or_else(|| self.rust().saved.usual().map(String::from));
+        let away = loaded && mine.is_some_and(|p| !g.outputs().iter().any(|n| n.name == p));
+        let listen_gone = away && g.outputs().is_empty();
+        let listen_instead = away && !listen_gone;
         let mic_after = g.beacn_mic().map(|n| n.name.clone());
         let port_after = self.rust().saved.port_routes(g);
         let port = port_json(g, &self.rust().saved);
@@ -1785,6 +1820,26 @@ impl qobject::SoundHub {
         ok
     }
 
+    pub fn put_back(mut self: Pin<&mut Self>) {
+        if self.as_mut().set_enabled_by_user(false) && self.rust().graph.has_lantern() {
+            self.restart_sound();
+        }
+    }
+
+    pub fn test_sound(mut self: Pin<&mut Self>, channel: i32) -> bool {
+        let Some(c) = usize::try_from(channel).ok().filter(|c| (2..=pw_config::CHANNELS.len()).contains(c)) else { return false };
+        if selftest() {
+            return true;
+        }
+        let mut player = Player::new(&pw_config::channel_node(c - 1), "Lantern Audio test sound");
+        if let Some(p) = player.as_mut() {
+            p.play(&crate::player::notes(), false);
+        }
+        let there = player.is_some();
+        self.as_mut().rs().chime = player;
+        there
+    }
+
     pub fn restart_sound(mut self: Pin<&mut Self>) {
         self.as_mut().rs().restart_asked = true;
         self.as_mut().set_problem(QString::default());
@@ -1968,6 +2023,27 @@ impl qobject::SoundHub {
         let job = self.sync_job();
         self.send(job);
         true
+    }
+
+    pub fn set_voice_graph(mut self: Pin<&mut Self>, on: bool) {
+        if !on || selftest() {
+            self.as_mut().rs().voice_graph = None;
+        } else if self.rust().voice_graph.is_none() {
+            let node = self.rust().graph.beacn_mic().map(|n| n.name.clone()).unwrap_or_default();
+            self.as_mut().rs().voice_graph = Some(VoiceGraph::new(&node));
+        }
+    }
+
+    pub fn voice_graph(self: Pin<&mut Self>) -> QString {
+        let r = self.rust();
+        let Some(v) = r.voice_graph.as_ref() else { return QString::from("-") };
+        v.aim(r.graph.beacn_mic().map(|n| n.name.as_str()).unwrap_or(""));
+        let (heard, points) = v.now();
+        QString::from(match heard {
+            Heard::Nothing => "-".to_owned(),
+            Heard::Silence => String::new(),
+            Heard::Sound => points.iter().map(|p| format!("{p:.0}")).collect::<Vec<_>>().join(","),
+        })
     }
 
     pub fn set_app_level(mut self: Pin<&mut Self>, id: i32, level: f64) -> bool {
@@ -2407,6 +2483,10 @@ impl qobject::SoundHub {
 
     pub fn default_output(&self) -> QString {
         QString::from(self.rust().graph.configured_default.as_deref().unwrap_or(""))
+    }
+
+    pub fn heard_output(&self) -> QString {
+        QString::from(heard_on(&self.rust().graph, &self.listen_on().to_string()))
     }
 
     pub fn beacn_output(&self, serial: &QString) -> QString {
@@ -2952,23 +3032,23 @@ mod tests {
     }
 
     #[test]
-    fn unplugged_listening_headphones_leave_your_mix_silent_and_it_comes_back_in_steps() {
+    fn unplugged_listening_headphones_move_your_mix_and_it_comes_back_in_steps() {
         use crate::sound_graph::Change;
+        const SPEAKERS: &str = "alsa_output.pci-0000_00_1f.3.analog-stereo";
         let (jobs, reports, state, dir) = plugs("unplug");
         jobs.send(listen_on_phones()).unwrap();
         let out = main_out_id(&reports);
-        // Unplugged: silence, never the speakers.
+        // Unplugged: on the speakers, as the desktop would, never silence.
         state.lock().unwrap().gone = true;
-        let off = crate::pw_config::off_node();
-        assert!(wait_for(&reports, |r| main_out(r) == Some(vec![off.clone()])), "Your mix should go silent while the headphones are gone");
-        let rests = |r: &super::Report| r.graph.as_ref().and_then(|g| g.by_name("lantern_audio.listen.out")).is_some_and(|n| n.level.is_some_and(|l| l < 0.01));
-        assert!(wait_for(&reports, rests), "Main Out should rest at silence while they're gone");
+        assert!(wait_for(&reports, |r| main_out(r) == Some(vec![SPEAKERS.into()])), "Your mix should play on the speakers while the headphones are gone");
         for _ in 0..3 {
             jobs.send(super::Job::Look).unwrap();
-            assert!(reports.recv_timeout(std::time::Duration::from_secs(8)).is_ok_and(|r| main_out(&r) == Some(vec![off.clone()])), "still silent");
+            assert!(reports.recv_timeout(std::time::Duration::from_secs(8)).is_ok_and(|r| main_out(&r) == Some(vec![SPEAKERS.into()])), "still there");
         }
         let moves = main_out_moves(&state, out);
-        assert!(moves.iter().all(|m| *m == off || m == PHONES) && moves.contains(&off), "Main Out went somewhere nobody picked: {moves:?}");
+        let off = crate::pw_config::off_node();
+        assert!(moves.iter().all(|m| *m == off || m == PHONES || m == SPEAKERS), "Main Out went somewhere else: {moves:?}");
+        assert!(moves.iter().any(|m| m == SPEAKERS), "{moves:?}");
         // Plugged in again (a new node): back on them, from silence in steps.
         state.lock().unwrap().log.clear();
         state.lock().unwrap().gone = false;
@@ -3211,7 +3291,7 @@ mod tests {
             j
         };
         jobs.send(job()).unwrap();
-        assert!(wait_for(&reports, |r| level(r).is_some_and(|l| l < 0.01)), "silent while they're not there");
+        assert!(wait_for(&reports, |r| main_out(r).is_some_and(|t| t != [PHONES.to_string()])), "somewhere else while they're not there");
         state.lock().unwrap().log.clear();
         state.lock().unwrap().gone = false;
         jobs.send(job()).unwrap();
@@ -3688,7 +3768,7 @@ mod tests {
         let mut p = Pretend::new(Some(conf));
         p.restart().unwrap();
         let (jobs, reports) = run_worker(Box::new(NoHelper(p)));
-        let mut told = |m: &sg::Mixer| {
+        let told = |m: &sg::Mixer| {
             jobs.send(super::Job::Sync { gentle: Default::default(), ways: vec!["stream".into()], mixer: Box::new(m.clone()), listen: Default::default(), apps: Default::default(), mic_muted: false, mic_from: None, mic_lock: None, fade: false, port: (None, None, vec![]), rate: sg::RateChoice::Auto }).unwrap();
             let (tx, rx) = std::sync::mpsc::sync_channel(1);
             jobs.send(super::Job::Done(tx)).unwrap();

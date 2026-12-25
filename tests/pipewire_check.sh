@@ -12,6 +12,8 @@
 set -eu
 # LANTERN_PW_DEBUG=1 uses the debug build already there, instead of a
 # release build (quicker when only checking a change).
+# LANTERN_PW_ONLY="voice_graph fx_engine" runs only the live tests whose name
+# holds one of these words (to try a failed one again); the rest then fail.
 rel="--release"
 [ "${LANTERN_PW_DEBUG:-}" = 1 ] && rel=""
 for t in pipewire wireplumber pw-dump dbus-run-session python3; do
@@ -19,7 +21,7 @@ for t in pipewire wireplumber pw-dump dbus-run-session python3; do
 done
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
-trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/meters.txt "$work"/ownmeter.txt "$work"/churn.txt "$work"/linkmic.txt "$work"/linksound.txt "$work"/capture.txt "$work"/player.txt "$work"/mictest.txt "$work"/extras.txt "$work"/surround.txt "$work"/record.txt "$work"/sounds.txt "$work"/dump.json "$work"/gone.json "$work"/nothing.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
+trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/meters.txt "$work"/ownmeter.txt "$work"/churn.txt "$work"/linkmic.txt "$work"/linksound.txt "$work"/linkhear.txt "$work"/pages.txt "$work"/notice.txt "$work"/voice.txt "$work"/capture.txt "$work"/player.txt "$work"/mictest.txt "$work"/extras.txt "$work"/surround.txt "$work"/record.txt "$work"/sounds.txt "$work"/dump.json "$work"/gone.json "$work"/nothing.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
 mkdir -p "$work/run" "$work/cfg/pipewire/pipewire.conf.d" "$work/cfg/wireplumber"
 chmod 700 "$work/run"
 # A PipeWire with nothing of Lantern's in it.
@@ -94,6 +96,10 @@ mkdir -p "$work/state"
 export XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/cfg" XDG_STATE_HOME="$work/state"
 unset PIPEWIRE_REMOTE PULSE_SERVER || true
 cd "$work"
+if [ -n "${LANTERN_PW_ONLY:-}" ]; then
+    { echo '#!/bin/sh'; echo "for w in $LANTERN_PW_ONLY; do case \"\$*\" in *\"\$w\"*) exec '$live' \"\$@\";; esac; done"; echo 'echo "left out"'; } > "$work/live.sh"
+    chmod +x "$work/live.sh"; live="$work/live.sh"
+fi
 export LIVE="$live" APP="$app" REL="$rel"
 timeout 1200 dbus-run-session -- sh -c '
     # Take a pretend device away and wait until PipeWire says it has gone
@@ -135,18 +141,28 @@ timeout 1200 dbus-run-session -- sh -c '
         python3 -c "import wave; r = wave.open(\"tone.wav\"); d = r.readframes(r.getnframes()); w = wave.open(\"tone90.wav\", \"wb\"); w.setparams(r.getparams()); w.writeframes(d * 15); w.close()"
         pw-play --target lantern_audio.channel.chat tone90.wav > /dev/null 2>&1 & T=$!
         "$LIVE" --ignored --exact --nocapture meters::tests::live_meters_on_a_real_pipewire > meters.txt 2>&1 || true
+        "$LIVE" --ignored --exact --nocapture meters::tests::live_meters_come_back_after_a_page_change > pages.txt 2>&1 || true
+        "$LIVE" --ignored --exact --nocapture sound_notice::tests::live_a_new_app_is_noticed_at_once > notice.txt 2>&1 || true
+        "$LIVE" --ignored --exact --nocapture voice_graph::tests::live_the_voice_picture_comes_back > voice.txt 2>&1 || true
         # MALLOC_PERTURB_ spoils freed memory at once, so a stream used after
         # it was freed crashes every time rather than once in a while.
         MALLOC_PERTURB_=170 "$LIVE" --ignored --exact --nocapture meters::tests::live_meters_show_only_their_own_node > ownmeter.txt 2>&1 || true
         MALLOC_PERTURB_=170 "$LIVE" --ignored --exact --nocapture link_audio::tests::live_streams_open_and_close_while_sound_flows > churn.txt 2>&1 || true
         "$LIVE" --ignored --exact --nocapture link_audio::tests::live_link_sound_on_a_real_pipewire > linksound.txt 2>&1 || true
         "$LIVE" --ignored --exact --nocapture link_audio::tests::live_capture_keeps_only_its_own_node > capture.txt 2>&1 || true
+        # Sound from another PC, heard where the person listens. (An output of
+        # its own, so nothing else is heard on it.)
+        pw-cli create-node adapter "{ factory.name = support.null-audio-sink node.name = pretend_speakers media.class = Audio/Sink object.linger = true audio.position = [ FL FR ] }" > /dev/null 2>&1
+        sleep 1
+        "$LIVE" --ignored --exact --nocapture link_live::tests::live_link_plays_where_the_person_listens > linkhear.txt 2>&1 || true
+        unplug pretend_speakers
         kill $T 2>/dev/null || true
         # The channels'"'"' extras (EQ, limiter), with a fresh tone in Chat.
         python3 -c "import wave; r = wave.open(\"tone.wav\"); d = r.readframes(r.getnframes()); w = wave.open(\"longtone.wav\", \"wb\"); w.setparams(r.getparams()); w.writeframes(d * 60); w.close()"
         pw-play --target lantern_audio.channel.chat longtone.wav > /dev/null 2>&1 & T=$!
         sleep 1
-        LANTERN_FX_PROGRAM="$APP" "$LIVE" --ignored --exact --nocapture fx_engine::tests::live_extras_on_a_real_pipewire > extras.txt 2>&1 || true
+        # (In small pieces: the steps and gaps are measured to 5 ms.)
+        PIPEWIRE_LATENCY=240/48000 LANTERN_FX_PROGRAM="$APP" "$LIVE" --ignored --exact --nocapture fx_engine::tests::live_extras_on_a_real_pipewire > extras.txt 2>&1 || true
         # (Too slow for the sound thread in a debug build.)
         # (Freed memory is spoiled here too: the helper opens and closes its
         # own streams many times in this one.)
@@ -309,6 +325,10 @@ if os.path.exists("linksound.txt"):
 else:
     check("Link sound test ran", False, "no linksound.txt")
 for f, mark, what in [("churn.txt", "CHURN PASSED", "streams of every kind open and close while sound flows, and none is used after it is freed"),
+                      ("pages.txt", "PAGES PASSED", "the bars move again after every page change"),
+                      ("notice.txt", "NOTICE PASSED", "a new app is noticed at once"),
+                      ("voice.txt", "VOICE PASSED", "the live picture of a voice comes back every time"),
+                      ("linkhear.txt", "LINK SOUND PASSED", "sound from another PC plays where the person listens, whole and once"),
                       ("linkmic.txt", "LINKMIC PASSED", "a Link mic is never the default mic by itself, and its stand-in goes with it, even after a crash"),
                       ("ownmeter.txt", "OWNMETER PASSED", "a meter shows only its own node, and finds it again by itself"),
                       ("capture.txt", "CAPTURE PASSED", "a capture keeps sound only from its own node, and ends if it's linked elsewhere"),
@@ -333,9 +353,10 @@ if os.path.exists("gone.json"):
               for o in g if o["type"].endswith("Link")]
     unplugged = not {"pretend_mic", "pretend_headphones"} & set(gname.values()) and "pretend_laptop_mic" in gname.values()
     moved = [l for l in glinks if (l[1] or "").startswith("lantern_audio.route.mic.") and l[0] != "lantern_audio.nomic"]
-    moved += [l for l in glinks if l[0] == "lantern_audio.listen.out" and l[1] != "lantern_audio.off"]
-    check("with the mic and headphones unplugged, no route moves to another device", unplugged and not moved,
+    check("with the mic unplugged, no route moves to another mic", unplugged and not moved,
           moved or sorted(n for n in gname.values() if n.startswith("pretend")))
+    heard = {l[1] for l in glinks if l[0] == "lantern_audio.listen.out"}
+    check("with the headphones unplugged, Your mix plays on another real output, without the app running", heard == {"pretend_studio_link_out"}, heard)
 else:
     check("unplugging test ran", False, "no gone.json")
 if os.path.exists("nothing.json"):

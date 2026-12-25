@@ -39,6 +39,7 @@ Column {
         Txt { anchors.centerIn: parent; text: small.text; font.pixelSize: 13; font.weight: Font.DemiBold; color: panel.t.dim }
         MouseArea { id: smallArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
             onClicked: small.clicked(); onPressed: small.pushed(true); onReleased: small.pushed(false); onCanceled: small.pushed(false) }
+        Tip { area: smallArea; text: small.name }
     }
 
     // ---- What it is -----------------------------------------------------
@@ -102,21 +103,21 @@ Column {
                             width: 120; spacing: 6
                             Row {
                                 anchors.horizontalCenter: parent.horizontalCenter; spacing: 3
-                                Small { text: "−"; name: "Knob " + (knobCol.index + 1) + qsTr(" left"); objectName: "mixturn:" + knobCol.index + ":-"; onClicked: panel.input(panel.id, true, knobCol.index, -5) }
-                                Small { width: 44; text: qsTr("Press"); name: "Press knob " + (knobCol.index + 1); objectName: "mixknob:" + knobCol.index
+                                Small { text: "−"; name: qsTr("Turn knob %1 down").arg(knobCol.index + 1); objectName: "mixturn:" + knobCol.index + ":-"; onClicked: panel.input(panel.id, true, knobCol.index, -5) }
+                                Small { width: 44; text: qsTr("Press"); name: qsTr("Press knob %1").arg(knobCol.index + 1); objectName: "mixknob:" + knobCol.index
                                     onPushed: (down) => panel.input(panel.id, false, 8 + knobCol.index, down ? 1 : 0)
                                     // From the keyboard there's no holding.
                                     Keys.onSpacePressed: { pushed(true); pushed(false) }
                                     Keys.onReturnPressed: { pushed(true); pushed(false) }
                                     Keys.onEnterPressed: { pushed(true); pushed(false) }
                                     Accessible.onPressAction: { pushed(true); pushed(false) } }
-                                Small { text: "+"; name: "Knob " + (knobCol.index + 1) + qsTr(" right"); objectName: "mixturn:" + knobCol.index + ":+"; onClicked: panel.input(panel.id, true, knobCol.index, 5) }
+                                Small { text: "+"; name: qsTr("Turn knob %1 up").arg(knobCol.index + 1); objectName: "mixturn:" + knobCol.index + ":+"; onClicked: panel.input(panel.id, true, knobCol.index, 5) }
                             }
                             Small {
                                 visible: panel.create
                                 objectName: "mixbutton:" + knobCol.index
                                 anchors.horizontalCenter: parent.horizontalCenter
-                                width: 100; name: "Button " + (knobCol.index + 1)
+                                width: 100; name: qsTr("Press button %1").arg(knobCol.index + 1)
                                 onClicked: { panel.input(panel.id, false, 12 + knobCol.index, 1); panel.input(panel.id, false, 12 + knobCol.index, 0) }
                                 Rectangle { anchors.centerIn: parent; width: 70; height: 6; radius: 3; color: (panel.deck.lights && panel.deck.lights[knobCol.index]) || "transparent" }
                             }
@@ -127,9 +128,9 @@ Column {
                     visible: panel.pretend && panel.create
                     anchors.horizontalCenter: parent.horizontalCenter; spacing: 8
                     function tap(b) { panel.input(panel.id, false, b, 1); panel.input(panel.id, false, b, 0) }
-                    Small { text: "‹"; name: "Page left"; objectName: "mixpage:left"; enabled: panel.deck.page > 0; onClicked: parent.tap(1) }
-                    Small { width: 130; text: panel.deck.stream ? qsTr("Turning: Stream") : qsTr("Turning: Yours"); name: "Switch mix"; objectName: "mixswitch"; onClicked: parent.tap(0) }
-                    Small { text: "›"; name: "Page right"; objectName: "mixpage:right"; enabled: panel.deck.page + 1 < panel.deck.pages; onClicked: parent.tap(2) }
+                    Small { text: "‹"; name: qsTr("The channels before these"); objectName: "mixpage:left"; enabled: panel.deck.page > 0; onClicked: parent.tap(1) }
+                    Small { width: 130; text: panel.deck.stream ? qsTr("Turning: Stream") : qsTr("Turning: Yours"); name: qsTr("Turn the other mix's faders"); objectName: "mixswitch"; onClicked: parent.tap(0) }
+                    Small { text: "›"; name: qsTr("The next channels"); objectName: "mixpage:right"; enabled: panel.deck.page + 1 < panel.deck.pages; onClicked: parent.tap(2) }
                 }
             }
         }
@@ -156,8 +157,8 @@ Column {
                         Txt { id: deckName; width: 128; elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter; color: deckRow.on ? panel.t.text : panel.t.faint
                             // The model row changes when a channel is renamed.
                             text: MixState.chans.get(deckRow.modelData).name }
-                        Small { text: "↑"; name: "Move " + deckName.text + qsTr(" up"); objectName: "deckup:" + deckRow.modelData; enabled: deckRow.on && deckRow.index > 0; onClicked: MixState.moveOnDeck(deckRow.modelData, -1) }
-                        Small { text: "↓"; name: "Move " + deckName.text + qsTr(" down"); objectName: "deckdown:" + deckRow.modelData; enabled: deckRow.on && deckRow.index + 1 < MixState.knobs.length; onClicked: MixState.moveOnDeck(deckRow.modelData, 1) }
+                        Small { text: "↑"; name: qsTr("Move %1 up").arg(deckName.text); objectName: "deckup:" + deckRow.modelData; enabled: deckRow.on && deckRow.index > 0; onClicked: MixState.moveOnDeck(deckRow.modelData, -1) }
+                        Small { text: "↓"; name: qsTr("Move %1 down").arg(deckName.text); objectName: "deckdown:" + deckRow.modelData; enabled: deckRow.on && deckRow.index + 1 < MixState.knobs.length; onClicked: MixState.moveOnDeck(deckRow.modelData, 1) }
                         Small {
                             visible: panel.create
                             name: (deckRow.locked ? qsTr("Unlock ") : qsTr("Lock ")) + deckName.text; objectName: "decklock:" + deckRow.modelData

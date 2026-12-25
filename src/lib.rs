@@ -64,6 +64,7 @@ pub(crate) use lantern_link::link_udp;
 mod mic_test_hub;
 mod player;
 mod profiles;
+mod put_back;
 mod pw_config;
 mod record_hub;
 mod recorder;
@@ -81,6 +82,7 @@ mod twins;
 mod updater_look;
 mod usb_access;
 mod usb_backend;
+mod voice_graph;
 mod wake;
 
 use anyhow::Result;
@@ -94,6 +96,8 @@ USAGE:
     lantern-audio login       Start hidden in the tray (what Settings, When I log in, uses)
     lantern-audio do          Mute, change volumes, switch profiles and more in the running copy
                               ('lantern-audio do' alone lists it all)
+    lantern-audio put-back    Put this computer's sound back as it was before Lantern Audio.
+                              (Removing the package does this by itself.)
     lantern-audio list        Find connected Beacn devices and show model, serial and firmware
     lantern-audio settings    Read and print every current setting on a Mic or Studio
     lantern-audio check       Check a connected Mic or Studio by itself, looking only.
@@ -237,6 +241,8 @@ pub fn run() -> Result<()> {
             let secs: u64 = a.get(3).and_then(|s| s.parse().ok()).unwrap_or(30);
             link_net::listen_for_tests(port, &sound, &code_file, secs)
         }
+        // The computer's sound as it was, for when Lantern Audio is removed.
+        "put-back" => std::process::exit(put_back::run(std::env::args().nth(2).as_deref())),
         "do" => std::process::exit(remote::run(&std::env::args().skip(2).collect::<Vec<_>>())),
         // The channel extras' helper, started by Lantern Audio itself.
         "sound-extras" => std::process::exit(fx_engine::run()),

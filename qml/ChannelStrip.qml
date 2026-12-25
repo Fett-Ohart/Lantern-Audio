@@ -89,7 +89,7 @@ Panel {
             // (The mic can be left out of your headphones by Routing too.)
             readonly property bool micInMine: ({ on: MixState.mineOn, v: MixState.routed(0, 1) }).v
             onMoved: (v) => MixState.setLevel(s.idx, "you", v)
-            onMuteToggled: MixState.toggleMute(s.idx, "you")
+            onMuteToggled: MixState.toggleHear(s.idx)
         }
         Fader {
             objectName: "fader:" + s.idx + ":stream"

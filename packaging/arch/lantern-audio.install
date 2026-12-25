@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Not for an update: everyone's sound goes back to how it was before the
+# program is taken away.
+pre_remove() {
+    /usr/bin/lantern-audio put-back everyone || true
+}

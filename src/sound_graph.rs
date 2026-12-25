@@ -296,6 +296,7 @@ impl Graph {
 
     /// The Beacn headphone output, if one is plugged in. Never one of the
     /// Studio's second-port outputs.
+    #[cfg(test)]
     pub fn beacn_output(&self) -> Option<&Node> {
         self.outputs().into_iter().find(|n| n.name.starts_with("alsa_output.") && is_beacn(n) && !is_link_node(n))
     }
@@ -348,7 +349,7 @@ fn objects(dump: &str) -> Option<Vec<Value>> {
         for o in list.ok()? {
             let Some(id) = o.get("id").and_then(|v| v.as_u64()) else { continue };
             match at.get(&id) {
-                Some(&i) => all[i] = o,
+                Some(&i) => newer(&mut all[i], o),
                 None => {
                     at.insert(id, all.len());
                     all.push(o);
@@ -358,6 +359,27 @@ fn objects(dump: &str) -> Option<Vec<Value>> {
     }
     all.retain(|o| !matches!(o.get("info"), Some(Value::Null)));
     Some(all)
+}
+
+/// What pw-dump said again about an object it had already printed. The later
+/// word wins, but a part it leaves out (such as the params, when only the
+/// state changed) stays as it was. Another type under the same number is
+/// another object.
+fn newer(old: &mut Value, new: Value) {
+    let same = old.get("type") == new.get("type") || new.get("type").is_none();
+    match (old.as_object_mut(), new) {
+        (Some(o), Value::Object(n)) if same => {
+            for (k, v) in n {
+                match (o.get_mut(&k).filter(|_| k == "info").and_then(Value::as_object_mut), v) {
+                    (Some(info), Value::Object(more)) => info.extend(more),
+                    (_, v) => {
+                        o.insert(k, v);
+                    }
+                }
+            }
+        }
+        (_, new) => *old = new,
+    }
 }
 
 /// Read `pw-dump`'s output. Anything odd in it is skipped, never trusted.
@@ -1117,7 +1139,9 @@ pub fn load(path: &Path) -> SoundSaved {
         apps,
         default_outputs: v.get("default_outputs").and_then(|v| v.as_bool()).unwrap_or(false),
         previous_default: name("previous_default"),
-        usual_output: name("usual_output"),
+        // (An older Lantern didn't write it down: it's where Your mix played
+        // last, so an update moves nobody's sound.)
+        usual_output: name("usual_output").or_else(|| name("listen_level_of").filter(|_| name("listen_on").is_none())),
         default_mic: v.get("default_mic").and_then(|v| v.as_bool()).unwrap_or(false),
         previous_mic: name("previous_mic"),
         keep_defaults: v.get("keep_defaults").and_then(|v| v.as_bool()).unwrap_or(false),
@@ -1185,8 +1209,9 @@ pub fn store(path: &Path, s: &SoundSaved) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
-/// Where Your mix plays: the device the user picked (none while it's
-/// unplugged), or with nothing picked the best guess (`best_output`).
+/// Where Your mix plays: the device the user picked, or with nothing picked
+/// (or that one unplugged) the best guess (`best_output`).
+#[cfg(test)]
 pub fn listening_device(g: &Graph, picked: Option<&str>) -> Option<String> {
     listening_device_or(g, picked, None)
 }
@@ -1196,13 +1221,11 @@ pub fn listening_device(g: &Graph, picked: Option<&str>) -> Option<String> {
 pub fn listening_device_or(g: &Graph, picked: Option<&str>, usual: Option<&str>) -> Option<String> {
     let outs = g.outputs();
     let there = |name: &str| outs.iter().find(|n| n.name == name).map(|n| n.name.clone());
-    match picked {
-        // The one picked, or none while it's unplugged: Your mix is silent
-        // until it's back or another is picked, never moved to a device
-        // nobody picked (speakers could play it out loud), as with the mic.
-        Some(p) => there(p),
-        None => usual.and_then(there).or_else(|| best_output(g).map(|n| n.name.clone())),
-    }
+    // While the one picked is unplugged, Your mix plays on another, as the
+    // computer's sound does without Lantern Audio: whatever happens, the
+    // person hears something. The Mixer says so, that device keeps a level
+    // of its own (low the first time), and the picked one gets it back.
+    picked.and_then(there).or_else(|| usual.and_then(there)).or_else(|| best_output(g).map(|n| n.name.clone()))
 }
 
 /// The output most likely to be heard, for when nobody picked one and the
@@ -2351,9 +2374,12 @@ mod tests {
         g = with_outputs(&[SCREEN, HEADSET]);
         assert_eq!(s.listening_device(&g).as_deref(), Some(HEADSET));
         assert_eq!(s.follow_listening(HEADSET), Some(1.0));
-        // One the person picked counts for more, and is never replaced.
+        // One the person picked counts for more. While it's unplugged the
+        // sound plays on another: never silence.
         s.listen_on = Some(SPEAKERS.into());
-        assert_eq!(s.listening_device(&g), None);
+        assert_eq!(s.listening_device(&g).as_deref(), Some(HEADSET));
+        assert_eq!(s.listening_device(&with_outputs(&[SCREEN, HEADSET, SPEAKERS])).as_deref(), Some(SPEAKERS));
+        assert_eq!(s.listening_device(&with_outputs(&[])), None);
         // Channels switched on by an older Lantern: its note of the default
         // from before does the same.
         let old = SoundSaved { previous_default: Some(HEADSET.into()), ..SoundSaved::default() };
@@ -2370,8 +2396,8 @@ mod tests {
         assert_eq!(g.outputs().len(), 2, "only real outputs, never Lantern's channels");
         assert_eq!(listening_device(&g, None).as_deref(), Some("alsa_output.usb-Beacn_Studio_LA0001-00.analog-stereo"));
         assert_eq!(listening_device(&g, Some("alsa_output.pci-0000_00_1f.3.analog-stereo")).as_deref(), Some("alsa_output.pci-0000_00_1f.3.analog-stereo"));
-        // The picked one unplugged: none, never another device.
-        assert_eq!(listening_device(&g, Some("gone")), None);
+        // The picked one unplugged: another plays, never silence.
+        assert_eq!(listening_device(&g, Some("gone")), listening_device(&g, None));
         assert_eq!(g.apps().len(), 4);
         assert_eq!(g.configured_default.as_deref(), Some("alsa_output.pci-0000_00_1f.3.analog-stereo"));
         assert_eq!(parse("not json"), Graph::default());
@@ -3086,6 +3112,26 @@ mod tests {
         assert!(look(&mut p, &m).2.is_empty());
     }
 
+    #[test]
+    fn an_update_keeps_your_mix_where_it_played() {
+        let dir = std::env::temp_dir().join(format!("lantern-old-sound-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sound.json");
+        std::fs::write(&path, r#"{"listen_level_of":"alsa_output.beacn","previous_default":"alsa_output.screen"}"#).unwrap();
+        assert_eq!(load(&path).usual(), Some("alsa_output.beacn"));
+        std::fs::write(&path, r#"{"listen_level_of":"alsa_output.beacn","usual_output":"alsa_output.headset"}"#).unwrap();
+        assert_eq!(load(&path).usual(), Some("alsa_output.headset"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    #[test]
+    fn a_part_left_out_the_second_time_stays_known() {
+        let first = r#"[{"id":5,"type":"PipeWire:Interface:Node","info":{"state":"idle","props":{"node.name":"a"}}},{"id":6,"type":"PipeWire:Interface:Node","info":{"props":{"node.name":"gone"}}},{"id":7,"type":"PipeWire:Interface:Node","info":{"props":{"node.name":"old"}}}]"#;
+        let then = r#"[{"id":5,"type":"PipeWire:Interface:Node","info":{"state":"running"}},{"id":6,"info":null},{"id":7,"type":"PipeWire:Interface:Link","info":{"state":"active"}}]"#;
+        let all = objects(&format!("{first}\n{then}")).unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0]["info"], json!({"state": "running", "props": {"node.name": "a"}}));
+        assert_eq!(all[1]["info"], json!({"state": "active"}), "another object under the same number starts afresh");
+    }
     #[test]
     fn a_default_picked_since_is_never_put_back() {
         let (ours, before) = (pw_config::mix_mic_node(2), Some("alsa_input.webcam"));

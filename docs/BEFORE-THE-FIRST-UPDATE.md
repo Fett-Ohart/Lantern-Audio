@@ -1,5 +1,11 @@
 # Before the first firmware update on real hardware
 
+> **Newer than the text below (December 25, 2026):** both points under "Please
+> check these first" are settled in the code: a real update makes and checks a
+> backup first, and keeps its log when it fails. The real Mic, though, has no
+> standard way to give its firmware back, so there is no backup for it. The
+> backup page and the updater are both switched off in 0.9.
+
 Written on December 24, 2026 by a Claude from another of the owner's projects,
 because the owner asked for it. It comes from reading the code (commit 61599cd),
 not from testing: nothing here was run, and no Beacn gear was involved. It

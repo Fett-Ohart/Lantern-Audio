@@ -290,9 +290,13 @@ QtObject {
         var k = which === "you" ? "youMuted" : "streamMuted"
         const muted = !chans.get(i)[k]
         chans.setProperty(i, k, muted)
-        // Your own mic isn't sent to your headphones at first (Routing's
-        // tick). Unmuting it there means you want to hear it.
-        if (i === 1 && which === "you" && !muted) setRouted(0, 1, true)
+    }
+    // The button on the strip. Your own mic isn't sent to your headphones at
+    // first (Routing's tick). Unmuting it here means you want to hear it. (A
+    // knob or button on the device never adds it: on speakers it could howl.)
+    function toggleHear(i) {
+        toggleMute(i, "you")
+        if (i === 1 && !chans.get(1).youMuted) setRouted(0, 1, true)
     }
     function setLinked(i, on) { chans.setProperty(i, "linked", on) }
     function rename(i, name) {

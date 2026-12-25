@@ -1,6 +1,6 @@
 [package]
 name = "lantern-audio"
-version = "0.1.1"
+version = "0.9.0"
 edition = "2024"
 description = "Lantern Audio: an independent native Linux app for Beacn audio hardware"
 license = "GPL-3.0-or-later"
