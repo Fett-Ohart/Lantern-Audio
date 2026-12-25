@@ -58,11 +58,11 @@ On simulated devices:
 
 ## What's broken or not finished
 
-In the v0.1.0-early download, fixed on `main`:
+In the v0.1.1-early download, fixed on `main` (v0.1.0-early has these too, and
+in that one switching the channels on can stop all sound: update it):
 
-- **Switching the channels on can stop all sound** on many systems, once the
-  sound system starts again. Leave them off in that version. If it happened,
-  [the README](README.md) says how to get the sound back.
+- With a lot going on in the sound system, moving a program to a channel can
+  take up to half a minute.
 - **The mic mute switch does nothing if the app can't reach the Mic over USB.**
   Your voice stays live. Mute the Mic channel on the Mixer page instead.
 - **A bug report's log can show your PC's user name.** Look through it before
