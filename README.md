@@ -10,14 +10,11 @@ Rust, made for KDE Plasma and other Linux desktops on Wayland or X11 (SteamOS
 desktop mode included), and its layout follows the official app so it feels
 familiar.
 
-> **If you use the 0.1.0 download:** please don't switch on "Add Lantern
-> Audio's channels" in it yet: on many PCs it stops the sound. A fixed
-> version is coming. If it already happened, this brings the sound back: in
-> Lantern Audio's Settings switch "Add Lantern Audio's channels" off, then
-> restart the computer. If Lantern Audio doesn't open, delete this one file
-> in your home folder and restart:
-> `.config/pipewire/pipewire.conf.d/50-lantern-audio.conf` (Ctrl+H in the
-> file manager shows folders that start with a dot).
+> **Still on the 0.1.0 download?** Please update to
+> [0.1.1](https://github.com/Fett-Ohart/Lantern-Audio/releases/tag/v0.1.1-early).
+> In 0.1.0, switching on "Add Lantern Audio's channels" stops the sound on
+> many PCs. If that happened to you, the 0.1.1 page says how to get your sound
+> back.
 
 It comes with **Lantern Link**, our own product for sending sound privately
 between your PCs, built right into the app with nothing extra to install on
@@ -32,8 +29,10 @@ Linux.
 > **Early version.** Every screen works in demo mode, with pretend devices.
 > Support for real devices (finding them, reading and changing settings,
 > profiles, sound devices and meters) is built and tested against simulated
-> Mic, Studio, Mix and Mix Create devices; checks on real Beacn hardware come
-> at the end. Lantern Link has already worked between two real Linux PCs
+> Mic, Studio, Mix and Mix Create devices. The first real one, a Beacn Mic,
+> has been tried with a newer test build that isn't out yet: its settings, its
+> light ring and its sound worked. The other devices haven't been tried for
+> real so far. Lantern Link has already worked between two real Linux PCs
 > (see below). Lantern Audio doesn't update firmware; it can only back it up
 > and (very experimental) put your own backup back. See
 > [Known issues](#known-issues) for what's still open, and
@@ -258,8 +257,10 @@ here. Backups are yours: Lantern Audio never uploads or shares them.
 
 ## Known issues
 
-- **Not checked on real Beacn gear yet.** Everything for real devices is
-  tested against simulated Mic, Studio, Mix and Mix Create devices only.
+- **Hardly checked on real Beacn gear yet.** So far one real Beacn Mic has
+  been tried, on one Linux Mint PC and with a newer test build than the
+  download. Everything else for real devices is tested against simulated Mic,
+  Studio, Mix and Mix Create devices only.
   Still to check on real gear: everything about the Mix and Mix Create's
   knobs, buttons, screen and lights, the headphone "fx" and "Deep bass" settings,
   the headphone EQ on firmware 1.3.0.0, the listening test, "Hear yourself",
@@ -282,13 +283,13 @@ here. Backups are yours: Lantern Audio never uploads or shares them.
 ## Installing
 
 There is an **early test build**, not a finished release:
-[Lantern Audio 0.1.0 (early test build)](https://github.com/Fett-Ohart/Lantern-Audio/releases/tag/v0.1.0-early).
-Nothing has been checked on real Beacn gear yet (see
-[Known issues](#known-issues)).
+[Lantern Audio 0.1.1 (early test build)](https://github.com/Fett-Ohart/Lantern-Audio/releases/tag/v0.1.1-early).
+Its Beacn features have only been tested on simulated devices; the next version
+has been tried with a real Beacn Mic (see [Known issues](#known-issues)).
 
-- .deb: [lantern-audio_0.1.0_amd64.deb](https://github.com/Fett-Ohart/Lantern-Audio/releases/download/v0.1.0-early/lantern-audio_0.1.0_amd64.deb)
-- AppImage: [Lantern_Audio-0.1.0-x86_64.AppImage](https://github.com/Fett-Ohart/Lantern-Audio/releases/download/v0.1.0-early/Lantern_Audio-0.1.0-x86_64.AppImage)
-- Checksums: [SHA256SUMS.txt](https://github.com/Fett-Ohart/Lantern-Audio/releases/download/v0.1.0-early/SHA256SUMS.txt)
+- .deb: [lantern-audio_0.1.1_amd64.deb](https://github.com/Fett-Ohart/Lantern-Audio/releases/download/v0.1.1-early/lantern-audio_0.1.1_amd64.deb)
+- AppImage: [Lantern_Audio-0.1.1-x86_64.AppImage](https://github.com/Fett-Ohart/Lantern-Audio/releases/download/v0.1.1-early/Lantern_Audio-0.1.1-x86_64.AppImage)
+- Checksums: [SHA256SUMS](https://github.com/Fett-Ohart/Lantern-Audio/releases/download/v0.1.1-early/SHA256SUMS)
 
 **The .deb** (Ubuntu 24.04, Linux Mint 22, Debian 13 or newer): double-click
 the file. Your software centre opens; press Install and type your password.
