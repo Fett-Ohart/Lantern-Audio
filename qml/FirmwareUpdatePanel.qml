@@ -67,7 +67,7 @@ Column {
         property bool ownWay: false
         onAboutToShow: { understood = false; ownWay = false; FirmwareUpdate.forget_file() }
         onClosed: if (!FirmwareUpdate.busy) FirmwareUpdate.forget_file()
-        background: Rectangle { radius: Math.min(fw.t.radius, 10); color: fw.t.light ? fw.t.panel : fw.t.bg2; border.color: fw.t.border }
+        background: Rectangle { radius: 10; color: fw.t.light ? fw.t.panel : Theme.c.popup; border.color: fw.t.border }
         contentItem: Column {
             spacing: 12
             Txt {
@@ -110,7 +110,7 @@ Column {
                 objectName: "fwconsent:box"
                 visible: consent.ownWay
                 width: parent.width; height: boxText.height + 28
-                radius: Math.min(fw.t.radius, 8); color: drop.containsDrag ? Qt.alpha(fw.t.accent, 0.14) : fw.t.panel2
+                radius: 8; color: drop.containsDrag ? Qt.alpha(fw.t.accent, 0.14) : fw.t.panel2
                 border.color: drop.containsDrag || FirmwareUpdate.own_file !== "" ? fw.t.accent : fw.t.border
                 DropArea {
                     id: drop

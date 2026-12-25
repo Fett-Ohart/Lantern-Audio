@@ -16,7 +16,7 @@ Rectangle {
     signal dropped(string file)
     readonly property var t: Theme.c
     readonly property bool empty: it.name === ""
-    width: 172; height: 64; radius: Math.min(t.radius, 12)
+    width: 172; height: 64; radius: 12
     color: playing ? Qt.alpha(t.accent, 0.2) : area.containsMouse ? t.panel2 : t.panel
     border.color: playing || chosen || drop.containsDrag ? t.accent : t.border
     border.width: chosen || drop.containsDrag ? 2 : 1

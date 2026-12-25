@@ -64,7 +64,7 @@ Flickable {
         Txt { text: qsTr("Settings"); font.pixelSize: 24; font.weight: Font.Bold }
         Item { width: 1; height: 6 }
         Txt { text: qsTr("Look"); font.pixelSize: 16; font.weight: Font.DemiBold }
-        Txt { text: qsTr("Pick a style. Everything stays in the same place; only the colours and shapes change."); color: page.t.dim }
+        Txt { text: qsTr("Pick a style. Everything stays in the same place; only the colours change."); color: page.t.dim }
         Flow {
             width: parent.width; spacing: 14
             Repeater {
@@ -80,8 +80,8 @@ Flickable {
                     border.color: chosen ? page.t.accent : (cardArea.containsMouse ? page.t.dim : page.t.border)
                     // a tiny preview drawn in that style's own colours
                     Rectangle {
-                        x: 12; y: 12; width: parent.width - 24; height: 92; radius: Math.min(card.s.radius, 10); clip: true
-                        gradient: Gradient { GradientStop { position: 0; color: card.s.bg } GradientStop { position: 1; color: card.s.bg2 } }
+                        x: 12; y: 12; width: parent.width - 24; height: 92; radius: 10; clip: true
+                        color: card.s.bg
                         Rectangle { width: 22; height: parent.height; color: card.s.rail }
                         Row {
                             x: 32; y: 10; spacing: 6
@@ -89,11 +89,11 @@ Flickable {
                                 model: 5
                                 Rectangle {
                                     required property int index
-                                    width: 30; height: 72; radius: Math.min(card.s.radius, 6); color: card.s.metal || card.s.light ? card.s.panel : card.s.panel2
+                                    width: 30; height: 72; radius: 6; color: card.s.panel
                                     border.color: card.s.border
                                     Rectangle { x: 13; y: 8; width: 4; height: 56; radius: 2; color: card.s.track }
                                     Rectangle { x: 13; y: 64 - height; width: 4; height: 20 + index * 7; radius: 2; color: card.s.chan[index] }
-                                    Rectangle { x: 7; y: 64 - (20 + index * 7) - 3; width: 16; height: 6; radius: card.s.capRadius; color: card.s.cap }
+                                    Rectangle { x: 7; y: 64 - (20 + index * 7) - 3; width: 16; height: 6; radius: 5; color: card.s.cap }
                                 }
                             }
                         }
@@ -344,7 +344,7 @@ Flickable {
         Rectangle {
             objectName: "soundrestart"
             visible: SoundHub.state === "restart" || SoundHub.state === "restarting" || SoundHub.rename_pending || SoundHub.update_pending
-            width: parent.width; height: restartCol.height + 24; radius: Math.min(page.t.radius, 10)
+            width: parent.width; height: restartCol.height + 24; radius: 10
             color: page.t.panel2; border.color: page.t.accent
             Column {
                 id: restartCol

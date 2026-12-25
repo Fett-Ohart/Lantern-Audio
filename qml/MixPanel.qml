@@ -25,7 +25,7 @@ Column {
         property string name: ""
         signal clicked()
         signal pushed(bool down)
-        width: 30; height: 26; radius: Math.min(panel.t.radius, 8)
+        width: 30; height: 26; radius: 8
         color: smallArea.pressed ? Qt.alpha(panel.t.accent, 0.25) : smallArea.containsMouse ? panel.t.panel2 : "transparent"
         border.color: activeFocus ? panel.t.accent : panel.t.border
         opacity: enabled ? 1 : 0.35

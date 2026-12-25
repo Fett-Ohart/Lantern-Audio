@@ -15,7 +15,7 @@ Rectangle {
     signal leaving()
     visible: note !== null
     height: keptCol.height + 28
-    radius: Math.min(t.radius, 12)
+    radius: 12
     color: t.bg; border.color: t.accent
     MouseArea { anchors.fill: parent }
     function close() { kept.leaving(); DeviceHub.clear_kept() }

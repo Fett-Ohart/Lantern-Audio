@@ -300,7 +300,7 @@ Item {
         anchors.right: parent.right; anchors.rightMargin: 24
         anchors.bottom: parent.bottom; anchors.bottomMargin: 20
         width: Math.min(parent.width - 48, 400); height: earCol.height + 26
-        radius: Math.min(page.t.radius, 12)
+        radius: 12
         color: page.t.bg; border.color: page.t.accent
         Column {
             id: earCol

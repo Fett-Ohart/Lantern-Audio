@@ -230,7 +230,7 @@ Panel {
         Rectangle {
             objectName: "firmwareunlockbox"
             visible: box.unlockStep > 0
-            width: parent.width; height: unlockCol.implicitHeight + 28; radius: Math.min(box.t.radius, 12)
+            width: parent.width; height: unlockCol.implicitHeight + 28; radius: 12
             color: Qt.alpha(box.t.danger, 0.10); border.color: box.t.danger
             Column {
                 id: unlockCol

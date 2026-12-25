@@ -135,7 +135,7 @@ Panel {
                 width: 260; height: 36; maximumLength: 40
                 placeholderText: qsTr("Lantern PC"); placeholderTextColor: home.t.faint
                 font.pixelSize: 14; font.family: Theme.font; color: home.t.text; selectByMouse: true
-                background: Rectangle { radius: Math.min(home.t.radius, 8); color: home.t.panel; border.color: nameField.activeFocus ? home.t.accent : home.t.border }
+                background: Rectangle { radius: 8; color: home.t.panel; border.color: nameField.activeFocus ? home.t.accent : home.t.border }
                 onAccepted: nameSave.clicked()
             }
             PillButton { id: nameSave; objectName: "livenamesave"; visible: home.renaming; text: qsTr("Save"); primary: true
@@ -278,7 +278,7 @@ Panel {
                             font.pixelSize: 16; font.family: Theme.font; font.letterSpacing: 2
                             color: home.t.text
                             selectByMouse: true
-                            background: Rectangle { radius: Math.min(home.t.radius, 8); color: home.t.panel; border.color: code.activeFocus ? home.t.accent : home.t.border }
+                            background: Rectangle { radius: 8; color: home.t.panel; border.color: code.activeFocus ? home.t.accent : home.t.border }
                             onAccepted: typed.clicked()
                         }
                         PillButton { id: typed; objectName: "livetyped:" + card.p.name; text: qsTr("Pair"); primary: true
@@ -474,7 +474,7 @@ Panel {
                     placeholderTextColor: home.t.faint
                     font.pixelSize: 14; font.family: Theme.font; color: home.t.text; selectByMouse: true
                     enabled: !home.l.reaching
-                    background: Rectangle { radius: Math.min(home.t.radius, 8); color: home.t.panel; border.color: awayAddr.activeFocus ? home.t.accent : home.t.border }
+                    background: Rectangle { radius: 8; color: home.t.panel; border.color: awayAddr.activeFocus ? home.t.accent : home.t.border }
                     onAccepted: awayGo.clicked()
                 }
                 PillButton { id: awayGo; objectName: "liveawayconnect"; visible: !home.l.reaching; text: qsTr("Connect"); primary: true

@@ -28,7 +28,7 @@ Popup {
     modal: true; focus: true
     // A click beside the window mustn't end a test half-way.
     closePolicy: Popup.CloseOnEscape
-    background: Rectangle { radius: Math.min(box.t.radius, 14); color: box.t.light ? box.t.bg : box.t.bg2; border.color: box.t.border }
+    background: Rectangle { radius: 14; color: box.t.light ? box.t.bg : Theme.c.popup; border.color: box.t.border }
 
     function begin() { step = "fit"; listenAgain(); open() }
     function view(saved) {
@@ -169,7 +169,7 @@ Popup {
             id: heardButton
             objectName: "eartest:heard"
             visible: box.step === "run"
-            width: stack.width; height: 120; radius: Math.min(box.t.radius, 16)
+            width: stack.width; height: 120; radius: 16
             enabled: EarTest.state === "running"
             opacity: enabled ? 1 : 0.4
             color: heardArea.pressed ? Qt.alpha(box.t.accent, 0.35) : Qt.alpha(box.t.accent, 0.16)
@@ -253,7 +253,7 @@ Popup {
             width: stack.width; height: 36; maximumLength: 40
             font.pixelSize: 14; font.family: Theme.font; color: box.t.text; selectByMouse: true
             Accessible.name: qsTr("Name for these results")
-            background: Rectangle { radius: Math.min(box.t.radius, 8); color: box.t.panel2; border.color: nameInput.activeFocus ? box.t.accent : box.t.border }
+            background: Rectangle { radius: 8; color: box.t.panel2; border.color: nameInput.activeFocus ? box.t.accent : box.t.border }
             onAccepted: box.save()
         }
         Txt { id: nameError; objectName: "eartest:nameerror"; visible: box.step === "done" && text !== ""; color: box.t.danger; font.pixelSize: 12 }

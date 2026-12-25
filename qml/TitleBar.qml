@@ -59,9 +59,9 @@ Item {
         signal clicked()
         width: 46; height: 34
         color: area.containsMouse
-               ? (danger ? bar.t.closeBg : Qt.alpha(bar.t.text, area.pressed ? 0.16 : 0.09))
+               ? (danger ? "#d9363e" : Qt.alpha(bar.t.text, area.pressed ? 0.16 : 0.09))
                : "transparent"
-        readonly property color ink: area.containsMouse && danger ? bar.t.closeInk : (area.containsMouse ? bar.t.text : bar.t.dim)
+        readonly property color ink: area.containsMouse && danger ? "#ffffff" : (area.containsMouse ? bar.t.text : bar.t.dim)
         Accessible.role: Accessible.Button
         Accessible.name: tip
         Accessible.onPressAction: b.clicked()

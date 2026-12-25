@@ -264,6 +264,10 @@ QtObject {
         ListElement { name: qsTr("Recording 3"); about: qsTr("Extra track for recordings"); on: "00010000" }
     }
 
+    // The same mixes in the words of who hears them, for the pages. (Apps
+    // list them by the names above.)
+    readonly property var whoNames: [qsTr("You"), qsTr("Your stream"), qsTr("Voice chat"), qsTr("Recording 2"), qsTr("Recording 3")]
+
     // Which mixes Lantern Link sends to the paired PC, one letter per mix
     // above: 1 = sent. The Stream mix by default.
     property string linkSends: "01000"
@@ -311,7 +315,7 @@ QtObject {
     function muteTip(name, which, muted, leftOut) {
         if (which === "you")
             return muted ? qsTr("What you hear. Muted now: click to hear %1.").arg(name)
-                 : leftOut ? qsTr("What you hear. Your own voice isn't in it: tick Mic in the row Your mix under Routing.")
+                 : leftOut ? qsTr("What you hear. Your own voice isn't in it: switch it on for You under Who hears what.")
                  : qsTr("What you hear. Click to mute %1 in your headphones only.").arg(name)
         return muted ? qsTr("What your stream hears. Muted now: click to let it hear %1.").arg(name)
                      : qsTr("What your stream hears. Click to mute %1 for the stream only.").arg(name)

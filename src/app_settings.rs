@@ -53,6 +53,7 @@ pub mod qobject {
         #[qproperty(bool, advanced)]
         /// Simple shows the lanterns as a list.
         #[qproperty(bool, easy_list)]
+        #[qproperty(bool, who_boxes)]
         /// How large the words in Simple are: one of TEXT_SIZES.
         #[qproperty(QString, text_size)]
         type AppSettings = super::AppSettingsRust;
@@ -120,6 +121,7 @@ pub struct Saved {
     pub advanced: bool,
     /// Simple shows the lanterns as a list.
     pub easy_list: bool,
+    pub who_boxes: bool,
     /// How large the words in Simple are (one of `TEXT_SIZES`).
     pub text_size: String,
 }
@@ -336,6 +338,7 @@ impl Default for Saved {
             lights_out: false,
             advanced: false,
             easy_list: false,
+            who_boxes: false,
             text_size: TEXT_SIZES[0].into(),
         }
     }
@@ -392,6 +395,7 @@ pub fn load(path: &Path) -> Saved {
         lights_out: on("lights_out"),
         advanced: on("advanced"),
         easy_list: on("easy_list"),
+        who_boxes: on("who_boxes"),
         text_size: pick("text_size", &TEXT_SIZES),
     }
 }
@@ -421,6 +425,7 @@ pub fn store(path: &Path, s: &Saved) -> std::io::Result<()> {
         "lights_out": s.lights_out,
         "advanced": s.advanced,
         "easy_list": s.easy_list,
+        "who_boxes": s.who_boxes,
         "text_size": s.text_size,
     });
     // (It has this PC's Link name in it: this user's only.)
@@ -469,6 +474,7 @@ pub struct AppSettingsRust {
     lights_out: bool,
     advanced: bool,
     easy_list: bool,
+    who_boxes: bool,
     text_size: QString,
     /// Whether the login entry is there (src/autostart.rs). Not kept in
     /// the settings file: the entry itself is the setting.
@@ -504,6 +510,7 @@ impl Default for AppSettingsRust {
             lights_out: saved.lights_out,
             advanced: saved.advanced,
             easy_list: saved.easy_list,
+            who_boxes: saved.who_boxes,
             text_size: QString::from(&saved.text_size),
             start_at_login: crate::autostart::is_on(),
             started_at_login: std::env::var("LANTERN_LOGIN").is_ok_and(|v| v == "1"),
@@ -533,6 +540,7 @@ impl qobject::AppSettings {
             lights_out: *self.lights_out(),
             advanced: *self.advanced(),
             easy_list: *self.easy_list(),
+            who_boxes: *self.who_boxes(),
             text_size: self.text_size().to_string(),
         };
         if let Err(e) = store(&path, &s) {

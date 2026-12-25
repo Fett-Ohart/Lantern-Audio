@@ -73,7 +73,7 @@ Section {
         id: renameBox
         objectName: "tuningrename"
         parent: list; y: list.height + 6; width: 320; padding: 14; modal: true; focus: true
-        background: Rectangle { radius: Math.min(tuned.t.radius, 10); color: tuned.t.popup; border.color: tuned.t.border }
+        background: Rectangle { radius: 10; color: tuned.t.popup; border.color: tuned.t.border }
         property real which: 0
         function ask() { which = tuned.used.id; field.text = tuned.used.name; err.text = ""; open(); field.forceActiveFocus(); field.selectAll() }
         function done() { err.text = DeviceHub.rename_tuning(which, field.text); if (err.text === "") close() }
@@ -85,7 +85,7 @@ Section {
                 objectName: "tuningrename:field"
                 width: 290; height: 34; maximumLength: 40
                 font.pixelSize: 14; font.family: Theme.font; color: tuned.t.text; selectByMouse: true
-                background: Rectangle { radius: Math.min(tuned.t.radius, 8); color: tuned.t.panel2; border.color: field.activeFocus ? tuned.t.accent : tuned.t.border }
+                background: Rectangle { radius: 8; color: tuned.t.panel2; border.color: field.activeFocus ? tuned.t.accent : tuned.t.border }
                 onAccepted: renameBox.done()
             }
             Txt { id: err; objectName: "tuningrename:error"; visible: text !== ""; color: tuned.t.danger; width: 290; wrapMode: Text.WordWrap; font.pixelSize: 12 }
@@ -98,7 +98,7 @@ Section {
         id: deleteBox
         objectName: "tuningdelete"
         parent: list; y: list.height + 6; width: 320; padding: 14; modal: true; focus: true
-        background: Rectangle { radius: Math.min(tuned.t.radius, 10); color: tuned.t.popup; border.color: tuned.t.border }
+        background: Rectangle { radius: 10; color: tuned.t.popup; border.color: tuned.t.border }
         contentItem: Column {
             spacing: 10
             Txt { text: tuned.used ? qsTr("Delete “") + tuned.used.name + "”?" : ""; font.weight: Font.DemiBold; font.pixelSize: 14; width: 290; elide: Text.ElideRight }

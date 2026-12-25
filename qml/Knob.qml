@@ -82,7 +82,7 @@ Item {
         property real p: k.pos
         property color accent: k.t.accent
         property color track: k.t.track
-        property color cap: k.t.metal ? "#c9c5bc" : (k.t.light ? "#f4f6f9" : k.t.panel2)
+        property color cap: k.t.light ? "#f4f6f9" : k.t.panel2
         onPChanged: requestPaint()
         onAccentChanged: requestPaint()
         onTrackChanged: requestPaint()
@@ -204,12 +204,12 @@ Item {
             margins: 8
             onOpened: { field.text = k.text(k.value).replace(/^L /, "-").replace(/^R /, ""); field.selectAll(); field.forceActiveFocus() }
             onClosed: k.forceActiveFocus()
-            background: Rectangle { color: k.t.panel; border.color: k.t.accent; radius: Math.min(k.t.radius, 10) }
+            background: Rectangle { color: k.t.panel; border.color: k.t.accent; radius: 10 }
             contentItem: Column {
                 spacing: 8
                 Txt { text: k.label || k.spec.label || ""; font.pixelSize: 12; font.weight: Font.DemiBold }
                 Rectangle {
-                    width: 150; height: 30; radius: Math.min(k.t.radius, 8); color: k.t.well; border.color: field.bad ? k.t.danger : k.t.border
+                    width: 150; height: 30; radius: 8; color: k.t.well; border.color: field.bad ? k.t.danger : k.t.border
                     TextInput {
                         id: field
                         objectName: "knobfield"

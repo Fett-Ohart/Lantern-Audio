@@ -53,7 +53,7 @@ Item {
                 Keys.onSpacePressed: page.tab = index
                 Keys.onReturnPressed: page.tab = index
                 Keys.onEnterPressed: page.tab = index
-                Txt { text: modelData; font.pixelSize: 14; font.weight: Font.DemiBold; caps: true; color: page.tab === index ? page.t.accent : page.t.dim
+                Txt { text: modelData; font.pixelSize: 14; font.weight: Font.DemiBold; color: page.tab === index ? page.t.accent : page.t.dim
                     MouseArea { anchors.fill: parent; anchors.margins: -6; cursorShape: Qt.PointingHandCursor; onClicked: page.tab = index }
                     // Keyboard focus ring round the tab and its underline.
                     Rectangle {

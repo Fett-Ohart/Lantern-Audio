@@ -429,7 +429,7 @@ ApplicationWindow {
         anchors.margins: window.shadow
         Rectangle {
             anchors.fill: parent
-            gradient: Gradient { GradientStop { position: 0; color: window.t.bg } GradientStop { position: 1; color: window.t.bg2 } }
+            color: window.t.bg
         }
         Rectangle { visible: window.simple; anchors.fill: parent; color: Look.c.bg }
 
@@ -446,144 +446,16 @@ ApplicationWindow {
             onRecordPicked: window.openAdvanced(8)
         }
 
-        // Left rail (Advanced)
-        Rectangle {
+        // The Advanced view's.
+        AdvancedRail {
             id: rail
+            objectName: "rail"
             visible: !window.simple
-            width: 76; height: parent.height
-            color: window.t.rail
-            border.color: window.t.light ? window.t.border : "transparent"
-            Rectangle { visible: window.t.glow; anchors.right: parent.right; width: 1; height: parent.height; color: window.t.border }
-            Icon { name: "lantern"; color: window.t.accent; width: 26; height: 26; anchors.horizontalCenter: parent.horizontalCenter; y: 14 }
-            // With our own title bar, the top of the rail moves the window too.
-            Item {
-                visible: window.ownBar
-                width: parent.width; height: 50
-                DragHandler { target: null; onActiveChanged: if (active) window.startSystemMove() }
-                TapHandler { onDoubleTapped: window.maximizeButton() }
-            }
-            Column {
-                id: navCol
-                // The page buttons sit between the Lantern mark and the buttons at
-                // the foot of the rail. In a short window they get a little smaller
-                // and closer together, so Settings is never cut off or covered.
-                readonly property int count: navRep.model.length
-                readonly property real room: rail.height - y - railFoot.height - railFoot.anchors.bottomMargin - 10
-                readonly property bool squeezed: room < count * 56 + (count - 1) * 10
-                readonly property int itemSize: squeezed ? Math.max(36, Math.min(56, Math.floor((room - (count - 1) * 4) / count))) : 56
-                anchors.horizontalCenter: parent.horizontalCenter; y: 56; spacing: squeezed ? 4 : 10
-                Repeater {
-                    id: navRep
-                    // [icon, name, page number]. Link sits after Routing; its page
-                    // number comes after Settings so older page numbers stay put.
-                    model: [["mixer", qsTr("Mixer"), 0], ["device", qsTr("Devices"), 1], ["strip", qsTr("Channel"), 2], ["mic", qsTr("Mic"), 3], ["headphones", qsTr("Headphones"), 4], ["route", qsTr("Routing"), 5], ["record", qsTr("Recording and sounds"), 8], ["link", qsTr("Lantern Link"), 7], ["gear", qsTr("Settings"), 6], ["flask", qsTr("Experimental"), 9]]
-                    Rectangle {
-                        id: navItem
-                        required property var modelData
-                        required property int index
-                        readonly property int pageNo: modelData[2]
-                        readonly property bool on: pageNo === window.page
-                        objectName: "nav:" + pageNo
-                        width: 56; height: navCol.itemSize
-                        radius: window.t.metal ? 6 : (window.t.glow ? Math.min(18, height / 2 - 4) : Math.min(window.t.radius + 6, 28, height / 2))
-                        color: on ? window.t.navOn
-                                  : (navArea.containsMouse ? Qt.alpha(window.t.text, 0.06) : "transparent")
-                        border.color: on && window.t.metal ? window.t.accent : "transparent"
-                        border.width: on && window.t.metal ? 1 : 0
-                        Rectangle { visible: navItem.on && !window.t.metal; width: 3; height: 26; radius: 2; color: window.t.accent; anchors.verticalCenter: parent.verticalCenter; x: -10 }
-                        // The page's name stands under its icon; a short window has
-                        // room for the icon only, and the name shows on hover.
-                        readonly property bool named: height >= 50
-                        Icon { anchors.horizontalCenter: parent.horizontalCenter; y: navItem.named ? 7 : (navItem.height - height) / 2; name: navItem.modelData[0]; width: navItem.named ? 25 : Math.min(28, navItem.height - 16); height: width; lw: 1.8; color: navItem.on ? window.t.accent : window.t.dim }
-                        Txt {
-                            objectName: "navname"
-                            visible: navItem.named
-                            anchors.horizontalCenter: parent.horizontalCenter; y: navItem.height - height - 5
-                            width: 74; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
-                            // A longer word, or Console's capitals, get a little smaller rather than cut.
-                            fontSizeMode: Text.HorizontalFit; minimumPixelSize: 8
-                            font.pixelSize: 11; font.letterSpacing: 0; text: navItem.pageNo === 8 ? qsTr("Recording") : navItem.modelData[1]
-                            color: navItem.on ? window.t.accent : window.t.dim
-                        }
-                        MouseArea { id: navArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: window.page = navItem.pageNo }
-                        Tip { area: navArea; text: navItem.named ? "" : navItem.modelData[1]; x: navItem.width + 10; y: (navItem.height - height) / 2 }
-                        // Tab reaches each page button, Space or Enter opens it. The
-                        // ring shows only with keyboard focus (a click doesn't focus).
-                        activeFocusOnTab: true
-                        Accessible.role: Accessible.PageTab
-                        Accessible.name: navItem.modelData[1]
-                        Accessible.selected: navItem.on
-                        Accessible.onPressAction: window.page = navItem.pageNo
-                        Keys.onSpacePressed: window.page = navItem.pageNo
-                        Keys.onReturnPressed: window.page = navItem.pageNo
-                        Keys.onEnterPressed: window.page = navItem.pageNo
-                        Rectangle {
-                            visible: navItem.activeFocus; anchors.fill: parent; anchors.margins: -3; radius: navItem.radius + 3
-                            color: "transparent"; border.width: 1; border.color: window.t.accent
-                        }
-                    }
-                }
-            }
-            Column {
-                id: railFoot
-                anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 14; spacing: 12
-                // Hide to the tray: the way to "minimize to tray" on desktops
-                // that don't tell apps about their own minimize button.
-                Rectangle {
-                    id: hideButton
-                    objectName: "hidebutton"
-                    visible: window.trayWorks && !window.ownBar
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    width: 40; height: 40; radius: 12
-                    color: hideArea.containsMouse ? Qt.alpha(window.t.text, 0.06) : "transparent"
-                    Icon { anchors.centerIn: parent; name: "tray"; width: 22; height: 22; lw: 1.8; color: hideArea.containsMouse ? window.t.accent : window.t.faint }
-                    MouseArea { id: hideArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: window.hideToTray() }
-                    Tip { area: hideArea; text: qsTr("Hide to the tray") }
-                    activeFocusOnTab: true
-                    Accessible.role: Accessible.Button
-                    Accessible.name: qsTr("Hide to the tray")
-                    Accessible.onPressAction: window.hideToTray()
-                    Keys.onSpacePressed: window.hideToTray()
-                    Keys.onReturnPressed: window.hideToTray()
-                    Keys.onEnterPressed: window.hideToTray()
-                    Rectangle {
-                        visible: hideButton.activeFocus; anchors.fill: parent; anchors.margins: -3; radius: hideButton.radius + 3
-                        color: "transparent"; border.width: 1; border.color: window.t.accent
-                    }
-                }
-                // Recording, or keeping a replay: shown on every page, and a
-                // click goes to where it's turned off.
-                Rectangle {
-                    id: recBadge
-                    objectName: "recbadge"
-                    visible: Recording.recording || Recording.replaying
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    width: 66; height: 24; radius: 12
-                    readonly property color tone: Recording.recording ? window.t.danger : window.t.accent
-                    readonly property string what: Recording.recording ? qsTr("Recording") : qsTr("Instant replay is on")
-                    color: Qt.alpha(tone, 0.2)
-                    Rectangle { x: 8; anchors.verticalCenter: parent.verticalCenter; width: 8; height: 8; radius: 4; color: recBadge.tone }
-                    Txt { x: 20; width: 42; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 11; color: recBadge.tone; elide: Text.ElideRight
-                        text: Recording.recording ? Math.floor(Recording.seconds / 60) + ":" + String(Recording.seconds % 60).padStart(2, "0") : qsTr("Replay") }
-                    MouseArea { id: recArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: window.page = 8 }
-                    Tip { area: recArea; text: recBadge.what }
-                    activeFocusOnTab: true
-                    Accessible.role: Accessible.Button
-                    Accessible.name: what
-                    Accessible.onPressAction: window.page = 8
-                    Keys.onSpacePressed: window.page = 8
-                    Keys.onReturnPressed: window.page = 8
-                    Keys.onEnterPressed: window.page = 8
-                    Rectangle { visible: recBadge.activeFocus; anchors.fill: parent; anchors.margins: -3; radius: 15; color: "transparent"; border.width: 1; border.color: window.t.accent }
-                }
-                Rectangle {
-                    objectName: "demobadge"
-                    visible: settings.demo
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    width: 60; height: 22; radius: 11; color: Qt.alpha(window.t.accent2, 0.2)
-                    Txt { anchors.centerIn: parent; text: qsTr("Demo"); font.pixelSize: 11; color: window.t.accent2 }
-                }
-            }
+            height: parent.height; page: window.page
+            wide: root.width >= 1400
+            win: window; demo: settings.demo
+            canHide: window.trayWorks && !window.ownBar
+            onPicked: (n) => window.page = n
         }
 
         MicGone {
@@ -639,7 +511,12 @@ ApplicationWindow {
             ChannelPage { anchors.fill: parent; visible: window.openPage === 2; demo: settings.demo }
             MicPage { id: micPage; anchors.fill: parent; visible: window.openPage === 3; onScreen: visible && window.visible && window.drawn; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
             HeadphonesPage { id: headphonesPage; onOpenChannel: { if (MixState.selected < 2) MixState.selected = 6; window.page = 2 } anchors.fill: parent; visible: window.openPage === 4; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
-            RoutingPage { anchors.fill: parent; visible: window.openPage === 5; demo: settings.demo }
+            WhoHearsPage {
+                objectName: "whohears"
+                anchors.fill: parent; visible: window.openPage === 5; demo: settings.demo
+                asBoxes: settings.who_boxes
+                onViewPicked: (boxes) => { settings.who_boxes = boxes; settings.save() }
+            }
             SettingsPage {
                 id: settingsPage
                 anchors.fill: parent; visible: window.openPage === 6
@@ -765,7 +642,7 @@ ApplicationWindow {
                 anchors.bottom: parent.bottom; anchors.bottomMargin: 20
                 width: Math.min(parent.width - 48, 460)
                 height: askCol.height + 28
-                radius: Math.min(window.t.radius, 12)
+                radius: 12
                 color: window.t.bg; border.color: window.t.accent
                 Column {
                     id: askCol
@@ -805,7 +682,7 @@ ApplicationWindow {
                 anchors.top: parent.top; anchors.topMargin: 20
                 width: Math.min(parent.width - 48, 460)
                 height: closeBlockedText.height + 28
-                radius: Math.min(window.t.radius, 12)
+                radius: 12
                 color: window.t.bg; border.color: window.t.danger
                 Txt {
                     id: closeBlockedText
@@ -837,7 +714,7 @@ ApplicationWindow {
                 anchors.bottom: parent.bottom; anchors.bottomMargin: phantomAsk.visible ? phantomAsk.height + 32 : 20
                 width: Math.min(parent.width - 48, noticeText.implicitWidth + 64)
                 height: noticeText.height + 24
-                radius: Math.min(window.t.radius, 12)
+                radius: 12
                 color: window.t.bg; border.color: window.t.danger
                 Txt {
                     id: noticeText

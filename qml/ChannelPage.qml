@@ -41,7 +41,7 @@ Flickable {
                     readonly property bool on: index === page.sel
                     objectName: "chanrow:" + index
                     visible: !MixState.gone[index]
-                    width: 204; height: 44; radius: Math.min(page.t.radius, 10)
+                    width: 204; height: 44; radius: 10
                     color: on ? Qt.alpha(page.t.accent, 0.14)
                               : (rowArea.containsMouse ? Qt.alpha(page.t.text, 0.05) : "transparent")
                     Rectangle { x: 12; anchors.verticalCenter: parent.verticalCenter; width: 10; height: 10; radius: 5; color: page.t.chan[row.colorSlot % page.t.chan.length] }
@@ -80,7 +80,7 @@ Flickable {
             font.pixelSize: 15; font.family: Theme.font
             color: page.t.text
             selectByMouse: true
-            background: Rectangle { radius: Math.min(page.t.radius, 8); color: page.t.panel2; border.color: nameField.activeFocus ? page.t.accent : page.t.border }
+            background: Rectangle { radius: 8; color: page.t.panel2; border.color: nameField.activeFocus ? page.t.accent : page.t.border }
             // The channel being renamed, kept apart from the picked one, so a
             // new name never lands on the next channel picked (the project owner saw that).
             // The box's text is set here, not bound, so typing can't break it.
@@ -148,7 +148,6 @@ Flickable {
                 }
             }
         }
-        Txt { x: 20; y: 150; visible: page.t.scribble; text: qsTr("The Console style uses one colour for every strip."); color: page.t.faint; font.pixelSize: 11 }
 
         // Faders
         Txt { x: 20; y: 176; text: qsTr("Levels"); color: page.t.dim; font.pixelSize: 12 }
@@ -158,13 +157,12 @@ Flickable {
                 spacing: 6
                 Fader {
                     objectName: "chfader:you"
-                    value: page.c.you; icon: "you"; muted: page.c.youMuted || page.quiet.charAt(0) === "1"; chan: page.cc
+                    value: page.c.you; icon: "you"; muted: page.c.youMuted || page.quiet.charAt(0) === "1"
                     label: page.c.name + qsTr(", your mix")
                     buttonTip: MixState.muteTip(page.c.name, "you", muted, page.sel === 1 && !({ on: MixState.mineOn, v: MixState.routed(0, 1) }).v)
                     onMoved: (v) => MixState.setLevel(page.sel, "you", v)
                     onMuteToggled: MixState.toggleHear(page.sel)
                 }
-                Txt { anchors.horizontalCenter: parent.horizontalCenter; text: qsTr("Your mix"); font.pixelSize: 11; color: page.t.dim }
                 Txt { anchors.horizontalCenter: parent.horizontalCenter; text: Math.round(page.c.you * 100) + "%"; font.pixelSize: 12; font.weight: Font.DemiBold }
             }
             Item {
@@ -196,13 +194,12 @@ Flickable {
                 spacing: 6
                 Fader {
                     objectName: "chfader:stream"
-                    value: page.c.stream; icon: "stream"; muted: page.c.streamMuted || page.quiet.charAt(0) === "1"; chan: page.cc
+                    value: page.c.stream; icon: "stream"; muted: page.c.streamMuted || page.quiet.charAt(0) === "1"
                     label: page.c.name + qsTr(", stream mix")
                     buttonTip: MixState.muteTip(page.c.name, "stream", muted, false)
                     onMoved: (v) => MixState.setLevel(page.sel, "stream", v)
                     onMuteToggled: MixState.toggleMute(page.sel, "stream")
                 }
-                Txt { anchors.horizontalCenter: parent.horizontalCenter; text: qsTr("Stream mix"); font.pixelSize: 11; color: page.t.dim }
                 Txt { anchors.horizontalCenter: parent.horizontalCenter; text: Math.round(page.c.stream * 100) + "%"; font.pixelSize: 12; font.weight: Font.DemiBold }
             }
         }
@@ -241,7 +238,7 @@ Flickable {
                         required property int index
                         readonly property bool on: page.quiet.charAt(index + 1) === "1"
                         objectName: "muteonly:" + index
-                        width: onlyText.implicitWidth + 14; height: 24; radius: Math.min(page.t.radius, 8)
+                        width: onlyText.implicitWidth + 14; height: 24; radius: 8
                         color: on ? Qt.alpha(page.t.danger, 0.22) : "transparent"; border.color: on ? page.t.danger : page.t.border
                         Txt { id: onlyText; anchors.centerIn: parent; text: only.modelData; font.pixelSize: 11; color: only.on ? page.t.danger : page.t.dim }
                         function flip() { MixState.setOnly(page.sel, index + 1) }
@@ -266,7 +263,7 @@ Flickable {
             Item { width: 1; height: 4 }
             Txt { text: qsTr("Apps sending sound here"); color: page.t.dim; font.pixelSize: 12 }
             Rectangle {
-                width: 240; height: 110; radius: Math.min(page.t.radius, 8); color: page.t.well; border.color: page.t.border
+                width: 240; height: 110; radius: 8; color: page.t.well; border.color: page.t.border
                 Column {
                     x: 10; y: 8; spacing: 4
                     Repeater {
@@ -318,7 +315,7 @@ Flickable {
             x: 610; y: 176; spacing: 6; width: detail.width - 630
             Txt { text: qsTr("Goes to"); color: page.t.dim; font.pixelSize: 12 }
             Txt { visible: page.c.main; width: parent.width; wrapMode: Text.WordWrap; color: page.t.faint; font.pixelSize: 12
-                text: qsTr("Main Out isn't sent to a mix itself: it's the sum of what you tick on the Routing page. You hear Your mix on the listening device you pick on the Mixer page.") }
+                text: qsTr("Main Out isn't sent to a mix itself: it's the sum of what you switch on under Who hears what. You hear Your mix on the listening device you pick on the Mixer page.") }
             Repeater {
                 model: page.c.main ? 0 : MixState.routes
                 Row {

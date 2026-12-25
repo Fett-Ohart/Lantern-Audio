@@ -222,7 +222,7 @@ Flickable {
                         width: 180; height: 32; maximumLength: 24; anchors.verticalCenter: parent.verticalCenter
                         text: page.changing >= 0 && page.pads[page.changing] ? page.pads[page.changing].name : ""
                         font.pixelSize: 13; font.family: Theme.font; color: page.t.text; selectByMouse: true
-                        background: Rectangle { radius: Math.min(page.t.radius, 8); color: page.t.panel2; border.color: padName.activeFocus ? page.t.accent : page.t.border }
+                        background: Rectangle { radius: 8; color: page.t.panel2; border.color: padName.activeFocus ? page.t.accent : page.t.border }
                         onEditingFinished: if (page.changing >= 0) Recording.name_sound(page.changing, text)
                     }
                     FxSlider {

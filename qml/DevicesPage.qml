@@ -264,7 +264,7 @@ Flickable {
         objectName: "devicerename"
         parent: page; width: 340; padding: 14; modal: true; focus: true
         x: (page.width - width) / 2; y: Math.max(24, page.height / 3 - height / 2)
-        background: Rectangle { radius: Math.min(page.t.radius, 10); color: page.t.popup; border.color: page.t.border }
+        background: Rectangle { radius: 10; color: page.t.popup; border.color: page.t.border }
         // The card can go while this is open (unplugged), so what it needs
         // is kept here.
         property string which: ""
@@ -279,7 +279,7 @@ Flickable {
                 objectName: "devicerename:field"
                 width: 310; height: 34; maximumLength: 40; placeholderText: nameBox.model
                 font.pixelSize: 14; font.family: Theme.font; color: page.t.text; placeholderTextColor: page.t.faint; selectByMouse: true
-                background: Rectangle { radius: Math.min(page.t.radius, 8); color: page.t.panel2; border.color: field.activeFocus ? page.t.accent : page.t.border }
+                background: Rectangle { radius: 8; color: page.t.panel2; border.color: field.activeFocus ? page.t.accent : page.t.border }
                 onAccepted: nameBox.done()
             }
             Txt { id: err; objectName: "devicerename:error"; visible: text !== ""; color: page.t.danger; width: 310; wrapMode: Text.WordWrap; font.pixelSize: 12 }

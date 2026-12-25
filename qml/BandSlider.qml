@@ -52,7 +52,7 @@ Item {
             height: Math.abs(parent.height * (bs.pos - 0.5))
         }
         Rectangle {
-            width: 16; height: 8; radius: Theme.c.capRadius; x: -6
+            width: 16; height: 8; radius: 5; x: -6
             y: slot.height * (1 - bs.pos) - 4
             color: bs.t.cap; border.color: bs.t.border
         }

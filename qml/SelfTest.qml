@@ -122,20 +122,8 @@ Item {
         return 0.2126 * ch(k.r) + 0.7152 * ch(k.g) + 0.0722 * ch(k.b)
     }
     function contrast(a, b) { var x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) }
-    // Every surface text sits on in a style: window, rail, cards (Console's
-    // metal ones too), insets and wells in cards, popups.
-    function surfaces(c) {
-        var out = { bg: c.bg, bg2: c.bg2, rail: c.rail }
-        var cards = c.metal ? ["#44484e", "#3a3d42", "#2e3034", "#26282b", c.panel] : [over(c.panel, c.bg), over(c.panel, c.bg2)]
-        for (var i = 0; i < cards.length; i++) {
-            out["card" + i] = cards[i]
-            out["inset in card" + i] = over(c.panel2, cards[i])
-            out["well in card" + i] = over(c.well, cards[i])
-        }
-        out["inset on bg"] = over(c.panel2, c.bg); out["inset on bg2"] = over(c.panel2, c.bg2)
-        out.popup = c.light ? over(c.panel, c.bg) : (c.glow ? "#1a1f45" : c.bg2)
-        return out
-    }
+    // Every surface text sits on in a style.
+    function surfaces(c) { return { window: c.bg, rail: c.rail, card: c.panel, inset: c.panel2, well: c.well, button: c.navOn, popup: c.popup } }
     property string pairCode: ""
     property string wrongCode: ""
     function step(name, fn) { steps.push({ name: name, fn: fn }) }
@@ -461,7 +449,7 @@ Item {
             wait(); wait()
             langLook("simple " + p); shot("lang-simple-" + p)
         })(e)
-        step("", function () { win.showView(true); win.page = 0; pageItem(0).tab = 1 })
+        step("", function () { win.showView(true); win.page = 0 })
         wait(); langLook("mixer routing")
         step("", function () { win.page = 3; pageItem(3).tab = 1 })
         wait(); langLook("mic lighting")
@@ -498,7 +486,6 @@ Item {
                 }
                 check(name + ": text on an accent button reaches 4.5:1", st.contrast(c.onAccent, c.accent) >= 4.5)
             }
-            check("Daylight's dim text is the darker grey", Theme.styles.daylight.dim === "#4a5767", Theme.styles.daylight.dim)
         })
 
         // Every page in every style, with screenshots
@@ -519,7 +506,7 @@ Item {
                             wait(); wait()
                             step("lighting tab in " + style, function () {
                                 check(style + ": light ring preview shows", shown(find("lightring")))
-                                // Console's capitals made the longer knob titles too wide to fit.
+                                // A longer title mustn't be cut.
                                 var cut = ["light.brightness", "light.speed", "light.meter_sensitivity", "light.sleep_brightness"]
                                     .filter(function (k) { return findIn(find("knob:" + k), "knobtitle").truncated })
                                 check(style + ": light knob titles fit", cut.length === 0, cut.join(", "))
@@ -842,38 +829,40 @@ Item {
         step("", function () { win.width = st.sizeBefore[0]; win.height = st.sizeBefore[1] })
         wait()
 
-        // Routing shared between the Routing page and the mixer
+        // Routing shared between Who hears what and the mixer
         step("", function () { win.page = 5 })
         wait()
         step("routing", function () {
             var before = MixState.routed(2, 3)
             var cell = findIn(st.pageItem(5), "route:2:3")
             cell.flip()
-            check("ticking a box on the Routing page changes the route", MixState.routed(2, 3) === !before)
+            check("ticking a box on Who hears what changes the route", MixState.routed(2, 3) === !before)
             var mixCell = findIn(find("mixerrouting"), "route:2:3")
             check("the mixer's routing grid shows the same tick", mixCell.active === !before)
             mixCell.flip()
-            check("unticking under the mixer shows on the Routing page", cell.active === before)
+            check("unticking under the mixer shows on Who hears what", cell.active === before)
+            var map = find("whohears")
+            check("Who hears what opens as a map", shown(find("whomap")) && !shown(find("whoboxes")))
+            find("whochan:3").go()
+            check("pressing a channel picks it", map.chan === 3 && find("whochan:3").Accessible.checked && !find("whochan:5").Accessible.checked)
+            var had = MixState.routed(2, 3), voice = find("who:2")
+            voice.flip()
+            check("pressing who should hear it switches just that", MixState.routed(2, 3) === !had && voice.on === !had && cell.active === !had)
+            voice.Keys.spacePressed(null)
+            check("Space on it switches it back", MixState.routed(2, 3) === had && voice.Accessible.checked === had)
+            check("a channel says who hears it", find("whochan:3").Accessible.description.indexOf(MixState.whoNames[0]) > 0, find("whochan:3").Accessible.description)
+            find("whoview:1").go()
+            check("the tick boxes show, and that's remembered", shown(find("whoboxes")) && !shown(find("whomap")) && win.saved.who_boxes)
+            find("whoview:0").go()
+            check("and the map again", shown(find("whomap")) && !win.saved.who_boxes)
+            MixState.setGone(8, true)
+            check("a channel taken away isn't on the map", map.shownChans.length === 7 && !find("whochan:8"))
+            MixState.setGone(8, false)
             MixState.setRouted(0, 0, true)
             check("Main Out can't be routed into a mix", MixState.routes.get(0).on.length === 8)
             win.page = 0
         })
         wait(); wait()
-        step("", function () {
-            st.pageItem(0).tab = 1
-            findIn(find("mixerrouting"), "route:2:3").forceActiveFocus(Qt.TabFocusReason)
-            var tab = find("mixertab:0")
-            var p = tab.mapToItem(null, tab.width / 2, 8)
-            diagnostics.drag(p.x, p.y, p.x, p.y, 1)
-        })
-        wait(); wait()
-        step("", function () {
-            check("a mouse click on the mixer's Apps tab shows it", st.pageItem(0).tab === 0)
-            check("and keyboard focus leaves the hidden routing grid", !findIn(find("mixerrouting"), "route:2:3").activeFocus
-                  && win.activeFocusItem !== null && win.activeFocusItem.visible, win.activeFocusItem)
-            st.pageItem(0).tab = 1
-        })
-
         // Sound devices (stage 5), with a pretend PipeWire: the switch in
         // Settings, the restart prompt, the listening device, apps, routing,
         // renames, default outputs, and turning it all off again.
@@ -948,7 +937,7 @@ Item {
             find("micgone").demo = true
         })
         step("second port routing", function () {
-            check("the Routing page offers the Studio's second port on either computer", find("routingport").found && find("routingport:out") !== null)
+            check("Who hears what offers the Studio's second port on either computer", find("whoport").found && find("whoport:out") !== null)
             var p = JSON.parse(SoundHub.port_json)
             check("the Studio's second port is found in the computer's sound", p.found && p.outMix === -1 && p.inChannel === -1 && !p.echo, SoundHub.port_json)
             SoundHub.pick_port_out(4)
@@ -977,7 +966,7 @@ Item {
         step("", function () { SoundHub.pick_port_out(4); win.page = 5 })
         wait()
         step("", function () {
-            check("the Routing page shows the second port outside demo mode", shown(find("routingport")) && find("routingport:out").currentText === "Recording 3")
+            check("Who hears what shows the second port outside demo mode", shown(find("whoport")) && find("whoport:out").currentText === "Recording 3")
             st.pageItem(5).contentY = st.pageItem(5).contentHeight - st.pageItem(5).height
         })
         shot("midnight-routing-second-port")
@@ -988,7 +977,7 @@ Item {
         step("", function () { st.pageItem(6).contentY = 0 })
 
         // The mixer's listening device and apps
-        step("", function () { win.page = 0; st.pageItem(0).tab = 0 })
+        step("", function () { win.page = 0 })
         waitFor("the mixer lists the apps playing sound", function () { return MixState.liveApps.length === 4 && shown(find("appchannel:0")) },
                 function () { return SoundHub.apps_json })
         step("listening device and apps", function () {
@@ -1494,7 +1483,7 @@ Item {
         wait()
         step("link page", function () {
             var nav5 = find("nav:5"), nav7 = find("nav:7"), nav6 = find("nav:6")
-            check("Link sits in the side menu right after Routing", nav7 && nav5.y < nav7.y && nav7.y < nav6.y,
+            check("Link sits in the side menu right before Settings", nav7 && nav5.y < nav7.y && nav7.y < nav6.y,
                   nav5.y + " " + (nav7 ? nav7.y : "none") + " " + nav6.y)
             check("the Link page shows", shown(st.pageItem(7)) && st.pageItem(7).width > 500)
             check("demo mode starts the pretend copies", LinkHub.running)
@@ -3989,7 +3978,7 @@ Item {
         // Icons and font (Solar and Manrope, the project owner's picks)
         step("icons and font", function () {
             win.page = 6
-            check("every style uses Manrope", Theme.order.every(function (n) { return Theme.styles[n].font === "Manrope" }) && Theme.font === "Manrope")
+            check("the app uses Manrope", Theme.font === "Manrope")
             check("Manrope is installed with the app", Qt.fontFamilies().indexOf("Manrope") >= 0)
             var names = ["mixer", "device", "strip", "mic", "headphones", "route", "gear", "you", "you-off", "stream",
                          "stream-off", "link", "unlink", "lock", "chev", "on", "off", "drag", "tray"]
@@ -4029,9 +4018,9 @@ Item {
         wait(); wait()
         step("", function () {
             check("smallest window size works", root.width === win.minimumWidth && root.height === win.minimumHeight, root.width + "x" + root.height)
-            var gear = find("nav:6"), badge = find("demobadge")
+            var gear = find("nav:9"), badge = find("demobadge")
             var bottom = gear.mapToItem(root, 0, gear.height).y
-            check("the Settings button fits the side rail in the smallest window", bottom <= root.height
+            check("the last page button fits the side rail in the smallest window", bottom <= root.height
                   && (!badge.visible || bottom + 4 <= badge.mapToItem(root, 0, 0).y), bottom + " / " + badge.mapToItem(root, 0, 0).y)
             win.page = 2
         })
@@ -4055,8 +4044,8 @@ Item {
         wait(); wait()
         step("", function () {
             check("large window works", root.width === 1920)
-            check("a tall window keeps the side rail's full size", find("nav:6").height === 56)
-            check("each page's name stands under its icon", [0, 1, 2, 3, 4, 5, 6, 7].every((n) => { const t = findIn(find("nav:" + n), "navname"); return t && t.visible && !t.truncated }))
+            check("a tall window keeps the side rail's full size", find("nav:6").height === 42)
+            check("each page's name stands beside its drawing", [0, 1, 2, 3, 4, 5, 6, 7].every((n) => { const t = findIn(find("nav:" + n), "navname"); return t && t.visible && !t.truncated }))
             win.width = 1464; win.height = 840
         })
         wait()

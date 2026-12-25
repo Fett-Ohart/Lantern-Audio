@@ -44,7 +44,7 @@ Item {
         id: gear
         objectName: "profilemenu:open"
         x: parent.width - 32; width: 32; height: parent.height
-        radius: Math.min(root.t.radius, 8)
+        radius: 8
         color: gearArea.containsMouse ? root.t.panel2 : "transparent"
         border.color: gearArea.containsMouse || menu.visible ? root.t.accent : root.t.border
         Icon { name: "gear"; color: root.t.dim; width: 18; height: 18; anchors.centerIn: parent }
@@ -87,8 +87,8 @@ Item {
         // ring or answers Enter. Down or Tab then reaches the first item.
         onOpened: if (byKey) root.moveInMenu(-1, 1); else menu.contentItem.forceActiveFocus()
         onClosed: if (byKey) gear.forceActiveFocus(Qt.TabFocusReason)
-        x: root.width - width; y: -height - 6; width: 260; padding: 6
-        background: Rectangle { radius: Math.min(root.t.radius, 10); color: root.t.light ? root.t.panel : root.t.bg2; border.color: root.t.border }
+        x: root.width - width; y: root.height + 6; width: 260; padding: 6
+        background: Rectangle { radius: 10; color: root.t.light ? root.t.panel : Theme.c.popup; border.color: root.t.border }
         contentItem: Column {
             spacing: 2
             Keys.onPressed: (e) => {
@@ -173,9 +173,9 @@ Item {
         property string mode: ""
         property string heading: ""
         property string hint: ""
-        x: root.width - width; y: -height - 6; width: 320; padding: 14
+        x: root.width - width; y: root.height + 6; width: 320; padding: 14
         modal: true; focus: true
-        background: Rectangle { radius: Math.min(root.t.radius, 10); color: root.t.light ? root.t.panel : root.t.bg2; border.color: root.t.border }
+        background: Rectangle { radius: 10; color: root.t.light ? root.t.panel : Theme.c.popup; border.color: root.t.border }
         function ask(m, h, tip, start) {
             mode = m; heading = h; hint = tip; field.text = start; err.text = ""
             open(); field.forceActiveFocus(); field.selectAll()
@@ -198,7 +198,7 @@ Item {
                 width: 290; height: 34; maximumLength: 40
                 font.pixelSize: 14; font.family: Theme.font
                 color: root.t.text; selectByMouse: true
-                background: Rectangle { radius: Math.min(root.t.radius, 8); color: root.t.panel2; border.color: field.activeFocus ? root.t.accent : root.t.border }
+                background: Rectangle { radius: 8; color: root.t.panel2; border.color: field.activeFocus ? root.t.accent : root.t.border }
                 onAccepted: nameBox.done()
             }
             Txt { id: err; objectName: "profilename:error"; visible: text !== ""; color: root.t.danger; width: 290; wrapMode: Text.WordWrap; font.pixelSize: 12 }
@@ -218,9 +218,9 @@ Item {
         // The profile to delete: the one in use, or another one.
         property string target: ""
         function ask(name) { target = name; open() }
-        x: root.width - width; y: -height - 6; width: 320; padding: 14
+        x: root.width - width; y: root.height + 6; width: 320; padding: 14
         modal: true; focus: true
-        background: Rectangle { radius: Math.min(root.t.radius, 10); color: root.t.light ? root.t.panel : root.t.bg2; border.color: root.t.border }
+        background: Rectangle { radius: 10; color: root.t.light ? root.t.panel : Theme.c.popup; border.color: root.t.border }
         contentItem: Column {
             spacing: 10
             Txt { text: qsTr("Delete “") + confirmDelete.target + "”?"; font.weight: Font.DemiBold; font.pixelSize: 14; width: 290; elide: Text.ElideRight }
@@ -247,9 +247,9 @@ Item {
         id: othersBox
         objectName: "profileothers"
         readonly property var others: root.names.filter(n => n !== root.active)
-        x: root.width - width; y: -height - 6; width: 320; padding: 14
+        x: root.width - width; y: root.height + 6; width: 320; padding: 14
         modal: true; focus: true
-        background: Rectangle { radius: Math.min(root.t.radius, 10); color: root.t.light ? root.t.panel : root.t.bg2; border.color: root.t.border }
+        background: Rectangle { radius: 10; color: root.t.light ? root.t.panel : Theme.c.popup; border.color: root.t.border }
         function remove(name) { close(); confirmDelete.ask(name) }
         contentItem: Column {
             spacing: 8
@@ -292,9 +292,9 @@ Item {
     Popup {
         id: snapBox
         objectName: "snapshots"
-        x: root.width - width; y: -height - 6; width: 360; padding: 14
+        x: root.width - width; y: root.height + 6; width: 360; padding: 14
         modal: true; focus: true
-        background: Rectangle { radius: Math.min(root.t.radius, 10); color: root.t.light ? root.t.panel : root.t.bg2; border.color: root.t.border }
+        background: Rectangle { radius: 10; color: root.t.light ? root.t.panel : Theme.c.popup; border.color: root.t.border }
         // (Here and not in the row, which is gone once its snapshot is.)
         function remove(name) { closeSnaps.forceActiveFocus(); DeviceHub.delete_snapshot(name); if (root.snaps.length === 0) close() }
         function back(name) { close(); DeviceHub.go_back(name); root.say(DeviceHub.profile_message) }
@@ -350,8 +350,8 @@ Item {
     Popup {
         id: notePop
         objectName: "profilenote"
-        x: root.width - width; y: -height - 6; width: 300; padding: 12
-        background: Rectangle { radius: Math.min(root.t.radius, 10); color: root.t.light ? root.t.panel : root.t.bg2; border.color: root.t.accent }
+        x: root.width - width; y: root.height + 6; width: 300; padding: 12
+        background: Rectangle { radius: 10; color: root.t.light ? root.t.panel : Theme.c.popup; border.color: root.t.accent }
         contentItem: Txt { id: note; objectName: "profilenote:text"; width: 276; wrapMode: Text.WordWrap; font.pixelSize: 12 }
         Timer { id: noteTimer; interval: 7000; onTriggered: notePop.close() }
     }

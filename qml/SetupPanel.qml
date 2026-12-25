@@ -53,7 +53,7 @@ Column {
         width: sp.width; height: 32; maximumLength: 24
         placeholderText: qsTr("Name"); placeholderTextColor: sp.t.faint
         font.pixelSize: 13; font.family: Theme.font; color: sp.t.text; selectByMouse: true
-        background: Rectangle { radius: Math.min(sp.t.radius, 8); color: sp.t.panel2; border.color: field.activeFocus ? sp.t.accent : sp.t.border }
+        background: Rectangle { radius: 8; color: sp.t.panel2; border.color: field.activeFocus ? sp.t.accent : sp.t.border }
         onAccepted: sp.done()
         Keys.onEscapePressed: sp.ask = ""
     }

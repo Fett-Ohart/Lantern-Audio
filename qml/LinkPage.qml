@@ -95,7 +95,7 @@ Flickable {
                         font.pixelSize: 16; font.family: Theme.font; font.letterSpacing: 2
                         color: page.t.text
                         selectByMouse: true
-                        background: Rectangle { radius: Math.min(page.t.radius, 8); color: page.t.panel; border.color: codeField.activeFocus ? page.t.accent : page.t.border }
+                        background: Rectangle { radius: 8; color: page.t.panel; border.color: codeField.activeFocus ? page.t.accent : page.t.border }
                         onAccepted: pairBtn.clicked()
                     }
                     PillButton { id: pairBtn; objectName: "linkpair"; text: qsTr("Pair"); primary: true
@@ -382,7 +382,7 @@ Flickable {
                     validator: RegularExpressionValidator { regularExpression: /[0-9 -]{0,7}/ }
                     font.pixelSize: 16; font.family: Theme.font; font.letterSpacing: 2
                     color: page.t.text; selectByMouse: true
-                    background: Rectangle { radius: Math.min(page.t.radius, 8); color: page.t.panel; border.color: netCode.activeFocus ? page.t.accent : page.t.border }
+                    background: Rectangle { radius: 8; color: page.t.panel; border.color: netCode.activeFocus ? page.t.accent : page.t.border }
                     onAccepted: netPair.clicked()
                 }
                 PillButton { id: netPair; objectName: "linknetpair"; text: qsTr("Pair"); primary: true
@@ -405,7 +405,7 @@ Flickable {
                     width: 220; height: 32
                     placeholderText: qsTr("Or connect to an address"); placeholderTextColor: page.t.faint
                     font.pixelSize: 13; font.family: Theme.font; color: page.t.text; selectByMouse: true
-                    background: Rectangle { radius: Math.min(page.t.radius, 8); color: page.t.panel; border.color: netAddr.activeFocus ? page.t.accent : page.t.border }
+                    background: Rectangle { radius: 8; color: page.t.panel; border.color: netAddr.activeFocus ? page.t.accent : page.t.border }
                     onAccepted: netConnect.clicked()
                 }
                 PillButton { id: netConnect; objectName: "linknetconnect"; text: qsTr("Connect"); onClicked: LinkHub.net_connect(netAddr.text) }

@@ -160,7 +160,7 @@ Item {
     Rectangle {
         id: plot
         x: 34; y: 6; width: parent.width - 40; height: parent.height - 28
-        radius: Math.min(eq.t.radius, 10)
+        radius: 10
         color: eq.t.well
         border.color: eq.t.border
         clip: true

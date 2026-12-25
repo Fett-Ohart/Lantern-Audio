@@ -18,5 +18,5 @@ ToolTip {
     // Long ones wrap instead of making one line across the window.
     contentItem: Txt { text: tip.text; font.pixelSize: 12; wrapMode: Text.WordWrap; color: tip.t.text }
     contentWidth: Math.min(tm.advanceWidth + 4, 250)
-    background: Rectangle { radius: Math.min(tip.t.radius, 10); color: tip.t.popup; border.color: tip.t.border }
+    background: Rectangle { radius: 10; color: tip.t.popup; border.color: tip.t.border }
 }

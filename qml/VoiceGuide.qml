@@ -46,7 +46,7 @@ Column {
     }
 
     Rectangle {
-        width: parent.width; height: 132; radius: Math.min(guide.t.radius, 8); color: guide.t.well; border.color: guide.t.border; clip: true
+        width: parent.width; height: 132; radius: 8; color: guide.t.well; border.color: guide.t.border; clip: true
         function yOf(v) { return height * (1 - v) }
         id: box
         Rectangle { width: parent.width; height: box.yOf(guide.high); color: Qt.alpha(guide.t.danger, 0.22) }
