@@ -154,7 +154,11 @@ fn peak(take: &[i16]) -> f64 {
         return 0.0;
     }
     let at = loud.len() - 1 - loud.len() / 1000;
-    f64::from(*loud.select_nth_unstable(at).1) / 32768.0
+    let p = f64::from(*loud.select_nth_unstable(at).1) / 32768.0;
+    // (It's the voice too, as numbers: wiped like the recording.)
+    loud.fill(0);
+    std::hint::black_box(&loud);
+    p
 }
 
 /// How a recording came out.
@@ -341,9 +345,11 @@ impl qobject::MicTest {
         let since = r.began.elapsed();
         if let Some(c) = r.capture.as_mut() {
             while r.taking.len() < MOST
-                && let Some(b) = c.take_block()
+                && let Some(mut b) = c.take_block()
             {
                 r.taking.extend_from_slice(&b);
+                b.fill(0);
+                std::hint::black_box(&b);
             }
             match next(r.taking.len(), c.alive(), r.tries, since) {
                 Next::Go => {}
@@ -441,6 +447,10 @@ impl qobject::MicTest {
             };
             p.play(&sound, true);
         }
+        // The player keeps its own copy: this one is wiped before it goes.
+        let mut sound = sound;
+        sound.fill(0.0);
+        std::hint::black_box(&sound);
         self.as_mut().set_playing(which);
         self.set_state(QString::from("playing"));
         true

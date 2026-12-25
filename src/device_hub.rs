@@ -408,7 +408,7 @@ fn restore_message(r: crate::profiles::Restored) -> String {
 const WAIT_FOR_CHECK: &str = "Lantern Audio is checking this device. Try again when the check is done.";
 
 /// Why a change wasn't sent when the device watcher isn't running.
-const NOT_WATCHING: &str = "Lantern Audio isn't watching for devices right now. Press Look again on the Devices page.";
+use crate::hub::NOT_WATCHING;
 use crate::mix_link::MixInput;
 use crate::usb_backend::{UsbEvent, UsbWatcher};
 use core::pin::Pin;

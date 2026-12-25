@@ -3313,6 +3313,14 @@ Item {
             ask({ do: "mute", channel: "Chat", how: "unmute", mix: "chat" })
             check("unmuting chat while the stream is muted leaves the rest muted", !MixState.isQuiet(2, 2) && MixState.isQuiet(2, 1) && MixState.isQuiet(2, 3) && !MixState.chans.get(2).streamMuted)
             check("Main Out has no parts to mute", ask({ do: "mute", channel: "#0", how: "mute", mix: "chat" }).indexOf("no ") === 0 && !MixState.mutedIn(0, "stream"))
+            // Main Out's own two buttons leave voice chat and the recordings:
+            // "mute everywhere" still mutes them, and doesn't unmute anything.
+            MixState.chans.setProperty(0, "youMuted", true); MixState.chans.setProperty(0, "streamMuted", true)
+            ask({ do: "mute", channel: "#0", how: "mute", mix: "all" })
+            check("Main Out muted by its buttons, then everywhere", MixState.isQuiet(0, 0) && MixState.chans.get(0).youMuted)
+            ask({ do: "mute", channel: "#0", how: "toggle", mix: "all" })
+            check("and the toggle back leaves its buttons as they were", !MixState.isQuiet(0, 0) && MixState.chans.get(0).youMuted && MixState.chans.get(0).streamMuted)
+            MixState.chans.setProperty(0, "youMuted", false); MixState.chans.setProperty(0, "streamMuted", false)
             MixState.rename(3, "Tunes")
             ask({ do: "mute", channel: "#3", how: "toggle", mix: "all" })
             check("a key goes by the channel's place, so a new name doesn't break it", MixState.isQuiet(3, 0))

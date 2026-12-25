@@ -652,8 +652,8 @@ ApplicationWindow {
                     objectName: "closeblocked:text"
                     x: 18; y: 14; width: parent.width - 36; wrapMode: Text.WordWrap
                     text: FirmwareUpdate.can_cancel
-                          ? "Lantern Audio stays open while it's updating firmware. Press Stop first if you want to close it."
-                          : "Lantern Audio stays open until the firmware update is done. Closing it now could leave your device without working firmware."
+                          ? qsTr("Lantern Audio stays open while it's updating firmware. Press Stop first if you want to close it.")
+                          : qsTr("Lantern Audio stays open until the firmware update is done. Closing it now could leave your device without working firmware.")
                 }
                 Timer { id: closeBlockedTimer; interval: 9000; onTriggered: closeBlocked.visible = false }
                 Connections {

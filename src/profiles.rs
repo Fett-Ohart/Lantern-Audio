@@ -482,8 +482,12 @@ impl ProfileStore {
         self.profiles.remove(i);
         self.dirty = true;
         if i == self.active {
-            self.active = 0;
-            Ok(Some(&self.profiles[0]))
+            // The first of the person's own, rather than a kept "On device"
+            // one nobody picked (which a device's own settings would replace).
+            // With only kept ones left, the first stays the device's until
+            // it's changed by hand (see write_by_hand).
+            self.active = self.profiles.iter().position(|p| p.from_device.is_none()).unwrap_or(0);
+            Ok(Some(&self.profiles[self.active]))
         } else {
             if i < self.active {
                 self.active -= 1;
@@ -983,6 +987,9 @@ mod tests {
         s.switch("Games").unwrap();
         s.delete("Games").unwrap();
         s.delete(FIRST_PROFILE).unwrap();
+        // (Deleting goes to one of the person's own when there is one.)
+        assert_eq!(s.active_name(), "On device: Studio");
+        s.active = s.position("On device: Mic").unwrap();
         assert_eq!(s.next_after_active(), Some("On device: Studio"));
         // Nothing else to go to.
         let mut one = ProfileStore::in_memory(&[FIRST_PROFILE]);
@@ -1234,6 +1241,26 @@ mod tests {
         s.save().unwrap();
         let leftovers: Vec<_> = std::fs::read_dir(&d).unwrap().filter_map(|e| e.ok()).map(|e| e.file_name()).collect();
         assert_eq!(leftovers, vec![std::ffi::OsString::from("profiles.json")]);
+    }
+
+    #[test]
+    fn deleting_the_active_profile_never_leaves_an_unpicked_kept_one_active() {
+        let d = tmp();
+        let mut s = ProfileStore::load(d.join("profiles.json"));
+        s.create("Streaming").unwrap();
+        s.keep_from_device(DeviceKind::Mic, &[("mic.gain", 7.0)]).unwrap();
+        // The person's own one goes first when there is one.
+        s.delete("Streaming").unwrap();
+        assert_eq!(s.active_name(), FIRST_PROFILE);
+        // The person's own one before a kept one that's earlier in the list.
+        s.create("Games").unwrap();
+        s.profiles.rotate_right(1);
+        let kept = s.profiles.iter().position(|p| p.from_device.is_some()).unwrap();
+        s.profiles.swap(0, kept);
+        s.active = s.position("Games").unwrap();
+        s.delete("Games").unwrap();
+        assert_eq!(s.active_name(), FIRST_PROFILE);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

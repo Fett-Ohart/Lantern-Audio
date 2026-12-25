@@ -461,6 +461,14 @@ pub const RAMP_STEP_DB: f64 = 3.0;
 const MUTE: &str = "mic.mute";
 /// The light ring's brightness on a Mic or Studio.
 const LIGHT: &str = "light.brightness";
+
+/// A profile picked while the listening test runs.
+pub const IN_TEST: &str = "Finish the listening test first, then pick a profile.";
+
+/// Answers for changes that never reached the device.
+pub const NOT_TRIED: [&str; 2] = [crate::usb_backend::NOT_SENT_UPDATING, NOT_WATCHING];
+/// Nothing is watching for devices (the USB thread isn't running).
+pub const NOT_WATCHING: &str = "Lantern Audio isn't watching for devices right now. Press Look again on the Devices page.";
 /// The headphone volume setting.
 const LEVEL: &str = "headphones.level";
 /// Settings a person can change on a Mic or Studio itself (its knob). After
@@ -841,6 +849,7 @@ impl Hub {
             Vec::new()
         };
         let last = answers.iter().map(|a| a.seq).max();
+        let answers_untried = answers.iter().any(|a| matches!(&a.result, Err(e) if NOT_TRIED.contains(&e.as_str())));
         self.scan.sent(id, answers);
         if after_wake {
             // Said once, in words about the wake rather than about a change
@@ -852,8 +861,11 @@ impl Hub {
         }
         // A change the device didn't take was put back: keep the profile
         // matching what the device really holds, so it isn't tried again at
-        // the next plug-in.
-        if let Some(dev) = self.scan.device(id).filter(|d| d.writable && d.problem.is_none()) {
+        // the next plug-in. Not for changes that were never tried (a
+        // firmware update running, nothing watching the devices): the
+        // profile keeps what it wants, and gets it once the device is back.
+        let untried = answers_untried;
+        if let Some(dev) = self.scan.device(id).filter(|d| d.writable && d.problem.is_none() && !untried) {
             self.snapshot(&dev);
             // But not for what a wake put back: the device forgot it, the
             // person didn't change it. The profile keeps it, so picking the
@@ -1007,6 +1019,9 @@ impl Hub {
         // plug-in.
         self.lent.remove(id);
         self.eq_before.retain(|(d, _), _| d != id);
+        // A question about phantom power is about this device and this
+        // profile: asked again if it's plugged in with a profile that wants it.
+        self.phantom_ask.retain(|(d, _)| d != id);
         self.fix_current();
     }
 
@@ -2031,6 +2046,11 @@ impl Hub {
 
     /// Pick a profile and put it on the devices.
     pub fn switch_profile(&mut self, name: &str) -> Result<(), &'static str> {
+        // The listening test has the headphones set up for its beeps: a
+        // profile going on now would spoil it (and be spoiled by it).
+        if !self.lent.is_empty() && self.shown_profiles().active_name() != name {
+            return Err(IN_TEST);
+        }
         let demo = self.demo_profiles.is_some();
         let p = self.shown_profiles_mut().switch(name)?.clone();
         self.apply(&p, demo);
@@ -2044,6 +2064,9 @@ impl Hub {
 
     /// Go back to a snapshot of the active profile, on the devices too.
     pub fn go_back(&mut self, name: &str) -> Result<(), &'static str> {
+        if !self.lent.is_empty() {
+            return Err(IN_TEST);
+        }
         let demo = self.demo_profiles.is_some();
         let p = self.shown_profiles_mut().go_back(name, now())?.clone();
         self.apply(&p, demo);
@@ -2068,6 +2091,9 @@ impl Hub {
     /// Delete a profile. If it was the active one, the next is put on the
     /// devices.
     pub fn delete_profile(&mut self, name: &str) -> Result<(), &'static str> {
+        if !self.lent.is_empty() && self.shown_profiles().active_name() == name {
+            return Err(IN_TEST);
+        }
         let demo = self.demo_profiles.is_some();
         let next = self.shown_profiles_mut().delete(name)?.cloned();
         self.kept_follow(name, None);
@@ -3875,6 +3901,22 @@ mod tests {
         assert_eq!(h.test_ready("usb:1-1"), Some(false));
     }
 
+    /// No profile goes on while the listening test has the headphones.
+    #[test]
+    fn no_other_profile_goes_on_during_the_listening_test() {
+        let mut h = studio_hub();
+        h.create_profile("Other").unwrap();
+        let here = h.shown_profiles().active_name().to_string();
+        h.lend_for_test("usb:1-1");
+        // (A new profile is made the active one.)
+        assert_eq!(here, "Other");
+        assert_eq!(h.switch_profile(crate::profiles::FIRST_PROFILE), Err(IN_TEST));
+        assert_eq!(h.delete_profile(&here), Err(IN_TEST));
+        assert_eq!(h.shown_profiles().active_name(), here);
+        // Picking the one that's already on changes nothing and is fine.
+        assert_eq!(h.switch_profile(&here), Ok(()));
+    }
+
     /// What a device holds just before a check goes into the profile, also
     /// when it was never read before or has changed since.
     #[test]
@@ -4122,6 +4164,29 @@ mod tests {
     }
 
     #[test]
+    fn a_phantom_question_goes_with_the_device_when_it_is_unplugged() {
+        let mut h = studio_hub();
+        h.write("usb:1-1", "studio.phantom", 1.0).unwrap();
+        h.create_profile("Condenser").unwrap();
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        h.write("usb:1-1", "studio.phantom", 0.0).unwrap();
+        let dir = std::env::temp_dir().join(format!("lantern-hub-ask-gone-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("backup.json");
+        crate::profiles::ProfileStore::in_memory(&["Empty"]).backup(&file).unwrap();
+        h.restore_profiles(&file).unwrap();
+        h.switch_profile("Condenser").unwrap();
+        assert_eq!(h.phantom_question(), Some("Condenser"));
+        // Unplugged, another profile with nothing for a Studio, plugged in
+        // again: nobody asked for phantom power now.
+        h.usb_gone("usb:1-1");
+        h.switch_profile("Empty").unwrap();
+        h.usb_found(real("1-1", DeviceKind::Studio), Some(crate::beacn_model::default_settings(DeviceKind::Studio, beacn_lib::version::VersionNumber(1, 3, 2, 40))));
+        assert_eq!(h.phantom_question(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_profile_asks_before_turning_phantom_power_on() {
         let mut h = studio_hub();
         h.write("usb:1-1", "studio.phantom", 1.0).unwrap();
@@ -4266,6 +4331,35 @@ mod tests {
         let at = |h: &Hub, nth: u8| h.shown_profiles().active().values(Place { kind: DeviceKind::Mic, nth }).iter().find(|(k, _)| k.as_str() == level).map(|(_, v)| *v);
         assert_eq!(at(&h, 1), Some(-40.0), "the first Mic's own level is left alone");
         assert_eq!(at(&h, 2), Some(-40.0), "the second one keeps what it really holds");
+    }
+
+    #[test]
+    fn a_profile_picked_while_nothing_can_reach_the_device_keeps_its_own_settings() {
+        for why in NOT_TRIED {
+            let mut h = Hub::default();
+            h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+            h.write("usb:1-1", "mic.gain", 10.0).unwrap();
+            for o in h.take_outbox() {
+                h.usb_sent(&o.id, vec![answer(&o)]);
+            }
+            h.create_profile("B").unwrap();
+            h.write("usb:1-1", "mic.gain", 20.0).unwrap();
+            for o in h.take_outbox() {
+                h.usb_sent(&o.id, vec![answer(&o)]);
+            }
+            h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+            for o in h.take_outbox() {
+                h.usb_sent(&o.id, vec![answer(&o)]);
+            }
+            // A firmware update starts (or the USB thread stops): B is
+            // picked, and none of its changes can be sent.
+            h.switch_profile("B").unwrap();
+            for o in h.take_outbox() {
+                h.usb_sent(&o.id, vec![Sent { seq: o.seq, path: o.change.path.clone(), result: Err(why.into()) }]);
+            }
+            let gain = h_store(&h).active().values(DeviceKind::Mic).into_iter().find(|(k, _)| k == "mic.gain").map(|(_, v)| v);
+            assert_eq!(gain, Some(20.0), "{why}: B keeps its own gain");
+        }
     }
 
     #[test]

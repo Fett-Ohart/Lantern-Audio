@@ -1428,6 +1428,16 @@ pub fn crossfade_on(from: &Mixer, to: &Mixer, done: usize) -> (Vec<Mixer>, usize
         }
         (m.you[MIC], m.stream[MIC], m.you_muted[MIC], m.stream_muted[MIC]) = (to.you[MIC], to.stream[MIC], to.you_muted[MIC], to.stream_muted[MIC]);
         m.quiet[MIC] = to.quiet[MIC].clone();
+        // Main Out's new mutes silence the mic in the mixes they cover from
+        // the first step too (going quiet at once is always safe); only an
+        // unmute waits for the end.
+        if !m.quiet.is_empty() && !to.quiet.is_empty() {
+            let q: String = m.quiet[0].chars().zip(to.quiet[0].chars().chain(std::iter::repeat('0'))).map(|(a, b)| if a == '1' || b == '1' { '1' } else { '0' }).collect();
+            m.quiet[0] = q;
+        }
+        if !m.stream_muted.is_empty() && !to.stream_muted.is_empty() {
+            m.stream_muted[0] |= to.stream_muted[0];
+        }
         for (r, t) in m.routes.iter_mut().zip(&to.routes) {
             if let (Some(a), Some(b)) = (r.get(..1), t.get(..1))
                 && a != b
@@ -3054,6 +3064,20 @@ mod tests {
         mic.you_muted[1] = false;
         mic.you[1] = 1.0;
         assert_eq!(crossfade(&from, &mic), [mic.clone()]);
+        // A setup with Main Out muted everywhere (say "BRB"): the mic is out
+        // of voice chat, the recordings and the stream from the first step.
+        let mut brb = from.clone();
+        brb.quiet[0] = "1000".into();
+        brb.you[3] = 0.1;
+        let steps = crossfade(&from, &brb);
+        assert!(steps.len() > 1);
+        for mix in 1..MIXES.len() {
+            assert!(steps.iter().all(|m| m.route_level(1, mix).1 || !m.routed(mix, 1)), "the mic in mix {mix} at once");
+        }
+        let mut quiet_stream = from.clone();
+        quiet_stream.stream_muted[0] = true;
+        quiet_stream.you[3] = 0.1;
+        assert!(crossfade(&from, &quiet_stream).iter().all(|m| m.stream_muted[0]));
     }
 
     #[test]

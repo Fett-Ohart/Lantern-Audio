@@ -343,11 +343,15 @@ struct Gentle {
     climb: bool,
     /// The channels to bring up from silence, as something new plays there.
     from_silence: Vec<usize>,
+    /// In every mix, not only Your mix: what's new there (apps from a
+    /// channel that was taken away) isn't heard by others all at once.
+    everyone: bool,
 }
 
 impl Gentle {
     fn and(&mut self, o: Gentle) {
         self.climb |= o.climb;
+        self.everyone |= o.everyone;
         self.from_silence.extend(o.from_silence);
     }
 }
@@ -708,7 +712,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                     // in the middle of a climb.)
                     climbing = Some(Instant::now());
                     climbs = 0;
-                    everyone |= want.is_none();
+                    everyone |= want.is_none() || gentle.everyone;
                 }
                 from_silence.extend(gentle.from_silence.iter().map(|c| pw_config::CHANNELS[*c].to_string()));
                 mic_lock = l;
@@ -1389,7 +1393,7 @@ impl qobject::SoundHub {
         let on_it = surround_went && self.rust().graph.apps().iter().any(|a| sg::on_surround(a));
         let mut job = self.sync_job();
         if let Job::Sync { gentle, .. } = &mut job {
-            *gentle = Gentle { climb, from_silence: to.into_iter().chain(surround_to.filter(|_| on_it)).collect() };
+            *gentle = Gentle { climb, everyone: to.is_some(), from_silence: to.into_iter().chain(surround_to.filter(|_| on_it)).collect() };
         }
         self.as_mut().send(job);
         self.as_mut().let_go(&went, to);
@@ -2648,6 +2652,44 @@ mod tests {
         assert!(t.elapsed() < std::time::Duration::from_secs(2), "took {:?}", t.elapsed());
         let steps = done.lock().unwrap().iter().filter(|c| matches!(c, Change::Level { id, .. } if *id == music)).count();
         assert!(steps < 20, "{steps} levels set for one knob");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A channel taken away: its apps play in the stand-in channel (System),
+    /// which may go to mixes the old one didn't. Others hear them come up
+    /// from silence too, never all at once.
+    #[test]
+    fn apps_from_a_channel_taken_away_come_up_from_silence_in_every_mix() {
+        use crate::sound_graph::{Change, Mixer, listening_device, parse};
+        let dir = std::env::temp_dir().join(format!("lantern-gone-ch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let conf = dir.join("50-lantern-audio.conf");
+        let mut m = Mixer::default();
+        let mut p = Pretend::new(Some(conf.clone()));
+        let g = parse(&p.dump().unwrap());
+        crate::pw_config::write_at(&conf, &m.layout(None, listening_device(&g, None))).unwrap();
+        p.restart().unwrap();
+        let stream = parse(&p.dump().unwrap()).by_name("lantern_audio.route.system.stream.out").unwrap().id;
+        let done = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (jobs, reports) = run_worker(Box::new(Slow(p, done.clone())));
+        let job = |m: &Mixer, g: super::Gentle| super::Job::Sync { gentle: g, ways: vec![], mixer: Box::new(m.clone()), listen: Default::default(), apps: Default::default(), mic_muted: false, mic_from: None, mic_lock: None, fade: false, port: (None, None, vec![]), rate: crate::sound_graph::RateChoice::Auto };
+        jobs.send(job(&m, super::Gentle::default())).unwrap();
+        for _ in 0..3 {
+            let _ = reports.recv_timeout(std::time::Duration::from_secs(8));
+        }
+        done.lock().unwrap().clear();
+        // Extra 2 is taken away; System is louder on the stream now.
+        m.gone[8] = true;
+        m.stream[super::SYSTEM + 1] = 0.9;
+        jobs.send(job(&m, super::Gentle { climb: false, everyone: true, from_silence: vec![super::SYSTEM] })).unwrap();
+        assert!(wait_for(&reports, |r| r.graph.as_ref().and_then(|g| g.by_name("lantern_audio.route.system.stream.out")).and_then(|n| n.level).is_some_and(|l| (l - 0.9).abs() < 0.01)));
+        let levels: Vec<f32> = done.lock().unwrap().iter().filter_map(|c| match c {
+            Change::Level { id, level } if *id == stream => Some(*level),
+            _ => None,
+        }).collect();
+        assert!(levels.first().is_some_and(|l| *l <= 0.06), "the stream hears it from silence: {levels:?}");
+        assert!(levels.windows(2).all(|w| w[1] - w[0] <= 0.051), "in small steps: {levels:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

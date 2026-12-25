@@ -131,10 +131,12 @@ QtObject {
             // Everywhere, and back to just how it was before. Muted by hand
             // in both mixes counts as muted everywhere, so this unmutes it.
             var c = chans.get(i)
-            // (Main Out's voice chat and recordings have no button of their
-            // own, so they come back with the rest.)
-            if (i === 0 && (isQuiet(0, 0) || (c.youMuted && c.streamMuted))) { setQuiet(0, 2, false); setQuiet(0, 3, false) }
-            if (!isQuiet(i, 0) && c.youMuted && c.streamMuted) { chans.setProperty(i, "youMuted", false); chans.setProperty(i, "streamMuted", false) }
+            // (Main Out's Stream button covers only the Stream mix: it's
+            // muted everywhere when voice chat and the recordings are too,
+            // and they come back with the rest.)
+            var both = c.youMuted && c.streamMuted && (i !== 0 || (isQuiet(0, 2) && isQuiet(0, 3)))
+            if (i === 0 && (isQuiet(0, 0) || both)) { setQuiet(0, 2, false); setQuiet(0, 3, false) }
+            if (!isQuiet(i, 0) && both) { chans.setProperty(i, "youMuted", false); chans.setProperty(i, "streamMuted", false) }
             else setQuiet(i, 0, !isQuiet(i, 0))
         }
         else if (what === 1) toggleMute(i, "stream")

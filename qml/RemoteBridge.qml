@@ -36,7 +36,8 @@ Item {
         return w === undefined || (i === 0 && w > 2) ? 1 : w
     }
     function mutedWay(i, w) {
-        if (w === 0) return MixState.mutedIn(i, "you") && MixState.mutedIn(i, "stream")
+        // (Main Out's Stream button leaves voice chat and the recordings.)
+        if (w === 0) return MixState.mutedIn(i, "you") && MixState.mutedIn(i, "stream") && (i !== 0 || MixState.isQuiet(0, 0) || (MixState.isQuiet(0, 2) && MixState.isQuiet(0, 3)))
         if (w === 1) return MixState.mutedIn(i, "stream")
         if (w === 2) return MixState.mutedIn(i, "you")
         return MixState.mutedIn(i, "stream") || MixState.isQuiet(i, w - 2)

@@ -275,6 +275,9 @@ pub struct Faults {
     /// Lantern Audio change (Studio second port): the last record in the
     /// linked-app list is cut off part way through its name.
     pub pc2_cut_record: bool,
+    /// Lantern Audio change (Studio second port): one app's name in the
+    /// linked-app list isn't valid UTF-8.
+    pub pc2_bad_name: bool,
     /// Lantern Audio change: a Mix's screen is slow, so now and then a piece
     /// of a picture times out (the library then starts that picture again).
     pub slow_screen: bool,
@@ -1006,6 +1009,9 @@ fn linked_apps_reply(s: &DevState) -> Vec<u8> {
         body.push(*channel);
         body.extend_from_slice(name);
     }
+    if s.faults.pc2_bad_name {
+        body.extend_from_slice(&[3, 1, 0xff, 0xfe, b'x']);
+    }
     if s.faults.pc2_cut_record && !body.is_empty() {
         body.truncate(body.len() - 1);
     }
@@ -1729,6 +1735,12 @@ mod tests {
         let f = Faults { pc2_no_terminator: true, ..Faults::default() };
         let (_dev, d) = open_studio(&bus, SimSpec::new(DeviceType::BeacnStudio).pc2(&apps).faults(f));
         assert_eq!(d.get_linked_apps().wait().unwrap().unwrap().len(), 2);
+        drop(d);
+        // One name that isn't valid UTF-8 is left out; the rest are read.
+        let f = Faults { pc2_bad_name: true, ..Faults::default() };
+        let (_dev, d) = open_studio(&bus, SimSpec::new(DeviceType::BeacnStudio).pc2(&apps).faults(f));
+        let got = d.get_linked_apps().wait().unwrap().unwrap();
+        assert_eq!(got.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Game Chat", "OBS"]);
         drop(d);
         // Says it's longer than it is, or a record is cut off: an error.
         for f in [Faults { pc2_short_reply: true, ..Faults::default() }, Faults { pc2_cut_record: true, pc2_no_terminator: true, ..Faults::default() }] {

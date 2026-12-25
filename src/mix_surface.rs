@@ -87,12 +87,16 @@ pub struct Chan {
     pub knob: usize,
     pub press: usize,
     pub locked: bool,
+    /// Main Out: its Stream button covers only the Stream mix, so voice
+    /// chat and the recordings are muted by their own parts.
+    pub main: bool,
 }
 
 impl Chan {
     fn is_muted(&self, what: Mute) -> bool {
         let [all, stream, chat, rec] = self.quiet;
         all || match what {
+            Mute::All if self.main => self.you_muted && self.stream_muted && chat && rec,
             Mute::All => self.you_muted && self.stream_muted,
             Mute::Stream => self.stream_muted,
             Mute::You => self.you_muted,
@@ -146,7 +150,8 @@ impl Mixer {
             .unwrap_or_default()
             .iter()
             .take(16)
-            .map(|c| {
+            .enumerate()
+            .map(|(i, c)| {
                 let level = |k: &str| c[k].as_f64().filter(|f| f.is_finite()).unwrap_or(0.0).clamp(0.0, 1.0);
                 let on = |k: &str| c[k].as_bool().unwrap_or(false);
                 let q = c["quiet"].as_str().unwrap_or("").as_bytes();
@@ -161,6 +166,7 @@ impl Mixer {
                     knob: c["knob"].as_u64().unwrap_or(0) as usize,
                     press: c["press"].as_u64().unwrap_or(0) as usize,
                     locked: on("locked"),
+                    main: i == 0,
                 }
             })
             .collect();
@@ -478,6 +484,25 @@ mod tests {
             assert_eq!(by(127), MAX_RISE);
             assert_eq!(by(-128), -128 * step, "quieter is never held back");
         }
+    }
+
+    #[test]
+    fn main_out_is_muted_everywhere_only_when_voice_chat_and_recordings_are_too() {
+        let mut m = mixer(3);
+        for c in &mut m.chans {
+            c.you_muted = true;
+            c.stream_muted = true;
+        }
+        // A channel's Stream button covers everything others hear.
+        assert!(m.chans[1].is_muted(Mute::All));
+        // Main Out's covers only the Stream mix.
+        assert!(!m.chans[0].is_muted(Mute::All));
+        assert_ne!(m.chans[0].muted_note(), Some(("Muted", true)));
+        m.chans[0].quiet = [false, false, true, true];
+        assert!(m.chans[0].is_muted(Mute::All));
+        m.chans[0].quiet = [true, false, false, false];
+        m.chans[0].you_muted = false;
+        assert!(m.chans[0].is_muted(Mute::All));
     }
 
     fn mixer(n: usize) -> Mixer {

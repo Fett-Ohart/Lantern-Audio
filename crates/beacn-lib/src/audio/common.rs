@@ -293,12 +293,15 @@ pub(crate) trait BeacnAudioMessageLocal:
             }
 
             let channel = data[position + 1];
-            let name = str::from_utf8(&data[position + 2..position + 2 + len])
-                .map_err(anyhow::Error::from)?;
-            apps.push(LinkedApp {
-                channel: LinkChannel::from_u8(channel),
-                name: name.to_string(),
-            });
+            // Lantern Audio change: one name that isn't valid UTF-8 (another
+            // code page, or cut mid-character) is left out, not the whole
+            // list. It can't be moved, as a move must send its exact name.
+            if let Ok(name) = str::from_utf8(&data[position + 2..position + 2 + len]) {
+                apps.push(LinkedApp {
+                    channel: LinkChannel::from_u8(channel),
+                    name: name.to_string(),
+                });
+            }
             position += 2 + len;
         }
 

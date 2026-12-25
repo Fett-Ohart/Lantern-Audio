@@ -261,6 +261,14 @@ const pw_stream_events &events() {
     return e;
 }
 
+// Zero a buffer's whole memory before it's given back or reused: a
+// recording of the person's voice must not linger in freed memory. (Never
+// on the sound thread: it's done where sound is handed over or stopped.)
+void wipe(std::vector<float> &v) {
+    if (v.capacity() > 0) explicit_bzero(v.data(), v.capacity() * sizeof(float));
+    v.clear();
+}
+
 void free_player(Player *p) {
     if (!p) return;
     auto &a = api();
@@ -280,6 +288,8 @@ void free_player(Player *p) {
         p->stream = nullptr;
         a.loop_destroy(p->loop);
     }
+    wipe(p->now);
+    wipe(p->next);
     delete p;
 }
 
@@ -352,17 +362,21 @@ void lantern_player_play(void *handle, const float *samples, std::size_t frames,
     std::vector<float> fresh(samples, samples + frames * kChannels);
     // Never past full scale, whatever it's given.
     for (float &x : fresh) x = std::isfinite(x) ? (x > 1.0f ? 1.0f : x < -1.0f ? -1.0f : x) : 0.0f;
-    std::lock_guard<std::mutex> g(p->m);
-    p->next.swap(fresh);
-    p->next_loops = loop != 0;
-    p->leaving = !p->now.empty();
+    {
+        std::lock_guard<std::mutex> g(p->m);
+        p->next.swap(fresh);
+        p->next_loops = loop != 0;
+        p->leaving = !p->now.empty();
+    }
+    // (What was waiting before.)
+    wipe(fresh);
 }
 
 void lantern_player_stop(void *handle) {
     auto *p = static_cast<Player *>(handle);
     if (!p) return;
     std::lock_guard<std::mutex> g(p->m);
-    p->next.clear();
+    wipe(p->next);
     p->leaving = !p->now.empty();
 }
 

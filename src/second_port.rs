@@ -116,7 +116,18 @@ pub fn clean_name(raw: &str) -> String {
 /// Characters that change how text around them shows without showing
 /// themselves (direction overrides, zero-width joiners and the like).
 fn is_hidden_format(c: char) -> bool {
-    matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}' | '\u{00ad}')
+    matches!(
+        c,
+        '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{2069}'
+            | '\u{feff}'
+            | '\u{00ad}'
+            | '\u{061c}'
+            | '\u{180e}'
+            | '\u{fff9}'..='\u{fffb}'
+            | '\u{e0000}'..='\u{e007f}'
+    )
 }
 
 impl SecondPort {
@@ -242,6 +253,7 @@ mod tests {
         assert_eq!(clean_name("Bad\u{202e}gnp.exe"), "Badgnp.exe");
         assert_eq!(clean_name(" A\tB\n\nC\u{0}\u{7} "), "A B C");
         assert_eq!(clean_name("zero\u{200b}width\u{feff}"), "zerowidth");
+        assert_eq!(clean_name("a\u{061c}b\u{180e}c\u{fffa}d\u{e0041}e"), "abcde");
         // Markup stays as plain text (the window never reads it as markup).
         assert_eq!(clean_name("<b>Loud</b>"), "<b>Loud</b>");
         let long = "x".repeat(300);

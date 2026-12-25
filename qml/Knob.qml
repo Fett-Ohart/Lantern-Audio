@@ -45,7 +45,11 @@ Item {
     }
     // A loudness goes up to its default a little at a time.
     function toDefault() {
-        if (loudness && enabledHere && alsoKey === "" && spec.default > value) DeviceHub.ease_back(k.key, spec.default)
+        // (Both ears go up together the same way, with one EQ for both.)
+        if (loudness && enabledHere && spec.default > value) {
+            DeviceHub.ease_back(k.key, spec.default)
+            if (k.alsoKey !== "") DeviceHub.ease_back(k.alsoKey, spec.default)
+        }
         else setValue(spec.default)
     }
     function nudge(steps) { setValue(value + steps * (spec.step > 0 ? spec.step : span / 100)) }
