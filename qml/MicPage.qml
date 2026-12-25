@@ -149,9 +149,17 @@ Item {
 
             Section {
                 title: qsTr("Hear yourself"); experimental: true
-                help: qsTr("Records up to 10 seconds of your mic, the way other people hear it, and plays it back in your Beacn headphones. Change a setting and record again to compare. Recordings are never saved or sent anywhere, and they're wiped when you leave this page. It hasn't been tried on a real Beacn mic yet.")
+                help: qsTr("Records up to 10 seconds of your mic, the way other people hear it, and plays it back where you choose: this computer's sound, or for example the headphones in your Beacn. Change a setting and record again to compare. Recordings are never saved or sent anywhere, and they're wiped when you leave this page.")
                 width: implicitWidth; height: implicitHeight
                 MicTestPanel { width: 330; active: page.onScreen && page.tab === 0 && picker.ready; mine: page.demo || guide.heard }
+            }
+
+            Section {
+                visible: startPanel.points.length > 0
+                title: qsTr("Start again"); experimental: true
+                help: qsTr("Sets the whole voice part of your mic in one press: gain, equaliser, noise gate, noise removal, compressor and effects. Your lights, headphones and mute stay as they are. Not a factory reset: only Beacn knows what a brand-new mic holds.")
+                width: implicitWidth; height: implicitHeight
+                StartPanel { id: startPanel; width: 300 }
             }
 
             Section {
@@ -312,37 +320,54 @@ Item {
             id: lightSec
             x: 24; title: qsTr("Light ring"); group: "light"
             width: Math.min(page.width - 48, 900); height: implicitHeight
-            Row {
-                spacing: 30
-                LightRing { level: page.micLevel >= 0 ? page.micLevel : 0.6; live: page.micLevel >= 0 }
+            Column {
+                spacing: 18
+                Row {
+                    spacing: 30
+                    LightRing { id: lightRing; level: page.micLevel >= 0 ? page.micLevel : 0.6; live: page.micLevel >= 0 }
+                    Column {
+                        spacing: 12
+                        Row {
+                            spacing: 16
+                            Column { spacing: 6
+                                Txt { text: qsTr("Light style"); font.pixelSize: 11; color: page.t.dim }
+                                KeyDrop { key: "light.mode"; width: 210 } }
+                            Column { spacing: 6; visible: lightRing.byVoice
+                                Txt { text: qsTr("Level from"); font.pixelSize: 11; color: page.t.dim }
+                                KeyDrop { key: "light.meter_source"; width: 140 } }
+                        }
+                        Txt { objectName: "light:about"; width: 420; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim; text: lightRing.about }
+                        Txt { visible: lightRing.usesColours; text: qsTr("Main colour"); font.pixelSize: 11; color: page.t.dim }
+                        Swatches { visible: lightRing.usesColours; key: "light.color1" }
+                        Txt { visible: lightRing.usesColours && lightRing.s.mode !== "Solid"; text: qsTr("Second colour"); font.pixelSize: 11; color: page.t.dim }
+                        Swatches { visible: lightRing.usesColours && lightRing.s.mode !== "Solid"; key: "light.color2" }
+                        Txt {
+                            objectName: "light:same"
+                            visible: lightRing.sameColours
+                            width: 420; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.danger
+                            text: qsTr("Both colours are the same, so this style looks like one plain colour. Pick two different ones.")
+                        }
+                        Row { spacing: 4; Knob { key: "light.brightness" } Knob { visible: lightRing.usesSpeed; key: "light.speed" } Knob { visible: lightRing.byVoice; key: "light.meter_sensitivity"; label: qsTr("Level sensitivity") } }
+                        Row {
+                            spacing: 16
+                            Column { spacing: 6
+                                Txt { text: qsTr("When muted"); font.pixelSize: 11; color: page.t.dim }
+                                KeyDrop { key: "light.mute_mode"; width: 160 } }
+                            Column { spacing: 6
+                                Txt { text: qsTr("When the computer sleeps"); font.pixelSize: 11; color: page.t.dim }
+                                KeyDrop { key: "light.sleep_mode"; width: 160 } }
+                        }
+                        Txt { text: qsTr("Mute colour"); font.pixelSize: 11; color: page.t.dim }
+                        Swatches { key: "light.mute_color" }
+                        Knob { key: "light.sleep_brightness"; label: qsTr("Sleep brightness") }
+                    }
+                }
                 Column {
-                    spacing: 12
-                    Row {
-                        spacing: 16
-                        Column { spacing: 6
-                            Txt { text: qsTr("Light style"); font.pixelSize: 11; color: page.t.dim }
-                            KeyDrop { key: "light.mode"; width: 210 } }
-                        Column { spacing: 6
-                            Txt { text: qsTr("Level from"); font.pixelSize: 11; color: page.t.dim }
-                            KeyDrop { key: "light.meter_source"; width: 140 } }
-                    }
-                    Txt { text: qsTr("Main colour"); font.pixelSize: 11; color: page.t.dim }
-                    Swatches { key: "light.color1" }
-                    Txt { text: qsTr("Second colour"); font.pixelSize: 11; color: page.t.dim }
-                    Swatches { key: "light.color2" }
-                    Row { spacing: 4; Knob { key: "light.brightness" } Knob { key: "light.speed" } Knob { key: "light.meter_sensitivity"; label: qsTr("Level sensitivity") } }
-                    Row {
-                        spacing: 16
-                        Column { spacing: 6
-                            Txt { text: qsTr("When muted"); font.pixelSize: 11; color: page.t.dim }
-                            KeyDrop { key: "light.mute_mode"; width: 160 } }
-                        Column { spacing: 6
-                            Txt { text: qsTr("When the computer sleeps"); font.pixelSize: 11; color: page.t.dim }
-                            KeyDrop { key: "light.sleep_mode"; width: 160 } }
-                    }
-                    Txt { text: qsTr("Mute colour"); font.pixelSize: 11; color: page.t.dim }
-                    Swatches { key: "light.mute_color" }
-                    Knob { key: "light.sleep_brightness"; label: qsTr("Sleep brightness") }
+                    visible: lightRing.modes.length === 8   // a Mic; nobody has seen a Studio do this
+                    spacing: 6
+                    Toggle { objectName: "miclights"; label: qsTr("Keep the lights on"); checked: SoundHub.mic_lights; onToggled: (on) => SoundHub.set_mic_lights_by_user(on) }
+                    Txt { width: 700; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim
+                        text: qsTr("Your mic turns its lights off a few minutes after the last app stops using it. With this on, Lantern Audio keeps listening while it's open, so your computer shows the mic as in use. Nothing is recorded, kept or sent.") }
                 }
             }
         }

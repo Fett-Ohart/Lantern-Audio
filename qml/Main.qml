@@ -672,7 +672,11 @@ ApplicationWindow {
                 Timer { id: closeBlockedTimer; interval: 9000; onTriggered: closeBlocked.visible = false }
                 Connections {
                     target: FirmwareUpdate
-                    function onBusyChanged() { if (!FirmwareUpdate.busy) closeBlocked.visible = false }
+                    function onBusyChanged() {
+                        if (FirmwareUpdate.busy) return
+                        closeBlocked.visible = false
+                        DeviceHub.after_update()
+                    }
                 }
             }
 

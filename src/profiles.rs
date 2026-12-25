@@ -82,6 +82,11 @@ pub struct Snapshot {
 }
 
 impl Profile {
+    fn keep_before(&mut self, now: u64) {
+        self.snapshots.retain(|s| !is_automatic(&s.name));
+        self.snapshots.push(Snapshot { name: BEFORE_GOING_BACK.into(), made: now, kinds: self.kinds.clone() });
+    }
+
     fn new(name: &str) -> Self {
         Self { name: name.to_string(), ..Self::default() }
     }
@@ -112,6 +117,23 @@ impl Profile {
     fn snapshot(&self, name: &str) -> Option<usize> {
         let name = clean_name(name).to_lowercase();
         self.snapshots.iter().position(|s| s.name.to_lowercase() == name)
+    }
+
+    pub fn forget(&mut self, of: impl Into<Place>) {
+        self.kinds.remove(&of.into().code());
+    }
+
+    /// The places it has settings for, by code.
+    pub fn places(&self) -> Vec<String> {
+        self.kinds.keys().cloned().collect()
+    }
+
+    /// Add one value, if it's a setting that can be kept.
+    pub fn put(&mut self, of: impl Into<Place>, key: &str, value: f64) {
+        let place = of.into();
+        if keepable(place.kind, key) {
+            self.kinds.entry(place.code()).or_default().insert(key.to_string(), value);
+        }
     }
 
     pub fn has_kind(&self, of: impl Into<Place>) -> bool {
@@ -291,6 +313,16 @@ fn profile_to_json(p: &Profile) -> Value {
         j["snapshots"] = Value::Array(list.collect());
     }
     j
+}
+
+/// Setting values kept outside the profiles (see src/before_update.rs), read
+/// with the same checks.
+pub(crate) fn read_values(path: &Path) -> Result<Profile, &'static str> {
+    Ok(Profile { kinds: kinds_from_json(&read_json(path)?), ..Profile::default() })
+}
+
+pub(crate) fn values_json(p: &Profile) -> Value {
+    json!({ "settings": kinds_to_json(&p.kinds) })
 }
 
 /// Read a JSON file no bigger than [`MAX_FILE_BYTES`].
@@ -587,7 +619,7 @@ impl ProfileStore {
 
     /// The profile kept from a kind of device's own settings, if there is
     /// one.
-    #[cfg(test)]
+    /// The settings kept from a device of this kind when it was plugged in.
     pub fn from_device(&self, kind: DeviceKind) -> Option<&Profile> {
         self.profiles.iter().find(|p| p.from_device == Some(kind))
     }
@@ -674,11 +706,17 @@ impl ProfileStore {
     pub fn go_back(&mut self, name: &str, now: u64) -> Result<&Profile, &'static str> {
         let p = &mut self.profiles[self.active];
         let kinds = p.snapshots[p.snapshot(name).ok_or(msg::SNAPSHOT_GONE)?].kinds.clone();
-        p.snapshots.retain(|s| !is_automatic(&s.name));
-        p.snapshots.push(Snapshot { name: BEFORE_GOING_BACK.into(), made: now, kinds: p.kinds.clone() });
+        p.keep_before(now);
         p.kinds.extend(kinds);
         self.dirty = true;
         Ok(p)
+    }
+
+    /// Keep the active profile as it is now, before a big change, as
+    /// [`BEFORE_GOING_BACK`]: [`Self::go_back`] to it undoes the change.
+    pub fn keep_before(&mut self, now: u64) {
+        self.profiles[self.active].keep_before(now);
+        self.dirty = true;
     }
 
     pub fn delete_snapshot(&mut self, name: &str) -> Result<(), &'static str> {

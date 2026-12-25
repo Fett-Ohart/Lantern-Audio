@@ -235,6 +235,9 @@ pub struct Faults {
     /// Setting changes arrive but are never kept, so reading back shows the
     /// old value (beacn-lib then reports the change failed).
     pub ignore_changes: bool,
+    /// A setting change is kept, but the first read after it still gives the
+    /// old value.
+    pub late_changes: bool,
     /// A firmware read-back fails part way.
     pub firmware_read_fails: bool,
     /// A firmware read-back ends early, as if the copy were cut short.
@@ -767,6 +770,8 @@ struct DevState {
     faults: Faults,
     sent: Vec<Vec<u8>>,
     inbox: VecDeque<Vec<u8>>,
+    /// Changes that show after the next read (`late_changes`).
+    late: Vec<([u8; 3], [u8; 4])>,
     claimed: bool,
     stalled: bool,
     opens: usize,
@@ -929,6 +934,9 @@ impl Dev {
             reply.push(0xa4);
             reply.extend_from_slice(&value);
             s.inbox.push_back(reply);
+            for (k, v) in std::mem::take(&mut s.late) {
+                s.registers.insert(k, v);
+            }
         }
         // Changing a setting: key, 0xa4, value. Only reaches here when the
         // packet guard let it through (the app switched to changing settings).
@@ -940,7 +948,11 @@ impl Dev {
             if key == [0x0c, 0x00, 0x00] {
                 value = (f32::from_le_bytes(value).round() as i32).to_le_bytes();
             }
-            s.registers.insert(key, value);
+            if s.faults.late_changes {
+                s.late.push((key, value));
+            } else {
+                s.registers.insert(key, value);
+            }
         }
         Ok(())
     }

@@ -21,6 +21,7 @@ Item {
     property var steps: []
     property int next: 0
     property var sizeBefore: [0, 0]
+    property var tabBefore: [0, 0]
     property string simStudio: ""
     property string twin: ""
     property string micBefore: ""
@@ -1829,6 +1830,14 @@ Item {
             var k = find("knob:mic.gain")
             check("gain knob writes the setting", k.setValue(16) && near(v("mic.gain"), 16), v("mic.gain"))
             k.setValue(15.4)
+            check("there is a starting point for a Mic", shown(find("startpoint:lantern")) && !shown(find("startpoint:undo")))
+            var hadMonitor = v("headphones.monitor"), hadThr = v("compressor.threshold")
+            find("startpoint:lantern").clicked()
+            check("Lantern's starting point is put on", near(v("mic.gain"), 16) && near(v("compressor.threshold"), -28) && near(v("mic.output_gain"), 5), v("mic.gain") + " " + v("compressor.threshold"))
+            check("and one press takes it back", shown(find("startpoint:undo")))
+            find("startpoint:undo").clicked()
+            check("everything is as it was before", near(v("compressor.threshold"), hadThr) && near(v("mic.output_gain"), 0) && !shown(find("startpoint:undo")), v("compressor.threshold"))
+            k.setValue(15.4)
             check("knob values snap to the setting's steps", near(v("mic.gain"), 15), v("mic.gain"))
             check("the Mic's gain range is the Mic's own", k.spec.min === 3 && k.spec.max === 20, JSON.stringify(k.spec))
             var ok = DeviceHub.set_value("mic.gain", 21)
@@ -1895,8 +1904,24 @@ Item {
             if (fl) fl.contentY = 0
         })
         step("lighting", function () {
+            st.tabBefore = [win.page, st.pageItem(3).tab]
+            win.page = 3; st.pageItem(3).tab = 1
             find("choice:light.mode").choose(4)
             check("light style can be changed", near(v("light.mode"), 4) && find("lightring").s.mode === "Meter up", find("lightring").s.mode)
+            const color2Before = v("light.color2")
+            DeviceHub.set_value("light.color2", v("light.color1"))
+            check("two equal colours are pointed out", shown(find("light:same")))
+            DeviceHub.set_value("light.color2", color2Before)
+            check("and not when they differ", !shown(find("light:same")))
+            check("keeping the lights on is offered, off by default", shown(find("miclights")) && !SoundHub.mic_lights)
+            find("miclights").flip()
+            check("it can be turned on", SoundHub.mic_lights)
+            find("miclights").flip()
+            check("and off", !SoundHub.mic_lights)
+            check("a voice style shows its knobs", shown(find("knob:light.meter_sensitivity")) && shown(find("light:about")))
+            find("choice:light.mode").choose(1)
+            check("a rainbow doesn't ask for colours or a voice", !shown(find("swatches:light.color1")) && !shown(find("knob:light.meter_sensitivity")) && shown(find("knob:light.speed")))
+            find("choice:light.mode").choose(4)
             check("the Mic has its eight light styles", find("lightring").modes.length === 8)
             find("choice:light.mute_mode").choose(2)
             DeviceHub.set_value("mic.mute", 1)
@@ -1906,6 +1931,7 @@ Item {
             find("swatches:light.color1").pick(0xffb547)
             check("light colour can be picked", near(v("light.color1"), 0xffb547))
             check("an impossible colour is refused", !DeviceHub.set_value("light.color1", 0x1000000))
+            st.pageItem(3).tab = st.tabBefore[1]; win.page = st.tabBefore[0]
         })
 
         // Studio-only parts
@@ -2218,6 +2244,8 @@ Item {
         step("mic test", function () {
             check("with no recording there's nothing to play", !shown(find("mictest:new")) && !shown(find("mictest:old")) && MicTest.takes === 0)
             find("mictest:record").clicked()
+            const at = find("mictest:output"), outs = JSON.parse(SoundHub.outputs_json)
+            check("it plays on the computer's sound unless another is picked", at.currentIndex === 0 && at.count === outs.length + 1 && find("mictest:record").parent.parent.picked === "", at.count)
             check("Record starts one", MicTest.state === "recording" && find("mictest:record").text === "Stop and listen", MicTest.state)
         })
         waitFor("the bar fills while it records", function () { return MicTest.filled > 0.05 }, function () { return MicTest.filled })
@@ -2260,7 +2288,7 @@ Item {
             MicTest.play(0)
             win.page = 0
             check("leaving the page stops it and wipes the recordings", MicTest.state === "idle" && MicTest.takes === 0, MicTest.state + " " + MicTest.takes)
-            check("a mic or headphones that aren't there are refused in plain words", !MicTest.record("", "", false) && MicTest.problem.indexOf("headphones") > 0
+            check("a mic or headphones that aren't there are refused in plain words", !MicTest.record("", "", false) && MicTest.problem.indexOf("Play it on") > 0
                   && !MicTest.record("", "x", false) && MicTest.problem.indexOf("Beacn mic") > 0, MicTest.problem)
             MicTest.forget()
         })
@@ -3107,6 +3135,7 @@ Item {
         step("firmware update: press Update", function () {
             st.fwDev = win.devices.find((d) => d.serial === st.simFw)
             check("each real device has an Update firmware button", shown(find("fwupdate:" + st.fwDev.id)))
+            st.fwSound = DeviceHub.settings_json()
             FirmwareUpdate.pretend("9.9.9.9", "")
             find("fwupdate:" + st.fwDev.id).clicked()
         })

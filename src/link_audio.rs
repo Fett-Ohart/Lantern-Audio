@@ -31,6 +31,7 @@ unsafe extern "C" {
 pub const LINK: (&str, &str) = ("lantern_audio.link_send", "Lantern Link (sending)");
 pub const RECORDING: (&str, &str) = ("lantern_audio.recording", "Recording (Lantern Audio)");
 pub const REPLAY: (&str, &str) = ("lantern_audio.replay", "Instant replay (Lantern Audio)");
+pub const MIC_LIGHTS: (&str, &str) = ("lantern_audio.mic_lights", "Keeping your mic's lights on (Lantern Audio)");
 pub const HEAR_YOURSELF: (&str, &str) = ("lantern_audio.hear_yourself", "Hear yourself (Lantern Audio)");
 
 /// A name PipeWire can take: no NUL or control characters, not too long.

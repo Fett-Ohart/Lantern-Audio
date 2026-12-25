@@ -83,6 +83,11 @@ pub mod qobject {
         #[qinvokable]
         fn system_ok(self: &FirmwareUpdate) -> bool;
 
+        /// The settings couldn't be saved first, so nothing starts: say why
+        /// under this device.
+        #[qinvokable]
+        fn refuse(self: Pin<&mut FirmwareUpdate>, device_id: &QString, why: &QString);
+
         /// Clear the last outcome (the window's Close button).
         #[qinvokable]
         fn dismiss(self: Pin<&mut FirmwareUpdate>);
@@ -607,6 +612,14 @@ impl qobject::FirmwareUpdate {
 
     pub fn seen_all(&self, list: &QString) {
         self.rust().seen.lock().unwrap().take_list(&list.to_string());
+    }
+
+    pub fn refuse(mut self: Pin<&mut Self>, device_id: &QString, why: &QString) {
+        if !*self.busy() {
+            self.as_mut().set_device_id(device_id.clone());
+            self.as_mut().set_outcome(QString::from("failed"));
+            self.as_mut().set_message(why.clone());
+        }
     }
 
     pub fn dismiss(mut self: Pin<&mut Self>) {

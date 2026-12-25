@@ -42,6 +42,7 @@ fn main() {
                 "qml/SetupPanel.qml",
                 "qml/Icon.qml",
                 "qml/Panel.qml",
+                "qml/StartPanel.qml",
                 "qml/Txt.qml",
                 "qml/Drop.qml",
                 "qml/Meter.qml",

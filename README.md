@@ -157,9 +157,12 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   and two extras, with your mix, the stream mix and a routing grid.
 - **Mic:** voice settings (equaliser with ready-made starting points, noise
   gate, compressor, de-esser and more) and lighting. "Hear yourself"
-  (experimental) records up to 10 seconds of your mic and plays it back in
-  your Beacn headphones; the recording stays in memory, is never saved or
-  sent, and is wiped when you leave the page.
+  (experimental) records up to 10 seconds of your mic and plays it back on
+  your computer's sound, or on the output you pick; the recording stays in memory, is never saved or
+  sent, and is wiped when you leave the page. "Start again" (experimental)
+  sets the whole voice part in one press, with an undo. "Keep the lights on"
+  keeps listening to your mic so its lights don't go off; it's off until you
+  turn it on, and nothing it hears is kept.
 - **Headphones:** volume, hearing your own mic, balance and a headphone EQ
   with ready-made starting points. "Tuned to your ears" (experimental) is a
   listening test with quiet beeps that adjusts the EQ to how well each ear
@@ -291,7 +294,8 @@ here. Backups are yours: Lantern Audio never uploads or shares them.
 ## Known issues
 
 - **Only partly checked on real Beacn gear.** On a real Mic (firmware
-  1.2.0.177) reading, changing and keeping the settings works. The Studio, Mix
+  1.2.0.177 and 1.3.2.199) reading, changing and keeping the settings works,
+  and so do two of the light styles. The Studio, Mix
   and Mix Create have been tested as simulated devices only.
   Still to check on real gear: everything about the Mix and Mix Create's
   knobs, buttons, screen and lights, the headphone "fx" and "Deep bass" settings,

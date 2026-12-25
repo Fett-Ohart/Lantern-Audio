@@ -41,6 +41,10 @@ pub mod qobject {
         #[qproperty(bool, default_mic)]
         /// Those two are put back when something else changes them.
         #[qproperty(bool, keep_defaults)]
+        /// The Beacn mic is listened to all the time, so it doesn't turn
+        /// its lights off (a Mic does, about two minutes after the last
+        /// program stops listening). Nothing heard is kept.
+        #[qproperty(bool, mic_lights)]
         /// The Beacn mic's level is put back when another app moves it.
         #[qproperty(bool, mic_level_lock)]
         /// The channels' extras at work now, by name, with commas between.
@@ -240,6 +244,9 @@ pub mod qobject {
         #[qinvokable]
         fn set_keep_defaults_by_user(self: Pin<&mut SoundHub>, on: bool);
 
+        #[qinvokable]
+        fn set_mic_lights_by_user(self: Pin<&mut SoundHub>, on: bool);
+
         /// Self-test only: change the default output (or mic) the way the
         /// desktop's own sound settings would. False outside the self-test.
         #[qinvokable]
@@ -289,6 +296,16 @@ pub mod qobject {
         /// plays there now; -1 when they aren't there.
         #[qinvokable]
         fn level_on_beacn(self: &SoundHub, serial: &QString) -> f64;
+
+        /// Where this computer's sound is heard now (a node name from
+        /// `outputs_json`), or "" when that's nowhere: the default output,
+        /// or the listening device when the default is a Lantern channel.
+        #[qinvokable]
+        fn heard_on(self: &SoundHub) -> QString;
+
+        /// How loud a sound may be on this output (0 to 1, as a fader).
+        #[qinvokable]
+        fn level_on(self: &SoundHub, output: &QString) -> f64;
 
         /// The device file as it is on disk (for the self-test).
         #[qinvokable]
@@ -406,6 +423,9 @@ struct Report {
     settling: bool,
     /// Holding the sample rate was given up (see `RateHold::given_up`).
     rate_given_up: bool,
+    /// The sound didn't start with Lantern Audio's devices, so they were
+    /// taken away.
+    undone: bool,
 }
 
 /// A note about the sample rate shown in the window is over once the rate
@@ -491,6 +511,8 @@ const VOICE_CHAT: usize = 2;
 const NOT_FOUND: &str = "Lantern Audio couldn't find PipeWire, the sound system it works with. Most Linux desktops have it; if yours doesn't, sound devices can't be used.";
 const RESTART_FAILED: &str = "Your computer's sound couldn't be restarted from here. Log out and back in, and the change takes effect.";
 const EXTRAS_FAILED: &str = "The channels' EQ and other extras stopped working, so your sound goes straight through without them. Lantern Audio tries again in a minute.";
+const UNDONE: &str = "Your computer's sound didn't start with Lantern Audio's channels, so Lantern Audio took them away again and started your sound without them.";
+const NO_ROOM: &str = "Your computer's sound system doesn't have room for Lantern Audio's channels, so they weren't added. Your sound stays as it was.";
 const NOT_WRITTEN: &str = "Lantern Audio couldn't save its sound-device file in your home folder.";
 const KEEP_STOPPED: &str = "Something else on your computer keeps changing your default sound devices, so Lantern Audio stopped putting them back. Turn \"Keep putting them back\" off and on to try again.";
 
@@ -503,6 +525,9 @@ pub struct SoundHubRust {
     default_outputs: bool,
     default_mic: bool,
     keep_defaults: bool,
+    mic_lights: bool,
+    /// Listening to this mic (its node name) only to keep its lights on.
+    lights: Option<(String, crate::link_audio::Capture)>,
     /// How the defaults have been put back lately (see `sg::KeepDefaults`).
     keep: sg::KeepDefaults,
     sort_apps: bool,
@@ -565,6 +590,8 @@ impl Default for SoundHubRust {
             default_outputs: saved.default_outputs,
             default_mic: saved.default_mic,
             keep_defaults: saved.keep_defaults,
+            mic_lights: saved.mic_lights,
+            lights: None,
             keep: sg::KeepDefaults::default(),
             sort_apps: saved.sort_apps,
             mic_level_lock: saved.mic_level_lock,
@@ -630,6 +657,8 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
     let mut problem = None;
     let mut restarted = false;
     let mut restarted_at: Option<Instant> = None;
+    // Not read yet since the restart from here, at this time.
+    let mut unread_since: Option<Instant> = None;
     // "Mute the mic", and whether it was just turned off (unmute once).
     let mut mic_muted = false;
     let mut unmute = false;
@@ -741,6 +770,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                     Ok(()) => {
                         restarted = true;
                         restarted_at = Some(Instant::now());
+                        unread_since = restarted_at;
                     }
                     Err(e) => {
                         log::warn!("restarting PipeWire: {e}");
@@ -766,12 +796,29 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                 log::debug!("reading PipeWire: {e}");
                 // (No extras to watch over until it can be read again.)
                 extras_on = false;
+                // No sound at all, just after a restart or since the login:
+                // if Lantern's devices are what it stopped on, they go.
+                let never_back = unread_since.is_some_and(|t| t.elapsed() >= SETTLE);
+                let undone = (tools.stopped() || never_back) && match tools.undo() {
+                    Ok(()) => true,
+                    Err(e) => {
+                        log::warn!("starting the sound without Lantern Audio's devices: {e}");
+                        false
+                    }
+                };
+                if undone {
+                    log::warn!("the sound didn't start with Lantern Audio's devices; took them away and started it without");
+                    restarted_at = Some(Instant::now());
+                }
+                if undone || never_back {
+                    unread_since = None;
+                }
                 every = every.max(Duration::from_secs(1));
                 if settling {
                     // Still coming back from the restart: look again soon.
                     every = Duration::from_secs(1);
                 }
-                report(Report { graph: None, problem: problem.take(), restarted: std::mem::take(&mut restarted), settling, rate_given_up: rate_hold.given_up() });
+                report(Report { graph: None, problem: problem.take(), restarted: std::mem::take(&mut restarted), settling: settling || undone, rate_given_up: rate_hold.given_up(), undone });
                 continue;
             }
         };
@@ -785,6 +832,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             every = Duration::from_secs(1);
             continue;
         }
+        unread_since = None;
         // Nothing picked: stay with the one already in use, so another one
         // plugged in never takes over (PipeWire's order isn't theirs).
         graph.mic_pick = mic_pick.clone().or(mic_used.clone());
@@ -1155,7 +1203,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                 graph.mic_pick = mic_pick.clone().or(mic_used.clone());
             }
         }
-        report(Report { graph: Some(graph), problem: problem.take(), restarted: std::mem::take(&mut restarted), settling, rate_given_up: rate_hold.given_up() });
+        report(Report { graph: Some(graph), problem: problem.take(), restarted: std::mem::take(&mut restarted), settling, rate_given_up: rate_hold.given_up(), undone: false });
     }
 }
 
@@ -1231,6 +1279,10 @@ impl qobject::SoundHub {
         if !self.rust().read && existed {
             return;
         }
+        // (Devices added by a version that didn't make room yet.)
+        if existed && !selftest() && crate::sound_room::path_for(&path).is_some_and(|p| !p.exists()) {
+            crate::sound_room::make(&path);
+        }
         let g = &self.rust().graph;
         let mic = g.beacn_mic().map(|n| n.name.clone());
         let listen = sg::listening_device(g, self.rust().saved.listen_on.as_deref());
@@ -1268,6 +1320,10 @@ impl qobject::SoundHub {
         }
         if rate_note_over(&self.problem().to_string(), r.rate_given_up) {
             self.as_mut().set_problem(QString::default());
+        }
+        if r.undone {
+            self.as_mut().set_enabled_by_user(false);
+            self.as_mut().set_problem(QString::from(&crate::lang::t(UNDONE)));
         }
         if let Some(p) = r.problem {
             self.as_mut().set_problem(QString::from(&crate::lang::t(&p)));
@@ -1408,6 +1464,7 @@ impl qobject::SoundHub {
         if loaded && enabled {
             self.as_mut().keep_defaults_in_place();
         }
+        self.as_mut().tend_mic_lights();
         if first || mic_before != mic_after || listen_before != listen_after || port_before != port_after {
             // PipeWire was read for the first time (the file now gets the
             // real mic and listening device), or the Beacn mic or the
@@ -1515,6 +1572,12 @@ impl qobject::SoundHub {
         self.as_mut().set_enabled(on);
         // A restart asked for before this doesn't load the change.
         self.as_mut().rs().restart_asked = false;
+        if on && !path.exists() && !selftest() && !crate::sound_room::make(&path) {
+            crate::sound_room::remove(&path);
+            self.as_mut().set_enabled(false);
+            self.as_mut().set_problem(QString::from(&crate::lang::t(NO_ROOM)));
+            return false;
+        }
         let result = if on {
             self.as_mut().rewrite();
             Ok(path.exists())
@@ -2007,6 +2070,30 @@ impl qobject::SoundHub {
         }
     }
 
+    pub fn set_mic_lights_by_user(mut self: Pin<&mut Self>, on: bool) {
+        if on != self.rust().saved.mic_lights {
+            self.as_mut().rs().saved.mic_lights = on;
+            self.save();
+        }
+        self.as_mut().set_mic_lights(on);
+        self.tend_mic_lights();
+    }
+
+    /// Listen to the Beacn mic there is now while its lights are to stay on,
+    /// and to nothing otherwise. The sound is thrown away.
+    fn tend_mic_lights(mut self: Pin<&mut Self>) {
+        // Not while a firmware update has the device for itself, and the
+        // self-test's pretend PipeWire has no mic to listen to.
+        let on = self.rust().saved.mic_lights && !selftest() && !crate::fw_update::updating();
+        let want = self.rust().graph.beacn_mic().map(|n| n.name.clone()).filter(|_| on);
+        if want.as_deref() == self.rust().lights.as_ref().filter(|(_, c)| c.alive()).map(|(n, _)| n.as_str()) {
+            return;
+        }
+        // The old one first, so there's only ever one listening.
+        self.as_mut().rs().lights = None;
+        self.as_mut().rs().lights = want.and_then(|n| crate::link_audio::Capture::named(&n, false, crate::link_audio::MIC_LIGHTS).map(|c| (n, c)));
+    }
+
     /// Forget the tries so far, and the note about having stopped.
     fn keep_afresh(mut self: Pin<&mut Self>) {
         self.as_mut().rs().keep = sg::KeepDefaults::default();
@@ -2117,6 +2204,22 @@ impl qobject::SoundHub {
         f64::from(me.saved.listen().level(Some(&out.name), me.saved.mixer.you[0]))
     }
 
+    pub fn heard_on(&self) -> QString {
+        QString::from(heard_on(&self.rust().graph, &self.rust().listen_on.to_string()))
+    }
+
+    pub fn level_on(&self, output: &QString) -> f64 {
+        let me = self.rust();
+        let out = output.to_string();
+        // Lantern's own listening device keeps Main Out's level, and so do
+        // Beacn headphones, which have no volume of the computer's own.
+        if (me.graph.has_lantern() && out == me.listen_on.to_string()) || me.graph.outputs().iter().any(|n| n.name == out && sg::is_beacn(n)) {
+            return f64::from(me.saved.listen().level(Some(&out), me.saved.mixer.you[0]));
+        }
+        // Anything else has the computer's own volume on top of this.
+        ELSEWHERE
+    }
+
     pub fn beacn_mic(&self, serial: &QString) -> QString {
         QString::from(self.rust().graph.mic_of(&serial.to_string()).map_or("", |n| n.name.as_str()))
     }
@@ -2127,9 +2230,35 @@ impl qobject::SoundHub {
     }
 }
 
+/// "Hear yourself" on an output that isn't Lantern's: a little under what
+/// music would be.
+const ELSEWHERE: f64 = 0.8;
+
+/// The output this computer's sound is heard on. Never a Lantern channel: a
+/// voice test must not go out with a stream.
+fn heard_on<'a>(g: &'a sg::Graph, listening: &str) -> &'a str {
+    let outs = g.outputs();
+    let real = |name: &str| outs.iter().find(|n| n.name == name).map(|n| n.name.as_str());
+    g.default_now.as_deref().or(g.configured_default.as_deref()).and_then(real).or_else(|| real(listening)).unwrap_or("")
+}
+
 #[cfg(test)]
 mod tests {
     use crate::sound_graph::{self as sg, Pretend, Tools, parse};
+
+    #[test]
+    fn a_voice_test_is_heard_where_the_computer_plays_and_never_on_a_channel() {
+        let mut p = Pretend::new(None);
+        let mut g = parse(&p.dump().unwrap());
+        let outs: Vec<String> = g.outputs().iter().map(|n| n.name.clone()).collect();
+        assert!(outs.len() > 1);
+        g.configured_default = None;
+        g.default_now = Some(outs[1].clone());
+        assert_eq!(super::heard_on(&g, &outs[0]), outs[1]);
+        g.default_now = Some(crate::pw_config::channel_node(6));
+        assert_eq!(super::heard_on(&g, &outs[0]), outs[0], "through the listening device, not the channel");
+        assert_eq!(super::heard_on(&g, ""), "", "nowhere, so the page says so");
+    }
 
     #[test]
     fn meters_listen_only_to_nodes_that_are_there() {
@@ -2285,6 +2414,55 @@ mod tests {
         jobs.send(super::Job::Restart).unwrap();
         assert!(wait_for(&reports, |r| r.graph.is_none() && r.settling && r.restarted), "the first failed read says so");
         assert!(wait_for(&reports, |r| r.graph.is_some() && r.settling), "and it's read again within seconds");
+    }
+
+    /// A PipeWire that crashes with Lantern's devices, until they're gone.
+    struct Crashes {
+        p: Pretend,
+        down: bool,
+        gives_up: bool,
+    }
+    impl Tools for Crashes {
+        fn extras(&mut self, _: &crate::fx::Orders) -> Result<(), String> {
+            Ok(())
+        }
+        fn dump(&mut self) -> Result<String, String> {
+            if self.down { Err("no PipeWire".into()) } else { self.p.dump() }
+        }
+        fn apply(&mut self, c: &crate::sound_graph::Change) -> Result<(), String> {
+            self.p.apply(c)
+        }
+        fn restart(&mut self) -> Result<(), String> {
+            self.down = true;
+            Ok(())
+        }
+        fn stopped(&mut self) -> bool {
+            self.down && self.gives_up
+        }
+        fn undo(&mut self) -> Result<(), String> {
+            self.down = false;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_sound_system_that_doesnt_start_with_our_devices_gets_them_taken_away() {
+        for gives_up in [true, false] {
+            let (jobs, reports) = run_worker(Box::new(Crashes { p: Pretend::new(None), down: false, gives_up }));
+            jobs.send(super::Job::Look).unwrap();
+            assert!(wait_for(&reports, |r| r.graph.is_some() && !r.undone));
+            jobs.send(super::Job::Restart).unwrap();
+            let asked = std::time::Instant::now();
+            // (A crash loop that never ends is given the whole settling time.)
+            while !wait_for(&reports, |r| r.undone && r.graph.is_none()) {
+                assert!(asked.elapsed() < super::SETTLE * 2, "taken away");
+            }
+            assert!(wait_for(&reports, |r| r.graph.is_some() && !r.undone), "and the sound is back");
+        }
+        // Already down when Lantern Audio opens, after a login.
+        let (jobs, reports) = run_worker(Box::new(Crashes { p: Pretend::new(None), down: true, gives_up: true }));
+        jobs.send(super::Job::Look).unwrap();
+        assert!(wait_for(&reports, |r| r.undone) && wait_for(&reports, |r| r.graph.is_some()));
     }
 
     /// A PipeWire that takes a while over everything.

@@ -45,6 +45,8 @@ pub struct Graph {
     pub nodes: Vec<Node>,
     /// The output the user picked as the computer's default, by node name.
     pub configured_default: Option<String>,
+    /// The output programs without a choice of their own play on right now.
+    pub default_now: Option<String>,
     /// The same for the default mic.
     pub configured_mic: Option<String>,
     /// The running PipeWire's cookie (a random number each time PipeWire
@@ -341,6 +343,7 @@ pub fn parse(dump: &str) -> Graph {
     let mut nodes: BTreeMap<u64, Node> = BTreeMap::new();
     let mut links = Vec::new();
     let mut configured_default = None;
+    let mut default_now = None;
     let mut configured_mic = None;
     let mut cookie = None;
     let mut forced_rate = None;
@@ -401,6 +404,9 @@ pub fn parse(dump: &str) -> Graph {
                 if m.get("key").and_then(|v| v.as_str()) == Some("default.configured.audio.sink") {
                     configured_default = m.get("value").and_then(|v| v.get("name")).and_then(|v| v.as_str()).map(String::from);
                 }
+                if m.get("key").and_then(|v| v.as_str()) == Some("default.audio.sink") {
+                    default_now = m.get("value").and_then(|v| v.get("name")).and_then(|v| v.as_str()).map(String::from);
+                }
                 if m.get("key").and_then(|v| v.as_str()) == Some("default.configured.audio.source") {
                     configured_mic = m.get("value").and_then(|v| v.get("name")).and_then(|v| v.as_str()).map(String::from);
                 }
@@ -415,7 +421,7 @@ pub fn parse(dump: &str) -> Graph {
             from.sends_to.push(to);
         }
     }
-    Graph { nodes: nodes.into_values().collect(), configured_default, configured_mic, cookie, forced_rate, mic_pick: None, through: Vec::new() }
+    Graph { nodes: nodes.into_values().collect(), configured_default, default_now, configured_mic, cookie, forced_rate, mic_pick: None, through: Vec::new() }
 }
 
 /// One change to the running graph.
@@ -480,6 +486,14 @@ pub trait Tools: Send {
     /// The extras' helper that's there now is one this app started.
     fn extras_ours(&mut self) -> bool {
         true
+    }
+    /// PipeWire has given up starting with Lantern's devices in place.
+    fn stopped(&mut self) -> bool {
+        false
+    }
+    /// Take Lantern's devices away and start the sound without them.
+    fn undo(&mut self) -> Result<(), String> {
+        Err("nothing to take away".into())
     }
 }
 
@@ -788,6 +802,8 @@ pub struct SoundSaved {
     /// Keep putting those two back when something else changes them
     /// (`KeepDefaults`). Off by default.
     pub keep_defaults: bool,
+    /// Keep listening to the Beacn mic, so it doesn't turn its lights off.
+    pub mic_lights: bool,
     /// "Mute the mic" for a real Mic or Studio. The device has no mute of
     /// its own, so the Beacn mic is muted in PipeWire.
     pub mic_muted: bool,
@@ -1033,6 +1049,7 @@ pub fn load(path: &Path) -> SoundSaved {
         default_mic: v.get("default_mic").and_then(|v| v.as_bool()).unwrap_or(false),
         previous_mic: name("previous_mic"),
         keep_defaults: v.get("keep_defaults").and_then(|v| v.as_bool()).unwrap_or(false),
+        mic_lights: v.get("mic_lights").and_then(|v| v.as_bool()).unwrap_or(false),
         mic_muted: v.get("mic_muted").and_then(|v| v.as_bool()).unwrap_or(false),
         mic_from: name("mic_from"),
         mic_levels: v
@@ -1080,7 +1097,7 @@ pub fn store(path: &Path, s: &SoundSaved) -> std::io::Result<()> {
     let v = json!({ "mixer": s.mixer.to_json(), "listen_on": s.listen_on, "apps": s.apps,
                     "listen_second": s.listen_second, "listen_levels": s.listen_levels, "listen_level_of": s.listen_level_of,
                     "default_outputs": s.default_outputs, "previous_default": s.previous_default,
-                    "default_mic": s.default_mic, "previous_mic": s.previous_mic, "keep_defaults": s.keep_defaults,
+                    "default_mic": s.default_mic, "previous_mic": s.previous_mic, "keep_defaults": s.keep_defaults, "mic_lights": s.mic_lights,
                     "mic_muted": s.mic_muted, "port_out_mix": s.port_out_mix, "port_in_channel": s.port_in_channel, "inputs": s.inputs,
                     "rate": s.rate.code(), "mic_from": s.mic_from,
                     "mic_level_lock": s.mic_level_lock, "mic_levels": s.mic_levels, "sort_apps": s.sort_apps, "apps_left": s.apps_left,
@@ -1721,7 +1738,7 @@ pub struct Real {
     helper: crate::fx_engine::Helper,
 }
 
-fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String, String> {
+pub(crate) fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String, String> {
     use std::io::Read;
     use std::process::{Command, Stdio};
     let mut child = Command::new(program)
@@ -1822,6 +1839,12 @@ impl Tools for Real {
     }
     fn extras_ours(&mut self) -> bool {
         self.helper.there()
+    }
+    fn stopped(&mut self) -> bool {
+        crate::sound_room::stopped()
+    }
+    fn undo(&mut self) -> Result<(), String> {
+        crate::sound_room::undo()
     }
 }
 
@@ -2550,6 +2573,7 @@ mod tests {
         s.previous_default = Some("alsa_output.pci-0000_00_1f.3.analog-stereo".into());
         s.mic_muted = true;
         s.keep_defaults = true;
+        s.mic_lights = true;
         s.crossfade = true;
         store(&path, &s).unwrap();
         assert_eq!(load(&path), s);
@@ -2561,7 +2585,7 @@ mod tests {
         assert_eq!((l.mixer.you[0], l.mixer.you[1]), (1.0, 0.0));
         assert_eq!(l.listen_on, None);
         assert_eq!(l.apps.len(), 1);
-        assert!(!l.default_outputs && !l.keep_defaults);
+        assert!(!l.default_outputs && !l.keep_defaults && !l.mic_lights);
     }
 
     #[test]

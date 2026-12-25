@@ -270,7 +270,7 @@ fn voice_specs(studio: bool) -> Vec<SettingSpec> {
         f("light.brightness", "Brightness", "light", 0.0, 100.0, 1.0, "%", 70.0),
         f("light.speed", "Speed", "light", -10.0, 10.0, 1.0, "", 0.0),
         c("light.meter_source", "Level from", "light", METER_SOURCES, 0),
-        f("light.meter_sensitivity", "Level sensitivity", "light", 0.0, 10.0, 0.1, "", 5.0),
+        f("light.meter_sensitivity", "Level sensitivity", "light", 0.0, 10.0, 0.1, "", 8.0),
         c("light.mute_mode", "When muted", "light", MUTE_LIGHT, 1),
         col("light.mute_color", "Mute colour", "light", 0xff3b30),
         c("light.sleep_mode", "When the computer sleeps", "light", SLEEP_LIGHT, 1),

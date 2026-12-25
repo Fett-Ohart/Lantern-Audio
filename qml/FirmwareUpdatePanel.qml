@@ -30,8 +30,15 @@ Column {
         if (!diagnostics.selftest) Qt.openUrlExternally(fw.beacnPage)
     }
     function begin() {
+        // Beacn's app puts settings of its own on the device, so the
+        // person's are saved first (Main.qml has them put back at the end).
+        const why = DeviceHub.save_before_update()
         // Starting takes the file along, so it comes before closing forgets it.
-        FirmwareUpdate.start(fw.device.id, fw.device.model, fw.device.serial, fw.device.firmware)
+        if (why !== "") FirmwareUpdate.refuse(fw.device.id, why)
+        else {
+            FirmwareUpdate.start(fw.device.id, fw.device.model, fw.device.serial, fw.device.firmware)
+            if (!FirmwareUpdate.busy) DeviceHub.after_update()
+        }
         consent.close()
     }
 
@@ -139,6 +146,11 @@ Column {
                 objectName: "fwconsent:backup"
                 width: parent.width; wrapMode: Text.WordWrap; color: fw.t.dim; font.pixelSize: 12
                 text: qsTr("First it saves a copy of your %1's current firmware on this computer, and it won't update without one. Lantern Audio stays open and keeps the computer awake until the update is done.").arg(fw.device.model)
+            }
+            Txt {
+                objectName: "fwconsent:sound"
+                width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12
+                text: qsTr("Take your headphones off until it's done: Beacn's app may play your mic in them loudly. Your own settings are saved first and put back at the end.")
             }
             Toggle {
                 objectName: "fwconsent:understand"

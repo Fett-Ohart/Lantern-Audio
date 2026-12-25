@@ -16,8 +16,8 @@ from mark_text import ROOT, is_text
 
 # Files whose texts people read in the window. The rest speak to a terminal,
 # a log or a test.
-FILES = """src/app_instance.rs src/autostart.rs src/beacn_model.rs src/device_api.rs src/device_hub.rs
-src/device_names.rs src/ear_test_hub.rs src/ear_tuning.rs src/eq_presets.rs src/firmware_backup.rs src/firmware_hub.rs
+FILES = """src/app_instance.rs src/autostart.rs src/beacn_model.rs src/before_update.rs src/device_api.rs src/device_hub.rs
+src/device_names.rs src/ear_test_hub.rs src/ear_tuning.rs src/eq_presets.rs src/start_points.rs src/firmware_backup.rs src/firmware_hub.rs
 src/firmware_restore.rs src/firmware_switch.rs src/firmware_update.rs src/fw_update.rs src/hub.rs src/link_hub.rs
 src/link_live.rs src/link_net.rs src/link_router.rs src/mic_test_hub.rs src/profiles.rs src/schema.rs src/second_port.rs
 src/shortcut_keys.rs src/sound_graph.rs src/sound_hub.rs src/usb_access.rs src/usb_backend.rs""".split()

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Lantern Audio contributors
 //! "Hear yourself": records a few seconds of the mic, as other people would
-//! hear it, and plays it back in the Beacn headphones.
+//! hear it, and plays it back on this computer's sound or another output.
 //!
 //! `MicTest` is one shared Qt object (a QML singleton). The window calls
 //! `tick` on a short timer while it's busy. The sound is read from the Beacn
@@ -53,6 +53,11 @@ pub mod qobject {
         #[qinvokable]
         fn play(self: Pin<&mut MicTest>, which: i32) -> bool;
 
+        /// Where to play from now on (a PipeWire node name). One that's
+        /// playing moves there at once.
+        #[qinvokable]
+        fn play_on(self: Pin<&mut MicTest>, output: &QString);
+
         /// Stop: a recording that has begun is kept and played, playing ends.
         #[qinvokable]
         fn stop(self: Pin<&mut MicTest>);
@@ -84,8 +89,8 @@ const MOST: usize = LONGEST * RATE * 2;
 const LEAST: usize = RATE * 2 / 3;
 
 const NO_MIC: &str = "Lantern Audio can't find your Beacn mic in this computer's sound. Check that the device is plugged in, then try again.";
-const NO_OUTPUT: &str = "Lantern Audio can't find your Beacn headphones in this computer's sound. Check that the device is plugged in, then try again.";
-const GONE: &str = "Your Beacn went away, so the recording stopped. Plug it in and try again.";
+const NO_OUTPUT: &str = "There's nothing to play your recording on. Pick another under \"Play it on\", then try again.";
+const OUTPUT_GONE: &str = "What it was playing on went away. Pick another under \"Play it on\", then press Play.";
 const LOST: &str = "Lantern Audio lost touch with your Beacn mic, so the recording stopped. Check that it's plugged in, then try again.";
 const NOT_JOINED: &str = "This computer's sound wouldn't let Lantern Audio listen to your Beacn mic, so nothing was recorded. Unplug the mic, plug it back in, and try again.";
 const NOTHING: &str = "No sound came from the mic. Try again, and if it stays like this, unplug the mic and plug it back in.";
@@ -334,7 +339,7 @@ impl qobject::MicTest {
     pub fn tick(mut self: Pin<&mut Self>) {
         if self.is("playing") {
             if !self.rust().pretend && self.rust().player.as_ref().is_none_or(|p| !p.alive()) {
-                self.fail(GONE);
+                self.fail(OUTPUT_GONE);
             }
             return;
         }
@@ -454,6 +459,23 @@ impl qobject::MicTest {
         self.as_mut().set_playing(which);
         self.set_state(QString::from("playing"));
         true
+    }
+
+    pub fn play_on(mut self: Pin<&mut Self>, output: &QString) {
+        let output = output.to_string();
+        if output == self.rust().output {
+            return;
+        }
+        let which = self.is("playing").then(|| *self.playing());
+        if which.is_some() {
+            self.as_mut().quiet();
+        }
+        let r = self.as_mut().rs();
+        r.output = output;
+        r.player = None;
+        if let Some(w) = which {
+            self.play(w);
+        }
     }
 
     pub fn forget(mut self: Pin<&mut Self>) {

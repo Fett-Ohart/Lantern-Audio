@@ -177,6 +177,20 @@ pub mod qobject {
         #[qinvokable]
         fn use_eq_preset(self: Pin<&mut DeviceHub>, which: &QString, name: &QString) -> bool;
 
+        /// Starting points for the voice on the picked device, as a JSON
+        /// list of {code, label, about}. Empty when there are none for it.
+        #[qinvokable]
+        fn start_points(self: &DeviceHub) -> QString;
+
+        /// Put a starting point on the picked device. What was there is
+        /// kept as the snapshot "Before going back" first.
+        #[qinvokable]
+        fn use_start_point(self: Pin<&mut DeviceHub>, code: &QString) -> bool;
+
+        /// The profile holding what the picked device came in with, or "".
+        #[qinvokable]
+        fn came_with(self: &DeviceHub) -> QString;
+
         /// Go back to the EQ from before a ready-made one was picked.
         #[qinvokable]
         fn can_undo_eq(self: &DeviceHub, which: &QString) -> bool;
@@ -326,6 +340,15 @@ pub mod qobject {
         /// seconds and on quit).
         #[qinvokable]
         fn save_profiles(self: Pin<&mut DeviceHub>);
+
+        /// Save every Mic's and Studio's settings, just before a firmware
+        /// update. "" when it may start, or plain words why not.
+        #[qinvokable]
+        fn save_before_update(self: Pin<&mut DeviceHub>) -> QString;
+
+        /// The update ended, well or not: put those settings back.
+        #[qinvokable]
+        fn after_update(self: Pin<&mut DeviceHub>);
 
         // ---- src/device_kept.rs ----
 
@@ -492,6 +515,9 @@ impl Default for DeviceHubRust {
                 if let Some(path) = crate::profiles::profiles_path() {
                     hub.set_profiles(ProfileStore::load(path));
                 }
+                if let Some(path) = crate::before_update::path() {
+                    hub.set_before_update(crate::before_update::BeforeUpdate::load(path));
+                }
                 if let Some(path) = crate::twins::twins_path() {
                     hub.set_twins(crate::twins::Twins::load(path));
                 }
@@ -578,7 +604,7 @@ impl qobject::DeviceHub {
                 None => {
                     // Nothing can send them, so they're put back at once.
                     for o in out {
-                        let sent = crate::hub::Sent { seq: o.seq, path: o.change.path.clone(), result: Err(NOT_WATCHING.into()) };
+                        let sent = crate::hub::Sent { seq: o.seq, path: o.change.path.clone(), result: Err(NOT_WATCHING.into()), held: None };
                         self.as_mut().hub_mut().usb_sent(&o.id, vec![sent]);
                     }
                 }
@@ -967,6 +993,24 @@ impl qobject::DeviceHub {
         QString::from(&serde_json::Value::Array(list).to_string())
     }
 
+    pub fn start_points(&self) -> QString {
+        let kind = self.hub().current().map(|d| d.kind);
+        let list: Vec<_> = kind.map(crate::start_points::all).unwrap_or_default().iter()
+            .map(|p| serde_json::json!({ "code": p.code, "label": crate::lang::t(p.label), "about": crate::lang::t(p.about) })).collect();
+        QString::from(&serde_json::Value::Array(list).to_string())
+    }
+
+    pub fn use_start_point(mut self: Pin<&mut Self>, code: &QString) -> bool {
+        let Some(id) = self.current() else { return false };
+        let ok = self.as_mut().hub_mut().use_start_point(&id, &code.to_string());
+        self.publish();
+        ok
+    }
+
+    pub fn came_with(&self) -> QString {
+        QString::from(&self.current().map(|id| self.hub().came_with(&id)).unwrap_or_default())
+    }
+
     pub fn eq_preset(&self, which: &QString) -> QString {
         let found = self.current().zip(For::from_code(&which.to_string())).and_then(|(id, w)| self.hub().eq_preset(&id, w));
         QString::from(found.unwrap_or(""))
@@ -1297,6 +1341,17 @@ impl qobject::DeviceHub {
     pub fn save_profiles(mut self: Pin<&mut Self>) {
         self.as_mut().hub_mut().save_profiles();
     }
+
+    pub fn save_before_update(mut self: Pin<&mut Self>) -> QString {
+        self.as_mut().hub_mut().save_profiles();
+        let why = self.as_mut().hub_mut().save_before_update().err().unwrap_or("");
+        QString::from(&crate::lang::t(why))
+    }
+
+    pub fn after_update(mut self: Pin<&mut Self>) {
+        self.as_mut().hub_mut().after_update();
+        self.refresh();
+    }
 }
 
 fn selftest() -> bool {
@@ -1335,7 +1390,7 @@ mod tests {
             h.usb_found(real("1-2", None), Some(settings()));
             for _ in 0..60 {
                 for o in h.take_outbox() {
-                    let a = crate::hub::Sent { seq: o.seq, path: o.change.path.clone(), result: Ok(o.change.message) };
+                    let a = crate::hub::Sent { seq: o.seq, path: o.change.path.clone(), result: Ok(o.change.message), held: None };
                     h.usb_sent(&o.id, vec![a]);
                 }
                 h.step_ramp();
