@@ -168,22 +168,27 @@ Flickable {
                 x: Look.px(20); y: Look.px(18); width: parent.width - 2 * x; spacing: Look.px(24)
                 Column {
                     id: where
-                    width: page.roomy ? Look.px(320) : parent.width; spacing: Look.px(6)
+                    width: page.roomy ? Math.min(Look.px(400), parent.width / 2) : parent.width; spacing: Look.px(6)
                     EasyText { text: qsTr("You hear everything on"); size: 14; font.weight: Font.DemiBold; color: Look.c.dim }
-                    EasyDrop {
-                        objectName: "easy:listening"
-                        width: Math.min(parent.width, Look.px(320)); icon: "ear"
-                        Accessible.name: qsTr("You hear everything on")
-                        // Say so while nothing is picked or it's unplugged:
-                        // the first in the list would look like the choice.
-                        readonly property bool there: mixer_.outputs.some((o) => o.name === SoundHub.listen_on)
-                        readonly property bool extra: !page.demo && !there
-                        model: page.demo ? [qsTr("Desk headset"), qsTr("Speakers")] : (extra ? [SoundHub.listen_gone ? qsTr("Not plugged in") : qsTr("Nothing yet")] : []).concat(mixer_.outputs.map((o) => o.label))
-                        currentIndex: model === undefined ? -1 : page.demo ? MixState.demoListen : extra ? 0 : mixer_.outputs.findIndex((o) => o.name === SoundHub.listen_on)
-                        onActivated: (i) => { const k = extra ? i - 1 : i; if (page.demo) MixState.demoListen = i; else if (k >= 0 && k < mixer_.outputs.length) SoundHub.pick_listening(mixer_.outputs[k].name) }
+                    Flow {
+                        width: parent.width; spacing: Look.px(10)
+                        EasyDrop {
+                            objectName: "easy:listening"
+                            width: Math.min(parent.width - (test.visible && page.roomy ? test.width + parent.spacing : 0), Look.px(320)); icon: "ear"
+                            Accessible.name: qsTr("You hear everything on")
+                            // Say so while nothing is picked or it's unplugged:
+                            // the first in the list would look like the choice.
+                            readonly property bool there: mixer_.outputs.some((o) => o.name === SoundHub.listen_on)
+                            readonly property bool extra: !page.demo && !there
+                            model: page.demo ? [qsTr("Desk headset"), qsTr("Speakers")] : (extra ? [SoundHub.listen_gone ? qsTr("Not plugged in") : qsTr("Nothing yet")] : []).concat(mixer_.outputs.map((o) => o.label))
+                            currentIndex: model === undefined ? -1 : page.demo ? MixState.demoListen : extra ? 0 : mixer_.outputs.findIndex((o) => o.name === SoundHub.listen_on)
+                            onActivated: (i) => { const k = extra ? i - 1 : i; if (page.demo) MixState.demoListen = i; else if (k >= 0 && k < mixer_.outputs.length) SoundHub.pick_listening(mixer_.outputs[k].name) }
+                        }
+                        // Three notes, out of whatever is picked here.
+                        EasyButton { id: test; objectName: "easy:test"; visible: mixer_.working && SoundHub.state === "on"; height: Look.px(44); icon: "play"; text: qsTr("Test sound"); onClicked: SoundHub.test_sound(6) }
                     }
                     EasyText { width: parent.width; wrapMode: Text.WordWrap; size: 13; color: Look.c.dim; visible: !page.demo && (SoundHub.listen_gone || SoundHub.listen_instead)
-                        text: SoundHub.listen_gone ? qsTr("You hear nothing until it's back, or until you pick another.") : qsTr("Your usual one isn't there, so it plays here.") }
+                        text: SoundHub.listen_gone ? qsTr("Plug in headphones or speakers, and you hear it again.") : qsTr("Your usual one isn't there, so it plays here.") }
                 }
                 Column {
                     width: page.roomy ? parent.width - where.width - parent.spacing : parent.width; spacing: Look.px(8)

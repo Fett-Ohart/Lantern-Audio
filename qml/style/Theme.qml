@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Lantern Audio contributors
-// The four Lantern Audio art styles, all our own. Midnight is the default.
+// The five Lantern Audio art styles, all our own. Lantern is the default.
 // Every screen reads its colours and shapes from Theme.c, so switching the
 // style in Settings restyles the whole window at once.
 pragma Singleton
@@ -8,9 +8,16 @@ import QtQuick
 
 QtObject {
     id: theme
-    property string name: "midnight"
-    readonly property var order: ["midnight", "ember", "daylight", "console"]
+    property string name: "lantern"
+    readonly property var order: ["lantern", "midnight", "ember", "daylight", "console"]
     readonly property var styles: ({
+        lantern: { label: qsTr("Lantern"), about: qsTr("Night blue with a warm amber light"), font: "Manrope",
+            bg: "#141b26", bg2: "#141b26", rail: "#0f151e", panel: "#1d2735", panel2: "#243144", well: "#18202c",
+            border: "#3a4a61", text: "#f1f4f8", dim: "#afbbcb", faint: "#9cabbe", accent: "#ffcb57", accent2: "#8fb8ff",
+            onAccent: "#1f1703", danger: "#ff9a8b", mute: "#ff6f5e", track: "#0c1119", meterLo: "#ffcb57", meterHi: "#ff9a8b", cap: "#ffffff",
+            popup: "#1d2735", navOn: "#2a384c", edge: "#2effffff", closeBg: "#d9363e", closeInk: "#ffffff",
+            radius: 16, capRadius: 9, ledMeter: false, glow: false, metal: false, light: false, scribble: false, upper: false,
+            chan: ["#ffcb57","#8fb8ff","#ff9f7a","#6fd6b4","#c9a2ff","#ffe08f","#7fd3f0","#f58fb8","#a9d977"] },
         midnight: { label: qsTr("Midnight"), about: qsTr("Deep blue glass with soft neon"), font: "Manrope",
             bg: "#0b1024", bg2: "#1a0f3d", rail: "#0a0d1e", panel: "#12ffffff", panel2: "#0affffff", well: "#08ffffff",
             border: "#22ffffff", text: "#eef0ff", dim: "#a6acd6", faint: "#9196b8", accent: "#3fe0ff", accent2: "#ff5fd2",
@@ -46,7 +53,7 @@ QtObject {
     // popup: a drop-down list. navOn: the open page's button in the side
     // rail. edge: the thin edge round the window with our own title bar.
     // closeBg / closeInk: the title bar's close button under the pointer.
-    readonly property var c: styles[name] || styles.midnight
+    readonly property var c: styles[name] || styles.lantern
     // The (?) whose bubble is open: opening another one closes it, so two
     // bubbles never lie on top of each other (Info.qml).
     property Item openInfo: null

@@ -8,12 +8,25 @@ Rectangle {
     id: rail
     property int page: 0
     signal picked(int page)
+    property string textSize: "normal"
+    property var win: null
+    property bool demo: false
+    property bool canHide: false       // the hide-to-the-tray button
+    signal recordPicked()
+    Binding { target: Look; property: "size"; value: ({ large: 1.15, largest: 1.3 })[rail.textSize] || 1 }
     Binding { target: Look; property: "name"; value: Theme.name }
     width: Look.px(196); color: Look.c.side
     Row {
         x: Look.px(22); y: Look.px(16); spacing: Look.px(10)
         EasyIcon { name: "lantern"; size: 28; EasyIcon { name: "flame"; size: 28; color: Look.c.accent } }
         EasyText { text: "Lantern"; size: 16; font.weight: Font.ExtraBold; anchors.verticalCenter: parent.verticalCenter }
+    }
+    // With our own title bar, the top moves the window too.
+    Item {
+        visible: rail.win !== null && rail.win.ownBar
+        width: parent.width; height: Look.px(56)
+        DragHandler { target: null; onActiveChanged: if (active) rail.win.startSystemMove() }
+        TapHandler { onDoubleTapped: rail.win.maximizeButton() }
     }
     Column {
         x: Look.px(12); y: Look.px(64); width: parent.width - 2 * x; spacing: Look.px(4)
@@ -41,5 +54,20 @@ Rectangle {
                 EasyRing { on: it.activeFocus }
             }
         }
+    }
+    Column {
+        x: Look.px(12); width: parent.width - 2 * x; spacing: Look.px(8)
+        anchors.bottom: parent.bottom; anchors.bottomMargin: Look.px(16)
+        // Recording, or keeping a replay: always in sight, and a press goes
+        // to where it's turned off.
+        EasyButton {
+            objectName: "easyrecording"
+            visible: Recording.recording || Recording.replaying
+            width: parent.width; inList: true; icon: "rec"; kind: Recording.recording ? "bad" : "plain"
+            text: Recording.recording ? qsTr("Recording %1").arg(Math.floor(Recording.seconds / 60) + ":" + String(Recording.seconds % 60).padStart(2, "0")) : qsTr("Replay is on")
+            onClicked: rail.recordPicked()
+        }
+        EasyText { objectName: "easydemobadge"; visible: rail.demo; width: parent.width; wrapMode: Text.WordWrap; size: 13; color: Look.c.dim; leftPadding: Look.px(10); text: qsTr("Pretend sound and gear") }
+        EasyButton { objectName: "easyhide"; visible: rail.canHide; width: parent.width; inList: true; icon: "down"; kind: "ghost"; text: qsTr("Hide in the tray"); onClicked: rail.win.hideToTray() }
     }
 }

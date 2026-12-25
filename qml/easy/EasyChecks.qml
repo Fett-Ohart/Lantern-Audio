@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lantern Audio contributors
+// The self-test's part for the Simple view (LANTERN_SELFTEST_VIEW=simple
+// lantern-audio selftest): a real pointer and real keys on every page of it,
+// and changing over to Advanced and back. qml/SelfTest.qml runs the steps.
+import QtQuick
+import LanternAudio
+
+Item {
+    id: t
+    property var st                    // the self-test
+    readonly property var win: st.win
+    readonly property var d: st.diagnostics
+    property string had: ""
+    property real was: 0
+    property string code: ""
+
+    function find(n) { return st.find(n) }
+    function ok(name, is, more) { st.check("Simple: " + name, is, more) }
+    function near(a, b, by) { return Math.abs(a - b) < (by || 0.011) }
+    function ch(i, k) { return MixState.chans.get(i)[k] }
+    function mixNow() { return JSON.stringify(MixState.snapshot()) }
+    // The page that's showing, and a control brought into sight on it.
+    function pageNow() { return find(["easysoundpage", "easymicpage", "easypcspage", "easysettingspage"][win.easyPage]) }
+    function show(it) {
+        const f = pageNow()
+        for (let q = it; q; q = q.parent) if (q === f.contentItem) {
+            const y = it.mapToItem(f.contentItem, 0, 0).y
+            if (y < f.contentY || y + it.height > f.contentY + f.height) f.contentY = Math.max(0, Math.min(f.contentHeight - f.height, y + it.height - f.height + 20))
+            return
+        }
+    }
+    function drag(it, x1, y1, x2, y2) { show(it); const a = it.mapToItem(null, x1, y1), b = it.mapToItem(null, x2, y2); d.drag(a.x, a.y, b.x, b.y, 8) }
+    function click(it) { show(it); const a = it.mapToItem(null, it.width / 2, it.height / 2); d.drag(a.x, a.y, a.x, a.y, 1) }
+    // Words that are cut off, and controls outside the page.
+    function wrong() {
+        const f = pageNow(), out = []
+        function look(it, f) {
+            if (!it.visible) return
+            if (it.truncated === true && it.text !== undefined) out.push("cut: " + it.text)
+            if (it.activeFocusOnTab === true && it.width > 0) { const x = it.mapToItem(f, 0, 0).x; if (x < -1 || x + it.width > f.width + 1) out.push("outside: " + (it.Accessible.name || it.objectName)) }
+            for (let i = 0; i < it.children.length; i++) look(it.children[i], f)
+        }
+        look(f, f); look(find("easyrail"), find("easyrail"))
+        return out
+    }
+
+    function add() {
+        const s = (f) => st.step("Simple", f), wait = () => { st.wait(); st.wait(); st.wait() }
+        // ---- Every page in every style, and with large words -------------
+        for (const how of [["lantern", "normal", 1464, 840], ["midnight", "normal", 900, 560], ["ember", "large", 1280, 720], ["daylight", "largest", 1280, 720], ["console", "largest", 900, 560], ["lantern", "largest", 900, 560]])
+            for (let p = 0; p < 4; p++) {
+                s(() => { Theme.name = how[0]; win.saved.text_size = how[1]; win.width = how[2]; win.height = how[3]; win.easyPage = p; win.saved.easy_list = how[0] === "ember" })
+                wait()
+                s(() => { const w = wrong(); ok(how.join(" ") + " page " + p + ": every word whole, everything inside", w.length === 0, w.join(" | ")); pageNow().contentY = 0 })
+                st.shot("easy-" + how[0] + "-" + how[1] + "-" + how[2] + "-" + ["sound", "mic", "pcs", "settings"][p])
+            }
+        s(() => { Theme.name = "lantern"; win.saved.text_size = "normal"; win.saved.easy_list = false; win.width = 1464; win.height = 840; win.easyPage = 0 })
+        wait()
+        // ---- Simple and Advanced -----------------------------------------
+        s(() => {
+            const v = find("viewpick"), mix = mixNow()
+            ok("opens first", win.simple && st.shown(find("easysoundpage")) && !st.shown(st.pageItem(0)) && !st.shown(find("nav:0")))
+            click(find("viewpick:1"))
+            ok("Advanced shows the mixer", !win.simple && win.page === 0 && st.shown(st.pageItem(0)) && st.shown(find("nav:0")) && !st.shown(find("easysoundpage")) && !st.shown(find("easyrail")))
+            ok("the choice is saved", JSON.parse(d.saved_settings()).advanced === true)
+            win.page = 3; click(find("viewpick:0"))
+            ok("the mic page comes along", win.simple && win.easyPage === 1)
+            for (const pair of [[7, 2], [6, 3], [0, 0]]) { win.showView(true); win.page = pair[0]; win.showView(false); ok("Advanced page " + pair[0] + " comes back as " + pair[1], win.easyPage === pair[1], win.easyPage) }
+            win.showView(true); win.page = 5; win.showView(false); win.showView(true); ok("going there and back keeps the page", win.page === 5, win.page); win.showView(false)
+            ok("the sound stays exactly as it was", mixNow() === mix)
+            ok("and Simple is saved", JSON.parse(d.saved_settings()).advanced === false)
+            for (let i = 0; i < 4; i++) { click(find("easynav:" + i)); ok("page " + i + " by its name", win.easyPage === i) }
+            win.easyPage = 0
+        })
+        wait()
+        // ---- Sound -------------------------------------------------------
+        s(() => {
+            const page = find("easysoundpage"), m = page.mixer, l = find("easylantern:3")
+            const v0 = ch(3, "you"), s0 = ch(3, "stream")
+            drag(l, l.width / 2, l.handleAt + 5, l.width / 2, l.handleAt + 31)
+            ok("a lantern follows the pointer", near(ch(3, "you"), v0 - 0.2, 0.02), ch(3, "you") + " from " + v0)
+            ok("its stream side follows", near(ch(3, "stream"), s0 - 0.2, 0.02), ch(3, "stream"))
+            let v = ch(3, "you"); drag(l, l.width / 2, l.handleAt + 8, l.width / 2, l.handleAt + 8)
+            ok("a click on the handle doesn't move it", near(ch(3, "you"), v, 1e-6))
+            l.forceActiveFocus(); d.key(Qt.Key_Up); ok("arrow up", near(ch(3, "you"), v + 0.02, 1e-3), ch(3, "you"))
+            v = ch(3, "you"); const y0 = page.contentY, w = l.mapToItem(null, l.width / 2, l.height / 2); d.wheel(w.x, w.y, -120)
+            ok("the wheel turns it down, and the page stays", near(ch(3, "you"), v - 0.02, 1e-3) && page.contentY === y0)
+            click(find("easywho:3:stream")); ok("Stream off", !m.hears(3, "stream") && m.hears(3, "you"))
+            const mix = mixNow()
+            click(find("easymute:3")); ok("Mute", m.look(3).muted && find("easymute:3").text === "Muted")
+            click(find("easymute:3")); ok("and back exactly", mixNow() === mix)
+            click(find("easywho:3:you")); ok("nobody left reads Muted", m.look(3).muted)
+            click(find("easymute:3")); ok("Muted brings it back to you", m.hears(3, "you") && !m.hears(3, "stream"))
+            click(find("easywho:3:stream")); ok("both hear it again", m.hears(3, "you") && m.hears(3, "stream"))
+            MixState.setRouted(1, 3, false); ok("a box unticked in Advanced shows", !m.look(3).stream); click(find("easywho:3:stream")); ok("and the button ticks it", MixState.routed(1, 3))
+            ok("friendly names", m.nameOf(2) === "Friends" && m.nameOf(5) === "Games")
+            MixState.rename(2, "Buddies"); ok("own names stay", m.nameOf(2) === "Buddies")
+            click(find("easyapp:Steam")); ok("an app opens its panel", page.openKey === "Steam", page.openKey)
+            const at = () => m.apps.find((a) => a.name === "Steam")
+            v = at().level; const game = ch(5, "you"); d.key(Qt.Key_Right); ok("its own volume, not the lantern's", near(at().level, v + 0.02, 1e-3) && ch(5, "you") === game, at().level)
+            d.key(Qt.Key_Escape)
+        })
+        wait(); wait()
+        s(() => {
+            const page = find("easysoundpage"), m = page.mixer, b = find("easyapp:Steam"), c = find("easycard:3")
+            ok("Escape closes it, back on the app", page.openKey === "" && b.activeFocus)
+            show(b); const a = b.mapToItem(null, 30, 10), z = c.mapToItem(null, 60, 60); d.drag(a.x, a.y, z.x, z.y, 10)
+            ok("an app can be dragged to another lantern", m.apps.find((x) => x.name === "Steam").channel === 3 && page.dragged === null && page.openKey === "")
+            const all = find("easy:all"), str = ch(0, "stream"); drag(all, all.width * ch(0, "you"), 15, all.width * 0.3, 15)
+            ok("All sound is only yours", near(ch(0, "you"), 0.3, 0.03) && ch(0, "stream") === str, ch(0, "you"))
+            click(find("easymic:hear")); ok("Hear myself", MixState.routed(0, 1) && !MixState.mutedIn(1, "you")); click(find("easymic:hear")); ok("and off", MixState.mutedIn(1, "you") && !MixState.mutedIn(1, "stream"))
+            click(find("easymic:mute")); ok("the mic says it's muted", find("easymic:says").text.indexOf("Muted") === 0); click(find("easymic:mute")); ok("and back", find("easymic:says").text.indexOf("Muted") < 0)
+            find("easynav:0").forceActiveFocus(); const names = []
+            for (let i = 0; i < 60; i++) { d.key(Qt.Key_Tab); const f = win.activeFocusItem; names.push(f && f.Accessible ? f.Accessible.name : "") }
+            ok("everything Tab reaches has a name", names.every((n) => n), names.join(" | ")); ok("Tab reaches the view switch", names.some((n) => n.indexOf("Advanced") >= 0), names.join(" | "))
+            click(find("easyview:1")); ok("the list is saved", win.saved.easy_list && JSON.parse(d.saved_settings()).easy_list === true)
+        })
+        wait()
+        s(() => {
+            const m = find("easysoundpage").mixer, v = ch(4, "you"); find("easyrow:4:volume").forceActiveFocus(); d.key(Qt.Key_Left); ok("the list moves the same sound", near(ch(4, "you"), v - 0.02, 1e-3))
+            click(find("easyrow:4:mute")); ok("the list mutes", m.look(4).muted); click(find("easyrow:4:mute"))
+            const a = find("easyrow:Steam:volume"); a.forceActiveFocus(); d.key(Qt.Key_Left); ok("an app keeps the keyboard while it changes", win.activeFocusItem === a)
+            win.saved.easy_list = false; win.easyPage = 1
+        })
+        wait()
+        // ---- My mic: every complaint, on a Mic and on a Studio -----------
+        s(() => fixes(DeviceHub.current_kind))
+        s(() => { const x = win.devices.find((q) => q.kind === "studio" && q.error === ""); ok("a pretend Studio is there", !!x); if (x) DeviceHub.select(x.id) })
+        wait()
+        s(() => fixes("studio"))
+        // ---- Settings ----------------------------------------------------
+        s(() => { win.easyPage = 3 })
+        wait()
+        s(() => {
+            click(find("easylook:ember")); ok("a look can be picked and is saved", Theme.name === "ember" && JSON.parse(d.saved_settings()).theme === "ember"); click(find("easylook:lantern"))
+            click(find("easytext:2")); ok("the largest words", Look.size === 1.3 && JSON.parse(d.saved_settings()).text_size === "largest", Look.size); click(find("easytext:0")); ok("and normal again", Look.size === 1)
+            find("easyclose").activated(1); ok("closing quits, the same as in Advanced", win.saved.close_action === "quit" && find("closeaction").currentIndex === 1); find("easyclose").activated(0)
+            find("easylogin").activated(1); ok("starts with the computer", win.saved.start_at_login === true && find("easylogin").currentIndex === 1); find("easylogin").activated(0); ok("and not", win.saved.start_at_login === false)
+            click(find("easyreport")); ok("a report can be made", st.shown(find("easyreportbox")) && find("easyreportbox").report.indexOf("Lantern Audio") === 0)
+            click(find("easysettings:more")); ok("the rest is in Advanced", !win.simple && win.page === 6); win.showView(false)
+            click(find("easytour"))
+        })
+        wait()
+        // ---- The look around ---------------------------------------------
+        s(() => {
+            const tour = find("tour"), seen = []
+            ok("the tour opens in Simple", st.shown(tour) && tour.simple && win.easyPage === 0)
+            while (!find("tour:next").last) { find("tour:next").clicked(); seen.push(win.easyPage) }
+            ok("and stays there", JSON.stringify(seen) === "[0,1,2,0]" && win.simple, JSON.stringify(seen))
+        })
+        st.shot("easy-tour")
+        s(() => { find("tour:next").clicked(); ok("the tour ends", !st.shown(find("tour"))); win.easyPage = 2 })
+        // ---- Other PCs: the pretend one, then two real copies ------------
+        wait()
+        s(() => {
+            const p = find("easypcspage")
+            click(find("easypc:play")); ok("its sound can be switched off", p.demoPc.way === "send" && !st.shown(find("easypc:volume"))); click(find("easypc:send")); ok("both off", p.demoPc.way === "off"); click(find("easypc:send")); click(find("easypc:play")); ok("and on", p.demoPc.way === "both")
+            ok("nothing real started", !LinkHub.live_running)
+            win.setDemo(false)
+        })
+        wait()
+        s(() => {
+            ok("it starts switched off, and says how", !LinkHub.live_running && st.shown(find("easypcs:how")) && !find("easypcs:on").checked)
+            click(find("easypcs:turnon")); ok("one press starts it", LinkHub.live_running, LinkHub.live_error)
+            ok("a pretend second PC starts", LinkHub.live_test_partner(true))
+        })
+        const other = "easypc:Streaming PC (pretend)"
+        st.waitFor("Simple: the other PC is found", () => { LinkHub.live_refresh(); return st.shown(find(other)) && st.shown(find("easypc:link")) }, () => LinkHub.live_json)
+        s(() => { code = LinkHub.live_test_partner_asks() })
+        st.waitFor("Simple: its code is asked for", () => { LinkHub.live_refresh(); return st.shown(find("easypc:typed")) }, () => LinkHub.live_json)
+        s(() => { find("easypc:typed").text = code === "314159" ? "271828" : "314159"; click(find("easypc:go")) })
+        st.waitFor("Simple: a wrong code says so, with a new one a press away", () => { LinkHub.live_refresh(); return st.shown(find("easypcs:newcode")) }, () => LinkHub.live_json)
+        s(() => { code = LinkHub.live_test_partner_asks() })
+        st.waitFor("Simple: the next code is asked for", () => { LinkHub.live_refresh(); return st.shown(find("easypc:typed")) }, () => LinkHub.live_json)
+        s(() => { find("easypc:typed").forceActiveFocus(); find("easypc:typed").text = code; LinkHub.live_refresh(); ok("a typed code stays while the list refreshes", find("easypc:typed").text === code); d.key(Qt.Key_Return) })
+        st.waitFor("Simple: they're linked", () => { LinkHub.live_refresh(); return find("easypc:says") !== null && find("easypc:says").text === "Connected" }, () => LinkHub.live_json)
+        s(() => {
+            const pc = () => JSON.parse(LinkHub.live_json).pcs[0]
+            ok("it starts with sending", find("easypc:send").checked && !find("easypc:play").checked && pc().way === "send", pc().way)
+            click(find("easypc:play")); LinkHub.live_refresh(); ok("Play its sound here", pc().way === "both" && pc().hear === true, LinkHub.live_json)
+            find("easypc:volume").forceActiveFocus(); const v = pc().level; d.key(Qt.Key_Left); LinkHub.live_refresh(); ok("its own volume", near(pc().level, v - 0.02, 1e-3), pc().level)
+            find("easypc:mix").activated(1); LinkHub.live_refresh(); ok("what it gets", pc().mix === "you", pc().mix)
+            LinkHub.live_set_hear(pc().id, false, 1); LinkHub.live_refresh(); ok("only for OBS, picked in Advanced, is said", !find("easypc:play").checked && st.shown(find("easypc:nohere")))
+            click(find("easypc:play")); LinkHub.live_refresh(); ok("and one press plays it here", pc().hear === true && pc().way === "both")
+            LinkHub.live_mute("send", "mute"); ok("a mute is said", st.shown(find("easypcs:muted"))); click(find("easypcs:unmute")); ok("and taken away", !LinkHub.live_send_muted && !st.shown(find("easypcs:muted")))
+        })
+        st.shot("easy-linked")
+        s(() => { click(find("easypc:unlink")); ok("unlinking asks first", st.shown(find("easypc:unlink:yes")) && JSON.parse(LinkHub.live_json).pcs[0].saved === true) })
+        wait()
+        s(() => { click(find("easypc:unlink:yes")); LinkHub.live_refresh(); ok("and then unlinks", JSON.parse(LinkHub.live_json).pcs.every((p) => !p.saved), LinkHub.live_json); LinkHub.live_test_partner(false); click(find("easypcs:on")); ok("Link goes off", !LinkHub.live_running); win.easyPage = 0 })
+        // ---- The first start, on the pretend sound system ----------------
+        st.waitFor("Simple: the channels are off, and the page says so", () => SoundHub.state === "off" && st.shown(find("easy:off")) && !st.shown(find("easy:test")), () => SoundHub.state)
+        s(() => { had = SoundHub.default_output(); win.saved.text_size = "largest"; win.width = 900; win.height = 560; find("soundoffer").testing = true })
+        wait()
+        s(() => { const c = find("soundoffer:card"); ok("the first question fits the smallest window in the largest words", c.y >= 0 && c.y + c.height <= c.parent.height, c.y + " " + c.height + " " + c.parent.height); win.saved.text_size = "normal"; win.width = 1464; win.height = 840 })
+        wait()
+        st.shot("easy-first-start")
+        s(() => { ok("the question comes first", st.shown(find("soundoffer:yes")) && !SoundHub.enabled); find("soundoffer:yes").clicked() })
+        st.waitFor("Simple: yes sets it all up", () => SoundHub.state === "on" && st.shown(find("soundoffer:heard")), () => SoundHub.state)
+        s(() => { find("soundoffer:heard").clicked(); ok("the lanterns are lit", !st.shown(find("soundoffer")) && !st.shown(find("easy:off")) && st.shown(find("easy:test"))); win.easyPage = 3 })
+        wait()
+        s(() => { ok("Settings says so too", find("easysound:on").checked && find("easysound:out").checked && st.shown(find("easyputback"))); click(find("easyputback")) })
+        st.waitFor("Simple: one press puts the sound back", () => SoundHub.state === "off" && !SoundHub.enabled && SoundHub.default_output() === had, () => SoundHub.state + " " + SoundHub.default_output())
+        // ---- The mic's level only counts on the pages that show it --------
+        s(() => { win.easyPage = 0; ok("meters on Sound", win.metersHere); win.easyPage = 1; ok("meters on My mic", win.metersHere); win.easyPage = 3; ok("none on Settings", !win.metersHere) })
+    }
+
+    function fixes(kind) {
+        const mc = find("easymicpage"), V = (k) => DeviceHub.value(k), now = () => JSON.stringify(DeviceHub.settings_json())
+        ok(kind + " ready", mc.ready, DeviceHub.current_id)
+        for (let i = 0; i < mc.fixes.length; i++) {
+            const f = mc.fixes[i], all = now(), n = kind + ", " + f.code + ": "
+            click(find("fix:" + f.code)); ok(n + "picking it changes nothing", mc.current === i && mc.possible && now() === all)
+            const to = mc.at > 0.5 ? 0.25 : 0.75; mc.move(to); ok(n + "the slider moves it", near(mc.at, to, 0.03) && mc.dirty, mc.at)
+            if (f.on !== "") { mc.move(f.offAt); ok(n + "off at its end", V(mc.real(f.on)) === 0 && mc.at === f.offAt, mc.at); mc.move(0.5); ok(n + "on again", V(mc.real(f.on)) === 1) }
+            find("fix:slider").forceActiveFocus(); const p = mc.at; d.key(Qt.Key_Right); ok(n + "one key moves it", mc.at > p, p + " " + mc.at)
+            mc.undo(); for (let z = 0; z < 80; z++) DeviceHub.step_ramp()
+            ok(n + "Undo puts it all back", !mc.dirty && now() === all)
+        }
+        mc.start(1); mc.move(0.4); click(find("fix:keep")); ok(kind + ": Keep it", mc.kept.keyboard === true && !mc.dirty)
+    }
+}

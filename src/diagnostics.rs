@@ -22,6 +22,8 @@ pub mod qobject {
         #[qproperty(bool, selftest)]
         /// The self-test only looks at a translation (tools/lang/check.sh).
         #[qproperty(bool, lang_check)]
+        /// The self-test only looks at the Simple view (qml/easy/EasyChecks.qml).
+        #[qproperty(bool, simple_check)]
         #[qproperty(QString, shot_dir)]
         type Diagnostics = super::DiagnosticsRust;
 
@@ -102,6 +104,7 @@ pub struct DiagnosticsRust {
     fps_meter: bool,
     selftest: bool,
     lang_check: bool,
+    simple_check: bool,
     shot_dir: QString,
 }
 
@@ -112,6 +115,7 @@ impl Default for DiagnosticsRust {
             fps_meter: on("LANTERN_FPS_METER"),
             selftest: on("LANTERN_SELFTEST"),
             lang_check: on("LANTERN_SELFTEST") && std::env::var_os("LANTERN_LANG_FILE").is_some(),
+            simple_check: on("LANTERN_SELFTEST") && std::env::var("LANTERN_SELFTEST_VIEW").is_ok_and(|v| v == "simple"),
             shot_dir: QString::from(&std::env::var("LANTERN_SHOT_DIR").unwrap_or_default()),
         }
     }

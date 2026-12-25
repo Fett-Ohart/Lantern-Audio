@@ -174,7 +174,8 @@ Item {
     }
 
     Timer { id: tick; interval: 70; onTriggered: st.runNext() }
-    Timer { interval: 225000; running: true; onTriggered: { st.check("finished in time", false, "the self-test took over 3 minutes and 45 seconds"); st.finish() } }
+    EasyChecks { id: easyChecks; st: st }
+    Timer { interval: 270000; running: true; onTriggered: { st.check("finished in time", false, "the self-test took over 4 and a half minutes"); st.finish() } }
 
     function runNext() {
         if (next >= steps.length) { finish(); return }
@@ -423,12 +424,17 @@ Item {
     function langSteps() {
         var pages = ["mixer", "devices", "channel", "mic", "headphones", "routing", "settings", "link"]
         pages.forEach(function (name, i) {
-            step("", function () { win.page = i })
+            step("", function () { win.showView(true); win.page = i })
             wait(); wait()
             langLook(name)
             shot("lang-" + name)
         })
-        step("", function () { win.page = 0; pageItem(0).tab = 1 })
+        for (var e = 0; e < 4; e++) (function (p) {
+            step("", function () { win.showView(false); win.easyPage = p })
+            wait(); wait()
+            langLook("simple " + p); shot("lang-simple-" + p)
+        })(e)
+        step("", function () { win.showView(true); win.page = 0; pageItem(0).tab = 1 })
         wait(); langLook("mixer routing")
         step("", function () { win.page = 3; pageItem(3).tab = 1 })
         wait(); langLook("mic lighting")
@@ -438,6 +444,8 @@ Item {
     }
 
     function start() {
+        if (diagnostics.simple_check) { easyChecks.add(); tick.start(); return }
+        // Everything below is about the Advanced view.
         if (diagnostics.lang_check) { langSteps(); tick.start(); return }
         // Starting point
         step("starts with pretend devices", function () {
@@ -445,7 +453,10 @@ Item {
             check("starts in demo mode with three pretend devices", d.length === 3 && settings.demo, JSON.stringify(d.map((x) => x.kind)))
             check("every pretend device is marked as pretend", d.every((x) => x.demo === true))
             check("a Mic is picked first", DeviceHub.current_kind === "mic", DeviceHub.current_kind)
-            check("starts on the Mixer in Midnight", win.page === 0 && Theme.name === "midnight")
+            check("a new person starts in Simple, on Sound, in the Lantern style", win.simple && win.easyPage === 0 && Theme.name === "lantern" && shown(find("easysoundpage")))
+            win.showView(true)
+            check("Advanced starts on the Mixer", win.page === 0 && shown(pageItem(0)) && !shown(find("easysoundpage")))
+            Theme.name = "midnight"
             check("window is showing", win.visible)
         })
 
@@ -3881,7 +3892,7 @@ Item {
         step("", function () {
             check("with the desktop's title bar, ours is hidden", !shown(find("titlebar")) && !shown(findIn(win.contentItem, "grips")))
             check("with the desktop's title bar, the hide-to-tray button shows", shown(find("hidebutton")))
-            check("the pages take the title bar's room back", find("area").y === 0)
+            check("Simple and Advanced stay at the top", shown(find("viewpick")) && find("area").y >= find("viewpick").y + find("viewpick").height)
             win.close()
         })
         wait()
@@ -3892,7 +3903,7 @@ Item {
         })
         wait()
         step("", function () {
-            check("our own title bar comes back", settings.own_title_bar && shown(find("titlebar")) && find("area").y === 34)
+            check("our own title bar comes back", settings.own_title_bar && shown(find("titlebar")) && shown(find("viewpick")))
             check("the Settings page shows the title bar choice", find("titlebaraction").currentIndex === 0)
         })
         step("no tray", function () {

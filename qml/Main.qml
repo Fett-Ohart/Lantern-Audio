@@ -39,6 +39,26 @@ ApplicationWindow {
 
     readonly property var t: Theme.c
     property int page: 0
+    // ---- Simple and Advanced --------------------------------------------
+    // Simple has four pages of its own (qml/easy), Advanced has them all.
+    // Both show the same sound and settings, so changing over changes
+    // nothing else. The choice is remembered.
+    readonly property bool simple: !settings.advanced
+    property int easyPage: 0
+    readonly property int openPage: simple ? -1 : page     // -1: none of Advanced's
+    // The page on the other side that's about the same thing comes along.
+    function showView(advanced) {
+        if (settings.advanced === advanced) return
+        if (advanced) { if (easyTwin(page) !== easyPage) page = [0, 3, 7, 6][easyPage] }
+        else easyPage = easyTwin(page)
+        settings.advanced = advanced
+        settings.save()
+    }
+    function easyTwin(n) { return n === 3 || n === 4 ? 1 : n === 7 ? 2 : n === 1 || n === 6 || n === 9 ? 3 : 0 }
+    // A page of Advanced, from anywhere.
+    function openAdvanced(n) { page = n; showView(true); page = n }
+    onSimpleChanged: Qt.callLater(window.dropHiddenFocus)
+    onEasyPageChanged: Qt.callLater(window.dropHiddenFocus)
     // A page hidden by a click mustn't keep keyboard focus: Space or the
     // arrows would change its settings out of sight.
     onPageChanged: Qt.callLater(window.dropHiddenFocus)
@@ -46,6 +66,7 @@ ApplicationWindow {
     readonly property var devices: ({ r: DeviceHub.revision, v: DeviceHub.devices_json ? JSON.parse(DeviceHub.devices_json) : [] }).v
 
     AppSettings { id: settings }
+    readonly property var saved: settings
 
     // ---- Live sound levels ----------------------------------------------
     // Real meters listen to Lantern's channels only while a page that shows
@@ -56,7 +77,7 @@ ApplicationWindow {
     // The mic's meter is really on the mic. Until it is, its level isn't
     // silence, it just isn't known.
     property bool micHeard: false
-    readonly property bool metersHere: window.page === 0 || window.page === 3 || (window.page === 4 && headphonesPage.listening)
+    readonly property bool metersHere: simple ? easyPage < 2 : page === 0 || page === 3 || (page === 4 && headphonesPage.listening)
     // After going to another page they keep listening for a few seconds, so
     // a look at another page and back doesn't stop the bars.
     onMetersHereChanged: if (!metersHere) metersLinger.restart()
@@ -152,6 +173,15 @@ ApplicationWindow {
     Connections {
         target: Theme
         function onNameChanged() { if (settings.theme !== Theme.name) { settings.theme = Theme.name; settings.save() } }
+    }
+
+    // The name other PCs see. Saved first, so Link starts again with the new
+    // one. The same name again changes nothing, so Link keeps running.
+    function namePc(n) {
+        const was = settings.link_pc_name
+        settings.link_pc_name = n
+        if (settings.link_pc_name === was) return
+        settings.save(); LinkHub.live_restart()
     }
 
     function setDemo(on) {
@@ -401,10 +431,25 @@ ApplicationWindow {
             anchors.fill: parent
             gradient: Gradient { GradientStop { position: 0; color: window.t.bg } GradientStop { position: 1; color: window.t.bg2 } }
         }
+        Rectangle { visible: window.simple; anchors.fill: parent; color: Look.c.bg }
 
-        // Left rail
+        // The Simple view's pages, at the left.
+        EasyRail {
+            id: easyRail
+            objectName: "easyrail"
+            visible: window.simple
+            height: parent.height; page: window.easyPage
+            textSize: settings.text_size
+            win: window; demo: settings.demo
+            canHide: window.trayWorks && !window.ownBar
+            onPicked: (n) => window.easyPage = n
+            onRecordPicked: window.openAdvanced(8)
+        }
+
+        // Left rail (Advanced)
         Rectangle {
             id: rail
+            visible: !window.simple
             width: 76; height: parent.height
             color: window.t.rail
             border.color: window.t.light ? window.t.border : "transparent"
@@ -547,41 +592,57 @@ ApplicationWindow {
             anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 20
         }
 
+        // The top of the window: Simple or Advanced, and our own title bar.
+        Item {
+            id: topBar
+            anchors.left: window.simple ? easyRail.right : rail.right; anchors.right: parent.right; anchors.top: parent.top
+            height: viewPick.height + 14
+        }
         TitleBar {
             id: titleBar
             objectName: "titlebar"
             visible: window.ownBar
             win: window
-            anchors.left: rail.right; anchors.right: parent.right; anchors.top: parent.top
-            height: window.ownBar ? 34 : 0
+            anchors.fill: topBar
             onMinimizeClicked: window.minimizeButton()
             onMaximizeClicked: window.maximizeButton()
             onCloseClicked: window.close()
+            // Beside the switch, if there's room.
+            textLeft: viewPick.anchors.leftMargin + viewPick.width + 16
+        }
+        EasyPick {
+            id: viewPick
+            objectName: "viewpick"
+            anchors.left: topBar.left; anchors.leftMargin: window.simple ? Look.px(28) : 24; y: 8
+            says: qsTr("View")
+            choices: [qsTr("Simple"), qsTr("Advanced")]
+            current: window.simple ? 0 : 1
+            onPicked: (i) => window.showView(i === 1)
         }
 
         Item {
             id: area
             objectName: "area"
-            anchors.left: rail.right; anchors.right: parent.right; anchors.top: titleBar.bottom; anchors.bottom: parent.bottom
+            anchors.left: topBar.left; anchors.right: parent.right; anchors.top: topBar.bottom; anchors.bottom: parent.bottom
             MixerPage {
-                anchors.fill: parent; visible: window.page === 0; demo: settings.demo; live: window.levels
+                anchors.fill: parent; visible: window.openPage === 0; demo: settings.demo; live: window.levels
                 onOpenChannel: (i) => { MixState.selected = i; window.page = 2 }
                 onOpenMic: { micPage.tab = 0; window.page = 3 }
             }
             DevicesPage {
-                anchors.fill: parent; visible: window.page === 1
+                anchors.fill: parent; visible: window.openPage === 1
                 devices: window.devices; scanning: DeviceHub.scanning; demo: settings.demo
                 onRescan: DeviceHub.refresh()
                 onTryDemo: window.setDemo(true)
                 onMixInput: (id, turn, index, value) => mixBridge.input(id, turn, index, value)
             }
-            ChannelPage { anchors.fill: parent; visible: window.page === 2; demo: settings.demo }
-            MicPage { id: micPage; anchors.fill: parent; visible: window.page === 3; onScreen: visible && window.visible && window.drawn; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
-            HeadphonesPage { id: headphonesPage; onOpenChannel: { if (MixState.selected < 2) MixState.selected = 6; window.page = 2 } anchors.fill: parent; visible: window.page === 4; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
-            RoutingPage { anchors.fill: parent; visible: window.page === 5; demo: settings.demo }
+            ChannelPage { anchors.fill: parent; visible: window.openPage === 2; demo: settings.demo }
+            MicPage { id: micPage; anchors.fill: parent; visible: window.openPage === 3; onScreen: visible && window.visible && window.drawn; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
+            HeadphonesPage { id: headphonesPage; onOpenChannel: { if (MixState.selected < 2) MixState.selected = 6; window.page = 2 } anchors.fill: parent; visible: window.openPage === 4; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
+            RoutingPage { anchors.fill: parent; visible: window.openPage === 5; demo: settings.demo }
             SettingsPage {
                 id: settingsPage
-                anchors.fill: parent; visible: window.page === 6
+                anchors.fill: parent; visible: window.openPage === 6
                 devices: window.devices
                 onShowTour: window.tourAgain = true
                 shortcutKeys: settings.shortcut_keys
@@ -606,30 +667,60 @@ ApplicationWindow {
                 onOwnTitleBarPicked: (on) => { settings.own_title_bar = on; settings.save() }
             }
             LinkPage {
-                anchors.fill: parent; visible: window.page === 7
+                anchors.fill: parent; visible: window.openPage === 7
                 demo: settings.demo
                 lockSound: settings.link_lock_sound
                 onTryDemo: window.setDemo(true)
                 onLockSoundPicked: (on) => { settings.link_lock_sound = on; settings.save() }
                 pcName: settings.link_pc_name
-                // Saved first, so Link starts again with the new name. The
-                // same name again changes nothing, so Link keeps running.
-                onPcNamePicked: (n) => {
-                    var was = settings.link_pc_name
-                    settings.link_pc_name = n
-                    if (settings.link_pc_name === was) return
-                    settings.save(); LinkHub.live_restart()
-                }
+                onPcNamePicked: (n) => window.namePc(n)
             }
 
-            RecordPage { objectName: "recordpage"; anchors.fill: parent; visible: window.page === 8; demo: settings.demo }
+            RecordPage { objectName: "recordpage"; anchors.fill: parent; visible: window.openPage === 8; demo: settings.demo }
             ExperimentalPage {
                 objectName: "experimentalpage"
-                anchors.fill: parent; visible: window.page === 9
+                anchors.fill: parent; visible: window.openPage === 9
                 demo: settings.demo
                 lightsOut: settings.lights_out
                 onLightsOutPicked: (on) => { settings.lights_out = on; settings.save(); DeviceHub.set_lights_out(on) }
                 onOpenPage: (n) => { window.page = n }
+            }
+
+            // ---- The Simple view's pages (qml/easy) ----
+            EasySound {
+                objectName: "easysoundpage"
+                anchors.fill: parent; visible: window.simple && window.easyPage === 0
+                demo: settings.demo; devices: window.devices; live: window.levels; micHeard: window.metering && window.micHeard
+                asList: settings.easy_list
+                onListPicked: (on) => { settings.easy_list = on; settings.save() }
+                onOpenMic: window.easyPage = 1
+            }
+            EasyMic {
+                objectName: "easymicpage"
+                anchors.fill: parent; visible: window.simple && window.easyPage === 1; onScreen: visible && window.visible && window.drawn
+                demo: settings.demo; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1
+                onTryDemo: window.setDemo(true)
+            }
+            EasyPcs {
+                objectName: "easypcspage"
+                anchors.fill: parent; visible: window.simple && window.easyPage === 2
+                demo: settings.demo; pcName: settings.link_pc_name
+                onPcNamePicked: (n) => window.namePc(n)
+                onAdvanced: window.openAdvanced(7)
+            }
+            EasySettings {
+                id: easySettings
+                objectName: "easysettingspage"
+                anchors.fill: parent; visible: window.simple && window.easyPage === 3
+                demo: settings.demo; settings: window.saved; trayWorks: window.trayWorks
+                onTextSizePicked: (size) => { settings.text_size = size; settings.save() }
+                onLanguagePicked: (code) => { settings.language = code; settings.save() }
+                onCloseActionPicked: (a) => { settings.close_action = a; settings.save() }
+                onStartAtLoginPicked: (on) => { loginError = settings.set_login_start(on) }
+                onDemoToggled: (on) => window.setDemo(on)
+                onReportAsked: report = diagnostics.app_report(settingsPage.reportFacts())
+                onShowTour: window.tourAgain = true
+                onAdvanced: window.openAdvanced(6)
             }
 
             // Offers to look after the computer's sound, once.
@@ -656,8 +747,9 @@ ApplicationWindow {
                 z: 4
                 visible: window.tourAgain || (!settings.welcome_done && window.tourSeen && !soundOffer.visible && !diagnostics.selftest)
                 anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 20
-                width: Math.min(parent.width - 40, 400)
-                onTurnTo: (page, place) => { window.page = page; if (place !== "") Qt.callLater(settingsPage.bring, place) }
+                width: Math.min(parent.width - 40, Look.px(400))
+                simple: window.simple
+                onTurnTo: (page, place) => { if (window.simple) { window.easyPage = page; return } window.page = page; if (place !== "") Qt.callLater(settingsPage.bring, place) }
                 onFinished: { window.focusPast(tour); window.tourAgain = false; settings.welcome_done = true; settings.save() }
             }
 

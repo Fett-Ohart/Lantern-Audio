@@ -102,7 +102,7 @@ Flickable {
                         x: 14; y: 112; spacing: 2
                         Row { spacing: 8
                             Txt { text: card.s.label; font.pixelSize: 15; font.weight: Font.DemiBold }
-                            Txt { visible: card.modelData === "midnight"; text: qsTr("default"); font.pixelSize: 11; color: page.t.faint; anchors.baseline: parent.children[0].baseline } }
+                            Txt { visible: card.modelData === Theme.order[0]; text: qsTr("default"); font.pixelSize: 11; color: page.t.faint; anchors.baseline: parent.children[0].baseline } }
                         Txt { text: card.s.about; font.pixelSize: 11; color: page.t.dim; width: 222; wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight }
                     }
                     Rectangle {
