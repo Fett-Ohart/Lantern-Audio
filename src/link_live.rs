@@ -1807,6 +1807,78 @@ mod tests {
         assert!(a.heard.hear_on.lock().unwrap().is_empty(), "the PC that only sends plays nothing");
     }
 
+    /// Run by tests/pipewire_check.sh inside a private PipeWire: a tone in
+    /// the Music channel goes to a second copy over Link, which plays it on
+    /// another output. Longer with LANTERN_RUN_SECONDS.
+    #[test]
+    #[ignore]
+    fn live_link_plays_where_the_person_listens() {
+        use crate::link_audio::Capture;
+        let secs: u64 = std::env::var("LANTERN_RUN_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(20);
+        let (pa, pb) = (free_port(), free_port());
+        let mk = |name: &str, me: u16, other: u16| {
+            LinkLive::start(name, &format!("127.0.0.1:{me}"), NoiseLock::generate().unwrap(), vec![SocketAddr::from(([127, 0, 0, 1], other))], None, SoundSystem::pipewire()).unwrap()
+        };
+        let (a, b) = (mk("Gaming PC", pa, pb), mk("Stream PC", pb, pa));
+        assert!(wait(|| pc(&a.snapshot(), "Stream PC").is_some() && pc(&b.snapshot(), "Gaming PC").is_some()));
+        let b_id = pc(&a.snapshot(), "Stream PC").unwrap()["id"].as_str().unwrap().to_string();
+        let a_id = pc(&b.snapshot(), "Gaming PC").unwrap()["id"].as_str().unwrap().to_string();
+        let code = a.pair(&b_id).unwrap();
+        assert!(wait(|| b.snapshot()["asked"] == a_id.as_str()));
+        b.enter_code(&a_id, &code).unwrap();
+        assert!(wait(|| pc(&a.snapshot(), "Stream PC").is_some_and(|p| p["state"] == "paired")));
+        // Both ways on: what b plays must never be in what it sends back.
+        a.set_way(&b_id, Way::Both).unwrap();
+        b.set_way(&a_id, Way::Both).unwrap();
+        b.set_hear_on(HearOn { output: "pretend_speakers".into(), level: 1.0, muted: false });
+        let mut tone = crate::player::Player::new("lantern_audio.channel.music", "Lantern Audio test").unwrap();
+        tone.play(&crate::player::tone(1000.0, -20.0), true);
+        let mut hear = Capture::opened("pretend_speakers", true);
+        // Settled: steady for a second.
+        let mut good = 0;
+        let up = Instant::now();
+        while good < 200 {
+            assert!(up.elapsed().as_secs() < 30, "nothing arrives: {}", b.snapshot());
+            match hear.take_block() {
+                Some(x) => good = if x.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0) > 2000 { good + 1 } else { 0 },
+                None => std::thread::sleep(Duration::from_millis(5)),
+            }
+        }
+        let (mut blocks, mut quiet, mut clicks, mut loudest) = (0u64, 0u64, 0u64, 0u16);
+        let (from, mut said) = (Instant::now(), 0);
+        let mut last: Option<i16> = None;
+        while from.elapsed().as_secs() < secs {
+            while let Some(x) = hear.take_block() {
+                blocks += 1;
+                let top = x.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
+                loudest = loudest.max(top);
+                quiet += u64::from(top < 1500);
+                for s in x.iter().step_by(2) {
+                    // The tone's steepest step is 430; one step more or less
+                    // makes 860.
+                    clicks += u64::from(last.is_some_and(|l| (i32::from(l) - i32::from(*s)).abs() > 1000));
+                    last = Some(*s);
+                }
+            }
+            if from.elapsed().as_secs() / 60 > said {
+                said += 1;
+                let now = b.snapshot();
+        let p = pc(&now, "Gaming PC").unwrap();
+                println!("LINK minute {said}: quiet {quiet} of {blocks}, clicks {clicks}, delay {:.0} ms, waiting {} ms, lost {}, late {}, ran dry {}, pieces {:?}",
+                    p["delayMs"].as_f64().unwrap(), p["waitMs"], p["lost"], p["late"], p["dry"], crate::link_audio::sound_pieces());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let now = b.snapshot();
+        let p = pc(&now, "Gaming PC").unwrap();
+        let (_, least) = crate::link_audio::sound_pieces();
+        println!("LINK heard {blocks} blocks, {quiet} quiet, {clicks} clicks, loudest {loudest}, delay {:.0} ms, smallest piece {least}", p["delayMs"].as_f64().unwrap());
+        assert!(least >= 1024, "Link must not make the sound system work in tiny pieces: {least}");
+        assert!(quiet * 500 <= blocks && clicks * 100 <= blocks, "holes in the sound");
+        assert!(loudest < 4200, "louder than it was sent: something goes round");
+        println!("LINK SOUND PASSED");
+    }
+
     #[test]
     fn sending_but_not_receiving_plays_nothing() {
         let (a, b) = two(None);
