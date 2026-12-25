@@ -105,6 +105,25 @@ pub fn beep(left: bool, pitch: f64, db: f64) -> Vec<f32> {
     out
 }
 
+/// Three soft notes going up, for "does it work?". Quiet enough (-22 dB) for
+/// headphones that are turned up.
+pub fn notes() -> Vec<f32> {
+    let each = RATE * 2 / 5;
+    let mut out = vec![0.0; (3 * each + RATE) * 2];
+    for (k, pitch) in [523.25, 659.25, 783.99].into_iter().enumerate() {
+        for i in 0..RATE {
+            let t = i as f64 / RATE as f64;
+            // In within a hundredth of a second, then dying away.
+            let size = 0.08 * (t / 0.01).min(1.0) * (-t * 5.0).exp() * (1.0 - t);
+            let v = (size * (std::f64::consts::TAU * pitch * t).sin()) as f32;
+            let at = (k * each + i) * 2;
+            out[at] += v;
+            out[at + 1] += v;
+        }
+    }
+    out
+}
+
 /// Half a second of a plain tone in both ears that goes round without a
 /// seam (whole waves only). `db` is below full scale.
 pub fn tone(pitch: f64, db: f64) -> Vec<f32> {

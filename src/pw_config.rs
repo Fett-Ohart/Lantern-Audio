@@ -437,6 +437,8 @@ local SAFE_IN = "lantern_audio.nomic"
 local SAFE_OUT = "lantern_audio.off"
 -- Parked routes, by node id: the target each goes back to.
 local parked = {}
+-- Where each of them is meanwhile, by node id.
+local parked_on = {}
 -- Routes waiting to go back, by node id.
 local returning = {}
 -- Nodes that went away, by name and serial, until they come back.
@@ -463,7 +465,34 @@ local function guarded (p)
       and (flag == "true" or flag == "1")
 end
 
+-- Your mix never goes silent because its headset went away: it plays on
+-- another real output until that one is back, as the computer's sound does
+-- without Lantern Audio. The likeliest one to be heard is the one with the
+-- highest priority; a screen comes last.
+local LISTEN = PREFIX .. "listen.out"
+local function other_output ()
+  local best, most
+  for si in linkables_om:iterate { Constraint { "media.class", "=", "Audio/Sink" } } do
+    local q = si.properties
+    local name = q["node.name"] or ""
+    if name:sub(1, #PREFIX) ~= PREFIX and not gone_nodes[name] then
+      local lower = name:lower()
+      local score = tonumber(q["priority.session"]) or 0
+      if lower:find("hdmi") or lower:find("displayport") or lower:find("iec958") then
+        score = score - 100000
+      end
+      if not most or score > most then
+        best, most = name, score
+      end
+    end
+  end
+  return best
+end
+
 local function safe_for (p)
+  if p["node.name"] == LISTEN then
+    return other_output() or SAFE_OUT
+  end
   if (p["media.class"] or ""):find("Input") then
     return SAFE_IN
   end
@@ -493,10 +522,19 @@ end
 local function wanted (m, p)
   local id = tonumber(p["node.id"])
   local want = parked[id] or m:find(id, "target.object") or p["target.object"]
-  if want == "-1" or want == safe_for(p) then
+  if want == "-1" or want == SAFE_IN or want == SAFE_OUT then
     return nil
   end
   return want
+end
+
+local function park (m, si, want)
+  local id = tonumber(si.properties["node.id"])
+  local to = safe_for(si.properties)
+  parked[id] = want
+  parked_on[id] = to
+  Log.info(si, "lantern-audio: " .. want .. " is gone, parking on " .. to)
+  m:set(id, "target.object", "Spa:String", to)
 end
 
 local function check (si)
@@ -510,7 +548,10 @@ local function check (si)
   if not want then
     return
   end
-  if parked[id] then
+  if parked[id] and not linkable(want) and missing(parked_on[id]) then
+    -- Where it was put meanwhile went away too.
+    park(m, si, want)
+  elseif parked[id] then
     if linkable(want) and not returning[id] then
       -- Wait one round trip, so the policy has the target's item too.
       returning[id] = true
@@ -524,9 +565,7 @@ local function check (si)
       end)
     end
   elseif missing(want) then
-    parked[id] = want
-    Log.info(si, "lantern-audio: " .. want .. " is gone, parking on " .. safe_for(p))
-    m:set(id, "target.object", "Spa:String", safe_for(p))
+    park(m, si, want)
   end
 end
 
@@ -546,7 +585,8 @@ local function check_for (p)
     local sp = si.properties
     if guarded(sp) then
       local want = wanted(m, sp)
-      if want and (want == name or want == serial) then
+      local at = parked_on[tonumber(sp["node.id"])]
+      if want and (want == name or want == serial or (at and at == name)) then
         check(si)
       end
     end
@@ -604,7 +644,7 @@ metadata_om:connect("object-added", function (_, m)
     -- Someone else (the app, or a sound settings page) picked a target:
     -- that choice stands, and is checked like any other.
     local si = linkables_om:lookup { Constraint { "node.id", "=", tostring(subject) } }
-    if si and value ~= safe_for(si.properties) then
+    if si and value ~= parked_on[subject] then
       parked[subject] = nil
       check(si)
     end

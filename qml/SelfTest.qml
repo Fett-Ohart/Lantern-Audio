@@ -379,7 +379,7 @@ Item {
         waitFor("it's read again", function () { return !DeviceHub.scanning })
         step("after the wake", function () {
             check("nothing is said about a normal wake", DeviceHub.notice === "" && !shown(find("devicenotice")), DeviceHub.notice)
-            check("Settings says it's experimental, with a (?)", find("wakeexperimental") !== null && find("info:wake") !== null
+            check("the Experimental page says so, with a (?)", findIn(find("experimentalpage"), "wakenote") !== null && find("info:wake") !== null
                   && find("wakenote").text.indexOf("wakes from sleep") > 0)
             // As src/hub.rs `forgotten` does: quieter stays, the factory
             // volume or louder goes back to the profile's.
@@ -1088,14 +1088,14 @@ Item {
         waitFor("to the setup left", function () { return !MixState.fader.running && SoundHub.setup === "Main" && near(MixState.chans.get(3).you, 0.3) },
                 function () { return SoundHub.setup + " " + MixState.chans.get(3).you })
         step("the sound extras are marked experimental", function () {
-            const tags = ["extras", "channels", "inputs", "addchannel", "setups", "record", "replay", "pads", "miclevellock", "soundextras"]
+            const tags = ["extras", "channels", "inputs", "addchannel", "record", "replay", "pads", "miclevellock"]
             const missing = tags.filter((n) => { const x = find("exp:" + n); return x === null || x.children[0].text !== "Experimental" })
             check("each sound extra has its Experimental tag", missing.length === 0, missing.join(" "))
             // Its sentence on a line of its own, wrapping inside the panel.
             const spill = ["extras", "pads", "soundextras"].filter((n) => { const x = find("expnote:" + n)
                 return x === null || x.wrapMode !== Text.WordWrap || x.width <= 0 || x.width > x.parent.width + 0.5 || x.contentWidth > x.width + 0.5 })
             check("their notes wrap inside their panels", spill.length === 0, spill.join(" "))
-            check("the mixer setups say so too", shown(find("exp:setups")))
+            check("the mixer setups are on the Experimental page", findIn(find("experimentalpage"), "setups") !== null)
         })
         step("", function () {
             find("crossfade").flip()
@@ -3830,9 +3830,10 @@ Item {
             check("the Settings page shows the choices", find("closeaction").currentIndex === 1 && find("minimizeaction").currentIndex === 1)
         })
         step("light rings at closing", function () {
+            win.page = 9
             var lo = find("lightsout")
-            check("turning the light ring off at closing is offered, off by default, tagged experimental",
-                  shown(lo) && !lo.checked && !settings.lights_out && shown(find("lightsoutexperimental")) && shown(find("lightsoutnote")))
+            check("turning the light ring off at closing is offered, off by default, on the Experimental page",
+                  shown(lo) && !lo.checked && !settings.lights_out && shown(find("lightsoutnote")))
             lo.flip()
             check("it can be turned on, and is saved", settings.lights_out && lo.checked && diagnostics.saved_settings().indexOf("\"lights_out\": true") >= 0)
             lo.flip()

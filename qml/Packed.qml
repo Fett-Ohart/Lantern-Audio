@@ -28,7 +28,9 @@ Item {
         }
         height = bottom
     }
-    function again() { Qt.callLater(place) }
+    // (A timer, not Qt.callLater: that one still calls after the page is gone.)
+    Timer { id: soon; interval: 0; onTriggered: pack.place() }
+    function again() { soon.restart() }
     onWidthChanged: again()
     Component.onCompleted: {
         for (let i = 0; i < pack.children.length; i++) { const c = pack.children[i]; c.widthChanged.connect(again); c.heightChanged.connect(again); c.visibleChanged.connect(again) }

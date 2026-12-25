@@ -539,6 +539,7 @@ pub fn check_beacn_app(app: &Path) -> Result<(), UnpackError> {
 }
 
 /// The bundle's version, as its Info.plist states it.
+#[cfg(test)]
 pub fn app_version(app: &Path) -> Option<String> {
     let plist = fs::read_to_string(app.join("Contents/Info.plist")).ok()?;
     plist_string(&plist, "CFBundleShortVersionString").or_else(|| plist_string(&plist, "CFBundleVersion"))

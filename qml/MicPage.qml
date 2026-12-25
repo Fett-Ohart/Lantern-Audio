@@ -193,7 +193,7 @@ Item {
                         }
                         Info { text: qsTr("Marks which part of the curve makes a voice sound boomy, nasal, clear and so on. It only helps you find your way and changes nothing. Every voice is a bit different."); name: "voicekind"; anchors.verticalCenter: parent.verticalCenter }
                     }
-                    EqEditor { objectName: "voiceeq"; prefix: "eq"; width: eqSec.width - 28; voice: ["", "low", "middle", "high"][voiceKind.currentIndex] || "" }
+                    EqEditor { objectName: "voiceeq"; prefix: "eq"; live: page.onScreen && page.tab === 0 && picker.ready; width: eqSec.width - 28; voice: ["", "low", "middle", "high"][voiceKind.currentIndex] || "" }
                 }
             }
 

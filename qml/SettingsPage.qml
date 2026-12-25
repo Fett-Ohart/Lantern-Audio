@@ -23,8 +23,6 @@ Flickable {
     signal startAtLoginPicked(bool on)
     property bool ownTitleBar: true
     signal ownTitleBarPicked(bool on)
-    property bool lightsOut: false
-    signal lightsOutPicked(bool on)
     property var devices: []
     signal showTour()
     property bool shortcutKeys: false
@@ -204,56 +202,6 @@ Flickable {
             text: page.loginError !== "" ? page.loginError
                 : qsTr("Starting at login keeps your profile on your devices whenever they're plugged in, with the window out of the way.")
         }
-        // Coming back after the computer sleeps (src/wake.rs). Nothing to
-        // set: it's said here because it changes the devices by itself.
-        Row {
-            spacing: 8
-            width: parent.width
-            Rectangle {
-                objectName: "wakeexperimental"
-                anchors.verticalCenter: parent.verticalCenter
-                width: wakeTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18)
-                Txt { id: wakeTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: page.t.accent2 }
-            }
-            Txt {
-                objectName: "wakenote"
-                anchors.verticalCenter: parent.verticalCenter
-                width: Math.min(parent.width - wakeTag.width - 16 - 40, 620)
-                wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.faint
-                text: qsTr("When your computer wakes from sleep, Lantern Audio puts your profile back on your Beacn gear by itself. Not tried on real gear yet.")
-            }
-            Info {
-                name: "wake"; anchors.verticalCenter: parent.verticalCenter
-                text: qsTr("Some devices forget their settings while a computer sleeps. Lantern Audio puts your profile back on a device that forgot it. If the headphones come back quieter than your profile (you turned them down on the device, say), they stay that way. If they come back at the device's factory volume, or louder than your profile, your profile's volume goes back on. Headphones come back up a little at a time, phantom power asks first, and a Mix gets its screen and lights again. You only hear about it if something couldn't be put back.")
-            }
-        }
-        // Light rings off at closing (src/lights_out.rs).
-        Row {
-            spacing: 8
-            width: parent.width
-            Toggle {
-                objectName: "lightsout"
-                anchors.verticalCenter: parent.verticalCenter
-                label: qsTr("Turn the light ring off when Lantern Audio closes")
-                checked: page.lightsOut
-                onToggled: (on) => page.lightsOutPicked(on)
-            }
-            Rectangle {
-                objectName: "lightsoutexperimental"
-                anchors.verticalCenter: parent.verticalCenter
-                width: lightsTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18)
-                Txt { id: lightsTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: page.t.accent2 }
-            }
-            Info {
-                name: "lightsout"; anchors.verticalCenter: parent.verticalCenter
-                text: qsTr("For a Beacn Mic or Studio. When you quit Lantern Audio or log out, their light rings go dark. Your profile keeps their brightness, so the lights come back when Lantern Audio starts again. Nothing changes while firmware is being updated or backed up.")
-            }
-        }
-        Txt {
-            objectName: "lightsoutnote"
-            width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.faint
-            text: qsTr("Not tried on real gear yet. If the lights stay on or don't come back, a bug report helps.")
-        }
         Txt {
             visible: !page.trayWorks
             width: parent.width; wrapMode: Text.WordWrap; color: page.t.danger; font.pixelSize: 12
@@ -383,6 +331,13 @@ Flickable {
             checked: SoundHub.enabled
             onToggled: (on) => SoundHub.set_enabled_by_user(on)
         }
+        Row {
+            visible: SoundHub.enabled && SoundHub.state === "on"; spacing: 10
+            PillButton { objectName: "testsound"; text: qsTr("Play a test sound"); onClicked: SoundHub.test_sound(6) }
+            PillButton { objectName: "putback"; text: qsTr("Put my sound back"); onClicked: SoundHub.put_back() }
+            Info { name: "putback"; anchors.verticalCenter: parent.verticalCenter
+                text: qsTr("Takes Lantern Audio's channels away and gives your sound back to the output it had before. Your sound stops for a second or two. Your mixer settings stay, for if you switch the channels on again. Removing Lantern Audio from your computer does this by itself.") }
+        }
         Rectangle {
             objectName: "soundrestart"
             visible: SoundHub.state === "restart" || SoundHub.state === "restarting" || SoundHub.rename_pending || SoundHub.update_pending
@@ -419,80 +374,6 @@ Flickable {
             Info {
                 name: "defaultmic"; anchors.verticalCenter: parent.verticalCenter
                 text: qsTr("Voice chat apps that don't let you pick a microphone then hear your Voice chat mix: your mic, and anything else you tick for it on the Routing page. It stays that way after you close Lantern Audio, and keeps working. Turning this off puts back the microphone you had before.")
-            }
-        }
-        Column {
-            visible: SoundHub.enabled; spacing: 4; width: parent.width
-            Row {
-                spacing: 8
-                Txt { text: qsTr("Extras"); font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
-                Rectangle {
-                    objectName: "exp:soundextras"
-                    width: sndTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18); anchors.verticalCenter: parent.verticalCenter
-                    Txt { id: sndTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: page.t.accent2 }
-                }
-            }
-            // On its own line, so it wraps in a narrow window.
-            Txt { objectName: "expnote:soundextras"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: page.t.dim; text: qsTr("Only tried on a test sound system so far, so give it a listen before you go live.") }
-        }
-        Row {
-            visible: SoundHub.enabled; spacing: 10
-            Toggle {
-                objectName: "keepdefaults"
-                // (Left on, it can still be turned off.)
-                enabled: SoundHub.keep_defaults || SoundHub.default_outputs || SoundHub.default_mic; opacity: enabled ? 1 : 0.4
-                label: qsTr("Keep putting them back")
-                checked: SoundHub.keep_defaults
-                onToggled: (on) => SoundHub.set_keep_defaults_by_user(on)
-            }
-            Txt {
-                objectName: "keepdefaults:idle"
-                visible: SoundHub.keep_defaults && !SoundHub.default_outputs && !SoundHub.default_mic
-                anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 11; color: page.t.dim
-                text: qsTr("(nothing to put back while both above are off)")
-            }
-            Info {
-                name: "keepdefaults"; anchors.verticalCenter: parent.verticalCenter
-                text: qsTr("Some apps and games change your default output or microphone by themselves. With this on, Lantern Audio puts back the ones you turned on above a moment later, whenever it's running. That includes a change you make yourself in your desktop's sound settings, so turn this off first if you want to pick another default for a while. Surround (Lantern Audio), while it's on, is one of Lantern Audio's own, so picking it is left alone. If something keeps changing them straight back, Lantern Audio stops after a few tries and says so here, rather than fight over them.")
-            }
-        }
-        Row {
-            visible: SoundHub.enabled; spacing: 10
-            Toggle {
-                objectName: "fademutes"
-                label: qsTr("Fade when I mute or unmute a channel")
-                checked: SoundHub.fade
-                onToggled: (on) => SoundHub.set_fade_by_user(on)
-            }
-            Info {
-                name: "fademutes"; anchors.verticalCenter: parent.verticalCenter
-                text: qsTr("A very short fade instead of a sudden cut. Your mic never fades: muting it is always instant.")
-            }
-        }
-        Row {
-            visible: SoundHub.enabled; spacing: 10
-            Toggle {
-                objectName: "crossfade"
-                label: qsTr("Crossfade when I switch mixer setups")
-                checked: SoundHub.crossfade
-                onToggled: (on) => SoundHub.set_crossfade_by_user(on)
-            }
-            Info {
-                name: "crossfade"; anchors.verticalCenter: parent.verticalCenter
-                text: qsTr("Your faders glide from one mixer setup to the next in about a second, instead of jumping. What gets quieter goes down first, then what gets louder comes up a little at a time, so nothing is suddenly loud: not in your ears, your stream, voice chat or the recordings. Your mic doesn't glide: it goes on or off for the new setup at once. Anything you change while it glides (a fader, a mute or a tick, by hand, a knob or a shortcut key) stays as you set it. Switching a device profile already brings your headphones up gently.")
-            }
-        }
-        Row {
-            visible: SoundHub.enabled; spacing: 10
-            Toggle {
-                objectName: "sortapps"
-                label: qsTr("Sort new apps into channels for me")
-                checked: SoundHub.sort_apps
-                onToggled: (on) => SoundHub.set_sort_apps_by_user(on)
-            }
-            Info {
-                name: "sortapps"; anchors.verticalCenter: parent.verticalCenter
-                text: qsTr("Voice chat apps go to Chat, music players to Music, browsers to Browser and Windows games to Game, the first time each one plays sound. Apps you move yourself stay where you put them, and a channel you renamed is left alone. Lantern goes by the app's name, so it won't know every app.")
             }
         }
         Txt {

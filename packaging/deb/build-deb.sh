@@ -98,7 +98,16 @@ if [ "$1" = remove ] && command -v udevadm >/dev/null 2>&1; then
     udevadm control --reload-rules || true
 fi
 POST
-chmod 755 "$root/DEBIAN/postinst" "$root/DEBIAN/postrm"
+# Only when it's really removed, not for an update: everyone's sound goes
+# back to how it was first, while the program that knows how is still here.
+cat > "$root/DEBIAN/prerm" <<'POST'
+#!/bin/sh
+set -e
+if [ "$1" = remove ] && [ -x /usr/bin/lantern-audio ]; then
+    /usr/bin/lantern-audio put-back everyone || true
+fi
+POST
+chmod 755 "$root/DEBIAN/postinst" "$root/DEBIAN/postrm" "$root/DEBIAN/prerm"
 
 mkdir -p "$out"
 dpkg-deb --root-owner-group --build "$root" "$out/lantern-audio_${version}_$arch.deb"

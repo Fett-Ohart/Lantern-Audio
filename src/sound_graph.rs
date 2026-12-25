@@ -296,6 +296,7 @@ impl Graph {
 
     /// The Beacn headphone output, if one is plugged in. Never one of the
     /// Studio's second-port outputs.
+    #[cfg(test)]
     pub fn beacn_output(&self) -> Option<&Node> {
         self.outputs().into_iter().find(|n| n.name.starts_with("alsa_output.") && is_beacn(n) && !is_link_node(n))
     }
@@ -1185,8 +1186,9 @@ pub fn store(path: &Path, s: &SoundSaved) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
-/// Where Your mix plays: the device the user picked (none while it's
-/// unplugged), or with nothing picked the best guess (`best_output`).
+/// Where Your mix plays: the device the user picked, or with nothing picked
+/// (or that one unplugged) the best guess (`best_output`).
+#[cfg(test)]
 pub fn listening_device(g: &Graph, picked: Option<&str>) -> Option<String> {
     listening_device_or(g, picked, None)
 }
@@ -1196,13 +1198,11 @@ pub fn listening_device(g: &Graph, picked: Option<&str>) -> Option<String> {
 pub fn listening_device_or(g: &Graph, picked: Option<&str>, usual: Option<&str>) -> Option<String> {
     let outs = g.outputs();
     let there = |name: &str| outs.iter().find(|n| n.name == name).map(|n| n.name.clone());
-    match picked {
-        // The one picked, or none while it's unplugged: Your mix is silent
-        // until it's back or another is picked, never moved to a device
-        // nobody picked (speakers could play it out loud), as with the mic.
-        Some(p) => there(p),
-        None => usual.and_then(there).or_else(|| best_output(g).map(|n| n.name.clone())),
-    }
+    // While the one picked is unplugged, Your mix plays on another, as the
+    // computer's sound does without Lantern Audio: whatever happens, the
+    // person hears something. The Mixer says so, that device keeps a level
+    // of its own (low the first time), and the picked one gets it back.
+    picked.and_then(there).or_else(|| usual.and_then(there)).or_else(|| best_output(g).map(|n| n.name.clone()))
 }
 
 /// The output most likely to be heard, for when nobody picked one and the
@@ -2351,9 +2351,12 @@ mod tests {
         g = with_outputs(&[SCREEN, HEADSET]);
         assert_eq!(s.listening_device(&g).as_deref(), Some(HEADSET));
         assert_eq!(s.follow_listening(HEADSET), Some(1.0));
-        // One the person picked counts for more, and is never replaced.
+        // One the person picked counts for more. While it's unplugged the
+        // sound plays on another: never silence.
         s.listen_on = Some(SPEAKERS.into());
-        assert_eq!(s.listening_device(&g), None);
+        assert_eq!(s.listening_device(&g).as_deref(), Some(HEADSET));
+        assert_eq!(s.listening_device(&with_outputs(&[SCREEN, HEADSET, SPEAKERS])).as_deref(), Some(SPEAKERS));
+        assert_eq!(s.listening_device(&with_outputs(&[])), None);
         // Channels switched on by an older Lantern: its note of the default
         // from before does the same.
         let old = SoundSaved { previous_default: Some(HEADSET.into()), ..SoundSaved::default() };
@@ -2370,8 +2373,8 @@ mod tests {
         assert_eq!(g.outputs().len(), 2, "only real outputs, never Lantern's channels");
         assert_eq!(listening_device(&g, None).as_deref(), Some("alsa_output.usb-Beacn_Studio_LA0001-00.analog-stereo"));
         assert_eq!(listening_device(&g, Some("alsa_output.pci-0000_00_1f.3.analog-stereo")).as_deref(), Some("alsa_output.pci-0000_00_1f.3.analog-stereo"));
-        // The picked one unplugged: none, never another device.
-        assert_eq!(listening_device(&g, Some("gone")), None);
+        // The picked one unplugged: another plays, never silence.
+        assert_eq!(listening_device(&g, Some("gone")), listening_device(&g, None));
         assert_eq!(g.apps().len(), 4);
         assert_eq!(g.configured_default.as_deref(), Some("alsa_output.pci-0000_00_1f.3.analog-stereo"));
         assert_eq!(parse("not json"), Graph::default());

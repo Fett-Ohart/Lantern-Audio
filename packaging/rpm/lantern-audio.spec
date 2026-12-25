@@ -48,6 +48,12 @@ sh packaging/licenses/install.sh %{buildroot}%{_docdir}/%{name}
 %post
 %udev_rules_update
 
+%preun
+# Really removed (not an update): everyone's sound goes back first.
+if [ $1 -eq 0 ]; then
+    %{_bindir}/lantern-audio put-back everyone || :
+fi
+
 %postun
 %udev_rules_update
 

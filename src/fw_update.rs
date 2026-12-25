@@ -1170,7 +1170,9 @@ fn run_in(job: Job, work: &Path, ui: &dyn Progress, serials: &mut Vec<String>) -
     let look_only = matches!(backup, BeforeUpdate::Skip(SkipBackup(SkipWhy::LookOnly)));
     match backup {
         BeforeUpdate::SettingsSaved | BeforeUpdate::Skip(SkipBackup(SkipWhy::LookOnly)) => {}
+        #[cfg(test)]
         BeforeUpdate::Skip(_) if skipping_allowed() => {}
+        #[cfg(test)]
         BeforeUpdate::Skip(_) => return Outcome::Failed(Fail::Backup("a real update needs a backup".into())),
         BeforeUpdate::Backup(make) => {
             ui.step(Step::Backup);

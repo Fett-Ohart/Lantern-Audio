@@ -408,7 +408,7 @@ ApplicationWindow {
                     id: navRep
                     // [icon, name, page number]. Link sits after Routing; its page
                     // number comes after Settings so older page numbers stay put.
-                    model: [["mixer", qsTr("Mixer"), 0], ["device", qsTr("Devices"), 1], ["strip", qsTr("Channel"), 2], ["mic", qsTr("Mic"), 3], ["headphones", qsTr("Headphones"), 4], ["route", qsTr("Routing"), 5], ["record", qsTr("Recording and sounds"), 8], ["link", qsTr("Lantern Link"), 7], ["gear", qsTr("Settings"), 6]]
+                    model: [["mixer", qsTr("Mixer"), 0], ["device", qsTr("Devices"), 1], ["strip", qsTr("Channel"), 2], ["mic", qsTr("Mic"), 3], ["headphones", qsTr("Headphones"), 4], ["route", qsTr("Routing"), 5], ["record", qsTr("Recording and sounds"), 8], ["link", qsTr("Lantern Link"), 7], ["gear", qsTr("Settings"), 6], ["flask", qsTr("Experimental"), 9]]
                     Rectangle {
                         id: navItem
                         required property var modelData
@@ -438,7 +438,7 @@ ApplicationWindow {
                             color: navItem.on ? window.t.accent : window.t.dim
                         }
                         MouseArea { id: navArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: window.page = navItem.pageNo }
-                        Tip { area: navArea; text: navItem.modelData[1] }
+                        Tip { area: navArea; text: navItem.named ? "" : navItem.modelData[1]; x: navItem.width + 10; y: (navItem.height - height) / 2 }
                         // Tab reaches each page button, Space or Enter opens it. The
                         // ring shows only with keyboard focus (a click doesn't focus).
                         activeFocusOnTab: true
@@ -554,7 +554,7 @@ ApplicationWindow {
             }
             ChannelPage { anchors.fill: parent; visible: window.page === 2; demo: settings.demo }
             MicPage { id: micPage; anchors.fill: parent; visible: window.page === 3; onScreen: visible && window.visible && window.drawn; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
-            HeadphonesPage { id: headphonesPage; anchors.fill: parent; visible: window.page === 4; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
+            HeadphonesPage { id: headphonesPage; onOpenChannel: { if (MixState.selected < 2) MixState.selected = 6; window.page = 2 } anchors.fill: parent; visible: window.page === 4; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
             RoutingPage { anchors.fill: parent; visible: window.page === 5; demo: settings.demo }
             SettingsPage {
                 id: settingsPage
@@ -581,8 +581,6 @@ ApplicationWindow {
                 onStartInTrayPicked: (on) => { settings.start_in_tray = on; settings.save() }
                 ownTitleBar: settings.own_title_bar
                 onOwnTitleBarPicked: (on) => { settings.own_title_bar = on; settings.save() }
-                lightsOut: settings.lights_out
-                onLightsOutPicked: (on) => { settings.lights_out = on; settings.save(); DeviceHub.set_lights_out(on) }
             }
             LinkPage {
                 anchors.fill: parent; visible: window.page === 7
@@ -602,13 +600,33 @@ ApplicationWindow {
             }
 
             RecordPage { objectName: "recordpage"; anchors.fill: parent; visible: window.page === 8; demo: settings.demo }
+            ExperimentalPage {
+                objectName: "experimentalpage"
+                anchors.fill: parent; visible: window.page === 9
+                demo: settings.demo
+                lightsOut: settings.lights_out
+                onLightsOutPicked: (on) => { settings.lights_out = on; settings.save(); DeviceHub.set_lights_out(on) }
+                onOpenPage: (n) => { window.page = n }
+            }
+
+            // Offers to look after the computer's sound, once.
+            SoundOffer {
+                id: soundOffer
+                z: 6
+                anchors.fill: parent
+                property bool testing: false        // the self-test opens it
+                visible: testing || (!settings.sound_asked && !settings.demo && !diagnostics.selftest && window.tourSeen
+                                     && (stage !== "ask" || SoundHub.state === "off"))
+                onYes: settings.set_login_start(true)
+                onFinished: { window.focusPast(soundOffer); testing = false; settings.sound_asked = true; settings.save() }
+            }
 
             // The look round the app, the first time its window opens.
             Welcome {
                 id: tour
                 objectName: "tour"
                 z: 4
-                visible: window.tourAgain || (!settings.welcome_done && window.tourSeen && !diagnostics.selftest)
+                visible: window.tourAgain || (!settings.welcome_done && window.tourSeen && !soundOffer.visible && !diagnostics.selftest)
                 anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 20
                 width: Math.min(parent.width - 40, 400)
                 onTurnTo: (page, place) => { window.page = page; if (place !== "") Qt.callLater(settingsPage.bring, place) }

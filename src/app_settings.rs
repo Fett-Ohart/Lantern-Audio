@@ -44,6 +44,8 @@ pub mod qobject {
         #[qproperty(QString, languages_json)]
         /// The welcome tour was seen (or skipped).
         #[qproperty(bool, welcome_done)]
+        /// "Let Lantern look after your sound?" was answered.
+        #[qproperty(bool, sound_asked)]
         /// Turn the light ring of every Mic and Studio off when Lantern
         /// Audio closes (src/lights_out.rs). Off by default.
         #[qproperty(bool, lights_out)]
@@ -90,6 +92,8 @@ pub struct Saved {
     pub link_pc_name: String,
     /// The welcome tour was seen (or skipped).
     pub welcome_done: bool,
+    /// Whether Lantern may look after the computer's sound was asked.
+    pub sound_asked: bool,
     /// The language picked, or "" for the computer's own.
     pub language: String,
     /// Other programs on this PC may ask for things (off by default).
@@ -306,6 +310,7 @@ impl Default for Saved {
             link_lock_sound: true,
             link_pc_name: String::new(),
             welcome_done: false,
+            sound_asked: false,
             language: String::new(),
             remote_control: false,
             shortcut_keys: false,
@@ -356,6 +361,7 @@ pub fn load(path: &Path) -> Saved {
         link_lock_sound,
         link_pc_name,
         welcome_done: on("welcome_done"),
+        sound_asked: on("sound_asked"),
         language: saved.get("language").and_then(|v| v.as_str()).filter(|l| l.len() <= 8 && l.chars().all(|c| c.is_ascii_alphabetic() || c == '_')).unwrap_or("").to_string(),
         remote_control: on("remote_control"),
         shortcut_keys: on("shortcut_keys"),
@@ -381,6 +387,7 @@ pub fn store(path: &Path, s: &Saved) -> std::io::Result<()> {
         "link_lock_sound": s.link_lock_sound,
         "link_pc_name": s.link_pc_name,
         "welcome_done": s.welcome_done,
+        "sound_asked": s.sound_asked,
         "language": s.language,
         "remote_control": s.remote_control,
         "shortcut_keys": s.shortcut_keys,
@@ -390,6 +397,17 @@ pub fn store(path: &Path, s: &Saved) -> std::io::Result<()> {
     });
     // (It has this PC's Link name in it: this user's only.)
     crate::profiles::write_new(path, serde_json::to_string_pretty(&json)?.as_bytes(), Some(0o600))
+}
+
+/// Lantern Audio's devices were taken away with the app: if it comes back, it
+/// offers them again.
+pub fn ask_about_sound_again() {
+    if let Some(path) = settings_path().filter(|p| p.exists()) {
+        let s = Saved { sound_asked: false, ..load(&path) };
+        if let Err(e) = store(&path, &s) {
+            log::warn!("couldn't save the settings: {e}");
+        }
+    }
 }
 
 /// The demo setting to write to the file. Demo mode turned on for one run
@@ -412,6 +430,7 @@ pub struct AppSettingsRust {
     own_title_bar: bool,
     link_lock_sound: bool,
     link_pc_name: QString,
+    sound_asked: bool,
     welcome_done: bool,
     language: QString,
     languages_json: QString,
@@ -444,6 +463,7 @@ impl Default for AppSettingsRust {
             link_lock_sound: saved.link_lock_sound,
             link_pc_name: QString::from(&saved.link_pc_name),
             welcome_done: saved.welcome_done,
+            sound_asked: saved.sound_asked,
             language: QString::from(&saved.language),
             languages_json: QString::from(&serde_json::json!(crate::lang::choices().into_iter().map(|(code, name)| serde_json::json!({ "code": code, "name": name })).collect::<Vec<_>>()).to_string()),
             remote_control: saved.remote_control,
@@ -470,6 +490,7 @@ impl qobject::AppSettings {
             link_lock_sound: *self.link_lock_sound(),
             link_pc_name: clean_pc_name(&self.link_pc_name().to_string()),
             welcome_done: *self.welcome_done(),
+            sound_asked: *self.sound_asked(),
             language: self.language().to_string(),
             remote_control: *self.remote_control(),
             shortcut_keys: *self.shortcut_keys(),
@@ -524,7 +545,7 @@ mod tests {
         let p = tmp("roundtrip");
         for t in THEMES {
             for demo in [false, true] {
-                let s = Saved { theme: t.into(), demo, language: "pt_BR".into(), welcome_done: demo, remote_control: !demo, shortcut_keys: demo, link_send_muted: demo, link_receive_muted: !demo, lights_out: demo, ..Saved::default() };
+                let s = Saved { theme: t.into(), demo, language: "pt_BR".into(), welcome_done: demo, sound_asked: !demo, remote_control: !demo, shortcut_keys: demo, link_send_muted: demo, link_receive_muted: !demo, lights_out: demo, ..Saved::default() };
                 store(&p, &s).unwrap();
                 assert_eq!(load(&p), s);
             }
