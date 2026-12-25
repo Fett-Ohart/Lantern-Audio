@@ -174,7 +174,7 @@ Item {
     }
 
     Timer { id: tick; interval: 70; onTriggered: st.runNext() }
-    Timer { interval: 225000; running: true; onTriggered: { st.check("finished in time", false, "the self-test took over 3 minutes and 45 seconds"); st.finish() } }
+    Timer { interval: 255000; running: true; onTriggered: { st.check("finished in time", false, "the self-test took over 4 minutes and 15 seconds"); st.finish() } }
 
     function runNext() {
         if (next >= steps.length) { finish(); return }
@@ -394,6 +394,33 @@ Item {
             check("the simulated Mix Create can be unplugged", DeviceHub.sim_unplug(st.simMix))
         })
         waitFor("and its screen's copy goes away", function () { return win.devices.length === 0 && MixDeck.state_json("usb:sim.1") === "{}" && !shown(find("mixpanel")) })
+        // Somebody who only has a Mix: no mic of Beacn's anywhere.
+        step("only a simulated Mix", function () { st.simMix = DeviceHub.sim_plug("mix") })
+        waitFor("a Mix by itself is found and picked", function () { return win.devices.length === 1 && win.devices[0].error === "" && DeviceHub.current_kind === "mix" && simState().open && simState().on },
+                function () { return JSON.stringify(win.devices) })
+        for (let p = 0; p < 10; p++) {
+            step("", function () { win.page = p })
+            wait()
+            step("page " + p + " with only a Mix", function () {
+                check("page " + p + " opens with only a Mix", win.page === p && shown(pageItem(p)) && DeviceHub.current_kind === "mix")
+            })
+            shot("only-mix-page" + p)
+            step("", function () { DeviceHub.sim_unplug(st.simMix) })
+            waitFor("page " + p + " stays when the Mix is unplugged", function () { return win.devices.length === 0 && win.page === p && shown(pageItem(p)) })
+            step("", function () { st.simMix = DeviceHub.sim_plug("mix") })
+            waitFor("and it's back when it's plugged in again", function () { return win.devices.length === 1 && win.devices[0].error === "" && DeviceHub.current_kind === "mix" && simState().open && simState().on && simState().shown >= 1 },
+                    function () { return JSON.stringify([win.devices, DeviceHub.current_kind, simState()]) })
+        }
+        step("", function () { st.levelBefore = Date.now() })
+        waitFor("its first moments are over again", function () { return Date.now() - st.levelBefore > 950 })
+        step("", function () { win.page = 1; st.levelBefore = MixState.chans.get(2).you; mixIn(true, 2, 4) })
+        waitFor("its knob still turns after all that", function () { return near(MixState.chans.get(2).you, Math.round(st.levelBefore * 100 + 4) / 100) })
+        step("", function () {
+            check("and no picture was cut off", simState().broken === 0 && !simState().locked, JSON.stringify(simState()))
+            MixState.chans.setProperty(2, "you", st.mixBefore.you[2]); MixState.chans.setProperty(2, "stream", st.mixBefore.stream[2])
+            DeviceHub.sim_unplug(st.simMix)
+        })
+        waitFor("the Mix is gone again", function () { return win.devices.length === 0 })
         step("", function () { win.setDemo(true) })
         wait()
     }
