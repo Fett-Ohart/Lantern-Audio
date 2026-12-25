@@ -145,6 +145,9 @@ struct Report {
     /// The restart was moments ago: PipeWire may still be starting, so a
     /// failed read or missing devices mean "still restarting".
     settling: bool,
+    /// The sound didn't start with Lantern Audio's devices, so they were
+    /// taken away.
+    undone: bool,
 }
 
 /// How long after a restart PipeWire is given to come back.
@@ -194,6 +197,8 @@ const SYSTEM: usize = 5;
 
 const NOT_FOUND: &str = "Lantern Audio couldn't find PipeWire, the sound system it works with. Most Linux desktops have it; if yours doesn't, sound devices can't be used.";
 const RESTART_FAILED: &str = "Your computer's sound couldn't be restarted from here. Log out and back in, and the change takes effect.";
+const UNDONE: &str = "Your computer's sound didn't start with Lantern Audio's channels, so Lantern Audio took them away again and started your sound without them.";
+const NO_ROOM: &str = "Your computer's sound system doesn't have room for Lantern Audio's channels, so they weren't added. Your sound stays as it was.";
 const NOT_WRITTEN: &str = "Lantern Audio couldn't save its sound-device file in your home folder.";
 
 pub struct SoundHubRust {
@@ -225,6 +230,8 @@ pub struct SoundHubRust {
     /// on or off since. Turned on or off after it, the devices need another
     /// restart: missing devices then mean "restart", not "restarting".
     restart_asked: bool,
+    /// The room for devices added by an older version was asked for already.
+    room_asked: bool,
 }
 
 impl Default for SoundHubRust {
@@ -254,12 +261,87 @@ impl Default for SoundHubRust {
             metering: false,
             remeter: false,
             restart_asked: false,
+            room_asked: false,
         }
     }
 }
 
 fn selftest() -> bool {
     std::env::var("LANTERN_SELFTEST").is_ok_and(|v| v == "1")
+}
+
+/// How long PipeWire may stay unreadable after a restart from here before
+/// Lantern's devices are blamed for it.
+const GIVE_UP: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 60 });
+
+/// How often starting the sound without them is tried (over 2.5 minutes).
+const TRIES: u32 = 6;
+
+/// Notices that the sound doesn't work with Lantern's devices in it, and
+/// brings it back without them, trying again until it's there.
+#[derive(Default)]
+struct Rescue {
+    /// Lantern's devices were there when the sound was last fine, or since.
+    ours: bool,
+    /// The number of crashes last heard, and when the recent ones were.
+    crashes: Option<u32>,
+    recent: Vec<Instant>,
+    /// Restarted from here and not read since: when, and the failed reads.
+    unread: Option<(Instant, u32)>,
+    /// The devices are away and the sound isn't back yet.
+    active: bool,
+    /// When starting it was last tried, and how often.
+    tried: Option<(Instant, u32)>,
+}
+
+impl Rescue {
+    /// Look at PipeWire's health. True when the devices were taken away.
+    /// `loaded`: it answered just now with Lantern's devices in it, so a
+    /// service systemd calls failed isn't the one that's running.
+    fn look(&mut self, tools: &mut dyn Tools, loaded: bool) -> bool {
+        let h = tools.health();
+        self.ours |= h.ours;
+        if let Some(before) = self.crashes.replace(h.crashes) {
+            // (Started by hand, the count begins at 0 again.)
+            let new = h.crashes.checked_sub(before).unwrap_or(h.crashes);
+            self.recent.extend((0..new.min(10)).map(|_| Instant::now()));
+        }
+        self.recent.retain(|t| t.elapsed() < Duration::from_secs(60));
+        let never_back = self.unread.is_some_and(|(t, n)| t.elapsed() >= GIVE_UP && n >= 4);
+        let broken = h.failed && !loaded || self.recent.len() >= 3 || never_back;
+        let mut taken = false;
+        if broken && (h.ours || self.ours && !self.active) {
+            match tools.take_away() {
+                Ok(()) => {
+                    log::warn!("the sound doesn't work with Lantern Audio's devices; took them away and starting it without");
+                    (self.active, self.tried, taken) = (true, None, true);
+                    self.recent.clear();
+                }
+                Err(e) => log::warn!("couldn't take Lantern Audio's devices away: {e}"),
+            }
+        }
+        // Each try waits longer than the one before, and there's an end.
+        let tries = self.tried.map_or(0, |(_, n)| n);
+        if self.active && tries < TRIES && self.tried.is_none_or(|(t, n)| t.elapsed() >= Duration::from_secs(10 * u64::from(n))) {
+            if let Err(e) = tools.revive(tries > 0) {
+                log::warn!("starting the sound without Lantern Audio's devices: {e}");
+            }
+            self.tried = Some((Instant::now(), tries + 1));
+        }
+        taken
+    }
+
+    /// The sound is on its way back.
+    fn trying(&self) -> bool {
+        self.active && self.tried.is_none_or(|(_, n)| n < TRIES)
+    }
+
+    /// PipeWire answered, with Lantern's devices in it or not.
+    fn fine(&mut self, loaded: bool) {
+        self.unread = None;
+        self.ours = loaded;
+        self.active &= loaded;
+    }
 }
 
 /// The background thread: runs the tools, and every two seconds reads the
@@ -278,6 +360,12 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
     let mut problem = None;
     let mut restarted = false;
     let mut restarted_at: Option<Instant> = None;
+    let mut rescue = Rescue::default();
+    // Lantern's devices were taken away (kept like `problem`).
+    let mut undone = false;
+    // The person's own default output, not put back yet (WirePlumber keeps
+    // it, and it may still be starting), and the tries left.
+    let mut default_later: Option<(sg::Change, u8)> = None;
     // "Mute the mic", and whether it was just turned off (unmute once).
     let mut mic_muted = false;
     let mut unmute = false;
@@ -297,18 +385,31 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                 want = Some((*mixer, listen, apps));
             }
             Some(Job::Change(c)) => {
-                if let Err(e) = tools.apply(&c) {
+                if let Change::Default(d) = &c {
+                    let theirs = d.as_ref().is_none_or(|d| !d.starts_with(pw_config::PREFIX));
+                    default_later = theirs.then(|| (c.clone(), 10));
+                }
+                if !rescue.active && let Err(e) = tools.apply(&c) {
                     log::warn!("sound change ({}): {e}", c.kind());
                 }
             }
             Some(Job::Restart) => {
+                let ours = tools.health().ours;
+                rescue.ours |= ours;
+                if ours && !tools.room() && tools.take_away().is_ok() {
+                    undone = true;
+                    problem = Some(NO_ROOM.to_string());
+                }
                 match tools.restart() {
                     Ok(()) => {
                         restarted = true;
                         restarted_at = Some(Instant::now());
+                        rescue.unread = Some((Instant::now(), 0));
                     }
                     Err(e) => {
                         log::warn!("restarting PipeWire: {e}");
+                        // (It may have taken too long and still be at it.)
+                        rescue.unread = Some((Instant::now(), 0));
                         problem = Some(RESTART_FAILED.to_string());
                     }
                 }
@@ -323,11 +424,20 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             Ok(text) => sg::parse(&text),
             Err(e) => {
                 log::debug!("reading PipeWire: {e}");
-                if settling {
+                // No sound at all, just after a restart or since the login:
+                // if Lantern's devices are what it stopped on, they go.
+                if let Some((_, n)) = &mut rescue.unread {
+                    *n += 1;
+                }
+                if rescue.look(&mut *tools, false) {
+                    undone = true;
+                    restarted_at = Some(Instant::now());
+                }
+                if settling || rescue.trying() {
                     // Still coming back from the restart: look again soon.
                     every = Duration::from_secs(1);
                 }
-                report(Report { graph: None, problem: problem.take(), restarted: std::mem::take(&mut restarted), settling });
+                report(Report { graph: None, problem: problem.take(), restarted: std::mem::take(&mut restarted), settling: settling || rescue.trying(), undone: std::mem::take(&mut undone) });
                 continue;
             }
         };
@@ -340,6 +450,27 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             log::debug!("PipeWire's list didn't read; looking again");
             every = Duration::from_secs(1);
             continue;
+        }
+        // It may answer in between two crashes, too.
+        if cookie != graph.cookie && rescue.look(&mut *tools, graph.has_lantern()) {
+            undone = true;
+            restarted_at = Some(Instant::now());
+            cookie = graph.cookie;
+            every = Duration::from_secs(1);
+            report(Report { graph: None, problem: problem.take(), restarted: std::mem::take(&mut restarted), settling: true, undone: std::mem::take(&mut undone) });
+            continue;
+        }
+        rescue.fine(graph.has_lantern());
+        // Something else than Lantern's is set: it worked, or the person
+        // picked another one.
+        if graph.configured_default.as_ref().is_some_and(|d| !d.starts_with(pw_config::PREFIX)) {
+            default_later = None;
+        }
+        if !rescue.active && let Some((c, tries)) = default_later.take() {
+            if let Err(e) = tools.apply(&c) {
+                log::debug!("default output, again: {e}");
+            }
+            default_later = (tries > 1).then_some((c, tries - 1));
         }
         // PipeWire restarted since the last read, even from outside (say
         // `systemctl --user restart pipewire`): its serials start again, so
@@ -411,7 +542,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                 graph = again;
             }
         }
-        report(Report { graph: Some(graph), problem: problem.take(), restarted: std::mem::take(&mut restarted), settling });
+        report(Report { graph: Some(graph), problem: problem.take(), restarted: std::mem::take(&mut restarted), settling, undone: std::mem::take(&mut undone) });
     }
 }
 
@@ -459,23 +590,56 @@ impl qobject::SoundHub {
 
     /// Write the device file again if it's on (it only changes on disk if
     /// something in it changed).
-    fn rewrite(mut self: Pin<&mut Self>) {
+    fn rewrite(self: Pin<&mut Self>) {
+        self.write_devices(false);
+    }
+
+    /// `add`: the person just turned the devices on. Without it a file that
+    /// isn't there stays away (taken away because the sound didn't start
+    /// with it, or deleted by hand).
+    fn write_devices(mut self: Pin<&mut Self>, add: bool) {
         if !*self.enabled() {
             return;
         }
         let Some(path) = self.rust().config.clone() else { return };
+        let mut taken = crate::sound_room::files();
+        if add {
+            *taken = false;
+        }
         let existed = path.exists();
+        if *taken || !existed && !add {
+            return;
+        }
         // Until PipeWire has been read the mic and the listening device
         // aren't known, and the file there names them: it waits for the
         // first read (take_report).
         if !self.rust().read && existed {
             return;
         }
+        // (Devices added by a version that didn't make room yet.)
+        if existed && !selftest() && !self.rust().room_asked && crate::sound_room::path_for(&path).is_some_and(|p| !p.exists()) {
+            self.as_mut().rs().room_asked = true;
+            if !crate::sound_room::make(&path) && !self.rust().graph.has_lantern() {
+                // The next start of the sound would crash on them.
+                if let Err(e) = pw_config::remove_at(&path) {
+                    log::warn!("couldn't remove {}: {e}", path.display());
+                }
+                drop(taken);
+                if *self.default_outputs() {
+                    self.as_mut().set_default_outputs_by_user(false);
+                }
+                self.as_mut().set_enabled(path.exists());
+                self.as_mut().set_problem(QString::from(NO_ROOM));
+                return;
+            }
+        }
         let g = &self.rust().graph;
         let mic = g.beacn_mic().map(|n| n.name.clone());
         let listen = sg::listening_device(g, self.rust().saved.listen_on.as_deref());
         let layout = self.rust().saved.mixer.layout(mic, listen);
-        match pw_config::write_at(&path, &layout) {
+        let wrote = pw_config::write_at(&path, &layout);
+        drop(taken);
+        match wrote {
             // New guard files (say, after an update of Lantern Audio) for
             // devices that are loaded now: the running sound uses the old
             // ones until it restarts.
@@ -504,6 +668,10 @@ impl qobject::SoundHub {
             // The restarted sound loaded the files as they are now.
             self.as_mut().set_update_pending(false);
             self.as_mut().rs().remeter = true;
+        }
+        if r.undone {
+            self.as_mut().set_enabled_by_user(false);
+            self.as_mut().set_problem(QString::from(UNDONE));
         }
         if let Some(p) = r.problem {
             self.as_mut().set_problem(QString::from(&p));
@@ -607,8 +775,14 @@ impl qobject::SoundHub {
         self.as_mut().set_enabled(on);
         // A restart asked for before this doesn't load the change.
         self.as_mut().rs().restart_asked = false;
+        if on && !path.exists() && !selftest() && !crate::sound_room::make(&path) {
+            crate::sound_room::remove(&path);
+            self.as_mut().set_enabled(false);
+            self.as_mut().set_problem(QString::from(NO_ROOM));
+            return false;
+        }
         let result = if on {
-            self.as_mut().rewrite();
+            self.as_mut().write_devices(true);
             Ok(path.exists())
         } else {
             pw_config::remove_at(&path).map(|_| true)
@@ -922,6 +1096,151 @@ mod tests {
         assert_eq!(shown_state(false, true, still_restarting(true, false)), "restart");
         assert_eq!(shown_state(true, true, false), "on");
         assert_eq!(shown_state(false, false, true), "off");
+    }
+
+    /// A PipeWire that has trouble with Lantern's devices, until they're
+    /// gone.
+    struct Trouble {
+        p: Pretend,
+        how: How,
+        ours: bool,
+        down: bool,
+        crashes: u32,
+        /// Times starting it again fails first.
+        stuck: u8,
+        reads: u32,
+        log: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    }
+    #[derive(Clone, Copy, PartialEq)]
+    enum How {
+        /// systemd gives up on it.
+        GivesUp,
+        /// It never answers.
+        Silent,
+        /// It crashes every few seconds and answers in between.
+        Now,
+        /// One read is slow after the restart, then all is well.
+        Slow,
+    }
+    impl Trouble {
+        fn new(how: How) -> Self {
+            Trouble { p: Pretend::new(None), how, ours: true, down: false, crashes: 0, stuck: 0, reads: 0, log: Default::default() }
+        }
+    }
+    impl Tools for Trouble {
+        fn dump(&mut self) -> Result<String, String> {
+            if !self.down {
+                return self.p.dump();
+            }
+            self.reads += 1;
+            if self.how == How::Now {
+                self.crashes += 1;
+            }
+            match self.how {
+                How::Now if self.reads % 2 == 0 => self.p.dump(),
+                How::Slow if self.reads > 1 => self.p.dump(),
+                _ => Err("no PipeWire".into()),
+            }
+        }
+        fn apply(&mut self, c: &crate::sound_graph::Change) -> Result<(), String> {
+            self.log.lock().unwrap().push(format!("{} {}", c.kind(), if self.down { "down" } else { "up" }));
+            self.p.apply(c)
+        }
+        fn restart(&mut self) -> Result<(), String> {
+            self.down = true;
+            Ok(())
+        }
+        fn health(&mut self) -> super::sg::Health {
+            super::sg::Health { failed: self.down && self.how == How::GivesUp, crashes: self.crashes, ours: self.ours }
+        }
+        fn take_away(&mut self) -> Result<(), String> {
+            self.log.lock().unwrap().push("away".into());
+            self.ours = false;
+            Ok(())
+        }
+        fn revive(&mut self, _again: bool) -> Result<(), String> {
+            if self.stuck > 0 {
+                self.stuck -= 1;
+                return Err("took too long".into());
+            }
+            self.down = false;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_sound_system_that_doesnt_start_with_our_devices_gets_them_taken_away() {
+        for how in [How::GivesUp, How::Silent, How::Now] {
+            let (jobs, reports) = run_worker(Box::new(Trouble::new(how)));
+            assert!(wait_for(&reports, |r| r.graph.is_some() && !r.undone));
+            jobs.send(super::Job::Restart).unwrap();
+            let asked = std::time::Instant::now();
+            while !wait_for(&reports, |r| r.undone && r.graph.is_none()) {
+                assert!(asked.elapsed() < std::time::Duration::from_secs(40), "taken away");
+            }
+            assert!(wait_for(&reports, |r| r.graph.is_some() && !r.undone), "and the sound is back");
+        }
+        // Already down when Lantern Audio opens, after a login.
+        let (_jobs, reports) = run_worker(Box::new(Trouble { down: true, ..Trouble::new(How::GivesUp) }));
+        assert!(wait_for(&reports, |r| r.undone) && wait_for(&reports, |r| r.graph.is_some()));
+    }
+
+    #[test]
+    fn it_keeps_trying_until_the_sound_is_back_and_then_sets_the_output() {
+        let mut t = Trouble { down: true, stuck: 1, ..Trouble::new(How::GivesUp) };
+        t.p.graph.configured_default = Some(format!("{}channel.system", super::pw_config::PREFIX));
+        let log = t.log.clone();
+        let (jobs, reports) = run_worker(Box::new(t));
+        assert!(wait_for(&reports, |r| r.undone));
+        jobs.send(super::Job::Change(super::sg::Change::Default(None))).unwrap();
+        let since = std::time::Instant::now();
+        while !wait_for(&reports, |r| r.graph.is_some()) {
+            assert!(since.elapsed() < std::time::Duration::from_secs(40), "tried again");
+        }
+        let log = log.lock().unwrap();
+        assert_eq!(log[..2], ["away", "default output up"], "not lost, and not sent to a sound system that's down");
+    }
+
+    #[test]
+    fn devices_that_are_fine_stay() {
+        // A slow start after a restart.
+        let t = Trouble::new(How::Slow);
+        let log = t.log.clone();
+        let (jobs, reports) = run_worker(Box::new(t));
+        assert!(wait_for(&reports, |r| r.graph.is_some()));
+        jobs.send(super::Job::Restart).unwrap();
+        assert!(wait_for(&reports, |r| r.graph.is_none() && !r.undone) && wait_for(&reports, |r| r.graph.is_some()));
+        // A sound system that's down without devices of ours isn't ours to
+        // start.
+        let t = Trouble { down: true, ours: false, ..Trouble::new(How::GivesUp) };
+        let other = t.log.clone();
+        let (_jobs, reports) = run_worker(Box::new(t));
+        assert!(wait_for(&reports, |r| r.graph.is_none() && !r.undone));
+        assert!(log.lock().unwrap().is_empty() && other.lock().unwrap().is_empty());
+    }
+
+    /// By hand, on a PC whose sound may be stopped for a moment: watches the
+    /// real PipeWire for LANTERN_WATCH seconds as the window does, and says
+    /// what it sees. With LANTERN_RESTART it restarts the sound first.
+    #[test]
+    #[ignore]
+    fn live_watch_of_this_pc() {
+        let secs = std::env::var("LANTERN_WATCH").ok().and_then(|s| s.parse().ok()).unwrap_or(30);
+        let (jobs, reports) = run_worker(Box::new(super::sg::Real));
+        if std::env::var_os("LANTERN_RESTART").is_some() {
+            jobs.send(super::Job::Restart).unwrap();
+        }
+        let start = std::time::Instant::now();
+        while start.elapsed() < std::time::Duration::from_secs(secs) {
+            if let Ok(r) = reports.recv_timeout(std::time::Duration::from_secs(1)) {
+                let what = match &r.graph {
+                    None => "no answer",
+                    Some(g) if g.has_lantern() => "channels there",
+                    Some(_) => "sound without channels",
+                };
+                println!("{:6.1} s: {what}{}{}", start.elapsed().as_secs_f32(), if r.undone { ", TAKEN AWAY" } else { "" }, r.problem.map(|p| format!(", {p}")).unwrap_or_default());
+            }
+        }
     }
 
     #[test]

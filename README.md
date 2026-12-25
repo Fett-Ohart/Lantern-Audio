@@ -141,8 +141,14 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   mixes as microphones for voice chat and recording. Routing ticks, faders
   and mutes on the mixer move the real sound straight away, apps can be
   sent into a channel from the mixer's Apps tab, and the System channel can
-  be your default output. It's one small file in your home folder, made for
+  be your default output. Its devices are one small file in your home folder, made for
   PipeWire, which most Linux desktops use; turning it off removes the file.
+  The channels need more open files than PipeWire is usually allowed (about
+  1,500; the usual limit is 1,024), so a second small file, in
+  `~/.config/systemd/user/pipewire.service.d/`, raises that limit for your
+  own PipeWire. Lantern Audio only adds the channels once that limit counts,
+  and if your sound still doesn't start with them, it takes them away again
+  by itself and starts your sound without them.
   So far this is tested with a pretend PipeWire and a real PipeWire with
   pretend devices.
 - **Meters** show the real sound in each channel, the mic, Your mix and the

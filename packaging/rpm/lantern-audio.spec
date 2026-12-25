@@ -10,7 +10,7 @@
 # and the build run with --offline. As written, this spec only builds on a
 # machine with network access (for example a plain `rpmbuild`).
 Name:           lantern-audio
-Version:        0.1.0
+Version:        0.1.1
 Release:        1%{?dist}
 Summary:        Unofficial Linux app for Beacn audio gear
 License:        GPL-3.0-or-later
@@ -61,5 +61,9 @@ sh packaging/licenses/install.sh %{buildroot}%{_docdir}/%{name}
 %{_udevrulesdir}/70-lantern-audio-beacn.rules
 
 %changelog
+* Fri Dec 25 2026 Joshua C <107557387+Fett-Ohart@users.noreply.github.com> - 0.1.1-1
+- Adding the channels no longer stops the sound on computers with the usual
+  limit on open files.
+
 * Wed Dec 16 2026 Joshua C <107557387+Fett-Ohart@users.noreply.github.com> - 0.1.0-1
 - First package.

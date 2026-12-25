@@ -503,7 +503,7 @@ pub fn guard_paths(path: &Path) -> Option<[PathBuf; 2]> {
 
 /// Write one file if it changed (through a temporary file, so a half
 /// written one is never read). True when it changed.
-fn write_if_changed(path: &Path, text: &str) -> std::io::Result<bool> {
+pub(crate) fn write_if_changed(path: &Path, text: &str) -> std::io::Result<bool> {
     if std::fs::read_to_string(path).is_ok_and(|old| old == text) {
         return Ok(false);
     }
@@ -635,6 +635,7 @@ pub fn remove_at(path: &Path) -> std::io::Result<bool> {
     {
         remove_guard(wp, &loader, &script);
     }
+    crate::sound_room::remove(path);
     Ok(was)
 }
 
