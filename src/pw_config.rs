@@ -491,6 +491,50 @@ local function other_output ()
   return best
 end
 
+-- As loud as it may be on an output it only stands on meanwhile: half of
+-- the fader (its cube). What was right for speakers could hurt in a headset.
+local MEANWHILE = 0.5 * 0.5 * 0.5
+-- How loud Your mix was, by node id, for when its own device is back.
+local before = {}
+
+local function set_loud (id, volumes)
+  local node = nodes_om:lookup { Constraint { "bound-id", "=", id, type = "gobject" } }
+  if not node or #volumes == 0 then
+    return
+  end
+  local v = { "Spa:Float" }
+  for _, x in ipairs(volumes) do
+    table.insert(v, x)
+  end
+  node:set_params("Props", Pod.Object {
+    "Spa:Pod:Object:Param:Props", "Props", channelVolumes = Pod.Array(v) })
+end
+
+local function hold_down (id)
+  local node = nodes_om:lookup { Constraint { "bound-id", "=", id, type = "gobject" } }
+  if not node or before[id] then
+    return
+  end
+  for p in node:iterate_params("Props") do
+    local pod = p:parse()
+    local now = pod and pod.properties and pod.properties.channelVolumes
+    if type(now) == "table" then
+      local was, less = {}, {}
+      for _, x in ipairs(now) do
+        if type(x) == "number" then
+          table.insert(was, x)
+          table.insert(less, math.min(x, MEANWHILE))
+        end
+      end
+      if #was > 0 then
+        before[id] = was
+        set_loud(id, less)
+        return
+      end
+    end
+  end
+end
+
 local function safe_for (p)
   if p["node.name"] == LISTEN then
     return other_output() or SAFE_OUT
@@ -536,6 +580,9 @@ local function park (m, si, want)
   parked[id] = want
   parked_on[id] = to
   Log.info(si, "lantern-audio: " .. want .. " is gone, parking on " .. to)
+  if si.properties["node.name"] == LISTEN and to ~= SAFE_OUT then
+    hold_down(id)
+  end
   m:set(id, "target.object", "Spa:String", to)
 end
 
@@ -563,6 +610,10 @@ local function check (si)
         if m and parked[id] == want and linkable(want) then
           parked[id] = nil
           m:set(id, "target.object", "Spa:String", want)
+          if before[id] then
+            set_loud(id, before[id])
+            before[id] = nil
+          end
         end
       end)
     end
@@ -633,6 +684,7 @@ linkables_om:connect("object-removed", function (_, si)
   if guarded(p) and id then
     parked[id] = nil
     returning[id] = nil
+    before[id] = nil
   else
     check_for(p)
   end
@@ -648,6 +700,8 @@ metadata_om:connect("object-added", function (_, m)
     local si = linkables_om:lookup { Constraint { "node.id", "=", tostring(subject) } }
     if si and value ~= parked_on[subject] then
       parked[subject] = nil
+      -- (Whoever picked it says how loud, too.)
+      before[subject] = nil
       check(si)
     end
   end)

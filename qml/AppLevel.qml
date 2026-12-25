@@ -17,6 +17,9 @@ Row {
     property real mine: -1
     readonly property int appId: app.id
     onAppIdChanged: mine = -1
+    // The app the handle was taken for: when apps come and go during a drag,
+    // this row may be another one's all at once.
+    property int held: 0
     Timer { id: settle; interval: 1500; onTriggered: if (!bar.pressed) al.mine = -1 }
     function set(v) { mine = v; settle.restart(); SoundHub.set_app_level(app.id, v) }
     function flip() { SoundHub.set_app_mute(app.id, !muted) }
@@ -48,8 +51,8 @@ Row {
         value: al.mine >= 0 ? al.mine : al.level
         opacity: al.muted ? 0.5 : 1
         hoverEnabled: true
-        onMoved: al.set(value)
-        onPressedChanged: if (!pressed) settle.restart()
+        onMoved: if (!pressed || al.held === al.appId) al.set(value)
+        onPressedChanged: if (pressed) al.held = al.appId; else settle.restart()
         Accessible.name: qsTr("How loud %1 plays").arg(al.app.name)
         background: Rectangle { x: bar.leftPadding; y: bar.topPadding + bar.availableHeight / 2 - 2; width: bar.availableWidth; height: 4; radius: 2; color: al.t.track
             border.color: bar.visualFocus ? al.t.accent : al.t.border; border.width: bar.visualFocus ? 2 : 1

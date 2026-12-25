@@ -339,7 +339,7 @@ Flickable {
             PillButton { objectName: "testsound"; text: qsTr("Play a test sound"); onClicked: SoundHub.test_sound(6) }
             PillButton { objectName: "putback"; text: qsTr("Put my sound back"); onClicked: SoundHub.put_back() }
             Info { name: "putback"; anchors.verticalCenter: parent.verticalCenter
-                text: qsTr("Takes Lantern Audio's channels away and gives your sound back to the output it had before. Your sound stops for a second or two. Your mixer settings stay, for if you switch the channels on again. Removing Lantern Audio from your computer does this by itself.") }
+                text: qsTr("Takes Lantern Audio's channels away and gives your sound back to the output it had before. Your sound stops for a second or two. Your mixer settings stay, for if you switch the channels on again. Removing the installed package does this by itself. If you use the AppImage, press this before you delete it.") }
         }
         Rectangle {
             objectName: "soundrestart"

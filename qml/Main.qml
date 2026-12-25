@@ -126,7 +126,7 @@ ApplicationWindow {
     function tellLinkWhere() {
         let on = ""
         if (SoundHub.state === "on") on = SoundHub.listen_on
-        else if (SoundHub.state === "off") on = SoundHub.default_output()
+        else on = SoundHub.heard_output()
         if (on.startsWith("lantern_audio.")) on = ""
         const c = MixState.chans.count > 0 ? MixState.chans.get(0) : null
         const mixed = SoundHub.state === "on" && c !== null
@@ -637,6 +637,10 @@ ApplicationWindow {
                 property bool testing: false        // the self-test opens it
                 visible: testing || (!settings.sound_asked && !settings.demo && !diagnostics.selftest && window.tourSeen
                                      && (stage !== "ask" || SoundHub.state === "off"))
+                // Whoever has the channels on already isn't asked, also not
+                // when they switch them off one day.
+                readonly property bool settled: SoundHub.state === "on" && stage === "ask" && !testing && !settings.demo && !diagnostics.selftest
+                onSettledChanged: if (settled && !settings.sound_asked) { settings.sound_asked = true; settings.save() }
                 property bool startedLogin: false  // it wasn't on before the yes
                 onYes: { startedLogin = !settings.start_at_login; settings.set_login_start(true) }
                 onFinished: (on) => { if (!on && startedLogin) settings.set_login_start(false); startedLogin = false; window.focusPast(soundOffer); testing = false; settings.sound_asked = true; settings.save() }

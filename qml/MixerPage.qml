@@ -274,8 +274,14 @@ Flickable {
                     // show that again. (A move that works brings a new list.)
                     // "Not a Lantern channel" forgets the app's channel and
                     // sends it back to the default output.
+                    property int openedFor: 0
+                    popup.onAboutToShow: openedFor = arow.modelData.id
                     onActivated: (i) => {
-                        var ok = i < MixState.places.length ? SoundHub.move_app(arow.modelData.id, MixState.places[i].i)
+                        // Another app may have this row by now.
+                        const other = openedFor !== 0 && openedFor !== arow.modelData.id
+                        openedFor = 0
+                        var ok = other ? false
+                               : i < MixState.places.length ? SoundHub.move_app(arow.modelData.id, MixState.places[i].i)
                                : (arow.modelData.channel >= 2 && SoundHub.forget_app(arow.modelData.id))
                         if (!ok) appBox.currentIndex = Qt.binding(appBox.shownIndex)
                     }

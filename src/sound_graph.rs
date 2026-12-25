@@ -1139,7 +1139,9 @@ pub fn load(path: &Path) -> SoundSaved {
         apps,
         default_outputs: v.get("default_outputs").and_then(|v| v.as_bool()).unwrap_or(false),
         previous_default: name("previous_default"),
-        usual_output: name("usual_output"),
+        // (An older Lantern didn't write it down: it's where Your mix played
+        // last, so an update moves nobody's sound.)
+        usual_output: name("usual_output").or_else(|| name("listen_level_of").filter(|_| name("listen_on").is_none())),
         default_mic: v.get("default_mic").and_then(|v| v.as_bool()).unwrap_or(false),
         previous_mic: name("previous_mic"),
         keep_defaults: v.get("keep_defaults").and_then(|v| v.as_bool()).unwrap_or(false),
@@ -3110,6 +3112,17 @@ mod tests {
         assert!(look(&mut p, &m).2.is_empty());
     }
 
+    #[test]
+    fn an_update_keeps_your_mix_where_it_played() {
+        let dir = std::env::temp_dir().join(format!("lantern-old-sound-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sound.json");
+        std::fs::write(&path, r#"{"listen_level_of":"alsa_output.beacn","previous_default":"alsa_output.screen"}"#).unwrap();
+        assert_eq!(load(&path).usual(), Some("alsa_output.beacn"));
+        std::fs::write(&path, r#"{"listen_level_of":"alsa_output.beacn","usual_output":"alsa_output.headset"}"#).unwrap();
+        assert_eq!(load(&path).usual(), Some("alsa_output.headset"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
     #[test]
     fn a_part_left_out_the_second_time_stays_known() {
         let first = r#"[{"id":5,"type":"PipeWire:Interface:Node","info":{"state":"idle","props":{"node.name":"a"}}},{"id":6,"type":"PipeWire:Interface:Node","info":{"props":{"node.name":"gone"}}},{"id":7,"type":"PipeWire:Interface:Node","info":{"props":{"node.name":"old"}}}]"#;

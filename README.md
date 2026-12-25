@@ -108,9 +108,9 @@ Lantern Link app is being built in its own repo,
   listen on, with its own volume and mute, and is never sent back to the PC
   it came from. It also shows up as its own sound device, so OBS or your
   voice chat app can use it like a mic.
-- **Careful with your ears:** if what arrives is suddenly far too loud,
-  Lantern Link holds it down, and stops playing it if it stays that way. One
-  press plays it again.
+- **Careful with your ears:** if what arrives is suddenly much louder than
+  before, it comes up over a second or so instead of all at once, and Lantern
+  Link stops playing it if it stays far too loud. One press plays it again.
 - **See how it's doing:** the delay right now and moving bars for each PC.
 - **Locked:** pairing uses SPAKE2, so the code itself never goes over the
   network, and Noise to swap and pin the two PCs' keys. The sound is
@@ -230,9 +230,11 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   be your default output. It's one small file in your home folder, made for
   PipeWire, which most Linux desktops use; turning it off removes the file.
   It keeps working while Lantern Audio is closed, and removing the .deb, Arch
-  or Fedora package puts your sound back as it was. If the headphones you
-  listen on are unplugged, the sound moves to the next device instead of going
-  silent.
+  or Fedora package puts your sound back as it was, for everyone with a normal
+  account on the computer. If the headphones you listen on are unplugged, the
+  sound moves to the next device, quieter at first, instead of going silent.
+  (On systems with WirePlumber 0.5 or newer, such as recent Fedora and Arch,
+  only while Lantern Audio is open.)
 - **Meters** show the real sound in each channel, the mic, Your mix and the
   Stream mix, and the Mic page's light ring preview follows your voice. They
   only listen while the Mixer or Mic page is on screen, or while a Mix or Mix

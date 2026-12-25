@@ -48,7 +48,7 @@ Panel {
     function stateText(p) {
         if (p.saved && p.state !== "showing" && p.state !== "waiting") {
             if (p.way === "off") return qsTr("Not connected (Off)")
-            if (p.offThere) return qsTr("Not connected (switched off on that PC)")
+            if (p.offThere) return qsTr("Not connected (closed or switched off on that PC)")
         }
         if (p.silent) return qsTr("Lost contact, looking for it")
         if (p.state === "paired") return p.here ? (p.inAnotherHome ? qsTr("Paired over the internet and connected") : qsTr("Paired and connected")) : qsTr("Paired, not connected right now")

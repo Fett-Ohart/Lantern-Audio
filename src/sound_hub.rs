@@ -354,6 +354,9 @@ pub mod qobject {
         /// the self-test).
         #[qinvokable]
         fn default_output(self: &SoundHub) -> QString;
+        /// The real output this computer's sound is heard on now, or "".
+        #[qinvokable]
+        fn heard_output(self: &SoundHub) -> QString;
     }
 
     impl cxx_qt::Threading for SoundHub {}
@@ -2480,6 +2483,10 @@ impl qobject::SoundHub {
 
     pub fn default_output(&self) -> QString {
         QString::from(self.rust().graph.configured_default.as_deref().unwrap_or(""))
+    }
+
+    pub fn heard_output(&self) -> QString {
+        QString::from(heard_on(&self.rust().graph, &self.listen_on().to_string()))
     }
 
     pub fn beacn_output(&self, serial: &QString) -> QString {

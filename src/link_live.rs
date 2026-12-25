@@ -600,6 +600,7 @@ impl LiveState {
                     }
                     let wrong = self.typed.take() == Some(id);
                     self.retry = Some(id);
+                    self.off_again(id);
                     self.note = if wrong {
                         "Wrong code, try again. Each code works for one try only: press New code, and type the one shown here on the other PC."
                     } else {
@@ -616,8 +617,7 @@ impl LiveState {
                         self.save();
                         self.note = "A paired PC removed this PC, so it was removed here too.".into();
                     }
-                    self.out.remove(&id);
-                    self.playing.remove(&id);
+                    self.let_go(id);
                 }
             }
         }
@@ -922,6 +922,24 @@ impl LiveState {
         }
     }
 
+    /// Pairing again lifts "Off" while it's tried. It came to nothing, so
+    /// a PC that was off is off again.
+    fn off_again(&mut self, id: LinkId) {
+        if self.saved.iter().any(|p| p.id() == id && p.way == Way::Off) {
+            self.link.set_off(id, true);
+        }
+    }
+
+    /// Close everything that belongs to a PC that was removed.
+    fn let_go(&mut self, id: LinkId) {
+        self.out.remove(&id);
+        self.playing.remove(&id);
+        self.hearing.remove(&id);
+        self.hear_gain.remove(&id);
+        self.loud.remove(&id);
+        self.peaks.remove(&id);
+    }
+
     /// Play a paired PC's sound where the person listens.
     fn hear(&mut self, id: LinkId, name: &str, samples: &[i16], soon: Instant) {
         let Some((wanted, level)) = self.saved.iter().find(|p| p.id() == id).map(|p| (p.hear, p.level)) else { return };
@@ -1126,6 +1144,8 @@ impl LinkLive {
         for p in saved.iter().filter(|p| !p.away()) {
             let _ = link.remember(p.id(), p.key, &p.name, &p.address);
             link.set_wants_sound(p.id(), p.way.receives());
+            // One that was switched off stays off after a restart.
+            link.set_off(p.id(), p.way == Way::Off);
         }
         let state = Arc::new(Mutex::new(LiveState {
             link,
@@ -1228,6 +1248,7 @@ impl LinkLive {
         self.with(|s| {
             let id = Self::id_of(s, id).ok_or(LinkError::UnknownPeer)?;
             s.link.turn_down(id);
+            s.off_again(id);
             if s.asked == Some(id) {
                 s.asked = None;
             }
@@ -1255,8 +1276,7 @@ impl LinkLive {
             let id = Self::id_of(s, id).ok_or(LinkError::UnknownPeer)?;
             let _ = s.link.forget(id);
             s.saved.retain(|p| p.id() != id);
-            s.out.remove(&id);
-            s.playing.remove(&id);
+            s.let_go(id);
             s.save();
             Ok(())
         })

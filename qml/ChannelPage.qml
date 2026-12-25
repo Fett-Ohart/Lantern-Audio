@@ -162,7 +162,7 @@ Flickable {
                     label: page.c.name + qsTr(", your mix")
                     buttonTip: MixState.muteTip(page.c.name, "you", muted, page.sel === 1 && !({ on: MixState.mineOn, v: MixState.routed(0, 1) }).v)
                     onMoved: (v) => MixState.setLevel(page.sel, "you", v)
-                    onMuteToggled: MixState.toggleMute(page.sel, "you")
+                    onMuteToggled: MixState.toggleHear(page.sel)
                 }
                 Txt { anchors.horizontalCenter: parent.horizontalCenter; text: qsTr("Your mix"); font.pixelSize: 11; color: page.t.dim }
                 Txt { anchors.horizontalCenter: parent.horizontalCenter; text: Math.round(page.c.you * 100) + "%"; font.pixelSize: 12; font.weight: Font.DemiBold }

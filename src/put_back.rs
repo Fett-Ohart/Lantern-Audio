@@ -41,8 +41,12 @@ fn everyone() {
         }
         // (That person's session, if there is one: the sound to restart.)
         let run = format!("/run/user/{uid}");
-        let mut c = Command::new("runuser");
-        c.args(["-u", &name, "--"]).arg(&me).arg("put-back");
+        // (In a session of its own and with nothing to type into, so a
+        // person's own programs never get at the terminal of whoever
+        // removes the package.)
+        let mut c = Command::new("setsid");
+        c.args(["--wait", "runuser", "-u", &name, "--"]).arg(&me).arg("put-back");
+        c.stdin(std::process::Stdio::null());
         c.env_clear().env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin").env("HOME", &home).env("USER", &name).current_dir("/");
         if Path::new(&run).is_dir() {
             c.env("XDG_RUNTIME_DIR", &run).env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={run}/bus"));
@@ -120,6 +124,8 @@ fn mine() -> Result<(), String> {
     let mut tools = sg::Real::default();
     if let Some(path) = sg::sound_path().filter(|p| p.exists()) {
         let mut saved = sg::load(&path);
+        // (Not logged in: their default goes to another output by itself once
+        // Lantern's is gone. What it was stays written down.)
         if session && let Ok(text) = tools.dump() {
             for c in defaults(&sg::parse(&text), &saved) {
                 if let Err(e) = tools.apply(&c) {
@@ -129,8 +135,10 @@ fn mine() -> Result<(), String> {
             // (WirePlumber writes its choice down a moment later.)
             std::thread::sleep(Duration::from_millis(1500));
         }
-        (saved.default_outputs, saved.default_mic) = (false, false);
-        let _ = sg::store(&path, &saved);
+        if session {
+            (saved.default_outputs, saved.default_mic) = (false, false);
+            let _ = sg::store(&path, &saved);
+        }
     }
     crate::app_settings::ask_about_sound_again();
     crate::pw_config::remove_at(&file).map_err(|e| e.to_string())?;

@@ -101,8 +101,9 @@ PC can't always keep up with: the sound crackled on both ends. The player
 keeps about 35 ms in store, more after it ran dry once, and takes or leaves a
 single frame now and then so two sound cards' clocks can't drift apart.
 
-Before it is heard, received sound passes a guard (`loud.rs`): peaks are held
-just below full, and if it stays very loud for most of a second it stops,
+Before it is heard, received sound passes a guard (`loud.rs`): sound much
+louder than what came before rises 6 dB a second instead of jumping, peaks are
+held just below full, and if it stays very loud for most of a second it stops,
 with a plain message and "Play again".
 
 ## Sound format

@@ -6,6 +6,9 @@
 //!
 //! Music, even music made very loud, doesn't stay this close to the top for
 //! a whole second; a howl does.
+//!
+//! A sudden blast is softened too: sound much louder than what played before
+//! comes up over a second or so instead of all at once.
 
 use crate::link_api::BLOCK_SAMPLES;
 
@@ -19,6 +22,15 @@ const LASTS: u32 = 8;
 /// Above this the sound is held down at once: the peaks stay under -1 dB.
 const CEILING: f32 = 29_204.0;
 
+/// Up to this loud (over one block) nothing is held back: -12 dB, as loud
+/// as music usually is on average.
+const EASY: f32 = 0.25;
+/// Louder than that comes up this much each block: 6 dB in a second.
+const UP: f32 = 1.003_472;
+/// And what was reached is forgotten this slowly: 1 dB in a second, so the
+/// beat of loud music isn't held back again and again.
+const FORGET: f32 = 0.999_424;
+
 /// One PC's sound, watched.
 #[derive(Default)]
 pub struct Loud {
@@ -27,11 +39,13 @@ pub struct Loud {
     over: u32,
     tripped: bool,
     gain: f32,
+    /// As loud as a block may be right now.
+    reach: f32,
 }
 
 impl Loud {
     pub fn new() -> Self {
-        Loud { gain: 1.0, ..Default::default() }
+        Loud { gain: 1.0, reach: EASY, ..Default::default() }
     }
 
     /// Look at a block and hold its peaks down. Once the sound ran away,
@@ -42,7 +56,8 @@ impl Loud {
             return true;
         }
         let n = samples.len().max(1) as f64;
-        self.sum += samples.iter().map(|s| (f64::from(*s) / 32768.0).powi(2)).sum::<f64>() / n;
+        let power = samples.iter().map(|s| (f64::from(*s) / 32768.0).powi(2)).sum::<f64>() / n;
+        self.sum += power;
         self.blocks += 1;
         if self.blocks == WINDOW {
             let level = (self.sum / WINDOW as f64).sqrt();
@@ -56,7 +71,10 @@ impl Loud {
             }
         }
         let peak = samples.iter().map(|s| f32::from(s.unsigned_abs())).fold(0.0, f32::max);
-        let fits = if peak > CEILING { CEILING / peak } else { 1.0 };
+        let block = power.sqrt() as f32;
+        let soft = if block > self.reach { self.reach / block } else { 1.0 };
+        self.reach = (if block > self.reach { self.reach * UP } else { self.reach * FORGET }).max(EASY);
+        let fits = if peak * soft > CEILING { CEILING / peak } else { soft };
         // Down at once, up again over about half a second.
         self.gain = if fits < self.gain { fits } else { (self.gain + 0.01).min(fits) };
         if self.gain < 1.0 {
@@ -126,8 +144,29 @@ mod tests {
     #[test]
     fn ordinary_sound_isnt_touched() {
         let mut l = Loud::new();
-        let (a, mut b) = (tone(0.8, 3), tone(0.8, 3));
+        let (a, mut b) = (tone(0.3, 3), tone(0.3, 3));
         l.through(&mut b);
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn a_sudden_blast_comes_up_slowly() {
+        let peak = |b: &[i16]| b.iter().map(|s| s.unsigned_abs()).max().unwrap();
+        let mut l = Loud::new();
+        for n in 0..400 {
+            l.through(&mut tone(0.05, n));
+        }
+        let mut b = tone(1.0, 0);
+        l.through(&mut b);
+        assert!(peak(&b) < 12_000, "held down at once: {}", peak(&b));
+        // Loud music that goes on is let through within two seconds, and
+        // stays so.
+        let mut l = Loud::new();
+        for n in 0..400 {
+            l.through(&mut tone(0.7, n));
+        }
+        let (a, mut b) = (tone(0.7, 9), tone(0.7, 9));
+        l.through(&mut b);
+        assert!(peak(&a).abs_diff(peak(&b)) < 200, "{} {}", peak(&a), peak(&b));
     }
 }

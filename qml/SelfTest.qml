@@ -851,6 +851,22 @@ Item {
         waitFor("that button switches them on and offers the restart", function () { return SoundHub.enabled && SoundHub.saved_config() !== "" && shown(find("channelsoff:restart")) && !shown(find("channelsoff:on")) }, function () { return SoundHub.state })
         step("", function () { SoundHub.set_enabled_by_user(false); win.page = 6 })
         waitFor("and off again", function () { return SoundHub.state === "off" && SoundHub.saved_config() === "" }, function () { return SoundHub.state })
+        // The question at the first start, all the way there and back.
+        step("the first start's question", function () {
+            check("it isn't asked in the self-test by itself", !shown(find("soundoffer")))
+            find("soundoffer").testing = true
+            check("it asks first, and changes nothing yet", shown(find("soundoffer:yes")) && shown(find("soundoffer:later")) && !shown(find("soundoffer:undo")) && !SoundHub.enabled)
+        })
+        shot("midnight-sound-offer")
+        step("", function () {
+            st.confBefore = SoundHub.default_output()
+            find("soundoffer:yes").clicked()
+        })
+        waitFor("yes sets it all up and asks about the notes", function () { return SoundHub.state === "on" && shown(find("soundoffer:heard")) && SoundHub.default_output() === "lantern_audio.channel.system" },
+                function () { return SoundHub.state + " " + find("soundoffer").stage + " " + SoundHub.default_output() })
+        step("", function () { find("soundoffer:undo").clicked() })
+        waitFor("one button puts it all back", function () { return SoundHub.state === "off" && SoundHub.saved_config() === "" && !shown(find("soundoffer")) && SoundHub.default_output() === st.confBefore },
+                function () { return SoundHub.state + " " + SoundHub.default_output() + " / " + st.confBefore })
         step("sound devices switch", function () {
             check("Settings shows the sound devices switch", shown(find("soundswitch")))
             check("no restart is asked for while nothing changed", !shown(find("soundrestart")))
