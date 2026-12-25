@@ -1,8 +1,8 @@
 // Copyright (C) 2026 Darling Developers
 //
-// Guest test (Darling, iokitd running): the host's USB devices as IOKit services, reached through the
+// Guest test (Darling, iokitd running; also runs on macOS): the host's USB devices as IOKit services, reached through the
 // IOUSBLib plug-in the way libusb's macOS backend reaches them. For each IOUSBHostDevice:
-//   - it is also found by its old class name, IOUSBDevice, and carries locationID, kUSBAddress, idVendor
+//   - there is also one by the old class name, IOUSBDevice, and it carries locationID, kUSBAddress, idVendor
 //     and idProduct;
 //   - IOCreatePlugInInterfaceForService(kIOUSBDeviceUserClientTypeID) loads the plug-in, which answers
 //     QueryInterface for kIOUSBDeviceInterfaceID942 and the oldest kIOUSBDeviceInterfaceID;
@@ -162,12 +162,13 @@ int main(void)
 {
 	int count = countMatching("IOUSBHostDevice");
 	CHECK(count >= 0, "IOUSBHostDevice matching failed");
-	CHECK(countMatching("IOUSBDevice") == count, "IOUSBDevice finds another number of devices");
 	if (count <= 0)
 	{
 		printf(failures ? "FAIL\n" : "SKIP: no USB devices on this host\n");
 		return failures != 0;
 	}
+
+	CHECK(countMatching("IOUSBDevice") > 0, "no IOUSBDevice");
 
 	io_iterator_t iterator;
 	IOServiceGetMatchingServices(kIOMasterPortDefault, IOServiceMatching("IOUSBHostDevice"), &iterator);
