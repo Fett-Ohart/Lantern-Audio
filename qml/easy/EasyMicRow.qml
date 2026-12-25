@@ -11,7 +11,7 @@ Rectangle {
     property real level: -1            // -1: nobody is listening to it now
     property bool roomy: true
     signal openMic()
-    EasyMicState { id: mic; devices: r.devices; level: r.level }
+    EasyMicState { id: mic; every: true; devices: r.devices; level: r.level }
     radius: Look.px(18); color: Look.c.panel
     height: flow.height + Look.px(28)
     Flow {
@@ -31,6 +31,7 @@ Rectangle {
         Row {
             id: buttons
             height: Look.px(48); spacing: Look.px(16)
+            EasyButton { objectName: "easymic:trouble"; visible: mic.mics.length === 0 && mic.troubled.length > 0; anchors.verticalCenter: parent.verticalCenter; kind: "main"; text: qsTr("See why"); onClicked: r.openMic() }
             EasySwitch { objectName: "easymic:hear"; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Hear myself"); checked: mic.hearing; onToggled: (on) => mic.setHearing(on) }
             EasyButton { objectName: "easymic:mute"; anchors.verticalCenter: parent.verticalCenter; kind: mic.muted ? "bad" : "plain"; icon: mic.muted ? "mute" : "mic"; text: mic.muted ? qsTr("Muted") : qsTr("Mute my mic"); says: mic.muted ? qsTr("Your mic is muted. Press to unmute.") : text; onClicked: mic.setMuted(!mic.muted) }
         }

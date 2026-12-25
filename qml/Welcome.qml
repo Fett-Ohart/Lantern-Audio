@@ -15,8 +15,9 @@ Rectangle {
     signal finished()
 
     readonly property var steps: simple ? easySteps : allSteps
-    // Another view picked on the way: start again there.
-    onSimpleChanged: if (visible) { step = 0; turnTo(steps[0].page, "") }
+    // Another view picked on the way: start again there. (But the last step
+    // says to press Advanced, so that ends it.)
+    onSimpleChanged: if (visible) { if (!simple && step === easySteps.length - 1) finished(); else { step = 0; turnTo(steps[0].page, "") } }
     readonly property var easySteps: [
         { page: 0, place: "", title: qsTr("Welcome to Lantern"),
           text: qsTr("Every lantern is a kind of sound: music, games, your friends. Slide it up or down to make that louder or quieter. Under it you see which apps play there.") },

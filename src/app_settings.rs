@@ -381,7 +381,8 @@ pub fn load(path: &Path) -> Saved {
         own_title_bar,
         link_lock_sound,
         link_pc_name,
-        welcome_done: on("welcome_done"),
+        // Whoever saw the tour before there was a Simple view gets the new one.
+        welcome_done: on("welcome_done") && saved.get("advanced").is_some(),
         sound_asked: on("sound_asked"),
         language: saved.get("language").and_then(|v| v.as_str()).filter(|l| l.len() <= 8 && l.chars().all(|c| c.is_ascii_alphabetic() || c == '_')).unwrap_or("").to_string(),
         remote_control: on("remote_control"),
@@ -613,8 +614,9 @@ mod tests {
             std::fs::write(&p, format!("{{\"theme\": \"{old}\"}}")).unwrap();
             assert_eq!(load(&p).theme, old);
         }
-        std::fs::write(&p, "{\"demo\": false}").unwrap();
+        std::fs::write(&p, "{\"demo\": false, \"welcome_done\": true}").unwrap();
         assert_eq!(load(&p).theme, "midnight");
+        assert!(!load(&p).welcome_done, "the look around shows the new view once");
     }
 
     #[test]

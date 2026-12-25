@@ -22,11 +22,21 @@ Flickable {
     clip: true; boundsBehavior: Flickable.StopAtBounds
     ScrollBar.vertical: ScrollBar { policy: page.contentHeight > page.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
 
-    EasyMicState { id: mic; devices: page.devices; level: page.micLevel }
+    EasyMicState { id: mic; devices: page.devices; level: page.heard ? page.micLevel : -1 }
     readonly property bool ready: mic.mics.some((d) => d.id === DeviceHub.current_id)
     // The page shows a mic: if something else is picked, pick the first.
     function pickMic() { if (visible && !ready && mic.mics.length > 0) DeviceHub.select(mic.mics[0].id) }
-    onVisibleChanged: Qt.callLater(pickMic)
+    // Changed in Advanced meanwhile, or by another profile: that's the new
+    // starting point for Undo.
+    onVisibleChanged: { Qt.callLater(pickMic); if (visible) start(current) }
+    Connections { target: DeviceHub; function onActive_profileChanged() { page.start(page.current) } }
+    // With two mics the level is the one of the mixer's mic, which says
+    // nothing about the other.
+    readonly property var mixerMics: { try { return JSON.parse(SoundHub.mics_json || "[]") } catch (e) { return [] } }
+    readonly property string serial: { const d = devices.find((q) => q.id === DeviceHub.current_id); return d ? d.serial : "" }
+    readonly property bool heard: (mixerMics.length < 2 && !SoundHub.mic_gone) || (serial !== "" && SoundHub.mic_from.indexOf(serial) >= 0)
+    readonly property var asMixerMic: demo || heard || serial === "" ? null : mixerMics.find((q) => q.name.indexOf(serial) >= 0) || null
+    signal lookAgain()
     onReadyChanged: { Qt.callLater(pickMic); if (ready) start(current) }
     onDevicesChanged: Qt.callLater(pickMic)
     Component.onCompleted: { Qt.callLater(pickMic); start(current) }
@@ -95,7 +105,7 @@ Flickable {
 
     function start(i) {
         current = i
-        MicTest.stop()
+        if (playing) MicTest.stop()
         if (!ready) { before = ({}); return }
         if (fixes[i].code === "pops") band = findBand()
         const b = {}
@@ -166,7 +176,7 @@ Flickable {
 
         Card {
             objectName: "mymic:none"
-            visible: !page.ready
+            visible: !page.ready && mic.troubled.length === 0
             width: parent.width; height: none.height + Look.px(40)
             Column {
                 id: none
@@ -177,18 +187,42 @@ Flickable {
             }
         }
 
+        // It's there, but can't be used: why, and the button that allows it.
+        Card {
+            objectName: "mymic:trouble"
+            visible: mic.troubled.length > 0 && !page.ready
+            width: parent.width; height: why.height + Look.px(40)
+            border.width: 2; border.color: Look.c.accent
+            Column {
+                id: why
+                x: Look.px(20); y: Look.px(20); width: parent.width - 2 * x; spacing: Look.px(12)
+                EasyText { width: parent.width; wrapMode: Text.WordWrap; size: 17; strong: true; text: qsTr("Your mic is plugged in, but Lantern can't use it yet") }
+                EasyText { objectName: "mymic:why"; visible: !access.visible; width: parent.width; wrapMode: Text.WordWrap; text: mic.troubled.length > 0 ? mic.troubled[0].error : "" }
+                AccessPanel { id: access; objectName: "mymic:access"; width: parent.width; visible: mic.troubled.some((d) => d.error === UsbAccess.permission_problem()); onLookAgain: page.lookAgain() }
+                EasyButton { visible: !access.visible; text: qsTr("Look again"); onClicked: page.lookAgain() }
+            }
+        }
+
         // More than one mic: which one this page is about.
         Row {
             visible: mic.mics.length > 1; spacing: Look.px(12)
             EasyText { text: qsTr("Which mic?"); font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
             EasyDrop { objectName: "mymic:pick"; icon: "mic"; width: Look.px(300); Accessible.name: qsTr("Which mic?")
                 model: mic.mics.map((d) => d.name !== "" ? d.name : d.title)
-                currentIndex: mic.mics.findIndex((d) => d.id === DeviceHub.current_id)
+                currentIndex: model === undefined ? -1 : mic.mics.findIndex((d) => d.id === DeviceHub.current_id)
                 onActivated: (i) => DeviceHub.select(mic.mics[i].id) }
         }
 
+        Flow {
+            objectName: "mymic:other"
+            visible: page.asMixerMic !== null
+            width: parent.width; spacing: Look.px(12)
+            EasyFit { height: Math.max(Look.px(40), implicitHeight); verticalAlignment: Text.AlignVCenter; most: parent.width; wrapMode: Text.WordWrap; text: qsTr("Your apps hear the other mic.") }
+            EasyButton { text: qsTr("Let them hear this one"); onClicked: if (page.asMixerMic) SoundHub.pick_mic(page.asMixerMic.name) }
+        }
+
         Card {
-            visible: page.ready && page.micLevel >= 0
+            visible: page.ready && page.heard && page.micLevel >= 0
             width: parent.width; height: Look.px(84)
             EasyVoice { x: Look.px(20); height: Look.px(60); anchors.verticalCenter: parent.verticalCenter; bars: Math.max(1, Math.floor((parent.width - 2 * x) / 8)); level: mic.muted ? 0 : Math.max(0, page.micLevel) }
         }

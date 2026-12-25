@@ -179,7 +179,7 @@ Flickable {
             EasySwitch { objectName: "easydemo"; width: parent.width; text: qsTr("Just try it out, with pretend sound and gear"); checked: page.demo; onToggled: (v) => page.demoToggled(v) }
             Flow {
                 width: parent.width; spacing: Look.px(12)
-                EasyText { height: Math.max(Look.px(40), implicitHeight); verticalAlignment: Text.AlignVCenter; width: Math.min(implicitWidth, parent.width); wrapMode: Text.WordWrap; color: Look.c.dim; text: qsTr("Looking for shortcut keys, the title bar or another setting?") }
+                EasyFit { height: Math.max(Look.px(40), implicitHeight); verticalAlignment: Text.AlignVCenter; most: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim; text: qsTr("Looking for shortcut keys, the title bar or another setting?") }
                 EasyButton { objectName: "easysettings:more"; text: qsTr("Open it in Advanced"); onClicked: page.advanced() }
             }
         }

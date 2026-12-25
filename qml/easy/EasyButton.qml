@@ -16,7 +16,7 @@ Rectangle {
     property alias containsMouse: area.containsMouse
     signal clicked()
     readonly property color ink: kind === "main" ? Look.c.onAccent : kind === "bad" ? Look.c.bad : kind === "ghost" ? Look.c.dim : Look.c.text
-    implicitWidth: row.implicitWidth + Look.px(28); implicitHeight: Look.px(40)
+    implicitWidth: words.natural + (icon !== "" ? Look.px(26) : 0) + Look.px(28); implicitHeight: Look.px(40)
     radius: Look.px(12)
     color: kind === "main" ? Look.c.accent : kind === "plain" ? Look.c.up : "transparent"
     border.width: kind === "bad" ? 1.5 : 1
@@ -35,8 +35,8 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         x: b.inList ? Look.px(14) : (parent.width - width) / 2
         EasyIcon { visible: b.icon !== ""; name: b.icon || "sound"; size: 18; color: b.ink; anchors.verticalCenter: parent.verticalCenter }
-        EasyText { id: words; text: b.text; size: b.size; font.weight: Font.DemiBold; color: b.ink; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight
-            width: Math.min(implicitWidth, b.width - Look.px(20) - (b.icon !== "" ? Look.px(26) : 0)) }
+        EasyFit { id: words; text: b.text; size: b.size; font.weight: Font.DemiBold; color: b.ink; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight
+            most: Math.max(0, b.width - Look.px(20) - (b.icon !== "" ? Look.px(26) : 0)) }
     }
     MouseArea { id: area; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: b.clicked() }
     EasyRing { on: b.activeFocus }

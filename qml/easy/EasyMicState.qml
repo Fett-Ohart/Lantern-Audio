@@ -10,30 +10,45 @@ Item {
     property var devices: []
     property real level: -1
     readonly property var mics: devices.filter((d) => (d.kind === "mic" || d.kind === "studio") && d.error === "")
+    // Plugged in, but it can't be used (locked by the computer, say).
+    readonly property var troubled: devices.filter((d) => (d.kind === "mic" || d.kind === "studio") && d.error !== "")
+    // About every mic (the Sound page's line), or the one that's picked.
+    property bool every: false
     // A Beacn mic has a mute of its own (its light shows it). Any other is
-    // muted in the mixer, for everyone.
+    // muted in the mixer.
     readonly property bool own: ({ r: DeviceHub.revision, id: DeviceHub.current_id, v: DeviceHub.has("mic.mute") }).v
+    readonly property bool ownMuted: every && DeviceHub.real_mic_mute >= 0 ? DeviceHub.real_mic_mute === 1
+        : own && ({ r: DeviceHub.revision, v: DeviceHub.value("mic.mute") === 1 }).v
     property int seen: 0
     Connections { target: MixState.chans; function onDataChanged() { m.seen++ } }
     Connections { target: MixState.routes; function onDataChanged() { m.seen++ } }
     Connections { target: MixState; function onQuietChanged() { m.seen++ } }
-    readonly property bool mixerMuted: ({ n: seen, v: MixState.isQuiet(1, 0) }).v
-    readonly property bool ownMuted: own && ({ r: DeviceHub.revision, v: DeviceHub.value("mic.mute") === 1 }).v
-    readonly property bool muted: mixerMuted || ownMuted
+    // Muted in the mixer for the stream, for voice chat, or for everyone. A
+    // button on a Mix does the first by default, so it has to show here.
+    readonly property bool streamOff: ({ n: seen, v: MixState.mutedIn(1, "stream") }).v
+    readonly property bool chatOnly: ({ n: seen, v: MixState.isQuiet(1, 2) }).v
+    readonly property bool viewersOnly: ({ n: seen, v: MixState.isQuiet(1, 1) }).v
+    readonly property bool nobody: ownMuted || streamOff || (chatOnly && viewersOnly)
+    readonly property bool muted: nobody || chatOnly || viewersOnly
     readonly property bool hearing: ({ n: seen, v: MixState.routed(0, 1) && !MixState.mutedIn(1, "you") }).v
     readonly property bool listening: level >= 0 && !muted
     // Spoken into during the last seconds.
     property bool spoken: false
     onLevelChanged: if (level > 0.4) { spoken = true; quiet.restart() }
     Timer { id: quiet; interval: 12000; onTriggered: m.spoken = false }
-    readonly property string says: muted ? qsTr("Muted. Nobody hears you.")
-        : level < 0 ? (mics.length === 0 ? qsTr("No Beacn mic plugged in") : qsTr("Plugged in"))
+    readonly property string says: muted ? (nobody ? qsTr("Muted. Nobody hears you.") : chatOnly ? qsTr("Muted for your friends in voice chat.") : qsTr("Muted for your stream."))
+        : level < 0 ? (mics.length === 0 ? (troubled.length > 0 ? qsTr("Plugged in, but Lantern can't use it yet") : qsTr("No Beacn mic plugged in")) : qsTr("Plugged in"))
         : spoken ? qsTr("Working, and it hears you") : qsTr("Say something to test it")
 
     function setMuted(on) {
-        if (!on && mixerMuted) MixState.setQuiet(1, 0, false)
-        if (own) { if (ownMuted !== on) DeviceHub.set_value("mic.mute", on ? 1 : 0) }
-        else if (on && !mixerMuted) MixState.setQuiet(1, 0, true)
+        if (!on) {
+            // Heard again by everyone who's meant to hear it.
+            for (let w = 0; w < 4; w++) if (MixState.isQuiet(1, w)) MixState.setQuiet(1, w, false)
+            if (MixState.mutedIn(1, "stream")) MixState.toggleMute(1, "stream")
+        }
+        if (every && DeviceHub.real_mic_mute >= 0) DeviceHub.mute_mics(on ? 1 : 0)
+        else if (own) { if (ownMuted !== on) DeviceHub.set_value("mic.mute", on ? 1 : 0) }
+        else if (on && !MixState.isQuiet(1, 0)) MixState.setQuiet(1, 0, true)
     }
     function setHearing(on) {
         if (on === hearing) return

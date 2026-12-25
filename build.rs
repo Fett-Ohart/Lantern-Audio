@@ -108,6 +108,7 @@ fn main() {
                 "qml/easy/EasyChecks.qml",
                 "qml/easy/EasyDrop.qml",
                 "qml/easy/EasyField.qml",
+                "qml/easy/EasyFit.qml",
                 "qml/easy/EasyIcon.qml",
                 "qml/easy/EasyLantern.qml",
                 "qml/easy/EasyMic.qml",

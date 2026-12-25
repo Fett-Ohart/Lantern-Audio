@@ -197,10 +197,27 @@ Flickable {
                         EasyText { id: allName; text: mixer_.allMuted ? qsTr("All sound (muted)") : qsTr("All sound"); strong: true; color: mixer_.allMuted ? Look.c.bad : Look.c.text }
                         EasyText { text: Math.round(mixer_.allSound * 100); strong: true; anchors.right: parent.right }
                     }
-                    EasySlider { objectName: "easy:all"; width: parent.width; thick: 16; says: qsTr("All sound"); value: mixer_.allSound; level: page.levels[0] || 0; off: mixer_.allMuted
-                        // Only what you hear: the stream's own loudness stays.
-                        onMoved: (v) => { if (mixer_.allMuted) MixState.toggleMute(0, "you"); MixState.setOneLevel(0, "you", v) } }
+                    Row {
+                        width: parent.width; spacing: Look.px(14)
+                        EasySlider { objectName: "easy:all"; width: parent.width - allMute.width - parent.spacing; anchors.verticalCenter: parent.verticalCenter; thick: 16; says: qsTr("All sound"); value: mixer_.allSound; level: page.levels[0] || 0; off: mixer_.allMuted
+                            // Only what you hear: the stream's own loudness stays.
+                            onMoved: (v) => MixState.setOneLevel(0, "you", v) }
+                        EasyMute { id: allMute; objectName: "easy:allmute"; name: qsTr("All sound"); muted: mixer_.allMuted; onClicked: MixState.toggleMute(0, "you") }
+                    }
                 }
+            }
+        }
+
+        // A button on a Mix can do this, so it has to show.
+        Card {
+            objectName: "easy:nostream"
+            visible: mixer_.streamSilent
+            width: parent.width; height: hush.height + Look.px(28)
+            Flow {
+                id: hush
+                x: Look.px(20); y: Look.px(14); width: parent.width - 2 * x; spacing: Look.px(16)
+                EasyFit { height: Math.max(Look.px(40), implicitHeight); verticalAlignment: Text.AlignVCenter; most: parent.width; wrapMode: Text.WordWrap; strong: true; color: Look.c.bad; text: qsTr("Your stream is muted: it hears none of this.") }
+                EasyButton { objectName: "easy:wakestream"; icon: "stream"; text: qsTr("Let it hear you again"); onClicked: mixer_.wakeStream() }
             }
         }
 

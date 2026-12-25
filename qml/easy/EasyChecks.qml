@@ -14,6 +14,7 @@ Item {
     property string had: ""
     property real was: 0
     property string code: ""
+    property string lockedMic: ""
 
     function find(n) { return st.find(n) }
     function ok(name, is, more) { st.check("Simple: " + name, is, more) }
@@ -111,6 +112,12 @@ Item {
             ok("All sound is only yours", near(ch(0, "you"), 0.3, 0.03) && ch(0, "stream") === str, ch(0, "you"))
             click(find("easymic:hear")); ok("Hear myself", MixState.routed(0, 1) && !MixState.mutedIn(1, "you")); click(find("easymic:hear")); ok("and off", MixState.mutedIn(1, "you") && !MixState.mutedIn(1, "stream"))
             click(find("easymic:mute")); ok("the mic says it's muted", find("easymic:says").text.indexOf("Muted") === 0); click(find("easymic:mute")); ok("and back", find("easymic:says").text.indexOf("Muted") < 0)
+            const says = find("easymic:says"), mute = find("easymic:mute")
+            MixState.pressMute(1, 1); ok("a Mix's Stream button on the mic shows", says.text.indexOf("Muted. Nobody") === 0, says.text); click(mute); ok("and one press brings it back", !MixState.mutedIn(1, "stream") && says.text.indexOf("Muted") < 0, says.text)
+            MixState.setQuiet(1, 2, true); ok("muted in voice chat shows", says.text.indexOf("friends") > 0, says.text); click(mute); ok("and is undone", !MixState.isQuiet(1, 2))
+            click(find("easy:allmute")); all.forceActiveFocus(); const loud = ch(0, "you"); d.key(Qt.Key_Left); ok("turning muted sound down doesn't unmute it", m.allMuted && ch(0, "you") < loud); click(find("easy:allmute")); ok("its button does", !m.allMuted)
+            MixState.toggleMute(0, "stream"); ok("a muted stream is said", st.shown(find("easy:nostream"))); m.wakeStream(); ok("and woken", !MixState.mutedIn(0, "stream") && !st.shown(find("easy:nostream")))
+            MixState.setQuiet(3, 1, true); ok("muted for the stream alone", !m.hears(3, "stream")); m.setHears(3, "stream", true); ok("and back", m.hears(3, "stream"))
             find("easynav:0").forceActiveFocus(); const names = []
             for (let i = 0; i < 60; i++) { d.key(Qt.Key_Tab); const f = win.activeFocusItem; names.push(f && f.Accessible ? f.Accessible.name : "") }
             ok("everything Tab reaches has a name", names.every((n) => n), names.join(" | ")); ok("Tab reaches the view switch", names.some((n) => n.indexOf("Advanced") >= 0), names.join(" | "))
@@ -129,6 +136,10 @@ Item {
         s(() => { const x = win.devices.find((q) => q.kind === "studio" && q.error === ""); ok("a pretend Studio is there", !!x); if (x) DeviceHub.select(x.id) })
         wait()
         s(() => fixes("studio"))
+        s(() => {
+            const p = find("easymicpage"); p.start(1); win.showView(true); DeviceHub.set_value("gate.threshold", -40); win.showView(false); win.easyPage = 1
+            ok("a change made in Advanced isn't undone here", !p.dirty)
+        })
         // ---- Settings ----------------------------------------------------
         s(() => { win.easyPage = 3 })
         wait()
@@ -189,6 +200,11 @@ Item {
         s(() => { click(find("easypc:unlink")); ok("unlinking asks first", st.shown(find("easypc:unlink:yes")) && JSON.parse(LinkHub.live_json).pcs[0].saved === true) })
         wait()
         s(() => { click(find("easypc:unlink:yes")); LinkHub.live_refresh(); ok("and then unlinks", JSON.parse(LinkHub.live_json).pcs.every((p) => !p.saved), LinkHub.live_json); LinkHub.live_test_partner(false); click(find("easypcs:on")); ok("Link goes off", !LinkHub.live_running); win.easyPage = 0 })
+        // ---- A mic the computer keeps locked -----------------------------
+        s(() => { lockedMic = DeviceHub.sim_plug("mic:noperm"); DeviceHub.refresh(); win.easyPage = 1 })
+        st.waitFor("Simple: a locked mic says why, with the button that allows it", () => st.shown(find("mymic:trouble")) && st.shown(find("mymic:access")) && !st.shown(find("mymic:none")), () => JSON.stringify(win.devices))
+        st.shot("easy-locked-mic")
+        s(() => { win.easyPage = 0; ok("the Sound page points there", st.shown(find("easymic:trouble"))); DeviceHub.sim_unplug(lockedMic) })
         // ---- The first start, on the pretend sound system ----------------
         st.waitFor("Simple: the channels are off, and the page says so", () => SoundHub.state === "off" && st.shown(find("easy:off")) && !st.shown(find("easy:test")), () => SoundHub.state)
         s(() => { had = SoundHub.default_output(); win.saved.text_size = "largest"; win.width = 900; win.height = 560; find("soundoffer").testing = true })

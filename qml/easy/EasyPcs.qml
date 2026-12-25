@@ -229,7 +229,7 @@ Flickable {
             id: me
             Flow {
                 width: parent.width; spacing: Look.px(12)
-                EasyText { height: Look.px(44); verticalAlignment: Text.AlignVCenter; width: Math.min(implicitWidth, parent.width); elide: Text.ElideRight
+                EasyFit { height: Look.px(44); verticalAlignment: Text.AlignVCenter; most: parent.width; elide: Text.ElideRight
                     text: me.naming ? qsTr("Your other PCs see this one as") : qsTr("Your other PCs see this one as “%1”").arg(page.myName) }
                 EasyButton { objectName: "easypcs:rename"; visible: !me.naming && !page.demo; height: Look.px(44); text: qsTr("Change the name"); onClicked: { nameBox.text = page.pcName; me.naming = true; nameBox.forceActiveFocus() } }
                 EasyField { id: nameBox; objectName: "easypcs:name"; visible: me.naming; maximumLength: 40; placeholderText: qsTr("Lantern PC"); Accessible.name: qsTr("This PC's name"); onAccepted: save.clicked() }
@@ -244,7 +244,7 @@ Flickable {
             }
             Flow {
                 width: parent.width; spacing: Look.px(12)
-                EasyText { height: Math.max(Look.px(40), implicitHeight); verticalAlignment: Text.AlignVCenter; width: Math.min(implicitWidth, parent.width); wrapMode: Text.WordWrap; color: Look.c.dim; text: qsTr("A PC in another home, or a friend's PC?") }
+                EasyFit { height: Math.max(Look.px(40), implicitHeight); verticalAlignment: Text.AlignVCenter; most: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim; text: qsTr("A PC in another home, or a friend's PC?") }
                 EasyButton { objectName: "easypcs:more"; text: qsTr("Open it in Advanced"); onClicked: page.advanced() }
             }
         }

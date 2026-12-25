@@ -700,6 +700,7 @@ ApplicationWindow {
                 anchors.fill: parent; visible: window.simple && window.easyPage === 1; onScreen: visible && window.visible && window.drawn
                 demo: settings.demo; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1
                 onTryDemo: window.setDemo(true)
+                onLookAgain: DeviceHub.refresh()
             }
             EasyPcs {
                 objectName: "easypcspage"
