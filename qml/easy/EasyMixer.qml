@@ -15,7 +15,7 @@ Item {
     // The channels apps can play into, in the order people look for them.
     // The two extra ones only show once they're in use.
     readonly property var order: [3, 4, 5, 2, 6, 7, 8]
-    readonly property var factory: ({ 2: "Chat", 3: "Music", 4: "Browser", 5: "Game", 6: "System", 7: "Extra 1", 8: "Extra 2" })
+    readonly property var factory: ({ 2: "Chat", 3: "Music", 4: "Browser", 5: "Game", 6: "System", 7: "Extra 1", 8: "Extra 2" }) // not text
     // Counts changes of the mixer, for bindings that read it.
     property int seen: 0
     Connections { target: MixState.chans; function onDataChanged() { m.seen++ } }

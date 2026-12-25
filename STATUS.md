@@ -51,6 +51,8 @@ On simulated devices:
 - Noise removal and surround sound for headphones
 - Adding and removing channels, recording, instant replay and sound buttons
 - Recovering after sleep, and 37 shortcut keys
+- The Simple view (`qml/easy`): lanterns or a list, "My mic", Other PCs, Settings
+  and text size, beside every page as it was in Advanced
 - Knobs that go by how far you drag, with minus and plus buttons and typing
 - A live graph of your voice, and an EQ that names where a voice sounds boomy,
   nasal or clear

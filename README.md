@@ -156,8 +156,8 @@ Lantern Audio keeps a copy of it (see
 | **Headphones** | **Mic lighting** |
 | <img src="docs/images/screenshots/headphones.png" alt="Headphones page with volume, headphone EQ and sound settings"> | <img src="docs/images/screenshots/mic-lighting.png" alt="Mic lighting page with colours and light styles for the Mic"> |
 
-Four looks to pick from in Settings: Midnight (the default), Ember, Daylight
-and Console.
+Five looks to pick from in Settings: Lantern (the default for new people),
+Midnight, Ember, Daylight and Console. If you picked one before, you keep it.
 
 <p align="center">
   <img src="docs/images/screenshots/four-looks.png" alt="The Mixer page in the Midnight, Ember, Daylight and Console looks" width="100%">
@@ -167,6 +167,15 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
 
 ## What it does today
 
+- **Simple and Advanced:** Lantern opens in Simple, with four pages in plain
+  words. Every kind of sound is a lantern you slide up or down (or a line in
+  a list), with buttons for who hears it and the apps playing in it. "My mic"
+  starts from what bothers you, such as "My P's and B's pop", and brings up
+  the one slider that helps, so you set it by ear and can undo it. "Other
+  PCs" links your PCs, and Settings has the looks and three text sizes.
+  Advanced, at the top of the window, has every page listed below. Both work
+  on the same sound and the same settings, so changing over changes nothing
+  else, and Lantern remembers which one you like.
 - **Mixer:** channels for your mic, chat, music, browser, game, system sounds
   and two extras, with your mix, the stream mix and a routing grid.
 - **Mic:** voice settings (equaliser with ready-made starting points, noise
@@ -383,7 +392,8 @@ Command-line tools for testing:
 - `lantern-audio demo` opens the window in demo mode
 - `lantern-audio selftest` opens the window with pretend devices, clicks
   through every page by itself and reports any problems (the automatic tests
-  run it off screen)
+  run it off screen). With `LANTERN_SELFTEST_VIEW=simple` it goes through the
+  Simple view instead
 - `lantern-link-tester` (in `crates/lantern-link-tester`) is the Lantern Link
   test app; see [docs/LINK-TEST.md](docs/LINK-TEST.md)
 - `lantern-audio put-back` puts your computer's sound back as it was before
@@ -448,7 +458,7 @@ A few ground rules:
   restart);
 - two separate copies of the app pairing and sending sound to each other;
 - `lantern-audio selftest`, which opens the real window off screen and clicks
-  through every page in every look (over 1,200 checks, with a pretend
+  through every page in every look (over 1,300 checks, and 200 more for the Simple view, with a pretend
   PipeWire for the sound devices and a pretend second PC for Lantern Link);
 - `tests/tray_check.py`, which talks to the tray icon the same way KDE does
   (needs `dbus-run-session`, `xvfb-run` and the Python `dbus-next` package;
