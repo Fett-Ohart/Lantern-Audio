@@ -838,10 +838,18 @@ Item {
         // Sound devices (stage 5), with a pretend PipeWire: the switch in
         // Settings, the restart prompt, the listening device, apps, routing,
         // renames, default outputs, and turning it all off again.
-        step("", function () { win.setDemo(false); win.page = 6 })
+        step("", function () { win.setDemo(false); win.page = 0 })
         waitFor("sound devices start off, with no file written", function () {
             return SoundHub.state === "off" && !SoundHub.enabled && SoundHub.saved_config() === ""
         }, function () { return SoundHub.state + " " + SoundHub.enabled })
+        step("the mixer says the channels are off", function () {
+            check("the mixer says the channels aren't switched on, with a button", shown(find("channelsoff")) && shown(find("channelsoff:on")) && !shown(find("channelsoff:restart")))
+        })
+        shot("midnight-mixer-channels-off")
+        step("", function () { find("channelsoff:on").clicked() })
+        waitFor("that button switches them on and offers the restart", function () { return SoundHub.enabled && SoundHub.saved_config() !== "" && shown(find("channelsoff:restart")) && !shown(find("channelsoff:on")) }, function () { return SoundHub.state })
+        step("", function () { SoundHub.set_enabled_by_user(false); win.page = 6 })
+        waitFor("and off again", function () { return SoundHub.state === "off" && SoundHub.saved_config() === "" }, function () { return SoundHub.state })
         step("sound devices switch", function () {
             check("Settings shows the sound devices switch", shown(find("soundswitch")))
             check("no restart is asked for while nothing changed", !shown(find("soundrestart")))

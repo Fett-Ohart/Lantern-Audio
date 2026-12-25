@@ -337,9 +337,32 @@ fn props_str(p: &Value, key: &str) -> String {
     p.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string()
 }
 
+/// The objects pw-dump lists, or None if they don't read. When something
+/// changes while it looks (an app starts to play, say), it prints another
+/// list with what changed after the first one, sometimes several: what comes
+/// later replaces what came before, and without "info" it has gone.
+fn objects(dump: &str) -> Option<Vec<Value>> {
+    let mut all: Vec<Value> = Vec::new();
+    let mut at: std::collections::HashMap<u64, usize> = std::collections::HashMap::new();
+    for list in serde_json::Deserializer::from_str(dump).into_iter::<Vec<Value>>() {
+        for o in list.ok()? {
+            let Some(id) = o.get("id").and_then(|v| v.as_u64()) else { continue };
+            match at.get(&id) {
+                Some(&i) => all[i] = o,
+                None => {
+                    at.insert(id, all.len());
+                    all.push(o);
+                }
+            }
+        }
+    }
+    all.retain(|o| !matches!(o.get("info"), Some(Value::Null)));
+    Some(all)
+}
+
 /// Read `pw-dump`'s output. Anything odd in it is skipped, never trusted.
 pub fn parse(dump: &str) -> Graph {
-    let Ok(Value::Array(objects)) = serde_json::from_str::<Value>(dump) else { return Graph::default() };
+    let Some(objects) = objects(dump) else { return Graph::default() };
     let mut nodes: BTreeMap<u64, Node> = BTreeMap::new();
     let mut links = Vec::new();
     let mut configured_default = None;
@@ -3672,6 +3695,20 @@ mod tests {
         let a = g.nodes.iter().find(|n| n.id == game).unwrap();
         assert_eq!(app_channel(a), None);
         assert_eq!(a.sends_to, ["alsa_output.pci-0000_00_1f.3.analog-stereo"]);
+    }
+
+    /// What pw-dump prints when something changes while it looks.
+    #[test]
+    fn a_list_with_changes_after_it_reads() {
+        let node = |id: u32, name: &str| format!(r#"{{"id":{id},"type":"PipeWire:Interface:Node","info":{{"props":{{"node.name":"{name}","object.serial":{id},"media.class":"Audio/Sink"}}}}}}"#);
+        let first = format!("[{}, {}]\n", node(40, "speakers"), node(41, "old"));
+        let names = |g: &Graph| g.nodes.iter().map(|n| n.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&parse(&first)), ["speakers", "old"]);
+        let more = format!("{first}[{}]\n[{}]\n", node(42, "new"), r#"{"id":41,"info":null}"#);
+        assert_eq!(names(&parse(&more)), ["speakers", "new"]);
+        // Cut off in the middle: not a list to go by.
+        assert!(parse(&more[..more.len() - 6]).nodes.is_empty());
+        assert!(parse("").nodes.is_empty());
     }
 
     #[test]

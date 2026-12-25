@@ -309,5 +309,31 @@ Flickable {
             text: qsTr("Your channel changes need a quick restart of your computer's sound. Sound stops for a second or two.") }
         PillButton { objectName: "channelrestart:now"; text: qsTr("Restart sound now"); onClicked: SoundHub.restart_sound() }
     }
+    // Without the channels in the computer's sound nothing here moves any
+    // sound: say so, and switch them on from here.
+    Rectangle {
+        objectName: "channelsoff"
+        visible: !page.demo && !page.soundOn
+        x: 10; y: 604; width: 290; height: offCol.height + 24; radius: Math.min(page.t.radius, 10)
+        color: page.t.panel2; border.color: page.t.accent
+        Column {
+            id: offCol
+            x: 14; y: 12; width: parent.width - 28; spacing: 10
+            Txt { width: parent.width; wrapMode: Text.WordWrap; font.weight: Font.DemiBold
+                visible: SoundHub.state !== "restarting"
+                text: SoundHub.state === "restart" && SoundHub.enabled ? qsTr("One step left") : qsTr("The channels aren't switched on") }
+            Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim
+                text: SoundHub.state === "restarting" ? qsTr("Restarting your computer's sound…")
+                    : SoundHub.state === "missing" ? SoundHub.problem
+                    : SoundHub.state === "restart" && SoundHub.enabled ? qsTr("Your computer's sound needs a quick restart to add the channels. Sound stops for a second or two. Or wait, and they appear next time you log in.")
+                    : qsTr("Your apps don't go through this mixer yet, so its faders don't change what you hear. Switch the channels on to use it.") }
+            Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.danger
+                visible: SoundHub.problem !== "" && SoundHub.state !== "missing" && SoundHub.state !== "restarting"; text: SoundHub.problem }
+            PillButton { objectName: "channelsoff:on"; visible: !SoundHub.enabled && SoundHub.state !== "missing" && SoundHub.state !== "restarting"; primary: true
+                text: qsTr("Switch the channels on"); onClicked: SoundHub.set_enabled_by_user(true) }
+            PillButton { objectName: "channelsoff:restart"; visible: SoundHub.enabled && SoundHub.state === "restart"; primary: true
+                text: qsTr("Restart sound now"); onClicked: SoundHub.restart_sound() }
+        }
+    }
     SetupPanel { objectName: "setups"; x: 1116; y: 600; width: 250 }
 }
