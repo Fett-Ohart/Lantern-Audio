@@ -11,11 +11,12 @@ passes its tests on simulated devices and a test sound system.
 | Branch | What it is |
 | --- | --- |
 | `main` | The public code. Doesn't have the newest work yet. |
-| `next-build` | **Start here.** Everything joined together, with five rounds of bug checks. |
+| `next-build` | **Start here.** Everything joined together, with five rounds of bug checks. Only the newest notes in `docs/` are on `main` alone. |
 | `mic-test-6` | `main` as of December 24 plus sound safety fixes and the pairing fix. The build for the first test with a real Mic. All its fixes are in `next-build` too. |
 | `temp-usb-test-kit` | A kit for the firmware updater's USB tests. Kept to look at later, not to be merged. |
 
-`downloads-temp` and `release-setup` are leftovers that can be deleted.
+`mic-test-4` is already merged into `main`. It, `downloads-temp` and
+`release-setup` are leftovers that can be deleted.
 
 ## What works
 
@@ -56,8 +57,10 @@ In `main` and the v0.1.0-early download, fixed on `next-build`:
   is out, only pair PCs on a home network where you trust everyone.
 - The sound can come back too suddenly after a device is plugged back in. Keep
   headphones off your ears for that.
+- If the device you listen on is unplugged, the sound can play on another output
+  for a few seconds.
 
-`mic-test-6` also has all of these except the mute fix.
+`mic-test-6` has the fixes for all of these except the mute switch.
 
 Still open everywhere:
 
@@ -68,7 +71,8 @@ Still open everywhere:
 - Not built, because they need real gear to work out: the Studio's knob hold,
   Mic sleep, the Mix Create's monitor knob, and Beacn Headset support.
 - A muted word's bleep can run on for a moment in chat and recordings.
-- No Flathub package, translations or SteamOS Gaming Mode helper.
+- No Flathub package or SteamOS Gaming Mode helper. `next-build` is ready for
+  translations, but none are written yet.
 
 ## What's next
 
@@ -76,7 +80,7 @@ Still open everywhere:
 2. Test the knobs, buttons and screen on a real Mix.
 3. Check `next-build` live on a sound system again, then test it on real gear.
 4. Merge `next-build` into `main` and put out a new download, so the fixes
-   above reach everyone.
+   above reach everyone. `README.md` changed on both, so join that by hand.
 5. Find someone with a Studio and someone with a Mix Create to test.
 
 ## How to build it
