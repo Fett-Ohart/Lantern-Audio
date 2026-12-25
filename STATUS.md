@@ -49,11 +49,20 @@ On simulated devices:
 - A live graph of your voice, and an EQ that names where a voice sounds boomy,
   nasal or clear
 - "Start again" on the Mic page, with Undo, and "Keep the lights on"
+- Every device's settings saved before a firmware update and put back after it
+- Sound that comes back by itself: Lantern Audio gives the sound system the room
+  its channels need, and takes them away if it still can't start with them
+- Channels that follow a change in about half a second, also with a lot going on
+  (tried here with 200 quick moves of one program between two channels)
+- A note on the mixer when the channels aren't switched on, with a button
 
 ## What's broken or not finished
 
 In the v0.1.0-early download, fixed on `main`:
 
+- **Switching the channels on can stop all sound** on many systems, once the
+  sound system starts again. Leave them off in that version. If it happened,
+  [the README](README.md) says how to get the sound back.
 - **The mic mute switch does nothing if the app can't reach the Mic over USB.**
   Your voice stays live. Mute the Mic channel on the Mixer page instead.
 - **A bug report's log can show your PC's user name.** Look through it before

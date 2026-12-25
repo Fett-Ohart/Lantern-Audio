@@ -376,6 +376,9 @@ pub struct Hub {
     check_profile: Option<String>,
     /// The EQ a ready-made one replaced, for Undo: per device, and per EQ.
     eq_before: HashMap<(String, For), Vec<(String, f64)>>,
+    /// Each device's voice settings from before a starting point was put on,
+    /// while the same profile is on: what Undo goes back to.
+    start_before: HashMap<String, Vec<(String, f64)>>,
     /// Finished listening tests: the person's own, and the ones made on
     /// pretend devices (kept only while demo mode is on).
     tunings: Tunings,
@@ -445,9 +448,10 @@ pub struct Hub {
     check: Option<(Instant, Option<Instant>)>,
 }
 
-/// A firmware job has the devices.
+/// A firmware job has the devices. In the tests, which run side by side, a
+/// job of another test doesn't count here.
 fn firmware_job() -> bool {
-    crate::fw_update::updating() || crate::firmware_switch::device_in_firmware_mode()
+    !cfg!(test) && (crate::fw_update::updating() || crate::firmware_switch::device_in_firmware_mode())
 }
 
 /// A device's own settings, kept as a profile when it was plugged in (see
@@ -788,14 +792,16 @@ impl Hub {
         if !self.lent.is_empty() {
             return Err(b::IN_TEST);
         }
-        if self.before_update.waiting() {
-            // The last ones aren't back yet: those are the person's, not
-            // what the device holds now.
-            return Ok(());
-        }
-        let mut saved = Profile::default();
+        // Devices from the last update that don't have theirs back yet keep
+        // those: they're the person's, not what the device holds now.
+        let mut saved = self.before_update.saved().cloned().unwrap_or_default();
+        let mut trusted = vec![];
         for dev in self.scan.devices().into_iter().filter(|d| d.kind.has_audio() && d.writable && d.problem.is_none()) {
             let place = self.place(&dev);
+            if self.before_update.needs(place) {
+                continue;
+            }
+            trusted.push(dev.id.clone());
             for key in self.scan.keys(&dev.id).unwrap_or_default().into_iter().filter(|k| *k != MUTE) {
                 // Where it's heading, if it's still rising.
                 if let Some(v) = self.aim(&dev.id, key) {
@@ -803,10 +809,21 @@ impl Hub {
                 }
             }
         }
+        if trusted.is_empty() {
+            // Nothing new to save.
+            return Ok(());
+        }
         self.before_update.save(saved).map_err(|e| {
             log::warn!("couldn't save the settings before a firmware update: {e}");
             b::NOT_SAVED
-        })
+        })?;
+        // From here on what they hold counts only once it's read again.
+        for id in trusted {
+            if !self.unsure.contains(&id) {
+                self.unsure.push(id);
+            }
+        }
+        Ok(())
     }
 
     #[cfg(test)]
@@ -1164,6 +1181,7 @@ impl Hub {
         // plug-in.
         self.lent.remove(id);
         self.eq_before.retain(|(d, _), _| d != id);
+        self.start_before.remove(id);
         // A question about phantom power is about this device and this
         // profile: asked again if it's plugged in with a profile that wants it.
         self.phantom_ask.retain(|(d, _)| d != id);
@@ -1266,6 +1284,17 @@ impl Hub {
         let cur = self.read(id, key)?;
         if rises_gently(key) && value > cur + RAMP_STEP_DB {
             self.start_rise(id, key, value);
+            return Ok(());
+        }
+        // More gain on the voice is louder in the person's own headphones
+        // too, while they hear their mic there: that's turned down first.
+        if voice_jumps(key, cur, value)
+            && self.read(id, MONITOR).is_ok()
+            && let Some(dev) = self.devices().into_iter().find(|d| d.id == id && d.writable)
+        {
+            let value = spec_for(dev.kind, key).ok_or_else(|| DeviceError::UnknownSetting(key.into()))?.validate(value)?;
+            self.by_hand(id);
+            self.put_values(&dev, vec![(key.to_string(), value)], "By hand");
             return Ok(());
         }
         self.write_by_hand(id, key, value).map(|_| ())
@@ -1514,6 +1543,7 @@ impl Hub {
         self.phantom_ask.retain(|(id, _)| *id != dev.id);
         // What was there before belongs to the profile before.
         self.eq_before.retain(|(id, _), _| *id != dev.id);
+        self.start_before.remove(&dev.id);
         self.gap_rising.retain(|id| *id != dev.id);
         self.lent.remove(&dev.id);
         let mut values = profile.values(self.place(dev));
@@ -2347,8 +2377,10 @@ impl Hub {
     }
 
     /// Put a starting point for the voice (see `start_points`) on a device.
-    /// What the profile held is kept first, so going back to that snapshot
-    /// undoes it. False when the device has none by that name.
+    /// What was there is remembered for [`Self::undo_start_point`]; a second
+    /// press doesn't replace it. The profile is kept too, as its automatic
+    /// snapshot, for after a restart. False when the device has none by that
+    /// name.
     pub fn use_start_point(&mut self, id: &str, code: &str) -> bool {
         // Not during a listening test, which has the settings.
         if !self.lent.is_empty() {
@@ -2357,9 +2389,34 @@ impl Hub {
         let Some(dev) = self.devices().into_iter().find(|d| d.id == id && d.writable) else { return false };
         let Some(p) = crate::start_points::find(dev.kind, code) else { return false };
         let values: Vec<(String, f64)> = p.values().filter(|(k, v)| self.read(id, k).is_ok_and(|cur| (cur - v).abs() > 1e-9)).map(|(k, v)| (k.to_string(), v)).collect();
-        self.shown_profiles_mut().keep_before(now());
+        if values.is_empty() {
+            return true; // on already
+        }
+        if !self.start_before.contains_key(id) {
+            let own = p.values().filter_map(|(k, _)| Some((k.to_string(), self.aim(id, k)?))).collect();
+            self.start_before.insert(id.to_string(), own);
+            self.shown_profiles_mut().keep_before(now());
+        }
         self.by_hand(id);
         self.put_values(&dev, values, "Starting point");
+        true
+    }
+
+    /// True while [`Self::undo_start_point`] has something to go back to.
+    pub fn can_undo_start_point(&self, id: &str) -> bool {
+        self.start_before.contains_key(id)
+    }
+
+    /// Put the voice settings back as they were before the first starting
+    /// point. Everything else stays as it is now.
+    pub fn undo_start_point(&mut self, id: &str) -> bool {
+        if !self.lent.is_empty() {
+            return false;
+        }
+        let Some(dev) = self.devices().into_iter().find(|d| d.id == id && d.writable) else { return false };
+        let Some(own) = self.start_before.remove(id) else { return false };
+        self.by_hand(id);
+        self.put_values(&dev, own, "Undo");
         true
     }
 
@@ -5165,6 +5222,60 @@ mod tests {
         h.switch_profile("Soft").unwrap();
         settle(&mut h);
         assert!(!h.step_ramp() || h.read(id, MONITOR).unwrap() > -100.0);
+    }
+
+    /// A typed gain (or its default) is one big step: the person's own voice
+    /// in their headphones is turned down for it, as for a profile.
+    #[test]
+    fn a_typed_gain_never_makes_your_own_voice_jump() {
+        let mut h = mic_hub();
+        let id = "usb:1-1";
+        h.write(id, "mic.gain", 3.0).unwrap();
+        h.write(id, MONITOR, -10.0).unwrap();
+        settle(&mut h);
+        h.ease_back(id, "mic.gain", 20.0).unwrap();
+        let out = h.take_outbox();
+        assert_eq!(out[0].change.key, MONITOR);
+        assert_eq!(h.read(id, MONITOR), Ok(-34.0));
+        for o in &out {
+            h.usb_sent(&o.id, vec![answer(o)]);
+        }
+        let_rise(&mut h);
+        assert_eq!((h.read(id, "mic.gain"), h.read(id, MONITOR)), (Ok(20.0), Ok(-10.0)));
+        assert!(h.ease_back(id, "mic.gain", 90.0).is_err(), "out of range is still refused");
+    }
+
+    /// Undo gives the person their own voice settings, however often a
+    /// starting point was pressed, and only those.
+    #[test]
+    fn a_starting_point_can_always_be_undone() {
+        let mut h = mic_hub();
+        let id = "usb:1-1";
+        h.write(id, "compressor.threshold", -5.0).unwrap();
+        h.write(id, "mic.gain", 9.0).unwrap();
+        settle(&mut h);
+        assert!(!h.can_undo_start_point(id));
+        assert!(h.use_start_point(id, "lantern"));
+        settle(&mut h);
+        assert_eq!(h.read(id, "mic.gain"), Ok(16.0));
+        // Pressed again, also after a change by hand.
+        assert!(h.use_start_point(id, "lantern"));
+        h.write(id, "mic.gain", 12.0).unwrap();
+        settle(&mut h);
+        assert!(h.use_start_point(id, "lantern"));
+        h.write(id, LEVEL, -50.0).unwrap();
+        settle(&mut h);
+        assert!(h.undo_start_point(id));
+        settle(&mut h);
+        assert_eq!((h.read(id, "mic.gain"), h.read(id, "compressor.threshold")), (Ok(9.0), Ok(-5.0)));
+        assert_eq!(h.read(id, LEVEL), Ok(-50.0), "the headphones aren't the voice's to undo");
+        assert!(!h.can_undo_start_point(id) && !h.undo_start_point(id));
+        // Another profile: nothing of the one before to put on it.
+        assert!(h.use_start_point(id, "lantern"));
+        settle(&mut h);
+        h.create_profile("Other").unwrap();
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        assert!(!h.can_undo_start_point(id));
     }
 
     /// The listening test turns things off for a while; the profile keeps

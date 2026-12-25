@@ -187,6 +187,14 @@ pub mod qobject {
         #[qinvokable]
         fn use_start_point(self: Pin<&mut DeviceHub>, code: &QString) -> bool;
 
+        /// Whether a starting point can be undone on the picked device.
+        #[qinvokable]
+        fn can_undo_start_point(self: &DeviceHub) -> bool;
+
+        /// Put the voice back as it was before the starting point.
+        #[qinvokable]
+        fn undo_start_point(self: Pin<&mut DeviceHub>) -> bool;
+
         /// The profile holding what the picked device came in with, or "".
         #[qinvokable]
         fn came_with(self: &DeviceHub) -> QString;
@@ -1003,6 +1011,17 @@ impl qobject::DeviceHub {
     pub fn use_start_point(mut self: Pin<&mut Self>, code: &QString) -> bool {
         let Some(id) = self.current() else { return false };
         let ok = self.as_mut().hub_mut().use_start_point(&id, &code.to_string());
+        self.publish();
+        ok
+    }
+
+    pub fn can_undo_start_point(&self) -> bool {
+        self.current().is_some_and(|id| self.hub().can_undo_start_point(&id))
+    }
+
+    pub fn undo_start_point(mut self: Pin<&mut Self>) -> bool {
+        let Some(id) = self.current() else { return false };
+        let ok = self.as_mut().hub_mut().undo_start_point(&id);
         self.publish();
         ok
     }
