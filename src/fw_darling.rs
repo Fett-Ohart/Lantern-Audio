@@ -9,6 +9,13 @@
 //   <work>/darling-prefix  Darling's Mac file system (DPREFIX)
 //   <work>/darling-tmp     TMPDIR
 //   <work>/darling.log     Darling's own output, for a bug report while it runs
+//                          (kept, cleaned of names, after a failed update)
+//
+// Once the update says writing has begun (the `writing` flag given at the
+// start), the session never stops Beacn's app: stopping it, or dropping
+// the session, first waits for the app to end by itself, however long
+// that takes. Cutting it off halfway could leave the device without
+// working firmware.
 //
 // The screen is a hidden X server (Xvfb) of its own; the person's DISPLAY and
 // WAYLAND_DISPLAY are never passed on, so no window can show up for them.
@@ -17,6 +24,8 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// Why a hidden session couldn't start.
@@ -124,12 +133,13 @@ pub struct HiddenSession {
     work: PathBuf,
     app: Option<Child>,
     screen: Option<HiddenScreen>,
+    writing: Arc<AtomicBool>,
 }
 
 impl HiddenSession {
     /// Starts Darling with Beacn's app (`program` is the app's executable,
     /// `BEACN.app/Contents/MacOS/<name>`), all inside `work`.
-    pub fn start(kit: &Path, work: &Path, program: &Path) -> Result<HiddenSession, StartError> {
+    pub fn start(kit: &Path, work: &Path, program: &Path, writing: Arc<AtomicBool>) -> Result<HiddenSession, StartError> {
         let darling = kit.join("bin/darling");
         if !darling.is_file() {
             return Err(StartError::NoDarling);
@@ -139,7 +149,7 @@ impl HiddenSession {
             fs::create_dir_all(work.join(d)).map_err(|e| StartError::Launch(e.to_string()))?;
         }
         let screen = HiddenScreen::start(&xvfb, work)?;
-        let mut session = HiddenSession { darling, work: work.to_path_buf(), app: None, screen: Some(screen) };
+        let mut session = HiddenSession { darling, work: work.to_path_buf(), app: None, screen: Some(screen), writing };
         let log = fs::File::create(work.join("darling.log")).map_err(|e| StartError::Launch(e.to_string()))?;
         let log2 = log.try_clone().map_err(|e| StartError::Launch(e.to_string()))?;
         let child = session
@@ -190,10 +200,38 @@ impl HiddenSession {
         fs::read_to_string(self.work.join("darling.log")).unwrap_or_default()
     }
 
+    /// True once the update has started writing to the device.
+    pub fn writing(&self) -> bool {
+        self.writing.load(Ordering::SeqCst)
+    }
+
+    /// While writing: wait for Beacn's app to end by itself, with no time
+    /// limit. `on_slow` is called once after `slow`, so the window can say
+    /// it's taking longer than usual. Does nothing before writing begins.
+    pub fn wait_while_writing(&mut self, slow: Duration, on_slow: &dyn Fn()) {
+        if !self.writing() {
+            return;
+        }
+        let from = Instant::now();
+        let mut told = false;
+        while self.running() {
+            if !told && from.elapsed() >= slow {
+                told = true;
+                on_slow();
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    }
+
     /// Stops the app, Darling and the hidden screen, and makes sure no
     /// process of this session is left. Returns how many leftovers had to
-    /// be stopped by force (0 when Darling shut down cleanly).
+    /// be stopped by force (0 when Darling shut down cleanly). Once writing
+    /// has begun it first waits for Beacn's app to end by itself.
     pub fn stop(&mut self) -> usize {
+        if self.writing() {
+            log::info!("waiting for Beacn's app to finish before stopping the helper");
+            self.wait_while_writing(Duration::MAX, &|| {});
+        }
         // Darling's own shutdown, with a time limit: if Darling itself is
         // frozen it would wait forever, and the leftovers are stopped below
         // anyway.
@@ -274,7 +312,7 @@ mod tests {
         let work = std::env::temp_dir().join(format!("lantern-fw-darling-{}", std::process::id()));
         let kit = work.join("kit");
         fs::create_dir_all(&kit).unwrap();
-        let r = HiddenSession::start(&kit, &work, Path::new("/nothing"));
+        let r = HiddenSession::start(&kit, &work, Path::new("/nothing"), Arc::default());
         assert!(matches!(r, Err(StartError::NoDarling)));
         fs::remove_dir_all(&work).unwrap();
     }
@@ -291,6 +329,55 @@ mod tests {
         assert_eq!(found.libs, Some(kit.join("xvfb/lib")));
         assert_eq!(found.xkb, Some(kit.join("xvfb/share/xkb")));
         fs::remove_dir_all(&kit).unwrap();
+    }
+
+    /// A pretend `darling` whose "app" takes a few seconds and says when it
+    /// has finished; `darling shutdown` just ends.
+    fn slow_kit(dir: &Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let kit = dir.join("kit");
+        fs::create_dir_all(kit.join("bin")).unwrap();
+        let d = kit.join("bin/darling");
+        fs::write(&d, "#!/bin/sh\nif [ \"$1\" = shutdown ]; then kill \"$(cat \"$HOME/app.pid\")\" 2>/dev/null; exit 0; fi\necho $$ > \"$HOME/app.pid\"\nsleep 2 &\nwait $!\necho finished by itself\n").unwrap();
+        fs::set_permissions(&d, fs::Permissions::from_mode(0o755)).unwrap();
+        kit
+    }
+
+    #[test]
+    fn once_writing_begins_stopping_waits_for_beacns_app_to_finish() {
+        if HiddenScreen::find(Path::new("/nothing")).is_none() {
+            eprintln!("no Xvfb here, so this test can't run");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("lantern-fw-writing-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let kit = slow_kit(&dir);
+        // Before writing: stopping cuts the app off at once.
+        let work = dir.join("before");
+        let mut s = HiddenSession::start(&kit, &work, Path::new("/app"), Arc::default()).unwrap();
+        let from = Instant::now();
+        s.stop();
+        assert!(from.elapsed() < Duration::from_millis(1800), "{:?}", from.elapsed());
+        assert!(!s.log().contains("finished by itself"));
+        // Once writing: dropping the session (an early return, a `?`) waits
+        // for the app to end by itself.
+        let work = dir.join("writing");
+        let writing = Arc::new(AtomicBool::new(false));
+        let s = HiddenSession::start(&kit, &work, Path::new("/app"), writing.clone()).unwrap();
+        writing.store(true, Ordering::SeqCst);
+        drop(s);
+        let log = fs::read_to_string(work.join("darling.log")).unwrap();
+        assert!(log.contains("finished by itself"), "{log}");
+        assert!(session_processes(&work.join("darling-prefix")).is_empty());
+        // And the window can hear when it's slow.
+        let work = dir.join("slow");
+        let writing = Arc::new(AtomicBool::new(true));
+        let mut s = HiddenSession::start(&kit, &work, Path::new("/app"), writing).unwrap();
+        let told = std::cell::Cell::new(false);
+        s.wait_while_writing(Duration::from_millis(500), &|| told.set(true));
+        assert!(told.get() && !s.running());
+        drop(s);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -323,7 +410,7 @@ mod tests {
         let work = std::env::temp_dir().join(format!("lantern-fw-run-{}", std::process::id()));
         fs::create_dir_all(&work).unwrap();
         let started = Instant::now();
-        let mut s = HiddenSession::start(&kit, &work, &app.join("Contents/MacOS").join(exe)).unwrap();
+        let mut s = HiddenSession::start(&kit, &work, &app.join("Contents/MacOS").join(exe), Arc::default()).unwrap();
         assert!(s.display().starts_with(':'));
         assert_ne!(Some(s.display().to_string()), std::env::var("DISPLAY").ok(), "never the person's screen");
         std::thread::sleep(Duration::from_secs(40));

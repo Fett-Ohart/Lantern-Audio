@@ -3061,6 +3061,7 @@ Item {
             check("pressing Update first opens Lantern's own small window", c.opened, c.visible)
             check("nothing starts before Continue", !FirmwareUpdate.busy)
             check("it says the app is downloaded and deleted afterwards", findIn(c.contentItem, "fwconsent:text").text.indexOf("deletes it") >= 0)
+            check("it says a copy of the firmware is saved first", findIn(c.contentItem, "fwconsent:backup").text.indexOf("won't update without one") >= 0)
             var l = findIn(c.contentItem, "fwconsent:link")
             check("it links to Beacn's own download page", shown(l) && find("firmware:" + st.fwDev.id).beacnPage === "https://beacn.com/pages/downloads")
             l.forceActiveFocus(Qt.TabFocusReason)
@@ -3102,10 +3103,29 @@ Item {
         waitFor("pressing it shows a bar and plain words, not a window", function () {
             return FirmwareUpdate.busy && shown(find("fwbar:" + st.fwDev.id)) && find("fwtext:" + st.fwDev.id).text !== "" && !shown(find("fwupdate:" + st.fwDev.id))
         }, function () { return FirmwareUpdate.text })
+        step("firmware update: closing is refused", function () {
+            win.quitApp()
+            check("Quit doesn't end Lantern Audio while an update runs", FirmwareUpdate.busy && !win.quitting)
+            check("it says why instead", shown(find("closeblocked")) && find("closeblocked:text").text.indexOf("stays open") >= 0, find("closeblocked:text").text)
+        })
         waitFor("the pretend update finishes and the new firmware is checked", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome !== "" },
                 function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
         step("firmware update: done", function () {
-            check("it says the new firmware in plain words", FirmwareUpdate.outcome === "updated" && find("fwmessage:" + st.fwDev.id).text === "Done. Your Beacn Mic now has firmware 9.9.9.9.", FirmwareUpdate.message)
+            var said = find("fwmessage:" + st.fwDev.id).text
+            check("it says the new firmware in plain words", FirmwareUpdate.outcome === "updated" && said.indexOf("Done. Your Beacn Mic now has firmware 9.9.9.9.") === 0, FirmwareUpdate.message)
+            check("and where the copy of the old firmware is", said.indexOf("A copy of its old firmware is saved in") > 0, said)
+            check("the note about closing goes once it's done", !shown(find("closeblocked")))
+            FirmwareUpdate.dismiss()
+        })
+        wait()
+        step("firmware update: no backup", function () {
+            FirmwareUpdate.pretend("9.9.9.9", "nobackup")
+            st.fwConsentAndGo(st.fwDev.id)
+        })
+        waitFor("without a backup the update doesn't go on", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome === "failed" },
+                function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
+        step("", function () {
+            check("it says no copy could be saved and nothing changed", FirmwareUpdate.message.indexOf("couldn't save a copy") >= 0 && FirmwareUpdate.message.indexOf("Nothing was changed") >= 0, FirmwareUpdate.message)
             FirmwareUpdate.dismiss()
         })
         wait()

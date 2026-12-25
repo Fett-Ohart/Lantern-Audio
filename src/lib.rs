@@ -36,6 +36,7 @@ mod firmware_restore;
 mod firmware_switch;
 mod hearing;
 mod firmware_update;
+mod fw_awake;
 mod fw_darling;
 mod fw_unpack;
 mod fx;
