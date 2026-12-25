@@ -31,7 +31,7 @@ ApplicationWindow {
     minimumWidth: 900
     minimumHeight: 560
     visible: false               // shown once settings are read; see startUp()
-    title: "Lantern Audio" + (diagnostics.build_label() !== "" ? " (" + diagnostics.build_label() + ")" : "")
+    title: qsTr("Lantern Audio") + (diagnostics.build_label() !== "" ? " (" + diagnostics.build_label() + ")" : "")
     // See-through, so our own title bar can draw a soft shadow round the
     // window. Everything inside is painted by `root`.
     color: "transparent"
@@ -72,7 +72,7 @@ ApplicationWindow {
             if (window.metering) window.update()
         }
     }
-    onVisibleChanged: if (visible) drawn = !pretendNotDrawn
+    onVisibleChanged: if (visible) { drawn = !pretendNotDrawn; tourSeen = true }
     onMeteringChanged: {
         SoundHub.set_metering(metering)
         micHeard = false
@@ -99,7 +99,25 @@ ApplicationWindow {
     // A Mix's or Mix Create's screen, lights, knobs and buttons.
     MixBridge { id: mixBridge; objectName: "mixbridge"; demo: settings.demo; windowMeters: window.metering; windowLevels: window.levels }
     Diagnostics { id: diagnostics }
-    AppInstance { id: instance; onShow_requested: window.showFromTray() }
+    AppInstance {
+        id: instance
+        onShow_requested: window.showFromTray()
+        // Another program on this PC, only while Settings allows it.
+        onAsked: (act) => answer = settings.remote_control ? remote.act(act)
+            : qsTr("no Turn on \"Let other programs on this PC control Lantern Audio\" in Settings first.")
+    }
+    RemoteBridge { id: remote; objectName: "remotebridge"; demo: settings.demo; devices: window.devices; mixBridge: mixBridge; onShowWindow: window.showFromTray() }
+    Connections { target: ShortcutKeys; function onPressed(act) { remote.act(act) } }
+    Connections {
+        target: LinkHub
+        function onLive_send_mutedChanged() { if (settings.link_send_muted !== LinkHub.live_send_muted) { settings.link_send_muted = LinkHub.live_send_muted; settings.save() } }
+        function onLive_receive_mutedChanged() { if (settings.link_receive_muted !== LinkHub.live_receive_muted) { settings.link_receive_muted = LinkHub.live_receive_muted; settings.save() } }
+    }
+    function setShortcutKeys(on) {
+        settings.shortcut_keys = on
+        settings.save()
+        if (on) ShortcutKeys.turn_on(); else ShortcutKeys.turn_off()
+    }
 
     Connections {
         target: Theme
@@ -127,10 +145,13 @@ ApplicationWindow {
     // calls the functions below). Elsewhere Qt's tray is used.
     property string trayKind: diagnostics.tray_kind()
     property bool ownTrayHost: diagnostics.tray_host()
-    readonly property string trayToggleText: (window.visible && window.visibility !== Window.Minimized) ? "Hide Lantern Audio" : "Show Lantern Audio"
+    readonly property string trayToggleText: (window.visible && window.visibility !== Window.Minimized) ? qsTr("Hide Lantern Audio") : Recording.recording ? qsTr("Show Lantern Audio (recording)") : Recording.replaying ? qsTr("Show Lantern Audio (replay is on)") : qsTr("Show Lantern Audio")
     readonly property bool trayDemoOn: settings.demo
     function trayToggleDemo() { window.setDemo(!settings.demo) }
     property bool quitting: false
+    // The welcome tour waits for a window someone can see.
+    property bool tourSeen: false
+    property bool tourAgain: false           // asked for in Settings
     property bool wasMaximized: false
     property bool hiddenToTray: false
     // The tray went away while the window was hidden in it (the tray service
@@ -170,8 +191,25 @@ ApplicationWindow {
     function toggleFromTray() {
         if (window.visible && window.visibility !== Window.Minimized) hideToTray(); else showFromTray()
     }
+    // Recordings get finished and a bleeped mic comes back, however Lantern
+    // Audio ends (logging out and "kill" come by onAboutToQuit).
+    // Light rings off too, if that was chosen (src/lights_out.rs).
+    function letGo() { DeviceHub.lights_out_now(); MixState.settle(); SoundHub.finish(); Recording.finish() }
+    Connections { target: Qt.application; function onAboutToQuit() { window.letGo() } }
+    // Lantern Audio doesn't close while a firmware update runs: Beacn's app
+    // is working out of sight, and stopping it halfway could leave the
+    // device without working firmware. Says so instead (true = blocked).
+    function blockedByUpdate() {
+        if (!FirmwareUpdate.busy) return false
+        if (hiddenToTray || !window.visible) showFromTray()
+        closeBlocked.visible = true
+        closeBlockedTimer.restart()
+        return true
+    }
     function quitApp() {
+        if (blockedByUpdate()) return
         quitting = true
+        letGo()
         settings.save()
         DeviceHub.save_profiles()
         Qt.quit()
@@ -182,7 +220,8 @@ ApplicationWindow {
 
     onClosing: (close) => {
         if (closeDecision() === "hide") { close.accepted = false; hideToTray() }
-        else quitting = true
+        else if (blockedByUpdate()) close.accepted = false
+        else { quitting = true; letGo() }
     }
     onVisibilityChanged: (v) => {
         if (v === Window.Maximized) wasMaximized = true
@@ -198,7 +237,7 @@ ApplicationWindow {
         delegate: Platform.SystemTrayIcon {
             visible: true
             icon.source: "qrc:/qt/qml/LanternAudio/assets/lantern-64.png"
-            tooltip: "Lantern Audio"
+            tooltip: qsTr("Lantern Audio")
             onActivated: (reason) => {
                 if (reason === Platform.SystemTrayIcon.Trigger || reason === Platform.SystemTrayIcon.DoubleClick) window.toggleFromTray()
             }
@@ -208,22 +247,27 @@ ApplicationWindow {
                     onTriggered: window.toggleFromTray()
                 }
                 Platform.MenuItem {
-                    text: "Demo mode"
+                    text: qsTr("Demo mode")
                     checkable: true
                     checked: window.trayDemoOn
                     onTriggered: window.trayToggleDemo()
                 }
                 Platform.MenuSeparator {}
-                Platform.MenuItem { text: "Quit Lantern Audio"; onTriggered: window.quitApp() }
+                Platform.MenuItem { text: qsTr("Quit Lantern Audio"); onTriggered: window.quitApp() }
             }
         }
     }
 
     function startUp() {
         if (Theme.order.indexOf(settings.theme) >= 0) Theme.name = settings.theme
+        DeviceHub.set_lights_out(settings.lights_out)
         DeviceHub.set_demo_mode(settings.demo)
         DeviceHub.refresh()
         if (!diagnostics.selftest) instance.listen()
+        if (!diagnostics.selftest && settings.shortcut_keys) ShortcutKeys.turn_on()
+        // Link's mutes stay as they were left, even after a restart.
+        if (settings.link_send_muted) LinkHub.live_mute("send", "mute")
+        if (settings.link_receive_muted) LinkHub.live_mute("receive", "mute")
         // Started at login: wait in the tray (or minimized, with no tray).
         const quiet = !diagnostics.selftest && (settings.start_in_tray || settings.started_at_login)
         if (quiet && trayWorks) hiddenToTray = true
@@ -296,7 +340,7 @@ ApplicationWindow {
             worst = Math.max(worst, frameTime)
             if (elapsed >= 1.0) {
                 console.info("LANTERN_FPS " + (frames / elapsed).toFixed(1)
-                            + " worst_frame_ms " + (worst * 1000).toFixed(1))
+                            + " worst_frame_ms " + (worst * 1000).toFixed(1)) // not text
                 frames = 0; elapsed = 0; worst = 0
             }
         }
@@ -357,7 +401,7 @@ ApplicationWindow {
                     id: navRep
                     // [icon, name, page number]. Link sits after Routing; its page
                     // number comes after Settings so older page numbers stay put.
-                    model: [["mixer", "Mixer", 0], ["device", "Devices", 1], ["strip", "Channel", 2], ["mic", "Mic", 3], ["headphones", "Headphones", 4], ["route", "Routing", 5], ["link", "Lantern Link", 7], ["gear", "Settings", 6]]
+                    model: [["mixer", qsTr("Mixer"), 0], ["device", qsTr("Devices"), 1], ["strip", qsTr("Channel"), 2], ["mic", qsTr("Mic"), 3], ["headphones", qsTr("Headphones"), 4], ["route", qsTr("Routing"), 5], ["record", qsTr("Recording and sounds"), 8], ["link", qsTr("Lantern Link"), 7], ["gear", qsTr("Settings"), 6]]
                     Rectangle {
                         id: navItem
                         required property var modelData
@@ -372,7 +416,20 @@ ApplicationWindow {
                         border.color: on && window.t.metal ? window.t.accent : "transparent"
                         border.width: on && window.t.metal ? 1 : 0
                         Rectangle { visible: navItem.on && !window.t.metal; width: 3; height: 26; radius: 2; color: window.t.accent; anchors.verticalCenter: parent.verticalCenter; x: -10 }
-                        Icon { anchors.centerIn: parent; name: navItem.modelData[0]; width: Math.min(28, navItem.height - 16); height: width; lw: 1.8; color: navItem.on ? window.t.accent : window.t.dim }
+                        // The page's name stands under its icon; a short window has
+                        // room for the icon only, and the name shows on hover.
+                        readonly property bool named: height >= 50
+                        Icon { anchors.horizontalCenter: parent.horizontalCenter; y: navItem.named ? 7 : (navItem.height - height) / 2; name: navItem.modelData[0]; width: navItem.named ? 25 : Math.min(28, navItem.height - 16); height: width; lw: 1.8; color: navItem.on ? window.t.accent : window.t.dim }
+                        Txt {
+                            objectName: "navname"
+                            visible: navItem.named
+                            anchors.horizontalCenter: parent.horizontalCenter; y: navItem.height - height - 5
+                            width: 74; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
+                            // A longer word, or Console's capitals, get a little smaller rather than cut.
+                            fontSizeMode: Text.HorizontalFit; minimumPixelSize: 8
+                            font.pixelSize: 11; font.letterSpacing: 0; text: navItem.pageNo === 8 ? qsTr("Recording") : navItem.modelData[1]
+                            color: navItem.on ? window.t.accent : window.t.dim
+                        }
                         MouseArea { id: navArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: window.page = navItem.pageNo }
                         ToolTip.visible: navArea.containsMouse || navItem.activeFocus; ToolTip.delay: 500; ToolTip.text: navItem.modelData[1]
                         // Tab reaches each page button, Space or Enter opens it. The
@@ -406,10 +463,10 @@ ApplicationWindow {
                     color: hideArea.containsMouse ? Qt.alpha(window.t.text, 0.06) : "transparent"
                     Icon { anchors.centerIn: parent; name: "tray"; width: 22; height: 22; lw: 1.8; color: hideArea.containsMouse ? window.t.accent : window.t.faint }
                     MouseArea { id: hideArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: window.hideToTray() }
-                    ToolTip.visible: hideArea.containsMouse || hideButton.activeFocus; ToolTip.delay: 500; ToolTip.text: "Hide to the tray"
+                    ToolTip.visible: hideArea.containsMouse || hideButton.activeFocus; ToolTip.delay: 500; ToolTip.text: qsTr("Hide to the tray")
                     activeFocusOnTab: true
                     Accessible.role: Accessible.Button
-                    Accessible.name: "Hide to the tray"
+                    Accessible.name: qsTr("Hide to the tray")
                     Accessible.onPressAction: window.hideToTray()
                     Keys.onSpacePressed: window.hideToTray()
                     Keys.onReturnPressed: window.hideToTray()
@@ -419,14 +476,45 @@ ApplicationWindow {
                         color: "transparent"; border.width: 1; border.color: window.t.accent
                     }
                 }
+                // Recording, or keeping a replay: shown on every page, and a
+                // click goes to where it's turned off.
+                Rectangle {
+                    id: recBadge
+                    objectName: "recbadge"
+                    visible: Recording.recording || Recording.replaying
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: 66; height: 24; radius: 12
+                    readonly property color tone: Recording.recording ? window.t.danger : window.t.accent
+                    readonly property string what: Recording.recording ? qsTr("Recording") : qsTr("Instant replay is on")
+                    color: Qt.alpha(tone, 0.2)
+                    Rectangle { x: 8; anchors.verticalCenter: parent.verticalCenter; width: 8; height: 8; radius: 4; color: recBadge.tone }
+                    Txt { x: 20; width: 42; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 11; color: recBadge.tone; elide: Text.ElideRight
+                        text: Recording.recording ? Math.floor(Recording.seconds / 60) + ":" + String(Recording.seconds % 60).padStart(2, "0") : qsTr("Replay") }
+                    MouseArea { id: recArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: window.page = 8 }
+                    ToolTip.visible: recArea.containsMouse || recBadge.activeFocus; ToolTip.delay: 500; ToolTip.text: what
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.Button
+                    Accessible.name: what
+                    Accessible.onPressAction: window.page = 8
+                    Keys.onSpacePressed: window.page = 8
+                    Keys.onReturnPressed: window.page = 8
+                    Keys.onEnterPressed: window.page = 8
+                    Rectangle { visible: recBadge.activeFocus; anchors.fill: parent; anchors.margins: -3; radius: 15; color: "transparent"; border.width: 1; border.color: window.t.accent }
+                }
                 Rectangle {
                     objectName: "demobadge"
                     visible: settings.demo
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: 60; height: 22; radius: 11; color: Qt.alpha(window.t.accent2, 0.2)
-                    Txt { anchors.centerIn: parent; text: "Demo"; font.pixelSize: 11; color: window.t.accent2 }
+                    Txt { anchors.centerIn: parent; text: qsTr("Demo"); font.pixelSize: 11; color: window.t.accent2 }
                 }
             }
+        }
+
+        MicGone {
+            objectName: "micgone"
+            demo: settings.demo; z: 50
+            anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 20
         }
 
         TitleBar {
@@ -448,6 +536,7 @@ ApplicationWindow {
             MixerPage {
                 anchors.fill: parent; visible: window.page === 0; demo: settings.demo; live: window.levels
                 onOpenChannel: (i) => { MixState.selected = i; window.page = 2 }
+                onOpenMic: { micPage.tab = 0; window.page = 3 }
             }
             DevicesPage {
                 anchors.fill: parent; visible: window.page === 1
@@ -457,11 +546,21 @@ ApplicationWindow {
                 onMixInput: (id, turn, index, value) => mixBridge.input(id, turn, index, value)
             }
             ChannelPage { anchors.fill: parent; visible: window.page === 2; demo: settings.demo }
-            MicPage { anchors.fill: parent; visible: window.page === 3; onScreen: visible && window.visible && window.drawn; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
+            MicPage { id: micPage; anchors.fill: parent; visible: window.page === 3; onScreen: visible && window.visible && window.drawn; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
             HeadphonesPage { id: headphonesPage; anchors.fill: parent; visible: window.page === 4; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
             RoutingPage { anchors.fill: parent; visible: window.page === 5; demo: settings.demo }
             SettingsPage {
+                id: settingsPage
                 anchors.fill: parent; visible: window.page === 6
+                devices: window.devices
+                onShowTour: window.tourAgain = true
+                shortcutKeys: settings.shortcut_keys
+                onShortcutKeysPicked: (on) => window.setShortcutKeys(on)
+                language: settings.language
+                languages: JSON.parse(settings.languages_json)
+                onLanguagePicked: (code) => { settings.language = code; settings.save() }
+                remoteControl: settings.remote_control
+                onRemoteControlPicked: (on) => { settings.remote_control = on; settings.save() }
                 demo: settings.demo
                 onDemoToggled: (on) => window.setDemo(on)
                 closeAction: settings.close_action
@@ -475,6 +574,8 @@ ApplicationWindow {
                 onStartInTrayPicked: (on) => { settings.start_in_tray = on; settings.save() }
                 ownTitleBar: settings.own_title_bar
                 onOwnTitleBarPicked: (on) => { settings.own_title_bar = on; settings.save() }
+                lightsOut: settings.lights_out
+                onLightsOutPicked: (on) => { settings.lights_out = on; settings.save(); DeviceHub.set_lights_out(on) }
             }
             LinkPage {
                 anchors.fill: parent; visible: window.page === 7
@@ -491,6 +592,20 @@ ApplicationWindow {
                     if (settings.link_pc_name === was) return
                     settings.save(); LinkHub.live_restart()
                 }
+            }
+
+            RecordPage { objectName: "recordpage"; anchors.fill: parent; visible: window.page === 8; demo: settings.demo }
+
+            // The look round the app, the first time its window opens.
+            Welcome {
+                id: tour
+                objectName: "tour"
+                z: 4
+                visible: window.tourAgain || (!settings.welcome_done && window.tourSeen && !diagnostics.selftest)
+                anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 20
+                width: Math.min(parent.width - 40, 400)
+                onTurnTo: (page, place) => { window.page = page; if (place !== "") Qt.callLater(settingsPage.bring, place) }
+                onFinished: { window.focusPast(tour); window.tourAgain = false; settings.welcome_done = true; settings.save() }
             }
 
             // A profile that uses phantom power asks before turning it on,
@@ -510,19 +625,60 @@ ApplicationWindow {
                     id: askCol
                     x: 18; y: 14; width: parent.width - 36; spacing: 8
                     Txt { width: parent.width; wrapMode: Text.WordWrap; font.weight: Font.DemiBold; font.pixelSize: 14
-                        text: "Turn on phantom power (48 V)?" }
+                        text: qsTr("Turn on phantom power (48 V)?") }
                     Txt { objectName: "phantomask:text"; width: parent.width; wrapMode: Text.WordWrap; color: window.t.dim; font.pixelSize: 12
-                        text: "The profile “" + DeviceHub.phantom_question + "” uses it. Condenser mics need it, but some older ribbon mics can be harmed by it. If you're not sure which mic is plugged in, leave it off." }
+                        text: qsTr("The profile “") + DeviceHub.phantom_question + qsTr("” uses it. Condenser mics need it, but some older ribbon mics can be harmed by it. If you're not sure which mic is plugged in, leave it off.") }
                     // Right-aligned, in reading order, so Tab goes left to right.
                     Row {
                         spacing: 8; x: parent.width - width
-                        PillButton { objectName: "phantomask:off"; text: "Leave it off"; onClicked: { window.focusPast(phantomAsk); DeviceHub.answer_phantom(false) } }
-                        PillButton { objectName: "phantomask:on"; text: "Turn it on"; primary: true; onClicked: { window.focusPast(phantomAsk); DeviceHub.answer_phantom(true) } }
+                        PillButton { objectName: "phantomask:off"; text: qsTr("Leave it off"); onClicked: { window.focusPast(phantomAsk); DeviceHub.answer_phantom(false) } }
+                        PillButton { objectName: "phantomask:on"; text: qsTr("Turn it on"); primary: true; onClicked: { window.focusPast(phantomAsk); DeviceHub.answer_phantom(true) } }
                     }
                 }
             }
+            // A device came in with settings of its own: kept as a profile.
+            DeviceKept {
+                id: deviceKept
+                z: 5
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.top: parent.top; anchors.topMargin: 20
+                width: Math.min(parent.width - 48, 480)
+                onLeaving: window.focusPast(deviceKept)
+            }
             // A profile raising headphone volume does it a little at a time.
             Timer { interval: 120; repeat: true; running: DeviceHub.ramping; onTriggered: DeviceHub.step_ramp() }
+
+            // Shown when closing or quitting is refused during a firmware
+            // update.
+            Rectangle {
+                id: closeBlocked
+                objectName: "closeblocked"
+                visible: false
+                z: 6
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.top: parent.top; anchors.topMargin: 20
+                width: Math.min(parent.width - 48, 460)
+                height: closeBlockedText.height + 28
+                radius: Math.min(window.t.radius, 12)
+                color: window.t.bg; border.color: window.t.danger
+                Txt {
+                    id: closeBlockedText
+                    objectName: "closeblocked:text"
+                    x: 18; y: 14; width: parent.width - 36; wrapMode: Text.WordWrap
+                    text: FirmwareUpdate.can_cancel
+                          ? qsTr("Lantern Audio stays open while it's updating firmware. Press Stop first if you want to close it.")
+                          : qsTr("Lantern Audio stays open until the firmware update is done. Closing it now could leave your device without working firmware.")
+                }
+                Timer { id: closeBlockedTimer; interval: 9000; onTriggered: closeBlocked.visible = false }
+                Connections {
+                    target: FirmwareUpdate
+                    function onBusyChanged() {
+                        if (FirmwareUpdate.busy) return
+                        closeBlocked.visible = false
+                        DeviceHub.after_update()
+                    }
+                }
+            }
 
             // A short note when a device didn't take a change. The setting
             // has already gone back to what the device holds.
@@ -554,7 +710,7 @@ ApplicationWindow {
                     MouseArea { anchors.fill: parent; anchors.margins: -8; cursorShape: Qt.PointingHandCursor; onClicked: noticeClose.hide() }
                     activeFocusOnTab: true
                     Accessible.role: Accessible.Button
-                    Accessible.name: "Hide this note"
+                    Accessible.name: qsTr("Hide this note")
                     Accessible.onPressAction: noticeClose.hide()
                     Keys.onSpacePressed: noticeClose.hide()
                     Keys.onReturnPressed: noticeClose.hide()

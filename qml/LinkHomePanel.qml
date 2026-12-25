@@ -18,6 +18,7 @@ Panel {
     property string pcName: ""
     signal pcNamePicked(string name)
     property bool renaming: false
+    property bool askingNewKey: false
     signal tryDemo()
     readonly property var t: Theme.c
     readonly property var l: LinkHub.live_json ? JSON.parse(LinkHub.live_json) : ({ on: false })
@@ -29,38 +30,38 @@ Panel {
     property bool showPublic: false
     readonly property bool awayOn: on && l.awayOn === true
     function routerText(st) {
-        if (st === "open") return "Your router lets Lantern Link in while this is on. Give the other person this home's internet address, or type theirs below."
-        if (st === "refused") return "Your router didn't let Lantern Link in by itself (UPnP is off, or it said no). You can still type the other home's address below if their router lets Lantern Link in. Or open port " + home.l.port + " (UDP) to this PC in your router's settings."
-        if (st === "taken") return "Another PC in this home already has Lantern Link's way in through the router. Turn \"Link with a PC in another home\" off on that PC, or link from that PC instead."
-        if (st === "shared") return "Your internet provider shares one internet address between many homes, so PCs outside can't reach this one. Type the other home's address below instead: their router has to let Lantern Link in."
-        return "Asking your router to let Lantern Link in..."
+        if (st === "open") return qsTr("Your router lets Lantern Link in while this is on. Give the other person this home's internet address, or type theirs below.")
+        if (st === "refused") return qsTr("Your router didn't let Lantern Link in by itself (UPnP is off, or it said no). You can still type the other home's address below if their router lets Lantern Link in. Or open port ") + home.l.port + qsTr(" (UDP) to this PC in your router's settings.")
+        if (st === "taken") return qsTr("Another PC in this home already has Lantern Link's way in through the router. Turn \"Link with a PC in another home\" off on that PC, or link from that PC instead.")
+        if (st === "shared") return qsTr("Your internet provider shares one internet address between many homes, so PCs outside can't reach this one. Type the other home's address below instead: their router has to let Lantern Link in.")
+        return qsTr("Asking your router to let Lantern Link in...")
     }
     height: Math.max(260, body.y + body.height + 24)
 
     Timer { interval: 250; repeat: true; running: home.visible && LinkHub.live_running; onTriggered: LinkHub.live_refresh() }
 
-    function wayText(w) { return w === "send" ? "Send" : w === "receive" ? "Receive" : w === "both" ? "Both" : "Off" }
+    function wayText(w) { return w === "send" ? qsTr("Send") : w === "receive" ? qsTr("Receive") : w === "both" ? qsTr("Both") : qsTr("Off") }
     function stateText(p) {
-        if (p.state === "paired") return p.here ? (p.inAnotherHome ? "Paired over the internet and connected" : "Paired and connected") : "Paired, not connected right now"
-        if (p.state === "away") return "Paired, not connected right now"
-        if (p.state === "showing") return "Type this code on that PC:"
-        if (p.state === "waiting") return "Wants to pair: type the code it shows"
-        return "Found, not paired"
+        if (p.state === "paired") return p.here ? (p.inAnotherHome ? qsTr("Paired over the internet and connected") : qsTr("Paired and connected")) : qsTr("Paired, not connected right now")
+        if (p.state === "away") return qsTr("Paired, not connected right now")
+        if (p.state === "showing") return qsTr("Type this code on that PC:")
+        if (p.state === "waiting") return qsTr("Wants to pair: type the code it shows")
+        return qsTr("Found, not paired")
     }
     function soundText(p) {
         if (p.state !== "paired" || !p.here) return ""
         var parts = []
         // That PC only gets sound while it's set to Receive or Both there.
-        if (p.way === "send" || p.way === "both") parts.push("Sending " + p.mixName + (p.theyPlay ? "" : " once that PC picks Receive or Both"))
-        if (p.way === "receive" || p.way === "both") parts.push(p.playing ? "Playing its sound on \"Lantern Link: from " + p.name + "\"" : "Ready to play its sound")
-        if (parts.length === 0) return "Nothing goes either way (Off). That PC is told not to send anything."
-        return parts.join(". ") + (p.locked ? ". Locked." : ". Not locked (both PCs at home with the switch off).")
+        if (p.way === "send" || p.way === "both") parts.push(qsTr("Sending ") + p.mixName + (p.theyPlay ? "" : qsTr(" once that PC picks Receive or Both")))
+        if (p.way === "receive" || p.way === "both") parts.push(p.playing ? qsTr("Playing its sound on \"Lantern Link: from ") + p.name + "\"" : qsTr("Ready to play its sound"))
+        if (parts.length === 0) return qsTr("Nothing goes either way (Off). That PC is told not to send anything.")
+        return parts.join(". ") + (p.locked ? qsTr(". Locked.") : qsTr(". Not locked (both PCs at home with the switch off)."))
     }
 
-    Txt { x: 20; y: 16; text: "Your PCs at home"; font.pixelSize: 16; font.weight: Font.DemiBold }
+    Txt { x: 20; y: 16; text: qsTr("Your PCs at home"); font.pixelSize: 16; font.weight: Font.DemiBold }
     Txt { id: homeDesc; objectName: "linkhomedesc"; x: 20; y: 42; width: parent.width - 40; wrapMode: Text.WordWrap; color: home.t.dim; font.pixelSize: 12
-        text: "Link this PC with your other PCs that run Lantern Audio, on your home network. Pair once with a code and they find each other by themselves after that. "
-            + "For each PC you pick whether this PC sends its sound, plays the sound that PC sends, or both. Sound you receive shows up as its own Lantern device, like a mic." }
+        text: qsTr("Link this PC with your other PCs that run Lantern Audio, on your home network. Pair once with a code and they find each other by themselves after that. ")
+            + qsTr("For each PC you pick whether this PC sends its sound, plays the sound that PC sends, or both. Sound you receive shows up as its own Lantern device, like a mic.") }
 
     Column {
         id: body
@@ -71,35 +72,63 @@ Panel {
             Toggle {
                 id: liveToggle
                 objectName: "livetoggle"
-                label: "Link with my PCs at home"
-                help: "Lets this PC find your other PCs with Lantern Audio on your home network, so you can pair them and send sound between them."
+                label: qsTr("Link with my PCs at home")
+                help: qsTr("Lets this PC find your other PCs with Lantern Audio on your home network, so you can pair them and send sound between them.")
                 helpName: "livetoggle"
                 checked: home.on
                 onToggled: (v) => { if (v) LinkHub.live_start(); else LinkHub.live_stop() }
             }
-            PillButton { objectName: "livefind"; visible: home.on; text: "Look again"; onClicked: LinkHub.live_find_now() }
+            PillButton { objectName: "livefind"; visible: home.on; text: qsTr("Look again"); onClicked: LinkHub.live_find_now() }
+        }
+
+        // Mutes for every paired PC at once (shortcut keys can do these too).
+        Row {
+            visible: home.on || LinkHub.live_send_muted || LinkHub.live_receive_muted
+            spacing: 8
+            PillButton {
+                objectName: "livemutesend"
+                text: LinkHub.live_send_muted ? qsTr("Unmute what this PC sends") : qsTr("Mute what this PC sends")
+                danger: LinkHub.live_send_muted
+                onClicked: LinkHub.live_mute("send", "toggle")
+            }
+            PillButton {
+                objectName: "livemutereceive"
+                text: LinkHub.live_receive_muted ? qsTr("Unmute what this PC plays") : qsTr("Mute what this PC plays")
+                danger: LinkHub.live_receive_muted
+                onClicked: LinkHub.live_mute("receive", "toggle")
+            }
+            Info { name: "livemutes"; anchors.verticalCenter: parent.verticalCenter
+                text: qsTr("Mutes Link for all your paired PCs at once, and stays muted until you unmute it, even after Lantern Audio restarts. While muted, Link keeps running but sends or plays silence. When you unmute, the sound fades back in over a second. Shortcut keys can do this too: see Settings.") }
+        }
+        Txt {
+            objectName: "livemuted"
+            visible: LinkHub.live_send_muted || LinkHub.live_receive_muted
+            width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: home.t.danger
+            text: LinkHub.live_send_muted && LinkHub.live_receive_muted ? qsTr("Link is muted both ways: your other PCs get silence from this PC, and their sound plays as silence here.")
+                : LinkHub.live_send_muted ? qsTr("Sending is muted: your other PCs get silence from this PC.")
+                : qsTr("Playing is muted: sound from your other PCs plays as silence here.")
         }
 
         // The name other PCs see, and a way to change it.
         Row {
             spacing: 10
-            Txt { anchors.verticalCenter: parent.verticalCenter; color: home.t.dim; font.pixelSize: 12; text: "Other PCs see this PC as:" }
+            Txt { anchors.verticalCenter: parent.verticalCenter; color: home.t.dim; font.pixelSize: 12; text: qsTr("Other PCs see this PC as:") }
             Txt { objectName: "livethispc"; visible: !home.renaming; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 13; font.weight: Font.DemiBold
                 text: home.on && home.l.me ? home.l.me.name : (home.pcName !== "" ? home.pcName : LinkHub.pc_name()) }
             Txt { visible: !home.renaming && home.on; anchors.verticalCenter: parent.verticalCenter; color: home.t.faint; font.pixelSize: 12; text: home.on && home.l.me ? home.l.me.short : "" }
-            PillButton { objectName: "liverename"; visible: !home.renaming; text: "Rename"
+            PillButton { objectName: "liverename"; visible: !home.renaming; text: qsTr("Rename")
                 onClicked: { nameField.text = home.pcName; home.renaming = true; nameField.forceActiveFocus() } }
             TextField {
                 id: nameField
                 objectName: "livenamefield"
                 visible: home.renaming
                 width: 260; height: 36; maximumLength: 40
-                placeholderText: "Lantern PC"; placeholderTextColor: home.t.faint
+                placeholderText: qsTr("Lantern PC"); placeholderTextColor: home.t.faint
                 font.pixelSize: 14; font.family: Theme.font; color: home.t.text; selectByMouse: true
                 background: Rectangle { radius: Math.min(home.t.radius, 8); color: home.t.panel; border.color: nameField.activeFocus ? home.t.accent : home.t.border }
                 onAccepted: nameSave.clicked()
             }
-            PillButton { id: nameSave; objectName: "livenamesave"; visible: home.renaming; text: "Save"; primary: true
+            PillButton { id: nameSave; objectName: "livenamesave"; visible: home.renaming; text: qsTr("Save"); primary: true
                 onClicked: {
                     home.renaming = false
                     // The length limit counts UTF-16 units, so it can cut an
@@ -108,12 +137,12 @@ Panel {
                     if (/[\uD800-\uDBFF]$/.test(n)) n = n.slice(0, -1)
                     home.pcNamePicked(n.trim())
                 } }
-            PillButton { objectName: "livenamecancel"; visible: home.renaming; text: "Cancel"; onClicked: home.renaming = false }
+            PillButton { objectName: "livenamecancel"; visible: home.renaming; text: qsTr("Cancel"); onClicked: home.renaming = false }
         }
         Txt {
             objectName: "livenamenote"
             width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: home.t.faint
-            text: "Lantern Audio never sends your computer's own name. Other PCs at home see the name above, so they can tell your PCs apart. Leave it empty for \"Lantern PC\"."
+            text: qsTr("Lantern Audio never sends your computer's own name. Other PCs at home see the name above, so they can tell your PCs apart. Leave it empty for \"Lantern PC\".")
         }
 
         Txt {
@@ -122,20 +151,42 @@ Panel {
             width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: home.t.danger
             text: LinkHub.live_error
         }
+        // The key file is damaged: a new key is the way out, and it always
+        // asks first, because every pairing goes with the old one.
+        Row {
+            visible: !home.on && LinkHub.live_key_damaged && !home.askingNewKey
+            spacing: 10
+            PillButton { objectName: "livenewkey"; text: qsTr("Make a new key"); onClicked: { home.askingNewKey = true; Qt.callLater(newKeyNo.forceActiveFocus) } }
+            Info { name: "livenewkey"; anchors.verticalCenter: parent.verticalCenter
+                text: qsTr("Each PC has its own secret key, made the first time Lantern Link starts. Your other PCs know this PC by it, and it locks the sound between you.") }
+        }
+        Column {
+            objectName: "livenewkeyask"
+            visible: !home.on && LinkHub.live_key_damaged && home.askingNewKey
+            width: parent.width; spacing: 10
+            Txt { width: parent.width; wrapMode: Text.WordWrap; color: home.t.text
+                text: qsTr("Your paired PCs won't know this PC any more. The list here is cleared, and you pair each one again with a six-digit code. On those PCs, remove the old entry for this PC.") }
+            Row {
+                spacing: 10
+                PillButton { objectName: "livenewkeyyes"; text: qsTr("Make a new key"); primary: true
+                    onClicked: { home.askingNewKey = false; if (LinkHub.live_new_key()) LinkHub.live_start() } }
+                PillButton { id: newKeyNo; objectName: "livenewkeyno"; text: qsTr("Not now"); onClicked: home.askingNewKey = false }
+            }
+        }
         ReportBox { visible: !home.on && LinkHub.live_error !== "" && LinkHub.net_report !== ""; report: LinkHub.net_report }
 
         Txt {
             objectName: "liveoff"
             visible: !home.on
             width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: home.t.faint
-            text: "While this is off, this PC doesn't look for other PCs and nothing is sent or received. While it's on, this PC tells other PCs at home the name above, so they can find it."
+            text: qsTr("While this is off, this PC doesn't look for other PCs and nothing is sent or received. While it's on, this PC tells other PCs at home the name above, so they can find it.")
         }
 
         Txt {
             objectName: "livenone"
             visible: home.on && home.pcs.length === 0
             width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 13
-            text: "Looking for your other PCs. Turn on \"Link with my PCs at home\" in Lantern Audio on the other PC too. Both PCs need to be on the same home network."
+            text: qsTr("Looking for your other PCs. Turn on \"Link with my PCs at home\" in Lantern Audio on the other PC too. Both PCs need to be on the same home network.")
         }
 
         // A count, not the list itself: the cards stay put while the list
@@ -173,8 +224,8 @@ Panel {
                         visible: card.p.state === "away"
                         width: cardCol.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: home.t.dim
                         text: card.p.inAnotherHome && !home.awayOn
-                            ? "This PC is in another home. Turn on \"Link with a PC in another home\" below to connect to it."
-                            : "If it's on, it may have removed this PC: press Pair to pair again."
+                            ? qsTr("This PC is in another home. Turn on \"Link with a PC in another home\" below to connect to it.")
+                            : qsTr("If it's on, it may have removed this PC: press Pair to pair again.")
                     }
                     // Not paired yet
                     PillButton {
@@ -182,7 +233,7 @@ Panel {
                         // Also on a saved PC that isn't connected: if it's on,
                         // it may have removed this PC while this one was off.
                         visible: card.p.state === "found" || (card.p.state === "away" && (!card.p.inAnotherHome || home.awayOn))
-                        text: "Pair"; primary: true
+                        text: qsTr("Pair"); primary: true
                         onClicked: LinkHub.live_pair(card.p.id)
                     }
                     Row {
@@ -204,16 +255,18 @@ Panel {
                             background: Rectangle { radius: Math.min(home.t.radius, 8); color: home.t.panel; border.color: code.activeFocus ? home.t.accent : home.t.border }
                             onAccepted: typed.clicked()
                         }
-                        PillButton { id: typed; objectName: "livetyped:" + card.p.name; text: "Pair"; primary: true
+                        PillButton { id: typed; objectName: "livetyped:" + card.p.name; text: qsTr("Pair"); primary: true
                             onClicked: { LinkHub.live_enter_code(card.p.id, code.text); code.text = "" } }
+                        PillButton { objectName: "livenotnow:" + card.p.name; text: qsTr("Not now")
+                            onClicked: { LinkHub.live_turn_down(card.p.id); code.text = "" } }
                     }
                     // Paired: which way, and which mix
                     Row {
                         visible: card.p.saved
                         spacing: 8
-                        Txt { text: "This PC:"; color: home.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; width: 80 }
+                        Txt { text: qsTr("This PC:"); color: home.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; width: 80 }
                         Repeater {
-                            model: [["send", "Sends to it"], ["receive", "Receives from it"], ["both", "Both"], ["off", "Off"]]
+                            model: [["send", qsTr("Sends to it")], ["receive", qsTr("Receives from it")], ["both", qsTr("Both")], ["off", qsTr("Off")]]
                             PillButton {
                                 required property var modelData
                                 objectName: "liveway:" + card.p.name + ":" + modelData[0]
@@ -223,14 +276,14 @@ Panel {
                             }
                         }
                         Info { name: "liveway"; anchors.verticalCenter: parent.verticalCenter
-                            text: "Pick whether this PC sends its sound to the other PC, plays sound from it, or both." }
+                            text: qsTr("Pick whether this PC sends its sound to the other PC, plays sound from it, or both.") }
                     }
                     Row {
                         visible: card.p.saved && (card.p.way === "send" || card.p.way === "both")
                         spacing: 8
-                        Txt { text: "Send:"; color: home.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; width: 80 }
+                        Txt { text: qsTr("Send:"); color: home.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; width: 80 }
                         Repeater {
-                            model: [["stream", "Stream mix"], ["you", "Your mix"], ["voicechat", "Voice chat mic"]]
+                            model: [["stream", qsTr("Stream mix")], ["you", qsTr("Your mix")], ["voicechat", qsTr("Voice chat mic")]]
                             PillButton {
                                 required property var modelData
                                 objectName: "livemix:" + card.p.name + ":" + modelData[0]
@@ -240,7 +293,7 @@ Panel {
                             }
                         }
                         Info { name: "livemix"; anchors.verticalCenter: parent.verticalCenter
-                            text: "Stream mix is what your stream hears. Your mix is what you hear in your headphones. Voice chat mic is what your voice chat app hears." }
+                            text: qsTr("Stream mix is what your stream hears. Your mix is what you hear in your headphones. Voice chat mic is what your voice chat app hears.") }
                     }
                     Txt {
                         objectName: "livesound:" + card.p.name
@@ -252,7 +305,7 @@ Panel {
                         spacing: 8
                         PillButton {
                             objectName: "liveshow:" + card.p.name
-                            text: home.shownAddress === card.p.id ? "Hide address" : "Show address"
+                            text: home.shownAddress === card.p.id ? qsTr("Hide address") : qsTr("Show address")
                             onClicked: home.shownAddress = home.shownAddress === card.p.id ? "" : card.p.id
                         }
                         Txt {
@@ -265,7 +318,7 @@ Panel {
                         PillButton {
                             objectName: "liveforget:" + card.p.name
                             visible: card.p.saved
-                            text: "Remove"
+                            text: qsTr("Remove")
                             onClicked: LinkHub.live_forget(card.p.id)
                         }
                     }
@@ -284,17 +337,17 @@ Panel {
             objectName: "liveotherversion"
             visible: home.on && home.l.otherVersion === true
             width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: home.t.danger
-            text: "Another PC at home runs a different version of Lantern Link, so this PC can't link with it. Update Lantern Audio on both PCs to the newest version."
+            text: qsTr("Another PC at home runs a different version of Lantern Link, so this PC can't link with it. Update Lantern Audio on both PCs to the newest version.")
         }
         Txt {
             objectName: "livemixtrouble"
             visible: home.on && home.l.mixTrouble !== ""
             width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: home.t.danger
             text: !home.on ? ""
-                : "Link couldn't read the " + home.l.mixTrouble + ". "
-                    + (!SoundHub.enabled ? "In Settings, turn on \"Add Lantern Audio's channels to my sound settings\", then try again."
-                    : SoundHub.state === "restart" ? "Restart your computer's sound in Settings so Link can read it."
-                    : "Link will try again in a moment.")
+                : qsTr("Link couldn't read the ") + home.l.mixTrouble + ". "
+                    + (!SoundHub.enabled ? qsTr("In Settings, turn on \"Add Lantern Audio's channels to my sound settings\", then try again.")
+                    : SoundHub.state === "restart" ? qsTr("Restart your computer's sound in Settings so Link can read it.")
+                    : qsTr("Link will try again in a moment."))
         }
 
         // A PC in another home, over the internet.
@@ -304,8 +357,8 @@ Panel {
             width: parent.width; spacing: 10
             Toggle {
                 objectName: "liveaway"
-                label: "Link with a PC in another home"
-                help: "Lets this PC link with a PC somewhere else (a friend's, or your own in another home) over the internet. While it's on, Lantern Audio asks your router to let Lantern Link in. Over the internet the sound is always locked."
+                label: qsTr("Link with a PC in another home")
+                help: qsTr("Lets this PC link with a PC somewhere else (a friend's, or your own in another home) over the internet. While it's on, Lantern Audio asks your router to let Lantern Link in. Over the internet the sound is always locked.")
                 helpName: "liveaway"
                 checked: home.awayOn
                 onToggled: (v) => { home.showPublic = false; LinkHub.live_set_away(v) }
@@ -314,7 +367,7 @@ Panel {
                 objectName: "liveawayoff"
                 visible: !home.awayOn
                 width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: home.t.faint
-                text: "While this is off, nothing from the internet is read and your router isn't asked to let anything in. PCs you paired over the internet stay in your list for when it's on."
+                text: qsTr("While this is off, nothing from the internet is read and your router isn't asked to let anything in. PCs you paired over the internet stay in your list for when it's on.")
             }
             Txt {
                 objectName: "liverouter"
@@ -326,12 +379,12 @@ Panel {
             Row {
                 visible: home.awayOn && home.l.publicAddress !== ""
                 spacing: 10
-                Txt { anchors.verticalCenter: parent.verticalCenter; color: home.t.dim; font.pixelSize: 12; text: "This home's internet address:" }
-                PillButton { objectName: "livepublicshow"; text: home.showPublic ? "Hide" : "Show"; onClicked: home.showPublic = !home.showPublic }
+                Txt { anchors.verticalCenter: parent.verticalCenter; color: home.t.dim; font.pixelSize: 12; text: qsTr("This home's internet address:") }
+                PillButton { objectName: "livepublicshow"; text: home.showPublic ? qsTr("Hide") : qsTr("Show"); onClicked: home.showPublic = !home.showPublic }
                 Txt { objectName: "livepublic"; visible: home.showPublic; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 13; font.weight: Font.DemiBold
                     text: home.awayOn ? home.l.publicAddress : "" }
                 Info { name: "livepublic"; anchors.verticalCenter: parent.verticalCenter
-                    text: "Only give this to people you want to link with. It tells them roughly where you are, like any internet address." }
+                    text: qsTr("Only give this to people you want to link with. It tells them roughly where you are, like any internet address.") }
             }
             Row {
                 visible: home.awayOn
@@ -340,25 +393,25 @@ Panel {
                     id: awayAddr
                     objectName: "liveawayaddress"
                     width: 280; height: 36; maximumLength: 255
-                    placeholderText: "Their internet address, like 203.0.113.7"
+                    placeholderText: qsTr("Their internet address, like 203.0.113.7")
                     placeholderTextColor: home.t.faint
                     font.pixelSize: 14; font.family: Theme.font; color: home.t.text; selectByMouse: true
                     enabled: !home.l.reaching
                     background: Rectangle { radius: Math.min(home.t.radius, 8); color: home.t.panel; border.color: awayAddr.activeFocus ? home.t.accent : home.t.border }
                     onAccepted: awayGo.clicked()
                 }
-                PillButton { id: awayGo; objectName: "liveawayconnect"; visible: !home.l.reaching; text: "Connect"; primary: true
+                PillButton { id: awayGo; objectName: "liveawayconnect"; visible: !home.l.reaching; text: qsTr("Connect"); primary: true
                     onClicked: LinkHub.live_connect_to(awayAddr.text) }
-                PillButton { objectName: "liveawaystop"; visible: home.awayOn && home.l.reaching === true; text: "Stop"
+                PillButton { objectName: "liveawaystop"; visible: home.awayOn && home.l.reaching === true; text: qsTr("Stop")
                     onClicked: LinkHub.live_stop_reaching() }
                 Info { name: "liveawayaddress"; anchors.verticalCenter: parent.verticalCenter
-                    text: "Ask the other person for the internet address their Lantern Link or Lantern Audio shows. Once their PC answers, this PC shows a code for them to type." }
+                    text: qsTr("Ask the other person for the internet address their Lantern Link or Lantern Audio shows. Once their PC answers, this PC shows a code for them to type.") }
             }
             Txt {
                 objectName: "liveawayreaching"
                 visible: home.awayOn && home.l.reaching === true
                 width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: home.t.dim
-                text: "Reaching that PC..."
+                text: qsTr("Reaching that PC...")
             }
             Txt {
                 objectName: "liveawayerror"
@@ -370,8 +423,8 @@ Panel {
 
         Toggle {
             objectName: "livelocksound"
-            label: "Lock the sound (recommended)"
-            help: "Scrambles the sound so only the PC you paired with can hear it. Keep this on."
+            label: qsTr("Lock the sound (recommended)")
+            help: qsTr("Scrambles the sound so only the PC you paired with can hear it. Keep this on.")
             helpName: "livelocksound"
             checked: home.lockSound
             onToggled: (v) => home.lockSoundPicked(v)
@@ -381,14 +434,14 @@ Panel {
             width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11
             color: home.lockSound ? home.t.faint : home.t.dim
             text: home.lockSound
-                ? "Only the PCs you paired with can hear the sound. Pairing and the keys are always locked."
-                : "Over the internet the sound is always locked. At home, locking the sound is an extra safety step we recommend, so we suggest leaving it on. With it off, the sound goes across unlocked only while both PCs are on your home network and both have this switch off. Pairing and the keys always stay locked."
+                ? qsTr("Only the PCs you paired with can hear the sound. Pairing and the keys are always locked.")
+                : qsTr("Over the internet the sound is always locked. At home, locking the sound is an extra safety step we recommend, so we suggest leaving it on. With it off, the sound goes across unlocked only while both PCs are on your home network and both have this switch off. Pairing and the keys always stay locked.")
         }
         Row {
             spacing: 12
             Txt { anchors.verticalCenter: parent.verticalCenter; color: home.t.faint; font.pixelSize: 12
-                text: "Want to see how it works with pretend PCs first?" }
-            PillButton { objectName: "linktrydemo"; text: "Try demo mode"; onClicked: home.tryDemo() }
+                text: qsTr("Want to see how it works with pretend PCs first?") }
+            PillButton { objectName: "linktrydemo"; text: qsTr("Try demo mode"); onClicked: home.tryDemo() }
         }
     }
 }

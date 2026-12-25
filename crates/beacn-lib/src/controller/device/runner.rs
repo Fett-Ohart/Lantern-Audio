@@ -145,12 +145,26 @@ async fn run_poll_cycle(
     messenger.poll_inputs().await?;
 
     let buf = transfer(endpoint, Vec::with_capacity(64), timeout).await?;
+    // Lantern Audio change: a report too short to hold the knobs and
+    // buttons is left out, not read as every button let go.
+    if let Some(input) = full_report(&buf) {
+        let _ = event_tx.send(Event::ProcessInputs(input));
+    }
+    Ok(())
+}
+
+/// Lantern Audio change: an input report as 64 bytes, or None when it's too
+/// short to hold the knob turns and the buttons (bytes 4 to 9). Read as it
+/// was, a short one would say every button had been let go, turning a held
+/// button into a tap.
+fn full_report(buf: &[u8]) -> Option<[u8; 64]> {
+    if buf.len() < 10 {
+        return None;
+    }
     let mut input = [0u8; 64];
     let n = buf.len().min(64);
     input[..n].copy_from_slice(&buf[..n]);
-
-    let _ = event_tx.send(Event::ProcessInputs(input));
-    Ok(())
+    Some(input)
 }
 
 pub(crate) trait BeacnControlDeviceRunner: Sealed {
@@ -523,10 +537,10 @@ fn build_notify_read_stream(in_ep: EndpointHandle<Interrupt, In>) -> impl Stream
                 match transfer(&mut ep, Vec::with_capacity(64), read_timeout).await {
                     Ok(buf) => {
                         device_retries = 0;
-                        let mut input = [0u8; 64];
-                        let n = buf.len().min(64);
-                        input[..n].copy_from_slice(&buf[..n]);
-                        return Some((input, (ep, device_retries)));
+                        // Lantern Audio change: see `full_report`.
+                        if let Some(input) = full_report(&buf) {
+                            return Some((input, (ep, device_retries)));
+                        }
                     }
                     Err(TransferError::Cancelled) => {
                         // Just a read timeout with nothing to report -- the user hasn't moved a
@@ -587,5 +601,17 @@ impl PollTick {
         if let PollTick::Interval(ticker) = self {
             ticker.advance();
         }
+    }
+}
+
+#[cfg(test)]
+mod report_tests {
+    #[test]
+    fn a_short_report_is_left_out() {
+        assert_eq!(super::full_report(&[]), None);
+        assert_eq!(super::full_report(&[0; 9]), None);
+        let r = super::full_report(&[7; 10]).unwrap();
+        assert_eq!((r[9], r[10]), (7, 0));
+        assert_eq!(super::full_report(&[1; 80]).unwrap(), [1; 64]);
     }
 }

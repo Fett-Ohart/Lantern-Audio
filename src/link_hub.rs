@@ -33,6 +33,12 @@ pub mod qobject {
         #[qproperty(bool, live_running)]
         #[qproperty(QString, live_json)]
         #[qproperty(QString, live_error)]
+        /// This PC's Link key file is damaged, so a new key is offered.
+        #[qproperty(bool, live_key_damaged)]
+        /// Link's mutes, for every paired PC: what this PC sends, and what
+        /// it plays from other PCs. Kept while Link is off too.
+        #[qproperty(bool, live_send_muted)]
+        #[qproperty(bool, live_receive_muted)]
         type LinkHub = super::LinkHubRust;
 
         /// Start the pretend copies (demo mode).
@@ -92,6 +98,10 @@ pub mod qobject {
         #[qinvokable]
         fn net_enter_code(self: Pin<&mut LinkHub>, code: &QString) -> bool;
 
+        /// "Not now" to the PC that asks to pair.
+        #[qinvokable]
+        fn net_turn_down(self: Pin<&mut LinkHub>);
+
         /// Pick the test sound: "tones", "music" or "leftright".
         #[qinvokable]
         fn net_set_sound(self: Pin<&mut LinkHub>, key: &QString);
@@ -121,6 +131,15 @@ pub mod qobject {
         #[qinvokable]
         fn live_stop(self: Pin<&mut LinkHub>);
 
+        /// Put a new key in place of a damaged one and forget the paired
+        /// PCs, which know only the old key. Only after a yes.
+        #[qinvokable]
+        fn live_new_key(self: Pin<&mut LinkHub>) -> bool;
+
+        /// Self-test only: damage this (throwaway) install's key file.
+        #[qinvokable]
+        fn live_test_damage_key(self: &LinkHub) -> bool;
+
         /// Start again if running, so a new name for this PC is used.
         #[qinvokable]
         fn live_restart(self: Pin<&mut LinkHub>);
@@ -139,8 +158,18 @@ pub mod qobject {
         #[qinvokable]
         fn live_enter_code(self: Pin<&mut LinkHub>, id: &QString, code: &QString) -> bool;
 
+        /// "Not now" to a PC that asks to pair.
+        #[qinvokable]
+        fn live_turn_down(self: Pin<&mut LinkHub>, id: &QString) -> bool;
+
         #[qinvokable]
         fn live_forget(self: Pin<&mut LinkHub>, id: &QString) -> bool;
+
+        /// Mute ("mute", "unmute" or "toggle") what this PC sends ("send")
+        /// or plays ("receive"). Gives 1 for muted, 0 for not, -1 for words
+        /// it doesn't know. An unmute fades back in.
+        #[qinvokable]
+        fn live_mute(self: Pin<&mut LinkHub>, which: &QString, how: &QString) -> i32;
 
         /// "send", "receive", "both" or "off".
         #[qinvokable]
@@ -181,12 +210,16 @@ pub mod qobject {
 }
 
 use crate::link_demo::LinkDemo;
-use crate::link_live::{LinkLive, SoundSystem, Way};
+use crate::link_live::{LinkLive, Mutes, SoundSystem, Way};
 use crate::link_net::{LinkNet, RouterLook};
 use lantern_link::upnp::fake;
 use core::pin::Pin;
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::QString;
+
+/// Shown when this PC's key file is damaged.
+const KEY_DAMAGED: &str = "This PC's secret key for locking the sound is damaged, so Lantern Link isn't connecting. Nothing was sent. A new key fixes it, but you'll need to pair your PCs again.";
+const KEY_NOT_SAVED: &str = "Lantern Audio couldn't save a new key in its settings folder, so Lantern Link isn't connecting. Nothing was sent. Check that your disk isn't full, then try again.";
 
 #[derive(Default)]
 pub struct LinkHubRust {
@@ -210,13 +243,29 @@ pub struct LinkHubRust {
     live_running: bool,
     live_json: QString,
     live_error: QString,
+    live_key_damaged: bool,
+    live_send_muted: bool,
+    live_receive_muted: bool,
     live: Option<LinkLive>,
     live_last_note: String,
     /// Self-test only: a pretend second PC.
     test_partner: Option<LinkLive>,
+    /// Codes typed before Link was switched off or started again: the next
+    /// one doesn't send them again.
+    used_codes: Vec<String>,
 }
 
 impl LinkHubRust {
+    /// Remember the codes typed in a Link that stops now (the newest few).
+    fn keep_codes(&mut self, codes: Vec<String>) {
+        for c in codes {
+            self.used_codes.retain(|k| *k != c);
+            self.used_codes.push(c);
+        }
+        let extra = self.used_codes.len().saturating_sub(64);
+        self.used_codes.drain(..extra);
+    }
+
     /// Which router to ask. LANTERN_NO_ROUTER=1 asks none (for developers'
     /// tests on a shared network).
     fn router_look(&self) -> RouterLook {
@@ -229,7 +278,7 @@ impl LinkHubRust {
 
 impl qobject::LinkHub {
     fn set_error(self: Pin<&mut Self>, e: impl ToString) {
-        self.set_last_error(QString::from(&e.to_string()));
+        self.set_last_error(QString::from(&crate::lang::t(&e.to_string())));
     }
 
     fn start_demo(mut self: Pin<&mut Self>) -> bool {
@@ -327,7 +376,8 @@ impl qobject::LinkHub {
             }
         };
         self.as_mut().set_net_report(QString::default());
-        match LinkNet::start_locked(lantern_link::net::LINK_PORT, self.rust().router_look(), lock, |_| {}) {
+        let codes = self.rust().used_codes.clone();
+        match LinkNet::start_locked(lantern_link::net::LINK_PORT, self.rust().router_look(), lock, |l| l.keep_used_codes(codes)) {
             Ok(n) => {
                 n.set_lock_sound(self.rust().lock_sound.unwrap_or(true));
                 self.as_mut().rust_mut().net = Some(n);
@@ -360,6 +410,8 @@ impl qobject::LinkHub {
     }
 
     fn net_stop(mut self: Pin<&mut Self>) {
+        let codes = self.rust().net.as_ref().map(|n| n.used_codes()).unwrap_or_default();
+        self.as_mut().rust_mut().keep_codes(codes);
         self.as_mut().rust_mut().net = None;
         self.as_mut().set_net_running(false);
         self.as_mut().set_net_error(QString::default());
@@ -408,6 +460,13 @@ impl qobject::LinkHub {
         self.net_result(r)
     }
 
+    fn net_turn_down(mut self: Pin<&mut Self>) {
+        if let Some(n) = &self.rust().net {
+            n.turn_down();
+        }
+        self.as_mut().net_refresh();
+    }
+
     fn net_set_sound(mut self: Pin<&mut Self>, key: &QString) {
         if let Some(n) = &self.rust().net {
             n.set_sound(&key.to_string());
@@ -453,11 +512,14 @@ impl qobject::LinkHub {
         // A report left from an earlier try (or the test listener) isn't
         // about this start.
         self.as_mut().set_net_report(QString::default());
-        let lock = match crate::link_net::app_lock() {
+        let lock = crate::link_net::app_lock();
+        let damaged = lock.is_err() && crate::link_net::key_path().is_some_and(|p| lantern_lock::key_file::is_damaged(&p));
+        self.as_mut().set_live_key_damaged(damaged);
+        let lock = match lock {
             Ok(l) => l,
             Err(f) => {
                 self.as_mut().set_net_report(QString::from(&f.report));
-                self.set_live_error(QString::from(&f.plain));
+                self.set_live_error(QString::from(&crate::lang::t(if damaged { KEY_DAMAGED } else { &f.plain })));
                 return false;
             }
         };
@@ -474,9 +536,11 @@ impl qobject::LinkHub {
                 SoundSystem::pipewire(),
             )
         };
-        match LinkLive::start(&crate::link_demo::this_pc_name(), &bind, lock, find_at, save_to, sound) {
+        // Muted as saved from the first moment, before its thread runs.
+        match LinkLive::start_muted(&crate::link_demo::this_pc_name(), &bind, lock, find_at, save_to, sound, self.mutes()) {
             Ok(l) => {
                 l.set_lock_sound(self.rust().lock_sound.unwrap_or(true));
+                l.keep_used_codes(self.rust().used_codes.clone());
                 self.as_mut().rust_mut().live = Some(l);
                 self.as_mut().set_live_error(QString::default());
                 self.as_mut().set_live_running(true);
@@ -487,18 +551,78 @@ impl qobject::LinkHub {
                 // Only fixed words go in the report: no addresses or names.
                 let kind = if e.plain().contains("in use") { "Link's network port was already in use" } else { "Link couldn't open its network port" };
                 self.as_mut().set_net_report(QString::from(&crate::link_net::failure_report("starting Link at home", kind, None)));
-                self.set_live_error(QString::from(&e.plain()));
+                self.set_live_error(QString::from(&crate::lang::t(&e.plain())));
                 false
             }
         }
     }
 
+    fn mutes(&self) -> Mutes {
+        Mutes { send: *self.live_send_muted(), receive: *self.live_receive_muted() }
+    }
+
+    fn live_mute(mut self: Pin<&mut Self>, which: &QString, how: &QString) -> i32 {
+        let now = self.mutes();
+        let was = match which.to_string().as_str() {
+            "send" => now.send,
+            "receive" => now.receive,
+            _ => return -1,
+        };
+        let on = match how.to_string().as_str() {
+            "mute" => true,
+            "unmute" => false,
+            "toggle" => !was,
+            _ => return -1,
+        };
+        if which.to_string() == "send" {
+            self.as_mut().set_live_send_muted(on);
+        } else {
+            self.as_mut().set_live_receive_muted(on);
+        }
+        if let Some(l) = &self.rust().live {
+            l.set_mutes(self.mutes());
+            self.as_mut().live_refresh();
+        }
+        i32::from(on)
+    }
+
     fn live_stop(mut self: Pin<&mut Self>) {
+        let codes = self.rust().live.as_ref().map(|l| l.used_codes()).unwrap_or_default();
+        self.as_mut().rust_mut().keep_codes(codes);
         self.as_mut().rust_mut().live = None;
         self.as_mut().rust_mut().test_partner = None;
         self.as_mut().set_live_running(false);
         self.as_mut().set_live_error(QString::default());
         self.set_live_json(QString::from("{\"on\":false}"));
+    }
+
+    fn live_new_key(mut self: Pin<&mut Self>) -> bool {
+        let Some(path) = crate::link_net::key_path().filter(|_| *self.live_key_damaged() && self.rust().live.is_none()) else { return false };
+        match lantern_lock::key_file::replace_damaged(&path) {
+            Ok(()) => {
+                if let Some(p) = crate::link_live::saved_path()
+                    && p.exists()
+                    && let Err(e) = crate::link_live::store_saved(&p, &[])
+                {
+                    log::warn!("couldn't clear the list of paired PCs: {e}");
+                }
+            }
+            // Put right meanwhile: the key works, so nothing is forgotten.
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => {
+                log::warn!("couldn't save a new Link key: {e}");
+                self.set_live_error(QString::from(&crate::lang::t(KEY_NOT_SAVED)));
+                return false;
+            }
+        }
+        self.as_mut().set_live_key_damaged(false);
+        self.as_mut().set_live_error(QString::default());
+        self.set_net_report(QString::default());
+        true
+    }
+
+    fn live_test_damage_key(&self) -> bool {
+        std::env::var("LANTERN_SELFTEST").is_ok() && crate::link_net::key_path().is_some_and(|p| std::fs::write(p, b"half a key").is_ok())
     }
 
     fn live_restart(mut self: Pin<&mut Self>) {
@@ -538,7 +662,7 @@ impl qobject::LinkHub {
                 true
             }
             Some(Err(e)) => {
-                self.as_mut().set_live_error(QString::from(&e.plain()));
+                self.as_mut().set_live_error(QString::from(&crate::lang::t(&e.plain())));
                 false
             }
             None => false,
@@ -551,7 +675,7 @@ impl qobject::LinkHub {
         match r {
             Some(Ok(code)) => QString::from(&code),
             Some(Err(e)) => {
-                self.as_mut().set_live_error(QString::from(&e.plain()));
+                self.as_mut().set_live_error(QString::from(&crate::lang::t(&e.plain())));
                 QString::default()
             }
             None => QString::default(),
@@ -560,6 +684,11 @@ impl qobject::LinkHub {
 
     fn live_enter_code(self: Pin<&mut Self>, id: &QString, code: &QString) -> bool {
         let r = self.rust().live.as_ref().map(|l| l.enter_code(&id.to_string(), &code.to_string()));
+        self.live_result(r)
+    }
+
+    fn live_turn_down(self: Pin<&mut Self>, id: &QString) -> bool {
+        let r = self.rust().live.as_ref().map(|l| l.turn_down(&id.to_string()));
         self.live_result(r)
     }
 
@@ -601,7 +730,7 @@ impl qobject::LinkHub {
                 true
             }
             Some(Err(why)) => {
-                self.as_mut().set_live_error(QString::from(&why));
+                self.as_mut().set_live_error(QString::from(&crate::lang::t(&why)));
                 false
             }
             None => false,

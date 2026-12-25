@@ -55,13 +55,13 @@ Flickable {
 
     function pct(x) { return Math.round(x) }
     function stateText(st) {
-        return st === "paired" ? "Paired" : st === "waiting" ? "Wants to pair: type its code below"
-             : st === "showing" ? "Showing a code" : st === "found" ? "Found, not paired" : "Not found yet"
+        return st === "paired" ? qsTr("Paired") : st === "waiting" ? qsTr("Wants to pair: type its code below")
+             : st === "showing" ? qsTr("Showing a code") : st === "found" ? qsTr("Found, not paired") : qsTr("Not found yet")
     }
 
-    Txt { x: 24; y: 18; text: "Lantern Link"; font.pixelSize: 24; font.weight: Font.Bold }
+    Txt { x: 24; y: 18; text: qsTr("Lantern Link"); font.pixelSize: 24; font.weight: Font.Bold }
     Txt { x: 24; y: 52; width: 1100; wrapMode: Text.WordWrap; color: page.t.dim
-        text: "Send your sound to another of your PCs, such as a streaming PC, at home or in another home over the internet. Only PCs you pair with a code can send or receive." }
+        text: qsTr("Send your sound to another of your PCs, such as a streaming PC, at home or in another home over the internet. Only PCs you pair with a code can send or receive.") }
 
     // ---- This PC and the other PC -----------------------------------------
     Panel {
@@ -69,17 +69,17 @@ Flickable {
         visible: page.demo
         x: 24; y: 92; width: 740; height: 420
 
-        Txt { x: 20; y: 16; text: "Your PCs"; font.pixelSize: 16; font.weight: Font.DemiBold }
+        Txt { x: 20; y: 16; text: qsTr("Your PCs"); font.pixelSize: 16; font.weight: Font.DemiBold }
         Row {
             x: 20; y: 50; spacing: 16
             // This PC
             Panel {
                 inset: true; width: 340; height: 150
                 Icon { x: 16; y: 16; name: "device"; width: 26; height: 26; color: page.t.accent }
-                Txt { x: 52; y: 16; text: "This PC"; font.weight: Font.DemiBold }
+                Txt { x: 52; y: 16; text: qsTr("This PC"); font.weight: Font.DemiBold }
                 Txt { objectName: "linkthispc"; x: 52; y: 36; width: 270; elide: Text.ElideRight; color: page.t.dim; font.pixelSize: 12
                     text: page.on ? page.s.thisPc.name + "  ·  " + page.s.thisPc.id : LinkHub.pc_name() }
-                Txt { x: 16; y: 72; text: "Type the other PC's code here"; color: page.t.dim; font.pixelSize: 12; visible: page.other === "waiting" }
+                Txt { x: 16; y: 72; text: qsTr("Type the other PC's code here"); color: page.t.dim; font.pixelSize: 12; visible: page.other === "waiting" }
                 Row {
                     x: 16; y: 92; spacing: 8; visible: page.other === "waiting"
                     TextField {
@@ -98,12 +98,12 @@ Flickable {
                         background: Rectangle { radius: Math.min(page.t.radius, 8); color: page.t.panel; border.color: codeField.activeFocus ? page.t.accent : page.t.border }
                         onAccepted: pairBtn.clicked()
                     }
-                    PillButton { id: pairBtn; objectName: "linkpair"; text: "Pair"; primary: true
+                    PillButton { id: pairBtn; objectName: "linkpair"; text: qsTr("Pair"); primary: true
                         onClicked: { LinkHub.enter_code(codeField.text); codeField.text = "" } }
                 }
                 Txt { visible: page.paired; x: 16; y: 66; width: 310; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim
-                    text: "Paired with " + (page.on ? page.s.other.name : "") + ". Sound goes only to PCs you pair." }
-                PillButton { objectName: "linkforget"; visible: page.paired; x: 16; y: 104; text: "Unpair"; onClicked: LinkHub.forget() }
+                    text: qsTr("Paired with ") + (page.on ? page.s.other.name : "") + qsTr(". Sound goes only to PCs you pair.") }
+                PillButton { objectName: "linkforget"; visible: page.paired; x: 16; y: 104; text: qsTr("Unpair"); onClicked: LinkHub.forget() }
             }
             // The other PC (pretend)
             Panel {
@@ -113,18 +113,18 @@ Flickable {
                 Txt { x: 52; y: 16; width: 270; elide: Text.ElideRight; font.weight: Font.DemiBold
                     text: page.on ? page.s.other.name : "Streaming PC" }
                 Txt { objectName: "linkstate"; x: 52; y: 36; width: 270; elide: Text.ElideRight; color: page.paired ? page.t.accent : page.t.dim; font.pixelSize: 12
-                    text: page.on ? page.stateText(page.other) : "Not found yet" }
+                    text: page.on ? page.stateText(page.other) : qsTr("Not found yet") }
                 // The code the other PC shows, as it would on its own screen.
                 Column {
                     x: 16; y: 66; spacing: 2; visible: page.on && page.s.other.code !== ""
-                    Txt { text: "Its screen shows"; color: page.t.dim; font.pixelSize: 12 }
+                    Txt { text: qsTr("Its screen shows"); color: page.t.dim; font.pixelSize: 12 }
                     Txt { objectName: "linkcode"; text: page.on ? page.s.other.code.substring(0, 3) + " " + page.s.other.code.substring(3) : ""
                         font.pixelSize: 30; font.weight: Font.Bold; font.letterSpacing: 4; color: page.t.accent }
                 }
                 PillButton {
                     objectName: "linkask"; x: 16; y: 100
                     visible: page.on && !page.paired && page.s.other.code === ""
-                    text: page.other === "found" ? "Press Pair on that PC" : "Press Pair again"
+                    text: page.other === "found" ? qsTr("Press Pair on that PC") : qsTr("Press Pair again")
                     onClicked: LinkHub.other_asks_to_pair()
                 }
             }
@@ -141,8 +141,8 @@ Flickable {
             x: 20; y: 244; spacing: 12
             Toggle {
                 objectName: "linksend"
-                label: "Send demo sound both ways"
-                help: "Demo mode only: plays pretend sound between two pretend PCs on this computer, so you can see how Lantern Link works."
+                label: qsTr("Send demo sound both ways")
+                help: qsTr("Demo mode only: plays pretend sound between two pretend PCs on this computer, so you can see how Lantern Link works.")
                 helpName: "linksend"
                 checked: page.on && page.s.sending
                 opacity: page.paired ? 1 : 0.4
@@ -152,7 +152,7 @@ Flickable {
         Row {
             x: 20; y: 282; spacing: 16
             Repeater {
-                model: [["toOther", "This PC to the other PC"], ["fromOther", "The other PC to this PC"]]
+                model: [["toOther", qsTr("This PC to the other PC")], ["fromOther", qsTr("The other PC to this PC")]]
                 Panel {
                     id: dirPanel
                     required property var modelData
@@ -167,15 +167,15 @@ Flickable {
                     }
                     Grid {
                         x: 46; y: 34; columns: 2; columnSpacing: 14; rowSpacing: 3
-                        Txt { text: "Arrived exactly"; color: page.t.dim; font.pixelSize: 12 }
+                        Txt { text: qsTr("Arrived exactly"); color: page.t.dim; font.pixelSize: 12 }
                         Txt { objectName: "linkexact:" + dirPanel.modelData[0]; text: dirPanel.d ? dirPanel.d.heard.exact : 0; font.pixelSize: 12 }
-                        Txt { text: "Changed on the way"; color: page.t.dim; font.pixelSize: 12 }
+                        Txt { text: qsTr("Changed on the way"); color: page.t.dim; font.pixelSize: 12 }
                         Txt { text: dirPanel.d ? dirPanel.d.heard.changed : 0; font.pixelSize: 12; color: dirPanel.d && dirPanel.d.heard.changed > 0 ? page.t.danger : page.t.text }
-                        Txt { text: "Lost"; color: page.t.dim; font.pixelSize: 12 }
+                        Txt { text: qsTr("Lost"); color: page.t.dim; font.pixelSize: 12 }
                         Txt { text: dirPanel.d ? dirPanel.d.stats.lost : 0; font.pixelSize: 12; color: dirPanel.d && dirPanel.d.stats.lost > 0 ? page.t.danger : page.t.text }
-                        Txt { text: "Delay"; color: page.t.dim; font.pixelSize: 12 }
+                        Txt { text: qsTr("Delay"); color: page.t.dim; font.pixelSize: 12 }
                         Txt { objectName: "linkdelay:" + dirPanel.modelData[0]; font.pixelSize: 12
-                            text: dirPanel.d && dirPanel.d.stats.played > 0 ? dirPanel.d.stats.delayAvg.toFixed(1) + " ms (worst " + dirPanel.d.stats.delayMax.toFixed(1) + ")" : "–" }
+                            text: dirPanel.d && dirPanel.d.stats.played > 0 ? dirPanel.d.stats.delayAvg.toFixed(1) + qsTr(" ms (worst ") + dirPanel.d.stats.delayMax.toFixed(1) + ")" : "–" }
                     }
                 }
             }
@@ -187,9 +187,9 @@ Flickable {
         objectName: "linksends"
         visible: page.demo
         x: 780; y: 92; width: 376; height: 270
-        Txt { x: 20; y: 16; text: "What to send"; font.pixelSize: 16; font.weight: Font.DemiBold }
+        Txt { x: 20; y: 16; text: qsTr("What to send"); font.pixelSize: 16; font.weight: Font.DemiBold }
         Txt { x: 20; y: 42; width: 336; wrapMode: Text.WordWrap; color: page.t.dim; font.pixelSize: 12
-            text: "Each mix you tick shows up on the paired PC as its own sound device." }
+            text: qsTr("Each mix you tick shows up on the paired PC as its own sound device.") }
         Column {
             x: 20; y: 84; spacing: 12
             Repeater {
@@ -210,12 +210,12 @@ Flickable {
         visible: page.demo
         x: 780; y: 378; width: 376; height: 134
         opacity: page.on ? 1 : 0.5
-        Txt { x: 20; y: 16; text: "Strangers stay out"; font.pixelSize: 16; font.weight: Font.DemiBold }
+        Txt { x: 20; y: 16; text: qsTr("Strangers stay out"); font.pixelSize: 16; font.weight: Font.DemiBold }
         Txt { objectName: "linkstrangertext"; x: 20; y: 42; width: 336; wrapMode: Text.WordWrap; color: page.t.dim; font.pixelSize: 12
             text: page.on && page.s.stranger.tries > 0
-                  ? "A pretend unknown PC sent " + page.s.stranger.tries + " bits of sound. This PC refused " + page.s.stranger.refused + " and played " + page.s.stranger.heard + "."
-                  : "See what happens when a PC that isn't paired tries to send sound here." }
-        PillButton { objectName: "linkstranger"; x: 20; y: 86; text: "Let a stranger try"; enabled: page.on; onClicked: LinkHub.stranger_tries() }
+                  ? qsTr("A pretend unknown PC sent ") + page.s.stranger.tries + qsTr(" bits of sound. This PC refused ") + page.s.stranger.refused + qsTr(" and played ") + page.s.stranger.heard + "."
+                  : qsTr("See what happens when a PC that isn't paired tries to send sound here.") }
+        PillButton { objectName: "linkstranger"; x: 20; y: 86; text: qsTr("Let a stranger try"); enabled: page.on; onClicked: LinkHub.stranger_tries() }
     }
 
     // ---- Test with a PC somewhere else ---------------------------------------
@@ -231,38 +231,38 @@ Flickable {
         // What the home router said about letting the test app in.
         readonly property var router: page.netOn && page.n.router ? page.n.router : ({ state: "looking", outside: "", why: "", noLimit: false })
         readonly property string home: page.netOn && page.n.home ? page.n.home : ""
-        readonly property string findMine: "Your router didn't say your internet address: search \"what is my IP\" in a web browser on this PC and send them the number it shows."
+        readonly property string findMine: qsTr("Your router didn't say your internet address: search \"what is my IP\" in a web browser on this PC and send them the number it shows.")
         // Only about a PC in another home. A PC at home always uses the
         // home address shown above it, whatever the router said, so nothing
         // here may read as "Link doesn't work" (owner's test, Dec 16 2026).
-        readonly property string atHomeFine: " PCs at home aren't affected."
+        readonly property string atHomeFine: qsTr(" PCs at home aren't affected.")
         function addressText() {
             if (!page.netOn) return ""
             var r = router
-            if (r.state === "looking") return "Asking your router to let a PC in another home connect…"
+            if (r.state === "looking") return qsTr("Asking your router to let a PC in another home connect…")
             if (r.state === "open")
-                return r.outside !== "" ? "Your router lets it in while this is on. Send the other person your internet address (Copy it below, or Show it)."
-                                        : "Your router lets it in while this is on. " + findMine
+                return r.outside !== "" ? qsTr("Your router lets it in while this is on. Send the other person your internet address (Copy it below, or Show it).")
+                                        : qsTr("Your router lets it in while this is on. ") + findMine
             if (r.state === "shared")
-                return "Your internet provider shares one internet address between several homes (or there's a second router in front of yours), so a PC in another home can't reach this one, and nothing was opened." + atHomeFine
+                return qsTr("Your internet provider shares one internet address between several homes (or there's a second router in front of yours), so a PC in another home can't reach this one, and nothing was opened.") + atHomeFine
             if (r.state === "taken")
-                return "Another PC at home already uses port " + page.n.port + " on your router for this, so a PC in another home can't reach this one right now. Turn this off on the other PC first." + atHomeFine
+                return qsTr("Another PC at home already uses port ") + page.n.port + qsTr(" on your router for this, so a PC in another home can't reach this one right now. Turn this off on the other PC first.") + atHomeFine
             if (r.state === "none")
-                return "Your router didn't let a PC in another home in by itself (its automatic setting, called UPnP, may be off)." + atHomeFine
-                     + " If you can change your router's settings, forward UDP port " + page.n.port + " to this PC" + (home !== "" ? ", " + home : "") + ", then send the other person "
-                     + (r.outside !== "" ? "your internet address (Copy it below, or Show it)." : "your internet address: search \"what is my IP\" in a web browser on this PC.")
+                return qsTr("Your router didn't let a PC in another home in by itself (its automatic setting, called UPnP, may be off).") + atHomeFine
+                     + qsTr(" If you can change your router's settings, forward UDP port ") + page.n.port + qsTr(" to this PC") + (home !== "" ? ", " + home : "") + qsTr(", then send the other person ")
+                     + (r.outside !== "" ? qsTr("your internet address (Copy it below, or Show it).") : qsTr("your internet address: search \"what is my IP\" in a web browser on this PC."))
             return ""
         }
 
-        Txt { x: 20; y: 16; text: "Test with a PC somewhere else"; font.pixelSize: 16; font.weight: Font.DemiBold }
+        Txt { x: 20; y: 16; text: qsTr("Test with a PC somewhere else"); font.pixelSize: 16; font.weight: Font.DemiBold }
         Txt { id: netDesc; objectName: "linknetdesc"; x: 20; y: 42; width: 1090; wrapMode: Text.WordWrap; color: page.t.dim; font.pixelSize: 12
-            text: "Send a test sound to the Lantern Link test app on another PC, at home or in another home over the internet. No Beacn gear needed. Only test sounds go out, never your real sound. The pairing is always locked with keys, and so is the sound unless you turn off Lock the sound below, so only the PC you pair with can hear it." }
+            text: qsTr("Send a test sound to the Lantern Link test app on another PC, at home or in another home over the internet. No Beacn gear needed. Only test sounds go out, never your real sound. The pairing is always locked with keys, and so is the sound unless you turn off Lock the sound below, so only the PC you pair with can hear it.") }
         Toggle {
             objectName: "linknettoggle"
             id: netToggle
             x: 20; y: netDesc.y + netDesc.height + 12
-            label: "Let the test app connect"
-            help: "Lets the Lantern Link test app on another PC pair with this one and get a test sound, to check that sound gets through. Turn it off when you're done."
+            label: qsTr("Let the test app connect")
+            help: qsTr("Lets the Lantern Link test app on another PC pair with this one and get a test sound, to check that sound gets through. Turn it off when you're done.")
             helpName: "linknettoggle"
             checked: page.netOn
             onToggled: (v) => { if (v) LinkHub.net_start(); else LinkHub.net_stop() }
@@ -290,14 +290,14 @@ Flickable {
             Txt {
                 objectName: "linknethomelabel"
                 width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 13
-                text: netPanel.home !== "" ? "On a PC at home, type this address in the test app:" : "No home network found. Check that this PC is online."
+                text: netPanel.home !== "" ? qsTr("On a PC at home, type this address in the test app:") : qsTr("No home network found. Check that this PC is online.")
             }
             Row {
                 spacing: 12; visible: netPanel.home !== ""
                 Txt { objectName: "linknethome"; text: netPanel.home; font.pixelSize: 26; font.weight: Font.Bold; color: page.t.accent; anchors.verticalCenter: parent.verticalCenter }
                 PillButton {
                     objectName: "linknethomecopy"; anchors.verticalCenter: parent.verticalCenter
-                    text: copied ? "Copied" : "Copy"
+                    text: copied ? qsTr("Copied") : qsTr("Copy")
                     property bool copied: false
                     onClicked: { copyBox.text = netPanel.home; copyBox.selectAll(); copyBox.copy(); copied = true; homeCopiedTimer.restart() }
                     Timer { id: homeCopiedTimer; interval: 2000; onTriggered: parent.copied = false }
@@ -308,7 +308,7 @@ Flickable {
             Txt {
                 objectName: "linknetawayhead"
                 visible: netPanel.addressText() !== ""
-                text: "For a PC in another home"; font.pixelSize: 13; font.weight: Font.DemiBold; color: page.t.dim
+                text: qsTr("For a PC in another home"); font.pixelSize: 13; font.weight: Font.DemiBold; color: page.t.dim
             }
             Txt {
                 objectName: "linknetaddress"
@@ -321,14 +321,14 @@ Flickable {
                 visible: page.netOn && netPanel.router.outside !== "" && (netPanel.router.state === "open" || netPanel.router.state === "none")
                 PillButton {
                     objectName: "linknetcopy"
-                    text: copied ? "Copied" : "Copy the address"
+                    text: copied ? qsTr("Copied") : qsTr("Copy the address")
                     property bool copied: false
                     onClicked: { copyBox.text = netPanel.router.outside; copyBox.selectAll(); copyBox.copy(); copied = true; copiedTimer.restart() }
                     Timer { id: copiedTimer; interval: 2000; onTriggered: parent.copied = false }
                 }
                 PillButton {
                     objectName: "linknetownshow"
-                    text: page.netOwnShown ? "Hide" : "Show"
+                    text: page.netOwnShown ? qsTr("Hide") : qsTr("Show")
                     onClicked: page.netOwnShown = !page.netOwnShown
                 }
                 Txt {
@@ -343,24 +343,24 @@ Flickable {
                 objectName: "linknetprivacy"
                 width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: page.t.faint
                 visible: page.netOn && netPanel.router.state !== "off" && netPanel.router.state !== "shared"
-                text: "The other person sees your home's internet address, and you see theirs. The way in closes when you turn this off"
-                      + (netPanel.router.noLimit ? " (this router keeps it until then, or until it restarts)." : " (or by itself within an hour if Lantern Audio stops suddenly).")
+                text: qsTr("The other person sees your home's internet address, and you see theirs. The way in closes when you turn this off")
+                      + (netPanel.router.noLimit ? qsTr(" (this router keeps it until then, or until it restarts).") : qsTr(" (or by itself within an hour if Lantern Audio stops suddenly)."))
             }
             Item { width: 1; height: 4 }
             Txt { objectName: "linknetstate"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 13
                 color: page.netOn && page.n.paired ? page.t.accent : page.t.text
-                text: !page.netOn ? "" : page.n.asked ? (page.n.paired ? "Paired with " + page.n.pairedName + ". Another PC, " + page.n.askedName + "," : page.n.askedName) + " wants to pair. If that's the PC you expect, type the code it shows:"
-                     : page.n.paired ? "Paired with " + page.n.pairedName + (page.n.overInternet ? ", over the internet" : "")
-                     : page.n.showing !== "" ? "Type this code on the other PC:  " + page.n.showing.substring(0, 3) + " " + page.n.showing.substring(3)
-                     : page.n.peers.length > 0 ? "Found " + page.n.peers[0].name + ". Waiting for it to ask to pair."
-                     : "Waiting for the test app to connect…" }
+                text: !page.netOn ? "" : page.n.asked ? (page.n.paired ? qsTr("Paired with ") + page.n.pairedName + qsTr(". Another PC, ") + page.n.askedName + "," : page.n.askedName) + qsTr(" wants to pair. If that's the PC you expect, type the code it shows:")
+                     : page.n.paired ? qsTr("Paired with ") + page.n.pairedName + (page.n.overInternet ? qsTr(", over the internet") : "")
+                     : page.n.showing !== "" ? qsTr("Type this code on the other PC:  ") + page.n.showing.substring(0, 3) + " " + page.n.showing.substring(3)
+                     : page.n.peers.length > 0 ? qsTr("Found ") + page.n.peers[0].name + qsTr(". Waiting for it to ask to pair.")
+                     : qsTr("Waiting for the test app to connect…") }
             // The other PC's address stays hidden until asked for: over the
             // internet it's someone's home address, and this page may be on a stream.
             Row {
                 spacing: 8; visible: page.netOn && (page.n.asked || page.n.paired)
                 PillButton {
                     objectName: "linknetshowaddress"
-                    text: page.netAddressShown ? "Hide address" : "Show address"
+                    text: page.netAddressShown ? qsTr("Hide address") : qsTr("Show address")
                     onClicked: page.netAddressShown = !page.netAddressShown
                 }
                 Txt {
@@ -385,14 +385,16 @@ Flickable {
                     background: Rectangle { radius: Math.min(page.t.radius, 8); color: page.t.panel; border.color: netCode.activeFocus ? page.t.accent : page.t.border }
                     onAccepted: netPair.clicked()
                 }
-                PillButton { id: netPair; objectName: "linknetpair"; text: "Pair"; primary: true
+                PillButton { id: netPair; objectName: "linknetpair"; text: qsTr("Pair"); primary: true
                     onClicked: { LinkHub.net_enter_code(netCode.text); netCode.text = "" } }
+                PillButton { objectName: "linknetnotnow"; text: qsTr("Not now")
+                    onClicked: { LinkHub.net_turn_down(); netCode.text = "" } }
             }
             Txt { objectName: "linknetnote"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim
                 visible: text !== ""; text: page.netOn ? (LinkHub.net_error !== "" ? LinkHub.net_error : page.n.note) : "" }
             Txt { objectName: "linknetversion"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.danger
                 visible: page.netOn && !page.n.paired && page.n.otherVersion === true
-                text: "The other PC runs a different version of Lantern Link. Update both to the newest version." }
+                text: qsTr("The other PC runs a different version of Lantern Link. Update both to the newest version.") }
             ReportBox { visible: page.netOn && !page.n.paired && (page.n.report || "") !== ""; report: page.netOn ? (page.n.report || "") : "" }
             // For another copy of Lantern Audio, or when the test app can't reach this PC.
             Row {
@@ -401,12 +403,12 @@ Flickable {
                     id: netAddr
                     objectName: "linknetconnectaddr"
                     width: 220; height: 32
-                    placeholderText: "Or connect to an address"; placeholderTextColor: page.t.faint
+                    placeholderText: qsTr("Or connect to an address"); placeholderTextColor: page.t.faint
                     font.pixelSize: 13; font.family: Theme.font; color: page.t.text; selectByMouse: true
                     background: Rectangle { radius: Math.min(page.t.radius, 8); color: page.t.panel; border.color: netAddr.activeFocus ? page.t.accent : page.t.border }
                     onAccepted: netConnect.clicked()
                 }
-                PillButton { id: netConnect; objectName: "linknetconnect"; text: "Connect"; onClicked: LinkHub.net_connect(netAddr.text) }
+                PillButton { id: netConnect; objectName: "linknetconnect"; text: qsTr("Connect"); onClicked: LinkHub.net_connect(netAddr.text) }
             }
         }
 
@@ -418,7 +420,7 @@ Flickable {
             Row {
                 spacing: 8
                 Repeater {
-                    model: [["tones", "Test tones"], ["music", "Music"], ["leftright", "Left, then right"]]
+                    model: [["tones", qsTr("Test tones")], ["music", qsTr("Music")], ["leftright", qsTr("Left, then right")]]
                     PillButton {
                         required property var modelData
                         objectName: "linknetsound:" + modelData[0]
@@ -430,8 +432,8 @@ Flickable {
             }
             Toggle {
                 objectName: "linknetsend"
-                label: "Send the test sound"
-                help: "Plays a short test sound on the paired PC, so you can hear that Lantern Link works. Only test sounds go out, never your real sound."
+                label: qsTr("Send the test sound")
+                help: qsTr("Plays a short test sound on the paired PC, so you can hear that Lantern Link works. Only test sounds go out, never your real sound.")
                 helpName: "linknetsend"
                 checked: page.netOn && page.n.sending
                 opacity: page.netOn && page.n.paired ? 1 : 0.4
@@ -441,8 +443,8 @@ Flickable {
             // with a clear but calm word about turning it off.
             Toggle {
                 objectName: "linknetlocksound"
-                label: "Lock the sound (recommended)"
-                help: "Scrambles the sound so only the PC you paired with can hear it. Keep this on."
+                label: qsTr("Lock the sound (recommended)")
+                help: qsTr("Scrambles the sound so only the PC you paired with can hear it. Keep this on.")
                 helpName: "linknetlocksound"
                 checked: page.lockSound
                 onToggled: (v) => page.lockSoundPicked(v)
@@ -452,37 +454,37 @@ Flickable {
                 width: 530; wrapMode: Text.WordWrap; font.pixelSize: 11
                 color: page.lockSound ? page.t.faint : page.t.dim
                 text: page.lockSound
-                    ? "Only the PC you paired with can hear the sound."
-                    : "At home, locking the sound is an extra safety step we recommend, so we suggest leaving it on. With it off, the sound goes across unlocked only while both PCs are on your home network and both have this switch off. Pairing and the keys always stay locked, and over the internet the sound is always locked."
+                    ? qsTr("Only the PC you paired with can hear the sound.")
+                    : qsTr("At home, locking the sound is an extra safety step we recommend, so we suggest leaving it on. With it off, the sound goes across unlocked only while both PCs are on your home network and both have this switch off. Pairing and the keys always stay locked, and over the internet the sound is always locked.")
             }
             Txt {
                 objectName: "linknetsoundlocked"
                 visible: page.netOn && page.n.paired
                 font.pixelSize: 12; color: page.n.soundLocked === false ? page.t.text : page.t.dim
-                text: page.n.soundLocked === false ? "Sound right now: not locked (both PCs are at home with the switch off)" : "Sound right now: locked"
+                text: page.n.soundLocked === false ? qsTr("Sound right now: not locked (both PCs are at home with the switch off)") : qsTr("Sound right now: locked")
             }
             Panel {
                 inset: true; width: 530; height: 128
-                Txt { x: 14; y: 10; text: "What the other PC hears"; font.weight: Font.DemiBold; font.pixelSize: 12 }
+                Txt { x: 14; y: 10; text: qsTr("What the other PC hears"); font.weight: Font.DemiBold; font.pixelSize: 12 }
                 Grid {
                     x: 14; y: 34; columns: 4; columnSpacing: 18; rowSpacing: 4
-                    Txt { text: "Arrived"; color: page.t.dim; font.pixelSize: 12 }
+                    Txt { text: qsTr("Arrived"); color: page.t.dim; font.pixelSize: 12 }
                     Txt { objectName: "linknetreceived"; text: netPanel.r ? netPanel.r.received : "–"; font.pixelSize: 12 }
-                    Txt { text: "Delay"; color: page.t.dim; font.pixelSize: 12 }
+                    Txt { text: qsTr("Delay"); color: page.t.dim; font.pixelSize: 12 }
                     Txt { objectName: "linknetdelay"; font.pixelSize: 12
-                        text: netPanel.r && netPanel.r.played > 0 ? netPanel.r.delayAvg.toFixed(0) + " ms (worst " + netPanel.r.delayMax.toFixed(0) + ")" : "–" }
-                    Txt { text: "Lost"; color: page.t.dim; font.pixelSize: 12 }
+                        text: netPanel.r && netPanel.r.played > 0 ? netPanel.r.delayAvg.toFixed(0) + qsTr(" ms (worst ") + netPanel.r.delayMax.toFixed(0) + ")" : "–" }
+                    Txt { text: qsTr("Lost"); color: page.t.dim; font.pixelSize: 12 }
                     Txt { text: netPanel.r ? netPanel.r.lost : "–"; font.pixelSize: 12; color: netPanel.r && netPanel.r.lost > 0 ? page.t.danger : page.t.text }
-                    Txt { text: "Round trip"; color: page.t.dim; font.pixelSize: 12 }
-                    Txt { text: page.netOn && page.n.roundTrip > 0 ? page.n.roundTrip.toFixed(0) + " ms" : "–"; font.pixelSize: 12 }
-                    Txt { text: "Paused"; color: page.t.dim; font.pixelSize: 12 }
-                    Txt { text: netPanel.r ? netPanel.r.underruns + (netPanel.r.underruns === 1 ? " time" : " times") : "–"; font.pixelSize: 12 }
-                    Txt { text: "Holding back"; color: page.t.dim; font.pixelSize: 12 }
-                    Txt { text: netPanel.r ? netPanel.r.buffer.toFixed(0) + " ms" : "–"; font.pixelSize: 12 }
+                    Txt { text: qsTr("Round trip"); color: page.t.dim; font.pixelSize: 12 }
+                    Txt { text: page.netOn && page.n.roundTrip > 0 ? page.n.roundTrip.toFixed(0) + qsTr(" ms") : "–"; font.pixelSize: 12 }
+                    Txt { text: qsTr("Paused"); color: page.t.dim; font.pixelSize: 12 }
+                    Txt { text: netPanel.r ? netPanel.r.underruns + (netPanel.r.underruns === 1 ? qsTr(" time") : qsTr(" times")) : "–"; font.pixelSize: 12 }
+                    Txt { text: qsTr("Holding back"); color: page.t.dim; font.pixelSize: 12 }
+                    Txt { text: netPanel.r ? netPanel.r.buffer.toFixed(0) + qsTr(" ms") : "–"; font.pixelSize: 12 }
                 }
                 Txt { x: 14; y: 98; width: 500; wrapMode: Text.WordWrap; font.pixelSize: 11; color: page.t.faint
                     visible: page.netOn && page.n.overInternet
-                    text: "Over the internet the delay is higher than it will be at home on one network." }
+                    text: qsTr("Over the internet the delay is higher than it will be at home on one network.") }
             }
         }
     }
@@ -504,10 +506,10 @@ Flickable {
         x: 24; y: page.demo ? netPanel.y + netPanel.height + 14 : homePanel.y + homePanel.height + 14; width: 1132; spacing: 10
         Txt {
             width: parent.width; wrapMode: Text.WordWrap; color: page.t.faint; font.pixelSize: 12
-            text: "Lantern Link is our own product for sending sound privately between your PCs, made for Lantern Audio and built into it. It's original code, unofficial and not affiliated with Beacn. "
-                + (page.demo ? "In demo mode it runs between pretend copies on this PC, or sends test sounds to the Lantern Link test app on another PC. "
-                             : "It links PCs that run Lantern Audio or the Lantern Link app. ")
-                + "A small Lantern Link app for Windows PCs comes later."
+            text: qsTr("Lantern Link is our own product for sending sound privately between your PCs, made for Lantern Audio and built into it. It's original code, unofficial and not affiliated with Beacn. ")
+                + (page.demo ? qsTr("In demo mode it runs between pretend copies on this PC, or sends test sounds to the Lantern Link test app on another PC. ")
+                             : qsTr("It links PCs that run Lantern Audio or the Lantern Link app. "))
+                + qsTr("A small Lantern Link app for Windows PCs comes later.")
         }
     }
 }

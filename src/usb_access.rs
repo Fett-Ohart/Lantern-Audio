@@ -306,7 +306,7 @@ impl qobject::UsbAccess {
             let _ = qt.queue(move |mut me| {
                 me.as_mut().set_asking(false);
                 me.as_mut().set_outcome(QString::from(outcome.as_str()));
-                me.as_mut().set_note(QString::from(&message(outcome, removing, steamos)));
+                me.as_mut().set_note(QString::from(&crate::lang::t(&message(outcome, removing, steamos))));
                 me.as_mut().check();
             });
         });
@@ -314,7 +314,7 @@ impl qobject::UsbAccess {
             log::warn!("couldn't start asking for the password: {e}");
             self.as_mut().set_asking(false);
             self.as_mut().set_outcome(QString::from(Outcome::Failed.as_str()));
-            self.as_mut().set_note(QString::from(&message(Outcome::Failed, removing, steamos)));
+            self.as_mut().set_note(QString::from(&crate::lang::t(&message(Outcome::Failed, removing, steamos))));
         }
     }
 

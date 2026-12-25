@@ -77,8 +77,9 @@ struct Deck {
     look: Look,
     /// Goes up when a part is drawn again, so the window loads it again.
     drawn: [u32; PARTS],
-    /// The connection the parts were sent to; a new one gets them all again.
-    generation: u64,
+    /// The connection the parts were sent to, and how often it started over
+    /// (see `MixOut::start_over`); a new one gets them all again.
+    generation: (u64, u64),
     /// Those pictures, to send to a new connection without drawing again.
     pictures: [Option<Arc<Vec<u8>>>; PARTS],
     /// The connection its knobs were last heard on.
@@ -113,7 +114,7 @@ impl Deck {
             shown: Default::default(),
             look: Look::default(),
             drawn: [0; PARTS],
-            generation: 0,
+            generation: (0, 0),
             link: 0,
             pictures: Default::default(),
             waiting: [false; PARTS],
@@ -164,9 +165,10 @@ impl Deck {
         changed |= look != self.look;
         self.look = look;
         if let Some(out) = mix_link::out(id) {
-            if out.generation != self.generation {
-                // Plugged in again: it knows nothing yet.
-                self.generation = out.generation;
+            if out.round() != self.generation {
+                // Plugged in again, or it forgot (the computer slept): it
+                // knows nothing yet.
+                self.generation = out.round();
                 self.waiting = [true; PARTS];
             }
             out.set_look(look);

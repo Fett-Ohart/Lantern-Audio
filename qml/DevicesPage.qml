@@ -19,7 +19,7 @@ Flickable {
     // this page sees.
     // The whole list goes at once, so a device missing from it reads as
     // unplugged.
-    onDevicesChanged: FirmwareUpdate.seen_all(devices.filter((d) => d.demo !== true && d.serial).map((d) => d.serial + "\t" + (d.firmware || "")).join("\n"))
+    onDevicesChanged: FirmwareUpdate.seen_all(devices.filter((d) => d.demo !== true).map((d) => d.serial + "\t" + (d.firmware || "") + "\t" + d.model).join("\n"))
     // A pretend Mix's knob or button was used on this page.
     signal mixInput(string id, bool turn, int index, int value)
     readonly property var t: Theme.c
@@ -40,6 +40,13 @@ Flickable {
     clip: true; boundsBehavior: Flickable.StopAtBounds
     ScrollBar.vertical: ScrollBar { policy: page.contentHeight > page.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
 
+    readonly property var mics: SoundHub.mics_json ? JSON.parse(SoundHub.mics_json) : []
+    // Two Mics have the same label in the sound settings, so name them as
+    // the cards do. The sound device's own name holds the serial number.
+    function micLabel(m) {
+        var d = page.devices.find((d) => d.demo !== true && d.serial !== "" && m.name.indexOf(d.serial) >= 0)
+        return d ? d.title : m.label
+    }
     // A small word to press on a card.
     component CardLink: Txt {
         id: link
@@ -68,15 +75,15 @@ Flickable {
         x: 24; y: 20; spacing: 14; width: page.width - 48
         Column {
             spacing: 6
-            Txt { text: "Devices"; font.pixelSize: 24; font.weight: Font.Bold }
-            Txt { text: page.demo ? "Demo mode is on, so pretend devices are listed too. Changes to them aren't sent anywhere." : "Beacn devices plugged into this computer. Click one to pick it."; color: page.t.dim }
+            Txt { text: qsTr("Devices"); font.pixelSize: 24; font.weight: Font.Bold }
+            Txt { text: page.demo ? qsTr("Demo mode is on, so pretend devices are listed too. Changes to them aren't sent anywhere.") : qsTr("Beacn devices plugged into this computer. Click one to pick it."); color: page.t.dim }
         }
         Row {
             visible: page.devices.some((d) => !d.demo)
             spacing: 12
-            PillButton { objectName: "lookagain"; text: page.scanning ? "Looking…" : "Look again"; enabled: !page.scanning; onClicked: page.rescan() }
+            PillButton { objectName: "lookagain"; text: page.scanning ? qsTr("Looking…") : qsTr("Look again"); enabled: !page.scanning; onClicked: page.rescan() }
             Txt { anchors.verticalCenter: parent.verticalCenter; color: page.t.faint; font.pixelSize: 12
-                text: "Devices show up here by themselves when you plug them in." }
+                text: qsTr("Devices show up here by themselves when you plug them in.") }
         }
         AccessPanel {
             visible: page.needAccess || page.askedHere
@@ -101,8 +108,8 @@ Flickable {
                     // only with keyboard focus (a click doesn't focus the card).
                     activeFocusOnTab: true
                     Accessible.role: Accessible.Button
-                    Accessible.name: (card.modelData.name !== "" ? card.modelData.name + ", " : "") + card.modelData.model + (card.picked ? ", picked" : "")
-                    Accessible.description: card.modelData.error !== "" ? card.modelData.error : "Serial " + card.modelData.serial
+                    Accessible.name: (card.modelData.name !== "" ? card.modelData.name + ", " : "") + (card.modelData.name !== "" ? card.modelData.model : card.modelData.title) + (card.picked ? qsTr(", picked") : "")
+                    Accessible.description: card.modelData.error !== "" ? card.modelData.error : qsTr("Serial ") + card.modelData.serial
                     Accessible.onPressAction: DeviceHub.select(card.modelData.id)
                     Keys.onSpacePressed: DeviceHub.select(card.modelData.id)
                     Keys.onReturnPressed: DeviceHub.select(card.modelData.id)
@@ -116,52 +123,84 @@ Flickable {
                     Column {
                         id: info
                         x: 66; y: 16; spacing: 4; width: parent.width - 80
-                        Txt { objectName: "devicename:" + card.modelData.id; text: card.modelData.name !== "" ? card.modelData.name : card.modelData.model; font.pixelSize: 17; font.weight: Font.DemiBold; width: parent.width; elide: Text.ElideRight }
+                        Txt { objectName: "devicename:" + card.modelData.id; text: card.modelData.name !== "" ? card.modelData.name : card.modelData.title; font.pixelSize: 17; font.weight: Font.DemiBold; width: parent.width; elide: Text.ElideRight }
                         Txt { visible: card.modelData.name !== ""; text: card.modelData.model; color: page.t.dim; font.pixelSize: 12 }
-                        Txt { visible: card.modelData.error === ""; text: "Serial " + (card.modelData.serial !== "" ? card.modelData.serial : "unreadable"); color: page.t.dim; font.pixelSize: 12 }
-                        Txt { visible: card.modelData.error === ""; text: "Firmware " + card.modelData.firmware; color: page.t.dim; font.pixelSize: 12 }
+                        Txt { visible: card.modelData.error === ""; text: qsTr("Serial ") + (card.modelData.serial !== "" ? card.modelData.serial : "unreadable"); color: page.t.dim; font.pixelSize: 12 }
+                        Txt { visible: card.modelData.error === ""; text: qsTr("Firmware ") + card.modelData.firmware; color: page.t.dim; font.pixelSize: 12 }
+                        FirmwareNews { device: card.modelData }
                         FirmwareUpdatePanel {
                             visible: card.modelData.error === "" && card.modelData.demo !== true && card.modelData.serial !== ""
                             device: card.modelData
                         }
                         Txt { visible: card.modelData.error !== ""; objectName: "problem:" + card.modelData.id; text: card.modelData.error; color: page.t.danger; font.pixelSize: 12; width: parent.width; wrapMode: Text.WordWrap }
-                        Txt { visible: card.modelData.error === "" && !card.modelData.writable; text: "Press Look again to read its settings"; color: page.t.faint; font.pixelSize: 11 }
+                        Txt { visible: card.modelData.error === "" && !card.modelData.writable; text: qsTr("Press Look again to read its settings"); color: page.t.faint; font.pixelSize: 11 }
                     }
                     Row {
                         anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 12; spacing: 8
                         CardLink {
                             objectName: "rename:" + card.modelData.id
                             visible: card.modelData.serial !== "" && card.modelData.error === ""
-                            text: "Rename"; says: "Rename " + (card.modelData.name !== "" ? card.modelData.name : card.modelData.model)
+                            text: qsTr("Rename"); says: qsTr("Rename ") + (card.modelData.name !== "" ? card.modelData.name : card.modelData.model)
                             onPressed: nameBox.ask(card.modelData)
+                        }
+                        CardLink {
+                            objectName: "makefirst:" + card.modelData.id
+                            visible: card.modelData.swap === true
+                            text: qsTr("Make this number 1"); says: qsTr("Make %1 number 1").arg(card.modelData.title)
+                            onPressed: DeviceHub.make_first(card.modelData.id)
                         }
                         CardLink {
                             objectName: "unplug:" + card.modelData.id
                             visible: card.modelData.demo === true
-                            text: "Unplug"; says: "Unplug the pretend " + card.modelData.model
+                            text: qsTr("Unplug"); says: qsTr("Unplug the pretend ") + card.modelData.title
                             onPressed: DeviceHub.demo_unplug(card.modelData.id)
                         }
                         Rectangle {
                             visible: card.sim
                             objectName: "simtag:" + card.modelData.id
                             width: simTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18)
-                            Txt { id: simTag; anchors.centerIn: parent; text: "Simulated"; font.pixelSize: 11; color: page.t.accent2 }
+                            Txt { id: simTag; anchors.centerIn: parent; text: qsTr("Simulated"); font.pixelSize: 11; color: page.t.accent2 }
                         }
                         Rectangle {
                             visible: card.modelData.demo === true
                             width: tag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18)
-                            Txt { id: tag; anchors.centerIn: parent; text: "Pretend"; font.pixelSize: 11; color: page.t.accent2 }
+                            Txt { id: tag; anchors.centerIn: parent; text: qsTr("Pretend"); font.pixelSize: 11; color: page.t.accent2 }
                         }
                     }
                 }
             }
         }
+        // Two of the same device: each keeps its own settings.
+        Row {
+            objectName: "twinnote"
+            visible: page.devices.some((d) => d.twin && d.error === "")
+            spacing: 8
+            Txt { text: qsTr("Two of the same device? Each one keeps its own settings."); color: page.t.dim; anchors.verticalCenter: parent.verticalCenter }
+            Info { name: "twins"; anchors.verticalCenter: parent.verticalCenter
+                text: qsTr("Lantern Audio tells them apart by a scrambled code made from their serial numbers, kept only on this PC. The numbers after their names stay the same whichever port you use. If they're the wrong way round, Make this number 1 swaps their numbers and settings. Pick one here, or at the top of the Mic and Headphones pages, to change its settings.") }
+        }
+        // More than one Beacn mic: which one the mixer's Mic channel hears.
+        Row {
+            objectName: "mixermic"
+            visible: !page.demo && page.mics.length > 1
+            spacing: 10
+            Txt { text: qsTr("Mic in the mixer"); color: page.t.dim; anchors.verticalCenter: parent.verticalCenter }
+            Drop {
+                objectName: "mixermicpick"
+                width: 260; implicitHeight: 30; size: 12; textColor: page.t.text
+                model: page.mics.map((m) => page.micLabel(m))
+                currentIndex: page.mics.findIndex((m) => m.name === SoundHub.mic_from)
+                onActivated: (i) => SoundHub.pick_mic(page.mics[i].name)
+            }
+            Info { name: "mixermic"; anchors.verticalCenter: parent.verticalCenter
+                text: qsTr("You have more than one Beacn mic plugged in. The mixer's Mic channel, your mixes and your stream use this one.") }
+        }
         Row {
             visible: page.demo
             spacing: 10
-            Txt { text: "Plug in a pretend"; color: page.t.dim; anchors.verticalCenter: parent.verticalCenter }
+            Txt { text: qsTr("Plug in a pretend"); color: page.t.dim; anchors.verticalCenter: parent.verticalCenter }
             Repeater {
-                model: [["mic", "Mic"], ["studio", "Studio"], ["mix", "Mix"], ["mixcreate", "Mix Create"]]
+                model: [["mic", qsTr("Mic")], ["studio", qsTr("Studio")], ["mix", qsTr("Mix")], ["mixcreate", qsTr("Mix Create")]]
                 PillButton { required property var modelData; objectName: "plug:" + modelData[0]; text: modelData[1]; onClicked: DeviceHub.demo_plug(modelData[0]) }
             }
         }
@@ -195,7 +234,7 @@ Flickable {
 
         Txt {
             visible: !page.mixPicked && DeviceHub.current_kind !== ""
-            text: "Settings for a Mic or Studio are on the Mic and Headphones pages."; color: page.t.faint
+            text: qsTr("Settings for a Mic or Studio are on the Mic and Headphones pages."); color: page.t.faint
         }
     }
 
@@ -204,14 +243,14 @@ Flickable {
         objectName: "nodevices"
         anchors.centerIn: parent; spacing: 14; width: Math.min(page.width - 64, 520)
         Txt { width: parent.width; horizontalAlignment: Text.AlignHCenter; font.pixelSize: 20
-            text: page.scanning ? "Looking for Beacn devices…" : "No Beacn devices found" }
+            text: page.scanning ? qsTr("Looking for Beacn devices…") : qsTr("No Beacn devices found") }
         Txt { visible: !page.scanning; width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; color: page.t.dim
-            text: page.demo ? "Plug in a Beacn Mic, Studio, Mix or Mix Create, or bring back the pretend devices."
-                            : "Plug in a Beacn Mic, Studio, Mix or Mix Create. To look around without any hardware, try demo mode." }
+            text: page.demo ? qsTr("Plug in a Beacn Mic, Studio, Mix or Mix Create, or bring back the pretend devices.")
+                            : qsTr("Plug in a Beacn Mic, Studio, Mix or Mix Create. To look around without any hardware, try demo mode.") }
         Row {
             anchors.horizontalCenter: parent.horizontalCenter; spacing: 10; visible: !page.scanning
-            PillButton { text: "Look again"; onClicked: page.rescan() }
-            PillButton { objectName: "demoagain"; text: page.demo ? "Bring back the pretend devices" : "Try demo mode"; primary: true; onClicked: page.tryDemo() }
+            PillButton { text: qsTr("Look again"); onClicked: page.rescan() }
+            PillButton { objectName: "demoagain"; text: page.demo ? qsTr("Bring back the pretend devices") : qsTr("Try demo mode"); primary: true; onClicked: page.tryDemo() }
         }
     }
 
@@ -230,7 +269,7 @@ Flickable {
         function done() { err.text = DeviceHub.rename_device(which, field.text); if (err.text === "") close() }
         contentItem: Column {
             spacing: 8
-            Txt { text: "Name this " + nameBox.model; font.weight: Font.DemiBold; font.pixelSize: 14 }
+            Txt { text: qsTr("Name this ") + nameBox.model; font.weight: Font.DemiBold; font.pixelSize: 14 }
             TextField {
                 id: field
                 objectName: "devicerename:field"
@@ -240,10 +279,10 @@ Flickable {
                 onAccepted: nameBox.done()
             }
             Txt { id: err; objectName: "devicerename:error"; visible: text !== ""; color: page.t.danger; width: 310; wrapMode: Text.WordWrap; font.pixelSize: 12 }
-            Txt { width: 310; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim; text: "The name stays on this computer. Leave it empty to go back to " + nameBox.model + "." }
+            Txt { width: 310; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim; text: qsTr("The name stays on this computer. Leave it empty to go back to ") + nameBox.model + "." }
             Row { spacing: 8; x: 310 - width
-                PillButton { text: "Cancel"; onClicked: nameBox.close() }
-                PillButton { objectName: "devicerename:ok"; text: "Save"; primary: true; onClicked: nameBox.done() } }
+                PillButton { text: qsTr("Cancel"); onClicked: nameBox.close() }
+                PillButton { objectName: "devicerename:ok"; text: qsTr("Save"); primary: true; onClicked: nameBox.done() } }
         }
     }
 }

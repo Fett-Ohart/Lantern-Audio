@@ -15,6 +15,8 @@ GPL-3.0-or-later program (checked 2026-12-15):
 | Qt 6 (system library, not in this repo; bundled only in the AppImage) | LGPL-3.0 | Yes |
 | snow and spake2 (`crates/snow`, `crates/spake2`), Lantern Link's lock | MIT OR Apache-2.0 | Yes (either one) |
 | sha2 (`crates/sha2`), checksums for firmware backups (and used by the lock) | MIT OR Apache-2.0 | Yes (either one) |
+| nnnoiseless (`crates/nnnoiseless`), background noise removal | BSD-3-Clause | Yes (its notice is kept) |
+| SADIE II ear data (`assets/surround`), surround sound for headphones | Apache-2.0 | Yes (version 3) |
 | flate2 (`crates/flate2`), unpacks files for the firmware updater | MIT OR Apache-2.0 | Yes (either one) |
 | Every Rust library below | MIT, Apache-2.0, Unlicense, Zlib, Unicode-3.0, BSD-3-Clause | Yes (Apache-2.0 fits GPL version 3, not version 2; BSD-3-Clause keeps its notice) |
 
@@ -65,6 +67,26 @@ licenses (MIT OR Apache-2.0, Copyright (c) 2006-2009 Graydon Hoare,
 2009-2013 Mozilla Foundation, 2016 Artyom Pavlov; see
 crates/sha2/LICENSE-MIT and crates/sha2/LICENSE-APACHE, and
 crates/sha2/UPSTREAM.md). The lock's libraries use the same copy.
+
+## Background noise removal (nnnoiseless)
+
+"Remove background noise" on a channel uses nnnoiseless 0.5.2 by Joe Neeman,
+a Rust version of Xiph's RNNoise with its trained model, copied into
+`crates/nnnoiseless` (BSD-3-Clause, Copyright Joe Neeman, Mozilla,
+Jean-Marc Valin, Xiph.Org Foundation and Mark Borgerding). The license text
+is in crates/nnnoiseless/COPYING and must ship with every build; what we
+changed is in crates/nnnoiseless/UPSTREAM.md.
+
+## Surround sound for headphones (SADIE II)
+
+`assets/surround/sadie-ii-d1.f32` is a small part of the SADIE II Database by
+the AudioLab, Department of Electronic Engineering, University of York:
+measurements of how sound from 7 directions reaches the two ears of a dummy
+head. Copyright 2018, University of York, licensed under the Apache License,
+Version 2.0 (assets/surround/LICENSE-APACHE, which must ship with every
+build). Cal Armstrong, Lewis Thresh and Gavin Kearney,
+https://doi.org/10.5281/zenodo.12092466. We took 7 of its 8802 directions and
+turned them all down by the same amount; see assets/surround/UPSTREAM.md.
 
 ## Unpacking (flate2)
 
@@ -184,7 +206,7 @@ that file, the texts above and this file with Lantern Audio's own license
 | event-listener-strategy | 0.5.4 | Apache-2.0 OR MIT | https://github.com/smol-rs/event-listener-strategy |
 | fastrand | 2.5.0 | Apache-2.0 OR MIT | https://github.com/smol-rs/fastrand |
 | find-msvc-tools | 0.1.18 | MIT OR Apache-2.0 | https://github.com/rust-lang/cc-rs |
-| flate2 | 1.1.11 | MIT OR Apache-2.0 | https://github.com/rust-lang/flate2-rs |
+| flate2 | 1.1.11 | MIT OR Apache-2.0 | https://github.com/rust-lang/flate2-rs (our copy: crates/flate2) |
 | flume | 0.12.0 | Apache-2.0/MIT | https://github.com/zesterer/flume |
 | foldhash | 0.2.0 | Zlib | https://github.com/orlp/foldhash |
 | futures-core | 0.3.34 | MIT OR Apache-2.0 | https://github.com/rust-lang/futures-rs |
@@ -214,9 +236,10 @@ that file, the texts above and this file with Lantern Audio's own license
 | lock_api | 0.4.14 | MIT OR Apache-2.0 | https://github.com/Amanieu/parking_lot |
 | log | 0.4.35 | MIT OR Apache-2.0 | https://github.com/rust-lang/log |
 | memchr | 2.8.4 | Unlicense OR MIT | https://github.com/BurntSushi/memchr |
-| miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 | https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide |
+| miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 | https://github.com/Frommi/miniz_oxide |
 | nix | 0.32.0 | MIT | https://github.com/nix-rust/nix |
 | nusb | 0.2.7 | Apache-2.0 OR MIT | https://github.com/kevinmehall/nusb |
+| nnnoiseless | 0.5.2 | BSD-3-Clause | https://github.com/jneem/nnnoiseless (our copy: crates/nnnoiseless) |
 | once_cell | 1.21.4 | MIT OR Apache-2.0 | https://github.com/matklad/once_cell |
 | oneshot | 0.2.1 | MIT OR Apache-2.0 | https://github.com/faern/oneshot |
 | parking | 2.2.1 | Apache-2.0 OR MIT | https://github.com/smol-rs/parking |

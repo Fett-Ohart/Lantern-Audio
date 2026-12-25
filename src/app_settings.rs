@@ -27,9 +27,26 @@ pub mod qobject {
         #[qproperty(bool, start_in_tray)]
         #[qproperty(bool, own_title_bar)]
         #[qproperty(bool, link_lock_sound)]
+        /// Lantern Link's mutes (src/link_hub.rs): what this PC sends, and
+        /// what it plays from other PCs.
+        #[qproperty(bool, link_send_muted)]
+        #[qproperty(bool, link_receive_muted)]
         #[qproperty(QString, link_pc_name)]
         #[qproperty(bool, start_at_login)]
         #[qproperty(bool, started_at_login)]
+        /// Other programs on this PC may ask for things (src/remote.rs).
+        #[qproperty(bool, remote_control)]
+        /// Shortcut keys that work in any window (src/shortcut_keys.rs).
+        #[qproperty(bool, shortcut_keys)]
+        /// The language picked (a code, or "" for the computer's own), and
+        /// the ones there are: [{code, name}].
+        #[qproperty(QString, language)]
+        #[qproperty(QString, languages_json)]
+        /// The welcome tour was seen (or skipped).
+        #[qproperty(bool, welcome_done)]
+        /// Turn the light ring of every Mic and Studio off when Lantern
+        /// Audio closes (src/lights_out.rs). Off by default.
+        #[qproperty(bool, lights_out)]
         type AppSettings = super::AppSettingsRust;
 
         /// Write the current settings to disk.
@@ -71,6 +88,19 @@ pub struct Saved {
     /// The name Lantern Link shows other PCs at home. Empty means the
     /// neutral default ("Lantern PC"): the PC's own name is never sent.
     pub link_pc_name: String,
+    /// The welcome tour was seen (or skipped).
+    pub welcome_done: bool,
+    /// The language picked, or "" for the computer's own.
+    pub language: String,
+    /// Other programs on this PC may ask for things (off by default).
+    pub remote_control: bool,
+    /// Shortcut keys that work in any window (off by default).
+    pub shortcut_keys: bool,
+    /// Lantern Link's mutes (off by default).
+    pub link_send_muted: bool,
+    pub link_receive_muted: bool,
+    /// Light rings off when Lantern Audio closes (off by default).
+    pub lights_out: bool,
 }
 
 /// The name other PCs see when this one has none of its own.
@@ -275,8 +305,20 @@ impl Default for Saved {
             own_title_bar: true,
             link_lock_sound: true,
             link_pc_name: String::new(),
+            welcome_done: false,
+            language: String::new(),
+            remote_control: false,
+            shortcut_keys: false,
+            link_send_muted: false,
+            link_receive_muted: false,
+            lights_out: false,
         }
     }
+}
+
+/// The language picked in Settings, or "" for the computer's own.
+pub fn language() -> String {
+    settings_path().map(|p| load(&p).language).unwrap_or_default()
 }
 
 pub fn settings_path() -> Option<PathBuf> {
@@ -299,6 +341,7 @@ pub fn load(path: &Path) -> Saved {
     let pick = |key: &str, allowed: &[&str]| -> String {
         saved.get(key).and_then(|v| v.as_str()).filter(|v| allowed.contains(v)).unwrap_or(allowed[0]).to_string()
     };
+    let on = |key: &str| saved.get(key).and_then(|v| v.as_bool()).unwrap_or(false);
     let start_in_tray = saved.get("start_in_tray").and_then(|v| v.as_bool()).unwrap_or(false);
     let own_title_bar = saved.get("own_title_bar").and_then(|v| v.as_bool()).unwrap_or(true);
     let link_lock_sound = saved.get("link_lock_sound").and_then(|v| v.as_bool()).unwrap_or(true);
@@ -312,6 +355,13 @@ pub fn load(path: &Path) -> Saved {
         own_title_bar,
         link_lock_sound,
         link_pc_name,
+        welcome_done: on("welcome_done"),
+        language: saved.get("language").and_then(|v| v.as_str()).filter(|l| l.len() <= 8 && l.chars().all(|c| c.is_ascii_alphabetic() || c == '_')).unwrap_or("").to_string(),
+        remote_control: on("remote_control"),
+        shortcut_keys: on("shortcut_keys"),
+        link_send_muted: on("link_send_muted"),
+        link_receive_muted: on("link_receive_muted"),
+        lights_out: on("lights_out"),
     }
 }
 
@@ -330,10 +380,16 @@ pub fn store(path: &Path, s: &Saved) -> std::io::Result<()> {
         "own_title_bar": s.own_title_bar,
         "link_lock_sound": s.link_lock_sound,
         "link_pc_name": s.link_pc_name,
+        "welcome_done": s.welcome_done,
+        "language": s.language,
+        "remote_control": s.remote_control,
+        "shortcut_keys": s.shortcut_keys,
+        "link_send_muted": s.link_send_muted,
+        "link_receive_muted": s.link_receive_muted,
+        "lights_out": s.lights_out,
     });
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(&json)?)?;
-    std::fs::rename(&tmp, path)
+    // (It has this PC's Link name in it: this user's only.)
+    crate::profiles::write_new(path, serde_json::to_string_pretty(&json)?.as_bytes(), Some(0o600))
 }
 
 /// The demo setting to write to the file. Demo mode turned on for one run
@@ -356,6 +412,14 @@ pub struct AppSettingsRust {
     own_title_bar: bool,
     link_lock_sound: bool,
     link_pc_name: QString,
+    welcome_done: bool,
+    language: QString,
+    languages_json: QString,
+    remote_control: bool,
+    shortcut_keys: bool,
+    link_send_muted: bool,
+    link_receive_muted: bool,
+    lights_out: bool,
     /// Whether the login entry is there (src/autostart.rs). Not kept in
     /// the settings file: the entry itself is the setting.
     start_at_login: bool,
@@ -379,6 +443,14 @@ impl Default for AppSettingsRust {
             own_title_bar: saved.own_title_bar,
             link_lock_sound: saved.link_lock_sound,
             link_pc_name: QString::from(&saved.link_pc_name),
+            welcome_done: saved.welcome_done,
+            language: QString::from(&saved.language),
+            languages_json: QString::from(&serde_json::json!(crate::lang::choices().into_iter().map(|(code, name)| serde_json::json!({ "code": code, "name": name })).collect::<Vec<_>>()).to_string()),
+            remote_control: saved.remote_control,
+            shortcut_keys: saved.shortcut_keys,
+            link_send_muted: saved.link_send_muted,
+            link_receive_muted: saved.link_receive_muted,
+            lights_out: saved.lights_out,
             start_at_login: crate::autostart::is_on(),
             started_at_login: std::env::var("LANTERN_LOGIN").is_ok_and(|v| v == "1"),
         }
@@ -397,6 +469,13 @@ impl qobject::AppSettings {
             own_title_bar: *self.own_title_bar(),
             link_lock_sound: *self.link_lock_sound(),
             link_pc_name: clean_pc_name(&self.link_pc_name().to_string()),
+            welcome_done: *self.welcome_done(),
+            language: self.language().to_string(),
+            remote_control: *self.remote_control(),
+            shortcut_keys: *self.shortcut_keys(),
+            link_send_muted: *self.link_send_muted(),
+            link_receive_muted: *self.link_receive_muted(),
+            lights_out: *self.lights_out(),
         };
         if let Err(e) = store(&path, &s) {
             log::warn!("couldn't save settings to {}: {e}", path.display());
@@ -445,7 +524,7 @@ mod tests {
         let p = tmp("roundtrip");
         for t in THEMES {
             for demo in [false, true] {
-                let s = Saved { theme: t.into(), demo, ..Saved::default() };
+                let s = Saved { theme: t.into(), demo, language: "pt_BR".into(), welcome_done: demo, remote_control: !demo, shortcut_keys: demo, link_send_muted: demo, link_receive_muted: !demo, lights_out: demo, ..Saved::default() };
                 store(&p, &s).unwrap();
                 assert_eq!(load(&p), s);
             }

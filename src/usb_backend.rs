@@ -25,7 +25,7 @@
 //! USB (see [`install_sim_from_env`]). That is how the tests and the self-test
 //! check all four models without hardware.
 
-use crate::beacn_model::{self, DeviceSettings};
+use crate::beacn_model::{self, Change, DeviceSettings};
 use crate::device_api::{DeviceInfo, DeviceKind};
 use crate::hub::{Outgoing, Sent};
 use crate::mix_link::{MixInput, MixLink};
@@ -238,8 +238,9 @@ pub enum UsbEvent {
     /// A device was found, or read again. Replaces any earlier entry with
     /// the same id. A Mic or Studio that could be read brings its settings.
     Found(DeviceInfo, Option<DeviceSettings>),
-    /// A device was unplugged.
-    Gone(String),
+    /// A device was unplugged, and when that was first heard (the USB
+    /// thread may hear of it later, after reading every device, say).
+    Gone(String, Instant),
     /// The devices plugged in at the start (or at a "Look again") have all
     /// been read.
     Settled,
@@ -399,6 +400,8 @@ impl Mixes {
 /// Jobs for the USB thread, in the order they came.
 enum Work {
     Hot(HotPlugMessage),
+    /// A device was unplugged, and when the plug thread heard it.
+    Gone(DeviceLocation, Instant),
     Recheck,
     Write(Vec<Outgoing>),
     Check { id: String, try_settings: bool },
@@ -457,7 +460,12 @@ impl UsbWatcher {
             .spawn(move || {
                 while let Ok(m) = hotplug_rx.recv() {
                     let stop = matches!(m, HotPlugMessage::ThreadStopped);
-                    if forward.send(Work::Hot(m)).is_err() || stop {
+                    // Stamped now: the USB thread may be busy for a while.
+                    let w = match m {
+                        HotPlugMessage::DeviceRemoved(loc) => Work::Gone(loc, Instant::now()),
+                        m => Work::Hot(m),
+                    };
+                    if forward.send(w).is_err() || stop {
                         return;
                     }
                 }
@@ -531,11 +539,13 @@ impl UsbWatcher {
                                 on_event(UsbEvent::SecondPort(id, p));
                             }
                         }
-                        Ok(Work::Hot(HotPlugMessage::DeviceRemoved(loc))) => {
+                        // (The plug thread sends these as `Work::Gone`.)
+                        Ok(Work::Hot(HotPlugMessage::DeviceRemoved(loc))) => queued.push_front(Work::Gone(loc, Instant::now())),
+                        Ok(Work::Gone(loc, at)) => {
                             open.remove(&loc);
                             mixes.remove(&loc);
                             known.remove(&loc);
-                            on_event(UsbEvent::Gone(device_id(&loc)));
+                            on_event(UsbEvent::Gone(device_id(&loc), at));
                         }
                         Ok(Work::Hot(HotPlugMessage::ThreadStopped)) | Err(beacn_lib::flume::RecvTimeoutError::Disconnected) => {
                             on_event(UsbEvent::Stopped);
@@ -698,6 +708,50 @@ fn turned_down(asked: &Message, reply: &Message) -> bool {
     }
 }
 
+/// How long a device gets to show a change it seemed to refuse, before each
+/// look. A real Mic had taken a change (its light's sensitivity, turned
+/// quickly) that Lantern Audio had already called refused.
+const LOOK_AGAIN: [Duration; 3] = [Duration::from_millis(20), Duration::from_millis(60), Duration::from_millis(150)];
+
+/// Whether the device holds what it was asked to.
+fn holds(asked: &Message, reply: &Message) -> bool {
+    beacn_model::same_message(asked, reply)
+        || match (beacn_model::path_and_value(asked), beacn_model::path_and_value(reply)) {
+            (Some((p, a)), Some((q, b))) => p == q && matches!((a.as_f64(), b.as_f64()), (Some(a), Some(b)) if (a - b).abs() < 1e-3),
+            _ => false,
+        }
+}
+
+/// Send one change. A device that seems to have refused it is asked again
+/// before that's believed, and gets it once more. With an error comes what
+/// the device says it holds.
+fn send_one(dev: &dyn BeacnAudioDevice, c: &Change) -> Result<Message, (BeacnError, Option<Message>)> {
+    let mut held = None;
+    let mut first = None;
+    for _ in 0..2 {
+        let e = match dev.handle_message(c.message).wait() {
+            Ok(reply) => return Ok(reply),
+            Err(e) => e,
+        };
+        if is_gone(&e) {
+            return Err((e, None));
+        }
+        first.get_or_insert(e);
+        let Some(ask) = beacn_model::getter(&c.path) else { break };
+        for wait in LOOK_AGAIN {
+            std::thread::sleep(wait);
+            match dev.handle_message(ask).wait() {
+                Ok(reply) if holds(&c.message, &reply) => return Ok(reply),
+                Ok(reply) => held = Some(reply),
+                Err(e) if is_gone(&e) => return Err((e, None)),
+                // It doesn't answer at all: no use asking on and on.
+                Err(e) => return Err((e, held)),
+            }
+        }
+    }
+    Err((first.unwrap_or_else(|| BeacnError::Usb(UsbError::NotFound)), held))
+}
+
 /// Send a batch of changes, device by device. Every change gets an answer,
 /// even when the device can't be reached, so the window never waits.
 fn send_changes(
@@ -719,7 +773,7 @@ fn send_changes(
     let mut out = vec![];
     for id in ids {
         let changes: Vec<&Outgoing> = batch.iter().filter(|o| o.id == id).collect();
-        let fail_all = |why: &str| changes.iter().map(|o| Sent { seq: o.seq, path: o.change.path.clone(), result: Err(why.to_string()) }).collect();
+        let fail_all = |why: &str| changes.iter().map(|o| Sent { seq: o.seq, path: o.change.path.clone(), result: Err(why.to_string()), held: None }).collect();
         let target = known.iter().find(|(loc, t)| device_id(loc) == id && matches!(t, DeviceType::BeacnMic | DeviceType::BeacnStudio));
         if updating {
             out.push((id, fail_all(NOT_SENT_UPDATING)));
@@ -749,27 +803,29 @@ fn send_changes(
             // Setting changes are allowed only while this is held.
             let _scope = beacn_lib::guard::allow_settings();
             for c in &changes {
+                let mut held = None;
                 let result = if gone {
                     Err(NOT_SENT_GONE.to_string())
                 } else if !c.after.iter().all(|n| quiet.contains(n)) {
                     log::warn!("{id}: {} wasn't sent, because the volume couldn't be turned down first", c.change.key);
                     Err(NOT_SENT_LOUD.to_string())
                 } else {
-                    match o.dev.handle_message(c.change.message).wait() {
+                    match send_one(o.dev.as_ref(), &c.change) {
                         Ok(reply) => {
                             if turned_down(&c.change.message, &reply) {
                                 quiet.push(c.seq);
                             }
                             Ok(reply)
                         }
-                        Err(e) => {
+                        Err((e, now)) => {
                             log::warn!("{id} didn't take {}: {e}", c.change.key);
+                            held = now;
                             gone = is_gone(&e);
                             Err(if gone { NOT_SENT_GONE } else { NOT_KEPT }.to_string())
                         }
                     }
                 };
-                answers.push(Sent { seq: c.seq, path: c.change.path.clone(), result });
+                answers.push(Sent { seq: c.seq, path: c.change.path.clone(), result, held });
             }
         }
         o.used = Instant::now();
@@ -800,7 +856,7 @@ impl Drop for UsbWatcher {
 /// `mixcreate`, or `all` for one of each. A model can carry a fault after a
 /// colon, for example `mic:busy` or `studio:noperm` (also `pc2` and `pc2odd`
 /// for a Studio with a second computer on its second port, `silent`, `short`,
-/// `garbled`, `stall`, `badvalues`, `noreads`, `nochange`, firmware backup reads `fwfail`, `fwshort`, `fwflaky`, and its switch into firmware mode `fwrefuse`, `fwnoswitch`, `fwstuck`, `fwvanish`, and putting a backup back `fwwritefail`, `fwpull`, `fwpower`, `fwgarble`), or `old` for older firmware
+/// `garbled`, `stall`, `badvalues`, `noreads`, `nochange`, `slowchange`, firmware backup reads `fwfail`, `fwshort`, `fwflaky`, and its switch into firmware mode `fwrefuse`, `fwnoswitch`, `fwstuck`, `fwvanish`, and putting a backup back `fwwritefail`, `fwpull`, `fwpower`, `fwgarble`, and `forgets` for one that forgets its settings, screen and lights while the computer sleeps), or `old` for older firmware
 /// (before the headphone EQ for each ear). Simulated Mics and Studios hold
 /// every setting at its default. Returns false when the variable isn't set.
 ///
@@ -864,6 +920,7 @@ pub(crate) fn parse_sim_list(list: &str) -> Vec<beacn_lib::sim::SimSpec> {
             "badvalues" => f.bad_values = true,
             "noreads" => f.ignore_reads = true,
             "nochange" => f.ignore_changes = true,
+            "slowchange" => f.late_changes = true,
             "fwfail" => f.firmware_read_fails = true,
             "fwshort" => f.firmware_read_short = true,
             "fwflaky" => f.firmware_read_flaky = true,
@@ -875,6 +932,7 @@ pub(crate) fn parse_sim_list(list: &str) -> Vec<beacn_lib::sim::SimSpec> {
             "fwpull" => f.firmware_vanish_mid_write = true,
             "fwpower" => f.firmware_power_loss_mid_write = true,
             "fwgarble" => f.firmware_write_garbled = true,
+            "forgets" => f.forgets_on_sleep = true,
             "old" => old = true,
             other => log::warn!("LANTERN_SIM: unknown fault {other:?}"),
         }
@@ -1007,7 +1065,38 @@ pub(crate) mod tests {
         assert_eq!((d.kind, d.serial.as_str()), (DeviceKind::Mix, "SIMMIX0001"));
 
         mix.unplug();
-        assert_eq!(next_event(&rx), UsbEvent::Gone(d.id.clone()));
+        assert!(matches!(next_event(&rx), UsbEvent::Gone(id, _) if id == d.id));
+        sim::uninstall();
+    }
+
+    #[test]
+    fn an_unplug_heard_while_the_usb_thread_is_busy_keeps_when_it_happened() {
+        let _t = sim_turn();
+        let bus = sim::install();
+        let mic = bus.plug(parse_sim_list("mic").remove(0));
+        // Holds the USB thread for a while once, as reading every device
+        // again (or a device check) does.
+        let hold = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = mpsc::channel();
+        let h = hold.clone();
+        let w = UsbWatcher::start(move |e| {
+            let busy = e == UsbEvent::Settled && h.swap(false, Ordering::SeqCst);
+            let _ = tx.send(e);
+            if busy {
+                std::thread::sleep(Duration::from_millis(1500));
+            }
+        });
+        let d = found(&until_settled(&rx)).remove(0);
+        hold.store(true, Ordering::SeqCst);
+        w.recheck();
+        until_settled(&rx);
+        let unplugged = Instant::now();
+        mic.unplug();
+        let UsbEvent::Gone(id, went) = next_event(&rx) else { panic!("expected the Mic to go") };
+        let heard = Instant::now();
+        assert_eq!(id, d.id);
+        assert!(went >= unplugged, "stamped after the unplug");
+        assert!(went + Duration::from_millis(700) < heard, "stamped when it happened, not when the busy thread got to it: {:?}", heard - went);
         sim::uninstall();
     }
 
@@ -1278,6 +1367,154 @@ pub(crate) mod tests {
         sim::uninstall();
     }
 
+    /// Beacn's app puts settings of its own on the Mic as soon as it opens,
+    /// also when there's nothing to update and the Mic never leaves the bus.
+    /// They never get into the profile, and the person's go back on.
+    #[test]
+    fn what_beacns_app_changed_around_an_update_is_put_back() {
+        let _t = sim_turn();
+        let bus = sim::install();
+        let mic = bus.plug(parse_sim_list("mic").remove(0));
+        let (w, rx) = watch();
+        let mut hub = crate::hub::Hub::default();
+        let feed = |hub: &mut crate::hub::Hub| {
+            for (d, st) in found_with_settings(&until_settled(&rx)) {
+                hub.usb_found(d, st);
+            }
+        };
+        // Send what waits until nothing does, with the volume rising.
+        let send = |hub: &mut crate::hub::Hub| {
+            loop {
+                let out = hub.take_outbox();
+                if out.is_empty() && !hub.ramping() {
+                    break;
+                }
+                if !out.is_empty() {
+                    w.write(out);
+                    let (id, a) = next_sent(&rx);
+                    hub.usb_sent(&id, a);
+                }
+                hub.step_ramp();
+            }
+        };
+        feed(&mut hub);
+        let id = hub.devices()[0].id.clone();
+        for (k, v) in [("mic.gain", 17.0), ("headphones.level", -20.0), ("compressor.threshold", -28.0)] {
+            hub.write(&id, k, v).unwrap();
+        }
+        send(&mut hub);
+        let start = crate::beacn_model::default_settings(DeviceKind::Mic, mic.firmware());
+        let theirs = |k: &str, v: f64| {
+            let m = beacn_model::set_message(&start, k, v).unwrap();
+            mic.set_register(m.to_beacn_key(mic.firmware()), beacn_model::read_bytes(&m, mic.firmware()));
+        };
+        for updated in [false, true] {
+            hub.save_before_update().unwrap();
+            for (k, v) in [("mic.gain", 9.0), ("headphones.level", 0.0), ("compressor.threshold", -5.0)] {
+                theirs(k, v);
+            }
+            if updated {
+                // It restarted: gone and back.
+                hub.usb_gone(&id);
+            } else {
+                // Read again too early: still nothing goes into the profile.
+                w.recheck();
+                for (d, st) in found_with_settings(&until_settled(&rx)) {
+                    hub.usb_found(d, st);
+                }
+                assert!(hub.shown_profiles().active().values(DeviceKind::Mic).contains(&("mic.gain".into(), 17.0)));
+                let _ = hub.take_outbox();
+            }
+            hub.after_update();
+            w.recheck();
+            feed(&mut hub);
+            send(&mut hub);
+            for (k, v) in [("mic.gain", 17.0), ("headphones.level", -20.0), ("compressor.threshold", -28.0)] {
+                assert_eq!(hub.read(&id, k), Ok(v), "{k}");
+                assert!(hub.shown_profiles().active().values(DeviceKind::Mic).contains(&(k.into(), v)), "{k} in the profile");
+            }
+            assert_eq!(hub.shown_profiles().names().len(), 1, "no profile was made of what Beacn's app put on");
+            assert!(hub.take_kept().is_none() && hub.take_notice().is_none());
+            assert!(!hub.settings_waiting(), "the saved settings have done their work");
+            // The Mic itself says so too.
+            w.recheck();
+            let (_, st) = found_with_settings(&until_settled(&rx)).remove(0);
+            assert_eq!(st.unwrap().read("mic.gain"), Some(17.0));
+        }
+        // A change on the device counts as the person's again.
+        theirs("mic.gain", 11.0);
+        w.recheck();
+        feed(&mut hub);
+        assert_eq!(hub.read(&id, "mic.gain"), Ok(11.0));
+        assert!(hub.take_outbox().is_empty());
+        sim::uninstall();
+    }
+
+    #[test]
+    fn a_device_that_forgot_its_settings_in_a_sleep_gets_them_back() {
+        let _t = sim_turn();
+        let bus = sim::install();
+        let mic = bus.plug(parse_sim_list("mic:forgets").remove(0));
+        let other = bus.plug(parse_sim_list("studio").remove(0));
+        let (w, rx) = watch();
+        let mut hub = crate::hub::Hub::default();
+        let feed = |hub: &mut crate::hub::Hub, ev: Vec<UsbEvent>| {
+            for (d, st) in found_with_settings(&ev) {
+                hub.usb_found(d, st);
+            }
+        };
+        let send = |hub: &mut crate::hub::Hub| {
+            let out = hub.take_outbox();
+            let n = out.iter().map(|o| o.id.clone()).collect::<std::collections::HashSet<_>>().len();
+            w.write(out);
+            for _ in 0..n {
+                let (id, a) = next_sent(&rx);
+                hub.usb_sent(&id, a);
+            }
+        };
+        feed(&mut hub, until_settled(&rx));
+        let ids: Vec<(DeviceKind, String)> = hub.devices().into_iter().map(|d| (d.kind, d.id)).collect();
+        let id_of = |k: DeviceKind| ids.iter().find(|(kind, _)| *kind == k).unwrap().1.clone();
+        let (m, st) = (id_of(DeviceKind::Mic), id_of(DeviceKind::Studio));
+        hub.write(&m, "mic.gain", 17.0).unwrap();
+        hub.write(&m, "light.mode", 1.0).unwrap();
+        hub.write(&st, "mic.gain", 44.0).unwrap();
+        send(&mut hub);
+        // Where the simulated Mic keeps its gain.
+        let gain = {
+            let s = crate::beacn_model::default_settings(DeviceKind::Mic, mic.firmware());
+            beacn_model::set_message(&s, "mic.gain", 12.0).unwrap().to_beacn_key(mic.firmware())
+        };
+        let held = mic.register(gain);
+
+        // Asleep and awake: the Mic forgot, the Studio didn't.
+        assert_eq!(bus.sleep_and_wake(), 1);
+        assert_ne!(mic.register(gain), held, "the simulated Mic forgot its gain");
+        assert!(mic.is_plugged() && other.is_plugged(), "nothing was unplugged");
+        hub.woke();
+        w.recheck();
+        feed(&mut hub, until_settled(&rx));
+        let out = hub.take_outbox();
+        assert!(out.iter().all(|o| o.id == m), "nothing is sent to the Studio, which remembered: {out:?}");
+        let keys: Vec<&str> = out.iter().map(|o| o.change.key.as_str()).collect();
+        assert!(keys.contains(&"mic.gain") && keys.contains(&"light.mode"), "{keys:?}");
+        w.write(out);
+        let (id, a) = next_sent(&rx);
+        assert_eq!(id, m);
+        assert!(a.iter().all(|x| x.result.is_ok()), "{a:?}");
+        hub.usb_sent(&id, a);
+        assert_eq!(mic.register(gain), held, "the Mic holds its gain again");
+        // Read once more: it all stays, and nothing more is sent.
+        w.recheck();
+        feed(&mut hub, until_settled(&rx));
+        assert!(hub.take_outbox().is_empty());
+        assert_eq!(hub.read(&m, "mic.gain"), Ok(17.0));
+        assert_eq!(hub.read(&m, "light.mode"), Ok(1.0));
+        assert_eq!(hub.read(&st, "mic.gain"), Ok(44.0));
+        assert_eq!(hub.take_notice(), None);
+        sim::uninstall();
+    }
+
     #[test]
     fn older_firmware_gives_the_older_headphone_eq() {
         let _t = sim_turn();
@@ -1343,6 +1580,49 @@ pub(crate) mod tests {
                 return (id, a);
             }
         }
+    }
+
+    #[test]
+    fn a_mic_s_no_driver_mode_is_read_and_can_be_changed_through_the_guard() {
+        let _t = sim_turn();
+        let bus = sim::install();
+        let mic = bus.plug(parse_sim_list("mic").remove(0));
+        let (w, rx) = watch();
+        let (d, st) = found_with_settings(&until_settled(&rx)).remove(0);
+        let st = st.unwrap();
+        assert_eq!(st.read("mic.driverless"), Some(0.0), "off is the Mic's own way");
+        w.write(vec![change(&st, &d.id, "mic.driverless", 1.0, 1)]);
+        let (_, a) = next_sent(&rx);
+        assert!(a[0].result.is_ok(), "{a:?}");
+        let key = beacn_model::sim_register_for(DeviceKind::Mic, st.firmware, "mic.driverless", 1.0).unwrap().0;
+        assert_eq!(mic.register(key), Some([0, 0, 0, 0]), "the compliance mode");
+        assert!(mic.sent().iter().all(|p| beacn_lib::guard::classify(p) != beacn_lib::guard::PacketClass::Unknown));
+        w.write(vec![change(&st, &d.id, "mic.driverless", 0.0, 2)]);
+        assert!(next_sent(&rx).1[0].result.is_ok());
+        assert_eq!(mic.register(key), Some([2, 0, 0, 0]), "the Mic's own mode again");
+        sim::uninstall();
+        // Firmware before 1.2.0.188 doesn't have it.
+        let before = beacn_lib::version::VersionNumber(1, 2, 0, 100);
+        assert!(!beacn_model::has_key(DeviceKind::Mic, before, "mic.driverless"));
+        assert!(beacn_model::has_key(DeviceKind::Mic, beacn_lib::MIC_CLASS_COMPLIANT_VERSION, "mic.driverless"));
+        assert!(!beacn_model::has_key(DeviceKind::Studio, beacn_lib::MIC_CLASS_COMPLIANT_VERSION, "mic.driverless"));
+    }
+
+    /// What's queued when the app closes still goes out: dropping the
+    /// watcher waits for it (the light rings at closing, src/lights_out.rs).
+    #[test]
+    fn a_change_queued_as_the_app_closes_still_reaches_the_device() {
+        let _t = sim_turn();
+        let bus = sim::install();
+        let mic = bus.plug(parse_sim_list("mic").remove(0));
+        let (w, rx) = watch();
+        let (d, st) = found_with_settings(&until_settled(&rx)).remove(0);
+        let st = st.unwrap();
+        w.write(vec![change(&st, &d.id, "light.brightness", 0.0, 1)]);
+        drop(w);
+        let key = beacn_model::sim_register_for(DeviceKind::Mic, st.firmware, "light.brightness", 0.0).unwrap();
+        assert_eq!(mic.register(key.0), Some(key.1), "the ring is dark");
+        sim::uninstall();
     }
 
     #[test]
@@ -1433,7 +1713,7 @@ pub(crate) mod tests {
         let mut back = None;
         while back.is_none() || answered.is_none() || !gone {
             match next_event(&rx) {
-                UsbEvent::Gone(id) => {
+                UsbEvent::Gone(id, _) => {
                     assert_eq!(id, mic.id, "only the Mic left");
                     gone = true;
                 }
@@ -1453,6 +1733,31 @@ pub(crate) mod tests {
         assert!(bus.devices().iter().any(|x| x.is_plugged() && x.serial() == studio.serial));
         sim::uninstall();
         SimUsb::forget_all();
+    }
+
+    /// A change that shows only a moment later isn't called refused, and with
+    /// one that is refused comes what the device holds.
+    #[test]
+    fn a_change_the_mic_shows_late_counts_as_taken() {
+        let _t = sim_turn();
+        for (spec, taken) in [("mic:slowchange", true), ("mic:nochange", false)] {
+            let bus = sim::install();
+            bus.plug(parse_sim_list(spec).remove(0));
+            let (w, rx) = watch();
+            let (d, st) = found_with_settings(&until_settled(&rx)).remove(0);
+            let st = st.unwrap();
+            let asked = change(&st, &d.id, "light.meter_sensitivity", 10.0, 1);
+            let message = asked.change.message;
+            w.write(vec![asked]);
+            let (_, a) = next_sent(&rx);
+            assert_eq!(a[0].result.is_ok(), taken, "{a:?}");
+            if taken {
+                assert!(holds(&message, a[0].result.as_ref().unwrap()));
+            } else {
+                assert!(a[0].held.as_ref().is_some_and(|h| !holds(&message, h)), "{a:?}");
+            }
+            sim::uninstall();
+        }
     }
 
     /// A change that could be loud goes out only after the device has really
@@ -1567,7 +1872,7 @@ pub(crate) mod tests {
         dev.set_faults(Faults::default());
         // Unplugged: the answer comes even though there's no device.
         dev.unplug();
-        assert_eq!(next_event(&rx), UsbEvent::Gone(d.id.clone()));
+        assert!(matches!(next_event(&rx), UsbEvent::Gone(id, _) if id == d.id));
         w.write(vec![change(&st, &d.id, "mic.gain", 11.0, 2)]);
         let (_, a) = next_sent(&rx);
         assert_eq!(a[0].result.as_ref().err().map(String::as_str), Some(NOT_SENT_GONE));

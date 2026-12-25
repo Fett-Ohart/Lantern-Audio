@@ -27,7 +27,7 @@ Item {
     width: 18; height: 18
     activeFocusOnTab: true
     Accessible.role: Accessible.Button
-    Accessible.name: "What's this?"
+    Accessible.name: qsTr("What's this?")
     Accessible.description: text
 
     // A second click (or Space) closes it, even with the pointer still on it.

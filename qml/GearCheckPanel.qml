@@ -36,30 +36,30 @@ Panel {
         x: 18; y: 16; spacing: 10; width: parent.width - 36
         Row {
             spacing: 8
-            Txt { text: "Check this device"; font.pixelSize: 16; font.weight: Font.DemiBold }
+            Txt { text: qsTr("Check this device"); font.pixelSize: 16; font.weight: Font.DemiBold }
             Info { objectName: "gearcheckinfo"; anchors.verticalCenter: parent.verticalCenter
                 name: "Check this device"
-                text: "Looking reads every setting twice and changes nothing. Trying each setting moves most of them one small step and puts them straight back. The lights may flicker. What you hear of your own voice goes quiet meanwhile and comes back gently. Your headphones are never made louder, and firmware is never touched." }
+                text: qsTr("Looking reads every setting twice and changes nothing. Trying each setting moves most of them one small step and puts them straight back. The lights may flicker. What you hear of your own voice goes quiet meanwhile and comes back gently. Your headphones are never made louder, and firmware is never touched.") }
         }
         Txt { width: parent.width; wrapMode: Text.WordWrap; color: panel.t.dim; font.pixelSize: 12
-            text: "Lantern Audio tries the device by itself and tells you how it went. Start with a look, which changes nothing." }
+            text: qsTr("Lantern Audio tries the device by itself and tells you how it went. Start with a look, which changes nothing.") }
         Row {
             spacing: 10; visible: !panel.running
-            PillButton { objectName: "gearlook"; text: "Look only"; primary: !panel.looked; enabled: !DeviceHub.checking && !DeviceHub.ramping && !FirmwareBackup.busy && !FirmwareUpdate.busy; onClicked: panel.start(false) }
-            PillButton { objectName: "geartry"; text: "Try each setting"; primary: panel.looked; enabled: panel.looked && !DeviceHub.checking && !DeviceHub.ramping && !FirmwareBackup.busy && !FirmwareUpdate.busy; onClicked: panel.start(true) }
+            PillButton { objectName: "gearlook"; text: qsTr("Look only"); primary: !panel.looked; enabled: !DeviceHub.checking && !DeviceHub.ramping && !FirmwareBackup.busy && !FirmwareUpdate.busy; onClicked: panel.start(false) }
+            PillButton { objectName: "geartry"; text: qsTr("Try each setting"); primary: panel.looked; enabled: panel.looked && !DeviceHub.checking && !DeviceHub.ramping && !FirmwareBackup.busy && !FirmwareUpdate.busy; onClicked: panel.start(true) }
         }
         Rectangle {
             objectName: "gearbar"
             visible: panel.running; width: parent.width; height: 6; radius: 3; color: panel.t.track
             Accessible.role: Accessible.ProgressBar
-            Accessible.name: "Checking the device"
+            Accessible.name: qsTr("Checking the device")
             Rectangle { width: Math.max(6, parent.width * DeviceHub.check_progress); height: parent.height; radius: 3; color: panel.t.accent }
         }
         Row {
             visible: panel.running; spacing: 10
             Txt { anchors.verticalCenter: parent.verticalCenter; color: panel.t.dim; font.pixelSize: 12
-                text: panel.trying ? "Trying each setting and putting it back…" : "Reading every setting…" }
-            PillButton { objectName: "gearstop"; text: "Stop"; onClicked: DeviceHub.stop_check() }
+                text: panel.trying ? qsTr("Trying each setting and putting it back…") : qsTr("Reading every setting…") }
+            PillButton { objectName: "gearstop"; text: qsTr("Stop"); onClicked: DeviceHub.stop_check() }
         }
         Txt { objectName: "gearsummary"; visible: panel.done; width: parent.width; wrapMode: Text.WordWrap
             text: DeviceHub.check_summary; color: DeviceHub.check_good ? panel.t.text : panel.t.danger }

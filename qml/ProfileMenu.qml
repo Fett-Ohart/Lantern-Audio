@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Lantern Audio contributors
 // The profile picker on the Mixer page: the list of profiles, and a button
-// with everything else (new, rename, delete, back up, restore).
+// with everything else (new, rename, delete, back up, restore). A profile
+// that isn't in use can be deleted from the list of the others without
+// putting it on the devices first.
 import QtQuick
 import QtQuick.Controls.Basic
 import LanternAudio
@@ -22,6 +24,7 @@ Item {
     readonly property alias menuPopup: menu
     readonly property alias namePopup: nameBox
     readonly property alias deletePopup: confirmDelete
+    readonly property alias othersPopup: othersBox
     readonly property alias notePopup: notePop
     readonly property alias snapPopup: snapBox
 
@@ -48,7 +51,7 @@ Item {
         MouseArea { id: gearArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.openMenu(false) }
         activeFocusOnTab: true
         Accessible.role: Accessible.Button
-        Accessible.name: "Manage profiles"
+        Accessible.name: qsTr("Manage profiles")
         Accessible.onPressAction: root.openMenu(true)
         Keys.onSpacePressed: root.openMenu(true)
         Keys.onReturnPressed: root.openMenu(true)
@@ -97,13 +100,14 @@ Item {
             Repeater {
                 id: menuItems
                 model: [
-                    { id: "new", text: "New profile…" },
-                    { id: "rename", text: "Rename “" + root.active + "”…" },
-                    { id: "delete", text: "Delete “" + root.active + "”", off: root.names.length < 2 },
-                    { id: "snap", text: "Save a snapshot…" },
-                    { id: "back", text: "Go back to a snapshot…", off: root.snaps.length === 0 },
-                    { id: "backup", text: "Back up all profiles…", off: DeviceHub.demo },
-                    { id: "restore", text: "Restore from a backup…", off: DeviceHub.demo }
+                    { id: "new", text: qsTr("New profile…") },
+                    { id: "rename", text: qsTr("Rename “") + root.active + "”…" },
+                    { id: "delete", text: qsTr("Delete “") + root.active + "”", off: root.names.length < 2 },
+                    { id: "deleteother", text: qsTr("Delete another profile…"), off: root.names.length < 2 },
+                    { id: "snap", text: qsTr("Save a snapshot…") },
+                    { id: "back", text: qsTr("Go back to a snapshot…"), off: root.snaps.length === 0 },
+                    { id: "backup", text: qsTr("Back up all profiles…"), off: DeviceHub.demo },
+                    { id: "restore", text: qsTr("Restore from a backup…"), off: DeviceHub.demo }
                 ]
                 Rectangle {
                     id: menuItem
@@ -140,19 +144,20 @@ Item {
             Txt {
                 visible: DeviceHub.demo; width: 248; leftPadding: 10; rightPadding: 10; topPadding: 4
                 wrapMode: Text.WordWrap; font.pixelSize: 11; color: root.t.dim
-                text: "Demo mode has its own pretend profiles. Turn it off to back up your own."
+                text: qsTr("Demo mode has its own pretend profiles. Turn it off to back up your own.")
             }
         }
     }
 
     function choose(what) {
         menu.close()
-        if (what === "new") { nameBox.ask("new", "New profile", "It starts as a copy of “" + active + "”.", "") }
-        else if (what === "rename") { nameBox.ask("rename", "Rename profile", "", active) }
-        else if (what === "delete") { confirmDelete.open() }
+        if (what === "new") { nameBox.ask("new", qsTr("New profile"), qsTr("It starts as a copy of “") + active + "”.", "") }
+        else if (what === "rename") { nameBox.ask("rename", qsTr("Rename profile"), "", active) }
+        else if (what === "delete") { confirmDelete.ask(root.active) }
+        else if (what === "deleteother") { othersBox.open() }
         else if (what === "snap") {
             const today = new Date()
-            nameBox.ask("snap", "Save a snapshot", "It keeps “" + active + "” as it is right now, so you can try things and go back.",
+            nameBox.ask("snap", qsTr("Save a snapshot"), qsTr("It keeps “") + active + qsTr("” as it is right now, so you can try things and go back."),
                         Qt.locale().toString(today, "MMM d, ") + Qt.locale().toString(today, Qt.locale().timeFormat(Locale.ShortFormat)))
         }
         else if (what === "back") { snapBox.open() }
@@ -199,8 +204,8 @@ Item {
             // Right-aligned, in reading order, so Tab goes left to right.
             Row {
                 spacing: 8; x: 290 - width
-                PillButton { text: "Cancel"; onClicked: nameBox.close() }
-                PillButton { objectName: "profilename:ok"; text: nameBox.mode === "new" ? "Create" : nameBox.mode === "snap" ? "Save" : "Rename"; primary: true; onClicked: nameBox.done() }
+                PillButton { text: qsTr("Cancel"); onClicked: nameBox.close() }
+                PillButton { objectName: "profilename:ok"; text: nameBox.mode === "new" ? qsTr("Create") : nameBox.mode === "snap" ? qsTr("Save") : qsTr("Rename"); primary: true; onClicked: nameBox.done() }
             }
         }
     }
@@ -209,20 +214,77 @@ Item {
     Popup {
         id: confirmDelete
         objectName: "profiledelete"
+        // The profile to delete: the one in use, or another one.
+        property string target: ""
+        function ask(name) { target = name; open() }
         x: root.width - width; y: -height - 6; width: 320; padding: 14
         modal: true; focus: true
         background: Rectangle { radius: Math.min(root.t.radius, 10); color: root.t.light ? root.t.panel : root.t.bg2; border.color: root.t.border }
         contentItem: Column {
             spacing: 10
-            Txt { text: "Delete “" + root.active + "”?"; font.weight: Font.DemiBold; font.pixelSize: 14; width: 290; elide: Text.ElideRight }
-            Txt { text: "Its settings are gone for good, and your devices switch to “" + (root.names.find(n => n !== root.active) || "") + "”."; color: root.t.dim; width: 290; wrapMode: Text.WordWrap; font.pixelSize: 12 }
+            Txt { text: qsTr("Delete “") + confirmDelete.target + "”?"; font.weight: Font.DemiBold; font.pixelSize: 14; width: 290; elide: Text.ElideRight }
+            Txt {
+                objectName: "profiledelete:text"
+                // Deleting the one in use goes to the first one left (src/profiles.rs).
+                text: confirmDelete.target === root.active
+                    ? qsTr("Its settings are gone for good, and your devices switch to “") + (root.names.find(n => n !== root.active) || "") + "”."
+                    : qsTr("Its settings are gone for good. Nothing changes on your devices.")
+                color: root.t.dim; width: 290; wrapMode: Text.WordWrap; font.pixelSize: 12
+            }
             Row {
                 spacing: 8; x: 290 - width
-                PillButton { objectName: "profiledelete:keep"; text: "Keep it"; onClicked: confirmDelete.close() }
-                PillButton { objectName: "profiledelete:ok"; text: "Delete"; primary: true
-                    onClicked: { confirmDelete.close(); if (!DeviceHub.delete_profile(root.active)) root.say(DeviceHub.profile_message) } }
+                PillButton { objectName: "profiledelete:keep"; text: qsTr("Keep it"); onClicked: confirmDelete.close() }
+                PillButton { objectName: "profiledelete:ok"; text: qsTr("Delete"); primary: true
+                    onClicked: { confirmDelete.close(); if (!DeviceHub.delete_profile(confirmDelete.target)) root.say(DeviceHub.profile_message) } }
             }
         }
+    }
+
+    // The profiles not in use, to delete one without putting it on the
+    // devices first.
+    Popup {
+        id: othersBox
+        objectName: "profileothers"
+        readonly property var others: root.names.filter(n => n !== root.active)
+        x: root.width - width; y: -height - 6; width: 320; padding: 14
+        modal: true; focus: true
+        background: Rectangle { radius: Math.min(root.t.radius, 10); color: root.t.light ? root.t.panel : root.t.bg2; border.color: root.t.border }
+        function remove(name) { close(); confirmDelete.ask(name) }
+        contentItem: Column {
+            spacing: 8
+            Txt { text: qsTr("Delete another profile"); font.weight: Font.DemiBold; font.pixelSize: 14 }
+            Txt { text: qsTr("The profile you're using stays on your devices."); color: root.t.dim; width: 292; wrapMode: Text.WordWrap; font.pixelSize: 12 }
+            Flickable {
+                id: othersView
+                width: 292; height: Math.min(contentHeight, 236)
+                contentWidth: width; contentHeight: othersList.height
+                clip: true; boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar { policy: othersView.contentHeight > othersView.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
+                Column {
+                    id: othersList
+                    width: 280; spacing: 4
+                    Repeater {
+                        id: otherRows
+                        model: othersBox.others
+                        Rectangle {
+                            id: otherRow
+                            required property var modelData
+                            readonly property string name: modelData
+                            readonly property alias deleteButton: dropOther
+                            width: othersList.width; height: 38; radius: 6; color: root.t.panel2
+                            Txt { x: 10; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 94; elide: Text.ElideRight
+                                text: otherRow.modelData; font.pixelSize: 13 }
+                            PillButton { id: dropOther; text: qsTr("Delete"); height: 28; width: 64
+                                anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
+                                Accessible.name: qsTr("Delete the profile ") + otherRow.modelData
+                                onClicked: othersBox.remove(otherRow.modelData) }
+                        }
+                    }
+                }
+            }
+            PillButton { objectName: "profileothers:close"; text: qsTr("Close"); x: 292 - width; onClicked: othersBox.close() }
+        }
+        readonly property alias rows: otherRows
     }
 
     // The active profile's snapshots, to go back to or delete.
@@ -237,8 +299,8 @@ Item {
         function back(name) { close(); DeviceHub.go_back(name); root.say(DeviceHub.profile_message) }
         contentItem: Column {
             spacing: 8
-            Txt { text: "Go back to a snapshot"; font.weight: Font.DemiBold; font.pixelSize: 14 }
-            Txt { text: "Your devices change to match. What you have now is kept as a snapshot too."; color: root.t.dim; width: 332; wrapMode: Text.WordWrap; font.pixelSize: 12 }
+            Txt { text: qsTr("Go back to a snapshot"); font.weight: Font.DemiBold; font.pixelSize: 14 }
+            Txt { text: qsTr("Your devices change to match. What you have now is kept as a snapshot too."); color: root.t.dim; width: 332; wrapMode: Text.WordWrap; font.pixelSize: 12 }
             Flickable {
                 id: snapView
                 width: 332; height: Math.min(contentHeight, 236)
@@ -266,11 +328,11 @@ Item {
                             }
                             Row {
                                 anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; spacing: 6
-                                PillButton { id: goBack; text: "Go back"; height: 28; width: 76
-                                    Accessible.name: "Go back to " + snapRow.modelData.name
+                                PillButton { id: goBack; text: qsTr("Go back"); height: 28; width: 76
+                                    Accessible.name: qsTr("Go back to ") + snapRow.modelData.name
                                     onClicked: snapBox.back(snapRow.modelData.name) }
-                                PillButton { id: drop; text: "Delete"; height: 28; width: 64
-                                    Accessible.name: "Delete the snapshot " + snapRow.modelData.name
+                                PillButton { id: drop; text: qsTr("Delete"); height: 28; width: 64
+                                    Accessible.name: qsTr("Delete the snapshot ") + snapRow.modelData.name
                                     // The row goes away: keep keyboard focus in the box.
                                     onClicked: snapBox.remove(snapRow.modelData.name) }
                             }
@@ -278,7 +340,7 @@ Item {
                     }
                 }
             }
-            PillButton { id: closeSnaps; objectName: "snapshots:close"; text: "Close"; x: 332 - width; onClicked: snapBox.close() }
+            PillButton { id: closeSnaps; objectName: "snapshots:close"; text: qsTr("Close"); x: 332 - width; onClicked: snapBox.close() }
         }
         readonly property alias rows: snapRows
     }

@@ -20,6 +20,8 @@ pub mod qobject {
         #[qml_element]
         #[qproperty(bool, fps_meter)]
         #[qproperty(bool, selftest)]
+        /// The self-test only looks at a translation (tools/lang/check.sh).
+        #[qproperty(bool, lang_check)]
         #[qproperty(QString, shot_dir)]
         type Diagnostics = super::DiagnosticsRust;
 
@@ -68,6 +70,11 @@ pub mod qobject {
         #[qinvokable]
         fn key(self: &Diagnostics, key: i32) -> bool;
 
+        /// The details for a bug report about anything in the app, from
+        /// what the window knows (JSON; see src/app_report.rs).
+        #[qinvokable]
+        fn app_report(self: &Diagnostics, facts: &QString) -> QString;
+
         /// The label of a test build ("Mic test 1"), or "" for a release.
         #[qinvokable]
         fn build_label(self: &Diagnostics) -> QString;
@@ -94,6 +101,7 @@ use std::io::Write;
 pub struct DiagnosticsRust {
     fps_meter: bool,
     selftest: bool,
+    lang_check: bool,
     shot_dir: QString,
 }
 
@@ -103,12 +111,18 @@ impl Default for DiagnosticsRust {
         Self {
             fps_meter: on("LANTERN_FPS_METER"),
             selftest: on("LANTERN_SELFTEST"),
+            lang_check: on("LANTERN_SELFTEST") && std::env::var_os("LANTERN_LANG_FILE").is_some(),
             shot_dir: QString::from(&std::env::var("LANTERN_SHOT_DIR").unwrap_or_default()),
         }
     }
 }
 
 impl qobject::Diagnostics {
+    pub fn app_report(&self, facts: &QString) -> QString {
+        let facts = serde_json::from_str(&facts.to_string()).unwrap_or_default();
+        QString::from(&crate::app_report::compose(&crate::version_text(), &crate::app_report::Computer::read(), &facts))
+    }
+
     pub fn build_label(&self) -> QString {
         QString::from(crate::build_label())
     }

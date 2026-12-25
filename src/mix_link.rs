@@ -65,6 +65,9 @@ struct Wanted {
     /// By part of the screen, so a part sent again replaces what was
     /// waiting; parts with a lower number are sent first.
     pictures: BTreeMap<u8, Picture>,
+    /// The device forgot what it showed (the computer slept): turn its
+    /// screen on and send the whole look again.
+    again: bool,
     close: bool,
     closed: bool,
 }
@@ -74,6 +77,14 @@ pub struct MixOut {
     /// Different for every connection, so a device plugged in again is
     /// known to need everything sent afresh.
     pub generation: u64,
+    /// Goes up each time the device is to be sent everything again on the
+    /// same connection (see [`MixOut::start_over`]).
+    rounds: AtomicU64,
+    /// Knob turns heard sooner than [`FIRST_TURNS`] after this are left
+    /// out. Set when the connection opens and again by
+    /// [`MixOut::start_over`], since a Mix may have saved up turns made
+    /// while the computer slept.
+    listen_from: Mutex<Instant>,
     wanted: Mutex<Wanted>,
     changed: Condvar,
     device: Weak<Box<dyn BeacnControlDevice>>,
@@ -86,7 +97,14 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 impl MixOut {
     fn new(device: &Device) -> MixOut {
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        MixOut { generation: NEXT.fetch_add(1, Ordering::Relaxed), wanted: Mutex::default(), changed: Condvar::new(), device: Arc::downgrade(device) }
+        MixOut {
+            generation: NEXT.fetch_add(1, Ordering::Relaxed),
+            rounds: AtomicU64::new(0),
+            listen_from: Mutex::new(Instant::now()),
+            wanted: Mutex::default(),
+            changed: Condvar::new(),
+            device: Arc::downgrade(device),
+        }
     }
 
     /// Change how the lights and screen are set.
@@ -105,6 +123,34 @@ impl MixOut {
     pub fn show(&self, part: u8, picture: Picture) {
         lock(&self.wanted).pictures.insert(part, picture);
         self.changed.notify_all();
+    }
+
+    /// The device may have forgotten its screen and lights (the computer
+    /// slept and woke): send it everything again. Pictures come from whoever
+    /// draws them, who sees [`MixOut::round`] change.
+    /// Knob turns heard in the first moments after are left out again.
+    pub fn start_over(&self) {
+        *lock(&self.listen_from) = Instant::now();
+        let mut w = lock(&self.wanted);
+        w.again = true;
+        self.rounds.fetch_add(1, Ordering::SeqCst);
+        drop(w);
+        self.changed.notify_all();
+    }
+
+    /// True in the first moments after opening or starting over, when a
+    /// knob turn may be one the device saved up.
+    fn too_soon_for_turns(&self) -> bool {
+        // Also from the moment the computer wakes: the connection only
+        // starts over once things have settled, and turns the Mix saved up
+        // while it slept may come before that.
+        lock(&self.listen_from).elapsed() < FIRST_TURNS || just_woke(&crate::wake::latest_sleep())
+    }
+
+    /// Which connection this is and how often it started over: when it
+    /// changes, everything has to be sent again.
+    pub fn round(&self) -> (u64, u64) {
+        (self.generation, self.rounds.load(Ordering::SeqCst))
     }
 
     /// Leave out a picture still waiting for this part.
@@ -153,6 +199,12 @@ static OPEN: Mutex<BTreeMap<String, Arc<MixOut>>> = Mutex::new(BTreeMap::new());
 /// Turns of a knob heard this soon after opening are left out.
 pub const FIRST_TURNS: Duration = Duration::from_millis(900);
 
+/// Woken so lately that the Mix connection hasn't started over yet (it
+/// waits for things to settle first), or only just has.
+fn just_woke(s: &crate::wake::Sleep) -> bool {
+    s.woke.is_some_and(|w| w.elapsed() < crate::wake::SETTLE + FIRST_TURNS)
+}
+
 /// Held while a device is being opened, so letting go of them all can't miss
 /// one that's halfway.
 static OPENING: Mutex<()> = Mutex::new(());
@@ -172,6 +224,13 @@ pub fn let_go_of_all() -> bool {
     all.iter().for_each(|o| o.ask_to_close());
     // Every one is waited for, even after one that wouldn't close.
     all.iter().filter(|o| !o.wait_closed()).count() == 0
+}
+
+/// Every open Mix starts over (see [`MixOut::start_over`]). How many.
+pub fn start_over_all() -> usize {
+    let all: Vec<Arc<MixOut>> = lock(&OPEN).values().cloned().collect();
+    all.iter().for_each(|o| o.start_over());
+    all.len()
 }
 
 /// An open Mix. Dropping it closes the device, screen and lights off.
@@ -197,13 +256,14 @@ impl MixLink {
         let dev = open_controller(loc.clone(), Some(input_tx), health_tx).wait()?;
         let (serial, firmware) = (dev.get_serial(), dev.get_version().to_string());
         let out = Arc::new(MixOut::new(&dev));
+        let listening = out.clone();
         let _ = std::thread::Builder::new().name("lantern-mix-in".into()).spawn(move || {
-            let woke = Instant::now();
             // Ends when the device closes.
             for i in input_rx.iter() {
                 // Nobody knows if a Mix adds up turns made while nothing was
-                // listening. Turned up a lot then, it would jump loud now.
-                if matches!(i, Interactions::DialChanged(..)) && woke.elapsed() < FIRST_TURNS {
+                // listening (before it opened, or while the computer slept).
+                // Turned up a lot then, it would jump loud now.
+                if matches!(i, Interactions::DialChanged(..)) && listening.too_soon_for_turns() {
                     log::debug!("left out a turn from before the Mix was ready");
                     continue;
                 }
@@ -296,15 +356,66 @@ fn next_message(w: &mut Wanted, sent: &mut Look) -> Option<(Option<u8>, Message)
     w.pictures.pop_first().map(|(part, p)| (Some(part), Message::Image(p.x, p.y, p.jpeg)))
 }
 
+/// Tries of each part's picture that didn't get through, and of the rest
+/// of the look: counted apart, so failed pings never use them up.
+#[derive(Default)]
+struct Retries {
+    pictures: BTreeMap<u8, u8>,
+    look: u8,
+}
+
+#[derive(Debug, PartialEq)]
+enum Retry {
+    Picture(u8),
+    Look,
+    No,
+}
+
+/// A few more tries each, then it's left until it changes or the
+/// connection starts over.
+const TRIES: u8 = 4;
+
+impl Retries {
+    fn is_look(part: Option<u8>, m: &Message) -> bool {
+        part.is_none() && !matches!(m, Message::KeepAlive | Message::Enabled(_) | Message::Image(..))
+    }
+    fn went(&mut self, part: Option<u8>, m: &Message) {
+        if let Some(part) = part {
+            self.pictures.remove(&part);
+        } else if Self::is_look(part, m) {
+            self.look = 0;
+        }
+    }
+    fn failed(&mut self, part: Option<u8>, m: &Message) -> Retry {
+        match part {
+            Some(part) if matches!(m, Message::Image(..)) => {
+                let n = self.pictures.entry(part).or_insert(0);
+                *n += 1;
+                if *n < TRIES { Retry::Picture(part) } else { Retry::No }
+            }
+            _ if Self::is_look(part, m) && self.look + 1 < TRIES => {
+                self.look += 1;
+                Retry::Look
+            }
+            _ => Retry::No,
+        }
+    }
+}
+
 fn send_loop(dev: Device, out: &MixOut, health: &Receiver<()>, id: &str) {
     let mut sent = Look::default();
     let mut pinged = Instant::now();
-    let mut failed = 0;
+    let mut tries = Retries::default();
     loop {
         let next = {
             let mut w = lock(&out.wanted);
             if w.close {
                 Next::Close
+            } else if std::mem::take(&mut w.again) {
+                // Its screen first, so it's on before any picture; the rest
+                // of the look follows, as nothing of it counts as sent.
+                sent = Look::default();
+                Next::Send(None, Message::Enabled(true))
             } else if let Some((part, m)) = next_message(&mut w, &mut sent) {
                 Next::Send(part, m)
             } else if pinged.elapsed() >= PING_EVERY {
@@ -330,18 +441,22 @@ fn send_loop(dev: Device, out: &MixOut, health: &Receiver<()>, id: &str) {
         };
         let again = message.clone();
         match dev.handle_message(message).wait() {
-            Ok(_) => failed = 0,
+            Ok(_) => tries.went(part, &again),
             Err(e) => {
-                // A picture that didn't get through is tried a few more
-                // times, unless a newer one for that part is waiting.
-                // Anything else means the device's thread has ended, and
-                // `health` will say so.
+                // A picture or a part of the look that didn't get through is
+                // tried a few more times (a picture unless a newer one for
+                // that part is waiting). Anything else means the device's
+                // thread has ended, and `health` will say so.
                 log::debug!("{id} didn't take a change: {e}");
-                failed += 1;
-                if failed < 4
-                    && let (Some(part), Message::Image(x, y, jpeg)) = (part, again)
-                {
-                    lock(&out.wanted).pictures.entry(part).or_insert(Picture { x, y, jpeg });
+                match tries.failed(part, &again) {
+                    Retry::Picture(part) => {
+                        if let Message::Image(x, y, jpeg) = again {
+                            lock(&out.wanted).pictures.entry(part).or_insert(Picture { x, y, jpeg });
+                        }
+                    }
+                    // Nothing of the look counts as sent: it all goes again.
+                    Retry::Look => sent = Look::default(),
+                    Retry::No => {}
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
@@ -359,6 +474,39 @@ fn send_loop(dev: Device, out: &MixOut, health: &Receiver<()>, id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A picture or a light that didn't get through is tried again, each
+    /// counted on its own: failed pings never use up a picture's tries.
+    #[test]
+    fn what_didnt_get_through_is_tried_again_on_its_own_count() {
+        let mut r = Retries::default();
+        let pic = || Message::Image(0, 0, std::sync::Arc::new(vec![1]));
+        for _ in 0..10 {
+            assert_eq!(r.failed(None, &Message::KeepAlive), Retry::No);
+        }
+        assert_eq!(r.failed(Some(2), &pic()), Retry::Picture(2), "pings didn't use its tries");
+        assert_eq!(r.failed(Some(3), &pic()), Retry::Picture(3));
+        assert_eq!(r.failed(None, &Message::ButtonBrightness(5)), Retry::Look, "a light goes again too");
+        assert_eq!(r.failed(Some(2), &pic()), Retry::Picture(2));
+        assert_eq!(r.failed(Some(2), &pic()), Retry::Picture(2));
+        assert_eq!(r.failed(Some(2), &pic()), Retry::No, "then it's left");
+        r.went(Some(2), &pic());
+        assert_eq!(r.failed(Some(2), &pic()), Retry::Picture(2), "a new count once one got through");
+    }
+
+    /// Knob turns from the first seconds after a wake are left out until
+    /// the connection has started over and settled.
+    #[test]
+    fn turns_right_after_a_wake_are_left_out() {
+        use crate::wake::Sleep;
+        let now = Instant::now();
+        assert!(!just_woke(&Sleep { began: None, woke: None }));
+        assert!(just_woke(&Sleep { began: None, woke: Some(now) }));
+        assert!(just_woke(&Sleep { began: None, woke: now.checked_sub(Duration::from_secs(3)) }));
+        if let Some(long_ago) = now.checked_sub(crate::wake::SETTLE + FIRST_TURNS + Duration::from_secs(1)) {
+            assert!(!just_woke(&Sleep { began: None, woke: Some(long_ago) }));
+        }
+    }
     use crate::usb_backend::tests::sim_turn;
     use beacn_lib::controller::Buttons;
     use beacn_lib::manager::DeviceType;
@@ -431,6 +579,64 @@ mod tests {
         assert!(!dev.is_claimed() && !m.locked_up);
         assert!(!m.screen_on && m.button_brightness == 0, "left dark");
         assert!(super::out("usb:test").is_none());
+        sim::uninstall();
+    }
+
+    #[test]
+    fn a_mix_that_forgot_its_screen_in_a_sleep_is_sent_it_all_again() {
+        let _t = sim_turn();
+        sim::install();
+        let spec = SimSpec::new(DeviceType::BeacnMix).faults(Faults { forgets_on_sleep: true, ..Faults::default() });
+        let (dev, link, _rx) = open(spec);
+        let out = out("usb:test").unwrap();
+        let mut look = Look { screen: Some(60), dim_secs: Some(0), buttons: Some(5), ..Look::default() };
+        look.lights[1] = Some([9, 8, 7]);
+        out.set_look(look);
+        let jpeg = block(0x20c040, 200, 416);
+        out.show(1, Picture { x: 200, y: 0, jpeg: jpeg.clone() });
+        let shown = || {
+            let m = dev.mix();
+            m.screen_on && m.brightness == 60 && m.button_brightness == 5 && m.lights[1] == [9, 8, 7] && m.pixel(300, 100) != [0; 3]
+        };
+        until("the look and the picture", shown);
+        let round = out.round();
+        assert_eq!(sim::current().unwrap().sleep_and_wake(), 1);
+        assert!(!shown(), "dark after the sleep");
+        // The same look again changes nothing by itself: it counts as sent.
+        out.set_look(look);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!dev.mix().screen_on);
+        out.start_over();
+        assert_ne!(out.round(), round, "whoever draws the pictures can tell");
+        out.show(1, Picture { x: 200, y: 0, jpeg });
+        until("all of it back", shown);
+        assert_eq!(dev.mix().broken, 0);
+        assert!(!link.ended());
+        assert_eq!(start_over_all(), 1);
+        drop(link);
+        assert!(!dev.mix().locked_up);
+        sim::uninstall();
+    }
+
+    #[test]
+    fn turns_saved_up_while_the_computer_slept_are_left_out_after_the_wake() {
+        let _t = sim_turn();
+        sim::install();
+        let (dev, link, rx) = open(SimSpec::new(DeviceType::BeacnMix));
+        let out = out("usb:test").unwrap();
+        // Long open, so the connection's own first moments are over.
+        std::thread::sleep(FIRST_TURNS + Duration::from_millis(100));
+        dev.turn(0, 1);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(MixInput::Turn(0, 1)), "heard before the sleep");
+        sim::current().unwrap().sleep_and_wake();
+        out.start_over();
+        // What the device saved up while the computer slept comes at once.
+        dev.turn(1, 90);
+        std::thread::sleep(FIRST_TURNS);
+        dev.turn(2, -3);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(MixInput::Turn(2, -3)), "the saved-up turn is left out");
+        assert!(!link.ended());
+        drop(link);
         sim::uninstall();
     }
 

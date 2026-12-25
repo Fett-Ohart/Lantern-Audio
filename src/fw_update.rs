@@ -9,7 +9,8 @@
 //! 1. Make a private work folder in the person's cache (deleted at the end,
 //!    and any leftovers from an earlier run are cleared first).
 //! 2. Save a copy of the current firmware (the backup feature's job; this
-//!    file only calls it).
+//!    file only calls it) and check it back from disk. A real update never
+//!    starts without one: see [`BeforeUpdate`].
 //! 3. Download the update helper (our Darling kit) and check it against the
 //!    fingerprint built into Lantern Audio.
 //! 4. Download Beacn's Mac installer from Beacn's public download address,
@@ -18,7 +19,16 @@
 //!    the device, and follow along (see [`Driver`]).
 //! 6. Watch for the device to come back and check its firmware version
 //!    with Lantern's own code.
-//! 7. Delete everything that was downloaded.
+//! 7. Delete everything that was downloaded. After a failed update one
+//!    file is kept first: Darling's log, with serial numbers and names left
+//!    out (see [`keep_log`]), so a bug report can say what happened.
+//!
+//! Once Beacn's app starts writing to the device ([`Step::Update`]) nothing
+//! may cut it off: Stop is refused, the device dropping off the bus for a
+//! moment doesn't count as unplugged, an error doesn't stop the app (the
+//! session waits for it to finish by itself), and no message says that
+//! nothing was changed. The computer is kept from going to sleep for the
+//! whole update ([`crate::fw_awake`]).
 //!
 //! No step needs admin rights, opens a window, or asks anything. Downloads
 //! go only to fixed https addresses built into the app. Nothing here takes
@@ -157,6 +167,14 @@ pub enum Fail {
     WrongModel,
     /// This Linux is older than our Darling helper needs (see MIN_SYSTEM).
     TooOld,
+    /// Two of the same model are plugged in.
+    TwoAtOnce,
+    /// The file the person gave isn't Beacn's Mac installer.
+    WrongFile(String),
+    /// The device didn't show up again after its firmware was saved.
+    BackupNotBack,
+    /// Something went wrong after Beacn's app had started writing.
+    Interrupted(String),
 }
 
 impl Fail {
@@ -174,10 +192,14 @@ impl Fail {
             Fail::NotBack => format!("Your {device} hasn't come back after the update. Leave it plugged in for a minute. If it still doesn't show up, unplug it and plug it back in."),
             Fail::Unchanged(v) => format!("The update didn't take: your {device} still has firmware {v}."),
             Fail::Io(_) => "Lantern Audio couldn't write the update files. Nothing was changed.".into(),
+            Fail::WrongFile(_) => format!("{WRONG_FILE} Nothing was changed."),
+            Fail::TwoAtOnce => format!("You have two of the {device} plugged in. Unplug the one you don't want to update, then try again. Nothing was changed."),
             Fail::Busy => "Another firmware job is running. Wait for it to finish, then try again. Nothing was changed.".into(),
             Fail::Unplugged => format!("Your {device} was unplugged, so the update stopped. Nothing was changed. Plug it back in and try again."),
             Fail::WrongModel => "Lantern Audio can't update this device, so it didn't start. Nothing was changed.".into(),
             Fail::TooOld => "Firmware updates need a newer version of Linux, from 2024 or later, such as Linux Mint 22 or Ubuntu 24.04. Nothing was changed.".into(),
+            Fail::BackupNotBack => format!("Your {device} didn't show up again after its firmware was saved. Unplug it, wait a few seconds and plug it back in, then try again. Its firmware wasn't changed."),
+            Fail::Interrupted(_) => format!("Something went wrong while your {device} was being updated. Keep it plugged in and leave Lantern Audio open for a few minutes. If your {device} doesn't show up again, unplug it, wait a few seconds and plug it back in. If it still doesn't work, send a bug report."),
         }
     }
 
@@ -185,6 +207,8 @@ impl Fail {
     pub fn detail(&self) -> String {
         format!("{self:?}")
     }
+
+
 
     pub(crate) fn from_unpack(e: UnpackError) -> Option<Fail> {
         match e {
@@ -232,6 +256,9 @@ impl Outcome {
     }
 }
 
+/// Said when a file dropped in the box isn't the installer.
+pub const WRONG_FILE: &str = "That file isn't Beacn's Mac installer. Its name ends in .pkg, and it's on Beacn's download page.";
+
 /// The device being updated.
 #[derive(Clone, Debug)]
 pub struct Target {
@@ -249,8 +276,7 @@ pub struct Download {
     pub min_size: u64,
     pub max_size: u64,
     /// When set, the download must match this sha256 exactly (our own
-    /// helper kit). Beacn replaces its installer under the same address, so
-    /// its download is checked by kind and content instead.
+    /// helper kit, and Beacn's installer: its address names one version).
     pub sha256: Option<&'static str>,
 }
 
@@ -258,16 +284,27 @@ pub struct Download {
 /// https-only rule; these are where a download may start).
 pub const ALLOWED_HOSTS: [&str; 2] = ["beacn-mac-app-public-download.s3.us-west-1.amazonaws.com", "github.com"];
 
-/// Beacn's Mac installer, from Beacn's public downloads page.
+/// Beacn's Mac installer, from Beacn's public downloads page. Its address
+/// names one version, so it is also pinned to that file's exact
+/// fingerprint (read from Beacn's own address on Dec 24 2026: 253,132,151
+/// bytes, last changed there Dec 8 2026). Apple's signature inside the
+/// file isn't checked; the fingerprint is the stronger test here, since
+/// any change at all is refused. If Beacn changes the file, the update
+/// stops before Beacn's app runs and says the download wasn't what
+/// Lantern Audio expected; a new Lantern version then names the new file.
 pub const BEACN_MAC_INSTALLER: Download = Download {
     url: "https://beacn-mac-app-public-download.s3.us-west-1.amazonaws.com/BEACN+Installer+1.4.5.6.pkg",
     min_size: 50 << 20,
     max_size: 1 << 30,
-    sha256: None,
+    sha256: Some("708f1c30029ad23a5869e75c2fbd787cf29c6cb1373f4b2b766a5f8a0fdb4cdf"),
 };
 
 /// Our helper kit. Not published yet: until it is, the button says updates
 /// aren't ready and changes nothing.
+/// BEFORE THIS IS SET: check that an installer the person gives (or a
+/// download) really is Beacn's, by its signature or a list of known
+/// SHA-256s. `check_beacn_app` only reads the names inside, which anyone can
+/// copy, and what's in the installer is then run as this user.
 pub const HELPER_KIT: Option<Download> = None;
 
 /// Fetches a download into a file.
@@ -392,6 +429,99 @@ pub fn sha256_file(file: &Path) -> io::Result<String> {
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
+// ---- An installer the person downloaded themselves ---------------------
+
+/// Beacn's installer as a file the person gave Lantern (the backup way, for
+/// when Lantern doesn't download it). It's used just as a download would be:
+/// copied into the update's own folder, checked the same way, and the copy
+/// removed after. The person's file is removed only once the update is over
+/// and went well, and only if it's still the very file that was used.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OwnInstaller {
+    path: PathBuf,
+    /// Size, inode, device and change time, to know it again.
+    mark: (u64, u64, u64, i64),
+}
+
+impl OwnInstaller {
+    /// Look at a file before anything starts. Only its kind and size are
+    /// checked here; the update checks what's in it when it unpacks it.
+    pub fn check(path: &Path, like: &Download) -> Result<OwnInstaller, Fail> {
+        let wrong = |why: &str| Fail::WrongFile(why.into());
+        let meta = fs::symlink_metadata(path).map_err(|_| wrong("can't be read"))?;
+        if !meta.is_file() {
+            return Err(wrong("not an ordinary file"));
+        }
+        if meta.len() < like.min_size || meta.len() > like.max_size {
+            return Err(wrong("size out of range"));
+        }
+        let mut f = fs::File::open(path).map_err(|_| wrong("can't be opened"))?;
+        fw_unpack::read_xar(&mut f).map_err(|e| Fail::WrongFile(e.to_string()))?;
+        Ok(OwnInstaller { path: path.to_path_buf(), mark: mark(&meta) })
+    }
+
+    pub fn name(&self) -> String {
+        self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    }
+
+    fn unchanged(&self) -> bool {
+        fs::symlink_metadata(&self.path).is_ok_and(|m| m.is_file() && mark(&m) == self.mark)
+    }
+
+    /// Copy it into the work folder, and check the copy's fingerprint just
+    /// as a download's is (`want`): the person's own file must be the very
+    /// installer Lantern Audio knows before Beacn's app ever runs from it.
+    fn copy_to(&self, to: &Path, want: Option<&str>, progress: &dyn Fn(f64), cancelled: &dyn Fn() -> bool) -> Result<(), Option<Fail>> {
+        if !self.unchanged() {
+            return Err(Some(Fail::WrongFile("changed or gone since it was picked".into())));
+        }
+        let io = |e: io::Error| Some(Fail::from_io(&e));
+        let mut from = fs::File::open(&self.path).map_err(|_| Some(Fail::WrongFile("can't be opened".into())))?;
+        let mut out = fs::OpenOptions::new().write(true).create_new(true).open(to).map_err(io)?;
+        let (mut buf, mut done) = (vec![0u8; 1 << 20], 0u64);
+        loop {
+            if cancelled() {
+                return Err(None);
+            }
+            let n = from.read(&mut buf).map_err(io)?;
+            if n == 0 {
+                break;
+            }
+            done += n as u64;
+            if done > self.mark.0 {
+                return Err(Some(Fail::WrongFile("grew while it was read".into())));
+            }
+            io::Write::write_all(&mut out, &buf[..n]).map_err(io)?;
+            progress(done as f64 / self.mark.0.max(1) as f64);
+        }
+        if done != self.mark.0 {
+            return Err(Some(Fail::WrongFile("cut short while it was read".into())));
+        }
+        drop(out);
+        // (The copy is what's used, so the copy is what's checked.)
+        if let Some(want) = want
+            && sha256_file(to).map_err(io)? != want
+        {
+            return Err(Some(Fail::WrongFile("not the installer Lantern Audio knows (fingerprint)".into())));
+        }
+        Ok(())
+    }
+
+    /// Done with it: remove the person's file, as the box said it would.
+    fn remove(&self) {
+        if self.unchanged()
+            && let Err(e) = fs::remove_file(&self.path)
+        {
+            log::warn!("couldn't remove the installer after the update: {e}");
+        }
+    }
+}
+
+fn mark(m: &fs::Metadata) -> (u64, u64, u64, i64) {
+    use std::os::unix::fs::MetadataExt;
+    (m.len(), m.ino(), m.dev(), m.mtime())
+}
+
 /// Hands out pretend downloads from memory (self-test and tests).
 pub struct PretendFetcher {
     pub files: Vec<(&'static str, Vec<u8>)>,
@@ -426,8 +556,13 @@ pub struct DriverEnv<'a> {
     /// Beacn's app (`BEACN.app`), unpacked.
     pub app: &'a Path,
     pub target: &'a Target,
-    /// Lantern's own view of the devices plugged in.
+    /// Lantern's own view of the devices plugged in. Once writing has
+    /// begun it always says the device is there (see [`Step::Update`]).
     pub seen: &'a dyn SeenAfter,
+    /// Set the moment the driver says [`Step::Update`]. A Darling session
+    /// started with it waits for Beacn's app to finish instead of stopping
+    /// it.
+    pub writing: Arc<AtomicBool>,
 }
 
 /// How the driver's part ended.
@@ -445,6 +580,10 @@ pub trait Progress {
     /// Share of the current step done, or None while there's no telling.
     fn progress(&self, share: Option<f64>);
     fn cancelled(&self) -> bool;
+    /// After a failed update: where Darling's log was kept.
+    fn kept_log(&self, _at: &Path) {}
+    /// Where the backup made first was saved.
+    fn backed_up(&self, _at: &Path) {}
 }
 
 /// Runs Beacn's app in the helper and has it update the device.
@@ -492,13 +631,81 @@ impl Driver for PretendDriver {
 
 /// Lantern's own view of the device after the update: waits for the device
 /// with this serial to show up and returns its firmware version.
-pub trait SeenAfter: Send {
+pub trait SeenAfter {
     fn wait_for(&self, serial: &str, before: &str, timeout: Duration, cancelled: &dyn Fn() -> bool) -> Option<String>;
 
     /// False once Lantern's own device list no longer has this serial (the
     /// device was unplugged). Only asked before the device is updated.
     fn present(&self, _serial: &str) -> bool {
         true
+    }
+
+    /// More than one of this model is plugged in right now.
+    fn two_of(&self, _model: &str) -> bool {
+        false
+    }
+
+    /// Serial numbers of all the Beacn devices Lantern has seen lately,
+    /// to leave out of a kept log.
+    fn serials(&self) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+/// What the driver gets as its progress: passes everything on, notes when
+/// writing begins, and from then on refuses Stop.
+struct Watch<'a> {
+    ui: &'a dyn Progress,
+    writing: Arc<AtomicBool>,
+    /// A run without a backup (the look-only check) may never write: if
+    /// its driver says it's starting to, it's told to stop instead.
+    refuse_writing: bool,
+    refused: AtomicBool,
+}
+
+impl Progress for Watch<'_> {
+    fn step(&self, step: Step) {
+        if step == Step::Update && self.refuse_writing {
+            log::error!("a run without a backup tried to start writing; stopping it");
+            self.refused.store(true, Ordering::SeqCst);
+            return;
+        }
+        if step == Step::Update {
+            self.writing.store(true, Ordering::SeqCst);
+        }
+        self.ui.step(step);
+    }
+    fn progress(&self, share: Option<f64>) {
+        self.ui.progress(share);
+    }
+    fn cancelled(&self) -> bool {
+        if self.refused.load(Ordering::SeqCst) {
+            return true;
+        }
+        !self.writing.load(Ordering::SeqCst) && self.ui.cancelled()
+    }
+}
+
+/// Lantern's device list as the driver sees it: while writing, a device
+/// that drops off the bus for a moment (it may restart) still counts as
+/// there, so nothing stops because of it.
+struct Steady<'a> {
+    seen: &'a dyn SeenAfter,
+    writing: Arc<AtomicBool>,
+}
+
+impl SeenAfter for Steady<'_> {
+    fn wait_for(&self, serial: &str, before: &str, timeout: Duration, cancelled: &dyn Fn() -> bool) -> Option<String> {
+        self.seen.wait_for(serial, before, timeout, cancelled)
+    }
+    fn present(&self, serial: &str) -> bool {
+        self.writing.load(Ordering::SeqCst) || self.seen.present(serial)
+    }
+    fn two_of(&self, model: &str) -> bool {
+        self.seen.two_of(model)
+    }
+    fn serials(&self) -> Vec<String> {
+        self.seen.serials()
     }
 }
 
@@ -556,12 +763,14 @@ pub struct Job {
     pub cache: PathBuf,
     pub kit: Option<Download>,
     pub installer: Download,
+    /// The person downloaded Beacn's installer themselves: use this file
+    /// instead of downloading it.
+    pub own_installer: Option<OwnInstaller>,
     pub fetcher: Box<dyn Fetcher>,
     pub driver: Box<dyn Driver>,
-    pub seen: Box<dyn SeenAfter>,
-    /// Saves a copy of the current firmware first (the backup feature).
-    /// None skips that step.
-    pub backup: Option<Box<dyn FnOnce(&Target) -> Result<(), String> + Send>>,
+    pub seen: Box<dyn SeenAfter + Send>,
+    /// The backup made first. See [`BeforeUpdate`].
+    pub backup: BeforeUpdate,
     /// How long to wait for the device to come back.
     pub back_within: Duration,
     /// Free space needed in the cache folder at the start (bytes); 0 skips
@@ -573,6 +782,110 @@ pub struct Job {
     /// Set while the device is being talked to: [`UPDATING`], or a test's
     /// own, as tests run side by side.
     pub updating: &'static AtomicBool,
+    /// Where Darling's log is kept after a failed update ([`log_dir`] for a
+    /// real update). None keeps nothing.
+    pub log_dir: Option<PathBuf>,
+    /// Keep the computer from going to sleep while the update runs.
+    pub keep_awake: bool,
+}
+
+/// Makes a backup of the device's current firmware and returns the folder
+/// it saved. `stop` says the person pressed Stop.
+pub type MakeBackup = Box<dyn FnOnce(&Target, &dyn Fn() -> bool) -> Result<PathBuf, String> + Send>;
+
+/// The backup an update makes before anything else. A real update always
+/// has [`BeforeUpdate::Backup`]: it doesn't start unless the backup was
+/// just made and reads back whole. Skipping is only for the code's tests
+/// and the look-only check ([`SkipBackup`]), and `run` refuses a skip
+/// anywhere else.
+pub enum BeforeUpdate {
+    Backup(MakeBackup),
+    Skip(SkipBackup),
+}
+
+/// Leave out the backup. Only the code's own tests can make one (the
+/// self-test makes a pretend backup instead), and the look-only check
+/// (`updater_look.rs`), whose helper kit can't write to a device at all.
+pub struct SkipBackup(SkipWhy);
+
+#[derive(Clone, Copy, PartialEq)]
+enum SkipWhy {
+    #[cfg(test)]
+    Tests,
+    LookOnly,
+}
+
+impl SkipBackup {
+    #[cfg(test)]
+    pub fn for_tests() -> SkipBackup {
+        SkipBackup(SkipWhy::Tests)
+    }
+
+    /// For the look-only check alone: it never says [`Step::Update`], and
+    /// `run` stops it if it does.
+    pub(crate) fn look_only() -> SkipBackup {
+        SkipBackup(SkipWhy::LookOnly)
+    }
+}
+
+fn skipping_allowed() -> bool {
+    cfg!(test)
+}
+
+/// Where the updater puts its own firmware backups:
+/// `~/.local/share/lantern-audio/firmware-backups`.
+pub fn backup_dir() -> PathBuf {
+    data_home().join("lantern-audio").join("firmware-backups")
+}
+
+fn data_home() -> PathBuf {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+        .unwrap_or_else(std::env::temp_dir)
+}
+
+/// Where logs of failed updates are kept:
+/// `~/.local/state/lantern-audio/firmware-update-logs`.
+pub fn log_dir() -> PathBuf {
+    std::env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))
+        .unwrap_or_else(std::env::temp_dir)
+        .join("lantern-audio")
+        .join("firmware-update-logs")
+}
+
+/// A path for the window: the home folder as `~`.
+pub fn shown_path(p: &Path) -> String {
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute() && h != Path::new("/"))
+        && let Ok(rest) = p.strip_prefix(&home)
+    {
+        return if rest.as_os_str().is_empty() { "~".into() } else { format!("~/{}", rest.display()) };
+    }
+    p.display().to_string()
+}
+
+/// How long the device gets to show up in Lantern's list again after its
+/// firmware was read (it leaves the bus for the read).
+const BACK_AFTER_BACKUP: Duration = if cfg!(test) { Duration::from_millis(600) } else { Duration::from_secs(60) };
+
+/// Check the backup the job just made: it reads back whole, it's for this
+/// model and firmware, and it was written in the last few minutes.
+fn check_fresh_backup(folder: &Path, target: &Target) -> Result<(), String> {
+    let info = crate::firmware_backup::verify_for(folder, target.kind).map_err(|e| e.to_string())?;
+    let want = crate::firmware_backup::clean_version(&target.firmware);
+    if info.firmware != want {
+        return Err(format!("the backup is of firmware {}, not {want}", info.firmware));
+    }
+    let made = fs::metadata(folder.join(crate::firmware_backup::IMAGE_FILE)).and_then(|m| m.modified()).map_err(|e| e.to_string())?;
+    let age = std::time::SystemTime::now().duration_since(made).unwrap_or_default();
+    if age > Duration::from_secs(10 * 60) {
+        return Err("the backup wasn't just made".into());
+    }
+    Ok(())
 }
 
 /// Oldest glibc our Darling helper runs on. It is built on Ubuntu 24.04;
@@ -640,18 +953,194 @@ impl Drop for Holding {
 pub fn run(job: Job, ui: &dyn Progress) -> Outcome {
     ui.step(Step::Ready);
     ui.progress(None);
+    // Held until the end, cleaning up included.
+    let mut awake = job.keep_awake.then(|| crate::fw_awake::KeepAwake::take("Updating a Beacn device's firmware"));
+    if let Some(a) = awake.as_mut()
+        && !a.holding()
+    {
+        log::warn!("nothing keeps the computer awake during this update");
+    }
     let work = match WorkDir::fresh(&job.cache) {
         Ok(w) => w,
         Err(e) => return Outcome::Failed(Fail::from_io(&e)),
     };
-    let outcome = run_in(job, &work.path, ui);
+    let own = job.own_installer.clone();
+    let target = job.target.clone();
+    let log_dir = job.log_dir.clone();
+    let mut serials = Vec::new();
+    let outcome = run_in(job, &work.path, ui, &mut serials);
+    if let Some(own) = own.filter(|_| matches!(outcome, Outcome::Updated(_) | Outcome::UpToDate)) {
+        own.remove();
+    }
     ui.step(Step::Clean);
     ui.progress(None);
+    // Keep Darling's log before the work folder goes (only after a failure;
+    // the downloads are still deleted).
+    if let (Outcome::Failed(_), Some(dir)) = (&outcome, &log_dir) {
+        serials.push(target.serial.clone());
+        match keep_log(&work.path.join("darling.log"), dir, &serials) {
+            Ok(Some(kept)) => ui.kept_log(&kept),
+            Ok(None) => {}
+            Err(e) => log::warn!("couldn't keep the update's log: {e}"),
+        }
+    }
     drop(work);
     outcome
 }
 
-fn run_in(mut job: Job, work: &Path, ui: &dyn Progress) -> Outcome {
+/// Biggest part of a log that is kept (its end, where a failure shows).
+const KEEP_LOG_BYTES: usize = 2 << 20;
+/// Kept logs beyond this many, oldest first, are deleted.
+const KEEP_LOGS: usize = 5;
+
+/// Copy Darling's log from a failed update into `dir`, with serial numbers,
+/// the person's names, their home folder and the computer's name left out.
+/// Returns where it went, or None when there was no log (the update
+/// stopped before Darling started).
+pub fn keep_log(log: &Path, dir: &Path, serials: &[String]) -> io::Result<Option<PathBuf>> {
+    let meta = match fs::symlink_metadata(log) {
+        Ok(m) if m.file_type().is_file() => m,
+        Ok(_) => return Ok(None),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let mut f = fs::File::open(log)?;
+    let skip = meta.len().saturating_sub(KEEP_LOG_BYTES as u64);
+    io::Seek::seek(&mut f, io::SeekFrom::Start(skip))?;
+    let mut bytes = Vec::new();
+    f.take(KEEP_LOG_BYTES as u64).read_to_end(&mut bytes)?;
+    let mut text = String::from_utf8_lossy(&bytes).into_owned();
+    if skip > 0 {
+        // The line it starts in the middle of goes too: the end of a serial
+        // or a path cut in two wouldn't be found by the scrub below.
+        let rest = text.find('\n').map_or("", |i| &text[i + 1..]);
+        text = format!("[the start of the log was left out]\n{rest}");
+    }
+    let text = scrub(&text, &private_words(serials));
+    fs::create_dir_all(dir)?;
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let stamp: String = crate::firmware_backup::utc_from_secs(secs).chars().filter(char::is_ascii_digit).collect();
+    let mut dest = dir.join(format!("failed-update-{stamp}.log"));
+    for n in 2..100 {
+        if !dest.exists() {
+            break;
+        }
+        dest = dir.join(format!("failed-update-{stamp}-{n}.log"));
+    }
+    let mut out = fs::OpenOptions::new().write(true).create_new(true).mode_0600().open(&dest)?;
+    io::Write::write_all(&mut out, text.as_bytes())?;
+    prune_logs(dir);
+    Ok(Some(dest))
+}
+
+trait Mode0600 {
+    fn mode_0600(&mut self) -> &mut Self;
+}
+
+impl Mode0600 for fs::OpenOptions {
+    fn mode_0600(&mut self) -> &mut Self {
+        std::os::unix::fs::OpenOptionsExt::mode(self, 0o600)
+    }
+}
+
+fn prune_logs(dir: &Path) {
+    let Ok(list) = fs::read_dir(dir) else { return };
+    let mut logs: Vec<PathBuf> = list
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("failed-update-") && n.ends_with(".log")))
+        .collect();
+    logs.sort();
+    while logs.len() > KEEP_LOGS {
+        let _ = fs::remove_file(logs.remove(0));
+    }
+}
+
+/// What a kept log must not hold, longest first, each with what it's
+/// replaced by.
+fn private_words(serials: &[String]) -> Vec<(String, &'static str)> {
+    let mut words: Vec<(String, &'static str)> = Vec::new();
+    for s in serials {
+        words.push((s.clone(), "[serial]"));
+    }
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute() && h != Path::new("/")) {
+        words.push((home.display().to_string(), "~"));
+    }
+    for var in ["USER", "LOGNAME"] {
+        if let Ok(v) = std::env::var(var) {
+            words.push((v, "[user]"));
+        }
+    }
+    if let Some(name) = std::env::var_os("HOME").and_then(|h| PathBuf::from(h).file_name().map(|n| n.to_string_lossy().into_owned())) {
+        words.push((name, "[user]"));
+    }
+    for full in full_names() {
+        words.push((full, "[name]"));
+    }
+    for file in ["/proc/sys/kernel/hostname", "/etc/hostname"] {
+        if let Ok(h) = fs::read_to_string(file) {
+            let h = h.trim().to_string();
+            if let Some(short) = h.split('.').next().filter(|s| *s != h) {
+                words.push((short.to_string(), "[computer]"));
+            }
+            words.push((h, "[computer]"));
+        }
+    }
+    // Very short words would hit ordinary text ("a", "ab"); serials and
+    // names that short don't occur.
+    words.retain(|(w, _)| w.chars().count() >= 3);
+    words.sort_by_key(|w| std::cmp::Reverse(w.0.len()));
+    words.dedup_by(|a, b| a.0 == b.0);
+    words
+}
+
+/// The person's full name from the system's user list (the part before
+/// the first comma), if it has one.
+fn full_names() -> Vec<String> {
+    let uid = fs::metadata("/proc/self").map(|m| std::os::unix::fs::MetadataExt::uid(&m)).ok();
+    let Some(uid) = uid else { return Vec::new() };
+    let Ok(list) = fs::read_to_string("/etc/passwd") else { return Vec::new() };
+    let mut out = Vec::new();
+    for line in list.lines() {
+        let f: Vec<&str> = line.split(':').collect();
+        if f.len() > 4 && f[2].parse::<u32>().ok() == Some(uid) {
+            let full = f[4].split(',').next().unwrap_or("").trim();
+            if !full.is_empty() {
+                out.push(full.to_string());
+                out.extend(full.split_whitespace().filter(|w| w.chars().count() >= 3).map(String::from));
+            }
+        }
+    }
+    out
+}
+
+/// Replace each private word, ignoring case.
+fn scrub(text: &str, words: &[(String, &'static str)]) -> String {
+    let mut out = text.to_string();
+    for (w, with) in words {
+        let lw = w.to_lowercase();
+        let mut result = String::with_capacity(out.len());
+        let lower = out.to_lowercase();
+        // Lowercasing can change byte lengths for some letters; then fall
+        // back to an exact match.
+        if lower.len() != out.len() {
+            out = out.replace(w.as_str(), with);
+            continue;
+        }
+        let mut at = 0;
+        while let Some(i) = lower[at..].find(&lw) {
+            result.push_str(&out[at..at + i]);
+            result.push_str(with);
+            at += i + lw.len();
+        }
+        result.push_str(&out[at..]);
+        out = result;
+    }
+    out
+}
+
+fn run_in(job: Job, work: &Path, ui: &dyn Progress, serials: &mut Vec<String>) -> Outcome {
     let cancelled = || ui.cancelled();
     macro_rules! stop {
         ($e:expr) => {
@@ -669,11 +1158,36 @@ fn run_in(mut job: Job, work: &Path, ui: &dyn Progress) -> Outcome {
     if job.need_space > 0 && free_bytes(work).is_some_and(|free| free < job.need_space) {
         return Outcome::Failed(Fail::NoSpace);
     }
-    if let Some(backup) = job.backup.take() {
-        ui.step(Step::Backup);
-        ui.progress(None);
-        if let Err(e) = backup(&job.target) {
-            return Outcome::Failed(Fail::Backup(e));
+    let Job { target, kit: _, installer, own_installer, fetcher, mut driver, seen, backup, back_within, updating, .. } = job;
+    let look_only = matches!(backup, BeforeUpdate::Skip(SkipBackup(SkipWhy::LookOnly)));
+    match backup {
+        BeforeUpdate::Skip(SkipBackup(SkipWhy::LookOnly)) => {}
+        BeforeUpdate::Skip(_) if skipping_allowed() => {}
+        BeforeUpdate::Skip(_) => return Outcome::Failed(Fail::Backup("a real update needs a backup".into())),
+        BeforeUpdate::Backup(make) => {
+            ui.step(Step::Backup);
+            ui.progress(None);
+            let folder = match make(&target, &cancelled) {
+                Ok(f) => f,
+                Err(_) if cancelled() => return Outcome::Cancelled,
+                Err(e) => return Outcome::Failed(Fail::Backup(e)),
+            };
+            if let Err(e) = check_fresh_backup(&folder, &target) {
+                return Outcome::Failed(Fail::Backup(e));
+            }
+            ui.backed_up(&folder);
+            // Reading the firmware takes the device off the bus for a
+            // moment; wait for Lantern to see it again.
+            let from = Instant::now();
+            while !seen.present(&target.serial) {
+                if cancelled() {
+                    return Outcome::Cancelled;
+                }
+                if from.elapsed() > BACK_AFTER_BACKUP {
+                    return Outcome::Failed(Fail::BackupNotBack);
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
         }
     }
     if cancelled() {
@@ -682,7 +1196,7 @@ fn run_in(mut job: Job, work: &Path, ui: &dyn Progress) -> Outcome {
 
     ui.step(Step::Helper);
     let kit_file = work.join("helper.cpio.gz");
-    stop!(job.fetcher.fetch(&kit_download, &kit_file, &|p| ui.progress(Some(p * 0.8)), &cancelled));
+    stop!(fetcher.fetch(&kit_download, &kit_file, &|p| ui.progress(Some(p * 0.8)), &cancelled));
     let kit = work.join("helper");
     stop!(fs::create_dir(&kit).map_err(|e| Some(Fail::from_io(&e))));
     stop!(fs::File::open(&kit_file).map_err(|e| Some(Fail::from_io(&e))).and_then(|f| fw_unpack::extract_cpio_gz(f, "lantern-darling", &kit, Limits::KIT, &cancelled).map_err(Fail::from_unpack)));
@@ -691,26 +1205,58 @@ fn run_in(mut job: Job, work: &Path, ui: &dyn Progress) -> Outcome {
 
     ui.step(Step::Download);
     let pkg = work.join("installer.pkg");
-    stop!(job.fetcher.fetch(&job.installer, &pkg, &|p| ui.progress(Some(p)), &cancelled));
+    match &own_installer {
+        Some(own) => stop!(own.copy_to(&pkg, installer.sha256, &|p| ui.progress(Some(p)), &cancelled)),
+        None => stop!(fetcher.fetch(&installer, &pkg, &|p| ui.progress(Some(p)), &cancelled)),
+    }
 
     ui.step(Step::Unpack);
     let unpacked = work.join("installer");
     stop!(fs::create_dir(&unpacked).map_err(|e| Some(Fail::from_io(&e))));
-    let app = stop!(fw_unpack::extract_beacn_app(&pkg, &unpacked, &|p| ui.progress(Some(p)), &cancelled).map_err(Fail::from_unpack));
+    let own = own_installer.is_some();
+    let app = stop!(fw_unpack::extract_beacn_app(&pkg, &unpacked, &|p| ui.progress(Some(p)), &cancelled).map_err(|e| match Fail::from_unpack(e) {
+        // An installer, but not Beacn's (or a broken download of it).
+        Some(Fail::NotExpected(why)) if own => Some(Fail::WrongFile(why)),
+        other => other,
+    }));
     // The installer is about 250 MB and isn't needed any more.
     let _ = fs::remove_file(&pkg);
     if cancelled() {
         return Outcome::Cancelled;
     }
 
-    if !job.seen.present(&job.target.serial) {
+    if !seen.present(&target.serial) {
         return Outcome::Failed(Fail::Unplugged);
     }
+    // Another may have been plugged in during the download.
+    if seen.two_of(target.kind.label()) {
+        return Outcome::Failed(Fail::TwoAtOnce);
+    }
 
-    let _holding = Holding::take(job.updating);
-    let env = DriverEnv { work, kit: &kit, app: &app, target: &job.target, seen: job.seen.as_ref() };
-    let end = match job.driver.run(&env, ui) {
+    let _holding = Holding::take(updating);
+    let writing = Arc::new(AtomicBool::new(false));
+    let steady = Steady { seen: seen.as_ref(), writing: writing.clone() };
+    let watch = Watch { ui, writing: writing.clone(), refuse_writing: look_only, refused: AtomicBool::new(false) };
+    let env = DriverEnv { work, kit: &kit, app: &app, target: &target, seen: &steady, writing: writing.clone() };
+    let ran = driver.run(&env, &watch);
+    *serials = seen.serials();
+    let wrote = writing.load(Ordering::SeqCst);
+    let end = match ran {
         Ok(end) => end,
+        // Once writing began no ending may say nothing was changed: an
+        // error, or a stop that got through anyway, is an interrupted
+        // update, and the device is still checked below.
+        Err(e) if wrote => {
+            let why = e.map(|f| f.detail()).unwrap_or_else(|| "stopped".into());
+            log::warn!("the update was interrupted after writing began: {why}");
+            drop(_holding);
+            ui.step(Step::Check);
+            ui.progress(None);
+            return match seen.wait_for(&target.serial, &target.firmware, back_within, &|| false) {
+                Some(v) if v != target.firmware => Outcome::Updated(v),
+                _ => Outcome::Failed(Fail::Interrupted(why)),
+            };
+        }
         Err(None) => return Outcome::Cancelled,
         // A full disk inside Darling shows up as the app not starting;
         // say what really happened.
@@ -720,7 +1266,7 @@ fn run_in(mut job: Job, work: &Path, ui: &dyn Progress) -> Outcome {
         }
         Err(Some(f)) => return Outcome::Failed(f),
     };
-    if end == DriverEnd::UpToDate {
+    if end == DriverEnd::UpToDate && !wrote {
         return Outcome::UpToDate;
     }
     drop(_holding);
@@ -728,9 +1274,9 @@ fn run_in(mut job: Job, work: &Path, ui: &dyn Progress) -> Outcome {
     ui.step(Step::Check);
     ui.progress(None);
     // Past the point of stopping: the check always runs to the end.
-    match job.seen.wait_for(&job.target.serial, &job.target.firmware, job.back_within, &|| false) {
+    match seen.wait_for(&target.serial, &target.firmware, back_within, &|| false) {
         None => Outcome::Failed(Fail::NotBack),
-        Some(v) if v == job.target.firmware => Outcome::Failed(Fail::Unchanged(v)),
+        Some(v) if v == target.firmware => Outcome::Failed(Fail::Unchanged(v)),
         Some(v) => Outcome::Updated(v),
     }
 }
@@ -788,6 +1334,8 @@ mod tests {
         steps: Mutex<Vec<Step>>,
         last: Mutex<f64>,
         cancel_at: Option<Step>,
+        kept: Mutex<Option<PathBuf>>,
+        backed: Mutex<Option<PathBuf>>,
     }
 
     impl Progress for Recorder {
@@ -802,6 +1350,12 @@ mod tests {
         }
         fn cancelled(&self) -> bool {
             self.cancel_at.is_some_and(|s| self.steps.lock().unwrap().contains(&s))
+        }
+        fn kept_log(&self, at: &Path) {
+            *self.kept.lock().unwrap() = Some(at.to_path_buf());
+        }
+        fn backed_up(&self, at: &Path) {
+            *self.backed.lock().unwrap() = Some(at.to_path_buf());
         }
     }
 
@@ -820,15 +1374,123 @@ mod tests {
             cache: cache.to_path_buf(),
             kit: Some(kit),
             installer,
+            own_installer: None,
             fetcher: Box::new(fetcher),
             driver: Box::new(PretendDriver { new_firmware: new.map(String::from), fail, seen: seen.clone(), step_time: Duration::ZERO }),
             seen: Box::new(PretendSeen { seen }),
-            backup: None,
+            backup: BeforeUpdate::Skip(SkipBackup::for_tests()),
             back_within: Duration::from_millis(300),
             need_space: 0,
             system: None,
             updating: OWN.with(|f| *f),
+            log_dir: None,
+            keep_awake: false,
         }
+    }
+
+    /// The pretend installer as a file the person downloaded.
+    fn own_file(dir: &Path) -> PathBuf {
+        let f = dir.join("BEACN Installer.pkg");
+        fs::write(&f, crate::fw_unpack::make::pretend_beacn_pkg("1.4.5.6")).unwrap();
+        f
+    }
+
+    #[test]
+    fn an_installer_the_person_downloaded_is_used_then_removed() {
+        let cache = tmp("own");
+        let file = own_file(&cache);
+        for (new, want) in [(Some("2.0.0.0"), Outcome::Updated("2.0.0.0".into())), (None, Outcome::UpToDate)] {
+            own_file(&cache);
+            let (ui, mut j) = (Recorder::default(), job(&cache, new, None));
+            // Only the helper can be downloaded: the installer must come
+            // from the file.
+            let (kit, _, mut fetcher) = pretend::downloads();
+            fetcher.files.retain(|(u, _)| *u == pretend::KIT_URL);
+            j.kit = Some(kit);
+            j.fetcher = Box::new(fetcher);
+            j.own_installer = Some(OwnInstaller::check(&file, &j.installer).unwrap());
+            assert_eq!(run(j, &ui), want);
+            assert!(!file.exists(), "removed once it's done, as the box says");
+            assert!(!cache.join("lantern-audio/firmware-update").exists());
+        }
+        fs::remove_dir_all(&cache).unwrap();
+    }
+
+    #[test]
+    fn the_persons_file_stays_when_the_update_doesnt_finish() {
+        let cache = tmp("own-stays");
+        let file = own_file(&cache);
+        let own = |j: &Job| Some(OwnInstaller::check(&file, &j.installer).unwrap());
+        let (ui, mut j) = (Recorder::default(), job(&cache, None, Some(Fail::DeviceNotFound)));
+        j.own_installer = own(&j);
+        assert_eq!(run(j, &ui), Outcome::Failed(Fail::DeviceNotFound));
+        assert!(file.exists());
+        let (ui, mut j) = (Recorder { cancel_at: Some(Step::Download), ..Default::default() }, job(&cache, None, None));
+        j.own_installer = own(&j);
+        assert_eq!(run(j, &ui), Outcome::Cancelled);
+        assert!(file.exists());
+        // Swapped for another file after it was picked: not used, not removed.
+        let (ui, mut j) = (Recorder::default(), job(&cache, Some("2.0.0.0"), None));
+        j.own_installer = own(&j);
+        fs::remove_file(&file).unwrap();
+        fs::write(&file, b"my holiday photos").unwrap();
+        assert!(matches!(run(j, &ui), Outcome::Failed(Fail::WrongFile(_))));
+        assert_eq!(fs::read(&file).unwrap(), b"my holiday photos");
+        fs::remove_dir_all(&cache).unwrap();
+    }
+
+    /// The person's own file is held to the same fingerprint as Beacn's
+    /// download, before Beacn's app runs from it.
+    #[test]
+    fn the_persons_file_must_have_the_known_installers_fingerprint() {
+        let cache = tmp("own-sha");
+        for right in [false, true] {
+            let file = own_file(&cache);
+            let (ui, mut j) = (Recorder::default(), job(&cache, Some("2.0.0.0"), None));
+            let (kit, _, mut fetcher) = pretend::downloads();
+            fetcher.files.retain(|(u, _)| *u == pretend::KIT_URL);
+            j.kit = Some(kit);
+            j.fetcher = Box::new(fetcher);
+            let sha: &'static str = if right { Box::leak(sha256_file(&file).unwrap().into_boxed_str()) } else { "00" };
+            j.installer.sha256 = Some(sha);
+            j.own_installer = Some(OwnInstaller::check(&file, &j.installer).unwrap());
+            let out = run(j, &ui);
+            if right {
+                assert_eq!(out, Outcome::Updated("2.0.0.0".into()));
+            } else {
+                assert!(matches!(&out, Outcome::Failed(Fail::WrongFile(w)) if w.contains("fingerprint")), "{out:?}");
+                assert!(!ui.steps.lock().unwrap().contains(&Step::Start), "Beacn's app never ran");
+                assert!(file.exists(), "and the file is left alone");
+            }
+        }
+        fs::remove_dir_all(&cache).unwrap();
+    }
+
+    #[test]
+    fn only_an_installer_is_taken_and_only_beacns_is_run() {
+        let cache = tmp("own-wrong");
+        let (_, like, _) = pretend::downloads();
+        let refused = |p: &Path| matches!(OwnInstaller::check(p, &like), Err(Fail::WrongFile(_)));
+        let f = cache.join("x.pkg");
+        assert!(refused(&f), "missing");
+        assert!(refused(&cache), "a folder");
+        fs::write(&f, vec![b'x'; 5000]).unwrap();
+        assert!(refused(&f), "not an installer");
+        let good = own_file(&cache);
+        std::os::unix::fs::symlink(&good, cache.join("link.pkg")).unwrap();
+        assert!(refused(&cache.join("link.pkg")), "a link");
+        fs::write(&f, &fs::read(&good).unwrap()[..200]).unwrap();
+        assert!(refused(&f), "cut short");
+        // An installer for something else: refused when it's unpacked.
+        fs::write(&f, crate::fw_unpack::make::xar_with_payload(&crate::fw_unpack::make::cpio_gz(&[("./Applications/Other.app", 0o040755, b"")]))).unwrap();
+        let (ui, mut j) = (Recorder::default(), job(&cache, Some("2.0.0.0"), None));
+        j.own_installer = Some(OwnInstaller::check(&f, &like).unwrap());
+        let out = run(j, &ui);
+        assert!(matches!(out, Outcome::Failed(Fail::WrongFile(_))), "{out:?}");
+        assert!(out.message("Mic").contains(".pkg") && out.message("Mic").contains("Nothing was changed"));
+        assert!(f.exists(), "someone else's file is never removed");
+        assert!(!ui.steps.lock().unwrap().contains(&Step::Start));
+        fs::remove_dir_all(&cache).unwrap();
     }
 
     thread_local! {
@@ -949,7 +1611,7 @@ mod tests {
     fn a_failed_backup_changes_nothing() {
         let cache = tmp("backup");
         let mut j = job(&cache, Some("2"), None);
-        j.backup = Some(Box::new(|_| Err("no room".into())));
+        j.backup = BeforeUpdate::Backup(Box::new(|_, _| Err("no room".into())));
         let ui = Recorder::default();
         assert_eq!(run(j, &ui), Outcome::Failed(Fail::Backup("no room".into())));
         assert!(!ui.steps.lock().unwrap().contains(&Step::Helper));
@@ -1108,6 +1770,31 @@ mod tests {
         }
     }
 
+    struct TwoNow(PretendSeen);
+
+    impl SeenAfter for TwoNow {
+        fn wait_for(&self, serial: &str, before: &str, timeout: Duration, cancelled: &dyn Fn() -> bool) -> Option<String> {
+            self.0.wait_for(serial, before, timeout, cancelled)
+        }
+        fn two_of(&self, model: &str) -> bool {
+            model == "Beacn Mic"
+        }
+    }
+
+    #[test]
+    fn a_second_one_plugged_in_during_the_download_stops_it() {
+        let cache = tmp("second");
+        let ui = Recorder::default();
+        let mut j = job(&cache, Some("2"), None);
+        let seen = Arc::new(Mutex::new(None));
+        j.driver = Box::new(PretendDriver { new_firmware: Some("2".into()), fail: None, seen: seen.clone(), step_time: Duration::ZERO });
+        j.seen = Box::new(TwoNow(PretendSeen { seen: seen.clone() }));
+        let out = run(j, &ui);
+        failed_safely(&cache, &ui, &out, Fail::TwoAtOnce);
+        assert!(seen.lock().unwrap().is_none(), "the pretend device was never updated");
+        fs::remove_dir_all(&cache).unwrap();
+    }
+
     #[test]
     fn unplugging_before_the_device_is_reached_stops_safely() {
         let cache = tmp("unplug");
@@ -1133,5 +1820,289 @@ mod tests {
     fn a_model_the_updater_doesnt_know_gets_plain_words() {
         let words = Fail::WrongModel.message("Beacn Something");
         assert_eq!(words, "Lantern Audio can't update this device, so it didn't start. Nothing was changed.");
+    }
+
+    /// A good backup, as the backup feature saves it, for the job's target.
+    fn good_backup(parent: &Path, t: &Target) -> Result<PathBuf, String> {
+        fs::create_dir_all(parent).unwrap();
+        let bt = crate::firmware_backup::Target { id: t.device_id.clone(), kind: t.kind, firmware: t.firmware.clone() };
+        let image = vec![7u8; 8 * 1024];
+        let info = crate::firmware_backup::BackupInfo::new(&bt, &image, true, &crate::firmware_backup::now_utc());
+        crate::firmware_backup::save(parent, &image, &info).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn a_fresh_checked_backup_comes_first_and_the_window_hears_where() {
+        let cache = tmp("goodbackup");
+        let parent = cache.join("backups");
+        let mut j = job(&cache, Some("1.4.0.0"), None);
+        let p2 = parent.clone();
+        j.backup = BeforeUpdate::Backup(Box::new(move |t, _| good_backup(&p2, t)));
+        let ui = Recorder::default();
+        assert_eq!(run(j, &ui), Outcome::Updated("1.4.0.0".into()));
+        let steps = ui.steps.lock().unwrap().clone();
+        assert_eq!(&steps[..3], &[Step::Ready, Step::Backup, Step::Helper], "the backup comes before any download");
+        let at = ui.backed.lock().unwrap().clone().expect("told where the backup is");
+        assert!(at.starts_with(&parent) && crate::firmware_backup::verify(&at).is_ok());
+        fs::remove_dir_all(&cache).unwrap();
+    }
+
+    #[test]
+    fn a_backup_that_doesnt_check_out_stops_before_anything_is_downloaded() {
+        type Bad = fn(&Path, &Target) -> PathBuf;
+        let cases: [(&str, Bad); 4] = [
+            // Not a backup at all.
+            ("empty", |p, _| {
+                let d = p.join("empty");
+                fs::create_dir_all(&d).unwrap();
+                d
+            }),
+            // Its firmware file changed after it was saved.
+            ("changed", |p, t| {
+                let d = good_backup(p, t).unwrap();
+                fs::write(d.join(crate::firmware_backup::IMAGE_FILE), vec![1u8; 8 * 1024]).unwrap();
+                d
+            }),
+            // A backup of other firmware than the device has.
+            ("other firmware", |p, t| {
+                let mut other = t.clone();
+                other.firmware = "9.9.9.9".into();
+                good_backup(p, &other).unwrap()
+            }),
+            // An old backup, not one made just now.
+            ("old", |p, t| {
+                let d = good_backup(p, t).unwrap();
+                let f = d.join(crate::firmware_backup::IMAGE_FILE);
+                assert!(Command::new("touch").args(["-d", "2026-01-01 00:00"]).arg(&f).status().unwrap().success());
+                d
+            }),
+        ];
+        for (name, bad) in cases {
+            let cache = tmp(&format!("badbackup-{}", name.replace(' ', "-")));
+            let mut j = job(&cache, Some("1.4.0.0"), None);
+            let p = cache.join("backups");
+            j.backup = BeforeUpdate::Backup(Box::new(move |t, _| Ok(bad(&p, t))));
+            let ui = Recorder::default();
+            let out = run(j, &ui);
+            assert!(matches!(&out, Outcome::Failed(Fail::Backup(_))), "{name}: {out:?}");
+            assert!(out.message("Mic").contains("Nothing was changed"), "{name}");
+            let steps = ui.steps.lock().unwrap().clone();
+            assert!(!steps.contains(&Step::Helper) && !steps.contains(&Step::Download), "{name}: {steps:?}");
+            fs::remove_dir_all(&cache).unwrap();
+        }
+    }
+
+    /// The device list: gone after the backup (or never back).
+    struct Gone;
+    impl SeenAfter for Gone {
+        fn wait_for(&self, _: &str, _: &str, _: Duration, _: &dyn Fn() -> bool) -> Option<String> {
+            None
+        }
+        fn present(&self, _: &str) -> bool {
+            false
+        }
+        fn serials(&self) -> Vec<String> {
+            vec!["OTHERSERIAL9".into()]
+        }
+    }
+
+    #[test]
+    fn a_device_that_doesnt_come_back_after_its_backup_isnt_updated() {
+        let cache = tmp("backupgone");
+        let mut j = job(&cache, Some("1.4.0.0"), None);
+        let p = cache.join("backups");
+        j.backup = BeforeUpdate::Backup(Box::new(move |t, _| good_backup(&p, t)));
+        j.seen = Box::new(Gone);
+        let ui = Recorder::default();
+        assert_eq!(run(j, &ui), Outcome::Failed(Fail::BackupNotBack));
+        assert!(!ui.steps.lock().unwrap().contains(&Step::Helper));
+        assert!(Fail::BackupNotBack.message("Mic").contains("wasn't changed"));
+        fs::remove_dir_all(&cache).unwrap();
+    }
+
+    /// Says it's writing, then tries every way of cutting the update short:
+    /// it asks whether to stop, looks for the device (which is gone), notes
+    /// what it saw and fails.
+    struct BreaksWhileWriting {
+        saw: Arc<Mutex<Vec<String>>>,
+        gone: Arc<AtomicBool>,
+    }
+
+    impl Driver for BreaksWhileWriting {
+        fn run(&mut self, env: &DriverEnv, ui: &dyn Progress) -> Result<DriverEnd, Option<Fail>> {
+            ui.step(Step::Start);
+            fs::write(env.work.join("darling.log"), "started\n").unwrap();
+            ui.step(Step::Update);
+            // The device drops off the bus as it restarts.
+            self.gone.store(true, Ordering::SeqCst);
+            let mut saw = self.saw.lock().unwrap();
+            saw.push(format!("writing flag {}", env.writing.load(Ordering::SeqCst)));
+            saw.push(format!("stop allowed {}", ui.cancelled()));
+            saw.push(format!("device there {}", env.seen.present(&env.target.serial)));
+            Err(Some(Fail::Helper("Beacn's app closed".into())))
+        }
+    }
+
+    /// There until the flag says it has gone.
+    struct GoesAway(Arc<AtomicBool>);
+    impl SeenAfter for GoesAway {
+        fn wait_for(&self, _: &str, _: &str, _: Duration, _: &dyn Fn() -> bool) -> Option<String> {
+            None
+        }
+        fn present(&self, _: &str) -> bool {
+            !self.0.load(Ordering::SeqCst)
+        }
+    }
+
+    #[test]
+    fn once_writing_begins_nothing_cuts_it_short_or_says_nothing_changed() {
+        let cache = tmp("writing");
+        let mut j = job(&cache, None, None);
+        let saw = Arc::new(Mutex::new(Vec::new()));
+        let gone = Arc::new(AtomicBool::new(false));
+        j.driver = Box::new(BreaksWhileWriting { saw: saw.clone(), gone: gone.clone() });
+        j.seen = Box::new(GoesAway(gone));
+        // Stop is pressed the moment writing begins.
+        let ui = Recorder { cancel_at: Some(Step::Update), ..Recorder::default() };
+        let out = run(j, &ui);
+        assert!(matches!(&out, Outcome::Failed(Fail::Interrupted(_))), "{out:?}");
+        assert_eq!(*saw.lock().unwrap(), vec!["writing flag true", "stop allowed false", "device there true"]);
+        let steps = ui.steps.lock().unwrap().clone();
+        assert!(steps.ends_with(&[Step::Update, Step::Check, Step::Clean]), "the device is still checked: {steps:?}");
+        for f in [Fail::Interrupted("x".into()), Fail::NotBack, Fail::Unchanged("1.2.0.0".into())] {
+            let words = f.message("Mic");
+            assert!(!words.contains("Nothing was changed") && !words.contains("nothing was changed"), "{f:?}: {words}");
+        }
+        assert!(Fail::Interrupted("x".into()).message("Mic").contains("Keep it plugged in"));
+        fs::remove_dir_all(&cache).unwrap();
+    }
+
+    #[test]
+    fn the_look_only_run_without_a_backup_is_stopped_if_it_tries_to_write() {
+        let cache = tmp("lookonly");
+        let mut j = job(&cache, None, None);
+        let saw = Arc::new(Mutex::new(Vec::new()));
+        j.driver = Box::new(BreaksWhileWriting { saw: saw.clone(), gone: Arc::default() });
+        j.backup = BeforeUpdate::Skip(SkipBackup::look_only());
+        let ui = Recorder::default();
+        let out = run(j, &ui);
+        assert!(!matches!(out, Outcome::Updated(_)), "{out:?}");
+        let saw = saw.lock().unwrap().clone();
+        assert_eq!(saw[0], "writing flag false");
+        assert_eq!(saw[1], "stop allowed true", "told to stop");
+        assert!(!ui.steps.lock().unwrap().contains(&Step::Update));
+        fs::remove_dir_all(&cache).unwrap();
+    }
+
+    /// Writes a log full of private words, then fails before writing.
+    struct LogsAndFails;
+    impl Driver for LogsAndFails {
+        fn run(&mut self, env: &DriverEnv, ui: &dyn Progress) -> Result<DriverEnd, Option<Fail>> {
+            ui.step(Step::Start);
+            let home = std::env::var("HOME").unwrap_or_default();
+            let user = std::env::var("USER").unwrap_or_default();
+            let text = format!("found device PRETEND1 at {home}/x\nalso pretend1 and OTHERSERIAL9\nuser {user}\nnothing more\n");
+            fs::write(env.work.join("darling.log"), text).unwrap();
+            fs::write(env.work.join("installer.pkg"), b"a download").unwrap();
+            Err(Some(Fail::Helper("Beacn's app closed while starting".into())))
+        }
+    }
+
+    #[test]
+    fn a_failed_update_keeps_its_log_outside_the_work_folder_without_serials_or_names() {
+        let cache = tmp("keeplog");
+        let logs = cache.join("logs");
+        let mut j = job(&cache, None, None);
+        j.driver = Box::new(LogsAndFails);
+        j.log_dir = Some(logs.clone());
+        j.seen = Box::new(PresentWith);
+        let ui = Recorder::default();
+        let out = run(j, &ui);
+        assert!(matches!(out, Outcome::Failed(Fail::Helper(_))), "{out:?}");
+        assert!(!cache.join("lantern-audio/firmware-update").exists(), "the work folder and its downloads are gone");
+        let kept = ui.kept.lock().unwrap().clone().expect("the window hears where the log is");
+        assert!(kept.starts_with(&logs));
+        let text = fs::read_to_string(&kept).unwrap();
+        assert!(text.contains("nothing more"), "{text}");
+        for private in ["PRETEND1", "pretend1", "OTHERSERIAL9"] {
+            assert!(!text.contains(private), "{private} left in: {text}");
+        }
+        if let Ok(home) = std::env::var("HOME")
+            && home.len() > 3
+        {
+            assert!(!text.contains(&home), "{text}");
+        }
+        if let Ok(user) = std::env::var("USER")
+            && user.len() >= 3
+        {
+            assert!(!text.to_lowercase().contains(&user.to_lowercase()), "{text}");
+        }
+        assert_eq!(fs::metadata(&kept).unwrap().permissions().mode() & 0o777, 0o600);
+        fs::remove_dir_all(&cache).unwrap();
+    }
+
+    /// A long log is kept from a whole line on: a serial cut in two where
+    /// the kept part starts can't slip past the scrub.
+    #[test]
+    fn a_long_log_never_keeps_the_end_of_a_cut_serial() {
+        let cache = tmp("cutlog");
+        let log = cache.join("darling.log");
+        let mut text = format!("{}\nSERIALXYZ123\n", "A".repeat(100));
+        text.push_str(&"B".repeat(KEEP_LOG_BYTES - 9));
+        fs::write(&log, &text).unwrap();
+        let kept = keep_log(&log, &cache.join("logs"), &["SERIALXYZ123".into()]).unwrap().unwrap();
+        let out = fs::read_to_string(&kept).unwrap();
+        assert!(!out.contains("XYZ") && !out.contains("123"), "{}", &out[..80]);
+        assert!(out.starts_with("[the start of the log was left out]\nBBB"));
+        fs::remove_dir_all(&cache).unwrap();
+    }
+
+    /// There, and knows another device's serial too.
+    struct PresentWith;
+    impl SeenAfter for PresentWith {
+        fn wait_for(&self, _: &str, _: &str, _: Duration, _: &dyn Fn() -> bool) -> Option<String> {
+            None
+        }
+        fn serials(&self) -> Vec<String> {
+            vec!["OTHERSERIAL9".into()]
+        }
+    }
+
+    #[test]
+    fn a_good_update_keeps_no_log_and_only_five_logs_are_kept() {
+        let cache = tmp("nolog");
+        let mut j = job(&cache, Some("1.4.0.0"), None);
+        j.log_dir = Some(cache.join("logs"));
+        let ui = Recorder::default();
+        assert_eq!(run(j, &ui), Outcome::Updated("1.4.0.0".into()));
+        assert!(ui.kept.lock().unwrap().is_none() && !cache.join("logs").exists());
+        let log = cache.join("darling.log");
+        fs::write(&log, "x\n").unwrap();
+        for _ in 0..8 {
+            keep_log(&log, &cache.join("logs"), &[]).unwrap().unwrap();
+        }
+        assert_eq!(fs::read_dir(cache.join("logs")).unwrap().count(), KEEP_LOGS);
+        assert_eq!(keep_log(&cache.join("missing.log"), &cache.join("logs"), &[]).unwrap(), None);
+        fs::remove_dir_all(&cache).unwrap();
+    }
+
+    #[test]
+    fn scrubbing_ignores_case_and_takes_longer_words_first() {
+        let words = vec![("ABC123XYZ".to_string(), "[serial]"), ("/home/joe".to_string(), "~")];
+        let out = scrub("abc123xyz at /home/joe/x and ABC123XYZ", &words);
+        assert_eq!(out, "[serial] at ~/x and [serial]");
+        assert!(private_words(&["ab".into()]).iter().all(|(w, _)| w != "ab"), "too short to replace safely");
+    }
+
+    #[test]
+    fn beacns_installer_is_pinned_to_one_exact_file() {
+        let want = BEACN_MAC_INSTALLER.sha256.expect("pinned");
+        assert!(want.len() == 64 && want.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        assert!(BEACN_MAC_INSTALLER.url.contains("1.4.5.6"), "the fingerprint is for this one version");
+        let cache = tmp("pinned");
+        let f = cache.join("installer.pkg");
+        fs::write(&f, vec![0u8; (50 << 20) + 1]).unwrap();
+        assert_eq!(check_download(&BEACN_MAC_INSTALLER, &f), Err(Some(Fail::NotExpected("fingerprint doesn't match".into()))));
+        fs::remove_dir_all(&cache).unwrap();
     }
 }

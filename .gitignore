@@ -7,3 +7,4 @@
 link-key
 *.key
 lantern-link-report*.txt
+__pycache__/

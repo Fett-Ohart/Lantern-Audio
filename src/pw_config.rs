@@ -49,9 +49,19 @@ pub struct Layout {
     pub mic: Option<String>,
     /// Where "Your mix" is played (a PipeWire node name).
     pub listen_on: Option<String>,
-    /// The Beacn Studio's second port (Link 1 each way).
+    /// The Beacn Studio's second port (Link 1 each way), and other inputs
+    /// played into channels.
     pub port: PortRoutes,
+    /// Channels the person took away, in `CHANNELS` order (never the mic):
+    /// they aren't made at all. Empty means none are.
+    pub gone: Vec<bool>,
+    /// The surround output is wanted, and plays into this channel (a place in
+    /// `CHANNELS`).
+    pub surround: Option<usize>,
 }
+
+/// How many other inputs (a capture card, a second mic) can be channels.
+pub const INPUTS: usize = 2;
 
 /// The Beacn Studio's second USB port ("Link"): which mix goes out of it to
 /// the second computer, and which channel the second computer's sound plays
@@ -67,6 +77,9 @@ pub struct PortRoutes {
     /// Which channel the second computer's sound plays into (a place in
     /// `CHANNELS`, never the mic), if any.
     pub in_channel: Option<usize>,
+    /// Other inputs played into channels: the input (a PipeWire node name),
+    /// when it's there, and the channel.
+    pub inputs: [Option<(String, usize)>; INPUTS],
 }
 
 impl PortRoutes {
@@ -83,13 +96,36 @@ impl PortRoutes {
     /// goes into: never the mic channel, never one of Lantern Audio's own
     /// nodes as the source.
     pub fn in_ends(&self) -> (String, String) {
-        match (self.in_from.as_deref().filter(|n| usable_node_name(n)), self.in_channel.filter(|c| (1..CHANNELS.len()).contains(c))) {
-            (Some(from), Some(c)) => (from.to_string(), channel_node(c)),
-            _ => (no_mic_node(), off_node()),
-        }
+        into_channel(self.in_from.as_deref(), self.in_channel)
+    }
+    /// The same for another input.
+    pub fn input_ends(&self, i: usize) -> (String, String) {
+        let one = self.inputs[i].as_ref();
+        into_channel(one.map(|(n, _)| n.as_str()), one.map(|(_, c)| *c))
+    }
+    /// Every one of these loopbacks: its name, what it's called, where its
+    /// sound comes from (true: a mix, false: an input) and where it goes.
+    pub fn all(&self) -> Vec<(String, String, bool, (String, String))> {
+        let mut v = vec![
+            (port_out_name(), "A mix to the Studio's second port (Lantern Audio)".to_string(), true, self.out_ends()),
+            (port_in_name(), "The Studio's second port to a channel (Lantern Audio)".to_string(), false, self.in_ends()),
+        ];
+        v.extend((0..INPUTS).map(|i| (input_name(i), format!("Input {} to a channel (Lantern Audio)", i + 1), false, self.input_ends(i))));
+        v
     }
 }
 
+fn into_channel(from: Option<&str>, channel: Option<usize>) -> (String, String) {
+    match (from.filter(|n| usable_node_name(n)), channel.filter(|c| (1..CHANNELS.len()).contains(c))) {
+        (Some(from), Some(c)) => (from.to_string(), channel_node(c)),
+        _ => (no_mic_node(), off_node()),
+    }
+}
+
+/// The loopback that plays another input into a channel.
+pub fn input_name(i: usize) -> String {
+    format!("{PREFIX}input{}", i + 1)
+}
 /// The loopback that sends a mix out of the Studio's second port.
 pub fn port_out_name() -> String {
     format!("{PREFIX}portout")
@@ -108,7 +144,7 @@ impl Layout {
                 (0..CHANNELS.len()).map(|c| r.as_bytes().get(c) == Some(&b'1')).collect()
             })
             .collect();
-        Self { channel_names: channel_names.to_vec(), sends, mic, listen_on, port: PortRoutes::default() }
+        Self { channel_names: channel_names.to_vec(), sends, mic, listen_on, port: PortRoutes::default(), gone: Vec::new(), surround: None }
     }
 }
 
@@ -125,6 +161,17 @@ pub fn mix_node(m: usize) -> String {
 /// The mic that apps like OBS or a voice chat app pick for a mix (not Your mix).
 pub fn mix_mic_node(m: usize) -> String {
     format!("{PREFIX}mic.{}", MIXES[m])
+}
+
+/// The output that takes 7.1 sound, for games: heard in a channel, as if from
+/// speakers all around (src/surround.rs). Only there while it's turned on.
+pub fn surround_node() -> String {
+    format!("{PREFIX}surround")
+}
+/// The loopback that takes it into its channel. Without the extras' helper
+/// PipeWire itself mixes the eight channels down to two on the way.
+pub fn surround_route() -> String {
+    format!("{PREFIX}route.surround")
 }
 
 /// Where an unticked route's sound goes: nowhere anyone listens.
@@ -208,9 +255,17 @@ fn channel_name(l: &Layout, i: usize) -> String {
 /// A null sink. `extra` are more `key = value` lines (fixed text, never
 /// what the person types).
 fn null_sink(node: &str, description: &str, class: &str, extra: &[&str]) -> String {
+    null_sink_with(node, description, class, STEREO, extra)
+}
+
+const STEREO: &str = "FL FR";
+/// The order src/surround.rs has them in.
+const SURROUND: &str = "FL FR FC LFE RL RR SL SR";
+
+fn null_sink_with(node: &str, description: &str, class: &str, places: &str, extra: &[&str]) -> String {
     let extra: String = extra.iter().map(|l| format!("      {l}\n")).collect();
     format!(
-        "  {{ factory = adapter\n    args = {{\n      factory.name = support.null-audio-sink\n      node.name = {}\n      node.description = {}\n      media.class = {class}\n      audio.position = [ FL FR ]\n      monitor.channel-volumes = true\n      node.virtual = true\n      object.linger = true\n{extra}    }}\n  }}\n",
+        "  {{ factory = adapter\n    args = {{\n      factory.name = support.null-audio-sink\n      node.name = {}\n      node.description = {}\n      media.class = {class}\n      audio.position = [ {places} ]\n      monitor.channel-volumes = true\n      node.virtual = true\n      object.linger = true\n{extra}    }}\n  }}\n",
         quoted(node),
         quoted(description)
     )
@@ -264,11 +319,22 @@ pub fn render(l: &Layout) -> String {
     let mic = l.mic.as_deref().filter(|n| usable_node_name(n));
     let listen = l.listen_on.as_deref().filter(|n| usable_node_name(n));
     let mut objects = String::new();
-    for i in 1..CHANNELS.len() {
+    let gone = |i: usize| i > 0 && l.gone.get(i).copied().unwrap_or(false);
+    for i in (1..CHANNELS.len()).filter(|i| !gone(*i)) {
         objects += &null_sink(&channel_node(i), &channel_name(l, i), "Audio/Sink", &[]);
     }
     for (m, name) in MIX_NAMES.iter().enumerate() {
         objects += &null_sink(&mix_node(m), &format!("{name} (Lantern Audio mix)"), MIX_CLASS, &[]);
+    }
+    // Where a channel's sound comes out after its extras (EQ and so on), and
+    // where the Stream mix's goes in for its limiter. Only used while
+    // Lantern Audio is running and has some on (src/fx.rs).
+    let surround = l.surround.filter(|c| (1..CHANNELS.len()).contains(c) && !gone(*c));
+    if surround.is_some() {
+        objects += &null_sink_with(&surround_node(), "Surround (Lantern Audio)", "Audio/Sink", SURROUND, &[]);
+    }
+    for id in crate::fx::all_ids().filter(|id| *id != crate::fx::SURROUND || surround.is_some()) {
+        objects += &null_sink(&crate::fx::sink(id), "Channel extras (Lantern Audio)", MIX_CLASS, &[]);
     }
     objects += &null_sink(&off_node(), "Unticked routes (Lantern Audio)", MIX_CLASS, &[]);
     // Silent stand-ins for the desktop's default mic and output when there's
@@ -281,7 +347,7 @@ pub fn render(l: &Layout) -> String {
     // the "off" sink, which nothing listens to.
     let mut modules = String::new();
     for (m, mix_name) in MIX_NAMES.iter().enumerate() {
-        for (i, ch) in CHANNELS.iter().enumerate() {
+        for (i, ch) in CHANNELS.iter().enumerate().filter(|(i, _)| !gone(*i)) {
             let on = l.sends.get(m).and_then(|s| s.get(i)).copied().unwrap_or(false);
             let to = if on { mix_node(m) } else { off_node() };
             let route = format!("{PREFIX}route.{ch}.{}", MIXES[m]);
@@ -298,16 +364,19 @@ pub fn render(l: &Layout) -> String {
     for (m, name) in MIX_NAMES.iter().enumerate().skip(1) {
         modules += &mix_mic(m, name);
     }
+    if let Some(c) = surround {
+        modules += &loopback(&surround_route(), "Surround to its channel (Lantern Audio)", &surround_node(), true, &channel_node(c));
+    }
     // Your mix to the listening device (or nowhere until there is one; the
     // app moves it while it runs).
     let dev = listen.map(String::from).unwrap_or_else(off_node);
     modules += &loopback(&format!("{PREFIX}listen"), "Your mix to your listening device (Lantern Audio)", &mix_node(0), true, &dev);
-    // The Studio's second port, both ways (parked on silent nodes until a
-    // Studio and a choice are there; the app moves them while it runs).
-    let (from, to) = l.port.out_ends();
-    modules += &loopback(&port_out_name(), "A mix to the Studio's second port (Lantern Audio)", &from, true, &to);
-    let (from, to) = l.port.in_ends();
-    modules += &loopback(&port_in_name(), "The Studio's second port to a channel (Lantern Audio)", &from, false, &to);
+    // The Studio's second port, both ways, and other inputs (parked on
+    // silent nodes until the device and a choice are there; the app moves
+    // them while it runs).
+    for (name, desc, mix, (from, to)) in l.port.all() {
+        modules += &loopback(&name, &desc, &from, mix, &to);
+    }
     format!(
         "# Written by Lantern Audio. It makes Lantern Audio's channels and mixes\n\
          # show up as sound devices. To take them away, turn \"Sound devices\" off in\n\
@@ -563,16 +632,12 @@ pub fn guard_paths(path: &Path) -> Option<[PathBuf; 2]> {
 
 /// Write one file if it changed (through a temporary file, so a half
 /// written one is never read). True when it changed.
-fn write_if_changed(path: &Path, text: &str) -> std::io::Result<bool> {
+pub(crate) fn write_if_changed(path: &Path, text: &str) -> std::io::Result<bool> {
     if std::fs::read_to_string(path).is_ok_and(|old| old == text) {
         return Ok(false);
     }
-    let dir = path.parent().ok_or_else(|| std::io::Error::other("no folder"))?;
-    std::fs::create_dir_all(dir)?;
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, path)?;
+    // This user's only: the device names in it hold serial numbers.
+    crate::profiles::write_new(path, text.as_bytes(), Some(0o600))?;
     Ok(true)
 }
 
@@ -695,6 +760,7 @@ pub fn remove_at(path: &Path) -> std::io::Result<bool> {
     {
         remove_guard(wp, &loader, &script);
     }
+    crate::sound_room::remove(path);
     Ok(was)
 }
 
@@ -712,6 +778,28 @@ mod tests {
         s.matches(what).count()
     }
 
+    /// The surround output is only there while it's wanted, takes 7.1, and
+    /// plays into one channel that's there.
+    #[test]
+    fn the_surround_output_is_there_only_while_its_on() {
+        let mut l = layout();
+        let ours = |t: &str| [surround_node(), surround_route(), crate::fx::sink(crate::fx::SURROUND)].map(|n| t.contains(&n));
+        assert_eq!(ours(&render(&l)), [false; 3]);
+        l.surround = Some(4);
+        let t = render(&l);
+        assert_eq!(ours(&t), [true; 3]);
+        assert_eq!(t.matches("audio.position = [ FL FR FC LFE RL RR SL SR ]").count(), 1);
+        // Never into the mic's place, or a channel that isn't there.
+        for c in [0, CHANNELS.len()] {
+            l.surround = Some(c);
+            assert_eq!(ours(&render(&l)), [false; 3]);
+        }
+        l.surround = Some(4);
+        l.gone = vec![false; 8];
+        l.gone[4] = true;
+        assert_eq!(ours(&render(&l)), [false; 3]);
+    }
+
     #[test]
     fn a_long_device_name_is_never_cut_short() {
         let long = format!("alsa_output.usb-{}-00.analog-stereo", "Some_Very_Long_Headphone_Name_".repeat(4));
@@ -725,7 +813,7 @@ mod tests {
         let conf = render(&l);
         assert!(conf.contains("node.name = \"lantern_audio.portout.out\"\n        target.object = \"lantern_audio.off\""), "{conf}");
         assert!(conf.contains("node.name = \"lantern_audio.portin.in\"\n        target.object = \"lantern_audio.nomic\""));
-        l.port = PortRoutes { out_mix: Some(2), out_to: Some("alsa_output.beacn.Link__Line4__sink".into()), in_from: Some("alsa_input.beacn.Link__Line8__source".into()), in_channel: Some(3) };
+        l.port = PortRoutes { out_mix: Some(2), out_to: Some("alsa_output.beacn.Link__Line4__sink".into()), in_from: Some("alsa_input.beacn.Link__Line8__source".into()), in_channel: Some(3), ..PortRoutes::default() };
         let conf = render(&l);
         assert!(conf.contains("node.name = \"lantern_audio.portout.in\"\n        target.object = \"lantern_audio.mix.voicechat\""), "{conf}");
         assert!(conf.contains("target.object = \"alsa_output.beacn.Link__Line4__sink\""));
@@ -743,15 +831,39 @@ mod tests {
     }
 
     #[test]
+    fn a_channel_taken_away_isnt_made() {
+        let mut l = layout();
+        l.gone = vec![true, false, true, false, false, false, true, true];
+        let t = render(&l);
+        for (i, ch) in CHANNELS.iter().enumerate().skip(1) {
+            assert_eq!(t.contains(&format!("\"{}\"", channel_node(i))), !l.gone[i], "{ch}");
+            assert_eq!(t.contains(&format!("route.{ch}.")), !l.gone[i], "{ch}");
+        }
+        assert!(t.contains("lantern_audio.route.mic.stream.in"), "the mic is always there");
+        assert_eq!(count(&t, "libpipewire-module-loopback"), 5 * 5 + 4 + 1 + 2 + INPUTS);
+    }
+
+    #[test]
+    fn other_inputs_play_into_channels() {
+        let mut l = layout();
+        assert!(render(&l).contains("node.name = \"lantern_audio.input2.in\"\n        target.object = \"lantern_audio.nomic\""));
+        l.port.inputs = [Some(("alsa_input.usb-Capture_Card-00.analog-stereo".into(), 6)), Some(("lantern_audio.mic.stream".into(), 7))];
+        let t = render(&l);
+        assert!(t.contains("node.name = \"lantern_audio.input1.in\"\n        target.object = \"alsa_input.usb-Capture_Card-00.analog-stereo\"\n        stream.capture.sink = false"), "{t}");
+        assert!(t.contains("node.name = \"lantern_audio.input1.out\"\n        target.object = \"lantern_audio.channel.extra1\""));
+        assert!(t.contains("node.name = \"lantern_audio.input2.out\"\n        target.object = \"lantern_audio.off\""), "never one of our own");
+    }
+
+    #[test]
     fn every_channel_and_mix_is_a_device() {
         let t = render(&layout());
         for i in 1..CHANNELS.len() {
             assert!(t.contains(&format!("node.name = \"{}\"", channel_node(i))));
         }
         assert!(!t.contains("lantern_audio.channel.mic\""), "the mic channel is the mic itself");
-        assert_eq!(count(&t, "factory.name = support.null-audio-sink"), 7 + 5 + 3);
+        assert_eq!(count(&t, "factory.name = support.null-audio-sink"), 7 + 5 + 3 + 8, "with the extras' eight");
         assert_eq!(count(&t, "media.class = Audio/Sink\n"), 7 + 1, "the channels and the no-output stand-in are outputs");
-        assert_eq!(count(&t, "media.class = Audio/Sink/Internal"), 6, "mixes and the off sink stay out of the output list");
+        assert_eq!(count(&t, "media.class = Audio/Sink/Internal"), 6 + 8, "mixes and the off sink stay out of the output list");
         assert_eq!(count(&t, "media.class = Audio/Source/Internal"), 0);
         assert_eq!(count(&t, "media.class = Audio/Source/Virtual"), 1, "the no-mic stand-in");
         assert_eq!(count(&t, "media.class = Audio/Source\n"), 4, "four mixes show up as mics");
@@ -769,14 +881,15 @@ mod tests {
         let t = render(&l);
         // Every channel into every mix, one mic per mix but Your mix, Your
         // mix to the listening device, and the Studio's second port both ways.
-        assert_eq!(count(&t, "libpipewire-module-loopback"), 8 * 5 + 4 + 1 + 2);
+        assert_eq!(count(&t, "libpipewire-module-loopback"), 8 * 5 + 4 + 1 + 2 + INPUTS);
         assert!(t.contains("node.name = \"lantern_audio.route.game.stream.in\""));
         assert!(t.contains("node.name = \"lantern_audio.route.game.stream.out\"\n        target.object = \"lantern_audio.mix.stream\""));
         assert!(t.contains("node.name = \"lantern_audio.route.mic.you.out\"\n        target.object = \"lantern_audio.off\""), "the mic isn't in Your mix by default");
         let ticks: usize = l.sends.iter().map(|s| s.iter().filter(|b| **b).count()).sum();
         // Plus the parked second port: where the mix going out and its sound
-        // play. (Taking the mix from "off" too would send sound round.)
-        assert_eq!(count(&t, "target.object = \"lantern_audio.off\""), 8 * 5 - ticks + 2);
+        // play (taking the mix from "off" too would send sound round); and
+        // the other inputs.
+        assert_eq!(count(&t, "target.object = \"lantern_audio.off\""), 8 * 5 - ticks + 2 + INPUTS);
         assert!(t.contains("target.object = \"alsa_input.usb-Beacn_Mic-00.mono-fallback\"\n        stream.capture.sink = false"));
     }
 
@@ -840,9 +953,9 @@ mod tests {
         assert_ne!(before, after);
         let ids = |t: &str| t.lines().filter(|x| x.trim_start().starts_with("application.id")).map(String::from).collect::<Vec<_>>();
         assert_eq!(ids(&before), ids(&after));
-        // Both sides of every route, of the listening loopback and of the
-        // two second-port loopbacks.
-        assert_eq!(ids(&before).len(), 2 * (8 * 5 + 1 + 2));
+        // Both sides of every route, of the listening loopback, of the two
+        // second-port loopbacks and of the other inputs'.
+        assert_eq!(ids(&before).len(), 2 * (8 * 5 + 1 + 2 + INPUTS));
         assert!(after.contains("audio.position = [ FL FR ]\n        application.id = \"lantern_audio.route.game.stream.in\"\n"));
         assert!(after.contains("audio.position = [ FL FR ]\n        application.id = \"lantern_audio.route.game.stream.out\"\n"));
         assert!(after.contains("application.id = \"lantern_audio.listen.out\"\n"));
@@ -1022,11 +1135,13 @@ mod tests {
         let mut l = layout();
         l.mic = Some("pretend_mic".into());
         l.listen_on = Some("pretend_headphones".into());
+        l.surround = Some(4);
         l.port = PortRoutes {
             out_mix: Some(1),
             out_to: Some("pretend_studio_link_out".into()),
             in_from: Some("pretend_studio_link_in".into()),
             in_channel: Some(7),
+            inputs: [Some(("pretend_capture_card".into(), 6)), None],
         };
         write_at(Path::new(&path), &l).unwrap();
     }

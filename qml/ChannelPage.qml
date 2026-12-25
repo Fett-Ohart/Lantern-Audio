@@ -17,18 +17,18 @@ Flickable {
     // The channel's extra mutes (see MixState.quiet).
     readonly property string quiet: MixState.quiet[sel]
     readonly property color cc: t.chan[c.colorSlot % t.chan.length]
-    contentWidth: Math.max(width, 1100); contentHeight: Math.max(height, 700)
+    contentWidth: Math.max(width, 1100); contentHeight: Math.max(height, extras.y + extras.height + 24)
     clip: true
     boundsBehavior: Flickable.StopAtBounds
     ScrollBar.horizontal: ScrollBar { objectName: "channelpage:hscroll"; policy: page.contentWidth > page.width ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
     ScrollBar.vertical: ScrollBar { policy: page.contentHeight > page.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
 
-    Txt { x: 24; y: 18; text: "Channel"; font.pixelSize: 24; font.weight: Font.Bold }
-    Txt { x: 24; y: 52; text: "Pick a channel on the left to change it. The mixer shows the same channels."; color: page.t.dim }
+    Txt { x: 24; y: 18; text: qsTr("Channel"); font.pixelSize: 24; font.weight: Font.Bold }
+    Txt { x: 24; y: 52; text: qsTr("Pick a channel on the left to change it. The mixer shows the same channels."); color: page.t.dim }
 
     // Channel list
     Panel {
-        x: 24; y: 84; width: 220; height: MixState.chans.count * 46 + 16
+        x: 24; y: 84; width: 220; height: MixState.here.length * 46 + 16
         Column {
             x: 8; y: 8; spacing: 2
             Repeater {
@@ -40,6 +40,7 @@ Flickable {
                     required property int colorSlot
                     readonly property bool on: index === page.sel
                     objectName: "chanrow:" + index
+                    visible: !MixState.gone[index]
                     width: 204; height: 44; radius: Math.min(page.t.radius, 10)
                     color: on ? Qt.alpha(page.t.accent, 0.14)
                               : (rowArea.containsMouse ? Qt.alpha(page.t.text, 0.05) : "transparent")
@@ -70,7 +71,7 @@ Flickable {
         id: detail
         x: 260; y: 84; width: Math.max(820, page.width - 284); height: 590
 
-        Txt { x: 20; y: 18; text: "Name"; color: page.t.dim; font.pixelSize: 12 }
+        Txt { x: 20; y: 18; text: qsTr("Name"); color: page.t.dim; font.pixelSize: 12 }
         TextField {
             id: nameField
             objectName: "channelname"
@@ -104,9 +105,20 @@ Flickable {
                 function onDataChanged() { if (nameField.editing < 0) nameField.show() }
             }
         }
-        Txt { visible: page.c.main; x: 296; y: 48; text: "Main Out is the sum of all channels."; color: page.t.faint; font.pixelSize: 12 }
+        Txt { visible: page.c.main; x: 296; y: 48; text: qsTr("Main Out is the sum of all channels."); color: page.t.faint; font.pixelSize: 12 }
 
-        Txt { x: 20; y: 92; text: "Colour"; color: page.t.dim; font.pixelSize: 12 }
+        Row {
+            visible: page.sel > 1; x: 296; y: 38; spacing: 10
+            PillButton { objectName: "removechannel"; text: qsTr("Remove this channel"); onClicked: MixState.setGone(page.sel, true) }
+            Info { name: "removechannel"; anchors.verticalCenter: parent.verticalCenter
+                text: qsTr("Takes the channel off the mixer and out of your computer's sound settings. It goes silent at once, and its apps move to your System channel, coming up slowly. Its settings are kept: \"Add a channel\" on the Mixer page brings it back. Removing System also turns off using it as your default output. Experimental: only tried on a test sound system so far.") }
+            Rectangle {
+                objectName: "exp:channels"
+                width: chanTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18); anchors.verticalCenter: parent.verticalCenter
+                Txt { id: chanTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: page.t.accent2 }
+            }
+        }
+        Txt { x: 20; y: 92; text: qsTr("Colour"); color: page.t.dim; font.pixelSize: 12 }
         Row {
             objectName: "channelcolours"
             x: 20; y: 112; spacing: 8
@@ -122,7 +134,7 @@ Flickable {
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: MixState.chans.setProperty(page.sel, "colorSlot", parent.index) }
                     activeFocusOnTab: true
                     Accessible.role: Accessible.RadioButton
-                    Accessible.name: "Colour " + (dot.index + 1) + " of " + page.t.chan.length
+                    Accessible.name: qsTr("Colour ") + (dot.index + 1) + qsTr(" of ") + page.t.chan.length
                     Accessible.checkable: true
                     Accessible.checked: dot.chosen
                     Accessible.onPressAction: MixState.chans.setProperty(page.sel, "colorSlot", dot.index)
@@ -136,10 +148,10 @@ Flickable {
                 }
             }
         }
-        Txt { x: 20; y: 150; visible: page.t.scribble; text: "The Console style uses one colour for every strip."; color: page.t.faint; font.pixelSize: 11 }
+        Txt { x: 20; y: 150; visible: page.t.scribble; text: qsTr("The Console style uses one colour for every strip."); color: page.t.faint; font.pixelSize: 11 }
 
         // Faders
-        Txt { x: 20; y: 176; text: "Levels"; color: page.t.dim; font.pixelSize: 12 }
+        Txt { x: 20; y: 176; text: qsTr("Levels"); color: page.t.dim; font.pixelSize: 12 }
         Row {
             x: 20; y: 198; spacing: 26
             Column {
@@ -147,11 +159,11 @@ Flickable {
                 Fader {
                     objectName: "chfader:you"
                     value: page.c.you; icon: "you"; muted: page.c.youMuted || page.quiet.charAt(0) === "1"; chan: page.cc
-                    label: page.c.name + ", your mix"
+                    label: page.c.name + qsTr(", your mix")
                     onMoved: (v) => MixState.setLevel(page.sel, "you", v)
                     onMuteToggled: MixState.toggleMute(page.sel, "you")
                 }
-                Txt { anchors.horizontalCenter: parent.horizontalCenter; text: "Your mix"; font.pixelSize: 11; color: page.t.dim }
+                Txt { anchors.horizontalCenter: parent.horizontalCenter; text: qsTr("Your mix"); font.pixelSize: 11; color: page.t.dim }
                 Txt { anchors.horizontalCenter: parent.horizontalCenter; text: Math.round(page.c.you * 100) + "%"; font.pixelSize: 12; font.weight: Font.DemiBold }
             }
             Item {
@@ -164,7 +176,7 @@ Flickable {
                     MouseArea { anchors.fill: parent; anchors.margins: -6; cursorShape: Qt.PointingHandCursor; onClicked: MixState.setLinked(page.sel, !page.c.linked) }
                     activeFocusOnTab: true
                     Accessible.role: Accessible.CheckBox
-                    Accessible.name: "Link " + page.c.name + "'s two mixes"
+                    Accessible.name: qsTr("Link ") + page.c.name + qsTr("'s two mixes")
                     Accessible.checkable: true
                     Accessible.checked: page.c.linked
                     Accessible.onPressAction: MixState.setLinked(page.sel, !page.c.linked)
@@ -183,24 +195,24 @@ Flickable {
                 Fader {
                     objectName: "chfader:stream"
                     value: page.c.stream; icon: "stream"; muted: page.c.streamMuted || page.quiet.charAt(0) === "1"; chan: page.cc
-                    label: page.c.name + ", stream mix"
+                    label: page.c.name + qsTr(", stream mix")
                     onMoved: (v) => MixState.setLevel(page.sel, "stream", v)
                     onMuteToggled: MixState.toggleMute(page.sel, "stream")
                 }
-                Txt { anchors.horizontalCenter: parent.horizontalCenter; text: "Stream mix"; font.pixelSize: 11; color: page.t.dim }
+                Txt { anchors.horizontalCenter: parent.horizontalCenter; text: qsTr("Stream mix"); font.pixelSize: 11; color: page.t.dim }
                 Txt { anchors.horizontalCenter: parent.horizontalCenter; text: Math.round(page.c.stream * 100) + "%"; font.pixelSize: 12; font.weight: Font.DemiBold }
             }
         }
         Txt {
             x: 20; y: 486; width: 270; wrapMode: Text.WordWrap; font.pixelSize: 11; color: page.t.faint
-            text: (page.c.linked ? "Linked: both faders move together." : "Not linked: each fader moves on its own.") + (page.quiet.charAt(0) === "1" ? " Muted everywhere from a Mix; click either mute button to unmute that one." : "")
+            text: (page.c.linked ? qsTr("Linked: both faders move together.") : qsTr("Not linked: each fader moves on its own.")) + (page.quiet.charAt(0) === "1" ? qsTr(" Muted everywhere from a Mix; click either mute button to unmute that one.") : "")
         }
 
         // Hardware controls
         Column {
             x: 330; y: 176; spacing: 8; width: 240
             Row { spacing: 8
-                Txt { text: "On a Mix or Mix Create"; color: page.t.dim; font.pixelSize: 12 }
+                Txt { text: qsTr("On a Mix or Mix Create"); color: page.t.dim; font.pixelSize: 12 }
                 Info { name: "hardware"; text: MixState.pressHelp } }
             Drop {
                 width: 240; implicitHeight: 30; size: 12; textColor: page.t.text
@@ -217,9 +229,9 @@ Flickable {
             // Mutes for just one of the mixes other people hear.
             Row {
                 visible: !page.c.main; spacing: 8
-                Txt { text: "Mute only"; color: page.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+                Txt { text: qsTr("Mute only"); color: page.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
                 Repeater {
-                    model: ["Stream", "Chat", "Recordings"]
+                    model: [qsTr("Stream"), qsTr("Chat"), qsTr("Recordings")]
                     Rectangle {
                         id: only
                         required property string modelData
@@ -233,7 +245,7 @@ Flickable {
                         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: only.flip() }
                         activeFocusOnTab: true
                         Accessible.role: Accessible.CheckBox
-                        Accessible.name: "Mute only in " + modelData
+                        Accessible.name: qsTr("Mute only in ") + modelData
                         Accessible.checkable: true
                         Accessible.checked: on
                         Accessible.onPressAction: flip()
@@ -249,7 +261,7 @@ Flickable {
                 }
             }
             Item { width: 1; height: 4 }
-            Txt { text: "Apps sending sound here"; color: page.t.dim; font.pixelSize: 12 }
+            Txt { text: qsTr("Apps sending sound here"); color: page.t.dim; font.pixelSize: 12 }
             Rectangle {
                 width: 240; height: 110; radius: Math.min(page.t.radius, 8); color: page.t.well; border.color: page.t.border
                 Column {
@@ -263,9 +275,37 @@ Flickable {
                     visible: MixState.appsShown(page.demo)[page.sel].length === 0
                     anchors.centerIn: parent; width: 210; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter
                     font.pixelSize: 11; color: page.t.faint
-                    text: page.demo ? "No apps here yet. Pick this channel for one on the mixer's Apps tab."
-                        : SoundHub.state === "on" ? "No apps are playing into this channel right now."
-                        : "Apps show up here once Lantern Audio's sound devices are on in Settings."
+                    text: page.demo ? qsTr("No apps here yet. Pick this channel for one on the mixer's Apps tab.")
+                        : SoundHub.state === "on" ? qsTr("No apps are playing into this channel right now.")
+                        : qsTr("Apps show up here once Lantern Audio's sound devices are on in Settings.")
+                }
+            }
+            // A capture card, a second mic: anything the computer hears.
+            Row {
+                visible: page.sel > 1; spacing: 8
+                Txt { text: qsTr("Also plays an input"); color: page.t.dim; font.pixelSize: 12 }
+                Info { name: "inputpick"; text: qsTr("Puts a capture card, a second mic or anything else plugged in as an input on this channel. Up to two channels can have one. If it's a mic and you listen on speakers, mute this channel in your mix, or the speakers can squeal. \"Mute the mic\" only mutes a Beacn mic, so mute this channel to silence another one. Experimental: only tried on a test sound system so far.") }
+                Rectangle {
+                    objectName: "exp:inputs"
+                    width: inTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18); anchors.verticalCenter: parent.verticalCenter
+                    Txt { id: inTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: page.t.accent2 }
+                }
+            }
+            Drop {
+                id: inputPick
+                objectName: "inputpick"
+                visible: page.sel > 1
+                width: 240; implicitHeight: 30; size: 12; textColor: page.t.text
+                readonly property string now: ({ v: MixState.inputs, n: MixState.inputOf(page.sel) }).n
+                readonly property var list: MixState.inputs.list
+                readonly property bool lost: now !== "" && !list.some((x) => x.name === now)
+                enabled: !page.demo && (SoundHub.state === "on" || now !== "") && (now !== "" || MixState.inputs.picked.filter((p) => !MixState.gone[p.channel]).length < 2)
+                opacity: enabled ? 1 : 0.5
+                model: [qsTr("No input")].concat(list.map((x) => x.label)).concat(lost ? [qsTr("Your input (unplugged)")] : [])
+                function shown() { return now === "" ? 0 : lost ? list.length + 1 : list.findIndex((x) => x.name === now) + 1 }
+                currentIndex: shown()
+                onActivated: (i) => {
+                    if (i <= list.length && !MixState.pickInput(page.sel, i === 0 ? "" : list[i - 1].name)) currentIndex = Qt.binding(shown)
                 }
             }
         }
@@ -273,9 +313,9 @@ Flickable {
         // Which mixes this channel goes to
         Column {
             x: 610; y: 176; spacing: 6; width: detail.width - 630
-            Txt { text: "Goes to"; color: page.t.dim; font.pixelSize: 12 }
+            Txt { text: qsTr("Goes to"); color: page.t.dim; font.pixelSize: 12 }
             Txt { visible: page.c.main; width: parent.width; wrapMode: Text.WordWrap; color: page.t.faint; font.pixelSize: 12
-                text: "Main Out isn't sent to a mix itself: it's the sum of what you tick on the Routing page. You hear Your mix on the listening device you pick on the Mixer page." }
+                text: qsTr("Main Out isn't sent to a mix itself: it's the sum of what you tick on the Routing page. You hear Your mix on the listening device you pick on the Mixer page.") }
             Repeater {
                 model: page.c.main ? 0 : MixState.routes
                 Row {
@@ -294,5 +334,11 @@ Flickable {
                 }
             }
         }
+    }
+
+    ChannelExtras {
+        id: extras
+        objectName: "channelextras"
+        x: 260; y: detail.y + detail.height + 16; width: detail.width; chan: page.sel
     }
 }

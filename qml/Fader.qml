@@ -85,7 +85,7 @@ Item {
         function nudge(n) { f.moved(Math.max(0, Math.min(1, f.value + n * 0.02))) }
         activeFocusOnTab: true
         Accessible.role: Accessible.Slider
-        Accessible.name: f.label !== "" ? f.label : "Level"
+        Accessible.name: f.label !== "" ? f.label : qsTr("Level")
         Accessible.description: Math.round(f.value * 100) + "%"
         Accessible.onIncreaseAction: well.nudge(1)
         Accessible.onDecreaseAction: well.nudge(-1)
@@ -118,7 +118,7 @@ Item {
         MouseArea { id: btnArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: f.muteToggled() }
         activeFocusOnTab: true
         Accessible.role: Accessible.CheckBox
-        Accessible.name: "Mute" + (f.label !== "" ? " " + f.label : "")
+        Accessible.name: qsTr("Mute") + (f.label !== "" ? " " + f.label : "")
         Accessible.checkable: true
         Accessible.checked: f.muted
         Accessible.onPressAction: f.muteToggled()

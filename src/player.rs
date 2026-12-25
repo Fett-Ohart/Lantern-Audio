@@ -105,9 +105,27 @@ pub fn beep(left: bool, pitch: f64, db: f64) -> Vec<f32> {
     out
 }
 
+/// Half a second of a plain tone in both ears that goes round without a
+/// seam (whole waves only). `db` is below full scale.
+pub fn tone(pitch: f64, db: f64) -> Vec<f32> {
+    let pitch = (pitch / 2.0).round() * 2.0;
+    let loud = 10f64.powf(db.min(0.0) / 20.0);
+    (0..RATE / 2).flat_map(|i| [((std::f64::consts::TAU * pitch * i as f64 / RATE as f64).sin() * loud) as f32; 2]).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tone_goes_round_without_a_seam() {
+        let t = tone(1000.0, -20.0);
+        assert_eq!(t.len(), RATE);
+        let peak = t.iter().fold(0f32, |m, x| m.max(x.abs()));
+        assert!((peak - 0.1).abs() < 0.001);
+        // The step from the end to the start is the same as inside.
+        assert!(((t[0] - t[t.len() - 2]) - (t[2] - t[0])).abs() < 1e-4 && t[0] == t[1]);
+    }
 
     #[test]
     fn a_beep_is_in_one_ear_as_loud_as_asked_and_has_soft_edges() {
@@ -305,7 +323,7 @@ mod tests {
         let run = |args: &[&str]| std::process::Command::new("pw-cli").args(args).output().map(|o| o.status.success()).unwrap_or(false);
         let made = run(&["create-node", "adapter", "{ factory.name = support.null-audio-sink node.name = pretend_unplugged media.class = Audio/Sink object.linger = true audio.position = [ FL FR ] }"]);
         std::thread::sleep(std::time::Duration::from_millis(1000));
-        let node = || parse(&Real.dump().unwrap_or_default()).by_name("pretend_unplugged").map(|n| n.id);
+        let node = || parse(&Real::default().dump().unwrap_or_default()).by_name("pretend_unplugged").map(|n| n.id);
         let id = node().unwrap_or_else(|| panic!("the output to unplug wasn't made (pw-cli said {made})"));
         let mut p = Player::new("pretend_unplugged", "Lantern Audio test").expect("a stream is made");
         p.play(&beep(true, 1000.0, -20.0), true);

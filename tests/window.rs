@@ -7,6 +7,7 @@
 //!   without a screen, so it works anywhere `cargo test` does.
 //! - `stop_signal`: with a simulated Mix Create's screen in use, the signal a
 //!   computer sends at log-out ends the app cleanly, not on the spot.
+//! - `helper_signals`: the sound extras' helper ends only when the app does.
 //! - `tray`: checks the tray icon over the same protocol KDE Plasma uses
 //!   (see tests/tray_check.py). Needs dbus-run-session, xvfb-run and the
 //!   python3 dbus-next package; it says so and skips when they're missing.
@@ -18,7 +19,7 @@ const BIN: &str = env!("CARGO_BIN_EXE_lantern-audio");
 #[test]
 fn selftest() {
     let out = Command::new("timeout")
-        .args(["240", BIN, "selftest"])
+        .args(["300", BIN, "selftest"])
         .env("QT_QPA_PLATFORM", "offscreen")
         .env("QT_QUICK_BACKEND", "software")
         .output()
@@ -31,6 +32,54 @@ fn selftest() {
     // Any QML warning (a broken binding, a missing property) fails the test.
     let warnings: Vec<_> = stderr.lines().filter(|l| l.contains(".qml:")).collect();
     assert!(warnings.is_empty(), "QML warnings:\n{}", warnings.join("\n"));
+}
+
+/// The extras' helper outlives the signals a desktop sends every program at
+/// log-out, and ends when Lantern Audio does (its input closes): it has to put
+/// the sound straight first.
+#[test]
+fn helper_signals() {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+    let dir = std::env::temp_dir().join(format!("lantern-helper-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a throwaway folder");
+    let mut helper = Command::new(BIN).arg("sound-extras").env("XDG_RUNTIME_DIR", &dir).env("PIPEWIRE_REMOTE", "lantern-none").stdin(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("start the helper");
+    // Up once it ignores SIGTERM (the kernel's own list says so).
+    let ready = |id: u32| {
+        let status = std::fs::read_to_string(format!("/proc/{id}/status")).unwrap_or_default();
+        let ignored = status.lines().find_map(|l| l.strip_prefix("SigIgn:")).and_then(|v| u64::from_str_radix(v.trim(), 16).ok()).unwrap_or(0);
+        ignored & (1 << 14) != 0
+    };
+    let from = Instant::now();
+    while !ready(helper.id()) && helper.try_wait().expect("look at it").is_none() && from.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    if helper.try_wait().expect("look at it").is_some() {
+        let out = helper.wait_with_output().expect("what it said");
+        let _ = std::fs::remove_dir_all(&dir);
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.code() == Some(1) && said.contains("need PipeWire"), "the helper ended by itself: {said}");
+        eprintln!("SKIPPED helper signals: this build has no PipeWire");
+        return;
+    }
+    for signal in ["-TERM", "-INT", "-HUP"] {
+        Command::new("kill").args([signal, &helper.id().to_string()]).status().expect("send the signal");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(helper.try_wait().expect("look at it").is_none(), "{signal} ended the helper");
+    }
+    drop(helper.stdin.take());
+    let asked = Instant::now();
+    while asked.elapsed() < Duration::from_secs(8) {
+        if helper.try_wait().expect("look at it").is_some() {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = helper.kill();
+    let _ = helper.wait();
+    panic!("the helper stayed after its input closed");
 }
 
 #[test]

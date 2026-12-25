@@ -11,7 +11,7 @@ Row {
     readonly property int current: ({ r: DeviceHub.revision, v: Math.round(DeviceHub.value(sw.key)) }).v
     readonly property var colours: [0x3fe0ff, 0xff5fd2, 0x8c7bff, 0x4dffb5, 0xffb547, 0xff6b6b, 0x5fa8ff, 0xffffff, 0xd4a463, 0x7dff6a, 0xff3b30]
     // What a screen reader says for each colour, in the same order.
-    readonly property var colourNames: ["Cyan", "Pink", "Violet", "Mint", "Amber", "Coral", "Sky blue", "White", "Brass", "Green", "Red"]
+    readonly property var colourNames: [qsTr("Cyan"), qsTr("Pink"), qsTr("Violet"), qsTr("Mint"), qsTr("Amber"), qsTr("Coral"), qsTr("Sky blue"), qsTr("White"), qsTr("Brass"), qsTr("Green"), qsTr("Red")]
     objectName: "swatches:" + key
     spacing: 7
     function hex(n) { var s = n.toString(16); while (s.length < 6) s = "0" + s; return "#" + s }
@@ -30,7 +30,7 @@ Row {
             MouseArea { anchors.fill: parent; anchors.margins: -2; cursorShape: Qt.PointingHandCursor; onClicked: sw.pick(parent.modelData) }
             activeFocusOnTab: true
             Accessible.role: Accessible.RadioButton
-            Accessible.name: sw.colourNames[swatch.index] + ", colour " + (swatch.index + 1) + " of " + sw.colours.length
+            Accessible.name: sw.colourNames[swatch.index] + qsTr(", colour ") + (swatch.index + 1) + qsTr(" of ") + sw.colours.length
             Accessible.checkable: true
             Accessible.checked: swatch.chosen
             Accessible.onPressAction: sw.pick(swatch.modelData)

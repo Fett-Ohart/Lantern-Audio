@@ -118,7 +118,8 @@ impl SimBus {
                 serial: spec.serial,
                 firmware: spec.firmware,
                 faults: spec.faults,
-                registers: spec.registers.into_iter().collect(),
+                registers: spec.registers.iter().copied().collect(),
+                registers_at_plug: spec.registers.into_iter().collect(),
                 pc2: spec.pc2.map(|apps| apps.into_iter().map(|(c, n)| (c as u8, n)).collect()),
                 ..DevState::default()
             }),
@@ -131,6 +132,14 @@ impl SimBus {
     /// Every device plugged in right now.
     pub fn devices(&self) -> Vec<SimDevice> {
         lock(&self.0.devices).iter().cloned().map(SimDevice).collect()
+    }
+
+    /// Lantern Audio change: the computer sleeps and wakes up. Devices stay
+    /// plugged in and connections stay open; those with the
+    /// `forgets_on_sleep` fault lose what they were set to (see
+    /// [`SimDevice::forget`]). How many forgot.
+    pub fn sleep_and_wake(&self) -> usize {
+        self.devices().iter().filter(|d| lock(&d.0.state).faults.forgets_on_sleep).map(|d| d.forget()).count()
     }
 }
 
@@ -226,6 +235,9 @@ pub struct Faults {
     /// Setting changes arrive but are never kept, so reading back shows the
     /// old value (beacn-lib then reports the change failed).
     pub ignore_changes: bool,
+    /// A setting change is kept, but the first read after it still gives the
+    /// old value.
+    pub late_changes: bool,
     /// A firmware read-back fails part way.
     pub firmware_read_fails: bool,
     /// A firmware read-back ends early, as if the copy were cut short.
@@ -266,6 +278,9 @@ pub struct Faults {
     /// Lantern Audio change (Studio second port): the last record in the
     /// linked-app list is cut off part way through its name.
     pub pc2_cut_record: bool,
+    /// Lantern Audio change (Studio second port): one app's name in the
+    /// linked-app list isn't valid UTF-8.
+    pub pc2_bad_name: bool,
     /// Lantern Audio change: a Mix's screen is slow, so now and then a piece
     /// of a picture times out (the library then starts that picture again).
     pub slow_screen: bool,
@@ -275,6 +290,11 @@ pub struct Faults {
     /// Lantern Audio change: asking a Mix with newer firmware for its knobs
     /// and buttons times out.
     pub input_fails: bool,
+    /// Lantern Audio change: across the computer's sleep
+    /// ([`SimBus::sleep_and_wake`]) the device stays plugged in but forgets
+    /// what it was set to: a Mic or Studio holds the settings it was plugged
+    /// in with again, a Mix's screen, lights and brightness go dark.
+    pub forgets_on_sleep: bool,
 }
 
 /// One simulated device, as a test sees it.
@@ -298,6 +318,18 @@ impl SimDevice {
     }
     pub fn set_faults(&self, f: Faults) {
         lock(&self.0.state).faults = f;
+    }
+    /// Lantern Audio change: what a sleep does to a device with the
+    /// `forgets_on_sleep` fault, at once and whatever its faults.
+    pub fn forget(&self) {
+        let mut s = lock(&self.0.state);
+        s.registers = s.registers_at_plug.clone();
+        let m = &mut s.mix;
+        m.screen.iter_mut().for_each(|b| *b = 0);
+        m.screen_on = false;
+        m.brightness = 0;
+        m.button_brightness = 0;
+        m.lights = [[0; 3]; 7];
     }
     /// Every packet the library sent this device, in order.
     pub fn sent(&self) -> Vec<Vec<u8>> {
@@ -738,10 +770,15 @@ struct DevState {
     faults: Faults,
     sent: Vec<Vec<u8>>,
     inbox: VecDeque<Vec<u8>>,
+    /// Changes that show after the next read (`late_changes`).
+    late: Vec<([u8; 3], [u8; 4])>,
     claimed: bool,
     stalled: bool,
     opens: usize,
     registers: HashMap<[u8; 3], [u8; 4]>,
+    /// Lantern Audio change: the settings it was plugged in with, which a
+    /// device that forgets across a sleep holds again.
+    registers_at_plug: HashMap<[u8; 3], [u8; 4]>,
     reads: usize,
     firmware_reads: usize,
     /// Lantern Audio change: firmware put on the device (None: the made-up
@@ -897,6 +934,9 @@ impl Dev {
             reply.push(0xa4);
             reply.extend_from_slice(&value);
             s.inbox.push_back(reply);
+            for (k, v) in std::mem::take(&mut s.late) {
+                s.registers.insert(k, v);
+            }
         }
         // Changing a setting: key, 0xa4, value. Only reaches here when the
         // packet guard let it through (the app switched to changing settings).
@@ -908,7 +948,11 @@ impl Dev {
             if key == [0x0c, 0x00, 0x00] {
                 value = (f32::from_le_bytes(value).round() as i32).to_le_bytes();
             }
-            s.registers.insert(key, value);
+            if s.faults.late_changes {
+                s.late.push((key, value));
+            } else {
+                s.registers.insert(key, value);
+            }
         }
         Ok(())
     }
@@ -976,6 +1020,9 @@ fn linked_apps_reply(s: &DevState) -> Vec<u8> {
         body.push(name.len() as u8);
         body.push(*channel);
         body.extend_from_slice(name);
+    }
+    if s.faults.pc2_bad_name {
+        body.extend_from_slice(&[3, 1, 0xff, 0xfe, b'x']);
     }
     if s.faults.pc2_cut_record && !body.is_empty() {
         body.truncate(body.len() - 1);
@@ -1700,6 +1747,12 @@ mod tests {
         let f = Faults { pc2_no_terminator: true, ..Faults::default() };
         let (_dev, d) = open_studio(&bus, SimSpec::new(DeviceType::BeacnStudio).pc2(&apps).faults(f));
         assert_eq!(d.get_linked_apps().wait().unwrap().unwrap().len(), 2);
+        drop(d);
+        // One name that isn't valid UTF-8 is left out; the rest are read.
+        let f = Faults { pc2_bad_name: true, ..Faults::default() };
+        let (_dev, d) = open_studio(&bus, SimSpec::new(DeviceType::BeacnStudio).pc2(&apps).faults(f));
+        let got = d.get_linked_apps().wait().unwrap().unwrap();
+        assert_eq!(got.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Game Chat", "OBS"]);
         drop(d);
         // Says it's longer than it is, or a record is cut off: an error.
         for f in [Faults { pc2_short_reply: true, ..Faults::default() }, Faults { pc2_cut_record: true, pc2_no_terminator: true, ..Faults::default() }] {

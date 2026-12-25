@@ -45,6 +45,11 @@ pub mod qobject {
         /// The Mix and Mix Creates that work now, with their settings
         /// (see `Hub::mixes_json`), for MixDeck.
         #[qproperty(QString, mixes_json)]
+        /// How often the devices were looked over after the computer woke.
+        #[qproperty(i32, wakes)]
+        /// A device's own settings kept as a profile when it came in, once,
+        /// as JSON (see src/device_kept.rs); "" when there's nothing to say.
+        #[qproperty(QString, kept_json)]
         type DeviceHub = super::DeviceHubRust;
 
         /// "Check this device" on the picked Mic or Studio: looking only, or
@@ -115,6 +120,13 @@ pub mod qobject {
         #[qinvokable]
         fn set_value(self: Pin<&mut DeviceHub>, key: &QString, value: f64) -> bool;
 
+        /// Mute (1), unmute (0) or toggle (-1) every Beacn mic that's plugged
+        /// in, whichever device the pages show; pretend ones in demo mode
+        /// when there's no real one. Returns 1 for muted now, 0 for not, or
+        /// -1 when there's no mic to mute (or it didn't take it).
+        #[qinvokable]
+        fn mute_mics(self: Pin<&mut DeviceHub>, how: i32) -> i32;
+
         /// Put a setting back after Lantern moved it for a while (for the
         /// listening test). Louder comes back a little at a time.
         #[qinvokable]
@@ -165,6 +177,28 @@ pub mod qobject {
         #[qinvokable]
         fn use_eq_preset(self: Pin<&mut DeviceHub>, which: &QString, name: &QString) -> bool;
 
+        /// Starting points for the voice on the picked device, as a JSON
+        /// list of {code, label, about}. Empty when there are none for it.
+        #[qinvokable]
+        fn start_points(self: &DeviceHub) -> QString;
+
+        /// Put a starting point on the picked device. What was there is
+        /// kept as the snapshot "Before going back" first.
+        #[qinvokable]
+        fn use_start_point(self: Pin<&mut DeviceHub>, code: &QString) -> bool;
+
+        /// Whether a starting point can be undone on the picked device.
+        #[qinvokable]
+        fn can_undo_start_point(self: &DeviceHub) -> bool;
+
+        /// Put the voice back as it was before the starting point.
+        #[qinvokable]
+        fn undo_start_point(self: Pin<&mut DeviceHub>) -> bool;
+
+        /// The profile holding what the picked device came in with, or "".
+        #[qinvokable]
+        fn came_with(self: &DeviceHub) -> QString;
+
         /// Go back to the EQ from before a ready-made one was picked.
         #[qinvokable]
         fn can_undo_eq(self: &DeviceHub, which: &QString) -> bool;
@@ -199,6 +233,11 @@ pub mod qobject {
         /// What the headphone EQ adds at each pitch of the listening test.
         #[qinvokable]
         fn ear_eq(self: &DeviceHub) -> QString;
+
+        /// Make this device number 1 of its kind, with number 1's settings;
+        /// the other takes its number and settings.
+        #[qinvokable]
+        fn make_first(self: Pin<&mut DeviceHub>, id: &QString) -> bool;
 
         /// Put a group of settings back to their defaults.
         #[qinvokable]
@@ -241,6 +280,13 @@ pub mod qobject {
         #[qinvokable]
         fn sim_ignore_changes(self: Pin<&mut DeviceHub>, serial: &QString, on: bool) -> bool;
 
+        /// Self-test only: the computer sleeps and wakes. Simulated devices
+        /// with the "forgets" fault forget their settings, then everyone is
+        /// told at once, as after a real wake once things have settled.
+        /// The number of devices that forgot, or -1 without simulated USB.
+        #[qinvokable]
+        fn sim_sleep(self: Pin<&mut DeviceHub>) -> i32;
+
         /// Hide the note about a change a device didn't take.
         #[qinvokable]
         fn clear_notice(self: Pin<&mut DeviceHub>);
@@ -248,6 +294,12 @@ pub mod qobject {
         /// Pick a profile and put its settings on the devices.
         #[qinvokable]
         fn switch_profile(self: Pin<&mut DeviceHub>, name: &QString) -> bool;
+
+        /// The profile the "next profile" key goes to: the one after the
+        /// active one, passing over kept "On device" ones nobody picked.
+        /// "" when there's no other.
+        #[qinvokable]
+        fn next_profile(&self) -> QString;
 
         /// Make a new profile (a copy of the active one) and pick it.
         /// False with `profile_message` saying why when it can't.
@@ -296,6 +348,57 @@ pub mod qobject {
         /// seconds and on quit).
         #[qinvokable]
         fn save_profiles(self: Pin<&mut DeviceHub>);
+
+        /// Save every Mic's and Studio's settings, just before a firmware
+        /// update. "" when it may start, or plain words why not.
+        #[qinvokable]
+        fn save_before_update(self: Pin<&mut DeviceHub>) -> QString;
+
+        /// The update ended, well or not: put those settings back.
+        #[qinvokable]
+        fn after_update(self: Pin<&mut DeviceHub>);
+
+        // ---- src/device_kept.rs ----
+
+        /// Hide the note about a device's own settings kept as a profile.
+        #[qinvokable]
+        fn clear_kept(self: Pin<&mut DeviceHub>);
+
+        /// Self-test only: change a setting stored on a simulated Mic or
+        /// Studio, as another computer or app would. Only settings with one
+        /// view (not the EQ, gate or compressor). False without simulated
+        /// USB or for an unknown setting.
+        #[qinvokable]
+        fn sim_set_setting(self: Pin<&mut DeviceHub>, serial: &QString, key: &QString, value: f64) -> bool;
+
+        /// Self-test only: unplug a simulated device and plug it straight
+        /// back in, holding what it holds (and anything `sim_set_setting`
+        /// changed).
+        #[qinvokable]
+        fn sim_replug(self: Pin<&mut DeviceHub>, serial: &QString) -> bool;
+
+        /// Self-test only: show the note that a Mic's own settings couldn't
+        /// be kept because the profile list is full (the list itself is
+        /// checked in `src/hub.rs`'s tests). False without simulated USB.
+        #[qinvokable]
+        fn sim_kept_full(self: Pin<&mut DeviceHub>) -> bool;
+
+        // ---- src/lights_out.rs ----
+
+        /// The person's choice: light rings off when Lantern Audio closes.
+        #[qinvokable]
+        fn set_lights_out(self: Pin<&mut DeviceHub>, on: bool);
+
+        /// Lantern Audio is closing (Quit, or logging out): turn the light
+        /// rings off if that was chosen, never during a firmware job. How
+        /// many were turned off.
+        #[qinvokable]
+        fn lights_out_now(self: Pin<&mut DeviceHub>) -> i32;
+
+        /// Self-test only: whether a simulated Mic or Studio holds this
+        /// value for a setting (settings with one view only).
+        #[qinvokable]
+        fn sim_holds(self: &DeviceHub, serial: &QString, key: &QString, value: f64) -> bool;
     }
 
     impl cxx_qt::Threading for DeviceHub {}
@@ -336,7 +439,7 @@ fn restore_message(r: crate::profiles::Restored) -> String {
 const WAIT_FOR_CHECK: &str = "Lantern Audio is checking this device. Try again when the check is done.";
 
 /// Why a change wasn't sent when the device watcher isn't running.
-const NOT_WATCHING: &str = "Lantern Audio isn't watching for devices right now. Press Look again on the Devices page.";
+use crate::hub::NOT_WATCHING;
 use crate::mix_link::MixInput;
 use crate::usb_backend::{UsbEvent, UsbWatcher};
 use core::pin::Pin;
@@ -373,8 +476,12 @@ pub struct DeviceHubRust {
     check_report: QString,
     second_port_json: QString,
     mixes_json: QString,
+    wakes: i32,
+    kept_json: QString,
     hub: Hub,
     usb: Option<UsbWatcher>,
+    /// Listening for the computer waking up (see src/wake.rs).
+    wake_heard: bool,
 }
 
 impl Drop for DeviceHubRust {
@@ -409,10 +516,18 @@ impl Default for DeviceHubRust {
             check_report: QString::default(),
             second_port_json: QString::from("{\"known\":false,\"connected\":false,\"apps\":[],\"problem\":\"\"}"),
             mixes_json: QString::from("[]"),
+            wakes: 0,
+            kept_json: QString::default(),
             hub: {
                 let mut hub = Hub::default();
                 if let Some(path) = crate::profiles::profiles_path() {
                     hub.set_profiles(ProfileStore::load(path));
+                }
+                if let Some(path) = crate::before_update::path() {
+                    hub.set_before_update(crate::before_update::BeforeUpdate::load(path));
+                }
+                if let Some(path) = crate::twins::twins_path() {
+                    hub.set_twins(crate::twins::Twins::load(path));
                 }
                 if let Some(path) = ear_tuning::tunings_path() {
                     hub.set_tunings(ear_tuning::Tunings::load(path));
@@ -423,6 +538,7 @@ impl Default for DeviceHubRust {
                 hub
             },
             usb: None,
+            wake_heard: false,
         }
     }
 }
@@ -436,33 +552,59 @@ fn real_mic_mute(hub: &Hub) -> i32 {
     let mut out = -1;
     for d in hub.devices() {
         let code = d.kind.code();
-        if d.pretend || d.problem.is_some() || (code != "mic" && code != "studio") {
+        if d.pretend || (code != "mic" && code != "studio") {
             continue;
         }
         match hub.read(&d.id, "mic.mute") {
             Ok(v) if v > 0.5 => return 1,
             // `writable` is set once a Mic's or Studio's settings were read.
-            Ok(_) if d.writable => out = 0,
+            // One that can't be reached over USB counts once a mute was set
+            // for it (unmuted by the person, say): the mute is PipeWire's.
+            Ok(_) if d.writable || (d.problem.is_some() && hub.mute_was_set(&d.id)) => out = 0,
             _ => {}
         }
     }
     out
 }
 
+/// See `mute_mics` above.
+fn mute_every_mic(hub: &mut Hub, how: i32) -> i32 {
+    let mut mics: Vec<_> = hub.devices().into_iter().filter(|d| d.kind.has_audio()).collect();
+    // A real mic another app is using is still a real mic: never mute a
+    // pretend one in its place and say it's done.
+    let real = mics.iter().any(|d| !d.pretend);
+    // (One that can't be reached over USB is muted too: the mute is made in
+    // PipeWire, not on the device.)
+    mics.retain(|d| d.pretend != real);
+    let muted = |hub: &Hub, d: &crate::device_api::DeviceInfo| hub.read(&d.id, "mic.mute").is_ok_and(|v| v > 0.5);
+    let on = match how {
+        0 => false,
+        1 => true,
+        _ => !mics.iter().any(|d| muted(hub, d)),
+    };
+    // One write reaches them all (see `Hub::put_one`).
+    let Some(first) = mics.first() else { return -1 };
+    if hub.write(&first.id, "mic.mute", f64::from(u8::from(on))).is_err() || mics.iter().any(|d| muted(hub, d) != on) {
+        return -1;
+    }
+    i32::from(on)
+}
+
 impl qobject::DeviceHub {
-    fn hub(&self) -> &Hub {
+    pub(crate) fn hub(&self) -> &Hub {
         &self.rust().hub
     }
 
-    fn hub_mut(self: Pin<&mut Self>) -> &mut Hub {
+    pub(crate) fn hub_mut(self: Pin<&mut Self>) -> &mut Hub {
         // SAFETY: Hub is Unpin; only the Qt side needs a stable address.
         unsafe { &mut self.rust_mut().get_unchecked_mut().hub }
     }
 
     /// Copy the hub's state into the Qt properties and bump `revision`.
     /// Changes waiting for a real device go to the USB thread here.
-    fn publish(mut self: Pin<&mut Self>) {
+    pub(crate) fn publish(mut self: Pin<&mut Self>) {
         let _ = self.as_mut().hub_mut().poll();
+        self.as_mut().hub_mut().settle_places();
         let out = self.as_mut().hub_mut().take_outbox();
         if !out.is_empty() {
             match self.rust().usb.as_ref().filter(|w| w.running()) {
@@ -470,16 +612,23 @@ impl qobject::DeviceHub {
                 None => {
                     // Nothing can send them, so they're put back at once.
                     for o in out {
-                        let sent = crate::hub::Sent { seq: o.seq, path: o.change.path.clone(), result: Err(NOT_WATCHING.into()) };
+                        let sent = crate::hub::Sent { seq: o.seq, path: o.change.path.clone(), result: Err(NOT_WATCHING.into()), held: None };
                         self.as_mut().hub_mut().usb_sent(&o.id, vec![sent]);
                     }
                 }
             }
         }
+        // One note at a time: the next shows once this one is closed.
+        if self.kept_json().is_empty()
+            && let Some(k) = self.as_mut().hub_mut().take_kept()
+        {
+            let json = crate::device_kept::kept_json(&k);
+            self.as_mut().set_kept_json(QString::from(&json));
+        }
         if let Some(note) = self.as_mut().hub_mut().take_notice() {
             // Cleared first so the same note shows again if it happens again.
             self.as_mut().set_notice(QString::default());
-            self.as_mut().set_notice(QString::from(&note));
+            self.as_mut().set_notice(QString::from(&crate::lang::t(&note)));
         }
         let json = self.hub().devices_json();
         let cur = self.hub().current();
@@ -554,8 +703,14 @@ impl qobject::DeviceHub {
                     }
                     UsbEvent::BeforeCheck(id, now) => hub.as_mut().hub_mut().usb_before_check(&id, now),
                     UsbEvent::Checked(_, result) => hub.as_mut().check_done(result),
-                    UsbEvent::Found(info, settings) => hub.as_mut().hub_mut().usb_found(info, settings),
-                    UsbEvent::Gone(id) => hub.as_mut().hub_mut().usb_gone(&id),
+                    UsbEvent::Found(info, settings) => {
+                        hub.as_mut().hub_mut().sleep_seen(crate::wake::latest_sleep());
+                        hub.as_mut().hub_mut().usb_found(info, settings);
+                    }
+                    UsbEvent::Gone(id, at) => {
+                        hub.as_mut().hub_mut().sleep_seen(crate::wake::latest_sleep());
+                        hub.as_mut().hub_mut().usb_gone_at(&id, at);
+                    }
                     UsbEvent::Sent(id, answers) => hub.as_mut().hub_mut().usb_sent(&id, answers),
                     UsbEvent::SecondPort(id, port) => hub.as_mut().hub_mut().usb_second_port(&id, port),
                     UsbEvent::Settled => hub.as_mut().set_scanning(false),
@@ -573,6 +728,61 @@ impl qobject::DeviceHub {
         });
         // SAFETY: as above.
         unsafe { self.as_mut().rust_mut().get_unchecked_mut().usb = Some(watcher) };
+        self.as_mut().hear_wakes();
+        self.publish();
+    }
+
+    /// Be told when the computer wakes up (once; the watcher starts here,
+    /// on the window's thread).
+    fn hear_wakes(mut self: Pin<&mut Self>) {
+        if self.rust().wake_heard {
+            return;
+        }
+        // SAFETY: a plain field; only the Qt side needs a stable address.
+        unsafe { self.as_mut().rust_mut().get_unchecked_mut().wake_heard = true };
+        let qt_thread = self.qt_thread();
+        crate::wake::on_wake(move || {
+            // A firmware job has the devices: nothing is read or redrawn
+            // until it's done.
+            if crate::fw_update::updating() || crate::firmware_switch::device_in_firmware_mode() {
+                return crate::wake::Heard::NotNow;
+            }
+            match qt_thread.queue(|hub| hub.woke()) {
+                Ok(()) => crate::wake::Heard::Done,
+                Err(_) => crate::wake::Heard::Gone,
+            }
+        });
+        crate::wake::start();
+    }
+
+    /// The computer woke up and things have settled. Every device is read
+    /// again at once: a Mic or Studio that forgot settings gets the active
+    /// profile's back (see `Hub::woke`), a Studio is asked about its second
+    /// port, and each Mix is sent its screen and lights again. Nothing is
+    /// said unless something couldn't be put back.
+    fn woke(mut self: Pin<&mut Self>) {
+        if crate::fw_update::updating() || crate::firmware_switch::device_in_firmware_mode() {
+            // Began in the meantime: once it's done, the devices are read
+            // again anyway.
+            return;
+        }
+        self.as_mut().hub_mut().woke();
+        let mixes = crate::mix_link::start_over_all();
+        log::info!("after waking: reading the devices again ({mixes} Mix screens to draw again)");
+        let n = *self.wakes();
+        self.as_mut().set_wakes(n.wrapping_add(1));
+        let running = self.rust().usb.as_ref().is_some_and(|w| w.running());
+        if !running {
+            // Starting to watch again reads them all.
+            self.refresh();
+            return;
+        }
+        // "Looking…" while they're read, as for Look again. A device check
+        // under way finishes first: the USB thread reads them only after it.
+        self.as_mut().set_scanning(true);
+        if let Some(w) = &self.rust().usb {
+            w.recheck();
+        }
         self.publish();
     }
 
@@ -589,7 +799,8 @@ impl qobject::DeviceHub {
     pub fn move_port_app(mut self: Pin<&mut Self>, name: &QString, channel: i32) -> bool {
         let Some(id) = self.current() else { return false };
         let Ok(channel) = u8::try_from(channel) else { return false };
-        let result = self.as_mut().hub_mut().move_port_app(&id, &name.to_string(), channel);
+        let sendable = self.rust().usb.as_ref().is_some_and(|w| w.running());
+        let result = self.as_mut().hub_mut().move_port_app(&id, &name.to_string(), channel, sendable);
         let ok = match result {
             Ok(None) => true,
             Ok(Some(raw)) => match &self.rust().usb {
@@ -598,12 +809,12 @@ impl qobject::DeviceHub {
                     true
                 }
                 _ => {
-                    self.as_mut().set_last_error(QString::from(NOT_WATCHING));
+                    self.as_mut().set_last_error(QString::from(&crate::lang::t(NOT_WATCHING)));
                     false
                 }
             },
             Err(why) => {
-                self.as_mut().set_last_error(QString::from(why));
+                self.as_mut().set_last_error(QString::from(&crate::lang::t(why)));
                 false
             }
         };
@@ -645,6 +856,7 @@ impl qobject::DeviceHub {
         self.as_mut().set_check_progress(0.0);
         self.as_mut().set_check_summary(QString::default());
         self.as_mut().set_check_report(QString::default());
+        self.as_mut().hub_mut().check_started();
         self.as_mut().hub_mut().check_asked();
         match self.rust().usb.as_ref().filter(|w| w.running()) {
             Some(w) => w.check(&dev.id, try_settings),
@@ -664,6 +876,8 @@ impl qobject::DeviceHub {
     }
 
     fn check_done(mut self: Pin<&mut Self>, result: Result<crate::gear_check::Report, String>) {
+        // A wake during the check is read only now.
+        self.as_mut().hub_mut().check_ended();
         if result.as_ref().is_ok_and(|r| r.left_off) {
             // Read again and put the profile back on it before showing or
             // keeping any of its settings.
@@ -675,7 +889,7 @@ impl qobject::DeviceHub {
             Err(why) => (false, why, String::new()),
         };
         self.as_mut().set_check_good(good);
-        self.as_mut().set_check_summary(QString::from(&summary));
+        self.as_mut().set_check_summary(QString::from(&crate::lang::t(&summary)));
         self.as_mut().set_check_report(QString::from(&report));
         self.as_mut().set_checking(false);
     }
@@ -688,21 +902,21 @@ impl qobject::DeviceHub {
     pub fn answer_phantom(mut self: Pin<&mut Self>, on: bool) {
         if let Err(e) = self.as_mut().hub_mut().answer_phantom(on) {
             log::warn!("phantom power: {e}");
-            self.as_mut().set_last_error(QString::from(&e.to_string()));
+            self.as_mut().set_last_error(QString::from(&crate::lang::t(&e.to_string())));
         }
         self.publish();
     }
 
     pub fn set_value(mut self: Pin<&mut Self>, key: &QString, value: f64) -> bool {
         let Some(id) = self.current() else {
-            self.as_mut().set_last_error(QString::from("No device is picked"));
+            self.as_mut().set_last_error(QString::from(&crate::lang::t("No device is picked")));
             return false;
         };
         let key = key.to_string();
         // Changes would wait in line behind a check and arrive all at once
         // after it. (The mute isn't sent to the device, so it always works.)
         if *self.checking() && *self.check_id() == QString::from(&id) && key != "mic.mute" {
-            self.as_mut().set_last_error(QString::from(WAIT_FOR_CHECK));
+            self.as_mut().set_last_error(QString::from(&crate::lang::t(WAIT_FOR_CHECK)));
             self.publish();
             return false;
         }
@@ -720,10 +934,22 @@ impl qobject::DeviceHub {
             }
             Err(e) => {
                 log::warn!("setting {key} on {id}: {e}");
-                self.as_mut().set_last_error(QString::from(&e.to_string()));
+                self.as_mut().set_last_error(QString::from(&crate::lang::t(&e.to_string())));
                 false
             }
         }
+    }
+
+    pub fn make_first(mut self: Pin<&mut Self>, id: &QString) -> bool {
+        let ok = self.as_mut().hub_mut().make_first(&id.to_string());
+        self.publish();
+        ok
+    }
+
+    pub fn mute_mics(mut self: Pin<&mut Self>, how: i32) -> i32 {
+        let now = mute_every_mic(self.as_mut().hub_mut(), how);
+        self.publish();
+        now
     }
 
     pub fn ease_back(mut self: Pin<&mut Self>, key: &QString, value: f64) {
@@ -771,8 +997,37 @@ impl qobject::DeviceHub {
 
     pub fn eq_presets(&self, which: &QString) -> QString {
         let list = For::from_code(&which.to_string()).map(For::presets).unwrap_or_default();
-        let list: Vec<_> = list.iter().map(|p| serde_json::json!({ "name": p.name, "about": p.about })).collect();
+        let list: Vec<_> = list.iter().map(|p| serde_json::json!({ "name": p.name, "label": crate::lang::t(p.name), "about": crate::lang::t(p.about) })).collect();
         QString::from(&serde_json::Value::Array(list).to_string())
+    }
+
+    pub fn start_points(&self) -> QString {
+        let kind = self.hub().current().map(|d| d.kind);
+        let list: Vec<_> = kind.map(crate::start_points::all).unwrap_or_default().iter()
+            .map(|p| serde_json::json!({ "code": p.code, "label": crate::lang::t(p.label), "about": crate::lang::t(p.about) })).collect();
+        QString::from(&serde_json::Value::Array(list).to_string())
+    }
+
+    pub fn use_start_point(mut self: Pin<&mut Self>, code: &QString) -> bool {
+        let Some(id) = self.current() else { return false };
+        let ok = self.as_mut().hub_mut().use_start_point(&id, &code.to_string());
+        self.publish();
+        ok
+    }
+
+    pub fn can_undo_start_point(&self) -> bool {
+        self.current().is_some_and(|id| self.hub().can_undo_start_point(&id))
+    }
+
+    pub fn undo_start_point(mut self: Pin<&mut Self>) -> bool {
+        let Some(id) = self.current() else { return false };
+        let ok = self.as_mut().hub_mut().undo_start_point(&id);
+        self.publish();
+        ok
+    }
+
+    pub fn came_with(&self) -> QString {
+        QString::from(&self.current().map(|id| self.hub().came_with(&id)).unwrap_or_default())
     }
 
     pub fn eq_preset(&self, which: &QString) -> QString {
@@ -940,6 +1195,13 @@ impl qobject::DeviceHub {
             > 0
     }
 
+    pub fn sim_sleep(self: Pin<&mut Self>) -> i32 {
+        let Some(bus) = beacn_lib::sim::current() else { return -1 };
+        let forgot = bus.sleep_and_wake();
+        crate::wake::tell_now();
+        i32::try_from(forgot).unwrap_or(i32::MAX)
+    }
+
     pub fn sim_mix_input(self: Pin<&mut Self>, serial: &QString, turn: bool, index: i32, value: i32) -> bool {
         use beacn_lib::controller::Buttons::*;
         let serial = serial.to_string();
@@ -980,7 +1242,7 @@ impl qobject::DeviceHub {
             Ok(t) => (true, t),
             Err(e) => (false, e.to_string()),
         };
-        self.as_mut().set_profile_message(QString::from(&text));
+        self.as_mut().set_profile_message(QString::from(&crate::lang::t(&text)));
         self.publish();
         ok
     }
@@ -990,18 +1252,30 @@ impl qobject::DeviceHub {
         self.profile_done(r)
     }
 
+    pub fn next_profile(&self) -> QString {
+        QString::from(self.hub().shown_profiles().next_after_active().unwrap_or_default())
+    }
+
     pub fn create_profile(mut self: Pin<&mut Self>, name: &QString) -> bool {
         let r = self.as_mut().hub_mut().create_profile(&name.to_string()).map(|_| String::new());
         self.profile_done(r)
     }
 
     pub fn rename_profile(mut self: Pin<&mut Self>, old: &QString, name: &QString) -> bool {
-        let r = self.as_mut().hub_mut().rename_profile(&old.to_string(), &name.to_string()).map(|_| String::new());
-        self.profile_done(r)
+        let old = old.to_string();
+        let r = self.as_mut().hub_mut().rename_profile(&old, &name.to_string());
+        if let Ok(new) = &r {
+            self.as_mut().kept_note_follow(&old, Some(new));
+        }
+        self.profile_done(r.map(|_| String::new()))
     }
 
     pub fn delete_profile(mut self: Pin<&mut Self>, name: &QString) -> bool {
-        let r = self.as_mut().hub_mut().delete_profile(&name.to_string()).map(|_| String::new());
+        let name = name.to_string();
+        let r = self.as_mut().hub_mut().delete_profile(&name).map(|_| String::new());
+        if r.is_ok() {
+            self.as_mut().kept_note_follow(&name, None);
+        }
         self.profile_done(r)
     }
 
@@ -1086,6 +1360,17 @@ impl qobject::DeviceHub {
     pub fn save_profiles(mut self: Pin<&mut Self>) {
         self.as_mut().hub_mut().save_profiles();
     }
+
+    pub fn save_before_update(mut self: Pin<&mut Self>) -> QString {
+        self.as_mut().hub_mut().save_profiles();
+        let why = self.as_mut().hub_mut().save_before_update().err().unwrap_or("");
+        QString::from(&crate::lang::t(why))
+    }
+
+    pub fn after_update(mut self: Pin<&mut Self>) {
+        self.as_mut().hub_mut().after_update();
+        self.refresh();
+    }
 }
 
 fn selftest() -> bool {
@@ -1096,6 +1381,82 @@ fn selftest() -> bool {
 mod tests {
     use super::*;
     use crate::profiles::Restored;
+
+    /// The mic can be muted and unmuted while it can't be reached over USB
+    /// (not allowed yet, or another app has it), and stays as it was set
+    /// when USB comes back.
+    #[test]
+    fn the_mic_mutes_while_it_cant_be_reached_over_usb() {
+        use crate::device_api::{DeviceInfo, DeviceKind};
+        let real = |loc: &str, problem: Option<&str>| DeviceInfo { id: format!("usb:{loc}"), kind: DeviceKind::Mic, serial: "S".into(), firmware: "1".into(), pretend: false, writable: false, problem: problem.map(String::from) };
+        let settings = || crate::beacn_model::default_settings(DeviceKind::Mic, beacn_lib::version::VersionNumber(1, 3, 2, 40));
+        for problem in [crate::usb_backend::PROBLEM_BUSY, crate::usb_backend::PROBLEM_PERMISSION] {
+            let mut h = Hub::default();
+            h.usb_found(real("1-2", Some(problem)), None);
+            assert_eq!(real_mic_mute(&h), -1, "nothing set yet: PipeWire is left as it is");
+            h.write_by_hand("usb:1-2", "mic.mute", 1.0).unwrap();
+            assert_eq!(real_mic_mute(&h), 1);
+            assert_eq!(h.read("usb:1-2", "mic.mute"), Ok(1.0), "shown as muted");
+            // Other settings still wait for USB.
+            assert!(h.read("usb:1-2", "mic.gain").is_err());
+            h.write_by_hand("usb:1-2", "mic.mute", 0.0).unwrap();
+            assert_eq!(real_mic_mute(&h), 0, "and unmuted again");
+            // The shortcut key reaches it too.
+            assert_eq!(mute_every_mic(&mut h, -1), 1);
+            assert_eq!(real_mic_mute(&h), 1);
+            // USB comes back: still muted, never live by itself.
+            h.usb_gone("usb:1-2");
+            h.usb_found(real("1-2", None), Some(settings()));
+            for _ in 0..60 {
+                for o in h.take_outbox() {
+                    let a = crate::hub::Sent { seq: o.seq, path: o.change.path.clone(), result: Ok(o.change.message), held: None };
+                    h.usb_sent(&o.id, vec![a]);
+                }
+                h.step_ramp();
+            }
+            assert_eq!(real_mic_mute(&h), 1, "{problem}");
+            assert_eq!(h.read("usb:1-2", "mic.mute"), Ok(1.0));
+        }
+        // Muted while fine, then another app takes it: still shown muted,
+        // and the person can unmute.
+        let mut h = Hub::default();
+        h.usb_found(real("1-2", None), Some(settings()));
+        h.write_by_hand("usb:1-2", "mic.mute", 1.0).unwrap();
+        h.usb_gone("usb:1-2");
+        h.usb_found(real("1-2", Some(crate::usb_backend::PROBLEM_BUSY)), None);
+        assert_eq!((real_mic_mute(&h), h.read("usb:1-2", "mic.mute")), (1, Ok(1.0)));
+        h.write_by_hand("usb:1-2", "mic.mute", 0.0).unwrap();
+        assert_eq!(real_mic_mute(&h), 0);
+        // Looking again while it still can't be reached changes nothing.
+        h.write_by_hand("usb:1-2", "mic.mute", 1.0).unwrap();
+        h.usb_found(real("1-2", Some(crate::usb_backend::PROBLEM_BUSY)), None);
+        assert_eq!(real_mic_mute(&h), 1, "looking again never unmutes");
+        // A profile picked meanwhile puts its own mute on it, as on any mic
+        // (the person picked it); the one picked back puts muted back.
+        h.create_profile("Unmuted").unwrap();
+        h.write_by_hand("usb:1-2", "mic.mute", 0.0).unwrap();
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        assert_eq!(real_mic_mute(&h), 1);
+        // Muted while it couldn't be reached, but the profile's own entry
+        // says unmuted (it never heard the press): back on USB, it stays
+        // muted all the same.
+        h.shown_profiles_mut().record(crate::device_api::DeviceKind::Mic, "mic.mute", 0.0);
+        h.usb_found(real("1-2", None), Some(settings()));
+        assert_eq!(real_mic_mute(&h), 1, "never live again by itself when USB is back");
+        // Two that can't be reached (so neither has a known place): a mute
+        // pressed then still reaches the profile, so a third mic plugged in
+        // never unmutes them.
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", None), Some(settings()));
+        h.usb_gone("usb:1-1");
+        let busy = |loc: &str| DeviceInfo { serial: String::new(), ..real(loc, Some(crate::usb_backend::PROBLEM_BUSY)) };
+        h.usb_found(busy("1-2"), None);
+        h.usb_found(busy("1-3"), None);
+        h.write_by_hand("usb:1-2", "mic.mute", 1.0).unwrap();
+        h.usb_found(real("1-1", None), Some(settings()));
+        assert_eq!(real_mic_mute(&h), 1);
+        assert_eq!(h.read("usb:1-3", "mic.mute"), Ok(1.0));
+    }
 
     #[test]
     fn mute_follows_every_real_mic_and_not_pretend_ones() {
@@ -1120,6 +1481,41 @@ mod tests {
         // A mute kept for the unread mic still counts: muting is safe.
         h.write("usb:1-3", "mic.mute", 1.0).unwrap();
         assert_eq!(real_mic_mute(&h), 1);
+    }
+
+    #[test]
+    fn a_shortcut_key_mutes_every_real_mic() {
+        use crate::device_api::{DeviceInfo, DeviceKind};
+        let real = |loc: &str, kind| DeviceInfo { id: format!("usb:{loc}"), kind, serial: format!("S{loc}"), firmware: "1".into(), pretend: false, writable: false, problem: None };
+        let settings = |k| crate::beacn_model::default_settings(k, beacn_lib::version::VersionNumber(1, 3, 2, 40));
+        let mut h = Hub::default();
+        assert_eq!(mute_every_mic(&mut h, 1), -1, "nothing to mute");
+        h.set_demo(true);
+        assert_eq!(mute_every_mic(&mut h, -1), 1, "pretend ones when there's nothing else");
+        assert_eq!(mute_every_mic(&mut h, -1), 0);
+        h.usb_found(real("1-1", DeviceKind::Mix), None);
+        h.usb_found(real("1-2", DeviceKind::Mic), Some(settings(DeviceKind::Mic)));
+        h.usb_found(real("1-3", DeviceKind::Studio), Some(settings(DeviceKind::Studio)));
+        let now = |h: &Hub| ["usb:1-2", "usb:1-3"].map(|i| h.read(i, "mic.mute").unwrap());
+        assert_eq!(mute_every_mic(&mut h, -1), 1);
+        assert_eq!(now(&h), [1.0, 1.0]);
+        assert_eq!(mute_every_mic(&mut h, -1), 0);
+        assert_eq!(now(&h), [0.0, 0.0]);
+        // One that isn't read yet goes along both ways, so it can't get
+        // stuck muted.
+        h.usb_found(real("1-4", DeviceKind::Mic), None);
+        assert_eq!(mute_every_mic(&mut h, -1), 1);
+        assert_eq!(h.read("usb:1-4", "mic.mute"), Ok(1.0));
+        assert_eq!(mute_every_mic(&mut h, -1), 0);
+        assert_eq!(h.read("usb:1-4", "mic.mute"), Ok(0.0));
+        // Only a real mic that's in use elsewhere: it's muted all the same
+        // (the mute is PipeWire's), and the pretend ones are left alone.
+        let mut h = Hub::default();
+        h.set_demo(true);
+        h.usb_found(DeviceInfo { problem: Some("busy".into()), ..real("1-5", DeviceKind::Mic) }, None);
+        assert_eq!(mute_every_mic(&mut h, 1), 1);
+        assert_eq!(h.read("usb:1-5", "mic.mute"), Ok(1.0));
+        assert!(h.devices().iter().filter(|d| d.pretend && d.kind.has_audio()).all(|d| h.read(&d.id, "mic.mute") != Ok(1.0)));
     }
 
     #[test]

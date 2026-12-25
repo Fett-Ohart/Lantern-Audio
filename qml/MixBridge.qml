@@ -18,15 +18,15 @@ Item {
     readonly property var t: Theme.c
     // Where Your mix plays, by its name for people.
     readonly property string listening: {
-        if (demo) return MixState.demoListen === 0 ? "Desk headset" : "Speakers"
+        if (demo) return MixState.demoListen === 0 ? qsTr("Desk headset") : qsTr("Speakers")
         try {
             var here = JSON.parse(SoundHub.outputs_json).find((o) => o.name === SoundHub.listen_on)
             return here ? String(here.label) : ""
         } catch (e) { return "" }
     }
     readonly property string note: demo || SoundHub.state === "on" ? ""
-        : SoundHub.state === "starting" || SoundHub.state === "restarting" ? "Starting the sound…"
-        : "Turn on sound devices in Lantern Audio's Settings"
+        : SoundHub.state === "starting" || SoundHub.state === "restarting" ? qsTr("Starting the sound…")
+        : qsTr("Turn on sound devices in Lantern Audio's Settings")
 
     // The mixer as the device shows it (src/mix_surface.rs reads this).
     function mixer() {
@@ -36,7 +36,7 @@ Item {
             chans.push({ name: c.name, color: String(t.chan[c.colorSlot % t.chan.length]), you: c.you, stream: c.stream,
                          youMuted: c.youMuted, streamMuted: c.streamMuted, quiet: MixState.quiet[i], knob: c.knob, press: c.press, locked: MixState.deckLock[i] })
         }
-        return { chans: chans, deck: MixState.deck, listening: listening, note: note,
+        return { chans: chans, deck: MixState.knobs, listening: listening, note: note,
                  pal: { bg: t.bg, panel: t.panel, border: t.border, text: t.text, dim: t.dim, faint: t.faint, accent: t.accent, accent2: t.accent2,
                         onAccent: t.onAccent, mute: t.mute, track: t.track, meterLo: t.meterLo, meterHi: t.meterHi, font: t.font, radius: t.radius } }
     }
@@ -50,7 +50,7 @@ Item {
     Connections {
         target: MixState
         function onQuietChanged() { bridge.later() }
-        function onDeckChanged() { bridge.later() }
+        function onKnobsChanged() { bridge.later() }
         function onDeckLockChanged() { bridge.later() }
     }
     // The mixer first, so a device just plugged in is drawn once, not twice.

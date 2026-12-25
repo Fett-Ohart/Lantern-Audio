@@ -13,17 +13,30 @@ Item {
     property real level: 0.5           // pretend voice level for the level styles
     property bool live: false          // level is the real mic level, so don't wobble it
     property real clock: 0
-    readonly property var modes: ({ id: DeviceHub.current_id, v: JSON.parse(DeviceHub.spec("light.mode")).options || [] }).v
+    readonly property var modes: ({ id: DeviceHub.current_id, v: JSON.parse(DeviceHub.spec("light.mode")).codes || [] }).v
     // (revision is passed in so the binding depends on it; see Knob.qml.)
     readonly property var s: ring.readLight(DeviceHub.revision)
     function readLight(rev) {
-        return { mode: ring.modes[Math.round(DeviceHub.value("light.mode"))] || "Solid",
+        return { mode: ring.modes[Math.round(DeviceHub.value("light.mode"))] || qsTr("Solid"),
                  c1: DeviceHub.value("light.color1"), c2: DeviceHub.value("light.color2"),
                  bright: DeviceHub.value("light.brightness") / 100, speed: DeviceHub.value("light.speed") / 10,
                  muted: DeviceHub.value("mic.mute") === 1, onMute: Math.round(DeviceHub.value("light.mute_mode")),
                  muteColor: DeviceHub.value("light.mute_color") }
     }
     readonly property bool moving: s.mode !== "Solid" && !(s.muted && s.onMute !== 0)
+    // This style mixes both colours, but they're the same, so it can only look
+    // like one plain colour (seen on a real Mic: it looked like a broken light).
+    readonly property bool sameColours: ["Solid", "Spectrum"].indexOf(s.mode) < 0 && s.c1 === s.c2
+    // What the chosen style does and which knobs mean something for it, so
+    // the page doesn't offer ones that change nothing.
+    readonly property bool byVoice: ["Solid", "Spectrum", "Gradient"].indexOf(s.mode) < 0
+    readonly property bool usesColours: s.mode !== "Spectrum"
+    readonly property bool usesSpeed: s.mode !== "Solid"
+    readonly property string about: s.mode === "Solid" ? qsTr("One colour that stays the same.")
+        : s.mode === "Spectrum" ? qsTr("All the colours of the rainbow, moving round. Speed sets how fast.")
+        : s.mode === "Gradient" ? qsTr("Your two colours blend into each other. Speed sets how fast they move.")
+        : s.mode === "Ring follows your voice" ? qsTr("Rests on your main colour and goes to the second one as you get louder. If you have to be loud for it, turn Level sensitivity up.")
+        : qsTr("Reacts to sound, and doesn't change by itself. If you have to be loud for it, turn Level sensitivity up.")
     objectName: "lightring"
     width: 240; height: 240
 
@@ -78,7 +91,8 @@ Item {
                 else switch (s.mode) {
                 case "Spectrum": col = ring.hue(i / n + ring.clock * 0.15); break
                 case "Gradient": col = ring.mix(s.c1, s.c2, 0.5 + 0.5 * Math.sin(i / n * Math.PI * 2 + ring.clock)); break
-                case "Ring follows your voice": col = s.c1; alpha = b * (0.25 + 0.75 * lvl); break
+                // (Seen on a real Mic: it rests on the main colour and blends into the second one.)
+                case "Ring follows your voice": col = ring.mix(s.c1, s.c2, lvl); break
                 case "Meter up": case "Peak meter": col = up <= lvl ? s.c1 : s.c2; alpha = b * (up <= lvl ? 1 : 0.3); break
                 case "Meter down": col = (1 - up) <= lvl ? s.c1 : s.c2; alpha = b * ((1 - up) <= lvl ? 1 : 0.3); break
                 case "Random sparkle": col = ring.twinkle(i) > 0.5 ? s.c1 : s.c2; alpha = b * (0.3 + 0.7 * ring.twinkle(i + 7)); break
@@ -96,5 +110,5 @@ Item {
             g.beginPath(); g.arc(cx, cy, r - 14, 0, Math.PI * 2); g.stroke()
         }
     }
-    Txt { anchors.centerIn: parent; text: ring.s.muted ? "Muted" : "Preview"; font.pixelSize: 12; color: ring.t.faint }
+    Txt { anchors.centerIn: parent; text: ring.s.muted ? qsTr("Muted") : qsTr("Preview"); font.pixelSize: 12; color: ring.t.faint }
 }

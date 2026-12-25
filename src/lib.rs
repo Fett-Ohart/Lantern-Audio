@@ -10,26 +10,38 @@
 //! pictures only through `crate::mix_link`.
 
 mod app_instance;
+mod app_report;
 mod app_settings;
+mod app_sort;
 mod autostart;
 mod beacn_model;
+mod before_update;
 mod demo_backend;
 mod device_api;
 mod device_hub;
+mod device_kept;
+mod lights_out;
 mod device_names;
 mod devices;
 mod diagnostics;
+mod dsp;
+mod clean;
+mod surround;
 mod ear_test_hub;
 mod ear_tuning;
 mod eq_presets;
 mod firmware_backup;
 mod firmware_hub;
+mod firmware_news;
 mod firmware_restore;
 mod firmware_switch;
 mod hearing;
 mod firmware_update;
+mod fw_awake;
 mod fw_darling;
 mod fw_unpack;
+mod fx;
+mod fx_engine;
 mod fw_update;
 mod gear_check;
 mod hub;
@@ -46,19 +58,29 @@ mod mix_draw;
 mod mix_jpeg;
 mod mix_link;
 mod mix_surface;
+mod lang;
 mod link_audio;
 pub(crate) use lantern_link::link_udp;
 mod mic_test_hub;
 mod player;
 mod profiles;
 mod pw_config;
+mod record_hub;
+mod recorder;
+mod remote;
 mod schema;
 mod second_port;
+mod setups;
+mod shortcut_keys;
 mod sound_graph;
+mod start_points;
 mod sound_hub;
+mod sound_room;
+mod twins;
 mod updater_look;
 mod usb_access;
 mod usb_backend;
+mod wake;
 
 use anyhow::Result;
 
@@ -69,6 +91,8 @@ USAGE:
     lantern-audio             Open the Lantern Audio window
     lantern-audio demo        Open the window with pretend devices (no hardware needed)
     lantern-audio login       Start hidden in the tray (what Settings, When I log in, uses)
+    lantern-audio do          Mute, change volumes, switch profiles and more in the running copy
+                              ('lantern-audio do' alone lists it all)
     lantern-audio list        Find connected Beacn devices and show model, serial and firmware
     lantern-audio settings    Read and print every current setting on a Mic or Studio
     lantern-audio check       Check a connected Mic or Studio by itself, looking only.
@@ -98,9 +122,50 @@ pub fn build_label() -> &'static str {
     option_env!("LANTERN_BUILD_LABEL").unwrap_or("")
 }
 
+/// A log line with the home folder written as "~" and the user name left
+/// out of any other path ("/media/(you)/..."), so it can be shared.
+fn hide_private(text: &str, home: &str, user: &str) -> String {
+    let home = home.trim_end_matches('/');
+    let out = if home.len() > 1 { swap_whole(text, home, "~", true) } else { text.to_string() };
+    if user.len() > 1 && user != "root" { swap_whole(&out, &format!("/{user}"), "/(you)", false) } else { out }
+}
+
+/// `text` with every `part` that ends where a path's name ends put as `with`
+/// (and, with `starts`, only where it doesn't follow another name).
+fn swap_whole(text: &str, part: &str, with: &str, starts: bool) -> String {
+    let name = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.');
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find(part) {
+        let before = rest[..i].chars().last().or_else(|| out.chars().last());
+        let after = &rest[i + part.len()..];
+        let ends = after.chars().next().is_none_or(|c| !name(c));
+        let begins = !starts || before.is_none_or(|c| !name(c) && c != '/');
+        out.push_str(&rest[..i]);
+        out.push_str(if ends && begins { with } else { part });
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Everything `lantern-audio` does, by command. `src/main.rs` just calls this.
 pub fn run() -> Result<()> {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    // The log can be pasted into a bug report: paths say "~" for the home
+    // folder and never the user name.
+    let home = std::env::var("HOME").unwrap_or_default();
+    let user = std::env::var("USER")
+        .ok()
+        .filter(|u| !u.is_empty())
+        .or_else(|| std::path::Path::new(&home).file_name().map(|n| n.to_string_lossy().into_owned()))
+        .unwrap_or_default();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
+        .format(move |buf, record| {
+            use std::io::Write;
+            let text = hide_private(&record.args().to_string(), &home, &user);
+            writeln!(buf, "[{} {:<5} {}] {text}", buf.timestamp(), record.level(), record.target())
+        })
+        .init();
     // Simulated devices instead of real USB, for tests and screenshots.
     usb_backend::install_sim_from_env();
 
@@ -171,6 +236,9 @@ pub fn run() -> Result<()> {
             let secs: u64 = a.get(3).and_then(|s| s.parse().ok()).unwrap_or(30);
             link_net::listen_for_tests(port, &sound, &code_file, secs)
         }
+        "do" => std::process::exit(remote::run(&std::env::args().skip(2).collect::<Vec<_>>())),
+        // The channel extras' helper, started by Lantern Audio itself.
+        "sound-extras" => std::process::exit(fx_engine::run()),
         "list" => devices::list(),
         "settings" => devices::settings(),
         "check" if std::env::args().nth(2).as_deref() == Some("mix") => mix_check::run(std::env::args().nth(3).as_deref().unwrap_or("")),
@@ -250,6 +318,7 @@ fn open_window() -> i32 {
     let name = std::ffi::CString::new("Lantern Audio").expect("no zero bytes");
     // SAFETY: made once, on the main thread, before any other Qt object.
     let app = unsafe { lantern_app_new(name.as_ptr()) };
+    lang::start(&app_settings::language());
     // Our own tray icon where the desktop has a tray service (cpp/tray.cpp).
     // SAFETY: the app object exists; main thread.
     unsafe { lantern_tray_prepare() };
@@ -412,6 +481,18 @@ mod license_tests {
         assert!(rows > 100, "the table was read ({rows} rows)");
     }
 
+    /// Every heading in the notices has a blank line before it, so each
+    /// shows as a heading wherever the file is read.
+    #[test]
+    fn every_heading_in_the_notices_stands_apart() {
+        let lines: Vec<&str> = include_str!("../THIRD_PARTY_NOTICES.md").lines().collect();
+        for (i, l) in lines.iter().enumerate().skip(1) {
+            if l.starts_with('#') {
+                assert!(lines[i - 1].trim().is_empty(), "no blank line before {l:?}");
+            }
+        }
+    }
+
     /// Every file the packages' license step copies is in the repo.
     #[test]
     fn the_license_files_the_packages_copy_are_there() {
@@ -426,5 +507,19 @@ mod license_tests {
         assert!(n >= 10, "{n}");
         assert!(root.join("crates/cxx-qt/LICENSES").read_dir().unwrap().count() >= 2);
         assert!(root.join("packaging/licenses/LGPL-3.0.txt").is_file());
+    }
+}
+
+#[cfg(test)]
+mod log_tests {
+    #[test]
+    fn the_log_leaves_out_the_home_folder_and_user_name() {
+        let h = |t: &str| super::hide_private(t, "/home/deck", "deck");
+        assert_eq!(h("writing /home/deck/.config/pipewire/x.conf"), "writing ~/.config/pipewire/x.conf");
+        assert_eq!(h("saved to /media/deck/usb/b.json and /run/media/deck"), "saved to /media/(you)/usb/b.json and /run/media/(you)");
+        assert_eq!(h("Steam Deck, /home/decker/x"), "Steam Deck, /home/decker/x");
+        assert_eq!(h("/home/deck"), "~");
+        assert_eq!(h("\"/home/deck/a\" and /var/home/deck/x"), "\"~/a\" and /var/home/(you)/x");
+        assert_eq!(super::hide_private("/root/x", "", "root"), "/root/x");
     }
 }

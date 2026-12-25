@@ -61,6 +61,9 @@ void stop_cleanly_on_signals(QObject* app)
 }
 
 extern "C" {
+// The Qt this copy runs on, for a bug report.
+const char *lantern_qt_version() { return qVersion(); }
+
 
 void* lantern_app_new(const char* name_utf8)
 {
@@ -193,7 +196,9 @@ bool lantern_test_key(int key)
 {
     QWindow* w = main_window();
     if (!w) return false;
-    QKeyEvent down(QEvent::KeyPress, key, Qt::NoModifier);
+    // Printable keys carry their letter, or text boxes would ignore them.
+    const QString text = key >= 0x20 && key < 0x7f ? QString(QChar(key)).toLower() : QString();
+    QKeyEvent down(QEvent::KeyPress, key, Qt::NoModifier, text);
     QGuiApplication::sendEvent(w, &down);
     QKeyEvent up(QEvent::KeyRelease, key, Qt::NoModifier);
     QGuiApplication::sendEvent(w, &up);
@@ -209,6 +214,7 @@ bool lantern_test_key(int key)
 #include <QtWidgets/QMessageBox>
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
+#include <QtCore/QStandardPaths>
 #include <QtCore/QByteArray>
 #include <cstring>
 #include <cstdlib>
@@ -244,6 +250,16 @@ char* lantern_pick_file(bool save, const char* title_utf8, const char* suggested
                     != QMessageBox::Yes)
                 path.clear();
         }
+    } else if (QByteArray(suggested_name_utf8) == "pkg") {
+        // Beacn's installer for the firmware updater, usually in Downloads.
+        const QString downloads = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+        path = QFileDialog::getOpenFileName(nullptr, title, QFileInfo(downloads).isDir() ? downloads : QDir::homePath(),
+            QStringLiteral("Mac installers (*.pkg);;All files (*)"));
+    } else if (QByteArray(suggested_name_utf8) == "sound") {
+        // A sound for one of the sound buttons, usually in Music.
+        const QString music = QStandardPaths::writableLocation(QStandardPaths::MusicLocation);
+        path = QFileDialog::getOpenFileName(nullptr, title, QFileInfo(music).isDir() ? music : QDir::homePath(),
+            QStringLiteral("Sounds (*.wav *.flac *.ogg *.oga *.opus *.mp3 *.aiff);;All files (*)"));
     } else {
         path = QFileDialog::getOpenFileName(nullptr, title, QDir::homePath(), filter);
     }

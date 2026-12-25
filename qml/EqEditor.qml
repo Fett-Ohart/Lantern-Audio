@@ -10,6 +10,7 @@ Column {
     id: ed
     property string prefix: "eq"
     property string mirror: ""
+    property string voice: ""           // see EqGraph
     readonly property var t: Theme.c
     readonly property alias graph: graph
     readonly property string bandKey: prefix + ".band" + graph.picked + "."
@@ -17,17 +18,17 @@ Column {
     function also(what) { return mirrorKey === "" ? "" : mirrorKey + what }
     spacing: 12
 
-    EqGraph { id: graph; prefix: ed.prefix; mirror: ed.mirror; width: ed.width; height: 230 }
+    EqGraph { id: graph; prefix: ed.prefix; mirror: ed.mirror; voice: ed.voice; width: ed.width; height: 230 }
     Row {
         spacing: 14
         Column {
             spacing: 8; anchors.verticalCenter: parent.verticalCenter
-            Txt { text: "Band " + graph.picked; font.weight: Font.DemiBold }
-            Toggle { key: ed.bandKey + "on"; alsoKey: ed.also("on"); label: "On" }
+            Txt { text: qsTr("Band ") + graph.picked; font.weight: Font.DemiBold }
+            Toggle { key: ed.bandKey + "on"; alsoKey: ed.also("on"); label: qsTr("On") }
         }
         Column {
             spacing: 8; anchors.verticalCenter: parent.verticalCenter
-            Txt { text: "Shape"; font.pixelSize: 11; color: ed.t.dim }
+            Txt { text: qsTr("Shape"); font.pixelSize: 11; color: ed.t.dim }
             KeyDrop { key: ed.bandKey + "type"; alsoKey: ed.also("type"); width: 140 }
         }
         Knob { key: ed.bandKey + "freq"; alsoKey: ed.also("freq") }

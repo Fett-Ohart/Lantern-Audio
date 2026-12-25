@@ -15,5 +15,23 @@ AppImage (the SteamOS route), then Flathub. Nobody should need a terminal:
 packages install from the desktop's software app, and the AppImage is one
 file to double-click.
 
+## Flathub: there is no manifest here, on purpose
+
+Checked on Dec 23 2026 at
+<https://docs.flathub.org/docs/for-app-authors/requirements>. Flathub says a
+manifest must hold nothing an AI wrote or helped write, and that an AI must
+not open or write a submission. Much of this project was written with AI
+help, so no manifest is kept here. If the project owner wants
+Lantern Audio on Flathub, a person has to:
+
+1. write the manifest themselves, from Flathub's own guide;
+2. open the submission and answer the reviewers themselves;
+3. say plainly which parts of the app were written with AI help and about
+   how much. Flathub's reviewers then decide, and may say no.
+
+Flathub also takes only stable releases, so an early test version is too soon.
+Some of the app can't work inside Flathub's sandbox either: the allow
+button for Beacn gear, restarting the sound system, and firmware updates.
+
 Nothing here is published yet. Downloads go up only with the project
 owner's yes.

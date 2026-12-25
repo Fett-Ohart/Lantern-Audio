@@ -26,17 +26,56 @@ Linux.
 > Beacn's own apps are in this project, and the screenshots below are of
 > Lantern Audio itself.
 
-> **Early version.** Every screen works in demo mode, with pretend devices.
-> Support for real devices (finding them, reading and changing settings,
-> profiles, sound devices and meters) is built and tested against simulated
-> Mic, Studio, Mix and Mix Create devices. The first real one, a Beacn Mic,
-> has been tried with a newer test build that isn't out yet: its settings, its
-> light ring and its sound worked. The other devices haven't been tried for
-> real so far. Lantern Link has already worked between two real Linux PCs
+> **Early version.** The **Beacn Mic is tested on real hardware**: finding
+> it, reading all its settings, changing them, and the Mic keeping them.
+> **Everything else is tested with simulated devices** so far: the Studio, Mix
+> and Mix Create, and firmware backups. They're made to work as well as we can
+> check without the real thing, and every screen works in demo mode too.
+> Lantern Link has already worked between two real Linux PCs
 > (see below). Lantern Audio doesn't update firmware; it can only back it up
 > and (very experimental) put your own backup back. See
 > [Known issues](#known-issues) for what's still open, and
 > [How to help](#how-to-help) if you'd like to pitch in.
+
+## Handy extras
+
+- **Two of the same device:** each keeps its own settings and says which one
+  it is. If Lantern Audio met them the wrong way round, one press swaps them.
+- **Shortcut keys:** mute the mic or any mixer channel, change your listening
+  volume, swap listening devices, load a profile, switch a Mix Create's knobs
+  between Your mix and the Stream mix, or mute what Lantern Link sends or
+  plays, from any app. Off until you turn them on in Settings; your desktop
+  asks first and lets you pick the keys.
+- **For scripts and button boxes:** turn on "Let other programs on this PC
+  control Lantern Audio" in Settings, then `lantern-audio do mic toggle`.
+  `lantern-audio do help` lists the rest. It works only for you, on this PC,
+  and never over the network.
+- **Sorting apps into channels** by what they are, if you turn it on. Moving
+  one yourself always wins.
+- **Keep my mic's level**, for when other apps keep turning it down, and a
+  guide that says whether your voice is loud enough.
+- **Extras for each channel** (Channel page): a six-band equaliser, a noise
+  gate, taking background noise out of a friend's voice, and turning a
+  channel down while you talk. The Stream mix can have a limiter, so it never
+  gets louder than you set.
+- **Surround sound for headphones:** an output for games with 5.1 or 7.1
+  sound, turned into two ears so you hear where things are. Off until you
+  turn it on for a channel and restart your computer's sound (there's a
+  button). Then pick "Surround (Lantern Audio)" for the game, in the game itself
+  or in your computer's sound settings.
+- **Mixer setups:** keep the whole mixer under a name, like one for streaming
+  and one for just you, and switch in one pick. What gets louder in your ears
+  comes up in small steps.
+- **Your own channels and inputs:** take channels off the mixer and bring them
+  back, and play a capture card or a second mic into one.
+- **Recording and sounds:** each channel into its own sound file, an instant
+  replay of the last seconds, eight sound buttons, and a bleep to cover a
+  word. Nothing records until you turn it on, it shows on every page while
+  it's on, and recordings stay on your computer.
+- **A bug report you can read first:** it's only ever copied by you, never
+  sent, and leaves out serial numbers, addresses and names.
+
+These extras are tested with simulated devices, not on real Beacn gear yet.
 
 **Picking this up or building it?** [STATUS.md](STATUS.md) says what works,
 what's broken, what's next and how to build it.
@@ -124,9 +163,12 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   and two extras, with your mix, the stream mix and a routing grid.
 - **Mic:** voice settings (equaliser with ready-made starting points, noise
   gate, compressor, de-esser and more) and lighting. "Hear yourself"
-  (experimental) records up to 10 seconds of your mic and plays it back in
-  your Beacn headphones; the recording stays in memory, is never saved or
-  sent, and is wiped when you leave the page.
+  (experimental) records up to 10 seconds of your mic and plays it back on
+  your computer's sound, or on the output you pick; the recording stays in memory, is never saved or
+  sent, and is wiped when you leave the page. "Start again" (experimental)
+  sets the whole voice part in one press, with an undo. "Keep the lights on"
+  keeps listening to your mic so its lights don't go off; it's off until you
+  turn it on, and nothing it hears is kept.
 - **Headphones:** volume, hearing your own mic, balance and a headphone EQ
   with ready-made starting points. "Tuned to your ears" (experimental) is a
   listening test with quiet beeps that adjusts the EQ to how well each ear
@@ -257,15 +299,27 @@ here. Backups are yours: Lantern Audio never uploads or shares them.
 
 ## Known issues
 
-- **Hardly checked on real Beacn gear yet.** So far one real Beacn Mic has
-  been tried, on one Linux Mint PC and with a newer test build than the
-  download. Everything else for real devices is tested against simulated Mic,
-  Studio, Mix and Mix Create devices only.
+- **Only partly checked on real Beacn gear.** On a real Mic (firmware
+  1.2.0.177 and 1.3.2.199) reading, changing and keeping the settings works,
+  and so do two of the light styles. The Studio, Mix
+  and Mix Create have been tested as simulated devices only.
   Still to check on real gear: everything about the Mix and Mix Create's
   knobs, buttons, screen and lights, the headphone "fx" and "Deep bass" settings,
   the headphone EQ on firmware 1.3.0.0, the listening test, "Hear yourself",
   and whether your desktop shows its
   "microphone in use" sign while the meters are on screen.
+- **The first time you turn on a channel extra or the stream limiter**, and
+  when Lantern Audio opens or closes after that, that channel's sound can drop
+  out for up to about a third of a second. Turning extras on and off after
+  that doesn't move the sound.
+- **"Remove background noise"** plays that channel 20 ms later (that stays
+  until Lantern Audio opens again, even once it's off), and it's only for
+  voices: it takes music and game sounds for noise.
+- **Surround sound** uses ears measured on a dummy head, so how well you can
+  tell front from back differs from person to person. Plain stereo sound
+  gains nothing from it and can come out a little quieter, so keep it for
+  games with 5.1 or 7.1.
+- **"Also plays an input"** may not offer a virtual mic made by another app.
 - **Two-way Link between two real PCs isn't tried yet.** It's tested between
   two copies of Lantern Audio on one PC, and one-way sound has worked between
   two real PCs.
@@ -446,4 +500,6 @@ Arch), including every Rust library's in `licenses/rust-crates.txt`.
 
 Outside libraries that do real work for the app are copied into `crates/`
 with their license and an `UPSTREAM.md` saying where they came from and what
-we changed, so we can fix and update them ourselves.
+we changed, so we can fix and update them ourselves. The surround sound's ear data in
+`assets/surround` is from the University of York's SADIE II Database
+(Apache-2.0).

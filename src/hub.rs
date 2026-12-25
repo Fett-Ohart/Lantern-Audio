@@ -19,9 +19,11 @@ use crate::hearing;
 use crate::profiles::{Profile, ProfileStore, keepable};
 use crate::schema::{spec_for, specs_for};
 use crate::second_port::{self, SecondPort};
+use crate::twins::{Place, Twins};
 use beacn_lib::audio::messages::Message;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 /// Real devices found by the live watcher, with the settings read from
 /// each Mic and Studio.
@@ -70,6 +72,8 @@ pub struct Sent {
     pub path: String,
     /// The device's own answer, or the plain reason it didn't take it.
     pub result: Result<Message, String>,
+    /// When it didn't take it: what it says it holds, if it said.
+    pub held: Option<Message>,
 }
 
 impl PartialEq for Sent {
@@ -87,9 +91,10 @@ impl PartialEq for Sent {
 /// Shown for a setting the device didn't give when it was read.
 pub const NOT_READ: &str = "This device didn't give this setting when it was read. Press Look again to read it again.";
 
-/// Shown when a device didn't take a change, after the old value is back.
+/// Shown when a device didn't take a change. The window then shows what the
+/// device says it holds, or the value from before if it didn't say.
 pub fn not_taken(kind_label: &str, why: &str) -> String {
-    format!("The {kind_label} didn't take that change, so its setting was put back. {why}")
+    format!("The {kind_label} didn't take that change. Lantern Audio shows what it's set to now. {why}")
 }
 
 impl ScanBackend {
@@ -179,7 +184,12 @@ impl ScanBackend {
     /// doesn't keep itself), or nowhere with the reason why.
     fn value(&self, dev: &DeviceInfo, key: &str) -> Result<f64, DeviceError> {
         let spec = spec_for(dev.kind, key).ok_or_else(|| DeviceError::UnknownSetting(key.to_string()))?;
-        if let Some(p) = &dev.problem {
+        // The mute is made in PipeWire, not sent to the device, so it works
+        // while the device can't be reached over USB too (the person must
+        // always be able to mute).
+        if let Some(p) = &dev.problem
+            && !(key == MUTE && dev.kind.has_audio())
+        {
             return Err(DeviceError::Unsupported(p.clone()));
         }
         if !dev.kind.has_audio() || APP_KEPT.contains(&key) {
@@ -221,6 +231,17 @@ impl ScanBackend {
         }
     }
 
+    /// True while this change is the newest one sent for its setting and
+    /// not answered yet: its answer is the one that counts.
+    fn is_newest(&self, id: &str, path: &str, seq: u64) -> bool {
+        self.in_flight.get(&(id.to_string(), path.to_string())).is_some_and(|(_, newest)| *newest == seq)
+    }
+
+    /// The number of the newest change queued so far.
+    fn last_seq(&self) -> u64 {
+        self.next_seq
+    }
+
     /// Changes sent and not yet answered.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn in_flight(&self) -> usize {
@@ -254,7 +275,8 @@ impl ScanBackend {
                     }
                 },
                 Err(why) => {
-                    match confirmed {
+                    let held = a.held.as_ref().and_then(path_and_value).filter(|(p, _)| *p == a.path).map(|(_, v)| v);
+                    match held.or(confirmed) {
                         Some(c) => st.values.insert(a.path, c),
                         None => st.values.remove(&a.path),
                     };
@@ -316,6 +338,8 @@ impl DeviceBackend for ScanBackend {
 #[derive(Default)]
 pub struct Hub {
     pub scan: ScanBackend,
+    /// Settings saved before a firmware update, until they're back.
+    before_update: crate::before_update::BeforeUpdate,
     demo: Option<DemoBackend>,
     /// The person's own profiles (saved to disk by the window's hub).
     profiles: ProfileStore,
@@ -323,6 +347,12 @@ pub struct Hub {
     /// devices and are never saved, so trying demo mode never touches the
     /// person's own profiles or gear.
     demo_profiles: Option<ProfileStore>,
+    /// Which is the first and which the second of two of the same device,
+    /// for real ones (remembered on disk) and pretend ones.
+    twins: Twins,
+    demo_twins: Twins,
+    /// The place each plugged-in device has: its serial and place, by id.
+    places: HashMap<String, (String, u8)>,
     /// The device the device pages are showing.
     current: Option<String>,
     /// True once the person picked a device themselves; until then a better
@@ -346,6 +376,9 @@ pub struct Hub {
     check_profile: Option<String>,
     /// The EQ a ready-made one replaced, for Undo: per device, and per EQ.
     eq_before: HashMap<(String, For), Vec<(String, f64)>>,
+    /// Each device's voice settings from before a starting point was put on,
+    /// while the same profile is on: what Undo goes back to.
+    start_before: HashMap<String, Vec<(String, f64)>>,
     /// Finished listening tests: the person's own, and the ones made on
     /// pretend devices (kept only while demo mode is on).
     tunings: Tunings,
@@ -361,13 +394,114 @@ pub struct Hub {
     ports: HashMap<String, SecondPort>,
     /// The pretend second computers of pretend Studios, once changed.
     demo_ports: HashMap<String, SecondPort>,
+    /// Mics and Studios to look over when they're next read, because the
+    /// computer slept (see [`Hub::woke`]), and when it woke. Only for
+    /// [`WAKE_LOOK`]: a read much later is an ordinary one.
+    after_wake: Vec<(String, Instant)>,
+    /// The changes that put settings back after a wake: device, the first
+    /// and last change number, and the profile's values they put back. One
+    /// the device didn't take gets its own note, and the profile keeps the
+    /// person's value for it, so picking the profile again tries again.
+    wake_sent: Vec<(String, u64, u64, Vec<(String, f64)>)>,
+    /// A device that came in holding settings of its own, kept as a
+    /// profile before the active one went on it: said once in the window.
+    kept: Vec<Kept>,
+    /// The person's choice to turn the light ring off when Lantern Audio
+    /// closes (see [`Hub::lights_out_changes`]). A ring that reads as off
+    /// when a device comes in then doesn't count as a setting of its own.
+    lights_out: bool,
+    /// Settings Lantern Audio was still raising on a Mic or Studio when it
+    /// was unplugged: the device holds a step on the way, not a setting of
+    /// its own, so they don't count when it comes back. By kind and serial:
+    /// with two of a kind, only the one that was rising.
+    rose: Vec<(DeviceKind, String, String)>,
+    /// Lantern Audio is closing and has turned the light rings off: what
+    /// the devices say from now on isn't kept in the profile.
+    closing: bool,
+    /// Devices whose next read isn't what they hold of their own: a device
+    /// check didn't end clean, or a firmware job had them. Never kept as
+    /// "On device".
+    unsure: Vec<String>,
+    /// Devices that went while being looked over after a wake (a USB reset
+    /// across the sleep), and when the computer woke.
+    slept_gone: Vec<(String, Instant)>,
+    /// What a device didn't take back after a wake: device, setting and the
+    /// person's value. The device still holds what it forgot to, so these
+    /// aren't copied from it into the profile (any other change or read of
+    /// that device would otherwise replace the person's value) until the
+    /// profile goes on again, the device is plugged in again, the setting
+    /// is changed, or the device holds the person's value after all.
+    not_back: Vec<(String, String, f64)>,
+    /// Roughly when the computer last went to sleep and woke (see
+    /// [`crate::wake::latest_sleep`]), as told before each USB event.
+    sleep: crate::wake::Sleep,
+    /// Mics and Studios that went: when they went (as the USB plug thread
+    /// first heard it), and when the window heard it. One that went after a
+    /// sleep began and no later than [`RESET_AFTER_WAKE`] after it woke,
+    /// and comes back within [`WAKE_LOOK`] of that sleep and of being heard
+    /// gone, was reset across the sleep (usually in the first seconds after
+    /// waking, before [`Hub::woke`]), so what it comes back with isn't its
+    /// own.
+    gone_at: Vec<(String, Instant, Instant)>,
+    /// The latest device check: when it began, and when it ended (None
+    /// while it runs).
+    check: Option<(Instant, Option<Instant>)>,
 }
+
+/// A firmware job has the devices. In the tests, which run side by side, a
+/// job of another test doesn't count here.
+fn firmware_job() -> bool {
+    !cfg!(test) && (crate::fw_update::updating() || crate::firmware_switch::device_in_firmware_mode())
+}
+
+/// A device's own settings, kept as a profile when it was plugged in (see
+/// [`Hub::usb_found`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Kept {
+    /// The profile they're in now (empty when they couldn't be kept).
+    pub profile: String,
+    pub kind: DeviceKind,
+    /// The profile that went on the device anyway.
+    pub active: String,
+    /// The profile list was full, so they couldn't be kept.
+    pub full: bool,
+}
+
+/// Said when a device didn't take back a setting after the computer woke.
+pub const NOT_BACK_AFTER_WAKE: &str = "After your computer woke up, a Beacn device didn't take back all of its settings. Pick your profile again, or unplug the device and plug it back in.";
 
 /// How much louder headphones get per step when a profile raises them.
 pub const RAMP_STEP_DB: f64 = 3.0;
 
+/// "Mute the mic".
+const MUTE: &str = "mic.mute";
+/// The light ring's brightness on a Mic or Studio.
+const LIGHT: &str = "light.brightness";
+
+/// A profile picked while the listening test runs.
+pub const IN_TEST: &str = "Finish the listening test first, then pick a profile.";
+
+/// Answers for changes that never reached the device.
+pub const NOT_TRIED: [&str; 2] = [crate::usb_backend::NOT_SENT_UPDATING, NOT_WATCHING];
+/// Nothing is watching for devices (the USB thread isn't running).
+pub const NOT_WATCHING: &str = "Lantern Audio isn't watching for devices right now. Press Look again on the Devices page.";
 /// The headphone volume setting.
 const LEVEL: &str = "headphones.level";
+/// Settings a person can change on a Mic or Studio itself (its knob). After
+/// a wake, a difference in one of these can be the person's own doing; any
+/// other difference is the device having forgotten. (The mute is the app's
+/// own, kept through a sleep.) Check on real gear whether the knob can also
+/// change the gain.
+const ON_DEVICE: [&str; 1] = [LEVEL];
+/// How long after a wake a device's next read is still looked over as the
+/// read after waking.
+pub const WAKE_LOOK: Duration = Duration::from_secs(60);
+/// A Mic or Studio that loses power across a sleep goes in the first
+/// seconds after waking (some USB hubs take several seconds to drop and
+/// find it again); one that goes later than this after the wake was
+/// unplugged by the person (and may come back as another Mic in the same
+/// port, with settings of its own). Check the time on real gear.
+const RESET_AFTER_WAKE: Duration = Duration::from_secs(20);
 /// How loud the person's own mic is in the headphones.
 const MONITOR: &str = "headphones.monitor";
 
@@ -459,6 +593,7 @@ impl Hub {
         if on && self.demo.is_none() {
             self.demo = Some(DemoBackend::default());
             self.demo_profiles = Some(demo_profiles());
+            self.demo_twins = Twins::default();
             let first = self.demo_profiles.as_ref().map(|s| s.active().clone());
             if let Some(p) = first {
                 self.apply(&p, true);
@@ -466,11 +601,78 @@ impl Hub {
         } else if !on {
             self.demo = None;
             self.demo_profiles = None;
+            self.forget_places();
             self.demo_tunings = Tunings::default();
             self.demo_names = DeviceNames::default();
             self.lent.retain(|id, _| !id.starts_with("demo:"));
         }
         self.fix_current();
+    }
+
+    // ---- Two of the same device ----
+
+    /// Use what was remembered about which device is which.
+    pub fn set_twins(&mut self, twins: Twins) {
+        self.twins = twins;
+    }
+
+    /// Which one of its kind a device is. A device keeps its place while
+    /// it's plugged in.
+    fn place(&mut self, dev: &DeviceInfo) -> Place {
+        if let Some((serial, nth)) = self.places.get(&dev.id)
+            && *serial == dev.serial
+        {
+            return Place { kind: dev.kind, nth: *nth };
+        }
+        self.forget_places();
+        let there: Vec<(String, u8)> = self
+            .devices()
+            .into_iter()
+            .filter(|d| d.id != dev.id && d.kind == dev.kind && d.pretend == dev.pretend)
+            .filter_map(|d| self.places.get(&d.id).cloned())
+            .collect();
+        let twins = if dev.pretend { &mut self.demo_twins } else { &mut self.twins };
+        let nth = twins.place(dev.kind, &dev.serial, &there);
+        self.places.insert(dev.id.clone(), (dev.serial.clone(), nth));
+        Place { kind: dev.kind, nth }
+    }
+
+    /// Make a device number 1 of its kind, and the one that was number 1
+    /// take its number: the settings each has in every profile go with the
+    /// numbers. For when Lantern met them the wrong way round.
+    pub fn make_first(&mut self, id: &str) -> bool {
+        let Some(dev) = self.devices().into_iter().find(|d| d.id == id && d.problem.is_none()) else { return false };
+        let mine = self.place(&dev).nth;
+        let first = self.devices().into_iter().find(|d| d.id != id && d.kind == dev.kind && d.pretend == dev.pretend && self.places.get(&d.id).is_some_and(|(_, n)| *n == 1));
+        let Some(first) = first.filter(|_| mine > 1) else { return false };
+        let twins = if dev.pretend { &mut self.demo_twins } else { &mut self.twins };
+        if !twins.swap(dev.kind, &dev.serial, &first.serial) {
+            return false;
+        }
+        self.places.insert(dev.id.clone(), (dev.serial.clone(), 1));
+        self.places.insert(first.id.clone(), (first.serial.clone(), mine));
+        let profile = self.store_for(dev.pretend).active().clone();
+        for d in [dev, first] {
+            if d.writable && profile.has_kind(self.place(&d)) {
+                self.apply_to(&d, &profile);
+            }
+        }
+        true
+    }
+
+    /// Give every device that says who it is a place, first plugged in
+    /// first, so the window can number two of the same.
+    pub fn settle_places(&mut self) {
+        for d in self.devices() {
+            if !d.serial.is_empty() {
+                self.place(&d);
+            }
+        }
+    }
+
+    fn forget_places(&mut self) {
+        let ids: Vec<String> = self.devices().into_iter().map(|d| d.id).collect();
+        self.places.retain(|id, _| ids.contains(id));
     }
 
     pub fn demo_mut(&mut self) -> Option<&mut DemoBackend> {
@@ -493,26 +695,287 @@ impl Hub {
     /// included, and that goes into the profile.
     pub fn usb_found(&mut self, info: DeviceInfo, settings: Option<DeviceSettings>) {
         let id = info.id.clone();
+        let across_sleep = self.gone_across_sleep(&id);
         let was_shown = self.scan.device(&id).is_some_and(|d| d.writable);
+        // Muted while it couldn't be reached: it never goes live by itself
+        // when it can be again (see the end).
+        let muted_unreachable = self.scan.device(&id).is_some_and(|d| d.problem.is_some()) && self.scan.kept.get(&(id.clone(), MUTE.to_string())).is_some_and(|v| *v > 0.5);
         // Settings the window could already show; one that wasn't read
         // before ("Press Look again to read it again") still gets the
         // profile's value when it's read now.
         let known: Vec<&'static str> = if was_shown { self.scan.keys(&id).unwrap_or_default() } else { Vec::new() };
+        // Read for the first time since the computer woke up (not long ago).
+        self.after_wake.retain(|(_, at)| at.elapsed() < WAKE_LOOK);
+        let woke = settings.is_some() && self.after_wake.iter().any(|(d, _)| *d == id);
+        // Not the device's own settings: what it holds after a sleep, a
+        // device check that didn't end clean, or a firmware job.
+        self.slept_gone.retain(|(_, at)| at.elapsed() < WAKE_LOOK);
+        if firmware_job() && !self.unsure.contains(&id) {
+            self.unsure.push(id.clone());
+        }
+        let not_its_own = woke || across_sleep || self.unsure.contains(&id) || self.slept_gone.iter().any(|(d, _)| *d == id);
+        if settings.is_some() {
+            self.after_wake.retain(|(d, _)| *d != id);
+            self.slept_gone.retain(|(d, _)| *d != id);
+            self.gone_at.retain(|(d, ..)| *d != id);
+            if !firmware_job() {
+                self.unsure.retain(|d| *d != id);
+            }
+        }
+        let settings_read = settings.is_some();
         self.scan.upsert(info, settings);
+        if !was_shown && self.scan.device(&id).is_some_and(|d| d.writable) {
+            // Still running after all (the self-test does this): what the
+            // devices say counts again.
+            self.closing = false;
+        }
+        // Not reachable over USB: its other settings wait, but the mute is
+        // made in PipeWire, so the profile's mute is on it at once (it never
+        // goes live because USB can't be reached).
+        // A mute already kept for it (set while it couldn't be reached, or
+        // before) stays: looking again never changes it.
+        if let Some(dev) = self.scan.device(&id).filter(|d| d.problem.is_some() && d.kind.has_audio() && !d.pretend)
+            && !self.scan.kept.contains_key(&(id.clone(), MUTE.to_string()))
+            && let Some(place) = self.known_place(&dev)
+            && let Some((_, m)) = self.profiles.active().values(place).into_iter().find(|(k, _)| k == MUTE)
+        {
+            self.scan.kept.insert((id.clone(), MUTE.to_string()), m);
+        }
         if let Some(dev) = self.scan.device(&id).filter(|d| d.writable) {
             let profile = self.profiles.active().clone();
-            if was_shown {
-                if profile.has_kind(dev.kind) {
-                    self.put_on(&dev, &profile, |k| !known.contains(&k));
+            let place = self.place(&dev);
+            if settings_read && dev.kind.has_audio() && self.before_update.needs(place) {
+                // What it holds may be from Beacn's app: none of it is kept.
+                self.put_back(&dev, &profile);
+            } else if was_shown {
+                if profile.has_kind(place) {
+                    // After a sleep: what the device forgot comes back too.
+                    let forgot = if woke { self.forgotten(&dev, &profile) } else { Vec::new() };
+                    let from = self.scan.last_seq();
+                    self.put_on(&dev, &profile, |k| !known.contains(&k) || forgot.iter().any(|f| f == k));
+                    if woke && self.scan.last_seq() > from {
+                        let wanted: Vec<(String, f64)> = profile.values(place).into_iter().filter(|(k, _)| forgot.contains(k)).collect();
+                        self.wake_sent.retain(|(d, ..)| *d != id);
+                        self.wake_sent.push((id.clone(), from + 1, self.scan.last_seq(), wanted));
+                    }
                 }
                 self.snapshot(&dev);
-            } else if profile.has_kind(dev.kind) {
+            } else if profile.has_kind(place) {
+                if !not_its_own {
+                    self.keep_own(&dev, &profile);
+                }
                 self.apply_to(&dev, &profile);
             } else {
                 self.snapshot(&dev);
             }
         }
+        if muted_unreachable && self.scan.device(&id).is_some_and(|d| d.problem.is_none()) && self.read(&id, MUTE).is_ok_and(|v| v < 0.5) {
+            // It goes on muted; unmuting is the person's to do.
+            let _ = self.put_one(&id, MUTE, 1.0);
+        }
+        self.all_back();
         self.fix_current();
+    }
+
+    // ---- Around a firmware update (src/before_update.rs) ----
+
+    /// Use what an update that was cut short left behind.
+    pub fn set_before_update(&mut self, b: crate::before_update::BeforeUpdate) {
+        self.before_update = b;
+    }
+
+    /// A firmware update is about to start: save the settings of every real
+    /// Mic and Studio. Beacn's app may change them all, not only the one
+    /// being updated. An error means it must not start.
+    pub fn save_before_update(&mut self) -> Result<(), &'static str> {
+        use crate::before_update as b;
+        if !self.lent.is_empty() {
+            return Err(b::IN_TEST);
+        }
+        // Devices from the last update that don't have theirs back yet keep
+        // those: they're the person's, not what the device holds now.
+        let mut saved = self.before_update.saved().cloned().unwrap_or_default();
+        let mut trusted = vec![];
+        for dev in self.scan.devices().into_iter().filter(|d| d.kind.has_audio() && d.writable && d.problem.is_none()) {
+            let place = self.place(&dev);
+            if self.before_update.needs(place) {
+                continue;
+            }
+            trusted.push(dev.id.clone());
+            for key in self.scan.keys(&dev.id).unwrap_or_default().into_iter().filter(|k| *k != MUTE) {
+                // Where it's heading, if it's still rising.
+                if let Some(v) = self.aim(&dev.id, key) {
+                    saved.put(place, key, v);
+                }
+            }
+        }
+        if trusted.is_empty() {
+            // Nothing new to save.
+            return Ok(());
+        }
+        self.before_update.save(saved).map_err(|e| {
+            log::warn!("couldn't save the settings before a firmware update: {e}");
+            b::NOT_SAVED
+        })?;
+        // From here on what they hold counts only once it's read again.
+        for id in trusted {
+            if !self.unsure.contains(&id) {
+                self.unsure.push(id);
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub fn settings_waiting(&self) -> bool {
+        self.before_update.waiting()
+    }
+
+    /// The update ended, well or not. Nothing the devices held before counts
+    /// any more: they're to be read again (the caller asks for that), and
+    /// `usb_found` then puts the settings back.
+    pub fn after_update(&mut self) {
+        if !self.before_update.waiting() {
+            return;
+        }
+        let ids: Vec<String> = self.scan.devices().into_iter().filter(|d| d.kind.has_audio()).map(|d| d.id).collect();
+        for id in ids {
+            self.distrust(&id);
+        }
+    }
+
+    /// Put a device's settings back after an update: the profile's, and for
+    /// any it doesn't have, the ones saved before the update.
+    fn put_back(&mut self, dev: &DeviceInfo, profile: &Profile) {
+        let place = self.place(dev);
+        let mut all = profile.clone();
+        for (k, v) in self.before_update.saved().map(|s| s.values(place)).unwrap_or_default() {
+            if !profile.values(place).iter().any(|(have, _)| *have == k) {
+                all.put(place, &k, v);
+            }
+        }
+        let from = self.scan.last_seq();
+        self.apply_to(dev, &all);
+        // As after a sleep: one that isn't taken stays in the profile.
+        self.wake_sent.retain(|(d, ..)| *d != dev.id);
+        self.wake_sent.push((dev.id.clone(), from + 1, self.scan.last_seq(), all.values(place)));
+    }
+
+    /// A device whose settings have all gone out and been answered, with no
+    /// firmware job running, has them back: its saved ones have done their
+    /// work.
+    fn all_back(&mut self) {
+        if !self.before_update.waiting() || firmware_job() {
+            return;
+        }
+        for dev in self.scan.devices().into_iter().filter(|d| d.kind.has_audio() && d.writable) {
+            let busy = self.scan.in_flight.keys().any(|(d, _)| *d == dev.id) || self.ramp.iter().any(|r| r.id == dev.id);
+            let place = self.place(&dev);
+            if !busy && !self.unsure.contains(&dev.id) && self.before_update.needs(place) {
+                self.before_update.done(place);
+                log::info!("the {}'s settings are back after the firmware update", dev.kind.code());
+            }
+        }
+    }
+
+    /// A device's place without giving it one (one that can't be reached
+    /// may not have said its serial): the one it had, or the only one of
+    /// its kind.
+    fn known_place(&self, dev: &DeviceInfo) -> Option<Place> {
+        match self.places.get(&dev.id) {
+            Some((serial, nth)) if *serial == dev.serial || dev.serial.is_empty() => Some(Place { kind: dev.kind, nth: *nth }),
+            _ => {
+                let alone = !self.devices().iter().any(|o| o.id != dev.id && o.kind == dev.kind && o.pretend == dev.pretend);
+                alone.then_some(Place { kind: dev.kind, nth: 1 })
+            }
+        }
+    }
+
+    /// A Mic or Studio just plugged in may hold settings of its own, made on
+    /// another computer or with another app. Before the active profile goes
+    /// on it, those are kept as the profile "On device: Mic" (one for each
+    /// kind of device, replaced each time), so nothing is lost. Nothing is
+    /// kept when they're the same as the profile, when the active profile
+    /// is that kept one, or for settings the app keeps itself. Nor when
+    /// it holds nothing but the spec's defaults, or differs only in what its
+    /// knob changes (the headphone level, turned all the time): those
+    /// aren't settings of its own. The knob's level is kept along with the
+    /// rest when something else differs.
+    fn keep_own(&mut self, dev: &DeviceInfo, profile: &Profile) {
+        if dev.pretend || !dev.kind.has_audio() || profile.from_device == Some(dev.kind) {
+            return;
+        }
+        let Ok(keys) = self.scan.keys(&dev.id) else { return };
+        let own: Vec<(&str, f64)> = keys
+            .into_iter()
+            .filter(|k| keepable(dev.kind, k) && *k != MUTE && !APP_KEPT.contains(k))
+            .filter_map(|k| self.read(&dev.id, k).ok().map(|v| (k, v)))
+            .collect();
+        let place = self.place(dev);
+        let mine = |(k, serial, _): &(DeviceKind, String, String)| *k == dev.kind && *serial == dev.serial;
+        let rose: Vec<String> = self.rose.iter().filter(|r| mine(r)).map(|(_, _, key)| key.clone()).collect();
+        self.rose.retain(|r| !mine(r));
+        let own: Vec<(&str, f64)> = own.into_iter().filter(|(k, _)| !rose.iter().any(|r| r == k)).collect();
+        let want: HashMap<String, f64> = profile.values(place).into_iter().collect();
+        // Lantern Audio turned the ring off when it last closed.
+        let counts = |k: &str, v: f64| !(self.lights_out && k == LIGHT && v == 0.0) && !ON_DEVICE.contains(&k);
+        let differs = own.iter().any(|(k, v)| counts(k, *v) && want.get(*k).is_some_and(|w| (w - v).abs() > 1e-6));
+        let defaults = own.iter().all(|(k, v)| !counts(k, *v) || spec_for(dev.kind, k).is_none_or(|s| (s.default - v).abs() <= 1e-6));
+        if !differs || defaults {
+            return;
+        }
+        let own: Vec<(&str, f64)> = own.into_iter().filter(|(k, v)| !(self.lights_out && *k == LIGHT && *v == 0.0)).collect();
+        let kept = match self.profiles.keep_from_device(place, &own) {
+            Ok(name) => {
+                log::info!("a {} came in with settings of its own; kept them as a profile", dev.kind.code());
+                Kept { profile: name, kind: dev.kind, active: profile.name.clone(), full: false }
+            }
+            Err(e) => {
+                log::warn!("a {}'s own settings couldn't be kept as a profile: {e}", dev.kind.code());
+                if e != crate::profiles::msg::TOO_MANY {
+                    return;
+                }
+                // Said, so the person knows they're gone and why.
+                Kept { profile: String::new(), kind: dev.kind, active: profile.name.clone(), full: true }
+            }
+        };
+        // One note each (two devices can come in together); the same one
+        // again replaces the one still waiting.
+        self.kept.retain(|k| !(k.kind == kept.kind && k.profile == kept.profile && k.full == kept.full));
+        self.kept.push(kept);
+    }
+
+    /// Said once: a device's own settings were kept as a profile (or
+    /// couldn't be). The oldest first, one at a time.
+    pub fn take_kept(&mut self) -> Option<Kept> {
+        (!self.kept.is_empty()).then(|| self.kept.remove(0))
+    }
+
+    /// The person's choice about the light ring at closing (settings.json).
+    pub fn set_lights_out(&mut self, on: bool) {
+        self.lights_out = on;
+    }
+
+    /// Lantern Audio is closing: turn the light ring off on every real Mic
+    /// and Studio that works, if the person chose that in Settings. The
+    /// profile keeps the brightness it had, so the next start puts the
+    /// lights back as the profile says. Never while a firmware job has the
+    /// devices. Returns how many rings were turned off.
+    pub fn lights_out(&mut self, firmware_busy: bool) -> usize {
+        if !self.lights_out || firmware_busy {
+            return 0;
+        }
+        // From here on nothing a device says goes into the profile.
+        self.closing = true;
+        self.ramp.clear();
+        let devs: Vec<DeviceInfo> = self.scan.devices().into_iter().filter(|d| d.kind.has_audio() && d.writable && d.problem.is_none()).collect();
+        let mut n = 0;
+        for d in devs {
+            if self.read(&d.id, LIGHT).is_ok_and(|v| v > 0.0) && self.scan.write(&d.id, LIGHT, 0.0).is_ok() {
+                n += 1;
+            }
+        }
+        n
     }
 
     /// A device the live watcher saw unplugged.
@@ -523,13 +986,56 @@ impl Hub {
 
     /// The USB thread's answers about changes it sent to one device.
     pub fn usb_sent(&mut self, id: &str, answers: Vec<Sent>) {
+        let wake = |seq: u64| self.wake_sent.iter().any(|(d, from, to, _)| d == id && (*from..=*to).contains(&seq));
+        // (Only answers that still count: one already replaced by a newer
+        // change, made by hand, say, isn't the wake's to explain.)
+        let after_wake = answers.iter().any(|a| a.result.is_err() && wake(a.seq) && self.scan.is_newest(id, &a.path, a.seq));
+        // What the wake meant to put back, while the profile still wants it.
+        let wanted: Vec<(String, f64)> = if after_wake {
+            let place = self.scan.device(id).map(|d| self.place(&d));
+            let now: HashMap<String, f64> = place.map(|p| self.profiles.active().values(p).into_iter().collect()).unwrap_or_default();
+            self.wake_sent
+                .iter()
+                .filter(|(d, ..)| d == id)
+                .flat_map(|(.., w)| w.iter().cloned())
+                .filter(|(k, v)| now.get(k).is_some_and(|n| (n - v).abs() <= 1e-9))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let last = answers.iter().map(|a| a.seq).max();
+        let answers_untried = answers.iter().any(|a| matches!(&a.result, Err(e) if NOT_TRIED.contains(&e.as_str())));
         self.scan.sent(id, answers);
+        if after_wake {
+            // Said once, in words about the wake rather than about a change
+            // the person made.
+            let updated = self.scan.device(id).map(|d| self.place(&d)).is_some_and(|p| self.before_update.needs(p));
+            self.scan.notice = Some(if updated { crate::before_update::NOT_ALL_BACK } else { NOT_BACK_AFTER_WAKE }.to_string());
+        }
+        if let Some(last) = last {
+            self.wake_sent.retain(|(d, _, to, _)| d != id || *to > last);
+        }
         // A change the device didn't take was put back: keep the profile
         // matching what the device really holds, so it isn't tried again at
-        // the next plug-in.
-        if let Some(dev) = self.scan.device(id).filter(|d| d.writable && d.problem.is_none()) {
+        // the next plug-in. Not for changes that were never tried (a
+        // firmware update running, nothing watching the devices): the
+        // profile keeps what it wants, and gets it once the device is back.
+        let untried = answers_untried;
+        if let Some(dev) = self.scan.device(id).filter(|d| d.writable && d.problem.is_none() && !untried) {
             self.snapshot(&dev);
+            // But not for what a wake put back: the device forgot it, the
+            // person didn't change it. The profile keeps it, so picking the
+            // profile again (or a replug) tries again.
+            let place = self.place(&dev);
+            for (k, v) in wanted {
+                if self.read(id, &k).is_ok_and(|now| (now - v).abs() > 1e-9) {
+                    self.profiles.record(place, &k, v);
+                    self.not_back.retain(|(d, key, _)| !(d == id && *key == k));
+                    self.not_back.push((id.to_string(), k, v));
+                }
+            }
         }
+        self.all_back();
     }
 
     /// A device check is about to start.
@@ -586,7 +1092,9 @@ impl Hub {
     /// main, 1 to 4 Link 1 to 4). A pretend Studio's moves happen here; for
     /// a real one this gives the name to send, and shows the move at once
     /// until the Studio is read again.
-    pub fn move_port_app(&mut self, id: &str, shown: &str, channel: u8) -> Result<Option<String>, &'static str> {
+    /// `sendable` says whether a real Studio can be told now: when it can't,
+    /// nothing is shown as moved.
+    pub fn move_port_app(&mut self, id: &str, shown: &str, channel: u8, sendable: bool) -> Result<Option<String>, &'static str> {
         let dev = self.devices().into_iter().find(|d| d.id == id && d.kind == DeviceKind::Studio).ok_or(second_port::APP_GONE)?;
         if second_port::channel_from(channel).is_none() || dev.problem.is_some() {
             return Err(second_port::NOT_MOVED);
@@ -597,20 +1105,86 @@ impl Hub {
         }
         let p = self.ports.get_mut(id).ok_or(second_port::APP_GONE)?;
         let raw = p.app_to_move(shown).ok_or(second_port::APP_GONE)?.raw.clone();
+        if !sendable {
+            return Err(NOT_WATCHING);
+        }
         p.moved(shown, channel);
         p.note = None;
         Ok(Some(raw))
     }
 
+    /// What the wake watcher says about the latest sleep, told before each
+    /// USB event (see [`Self::gone_at`]).
+    pub fn sleep_seen(&mut self, sleep: crate::wake::Sleep) {
+        self.sleep = sleep;
+    }
+
+    /// The device went between the latest sleep beginning and the first
+    /// moments after waking from it, and that sleep was lately: it was reset
+    /// across the sleep, not unplugged by the person. A sleep not woken from
+    /// (or that never happened) has no "after waking". While a device check
+    /// runs the USB thread hears nothing else, so a reset at a wake that
+    /// came during a check, or just before one began, is heard only once
+    /// the check ends: the first moments after waking are counted from
+    /// then.
+    fn gone_across_sleep(&mut self, id: &str) -> bool {
+        // Kept from when it was heard: it may have waited a long while
+        // behind a device check.
+        self.gone_at.retain(|(.., heard)| heard.elapsed() < WAKE_LOOK);
+        let Some(slept) = self.sleep.began else { return false };
+        let Some(woke) = self.sleep.woke.filter(|w| *w >= slept) else { return false };
+        let heard = match self.check {
+            // Running at some time from the wake to the end of its first moments.
+            Some((from, until)) if from <= woke + RESET_AFTER_WAKE && until.is_none_or(|u| u >= woke) => until.unwrap_or_else(Instant::now).max(woke),
+            _ => woke,
+        };
+        if heard.elapsed() >= WAKE_LOOK {
+            return false;
+        }
+        self.gone_at.iter().any(|(d, went, _)| d == id && *went >= slept && *went <= heard + RESET_AFTER_WAKE)
+    }
+
+    /// A device was unplugged just now.
+    #[cfg(test)]
     pub fn usb_gone(&mut self, id: &str) {
+        self.usb_gone_at(id, Instant::now());
+    }
+
+    /// A device was unplugged at about `went` (when the USB plug thread
+    /// heard it; the window may hear it much later).
+    pub fn usb_gone_at(&mut self, id: &str, went: Instant) {
+        if self.scan.device(id).is_some_and(|d| d.kind.has_audio() && d.writable) {
+            self.gone_at.retain(|(d, ..)| d != id);
+            self.gone_at.push((id.to_string(), went, Instant::now()));
+        }
+        if let Some(dev) = self.scan.device(id) {
+            let rising: Vec<String> = self.ramp.iter().filter(|r| r.id == id).map(|r| r.key.clone()).collect();
+            self.rose.retain(|(k, serial, _)| !(*k == dev.kind && *serial == dev.serial));
+            self.rose.extend(rising.into_iter().map(|key| (dev.kind, dev.serial.clone(), key)));
+        }
+        if let Some((_, at)) = self.after_wake.iter().find(|(d, _)| d == id) {
+            self.slept_gone.retain(|(d, _)| d != id);
+            self.slept_gone.push((id.to_string(), *at));
+        }
+        if firmware_job() && !self.unsure.iter().any(|d| d == id) {
+            self.unsure.push(id.to_string());
+        }
+        self.after_wake.retain(|(d, _)| d != id);
+        self.wake_sent.retain(|(d, ..)| d != id);
+        self.not_back.retain(|(d, ..)| d != id);
         self.ports.remove(id);
         self.scan.remove(id);
+        self.forget_places();
         self.ramp.retain(|r| r.id != id);
         self.gap_rising.retain(|d| d != id);
         // The profile still has these, and puts them back at the next
         // plug-in.
         self.lent.remove(id);
         self.eq_before.retain(|(d, _), _| d != id);
+        self.start_before.remove(id);
+        // A question about phantom power is about this device and this
+        // profile: asked again if it's plugged in with a profile that wants it.
+        self.phantom_ask.retain(|(d, _)| d != id);
         self.fix_current();
     }
 
@@ -697,6 +1271,7 @@ impl Hub {
         }
         let before = self.read(id, key).unwrap_or(0.0);
         let stored = self.put_one(id, key, value)?;
+        self.by_hand(id);
         if self.after_change(id, key) {
             return Ok(Some(EarNote::Gap));
         }
@@ -711,13 +1286,35 @@ impl Hub {
             self.start_rise(id, key, value);
             return Ok(());
         }
+        // More gain on the voice is louder in the person's own headphones
+        // too, while they hear their mic there: that's turned down first.
+        if voice_jumps(key, cur, value)
+            && self.read(id, MONITOR).is_ok()
+            && let Some(dev) = self.devices().into_iter().find(|d| d.id == id && d.writable)
+        {
+            let value = spec_for(dev.kind, key).ok_or_else(|| DeviceError::UnknownSetting(key.into()))?.validate(value)?;
+            self.by_hand(id);
+            self.put_values(&dev, vec![(key.to_string(), value)], "By hand");
+            return Ok(());
+        }
         self.write_by_hand(id, key, value).map(|_| ())
     }
 
     pub fn write(&mut self, id: &str, key: &str, value: f64) -> Result<f64, DeviceError> {
         let stored = self.put_one(id, key, value)?;
+        self.by_hand(id);
         self.after_change(id, key);
         Ok(stored)
+    }
+
+    /// The person changed a real device (a control in the window, a
+    /// ready-made EQ, a reset...): the active profile is theirs now, so a
+    /// kept "On device" one is never replaced by the next device's own
+    /// settings. Not while a profile itself is going on.
+    fn by_hand(&mut self, id: &str) {
+        if !self.bulk && self.scan.device(id).is_some() {
+            self.profiles.make_active_own();
+        }
     }
 
     /// Keep the ears together after a change to the headphone EQ. True when
@@ -796,8 +1393,27 @@ impl Hub {
         self.ramp.iter().any(|r| r.id == id && hearing::is_headphone_gain(&r.key))
     }
 
-    /// Send one change to its device and remember it in the profile.
+    /// Send one change to its device and remember it in the profile. "Mute
+    /// the mic" goes to every mic there is: it's made in PipeWire for all of
+    /// them at once, so one showing "not muted" while another is muted (or
+    /// the other way round) would be wrong, and unplugging the muted one
+    /// must not unmute the rest.
     fn put_one(&mut self, id: &str, key: &str, value: f64) -> Result<f64, DeviceError> {
+        let stored = self.put_just_one(id, key, value)?;
+        if key == MUTE {
+            let Some(me) = self.devices().into_iter().find(|d| d.id == id) else { return Ok(stored) };
+            for d in self.devices() {
+                // (One that can't be reached over USB too: see `value`.)
+                let other = d.id != id && d.kind.has_audio() && d.pretend == me.pretend;
+                if other && let Err(e) = self.put_just_one(&d.id, key, value) {
+                    log::warn!("muting {}: {e}", d.id);
+                }
+            }
+        }
+        Ok(stored)
+    }
+
+    fn put_just_one(&mut self, id: &str, key: &str, value: f64) -> Result<f64, DeviceError> {
         let backend: &mut dyn DeviceBackend = match &mut self.demo {
             Some(d) if d.device(id).is_some() => d,
             _ if self.scan.device(id).is_some() => &mut self.scan,
@@ -805,6 +1421,9 @@ impl Hub {
         };
         log::debug!("{}: {id} {key} = {value}", backend.name());
         let stored = backend.write(id, key, value)?;
+        // Changed again (by hand, a profile, a reset): what's sent now is
+        // what counts.
+        self.not_back.retain(|(d, k, _)| !(d == id && k == key));
         if key == "studio.phantom" {
             // Setting phantom power by hand answers a profile's question
             // for that device.
@@ -813,7 +1432,15 @@ impl Hub {
         if let Some(dev) = backend.device(id)
             && !self.is_lent(id, key)
         {
-            self.store_for(dev.pretend).record(dev.kind, key, stored);
+            // (One that can't be reached isn't given a place for it.)
+            let place = if dev.problem.is_some() { self.known_place(&dev) } else { Some(self.place(&dev)) };
+            match place {
+                Some(place) => self.store_for(dev.pretend).record(place, key, stored),
+                // Its place isn't known, but the mute is every mic's: the
+                // profile hears it all the same.
+                None if key == MUTE => self.store_for(dev.pretend).record_mute_everywhere(stored),
+                None => {}
+            }
         }
         Ok(stored)
     }
@@ -830,7 +1457,8 @@ impl Hub {
         for (key, v) in FOR_TEST {
             let Some(was) = self.aim(id, key) else { continue };
             if !self.is_lent(id, key) && was != v {
-                self.store_for(dev.pretend).record(dev.kind, key, was);
+                let place = self.place(&dev);
+                self.store_for(dev.pretend).record(place, key, was);
                 self.lent.entry(id.to_string()).or_default().push((key.to_string(), was));
             }
             values.push((key.to_string(), v));
@@ -844,6 +1472,12 @@ impl Hub {
         if let Some(dev) = self.backend_for(id).ok().and_then(|b| b.device(id)) {
             self.put_values(&dev, was, "the listening test");
         }
+    }
+
+    /// Whether a mute was set for this device (by the person, a profile or
+    /// the shortcut), rather than only read as the default.
+    pub fn mute_was_set(&self, id: &str) -> bool {
+        self.scan.kept.contains_key(&(id.to_string(), MUTE.to_string()))
     }
 
     pub fn in_test(&self, id: &str) -> bool {
@@ -878,7 +1512,7 @@ impl Hub {
         self.demo_profiles.as_ref().unwrap_or(&self.profiles)
     }
 
-    fn shown_profiles_mut(&mut self) -> &mut ProfileStore {
+    pub(crate) fn shown_profiles_mut(&mut self) -> &mut ProfileStore {
         let demo = self.demo_profiles.is_some();
         self.store_for(demo)
     }
@@ -904,13 +1538,15 @@ impl Hub {
     /// off by a profile; turning it on waits for the person's yes, since some
     /// microphones can be harmed by it.
     fn apply_to(&mut self, dev: &DeviceInfo, profile: &Profile) {
+        self.not_back.retain(|(d, ..)| *d != dev.id);
         self.ramp.retain(|r| r.id != dev.id);
         self.phantom_ask.retain(|(id, _)| *id != dev.id);
         // What was there before belongs to the profile before.
         self.eq_before.retain(|(id, _), _| *id != dev.id);
+        self.start_before.remove(&dev.id);
         self.gap_rising.retain(|id| *id != dev.id);
         self.lent.remove(&dev.id);
-        let mut values = profile.values(dev.kind);
+        let mut values = profile.values(self.place(dev));
         // A profile from before listening tests has an EQ without one. The
         // test of the profile before mustn't seem to be in it.
         if !values.iter().any(|(k, _)| k == TUNING_KEYS[0]) && self.read(&dev.id, TUNING_KEYS[0]).is_ok_and(|v| v != 0.0) {
@@ -923,7 +1559,7 @@ impl Hub {
     /// with the same care as [`Self::apply_to`], keeping any rise or phantom
     /// question already under way for other keys.
     fn put_on(&mut self, dev: &DeviceInfo, profile: &Profile, want: impl Fn(&str) -> bool) {
-        let values = profile.values(dev.kind).into_iter().filter(|(k, _)| want(k)).collect();
+        let values = profile.values(self.place(dev)).into_iter().filter(|(k, _)| want(k)).collect();
         self.put_values(dev, values, &profile.name);
     }
 
@@ -1107,6 +1743,7 @@ impl Hub {
         if self.eq_preset(id, which).is_none() {
             self.remember_eq(id, which);
         }
+        self.by_hand(id);
         self.put_eq(id, values, name)
     }
 
@@ -1128,7 +1765,10 @@ impl Hub {
     /// Go back to the EQ from before a ready-made one was picked.
     pub fn undo_eq(&mut self, id: &str, which: For) -> bool {
         match self.eq_before.remove(&(id.to_string(), which)) {
-            Some(own) => self.put_eq(id, own, "Undo"),
+            Some(own) => {
+                self.by_hand(id);
+                self.put_eq(id, own, "Undo")
+            }
             None => false,
         }
     }
@@ -1254,6 +1894,7 @@ impl Hub {
         // in both, one for both again.
         let apart = base[0].iter().zip(&base[1]).any(|(l, r)| (l - r).abs() > 0.05);
         values.push((hearing::LINKED.to_string(), if tuning == 0 && !apart { 1.0 } else { 0.0 }));
+        self.by_hand(id);
         self.put_eq(id, values, "Tuned to your ears")
     }
 
@@ -1278,6 +1919,7 @@ impl Hub {
                 }
             }
         }
+        self.by_hand(id);
         self.put_eq(id, values, "Same EQ for both ears")
     }
 
@@ -1310,7 +1952,8 @@ impl Hub {
         if self.ramp.iter().any(|r| r.id == id && r.key == key)
             && let Some(dev) = self.backend_for(id).ok().and_then(|b| b.device(id))
         {
-            self.store_for(dev.pretend).record(dev.kind, key, to);
+            let place = self.place(&dev);
+            self.store_for(dev.pretend).record(place, key, to);
         }
     }
 
@@ -1322,10 +1965,23 @@ impl Hub {
     /// profiles, real ones otherwise. Devices the profile has nothing for
     /// keep their settings, and those go into the profile.
     fn apply(&mut self, profile: &Profile, pretend: bool) {
+        // One that can't be reached over USB still takes the profile's mute
+        // (it's PipeWire's): it never goes live when it's back.
+        let unreachable: Vec<DeviceInfo> = self.devices().into_iter().filter(|d| d.pretend == pretend && d.problem.is_some() && d.kind.has_audio()).collect();
+        for dev in unreachable {
+            if let Some(place) = self.known_place(&dev)
+                && let Some((_, m)) = profile.values(place).into_iter().find(|(k, _)| k == MUTE)
+            {
+                self.scan.kept.insert((dev.id.clone(), MUTE.to_string()), m);
+            }
+        }
         let devs: Vec<DeviceInfo> =
             self.devices().into_iter().filter(|d| d.pretend == pretend && d.writable && d.problem.is_none()).collect();
         for dev in devs {
-            if profile.has_kind(dev.kind) {
+            // The person's values were kept for the profile before.
+            self.not_back.retain(|(d, ..)| *d != dev.id);
+            let place = self.place(&dev);
+            if profile.has_kind(place) {
                 self.apply_to(&dev, profile);
             } else {
                 // The profile before may have left a rise or a phantom power
@@ -1345,18 +2001,43 @@ impl Hub {
     /// while they are still rising. Otherwise the half-way state would replace what the
     /// profile asked for.
     fn snapshot(&mut self, dev: &DeviceInfo) {
+        if self.closing {
+            return;
+        }
         let Ok(keys) = self.backend_for(&dev.id).and_then(|b| b.keys(&dev.id)) else { return };
         let asking = self.phantom_ask.iter().any(|(id, _)| *id == dev.id);
         let rising: Vec<&str> = self.ramp.iter().filter(|r| r.id == dev.id).map(|r| r.key.as_str()).collect();
+        // A setting the device didn't take back after a wake that it now
+        // holds as the person had it needs no more looking after.
+        let reads = |k: &str| self.read(&dev.id, k).ok();
+        let held: Vec<String> = self.not_back.iter().filter(|(d, k, v)| *d == dev.id && reads(k).is_some_and(|now| (now - v).abs() <= 1e-9)).map(|(_, k, _)| k.clone()).collect();
+        self.not_back.retain(|(d, k, _)| !(*d == dev.id && held.contains(k)));
+        let not_back: Vec<&str> = self.not_back.iter().filter(|(d, ..)| *d == dev.id).map(|(_, k, _)| k.as_str()).collect();
         let values: Vec<(&str, f64)> = keys
             .into_iter()
-            .filter(|k| keepable(dev.kind, k))
-            .filter(|k| !(asking && *k == "studio.phantom") && !rising.contains(k) && !self.is_lent(&dev.id, k))
+            .filter(|k| keepable(dev.kind, k) && *k != MUTE)
+            .filter(|k| !(asking && *k == "studio.phantom") && !rising.contains(k) && !self.is_lent(&dev.id, k) && !not_back.contains(k))
             .filter_map(|k| self.read(&dev.id, k).ok().map(|v| (k, v)))
+            // A ring that's dark while Lantern turns rings off at closing
+            // may be dark from that, not the person's choice (as in
+            // `keep_own`).
+            .filter(|(k, v)| !(self.lights_out && *k == LIGHT && *v == 0.0))
             .collect();
+        let place = self.place(dev);
         let store = self.store_for(dev.pretend);
         for (k, v) in values {
-            store.record(dev.kind, k, v);
+            store.record(place, k, v);
+        }
+        // The mute is the whole profile's: a device new to it is muted along
+        // with the rest. Nobody asked for anything here, so it's never
+        // unmuted: a muted one makes the profile say muted instead.
+        let kept = store.active().muted() == Some(true);
+        if let Ok(v) = self.read(&dev.id, MUTE) {
+            let on = kept || v > 0.5;
+            if on && v <= 0.5 {
+                let _ = self.put_one(&dev.id, MUTE, 1.0);
+            }
+            self.store_for(dev.pretend).record(place, MUTE, f64::from(u8::from(on)));
         }
     }
 
@@ -1378,6 +2059,7 @@ impl Hub {
                 }
             }
         }
+        self.all_back();
         self.ramping()
     }
 
@@ -1432,12 +2114,15 @@ impl Hub {
                 && !self.is_lent(id, key)
                 && let Some(dev) = self.backend_for(id).ok().and_then(|b| b.device(id))
             {
-                self.store_for(dev.pretend).record(dev.kind, key, cur);
+                // (Its own place: with two of a kind, never the first one's.)
+                let place = self.place(&dev);
+                self.store_for(dev.pretend).record(place, key, cur);
             }
         } else if let Some(dev) = self.backend_for(id).ok().and_then(|b| b.device(id)) {
             // The step's own change put the half-way level in the profile;
             // the profile still wants the level it's heading for.
-            self.store_for(dev.pretend).record(dev.kind, key, to);
+            let place = self.place(&dev);
+            self.store_for(dev.pretend).record(place, key, to);
         }
     }
 
@@ -1451,11 +2136,86 @@ impl Hub {
         self.stop_rise(id, key);
     }
 
+    /// The computer slept and woke up. Every Mic and Studio showing its
+    /// settings is looked over when it's next read (the window reads them
+    /// all again at once), if that's within [`WAKE_LOOK`]: whatever differs
+    /// from the profile gets the profile's value back, with the same care as
+    /// at a plug-in, since the device forgot it (it may come back with its
+    /// factory values, which aren't always the spec's defaults). Only the
+    /// headphone knob ([`ON_DEVICE`]) can have been changed on the device
+    /// after it woke: one that doesn't read as its default, and isn't
+    /// louder than the profile's, is kept and goes into the profile. A device plugged in again across the sleep gets the
+    /// whole profile, as at any plug-in. Pretend devices never forget.
+    pub fn woke(&mut self) {
+        let shown: Vec<String> = self.scan.devices().into_iter().filter(|d| d.kind.has_audio() && d.writable && d.problem.is_none()).map(|d| d.id).collect();
+        let now = Instant::now();
+        for id in shown {
+            self.after_wake.retain(|(d, _)| *d != id);
+            self.after_wake.push((id, now));
+        }
+    }
+
+    /// A device check is starting (see [`Self::check_ended`]).
+    pub fn check_started(&mut self) {
+        self.check = Some((Instant::now(), None));
+    }
+
+    /// A device check just ended. A wake that came while it ran waited for
+    /// it (the USB thread reads the devices only after the check), so its
+    /// [`WAKE_LOOK`] starts now: however long the check took, the read
+    /// that follows is still the one after waking. A wake from before the
+    /// check was read before it began: that one keeps its own time, and is
+    /// dropped once it's older than [`WAKE_LOOK`], so an old wake whose
+    /// read never came with settings can't count again after a check.
+    pub fn check_ended(&mut self) {
+        let now = Instant::now();
+        let from = self.check.filter(|(_, until)| until.is_none()).map(|(from, _)| from);
+        if let Some(c) = self.check.as_mut() {
+            c.1 = Some(now);
+        }
+        for list in [&mut self.after_wake, &mut self.slept_gone] {
+            list.retain(|(_, at)| from.is_some_and(|f| *at >= f) || at.elapsed() < WAKE_LOOK);
+            for w in list.iter_mut().filter(|(_, at)| from.is_some_and(|f| *at >= f)) {
+                w.1 = now;
+            }
+        }
+    }
+
+    /// True while some device is still to be looked over after a wake.
+    #[cfg(test)]
+    pub fn waking(&self) -> bool {
+        !self.after_wake.is_empty()
+    }
+
+    /// The settings a device forgot while the computer slept: whatever
+    /// reads differently from the profile, except the headphone knob turned
+    /// on the device since (one that doesn't read as its default). A
+    /// headphone level louder than the profile's isn't kept even then: it
+    /// may be what the device came back with by itself, and going back down
+    /// to the profile's is always safe.
+    fn forgotten(&mut self, dev: &DeviceInfo, profile: &Profile) -> Vec<String> {
+        let place = self.place(dev);
+        profile
+            .values(place)
+            .into_iter()
+            .filter(|(k, want)| {
+                let Some(spec) = spec_for(dev.kind, k) else { return false };
+                let Ok(now) = self.read(&dev.id, k) else { return false };
+                let knob = ON_DEVICE.contains(&k.as_str()) && (now - spec.default).abs() > 1e-9 && now <= *want;
+                !APP_KEPT.contains(&k.as_str()) && !self.is_lent(&dev.id, k) && (want - now).abs() > 1e-9 && !knob
+            })
+            .map(|(k, _)| k)
+            .collect()
+    }
+
     /// A check of this device ended without everything being back as it was
     /// (see [`ScanBackend::distrust`]).
     pub fn distrust(&mut self, id: &str) {
         self.ramp.retain(|r| r.id != id);
         self.scan.distrust(id);
+        if !self.unsure.iter().any(|d| d == id) {
+            self.unsure.push(id.to_string());
+        }
     }
 
     /// The profile waiting to turn phantom power on, if any.
@@ -1490,6 +2250,13 @@ impl Hub {
 
     /// Pick a profile and put it on the devices.
     pub fn switch_profile(&mut self, name: &str) -> Result<(), &'static str> {
+        // The listening test has the headphones set up for its beeps: a
+        // profile going on now would spoil it (and be spoiled by it).
+        if !self.lent.is_empty() {
+            // The one that's on already: nothing to do, and putting it on
+            // again would undo the test's setup.
+            return if self.shown_profiles().active_name() == name { Ok(()) } else { Err(IN_TEST) };
+        }
         let demo = self.demo_profiles.is_some();
         let p = self.shown_profiles_mut().switch(name)?.clone();
         self.apply(&p, demo);
@@ -1503,6 +2270,9 @@ impl Hub {
 
     /// Go back to a snapshot of the active profile, on the devices too.
     pub fn go_back(&mut self, name: &str) -> Result<(), &'static str> {
+        if !self.lent.is_empty() {
+            return Err(IN_TEST);
+        }
         let demo = self.demo_profiles.is_some();
         let p = self.shown_profiles_mut().go_back(name, now())?.clone();
         self.apply(&p, demo);
@@ -1519,18 +2289,52 @@ impl Hub {
     }
 
     pub fn rename_profile(&mut self, old: &str, new: &str) -> Result<String, &'static str> {
-        self.shown_profiles_mut().rename(old, new)
+        let new = self.shown_profiles_mut().rename(old, new)?;
+        self.kept_follow(old, Some(&new));
+        Ok(new)
     }
 
     /// Delete a profile. If it was the active one, the next is put on the
     /// devices.
     pub fn delete_profile(&mut self, name: &str) -> Result<(), &'static str> {
+        if !self.lent.is_empty() && self.shown_profiles().active_name() == name {
+            return Err(IN_TEST);
+        }
         let demo = self.demo_profiles.is_some();
         let next = self.shown_profiles_mut().delete(name)?.cloned();
+        self.kept_follow(name, None);
         if let Some(p) = next {
             self.apply(&p, demo);
         }
         Ok(())
+    }
+
+    /// The profiles shown are the person's own, not demo mode's pretend
+    /// ones.
+    pub fn own_profiles_shown(&self) -> bool {
+        self.demo_profiles.is_none()
+    }
+
+    /// One of the profiles shown was renamed (to `new`) or deleted (None):
+    /// the notes about kept settings still to show follow it, and one about
+    /// a deleted profile is dropped. Pretend profiles change none: no note
+    /// is about them.
+    fn kept_follow(&mut self, old: &str, new: Option<&str>) {
+        if !self.own_profiles_shown() {
+            return;
+        }
+        match new {
+            None => self.kept.retain(|k| k.profile != old),
+            Some(new) => {
+                for k in self.kept.iter_mut() {
+                    for name in [&mut k.profile, &mut k.active] {
+                        if name == old {
+                            *name = new.to_string();
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// Back up the person's own profiles to one file.
@@ -1558,15 +2362,69 @@ impl Hub {
         let values: Vec<(String, f64)> = specs_for(kind)
             .iter()
             .filter(|s| s.group == group && keys.contains(&s.key))
-            // Driverless mode changes how the Studio's second port shows up
-            // on the other computer; only its own question changes it.
-            .filter(|s| s.key != "mic.mute" && s.key != "studio.driverless")
+            // Driverless and no-driver mode change how the device shows up
+            // over USB; only their own question changes them.
+            .filter(|s| s.key != "mic.mute" && !crate::beacn_model::USB_MODES.contains(&s.key))
             .filter(|s| self.aim(id, s.key).is_some_and(|v| v != s.default) || self.read(id, s.key).is_ok_and(|v| v != s.default))
             .map(|s| (s.key.to_string(), s.default))
             .collect();
         let changed = values.len();
+        if changed > 0 {
+            self.by_hand(id);
+        }
         self.put_values(&dev, values, "Reset");
         Ok(changed)
+    }
+
+    /// Put a starting point for the voice (see `start_points`) on a device.
+    /// What was there is remembered for [`Self::undo_start_point`]; a second
+    /// press doesn't replace it. The profile is kept too, as its automatic
+    /// snapshot, for after a restart. False when the device has none by that
+    /// name.
+    pub fn use_start_point(&mut self, id: &str, code: &str) -> bool {
+        // Not during a listening test, which has the settings.
+        if !self.lent.is_empty() {
+            return false;
+        }
+        let Some(dev) = self.devices().into_iter().find(|d| d.id == id && d.writable) else { return false };
+        let Some(p) = crate::start_points::find(dev.kind, code) else { return false };
+        let values: Vec<(String, f64)> = p.values().filter(|(k, v)| self.read(id, k).is_ok_and(|cur| (cur - v).abs() > 1e-9)).map(|(k, v)| (k.to_string(), v)).collect();
+        if values.is_empty() {
+            return true; // on already
+        }
+        if !self.start_before.contains_key(id) {
+            let own = p.values().filter_map(|(k, _)| Some((k.to_string(), self.aim(id, k)?))).collect();
+            self.start_before.insert(id.to_string(), own);
+            self.shown_profiles_mut().keep_before(now());
+        }
+        self.by_hand(id);
+        self.put_values(&dev, values, "Starting point");
+        true
+    }
+
+    /// True while [`Self::undo_start_point`] has something to go back to.
+    pub fn can_undo_start_point(&self, id: &str) -> bool {
+        self.start_before.contains_key(id)
+    }
+
+    /// Put the voice settings back as they were before the first starting
+    /// point. Everything else stays as it is now.
+    pub fn undo_start_point(&mut self, id: &str) -> bool {
+        if !self.lent.is_empty() {
+            return false;
+        }
+        let Some(dev) = self.devices().into_iter().find(|d| d.id == id && d.writable) else { return false };
+        let Some(own) = self.start_before.remove(id) else { return false };
+        self.by_hand(id);
+        self.put_values(&dev, own, "Undo");
+        true
+    }
+
+    /// The name of the profile holding what this kind of device came in
+    /// with, or "".
+    pub fn came_with(&self, id: &str) -> String {
+        let kind = self.devices().into_iter().find(|d| d.id == id).map(|d| d.kind);
+        kind.and_then(|k| self.shown_profiles().from_device(k)).map(|p| p.name.clone()).unwrap_or_default()
     }
 
     pub fn poll(&mut self) -> Vec<DeviceEvent> {
@@ -1579,15 +2437,27 @@ impl Hub {
 
     /// The device list as JSON for the window.
     pub fn devices_json(&self) -> String {
-        let list: Vec<_> = self
-            .devices()
-            .into_iter()
+        let all = self.devices();
+        let list: Vec<_> = all
+            .iter()
+            .cloned()
             .map(|d| {
+                // With two of the same device each says which one it is, and
+                // the second still does when it's plugged in alone.
+                let nth = self.places.get(&d.id).map_or(1, |(_, n)| *n);
+                let twin = nth > 1 || all.iter().any(|o| o.id != d.id && o.kind == d.kind && o.pretend == d.pretend && self.places.contains_key(&o.id));
+                // Swapping needs number 1 here too, and known.
+                let swap = nth > 1
+                    && d.problem.is_none()
+                    && all.iter().any(|o| o.kind == d.kind && o.pretend == d.pretend && o.problem.is_none() && !o.serial.is_empty() && self.places.get(&o.id).is_some_and(|(_, n)| *n == 1));
+                let name = if d.pretend { self.demo_names.get(&d.serial) } else { self.names.get(&d.serial) };
+                let title = if !name.is_empty() { name.to_string() } else if twin && self.places.contains_key(&d.id) { format!("{} {nth}", d.kind.label()) } else { d.kind.label().to_string() };
+                let newer = if d.pretend { None } else { crate::firmware_news::newer_than(d.kind, &d.firmware) };
                 serde_json::json!({
-                    "id": d.id, "kind": d.kind.code(), "model": d.kind.label(),
-                    "name": if d.pretend { self.demo_names.get(&d.serial) } else { self.names.get(&d.serial) },
+                    "newer": newer.unwrap_or_default(), "newerAsOf": crate::firmware_news::AS_OF,
+                    "id": d.id, "kind": d.kind.code(), "model": d.kind.label(), "name": name, "title": title, "swap": swap, "twin": twin,
                     "serial": d.serial, "firmware": d.firmware, "demo": d.pretend,
-                    "writable": d.writable, "error": d.problem.unwrap_or_default(),
+                    "writable": d.writable, "error": crate::lang::t(&d.problem.unwrap_or_default()),
                 })
             })
             .collect();
@@ -1606,8 +2476,10 @@ impl Hub {
                     specs_for(d.kind).iter().filter_map(|s| Some((s.key.to_string(), self.read(&d.id, s.key).ok()?.into()))).collect();
                 // Which connection this is: one opened again knows nothing
                 // of what was sent before, and the change here says so.
-                let link = crate::mix_link::out(&d.id).map_or(0, |o| o.generation);
-                serde_json::json!({ "id": d.id, "kind": d.kind.code(), "link": link, "settings": settings })
+                let link = crate::mix_link::out(&d.id).map_or((0, 0), |o| o.round());
+                // (`again` changes when a Mix is to be sent everything again
+                // after the computer slept, so the window passes it on.)
+                serde_json::json!({ "id": d.id, "kind": d.kind.code(), "link": link.0, "again": link.1, "settings": settings })
             })
             .collect();
         Value::Array(list).to_string()
@@ -1708,7 +2580,7 @@ mod tests {
 
     /// The device's own answer to a change, as the USB thread would give it.
     fn answer(o: &Outgoing) -> Sent {
-        Sent { seq: o.seq, path: o.change.path.clone(), result: Ok(o.change.message) }
+        Sent { seq: o.seq, path: o.change.path.clone(), result: Ok(o.change.message), held: None }
     }
 
     #[test]
@@ -1737,13 +2609,13 @@ mod tests {
         // The device settled on 11 dB instead.
         let st = mic_settings();
         let said = crate::beacn_model::set_message(&st, "mic.gain", 11.0).unwrap();
-        s.sent("usb:1-1", vec![Sent { seq: out[0].seq, path: out[0].change.path.clone(), result: Ok(said) }]);
+        s.sent("usb:1-1", vec![Sent { seq: out[0].seq, path: out[0].change.path.clone(), result: Ok(said), held: None }]);
         assert_eq!(s.read("usb:1-1", "mic.gain"), Ok(11.0));
         // An answer about some other setting is never stored under this one.
         s.write("usb:1-1", "mic.gain", 15.0).unwrap();
         let out = s.take_outbox();
         let other = crate::beacn_model::set_message(&st, "deesser.amount", 20.0).unwrap();
-        s.sent("usb:1-1", vec![Sent { seq: out[0].seq, path: out[0].change.path.clone(), result: Ok(other) }]);
+        s.sent("usb:1-1", vec![Sent { seq: out[0].seq, path: out[0].change.path.clone(), result: Ok(other), held: None }]);
         assert_eq!(s.read("usb:1-1", "mic.gain"), Ok(11.0), "back to what the device last confirmed");
         assert_ne!(s.read("usb:1-1", "deesser.amount"), Ok(20.0));
     }
@@ -1758,14 +2630,21 @@ mod tests {
         let out = s.take_outbox();
         assert_eq!(out.len(), 2);
         // The older answer is ignored; the newest decides.
-        s.sent("usb:1-1", vec![Sent { seq: out[0].seq, path: out[0].change.path.clone(), result: Err("gone".into()) }]);
+        s.sent("usb:1-1", vec![Sent { seq: out[0].seq, path: out[0].change.path.clone(), result: Err("gone".into()), held: None }]);
         assert_eq!(s.read("usb:1-1", "mic.gain"), Ok(13.0));
         assert_eq!(s.take_notice(), None);
-        s.sent("usb:1-1", vec![Sent { seq: out[1].seq, path: out[1].change.path.clone(), result: Err("It was unplugged.".into()) }]);
+        s.sent("usb:1-1", vec![Sent { seq: out[1].seq, path: out[1].change.path.clone(), result: Err("It was unplugged.".into()), held: None }]);
         assert_eq!(s.read("usb:1-1", "mic.gain"), Ok(before), "the value the device last confirmed is back");
         let note = s.take_notice().unwrap();
-        assert!(note.contains("Beacn Mic") && note.contains("put back") && note.contains("It was unplugged."), "{note}");
+        assert!(note.contains("Beacn Mic") && note.contains("what it's set to now") && note.contains("It was unplugged."), "{note}");
         assert_eq!(s.take_notice(), None, "said once");
+        // One that says what it holds instead is believed.
+        s.write("usb:1-1", "mic.gain", 14.0).unwrap();
+        let out = s.take_outbox();
+        let held = beacn_model::checked_change(&mic_settings(), "mic.gain", 9.0).unwrap().message;
+        s.sent("usb:1-1", vec![Sent { seq: out[0].seq, path: out[0].change.path.clone(), result: Err("no".into()), held: Some(held) }]);
+        assert_eq!(s.read("usb:1-1", "mic.gain"), Ok(9.0));
+        assert!(s.take_notice().is_some());
     }
 
     #[test]
@@ -1826,7 +2705,7 @@ mod tests {
         let out = s.take_outbox();
         s.upsert(real("1-1", DeviceKind::Mic), Some(st));
         assert_eq!(s.read("usb:1-1", "mic.gain"), Ok(20.0));
-        s.sent("usb:1-1", vec![Sent { seq: out[0].seq, path: out[0].change.path.clone(), result: Err("no".into()) }]);
+        s.sent("usb:1-1", vec![Sent { seq: out[0].seq, path: out[0].change.path.clone(), result: Err("no".into()), held: None }]);
         assert_eq!(s.read("usb:1-1", "mic.gain"), Ok(7.0), "the device's own value comes back");
         assert!(s.take_notice().is_some());
         // A replug (unplug first) still drops everything on its way.
@@ -1875,7 +2754,8 @@ mod tests {
         busy.problem = Some("busy".into());
         s.upsert(busy, Some(mic_settings()));
         assert_eq!(s.read("usb:1-1", "mic.gain"), Err(DeviceError::Unsupported("busy".into())));
-        assert!(s.keys("usb:1-1").unwrap().is_empty());
+        // Only the mute, which is made in PipeWire.
+        assert_eq!(s.keys("usb:1-1").unwrap(), ["mic.mute"]);
         // Read again with no problem but no settings: the old ones are gone.
         s.upsert(real("1-1", DeviceKind::Mic), None);
         assert_eq!(s.read("usb:1-1", "mic.gain"), Err(DeviceError::Unsupported(NOT_READ.into())));
@@ -2069,17 +2949,21 @@ mod tests {
         let demo: Value = serde_json::from_str(&h.second_port_json(&id)).unwrap();
         assert_eq!(demo["connected"], true);
         assert_eq!(demo["apps"].as_array().unwrap().len(), 3);
-        assert_eq!(h.move_port_app(&id, "Game", 4), Ok(None));
+        assert_eq!(h.move_port_app(&id, "Game", 4, true), Ok(None));
         let demo: Value = serde_json::from_str(&h.second_port_json(&id)).unwrap();
         assert_eq!(demo["apps"][0]["channelName"], "Link 4");
-        assert!(h.move_port_app(&id, "Game", 5).is_err() && h.move_port_app(&id, "Nobody", 1).is_err());
+        assert!(h.move_port_app(&id, "Game", 5, true).is_err() && h.move_port_app(&id, "Nobody", 1, true).is_err());
         // A real Studio: the name to send is the one the second computer
         // sent; the move shows at once.
         h.usb_second_port("usb:1-1", p.clone());
-        assert_eq!(h.move_port_app("usb:1-1", "Game", 3), Ok(Some("Game".to_string())));
+        // Nothing that can tell the Studio: it isn't shown as moved.
+        assert_eq!(h.move_port_app("usb:1-1", "Game", 3, false), Err(NOT_WATCHING));
+        let j: Value = serde_json::from_str(&h.second_port_json("usb:1-1")).unwrap();
+        assert_ne!(j["apps"][0]["channel"], 3);
+        assert_eq!(h.move_port_app("usb:1-1", "Game", 3, true), Ok(Some("Game".to_string())));
         let j: Value = serde_json::from_str(&h.second_port_json("usb:1-1")).unwrap();
         assert_eq!(j["apps"][0]["channel"], 3);
-        assert!(h.move_port_app("usb:1-2", "Game", 1).is_err(), "a Mic has no second port");
+        assert!(h.move_port_app("usb:1-2", "Game", 1, true).is_err(), "a Mic has no second port");
     }
 
     #[test]
@@ -2147,6 +3031,358 @@ mod tests {
         assert_eq!(keys.len(), 2, "only what differs is sent");
     }
 
+    fn mic_with(changes: &[(&str, f64)]) -> DeviceSettings {
+        let mut st = mic_settings();
+        for (k, v) in changes {
+            st.record(&crate::beacn_model::set_message(&st, k, *v).unwrap());
+        }
+        st
+    }
+
+    #[test]
+    fn a_device_holding_settings_of_its_own_keeps_them_as_a_profile() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+        assert_eq!(h.take_kept(), None, "the first time, its settings fill the profile");
+        h.usb_gone("usb:1-1");
+        // Used on another computer in the meantime.
+        h.usb_found(real("1-2", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 17.0), ("light.color1", 0x123456 as f64)])));
+        let kept = h.take_kept().expect("said once");
+        assert_eq!(kept, Kept { profile: "On device: Mic".into(), kind: DeviceKind::Mic, active: "My settings".into(), full: false });
+        assert_eq!(h.take_kept(), None, "only once");
+        let store = h.shown_profiles();
+        assert_eq!(store.active_name(), "My settings", "the active profile stays active");
+        let own = store.from_device(DeviceKind::Mic).unwrap().values(DeviceKind::Mic);
+        assert!(own.contains(&("mic.gain".into(), 17.0)) && own.contains(&("light.color1".into(), 0x123456 as f64)), "{own:?}");
+        assert!(!own.iter().any(|(k, _)| k == "mic.mute"), "the mute isn't kept there");
+        // ...and the active profile still goes on the device, as before.
+        assert_eq!(h.read("usb:1-2", "mic.gain"), Ok(14.0));
+        assert!(h.take_outbox().iter().any(|o| o.change.key == "mic.gain"));
+        assert!(h.shown_profiles().active().values(DeviceKind::Mic).contains(&("mic.gain".into(), 14.0)), "the active profile is unchanged");
+
+        // Next time: the same one profile, replaced.
+        h.usb_gone("usb:1-2");
+        h.usb_found(real("1-3", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 5.0)])));
+        assert!(h.take_kept().is_some());
+        let store = h.shown_profiles();
+        assert_eq!(store.names(), vec!["My settings".to_string(), "On device: Mic".to_string()]);
+        let own = store.from_device(DeviceKind::Mic).unwrap().values(DeviceKind::Mic);
+        assert!(own.contains(&("mic.gain".into(), 5.0)) && own.contains(&("light.color1".into(), 0x3fe0ff as f64)), "replaced, not added to: {own:?}");
+    }
+
+    #[test]
+    fn a_note_still_to_show_follows_its_profile_when_renamed_or_deleted() {
+        let kept_once = |h: &mut Hub| {
+            h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+            h.usb_gone("usb:1-1");
+            h.usb_found(real("1-2", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 17.0)])));
+        };
+        // Renamed before its note showed: the note names the new one.
+        let mut h = Hub::default();
+        kept_once(&mut h);
+        h.rename_profile("On device: Mic", "Friend's mic").unwrap();
+        h.rename_profile("My settings", "Mine").unwrap();
+        assert_eq!(h.take_kept(), Some(Kept { profile: "Friend's mic".into(), kind: DeviceKind::Mic, active: "Mine".into(), full: false }));
+        // Deleted before its note showed: no note about a profile that's gone.
+        let mut h = Hub::default();
+        kept_once(&mut h);
+        h.delete_profile("On device: Mic").unwrap();
+        assert_eq!(h.take_kept(), None);
+        // Deleting another profile leaves the note.
+        let mut h = Hub::default();
+        kept_once(&mut h);
+        h.create_profile("Spare").unwrap();
+        h.delete_profile("Spare").unwrap();
+        assert!(h.take_kept().is_some());
+    }
+
+    #[test]
+    fn a_kept_profile_not_in_use_is_deleted_without_going_on_the_device() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+        h.usb_gone("usb:1-1");
+        h.usb_found(real("1-2", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 17.0)])));
+        assert!(h.take_kept().is_some());
+        take_all(&mut h, "usb:1-2");
+        // (The profile menu's "Delete another profile".)
+        h.delete_profile("On device: Mic").unwrap();
+        assert!(h.take_outbox().is_empty(), "nothing goes on the Mic");
+        assert_eq!(h.shown_profiles().active_name(), "My settings");
+        assert_eq!(h.shown_profiles().names(), vec!["My settings".to_string()]);
+        assert_eq!(h.read("usb:1-2", "mic.gain"), Ok(14.0));
+    }
+
+    #[test]
+    fn nothing_is_kept_when_the_device_already_matches_or_only_its_mute_differs() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+        h.usb_gone("usb:1-1");
+        h.usb_found(real("1-2", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+        assert_eq!(h.take_kept(), None);
+        // The profile says muted; a device coming in unmuted isn't holding a
+        // setting of its own.
+        h.write("usb:1-2", "mic.mute", 1.0).unwrap();
+        h.usb_gone("usb:1-2");
+        h.usb_found(real("1-3", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+        assert_eq!(h.take_kept(), None, "a mute isn't a setting of its own");
+        assert_eq!(h.shown_profiles().names().len(), 1);
+    }
+
+    #[test]
+    fn a_device_that_only_holds_defaults_or_a_check_s_leftovers_keeps_nothing() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0), ("compressor.ratio", 5.0)])));
+        h.usb_gone("usb:1-1");
+        // Someone else's Mic, kept.
+        h.usb_found(real("1-2", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 9.0)])));
+        assert!(h.take_kept().is_some());
+        let before = h_kept(&h_store(&h));
+        // A Mic straight from the box (every setting at its default).
+        h.usb_gone("usb:1-2");
+        h.usb_found(real("1-3", DeviceKind::Mic), Some(mic_settings()));
+        assert_eq!(h.take_kept(), None, "nothing of its own to keep");
+        // A device check that didn't end clean: read again, it holds the
+        // check's leftovers.
+        take_all(&mut h, "usb:1-3");
+        h.distrust("usb:1-3");
+        h.usb_found(real("1-3", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 3.0), ("eq.band2.gain", 6.0)])));
+        assert_eq!(h.take_kept(), None, "a check's leftovers aren't the device's own");
+        assert_eq!(h.read("usb:1-3", "mic.gain"), Ok(14.0), "the profile goes back on");
+        // USB reset while the computer slept: it went and came back.
+        take_all(&mut h, "usb:1-3");
+        h.woke();
+        h.usb_gone("usb:1-3");
+        h.usb_found(real("1-3", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 4.0), ("light.mode", 1.0)])));
+        assert_eq!(h.take_kept(), None, "what it holds after a sleep isn't its own");
+        assert_eq!(h.read("usb:1-3", "mic.gain"), Ok(14.0));
+        // A read that failed right after waking, then a good one.
+        take_all(&mut h, "usb:1-3");
+        h.woke();
+        let mut busy = real("1-3", DeviceKind::Mic);
+        busy.problem = Some("busy".into());
+        h.usb_found(busy, None);
+        h.usb_found(real("1-3", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 4.0)])));
+        assert_eq!(h.take_kept(), None);
+        assert_eq!(h_kept(&h_store(&h)), before, "the earlier kept profile is untouched");
+    }
+
+    fn h_store(h: &Hub) -> ProfileStore {
+        h.shown_profiles().clone()
+    }
+    fn h_kept(s: &ProfileStore) -> Vec<(String, f64)> {
+        s.from_device(DeviceKind::Mic).map(|p| p.values(DeviceKind::Mic)).unwrap_or_default()
+    }
+
+    #[test]
+    fn the_headphone_knob_alone_isnt_a_setting_of_its_own() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+        h.usb_gone("usb:1-1");
+        h.usb_found(real("1-2", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0), ("headphones.level", -35.0)])));
+        assert_eq!(h.take_kept(), None);
+        while h.ramping() {
+            h.step_ramp();
+            take_all(&mut h, "usb:1-2");
+        }
+        // With something else, the knob's level is kept along with it.
+        h.usb_gone("usb:1-2");
+        h.usb_found(real("1-3", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 8.0), ("headphones.level", -35.0)])));
+        assert!(h.take_kept().is_some());
+        let own = h_kept(&h_store(&h));
+        assert!(own.contains(&("headphones.level".into(), -35.0)) && own.contains(&("mic.gain".into(), 8.0)), "{own:?}");
+    }
+
+    #[test]
+    fn a_kept_profile_the_person_uses_is_theirs_and_never_replaced() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+        h.usb_gone("usb:1-1");
+        h.usb_found(real("1-2", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 17.0)])));
+        assert!(h.take_kept().is_some());
+        // Picked and changed by hand.
+        h.switch_profile("On device: Mic").unwrap();
+        h.write("usb:1-2", "mic.gain", 10.0).unwrap();
+        h.switch_profile("My settings").unwrap();
+        take_all(&mut h, "usb:1-2");
+        h.usb_gone("usb:1-2");
+        // Another Mic with settings of its own: kept in a new one.
+        h.usb_found(real("1-3", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 5.0)])));
+        assert_eq!(h.take_kept().map(|k| k.profile), Some("On device: Mic (2)".into()));
+        h.switch_profile("On device: Mic").unwrap();
+        assert_eq!(h.read("usb:1-3", "mic.gain"), Ok(10.0), "the person's edit stays");
+        h.switch_profile("My settings").unwrap();
+        // Active without being picked (the active one was deleted), and
+        // changed by hand: theirs too.
+        h.delete_profile("On device: Mic").unwrap();
+        h.delete_profile("My settings").unwrap();
+        assert_eq!(h.shown_profiles().active_name(), "On device: Mic (2)");
+        take_all(&mut h, "usb:1-3");
+        assert!(h.shown_profiles().from_device(DeviceKind::Mic).is_some());
+        // (The window's own controls go through write_by_hand.)
+        h.write_by_hand("usb:1-3", "mic.gain", 7.0).unwrap();
+        assert!(h.shown_profiles().from_device(DeviceKind::Mic).is_none(), "changed by hand, it's the person's own");
+    }
+
+    #[test]
+    fn every_change_the_person_makes_in_the_window_makes_a_kept_profile_theirs() {
+        // A kept "On device" profile becomes the active one without being
+        // picked (the active one was deleted), then the person changes it.
+        let kept_and_active = || {
+            let mut h = Hub::default();
+            h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+            h.usb_gone("usb:1-1");
+            h.usb_found(real("1-2", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 17.0), ("eq.band2.gain", 3.0)])));
+            assert!(h.take_kept().is_some());
+            h.delete_profile("My settings").unwrap();
+            assert_eq!(h.shown_profiles().active_name(), "On device: Mic");
+            take_all(&mut h, "usb:1-2");
+            assert!(h.shown_profiles().from_device(DeviceKind::Mic).is_some());
+            h
+        };
+        let ways: [(&str, fn(&mut Hub)); 3] = [
+            ("a control", |h| {
+                h.write_by_hand("usb:1-2", "compressor.ratio", 5.0).unwrap();
+            }),
+            ("a ready-made EQ", |h| assert!(h.use_eq_preset("usb:1-2", For::Voice, For::Voice.presets()[0].name))),
+            ("a reset", |h| assert!(h.reset_group("usb:1-2", "eq").unwrap() > 0)),
+        ];
+        for (what, change) in ways {
+            let mut h = kept_and_active();
+            change(&mut h);
+            assert!(h.shown_profiles().from_device(DeviceKind::Mic).is_none(), "{what}: it's the person's own now");
+        }
+    }
+
+    #[test]
+    fn two_devices_coming_in_together_each_get_their_note() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+        h.usb_found(real("1-5", DeviceKind::Studio), Some(forgot(DeviceKind::Studio, &[("mic.gain", 40.0)])));
+        h.usb_gone("usb:1-1");
+        h.usb_gone("usb:1-5");
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 9.0)])));
+        h.usb_found(real("1-5", DeviceKind::Studio), Some(forgot(DeviceKind::Studio, &[("mic.gain", 50.0)])));
+        let a = h.take_kept().map(|k| k.kind);
+        let b = h.take_kept().map(|k| k.kind);
+        assert_eq!((a, b), (Some(DeviceKind::Mic), Some(DeviceKind::Studio)));
+        assert_eq!(h.take_kept(), None);
+    }
+
+    #[test]
+    fn a_full_profile_list_says_a_device_s_own_settings_couldnt_be_kept() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+        while h.shown_profiles().names().len() < crate::profiles::MAX_PROFILES {
+            let n = h.shown_profiles().names().len();
+            h.create_profile(&format!("P{n}")).unwrap();
+        }
+        h.usb_gone("usb:1-1");
+        h.usb_found(real("1-2", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 9.0)])));
+        let k = h.take_kept().expect("said");
+        assert!(k.full && k.kind == DeviceKind::Mic && k.profile.is_empty(), "{k:?}");
+    }
+
+    #[test]
+    fn a_kept_profile_picked_by_the_person_keeps_the_next_device_s_own_settings_apart() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.usb_gone("usb:1-1");
+        h.usb_found(real("1-2", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 17.0)])));
+        h.switch_profile("On device: Mic").unwrap();
+        h.usb_gone("usb:1-2");
+        let _ = h.take_kept();
+        // Picked, it's the person's own: another Mic's own settings go into
+        // a new one, and the picked one goes on it like any other.
+        h.usb_found(real("1-3", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 4.0)])));
+        assert_eq!(h.take_kept().map(|k| (k.profile, k.active)), Some(("On device: Mic (2)".into(), "On device: Mic".into())));
+        assert_eq!(h.read("usb:1-3", "mic.gain"), Ok(17.0));
+        // Renamed, it's the person's own too.
+        h.switch_profile("My settings").unwrap();
+        h.rename_profile("On device: Mic (2)", "Old mic").unwrap();
+        h.usb_gone("usb:1-3");
+        h.usb_found(real("1-4", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 9.0)])));
+        assert_eq!(h.take_kept().map(|k| k.profile), Some("On device: Mic (2)".into()));
+        let old = h.shown_profiles().names();
+        assert!(old.contains(&"Old mic".to_string()) && old.len() == 4, "{old:?}");
+    }
+
+    #[test]
+    fn a_device_unplugged_while_its_volume_was_rising_isnt_holding_a_setting_of_its_own() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("headphones.level", -20.0)])));
+        h.usb_gone("usb:1-1");
+        // Quieter now: the profile raises it a step at a time, and it's
+        // unplugged half-way.
+        h.usb_found(real("1-2", DeviceKind::Mic), Some(mic_with(&[("headphones.level", -40.0)])));
+        assert_eq!(h.take_kept(), None, "the headphone knob alone isn't a setting of its own");
+        assert!(h.ramping());
+        h.usb_gone("usb:1-2");
+        h.usb_found(real("1-3", DeviceKind::Mic), Some(mic_with(&[("headphones.level", -37.0)])));
+        assert_eq!(h.take_kept(), None, "the step on the way doesn't count");
+        // With two Mics: another one unplugged afterwards (not rising)
+        // leaves the first one's note alone.
+        let mut h = Hub::default();
+        h.usb_found(DeviceInfo { serial: "A".into(), ..real("1-1", DeviceKind::Mic) }, Some(mic_with(&[("headphones.level", -20.0)])));
+        h.usb_found(DeviceInfo { serial: "B".into(), ..real("1-2", DeviceKind::Mic) }, Some(mic_settings()));
+        settle(&mut h);
+        h.usb_gone("usb:1-1");
+        h.usb_found(DeviceInfo { serial: "A".into(), ..real("1-1", DeviceKind::Mic) }, Some(mic_with(&[("headphones.level", -40.0)])));
+        assert!(h.ramping());
+        h.usb_gone("usb:1-1");
+        h.usb_gone("usb:1-2");
+        h.usb_found(DeviceInfo { serial: "A".into(), ..real("1-1", DeviceKind::Mic) }, Some(mic_with(&[("headphones.level", -37.0)])));
+        assert_eq!(h.take_kept(), None, "still a step on the way");
+    }
+
+    #[test]
+    fn closing_turns_the_rings_off_only_when_chosen_and_keeps_the_profile() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.usb_found(real("1-2", DeviceKind::Studio), Some(crate::beacn_model::default_settings(DeviceKind::Studio, beacn_lib::version::VersionNumber(1, 3, 2, 40))));
+        h.usb_found(DeviceInfo { problem: Some("busy".into()), ..real("1-3", DeviceKind::Mic) }, None);
+        h.usb_found(real("1-4", DeviceKind::Mix), None);
+        let _ = h.take_outbox();
+        assert_eq!(h.lights_out(false), 0, "off unless chosen");
+        assert!(h.take_outbox().is_empty());
+        h.set_lights_out(true);
+        assert_eq!(h.lights_out(true), 0, "never during a firmware job");
+        assert!(h.take_outbox().is_empty());
+        assert_eq!(h.lights_out(false), 2, "the Mic and the Studio that work");
+        let out = h.take_outbox();
+        assert!(out.iter().all(|o| o.change.key == LIGHT) && out.len() == 2, "{out:?}");
+        for o in &out {
+            h.usb_sent(&o.id, vec![answer(o)]);
+        }
+        for kind in [DeviceKind::Mic, DeviceKind::Studio] {
+            assert!(h.shown_profiles().active().values(kind).contains(&(LIGHT.into(), 70.0)), "the profile keeps its brightness");
+        }
+    }
+
+    #[test]
+    fn a_ring_lantern_turned_off_at_closing_isnt_a_setting_of_its_own() {
+        let mut h = Hub::default();
+        h.set_lights_out(true);
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.usb_gone("usb:1-1");
+        h.usb_found(real("1-2", DeviceKind::Mic), Some(mic_with(&[("light.brightness", 0.0)])));
+        assert_eq!(h.take_kept(), None);
+        assert_eq!(h.read("usb:1-2", "light.brightness"), Ok(70.0), "the profile puts the lights back");
+        // Without the choice, a dark ring is the device's own.
+        h.set_lights_out(false);
+        h.usb_gone("usb:1-2");
+        h.usb_found(real("1-3", DeviceKind::Mic), Some(mic_with(&[("light.brightness", 0.0)])));
+        assert!(h.take_kept().is_some());
+        // A second Mic the profile has nothing for yet: its dark ring isn't
+        // copied into the profile either.
+        let mut h = Hub::default();
+        h.set_lights_out(true);
+        h.usb_found(DeviceInfo { serial: "A".into(), ..real("1-1", DeviceKind::Mic) }, Some(mic_settings()));
+        h.usb_found(DeviceInfo { serial: "B".into(), ..real("1-2", DeviceKind::Mic) }, Some(mic_with(&[("light.brightness", 0.0)])));
+        let second = Place { kind: DeviceKind::Mic, nth: 2 };
+        let vals = h.shown_profiles().active().values(second);
+        assert!(!vals.is_empty() && !vals.iter().any(|(k, v)| k == LIGHT && *v == 0.0), "{vals:?}");
+    }
+
     #[test]
     fn look_again_keeps_changes_made_on_the_device() {
         let mut h = Hub::default();
@@ -2171,6 +3407,509 @@ mod tests {
         assert!(!h.take_outbox().is_empty());
     }
 
+    /// A Mic or Studio as it is after forgetting everything (its defaults),
+    /// with some settings changed on the device itself.
+    fn forgot(kind: DeviceKind, changed: &[(&str, f64)]) -> DeviceSettings {
+        let mut st = crate::beacn_model::default_settings(kind, beacn_lib::version::VersionNumber(1, 3, 2, 40));
+        for (k, v) in changed {
+            st.record(&crate::beacn_model::set_message(&st, k, *v).unwrap());
+        }
+        st
+    }
+
+    /// Answer every change waiting, as a device that takes them all.
+    fn take_all(h: &mut Hub, id: &str) -> Vec<String> {
+        let out = h.take_outbox();
+        let keys = out.iter().map(|o| o.change.key.clone()).collect();
+        h.usb_sent(id, out.iter().map(answer).collect());
+        keys
+    }
+
+    #[test]
+    fn after_a_sleep_what_a_device_forgot_comes_back_gently() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        for (k, v) in [("mic.gain", 15.0), ("eq.mode", 1.0), ("headphones.level", -8.0), ("mic.mute", 1.0)] {
+            h.write("usb:1-1", k, v).unwrap();
+        }
+        take_all(&mut h, "usb:1-1");
+        h.woke();
+        assert!(h.waking());
+        // Read again after waking: it forgot it all.
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[])));
+        assert!(!h.waking());
+        let sent = take_all(&mut h, "usb:1-1");
+        assert_eq!(sent.first().map(String::as_str), Some("eq.mode"), "the view first: {sent:?}");
+        assert!(sent.iter().any(|s| s == "mic.gain"), "the gain is put back: {sent:?}");
+        assert!(h.read("usb:1-1", "headphones.level").unwrap() <= -20.0 + RAMP_STEP_DB, "the headphones don't jump back up");
+        assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(15.0));
+        // (The mute is the app's own, kept through the sleep.)
+        assert_eq!(h.read("usb:1-1", "mic.mute"), Ok(1.0));
+        assert!(h.ramping(), "the headphones climb back a step at a time");
+        let mut steps = 0;
+        while h.ramping() {
+            let before = h.read("usb:1-1", "headphones.level").unwrap();
+            h.step_ramp();
+            take_all(&mut h, "usb:1-1");
+            let after = h.read("usb:1-1", "headphones.level").unwrap();
+            assert!(after - before <= RAMP_STEP_DB + 1e-9, "{before} to {after}");
+            steps += 1;
+            assert!(steps < 20);
+        }
+        assert_eq!(h.read("usb:1-1", "headphones.level"), Ok(-8.0));
+        let p = h.shown_profiles().active().values(DeviceKind::Mic);
+        assert!(p.contains(&("headphones.level".into(), -8.0)) && p.contains(&("mic.gain".into(), 15.0)), "the profile is unchanged");
+        assert_eq!(h.take_notice(), None, "nothing to say about a normal wake");
+    }
+
+    #[test]
+    fn after_a_sleep_a_change_made_on_the_device_is_kept() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.write("usb:1-1", "mic.gain", 15.0).unwrap();
+        h.write("usb:1-1", "headphones.level", -30.0).unwrap();
+        take_all(&mut h, "usb:1-1");
+        h.woke();
+        // Its headphone level was turned on the device after it woke, and
+        // its gain was forgotten.
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[("headphones.level", -45.0)])));
+        let sent = take_all(&mut h, "usb:1-1");
+        assert_eq!(sent, vec!["mic.gain".to_string()], "only what it forgot");
+        assert_eq!(h.read("usb:1-1", "headphones.level"), Ok(-45.0), "the person's own change stays");
+        assert!(h.shown_profiles().active().values(DeviceKind::Mic).contains(&("headphones.level".into(), -45.0)), "and goes into the profile");
+        // Only the first read after waking is looked over: later ones keep
+        // what the device holds, as Look again always does.
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[("headphones.level", -45.0)])));
+        assert!(h.take_outbox().is_empty(), "no fight with the device");
+        assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(12.0));
+    }
+
+    #[test]
+    fn after_a_sleep_headphones_louder_than_the_profile_go_back_down() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.write("usb:1-1", "headphones.level", -30.0).unwrap();
+        take_all(&mut h, "usb:1-1");
+        h.woke();
+        // Back with a louder level that isn't the spec's default (the
+        // device's own after a power loss, say).
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[("headphones.level", -10.0)])));
+        assert_eq!(take_all(&mut h, "usb:1-1"), vec!["headphones.level".to_string()]);
+        assert_eq!(h.read("usb:1-1", "headphones.level"), Ok(-30.0), "down to the profile's at once");
+        assert!(!h.ramping());
+        assert!(h.shown_profiles().active().values(DeviceKind::Mic).contains(&("headphones.level".into(), -30.0)), "the profile keeps the person's level");
+    }
+
+    #[test]
+    fn after_a_sleep_a_put_back_the_device_refused_stays_in_the_profile() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.write("usb:1-1", "mic.gain", 15.0).unwrap();
+        h.write("usb:1-1", "compressor.ratio", 6.0).unwrap();
+        take_all(&mut h, "usb:1-1");
+        h.woke();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[])));
+        // It takes the ratio back but not the gain.
+        let out = h.take_outbox();
+        h.usb_sent("usb:1-1", out.iter().map(|o| if o.change.key == "mic.gain" { Sent { seq: o.seq, path: o.change.path.clone(), result: Err("no".into()), held: None } } else { answer(o) }).collect());
+        assert_eq!(h.take_notice().as_deref(), Some(NOT_BACK_AFTER_WAKE));
+        assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(12.0), "the device holds its default");
+        let p = h.shown_profiles().active().values(DeviceKind::Mic);
+        assert!(p.contains(&("mic.gain".into(), 15.0)) && p.contains(&("compressor.ratio".into(), 6.0)), "the person's settings stay in the profile: {p:?}");
+        // Another change to that device, taken, and a Look again don't
+        // copy the default it still holds into the profile.
+        h.write_by_hand("usb:1-1", "eq.band2.gain", 2.0).unwrap();
+        take_all(&mut h, "usb:1-1");
+        let gain = |h: &Hub| h.shown_profiles().active().values(DeviceKind::Mic).into_iter().find(|(k, _)| k == "mic.gain").map(|(_, v)| v);
+        assert_eq!(gain(&h), Some(15.0), "still the person's gain after another change");
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[("compressor.ratio", 6.0), ("eq.band2.gain", 2.0)])));
+        take_all(&mut h, "usb:1-1");
+        assert_eq!(gain(&h), Some(15.0), "and after Look again");
+        // So picking the profile again really tries again.
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        assert!(h.take_outbox().iter().any(|o| o.change.key == "mic.gain"));
+        assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(15.0));
+    }
+
+    #[test]
+    fn a_setting_not_taken_back_after_a_sleep_is_the_person_s_once_they_change_it() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.write("usb:1-1", "mic.gain", 15.0).unwrap();
+        take_all(&mut h, "usb:1-1");
+        h.woke();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[])));
+        let out = h.take_outbox();
+        h.usb_sent("usb:1-1", out.iter().map(|o| Sent { seq: o.seq, path: o.change.path.clone(), result: Err("no".into()), held: None }).collect());
+        let gain = |h: &Hub| h.shown_profiles().active().values(DeviceKind::Mic).into_iter().find(|(k, _)| k == "mic.gain").map(|(_, v)| v);
+        assert_eq!(gain(&h), Some(15.0));
+        // Changed by hand: theirs, and kept as the device then holds it.
+        h.write_by_hand("usb:1-1", "mic.gain", 13.0).unwrap();
+        take_all(&mut h, "usb:1-1");
+        h.write_by_hand("usb:1-1", "eq.band2.gain", 2.0).unwrap();
+        take_all(&mut h, "usb:1-1");
+        assert_eq!(gain(&h), Some(13.0));
+        // Changed on the device itself after that and read again: that
+        // counts, as for any Look again.
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[("mic.gain", 11.0), ("eq.band2.gain", 2.0)])));
+        assert_eq!(gain(&h), Some(11.0));
+    }
+
+    #[test]
+    fn a_setting_not_taken_back_after_a_sleep_counts_again_after_a_replug() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.write("usb:1-1", "mic.gain", 15.0).unwrap();
+        take_all(&mut h, "usb:1-1");
+        h.woke();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[])));
+        let out = h.take_outbox();
+        h.usb_sent("usb:1-1", out.iter().map(|o| Sent { seq: o.seq, path: o.change.path.clone(), result: Err("no".into()), held: None }).collect());
+        assert!(!h.not_back.is_empty());
+        h.usb_gone("usb:1-1");
+        assert!(h.not_back.is_empty(), "plugged in again, it gets the whole profile");
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[])));
+        assert!(take_all(&mut h, "usb:1-1").contains(&"mic.gain".to_string()));
+        assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(15.0));
+        assert!(h.not_back.is_empty());
+    }
+
+    #[test]
+    fn after_a_sleep_only_the_headphone_knob_counts_as_changed_on_the_device() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.write("usb:1-1", "headphones.level", -30.0).unwrap();
+        take_all(&mut h, "usb:1-1");
+        h.woke();
+        // Back from a power loss with values that aren't the spec's
+        // defaults (its own factory ones, say), and its knob turned.
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[("compressor.ratio", 7.0), ("eq.band3.gain", 4.0), ("headphones.level", -45.0)])));
+        let sent = take_all(&mut h, "usb:1-1");
+        assert!(sent.contains(&"compressor.ratio".to_string()) && sent.contains(&"eq.band3.gain".to_string()), "put back: {sent:?}");
+        assert_eq!(h.read("usb:1-1", "compressor.ratio"), Ok(3.0));
+        assert_eq!(h.read("usb:1-1", "headphones.level"), Ok(-45.0), "the knob turned on the device stays");
+        let p = h.shown_profiles().active().values(DeviceKind::Mic);
+        assert!(p.contains(&("compressor.ratio".into(), 3.0)) && p.contains(&("eq.band3.gain".into(), 0.0)), "the profile isn't overwritten: {p:?}");
+        assert!(p.contains(&("headphones.level".into(), -45.0)));
+    }
+
+    #[test]
+    fn a_wake_look_left_waiting_doesnt_last_for_ever() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.write("usb:1-1", "mic.gain", 15.0).unwrap();
+        take_all(&mut h, "usb:1-1");
+        h.woke();
+        // The read after waking failed, and much later the person sets the
+        // gain to its default on purpose (another app) and looks again.
+        for w in h.after_wake.iter_mut() {
+            w.1 = std::time::Instant::now().checked_sub(WAKE_LOOK * 2).unwrap_or(w.1);
+        }
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[])));
+        assert!(h.take_outbox().is_empty(), "read as Look again always does");
+        assert!(!h.waking());
+    }
+
+    #[test]
+    fn a_wake_that_waited_for_a_long_device_check_is_still_looked_over() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.write("usb:1-1", "mic.gain", 15.0).unwrap();
+        take_all(&mut h, "usb:1-1");
+        // A device check under way took longer than the wake look...
+        h.check = Instant::now().checked_sub(WAKE_LOOK * 3).map(|from| (from, None));
+        h.woke();
+        for w in h.after_wake.iter_mut() {
+            w.1 = std::time::Instant::now().checked_sub(WAKE_LOOK * 2).unwrap_or(w.1);
+        }
+        // ...and the read after waking comes only once it ends.
+        h.check_ended();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[])));
+        assert_eq!(take_all(&mut h, "usb:1-1"), vec!["mic.gain".to_string()], "what it forgot comes back");
+        assert!(h.shown_profiles().active().values(DeviceKind::Mic).contains(&("mic.gain".into(), 15.0)));
+    }
+
+    #[test]
+    fn a_reset_at_a_wake_during_a_long_device_check_is_heard_after_it_and_keeps_nothing() {
+        let ago = |s| Instant::now().checked_sub(Duration::from_secs(s));
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.usb_found(real("1-2", DeviceKind::Mic), Some(mic_settings()));
+        h.write("usb:1-1", "mic.gain", 15.0).unwrap();
+        take_all(&mut h, "usb:1-1");
+        // A check of the other Mic began two minutes ago; the computer
+        // slept and woke while it ran, and the first Mic lost power. The USB
+        // thread hears that only now, as the check ends.
+        h.check = ago(120).map(|from| (from, None));
+        h.check_ended();
+        h.sleep_seen(crate::wake::Sleep { began: ago(101), woke: ago(100) });
+        h.usb_gone("usb:1-1");
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[("compressor.ratio", 7.0)])));
+        assert_eq!(h.take_kept(), None, "not settings of its own");
+        assert!(take_all(&mut h, "usb:1-1").contains(&"mic.gain".to_string()), "the profile goes on");
+        // A check that ended before the wake changes nothing: a swap long
+        // after waking is an ordinary plug-in.
+        h.check = ago(300).map(|from| (from, ago(200)));
+        h.sleep_seen(crate::wake::Sleep { began: ago(40), woke: ago(30) });
+        h.usb_gone("usb:1-2");
+        h.usb_found(real("1-2", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 9.0)])));
+        assert!(h.take_kept().is_some(), "its own settings are kept");
+    }
+
+    #[test]
+    fn a_reset_heard_after_a_check_started_just_after_waking_keeps_nothing() {
+        let ago = |s| Instant::now().checked_sub(Duration::from_secs(s));
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.usb_found(real("1-2", DeviceKind::Mic), Some(mic_settings()));
+        h.write("usb:1-1", "mic.gain", 15.0).unwrap();
+        take_all(&mut h, "usb:1-1");
+        // Woke 130 s ago; 2 s later the person started a check of the other
+        // Mic, and a second after that the first Mic lost power. Its going
+        // and coming back wait for the check, which ends now.
+        h.check = ago(128).map(|from| (from, None));
+        h.check_ended();
+        h.sleep_seen(crate::wake::Sleep { began: ago(131), woke: ago(130) });
+        h.usb_gone_at("usb:1-1", ago(127).unwrap());
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[("compressor.ratio", 7.0)])));
+        assert_eq!(h.take_kept(), None, "not settings of its own");
+        assert!(take_all(&mut h, "usb:1-1").contains(&"mic.gain".to_string()), "the profile goes on");
+        // A check started well after waking changes nothing: a swap during
+        // it is an ordinary plug-in.
+        h.check = ago(100).map(|from| (from, None));
+        h.check_ended();
+        h.sleep_seen(crate::wake::Sleep { began: ago(131), woke: ago(130) });
+        h.usb_gone_at("usb:1-2", ago(90).unwrap());
+        h.usb_found(real("1-2", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 9.0)])));
+        assert!(h.take_kept().is_some(), "its own settings are kept");
+    }
+
+    #[test]
+    fn an_old_wake_doesnt_count_again_after_a_device_check() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.usb_found(real("1-2", DeviceKind::Mic), Some(mic_settings()));
+        h.write("usb:1-1", "mic.gain", 15.0).unwrap();
+        take_all(&mut h, "usb:1-1");
+        take_all(&mut h, "usb:1-2");
+        h.woke();
+        // Long ago: the first Mic's read after waking never came with its
+        // settings, and the second went while it was looked over.
+        h.usb_gone("usb:1-2");
+        let long_ago = std::time::Instant::now().checked_sub(WAKE_LOOK * 2);
+        for w in h.after_wake.iter_mut().chain(h.slept_gone.iter_mut()) {
+            w.1 = long_ago.unwrap_or(w.1);
+        }
+        // Now a device check runs and ends.
+        h.check_started();
+        h.check_ended();
+        assert!(!h.waking(), "the old wake is dropped");
+        // The person sets the gain to its default in another app and
+        // looks again: read as Look again always does.
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[])));
+        assert!(h.take_outbox().is_empty(), "nothing put back");
+        // A Mic plugged in on the second one's port has its own settings.
+        h.usb_found(real("1-2", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 9.0)])));
+        assert!(h.take_kept().is_some(), "its own settings are kept");
+    }
+
+    #[test]
+    fn a_refused_put_back_already_replaced_by_hand_says_nothing_about_the_wake() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.write("usb:1-1", "mic.gain", 15.0).unwrap();
+        take_all(&mut h, "usb:1-1");
+        h.woke();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[])));
+        let wake = h.take_outbox();
+        // The person sets it by hand straight after; then the older one is
+        // refused and the newer one taken.
+        h.write("usb:1-1", "mic.gain", 16.0).unwrap();
+        let hand = h.take_outbox();
+        let mut answers: Vec<Sent> = wake.iter().map(|o| Sent { seq: o.seq, path: o.change.path.clone(), result: Err("no".into()), held: None }).collect();
+        answers.extend(hand.iter().map(answer));
+        h.usb_sent("usb:1-1", answers);
+        assert_eq!(h.take_notice(), None);
+        assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(16.0));
+        assert!(h.shown_profiles().active().values(DeviceKind::Mic).contains(&("mic.gain".into(), 16.0)));
+    }
+
+    #[test]
+    fn after_a_sleep_nothing_is_sent_to_a_device_that_remembered() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.write("usb:1-1", "mic.gain", 15.0).unwrap();
+        take_all(&mut h, "usb:1-1");
+        h.woke();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[("mic.gain", 15.0)])));
+        assert!(h.take_outbox().is_empty());
+        assert!(!h.waking());
+    }
+
+    #[test]
+    fn after_a_sleep_phantom_power_asks_first_and_a_refusal_says_so_once() {
+        let mut h = Hub::default();
+        let studio = || real("1-5", DeviceKind::Studio);
+        h.usb_found(studio(), Some(forgot(DeviceKind::Studio, &[])));
+        h.write("usb:1-5", "studio.phantom", 1.0).unwrap();
+        h.write("usb:1-5", "mic.gain", 40.0).unwrap();
+        take_all(&mut h, "usb:1-5");
+        h.woke();
+        h.usb_found(studio(), Some(forgot(DeviceKind::Studio, &[])));
+        assert!(h.phantom_question().is_some(), "phantom power going on asks first, as at a plug-in");
+        assert_eq!(h.read("usb:1-5", "studio.phantom"), Ok(0.0));
+        let out = h.take_outbox();
+        assert!(out.iter().all(|o| o.change.key != "studio.phantom"));
+        // The Studio doesn't take its gain back.
+        let refused = out.iter().map(|o| Sent { seq: o.seq, path: o.change.path.clone(), result: Err("no".into()), held: None }).collect();
+        h.usb_sent("usb:1-5", refused);
+        assert_eq!(h.take_notice().as_deref(), Some(NOT_BACK_AFTER_WAKE));
+        assert_eq!(h.take_notice(), None, "said once");
+        // A later change by hand that isn't taken has the usual words.
+        h.write("usb:1-5", "mic.gain", 41.0).unwrap();
+        let out = h.take_outbox();
+        h.usb_sent("usb:1-5", out.iter().map(|o| Sent { seq: o.seq, path: o.change.path.clone(), result: Err("no".into()), held: None }).collect());
+        assert!(h.take_notice().is_some_and(|n| n.starts_with("The Beacn Studio didn't take that change")));
+    }
+
+    #[test]
+    fn a_device_plugged_in_again_across_a_sleep_gets_the_whole_profile() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.write("usb:1-1", "mic.gain", 15.0).unwrap();
+        take_all(&mut h, "usb:1-1");
+        h.woke();
+        // USB was reset while asleep: it went and came back.
+        h.usb_gone("usb:1-1");
+        assert!(!h.waking());
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[])));
+        assert_eq!(take_all(&mut h, "usb:1-1"), vec!["mic.gain".to_string()]);
+        assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(15.0));
+    }
+
+    #[test]
+    fn a_device_reset_in_the_first_moments_after_waking_gets_the_profile_and_keeps_nothing() {
+        // The usual order on a real computer: the Mic loses power while
+        // asleep, goes and is found again straight after waking, and only
+        // then (once things have settled) is the hub told of the wake.
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.write("usb:1-1", "mic.gain", 15.0).unwrap();
+        take_all(&mut h, "usb:1-1");
+        // (Each USB event looks at the clocks first, so the wake is known.)
+        h.sleep_seen(crate::wake::Sleep { began: Some(Instant::now()), woke: Some(Instant::now()) });
+        h.usb_gone("usb:1-1");
+        // Back with its factory values, which aren't the spec's defaults.
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[("compressor.ratio", 7.0), ("eq.band3.gain", 4.0)])));
+        h.woke();
+        assert_eq!(h.take_kept(), None, "not settings of its own");
+        assert!(h.shown_profiles().from_device(DeviceKind::Mic).is_none());
+        let sent = take_all(&mut h, "usb:1-1");
+        assert!(sent.contains(&"mic.gain".to_string()) && sent.contains(&"compressor.ratio".to_string()), "the profile goes on: {sent:?}");
+        // The read after the wake has nothing left to do.
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[("mic.gain", 15.0)])));
+        assert!(h.take_outbox().is_empty());
+        let p = h.shown_profiles().active().values(DeviceKind::Mic);
+        assert!(p.contains(&("mic.gain".into(), 15.0)) && p.contains(&("compressor.ratio".into(), 3.0)), "{p:?}");
+    }
+
+    #[test]
+    fn a_device_unplugged_before_a_sleep_or_long_after_it_is_an_ordinary_plug_in() {
+        let own = || Some(mic_with(&[("mic.gain", 9.0)]));
+        // Unplugged before the computer went to sleep.
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+        h.usb_gone("usb:1-1");
+        h.sleep_seen(crate::wake::Sleep { began: Some(Instant::now()), woke: Some(Instant::now()) });
+        h.usb_found(real("1-1", DeviceKind::Mic), own());
+        assert!(h.take_kept().is_some(), "its own settings are kept");
+        // A sleep long ago.
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+        let long_ago = Instant::now().checked_sub(WAKE_LOOK * 2);
+        h.sleep_seen(crate::wake::Sleep { began: long_ago, woke: long_ago });
+        h.usb_gone("usb:1-1");
+        h.usb_found(real("1-1", DeviceKind::Mic), own());
+        assert!(h.take_kept().is_some());
+    }
+
+    #[test]
+    fn a_mic_swapped_in_the_same_port_after_waking_keeps_its_own_settings() {
+        let own = || Some(mic_with(&[("mic.gain", 9.0)]));
+        let ago = |s| Instant::now().checked_sub(Duration::from_secs(s));
+        // Woke half a minute ago; now the person unplugs their Mic and
+        // plugs in another one (a friend's) in the same port.
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+        h.sleep_seen(crate::wake::Sleep { began: ago(35), woke: ago(30) });
+        h.usb_gone("usb:1-1");
+        h.usb_found(real("1-1", DeviceKind::Mic), own());
+        assert!(h.take_kept().is_some(), "its own settings are kept");
+        assert!(h.shown_profiles().from_device(DeviceKind::Mic).is_some());
+        // logind said it was going to sleep, but it never woke (the sleep
+        // was cancelled, and so forgotten): an ordinary unplug and plug-in.
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+        h.sleep_seen(crate::wake::Sleep { began: ago(5), woke: ago(3600) });
+        h.usb_gone("usb:1-1");
+        h.usb_found(real("1-1", DeviceKind::Mic), own());
+        assert!(h.take_kept().is_some(), "not woken from that sleep: its own settings are kept");
+        // Reset a few seconds after waking: not its own.
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+        h.sleep_seen(crate::wake::Sleep { began: ago(8), woke: ago(5) });
+        h.usb_gone("usb:1-1");
+        h.usb_found(real("1-1", DeviceKind::Mic), own());
+        assert_eq!(h.take_kept(), None);
+    }
+
+    #[test]
+    fn a_reset_counts_from_when_the_mic_went_not_when_the_window_heard_it() {
+        let ago = |s| Instant::now().checked_sub(Duration::from_secs(s));
+        // The Mic went 3 s after waking, but the USB thread was busy reading
+        // every device again (and the window drawing Mix screens), so the
+        // window hears of it 25 s after waking.
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+        h.sleep_seen(crate::wake::Sleep { began: ago(28), woke: ago(25) });
+        h.usb_gone_at("usb:1-1", ago(22).unwrap());
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[("compressor.ratio", 7.0)])));
+        assert_eq!(h.take_kept(), None, "not settings of its own");
+        // One that went 25 s after waking was unplugged by the person, even
+        // if the window heard it at once.
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+        h.sleep_seen(crate::wake::Sleep { began: ago(28), woke: ago(25) });
+        h.usb_gone_at("usb:1-1", Instant::now());
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 9.0)])));
+        assert!(h.take_kept().is_some(), "its own settings are kept");
+        // Heard long after it went (behind a long device check that ran over
+        // the wake): still counts, as it comes back as soon as it's heard.
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+        h.check = ago(200).map(|from| (from, None));
+        h.check_ended();
+        h.sleep_seen(crate::wake::Sleep { began: ago(101), woke: ago(100) });
+        h.usb_gone_at("usb:1-1", ago(98).unwrap());
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[("compressor.ratio", 7.0)])));
+        assert_eq!(h.take_kept(), None, "not settings of its own");
+    }
+
+    #[test]
+    fn a_mic_that_drops_late_after_waking_is_still_reset() {
+        // Some USB hubs take several seconds after waking before a device
+        // that lost power drops and comes back, and the USB thread may be
+        // busy reading every device again first.
+        let ago = |s| Instant::now().checked_sub(Duration::from_secs(s));
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("mic.gain", 14.0)])));
+        h.sleep_seen(crate::wake::Sleep { began: ago(18), woke: ago(15) });
+        h.usb_gone("usb:1-1");
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(forgot(DeviceKind::Mic, &[("compressor.ratio", 7.0)])));
+        assert_eq!(h.take_kept(), None, "not settings of its own");
+        assert!(take_all(&mut h, "usb:1-1").contains(&"mic.gain".to_string()), "the profile goes on");
+    }
+
     #[test]
     fn a_device_read_for_the_first_time_after_a_problem_gets_the_profile() {
         let mut h = Hub::default();
@@ -2193,7 +3932,7 @@ mod tests {
         h.write("usb:1-1", "mic.gain", 19.0).unwrap();
         assert!(h.shown_profiles().active().values(DeviceKind::Mic).contains(&("mic.gain".into(), 19.0)));
         let out = h.take_outbox();
-        h.usb_sent("usb:1-1", vec![Sent { seq: out[0].seq, path: out[0].change.path.clone(), result: Err("no".into()) }]);
+        h.usb_sent("usb:1-1", vec![Sent { seq: out[0].seq, path: out[0].change.path.clone(), result: Err("no".into()), held: None }]);
         assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(before));
         assert!(h.shown_profiles().active().values(DeviceKind::Mic).contains(&("mic.gain".into(), before)), "the profile follows the device");
     }
@@ -2247,6 +3986,11 @@ mod tests {
         let mut waiting: Vec<Outgoing> = Vec::new();
         let names = ["Stream", "Quiet", "  Late night  ", "\u{1F3AE} Games", "A very long profile name that goes on and on"];
         for round in 0..10_000u32 {
+            // Now and then the computer sleeps (without using up a number,
+            // so the rest of the session stays the same).
+            if round % 97 == 13 {
+                h.woke();
+            }
             match rnd() % 16 {
                 0 => {
                     let k = kinds[(rnd() % 4) as usize];
@@ -2299,7 +4043,7 @@ mod tests {
                     for _ in 0..n.min(waiting.len()) {
                         let o = waiting.remove((rnd() % waiting.len() as u64) as usize);
                         let result = if rnd() % 5 == 0 { Err("no".to_string()) } else { Ok(o.change.message) };
-                        h.usb_sent(&o.id, vec![Sent { seq: o.seq, path: o.change.path.clone(), result }]);
+                        h.usb_sent(&o.id, vec![Sent { seq: o.seq, path: o.change.path.clone(), result, held: None }]);
                     }
                 }
                 11 => {
@@ -2448,6 +4192,23 @@ mod tests {
         assert_eq!(h.test_ready("usb:1-1"), Some(false));
     }
 
+    /// No profile goes on while the listening test has the headphones.
+    #[test]
+    fn no_other_profile_goes_on_during_the_listening_test() {
+        let mut h = studio_hub();
+        h.create_profile("Other").unwrap();
+        let here = h.shown_profiles().active_name().to_string();
+        h.lend_for_test("usb:1-1");
+        // (A new profile is made the active one.)
+        assert_eq!(here, "Other");
+        assert_eq!(h.switch_profile(crate::profiles::FIRST_PROFILE), Err(IN_TEST));
+        assert_eq!(h.delete_profile(&here), Err(IN_TEST));
+        assert_eq!(h.shown_profiles().active_name(), here);
+        // Picking the one that's already on changes nothing and is fine.
+        assert_eq!(h.switch_profile(&here), Ok(()));
+        assert!(h.in_test("usb:1-1"), "the test's setup is left as it is");
+    }
+
     /// What a device holds just before a check goes into the profile, also
     /// when it was never read before or has changed since.
     #[test]
@@ -2526,6 +4287,25 @@ mod tests {
         settle(&mut h);
         h.reset_group("usb:1-1", "link").unwrap();
         assert_eq!(h.read("usb:1-1", "studio.driverless"), Ok(0.0));
+    }
+
+    #[test]
+    fn a_mic_s_no_driver_mode_is_changed_only_by_hand() {
+        let mut h = Hub::default();
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+        h.create_profile("Other").unwrap();
+        h.write("usb:1-1", "mic.driverless", 1.0).unwrap();
+        settle(&mut h);
+        assert!(!h.shown_profiles().active().values(DeviceKind::Mic).iter().any(|(k, _)| k == "mic.driverless"), "never in a profile");
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        assert!(!h.take_outbox().iter().any(|o| o.change.key == "mic.driverless"), "a profile switch leaves it");
+        assert_eq!(h.reset_group("usb:1-1", "usb"), Ok(0), "a reset leaves it");
+        assert_eq!(h.read("usb:1-1", "mic.driverless"), Ok(1.0));
+        // A Mic coming in with it on isn't holding a setting of its own to keep.
+        h.usb_gone("usb:1-1");
+        h.usb_found(real("1-2", DeviceKind::Mic), Some(mic_with(&[("mic.driverless", 1.0)])));
+        assert_eq!(h.take_kept(), None);
+        assert_eq!(h.read("usb:1-2", "mic.driverless"), Ok(1.0));
     }
 
     /// Another headphone type, or an EQ band going on, can be much louder at
@@ -2610,7 +4390,7 @@ mod tests {
         let mut steps = 0;
         while h.ramping() && steps < 50 {
             for o in h.take_outbox() {
-                h.usb_sent(&o.id, vec![Sent { seq: o.seq, path: o.change.path.clone(), result: Err("no".into()) }]);
+                h.usb_sent(&o.id, vec![Sent { seq: o.seq, path: o.change.path.clone(), result: Err("no".into()), held: None }]);
             }
             h.step_ramp();
             steps += 1;
@@ -2676,6 +4456,29 @@ mod tests {
     }
 
     #[test]
+    fn a_phantom_question_goes_with_the_device_when_it_is_unplugged() {
+        let mut h = studio_hub();
+        h.write("usb:1-1", "studio.phantom", 1.0).unwrap();
+        h.create_profile("Condenser").unwrap();
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        h.write("usb:1-1", "studio.phantom", 0.0).unwrap();
+        let dir = std::env::temp_dir().join(format!("lantern-hub-ask-gone-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("backup.json");
+        crate::profiles::ProfileStore::in_memory(&["Empty"]).backup(&file).unwrap();
+        h.restore_profiles(&file).unwrap();
+        h.switch_profile("Condenser").unwrap();
+        assert_eq!(h.phantom_question(), Some("Condenser"));
+        // Unplugged, another profile with nothing for a Studio, plugged in
+        // again: nobody asked for phantom power now.
+        h.usb_gone("usb:1-1");
+        h.switch_profile("Empty").unwrap();
+        h.usb_found(real("1-1", DeviceKind::Studio), Some(crate::beacn_model::default_settings(DeviceKind::Studio, beacn_lib::version::VersionNumber(1, 3, 2, 40))));
+        assert_eq!(h.phantom_question(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_profile_asks_before_turning_phantom_power_on() {
         let mut h = studio_hub();
         h.write("usb:1-1", "studio.phantom", 1.0).unwrap();
@@ -2707,6 +4510,7 @@ mod tests {
         let mut h = studio_hub();
         h.usb_found(real("1-2", DeviceKind::Studio), Some(crate::beacn_model::default_settings(DeviceKind::Studio, beacn_lib::version::VersionNumber(1, 3, 2, 40))));
         h.write("usb:1-1", "headphones.level", -6.0).unwrap();
+        h.write("usb:1-2", "headphones.level", -6.0).unwrap();
         h.create_profile("Loud").unwrap();
         h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
         h.write("usb:1-1", "headphones.level", -40.0).unwrap();
@@ -2745,6 +4549,241 @@ mod tests {
         assert!(kept.contains(&("studio.phantom".into(), 1.0)), "{kept:?}");
     }
 
+    /// Two Mics with their own serials, plugged in one after the other.
+    fn two_mics() -> Hub {
+        let mut h = Hub::default();
+        for (loc, serial) in [("1.4", "A"), ("1.5", "B")] {
+            h.usb_found(DeviceInfo { serial: serial.into(), ..real(loc, DeviceKind::Mic) }, Some(mic_settings()));
+        }
+        h
+    }
+
+    #[test]
+    fn two_mics_keep_their_own_settings_in_every_profile() {
+        let mut h = two_mics();
+        h.write("usb:1.4", "mic.gain", 5.0).unwrap();
+        h.write("usb:1.5", "mic.gain", 15.0).unwrap();
+        h.create_profile("Loud").unwrap();
+        h.write("usb:1.4", "mic.gain", 6.0).unwrap();
+        h.write("usb:1.5", "mic.gain", 16.0).unwrap();
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        let gain = |h: &Hub, id: &str| h.read(id, "mic.gain").unwrap();
+        assert_eq!((gain(&h, "usb:1.4"), gain(&h, "usb:1.5")), (5.0, 15.0));
+        h.switch_profile("Loud").unwrap();
+        assert_eq!((gain(&h, "usb:1.4"), gain(&h, "usb:1.5")), (6.0, 16.0));
+
+        // Unplugged and plugged back into each other's ports: the settings
+        // follow the device, not the port.
+        h.usb_gone("usb:1.4");
+        h.usb_gone("usb:1.5");
+        h.usb_found(DeviceInfo { serial: "B".into(), ..real("1.4", DeviceKind::Mic) }, Some(mic_settings()));
+        h.usb_found(DeviceInfo { serial: "A".into(), ..real("1.5", DeviceKind::Mic) }, Some(mic_settings()));
+        assert_eq!((gain(&h, "usb:1.4"), gain(&h, "usb:1.5")), (16.0, 6.0));
+
+        // Nothing about the devices themselves goes in a backup.
+        let d = std::env::temp_dir().join(format!("lantern-two-mics-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        h.backup_profiles(&d.join("b.json")).unwrap();
+        let text = std::fs::read_to_string(d.join("b.json")).unwrap();
+        assert!(text.contains("\"mic#2\"") && !text.contains("twins") && !text.contains("serial"));
+        let mut other = Hub::default();
+        other.restore_profiles(&d.join("b.json")).unwrap();
+        other.switch_profile("Loud").unwrap();
+        assert!(other.shown_profiles().active().values(Place { kind: DeviceKind::Mic, nth: 2 }).contains(&("mic.gain".into(), 16.0)));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_refused_rise_on_the_second_mic_stays_in_its_own_place() {
+        let mut h = two_mics();
+        let level = "headphones.level";
+        h.write("usb:1.4", level, -40.0).unwrap();
+        h.write("usb:1.5", level, -40.0).unwrap();
+        h.create_profile("Loud").unwrap();
+        h.write("usb:1.5", level, -6.0).unwrap();
+        for o in h.take_outbox() {
+            h.usb_sent(&o.id, vec![answer(&o)]);
+        }
+        settle(&mut h);
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        for o in h.take_outbox() {
+            h.usb_sent(&o.id, vec![answer(&o)]);
+        }
+        settle(&mut h);
+        h.switch_profile("Loud").unwrap();
+        let mut steps = 0;
+        while h.ramping() && steps < 50 {
+            for o in h.take_outbox() {
+                h.usb_sent(&o.id, vec![Sent { seq: o.seq, path: o.change.path.clone(), result: Err("no".into()), held: None }]);
+            }
+            h.step_ramp();
+            steps += 1;
+        }
+        assert!(!h.ramping(), "the rise stopped");
+        let at = |h: &Hub, nth: u8| h.shown_profiles().active().values(Place { kind: DeviceKind::Mic, nth }).iter().find(|(k, _)| k.as_str() == level).map(|(_, v)| *v);
+        assert_eq!(at(&h, 1), Some(-40.0), "the first Mic's own level is left alone");
+        assert_eq!(at(&h, 2), Some(-40.0), "the second one keeps what it really holds");
+    }
+
+    #[test]
+    fn a_profile_picked_while_nothing_can_reach_the_device_keeps_its_own_settings() {
+        for why in NOT_TRIED {
+            let mut h = Hub::default();
+            h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+            h.write("usb:1-1", "mic.gain", 10.0).unwrap();
+            for o in h.take_outbox() {
+                h.usb_sent(&o.id, vec![answer(&o)]);
+            }
+            h.create_profile("B").unwrap();
+            h.write("usb:1-1", "mic.gain", 20.0).unwrap();
+            for o in h.take_outbox() {
+                h.usb_sent(&o.id, vec![answer(&o)]);
+            }
+            h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+            for o in h.take_outbox() {
+                h.usb_sent(&o.id, vec![answer(&o)]);
+            }
+            // A firmware update starts (or the USB thread stops): B is
+            // picked, and none of its changes can be sent.
+            h.switch_profile("B").unwrap();
+            for o in h.take_outbox() {
+                h.usb_sent(&o.id, vec![Sent { seq: o.seq, path: o.change.path.clone(), result: Err(why.into()), held: None }]);
+            }
+            let gain = h_store(&h).active().values(DeviceKind::Mic).into_iter().find(|(k, _)| k == "mic.gain").map(|(_, v)| v);
+            assert_eq!(gain, Some(20.0), "{why}: B keeps its own gain");
+        }
+    }
+
+    #[test]
+    fn mute_is_one_answer_for_every_mic() {
+        let mut h = two_mics();
+        let both = |h: &Hub| ["usb:1.4", "usb:1.5"].map(|i| h.read(i, "mic.mute").unwrap());
+        h.write("usb:1.5", "mic.mute", 1.0).unwrap();
+        assert_eq!(both(&h), [1.0; 2]);
+        // Another profile, and back: muted for both again.
+        h.create_profile("Open").unwrap();
+        h.write("usb:1.4", "mic.mute", 0.0).unwrap();
+        assert_eq!(both(&h), [0.0; 2]);
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        assert_eq!(both(&h), [1.0; 2]);
+        // Neither unplugging one, nor one coming back or arriving for the
+        // first time with its own "not muted", unmutes anything.
+        h.usb_gone("usb:1.4");
+        assert_eq!(h.read("usb:1.5", "mic.mute"), Ok(1.0));
+        h.usb_found(DeviceInfo { serial: "A".into(), ..real("1.4", DeviceKind::Mic) }, Some(mic_settings()));
+        assert_eq!(both(&h), [1.0; 2]);
+        h.usb_found(DeviceInfo { serial: "C".into(), ..real("1.6", DeviceKind::Mic) }, Some(mic_settings()));
+        assert_eq!(h.read("usb:1.6", "mic.mute"), Ok(1.0));
+        assert_eq!(both(&h), [1.0; 2]);
+    }
+
+    #[test]
+    fn a_mic_first_met_unmuted_is_never_unmuted_by_itself() {
+        // The Studio arrives after the Mic, both not muted.
+        let start = || {
+            let mut h = Hub::default();
+            h.usb_found(DeviceInfo { serial: "A".into(), ..real("1.4", DeviceKind::Mic) }, Some(mic_settings()));
+            h.usb_found(studio(), Some(studio_settings()));
+            h
+        };
+        fn studio() -> DeviceInfo {
+            DeviceInfo { serial: "S".into(), ..real("1.5", DeviceKind::Studio) }
+        }
+        fn studio_settings() -> DeviceSettings {
+            crate::beacn_model::default_settings(DeviceKind::Studio, beacn_lib::version::VersionNumber(1, 3, 2, 40))
+        }
+        let muted = |h: &Hub, id: &str| h.read(id, "mic.mute").unwrap();
+
+        // Muted while the Studio is away: it comes back muted, and stays so
+        // when the Mic goes.
+        let mut h = start();
+        h.usb_gone("usb:1.5");
+        h.write("usb:1.4", "mic.mute", 1.0).unwrap();
+        h.usb_found(studio(), Some(studio_settings()));
+        assert_eq!(muted(&h, "usb:1.5"), 1.0);
+        h.usb_gone("usb:1.4");
+        h.usb_sent("usb:1.5", vec![]);
+        assert_eq!(muted(&h, "usb:1.5"), 1.0);
+
+        // A muted profile, one that isn't, and then any other change.
+        let mut h = start();
+        h.create_profile("P2").unwrap();
+        h.usb_gone("usb:1.4");
+        h.write("usb:1.5", "mic.mute", 1.0).unwrap();
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        assert_eq!(muted(&h, "usb:1.5"), 0.0, "that profile isn't muted, and it was picked by hand");
+        h.switch_profile("P2").unwrap();
+        assert_eq!(muted(&h, "usb:1.5"), 1.0);
+        h.write("usb:1.5", "mic.gain", 9.0).unwrap();
+        h.usb_sent("usb:1.5", vec![]);
+        assert_eq!(muted(&h, "usb:1.5"), 1.0);
+    }
+
+    #[test]
+    fn two_mics_met_the_wrong_way_round_can_change_places() {
+        let mut h = two_mics();
+        h.write("usb:1.4", "mic.gain", 5.0).unwrap();
+        h.write("usb:1.5", "mic.gain", 15.0).unwrap();
+        let gains = |h: &Hub| ["usb:1.4", "usb:1.5"].map(|i| h.read(i, "mic.gain").unwrap());
+        assert!(!h.make_first("usb:1.4") && !h.make_first("usb:9"));
+        let offered = |h: &Hub| serde_json::from_str::<Value>(&h.devices_json()).unwrap().as_array().unwrap().iter().map(|d| d["swap"] == true).collect::<Vec<_>>();
+        assert_eq!(offered(&h), [false, true]);
+        assert!(h.make_first("usb:1.5"));
+        assert_eq!(gains(&h), [15.0, 5.0]);
+        assert_eq!(h.shown_profiles().active().values(DeviceKind::Mic).iter().find(|(k, _)| k == "mic.gain").unwrap().1, 5.0, "the profile itself is as it was");
+        // It lasts, and isn't offered with only one of them here.
+        h.usb_gone("usb:1.5");
+        assert_eq!(offered(&h), [false]);
+        h.usb_gone("usb:1.4");
+        h.usb_found(DeviceInfo { serial: "A".into(), ..real("1.4", DeviceKind::Mic) }, Some(mic_settings()));
+        h.usb_found(DeviceInfo { serial: "B".into(), ..real("1.5", DeviceKind::Mic) }, Some(mic_settings()));
+        assert_eq!(gains(&h), [15.0, 5.0]);
+        // Headphones rise gently after a swap, never at once.
+        h.write("usb:1.4", "headphones.level", -60.0).unwrap();
+        settle(&mut h);
+        h.write("usb:1.5", "headphones.level", -10.0).unwrap();
+        settle(&mut h);
+        assert!(h.make_first("usb:1.4"));
+        assert!(h.ramping() && h.read("usb:1.4", "headphones.level").unwrap() < -40.0);
+    }
+
+    #[test]
+    fn a_second_mic_never_gets_the_first_ones_settings_and_says_which_it_is() {
+        let mut h = Hub::default();
+        let titles = |h: &Hub| -> Vec<String> {
+            let v: Value = serde_json::from_str(&h.devices_json()).unwrap();
+            v.as_array().unwrap().iter().map(|d| d["title"].as_str().unwrap().to_string()).collect()
+        };
+        h.usb_found(DeviceInfo { serial: "A".into(), ..real("1.4", DeviceKind::Mic) }, Some(mic_settings()));
+        assert_eq!(titles(&h), ["Beacn Mic"]);
+        h.write("usb:1.4", "mic.gain", 3.0).unwrap();
+        h.usb_found(DeviceInfo { serial: "B".into(), ..real("1.5", DeviceKind::Mic) }, Some(mic_settings()));
+        assert_ne!(h.read("usb:1.5", "mic.gain").unwrap(), 3.0);
+        assert_eq!(titles(&h), ["Beacn Mic 1", "Beacn Mic 2"]);
+        // Look again changes neither.
+        h.usb_found(DeviceInfo { serial: "A".into(), ..real("1.4", DeviceKind::Mic) }, Some(mic_settings()));
+        assert_eq!(titles(&h), ["Beacn Mic 1", "Beacn Mic 2"]);
+        // One that can't be opened (no serial) doesn't mix them up.
+        h.usb_found(DeviceInfo { serial: String::new(), problem: Some("busy".into()), ..real("1.6", DeviceKind::Mic) }, None);
+        assert_eq!(titles(&h), ["Beacn Mic 1", "Beacn Mic 2", "Beacn Mic"]);
+        h.usb_gone("usb:1.4");
+        h.usb_gone("usb:1.6");
+        assert_eq!(titles(&h), ["Beacn Mic 2"]);
+    }
+
+    #[test]
+    fn two_pretend_mics_have_their_own_settings_too() {
+        let mut h = Hub::default();
+        h.set_demo(true);
+        let first = h.devices().iter().find(|d| d.kind == DeviceKind::Mic).unwrap().id.clone();
+        let second = h.demo_mut().unwrap().plug(DeviceKind::Mic);
+        h.write(&second, "mic.gain", 4.0).unwrap();
+        h.write(&first, "mic.gain", 9.0).unwrap();
+        h.switch_profile("Quiet work").unwrap();
+        h.switch_profile("Evening stream").unwrap();
+        assert_eq!((h.read(&first, "mic.gain").unwrap(), h.read(&second, "mic.gain").unwrap()), (9.0, 4.0));
+    }
+
     fn two_studio_hub() -> Hub {
         let mut h = studio_hub();
         h.usb_found(real("1-2", DeviceKind::Studio), Some(crate::beacn_model::default_settings(DeviceKind::Studio, beacn_lib::version::VersionNumber(1, 3, 2, 40))));
@@ -2755,6 +4794,7 @@ mod tests {
     fn two_studios_asking() -> Hub {
         let mut h = two_studio_hub();
         h.write("usb:1-1", "studio.phantom", 1.0).unwrap();
+        h.write("usb:1-2", "studio.phantom", 1.0).unwrap();
         h.create_profile("Condenser").unwrap();
         h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
         h.write("usb:1-1", "studio.phantom", 0.0).unwrap();
@@ -3182,6 +5222,60 @@ mod tests {
         h.switch_profile("Soft").unwrap();
         settle(&mut h);
         assert!(!h.step_ramp() || h.read(id, MONITOR).unwrap() > -100.0);
+    }
+
+    /// A typed gain (or its default) is one big step: the person's own voice
+    /// in their headphones is turned down for it, as for a profile.
+    #[test]
+    fn a_typed_gain_never_makes_your_own_voice_jump() {
+        let mut h = mic_hub();
+        let id = "usb:1-1";
+        h.write(id, "mic.gain", 3.0).unwrap();
+        h.write(id, MONITOR, -10.0).unwrap();
+        settle(&mut h);
+        h.ease_back(id, "mic.gain", 20.0).unwrap();
+        let out = h.take_outbox();
+        assert_eq!(out[0].change.key, MONITOR);
+        assert_eq!(h.read(id, MONITOR), Ok(-34.0));
+        for o in &out {
+            h.usb_sent(&o.id, vec![answer(o)]);
+        }
+        let_rise(&mut h);
+        assert_eq!((h.read(id, "mic.gain"), h.read(id, MONITOR)), (Ok(20.0), Ok(-10.0)));
+        assert!(h.ease_back(id, "mic.gain", 90.0).is_err(), "out of range is still refused");
+    }
+
+    /// Undo gives the person their own voice settings, however often a
+    /// starting point was pressed, and only those.
+    #[test]
+    fn a_starting_point_can_always_be_undone() {
+        let mut h = mic_hub();
+        let id = "usb:1-1";
+        h.write(id, "compressor.threshold", -5.0).unwrap();
+        h.write(id, "mic.gain", 9.0).unwrap();
+        settle(&mut h);
+        assert!(!h.can_undo_start_point(id));
+        assert!(h.use_start_point(id, "lantern"));
+        settle(&mut h);
+        assert_eq!(h.read(id, "mic.gain"), Ok(16.0));
+        // Pressed again, also after a change by hand.
+        assert!(h.use_start_point(id, "lantern"));
+        h.write(id, "mic.gain", 12.0).unwrap();
+        settle(&mut h);
+        assert!(h.use_start_point(id, "lantern"));
+        h.write(id, LEVEL, -50.0).unwrap();
+        settle(&mut h);
+        assert!(h.undo_start_point(id));
+        settle(&mut h);
+        assert_eq!((h.read(id, "mic.gain"), h.read(id, "compressor.threshold")), (Ok(9.0), Ok(-5.0)));
+        assert_eq!(h.read(id, LEVEL), Ok(-50.0), "the headphones aren't the voice's to undo");
+        assert!(!h.can_undo_start_point(id) && !h.undo_start_point(id));
+        // Another profile: nothing of the one before to put on it.
+        assert!(h.use_start_point(id, "lantern"));
+        settle(&mut h);
+        h.create_profile("Other").unwrap();
+        h.switch_profile(crate::profiles::FIRST_PROFILE).unwrap();
+        assert!(!h.can_undo_start_point(id));
     }
 
     /// The listening test turns things off for a while; the profile keeps

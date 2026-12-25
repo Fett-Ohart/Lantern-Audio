@@ -602,7 +602,7 @@ impl BackupInfo {
 }
 
 /// Keep only what a version number has (digits and dots), at most 24.
-fn clean_version(v: &str) -> String {
+pub(crate) fn clean_version(v: &str) -> String {
     let s: String = v.chars().filter(|c| c.is_ascii_digit() || *c == '.').take(24).collect();
     if s.is_empty() { "unknown".to_string() } else { s }
 }

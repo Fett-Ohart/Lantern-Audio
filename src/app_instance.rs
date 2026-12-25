@@ -18,14 +18,27 @@
 
 #[cxx_qt::bridge]
 pub mod qobject {
+    unsafe extern "C++" {
+        include!("cxx-qt-lib/qstring.h");
+        type QString = cxx_qt_lib::QString;
+    }
+
     extern "RustQt" {
         #[qobject]
         #[qml_element]
+        #[qproperty(QString, answer)]
         type AppInstance = super::AppInstanceRust;
 
         /// Start answering other copies. Call once, when the window is up.
         #[qinvokable]
         fn listen(self: Pin<&mut AppInstance>);
+
+        /// Another program asked for something (`lantern-audio do`, see
+        /// src/remote.rs), as JSON. The window does it and puts what came of
+        /// it in `answer`: "ok", "ok <text>" or "no <why>", before it
+        /// returns.
+        #[qsignal]
+        fn asked(self: Pin<&mut AppInstance>, act: &QString);
 
         /// Another copy was opened: show the window.
         #[qsignal]
@@ -36,11 +49,12 @@ pub mod qobject {
 }
 
 use cxx_qt::{CxxQtType, Threading};
+use cxx_qt_lib::QString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// The socket this copy took before Qt started, waiting for the window's
@@ -68,8 +82,19 @@ pub fn socket_path() -> PathBuf {
     }
     // No runtime folder (rare): fall back to a private per-user folder in
     // /tmp (see `private_dir`).
-    let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(fallback_dir);
+    // The runtime folder only when it's really this user's own and closed
+    // to others: set to a shared folder by mistake (sudo -E, a script),
+    // another user could take the socket first.
+    let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_absolute() && is_private(p)).unwrap_or_else(fallback_dir);
     dir.join("lantern-audio.sock")
+}
+
+/// A real folder (not a link), owned by this user, that nobody else can
+/// get into. Only looked at, never changed.
+fn is_private(dir: &Path) -> bool {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let Ok(me) = std::fs::metadata("/proc/self").map(|m| m.uid()) else { return false };
+    std::fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_dir() && m.uid() == me && m.permissions().mode() & 0o077 == 0)
 }
 
 /// Make sure a folder is private: a real folder (not a link), owned by this
@@ -148,6 +173,20 @@ pub fn ask_running_copy_to_show(path: &Path) -> bool {
     BufReader::new(s).read_line(&mut answer).is_ok() && answer.trim() == "ok"
 }
 
+/// Send a running copy one line and give back its answer, or None when no
+/// copy answered.
+pub fn ask(path: &Path, line: &str) -> Option<String> {
+    check_folder(path).ok()?;
+    let mut s = UnixStream::connect(path).ok()?;
+    // Longer than the other side ever takes over the one before.
+    let _ = s.set_read_timeout(Some(Duration::from_secs(15)));
+    let _ = s.set_write_timeout(Some(Duration::from_secs(2)));
+    s.write_all(line.as_bytes()).ok()?;
+    let mut answer = String::new();
+    BufReader::new(s.take(64 * 1024)).read_line(&mut answer).ok()?;
+    answer.ends_with('\n').then_some(answer)
+}
+
 /// Take the socket for this copy. A file left behind by a copy that crashed
 /// is cleared first; a live copy's socket is never taken over.
 pub fn claim(path: &Path) -> std::io::Result<UnixListener> {
@@ -190,10 +229,20 @@ fn parse_request(line: &str) -> Option<Option<String>> {
     Some(usable_token(token).then(|| token.to_string()))
 }
 
+/// Whether the program on the other end has hung up.
+fn gone(conn: &UnixStream) -> bool {
+    let _ = conn.set_nonblocking(true);
+    let mut c = conn;
+    let r = c.read(&mut [0u8; 1]);
+    let _ = conn.set_nonblocking(false);
+    matches!(r, Ok(0))
+}
+
 /// Answer other copies until the app exits. Calls `on_show` for each
-/// "show" request, with the desktop's activation token when one came;
-/// anything else is ignored.
-pub fn serve(listener: UnixListener, on_show: impl Fn(Option<String>) + Send + 'static) {
+/// "show" request, with the desktop's activation token when one came, and
+/// `on_do` for each checked `lantern-audio do` request, which gives the
+/// answer; anything else is ignored.
+pub fn serve(listener: UnixListener, on_show: impl Fn(Option<String>) + Send + 'static, on_do: impl Fn(String, Option<UnixStream>) -> String + Send + 'static) {
     std::thread::spawn(move || {
         for conn in listener.incoming() {
             let Ok(mut conn) = conn else { continue };
@@ -203,6 +252,16 @@ pub fn serve(listener: UnixListener, on_show: impl Fn(Option<String>) + Send + '
             if let Some(token) = ok.then(|| parse_request(&line)).flatten() {
                 on_show(token);
                 let _ = conn.write_all(b"ok\n");
+            } else if let Some(act) = ok.then(|| crate::remote::from_line(&line)).flatten() {
+                if gone(&conn) {
+                    // It gave up waiting its turn and was told so.
+                    continue;
+                }
+                let answer = act.map_or_else(|why| format!("no {why}"), |a| on_do(a.to_string(), conn.try_clone().ok()));
+                // One line, whatever it holds.
+                let answer: String = answer.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+                let _ = conn.set_write_timeout(Some(Duration::from_secs(2)));
+                let _ = conn.write_all(format!("{answer}\n").as_bytes());
             }
         }
     });
@@ -215,6 +274,7 @@ unsafe extern "C" {
 #[derive(Default)]
 pub struct AppInstanceRust {
     listening: bool,
+    answer: QString,
 }
 
 impl qobject::AppInstance {
@@ -230,7 +290,35 @@ impl qobject::AppInstance {
             Ok(listener) => {
                 self.as_mut().rust_mut().get_mut().listening = true;
                 let qt = self.qt_thread();
-                serve(listener, move |token| {
+                let ui = self.qt_thread();
+                let on_do = move |act: String, from: Option<UnixStream>| {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    // Told "try again", so it must not happen later too: a
+                    // toggle done twice is a mic switched back on.
+                    let waiting = Arc::new(Mutex::new(true));
+                    let still = waiting.clone();
+                    let _ = ui.queue(move |mut me| {
+                        let still = still.lock().unwrap_or_else(|p| p.into_inner());
+                        if !*still || from.as_ref().is_some_and(gone) {
+                            return;
+                        }
+                        me.as_mut().set_answer(QString::default());
+                        me.as_mut().asked(&QString::from(&act));
+                        let _ = tx.send(me.answer().to_string());
+                    });
+                    // The window may be busy; the asking program waits a little longer.
+                    let answer = rx.recv_timeout(Duration::from_secs(4)).or_else(|_| {
+                        // Waits for one being done right now, whose answer
+                        // is then there.
+                        *waiting.lock().unwrap_or_else(|p| p.into_inner()) = false;
+                        rx.try_recv()
+                    });
+                    match answer {
+                        Ok(a) if !a.is_empty() => a,
+                        _ => "no Lantern Audio is busy. Try again in a moment.".to_string(),
+                    }
+                };
+                let on_show = move |token: Option<String>| {
                     let _ = qt.queue(move |me| {
                         if let Some(t) = token.and_then(|t| std::ffi::CString::new(t).ok()) {
                             // SAFETY: a plain C string, copied by the callee.
@@ -238,7 +326,8 @@ impl qobject::AppInstance {
                         }
                         me.show_requested()
                     });
-                });
+                };
+                serve(listener, on_show, on_do);
             }
             Err(e) => log::warn!("couldn't set up {}: {e}", path.display()),
         }
@@ -265,7 +354,7 @@ mod tests {
     fn a_second_copy_asks_the_first_to_show() {
         let p = sock("show");
         let (tx, rx) = mpsc::channel();
-        serve(claim(&p).unwrap(), move |_| tx.send(()).unwrap());
+        serve(claim(&p).unwrap(), move |_| tx.send(()).unwrap(), |_, _| String::new());
         assert!(ask_running_copy_to_show(&p));
         rx.recv_timeout(Duration::from_secs(2)).expect("first copy was asked to show");
         assert!(ask_running_copy_to_show(&p), "works more than once");
@@ -297,7 +386,7 @@ mod tests {
         assert!(p.exists());
         assert!(!ask_running_copy_to_show(&p));
         let (tx, rx) = mpsc::channel();
-        serve(claim(&p).unwrap(), move |_| tx.send(()).unwrap());
+        serve(claim(&p).unwrap(), move |_| tx.send(()).unwrap(), |_, _| String::new());
         assert!(ask_running_copy_to_show(&p));
         rx.recv_timeout(Duration::from_secs(2)).unwrap();
     }
@@ -372,13 +461,66 @@ mod tests {
     }
 
     #[test]
+    fn other_programs_get_an_answer_to_what_they_ask() {
+        let p = sock("do");
+        serve(claim(&p).unwrap(), |_| {}, |act, _| if act.contains("swap") { "no There's\nno other device.".into() } else { "ok".into() });
+        let ask = |w: &[&str]| ask(&p, &crate::remote::to_line(&w.iter().map(|w| w.to_string()).collect::<Vec<_>>())).unwrap();
+        assert_eq!(ask(&["mic", "mute"]), "ok\n");
+        assert_eq!(ask(&["swap"]), "no There's no other device.\n", "always one line");
+        assert!(ask(&["phantom", "on"]).starts_with("no "), "checked on this side too");
+        assert!(super::ask(&p, "rm -rf /\n").is_none(), "anything else gets no answer");
+    }
+
+    #[test]
+    fn a_program_that_gave_up_waiting_isnt_answered_later() {
+        let p = sock("gaveup");
+        let done = Arc::new(Mutex::new(Vec::new()));
+        let log = done.clone();
+        serve(claim(&p).unwrap(), |_| {}, move |act, _| {
+            std::thread::sleep(Duration::from_millis(300));
+            log.lock().unwrap().push(act);
+            "ok".into()
+        });
+        let line = |w: &str| crate::remote::to_line(&["mic".to_string(), w.to_string()]);
+        let first = { let (p, l) = (p.clone(), line("mute")); std::thread::spawn(move || super::ask(&p, &l)) };
+        std::thread::sleep(Duration::from_millis(100));
+        // Asks while the first is being done, then hangs up.
+        let mut s = UnixStream::connect(&p).unwrap();
+        s.write_all(line("toggle").as_bytes()).unwrap();
+        drop(s);
+        assert_eq!(first.join().unwrap().as_deref(), Some("ok\n"));
+        assert_eq!(super::ask(&p, &line("unmute")).as_deref(), Some("ok\n"));
+        let done = done.lock().unwrap();
+        assert!(done.len() == 2 && !done.iter().any(|a| a.contains("toggle")), "{done:?}");
+    }
+
+    #[test]
     fn junk_requests_are_ignored() {
         let p = sock("junk");
         let (tx, rx) = mpsc::channel();
-        serve(claim(&p).unwrap(), move |_| tx.send(()).unwrap());
+        serve(claim(&p).unwrap(), move |_| tx.send(()).unwrap(), |_, _| String::new());
         let mut s = UnixStream::connect(&p).unwrap();
         s.write_all(b"rm -rf /\n").unwrap();
         drop(s);
         assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+    }
+
+    /// A runtime folder others can get into is passed over for the private
+    /// one in /tmp.
+    #[test]
+    fn a_shared_runtime_folder_is_never_used_for_the_socket() {
+        use std::os::unix::fs::PermissionsExt;
+        let shared = std::env::temp_dir().join(format!("lantern-shared-rt-{}", std::process::id()));
+        std::fs::create_dir_all(&shared).unwrap();
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(!is_private(&shared));
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(is_private(&shared));
+        let link = shared.with_extension("link");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&shared, &link).unwrap();
+        assert!(!is_private(&link), "a link isn't the folder itself");
+        let _ = std::fs::remove_file(&link);
+        let _ = std::fs::remove_dir_all(&shared);
     }
 }

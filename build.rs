@@ -21,6 +21,15 @@ fn pipewire_includes() -> Option<Vec<String>> {
 fn main() {
     println!("cargo::rerun-if-env-changed=LANTERN_BUILD_LABEL");
     let pipewire = pipewire_includes();
+    // The translations there are (docs/TRANSLATING.md).
+    println!("cargo::rerun-if-changed=assets/lang");
+    let mut langs: Vec<String> = std::fs::read_dir("assets/lang")
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok()?.file_name().into_string().ok()?.strip_suffix(".qm").map(String::from))
+        .collect();
+    langs.sort();
+    println!("cargo::rustc-env=LANTERN_LANGS={}", langs.join(","));
     let builder = CxxQtBuilder::new_qml_module(QmlModule::new("LanternAudio")
             .qml_file("qml/Main.qml")
             .qml_file(cxx_qt_build::QmlFile::from("qml/style/Theme.qml").singleton(true))
@@ -30,20 +39,28 @@ fn main() {
                 "qml/MixerPage.qml",
                 "qml/DevicesPage.qml",
                 "qml/SettingsPage.qml",
+                "qml/SetupPanel.qml",
                 "qml/Icon.qml",
                 "qml/Panel.qml",
+                "qml/StartPanel.qml",
                 "qml/Txt.qml",
                 "qml/Drop.qml",
                 "qml/Meter.qml",
                 "qml/Fader.qml",
+                "qml/FxSlider.qml",
                 "qml/ChannelStrip.qml",
                 "qml/PillButton.qml",
                 "qml/ReportBox.qml",
                 "qml/LinkHomePanel.qml",
+                "qml/ChannelExtras.qml",
                 "qml/ChannelPage.qml",
+                "qml/MicGone.qml",
+                "qml/DeviceKept.qml",
                 "qml/MicPage.qml",
                 "qml/MicTestPanel.qml",
                 "qml/HeadphonesPage.qml",
+                "qml/RecordPage.qml",
+                "qml/SoundPad.qml",
                 "qml/RoutingPage.qml",
                 "qml/PortRoutes.qml",
                 "qml/RouteCell.qml",
@@ -52,6 +69,7 @@ fn main() {
                 "qml/Info.qml",
                 "qml/AccessPanel.qml",
                 "qml/FirmwarePanel.qml",
+                "qml/FirmwareNews.qml",
                 "qml/Section.qml",
                 "qml/KeyDrop.qml",
                 "qml/Swatches.qml",
@@ -71,10 +89,13 @@ fn main() {
                 "qml/ProfileMenu.qml",
                 "qml/FirmwareUpdatePanel.qml",
                 "qml/GearCheckPanel.qml",
+                "qml/Welcome.qml",
+                "qml/VoiceGuide.qml",
+                "qml/RemoteBridge.qml",
                 "qml/MixBridge.qml",
                 "qml/MixPanel.qml",
             ]))
-        .files(["src/app_instance.rs", "src/app_settings.rs", "src/device_hub.rs", "src/diagnostics.rs", "src/ear_test_hub.rs", "src/firmware_hub.rs", "src/firmware_update.rs", "src/link_hub.rs", "src/mic_test_hub.rs", "src/mix_deck.rs", "src/sound_hub.rs", "src/usb_access.rs"])
+        .files(["src/app_instance.rs", "src/app_settings.rs", "src/device_hub.rs", "src/diagnostics.rs", "src/ear_test_hub.rs", "src/firmware_hub.rs", "src/firmware_update.rs", "src/link_hub.rs", "src/shortcut_keys.rs", "src/mic_test_hub.rs", "src/mix_deck.rs", "src/record_hub.rs", "src/sound_hub.rs", "src/usb_access.rs"])
         // The tray icon (PNG, so it shows even where Qt's SVG support isn't
         // installed) and the app's font.
         .qrc_resources([
@@ -84,6 +105,7 @@ fn main() {
             "assets/fonts/manrope/Manrope-Regular.ttf",
             "assets/fonts/manrope/Manrope-SemiBold.ttf",
         ])
+        .qrc_resources(langs.iter().map(|l| format!("assets/lang/{l}.qm")))
         .qt_module("Widgets")
         // For the self-test's whole-window pictures (QQuickWindow).
         .qt_module("Quick")
@@ -93,10 +115,19 @@ fn main() {
         // Our own tray icon over D-Bus (see cpp/tray.cpp).
         .qt_module("DBus")
         .cpp_file("cpp/tray.cpp")
+        // Shortcut keys through the desktop (see cpp/shortcuts.h).
+        .cpp_file("cpp/shortcuts.h")
+        .cpp_file("cpp/shortcuts.cpp")
+        .cpp_file("cpp/language.cpp")
+        // Hearing the computer go to sleep and wake (see src/wake.rs).
+        .cpp_file("cpp/sleep_watch.h")
+        .cpp_file("cpp/sleep_watch.cpp")
         // Sound levels for the meters, and Link sound in and out, through
         // PipeWire (see cpp/pw_meters.cpp and cpp/pw_link_audio.cpp).
         .cpp_file("cpp/pw_meters.cpp")
         .cpp_file("cpp/pw_link_audio.cpp")
+        // The channels' extras (see src/fx_engine.rs).
+        .cpp_file("cpp/pw_fx.cpp")
         // The soft beeps of the ear tuning test.
         .cpp_file("cpp/pw_player.cpp");
     // SAFETY: only adds include folders and one define for our own file.

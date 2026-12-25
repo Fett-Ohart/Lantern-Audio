@@ -61,15 +61,15 @@ Panel {
     readonly property bool hasOutcome: mine && (FirmwareBackup.busy || FirmwareBackup.note !== "" || FirmwareBackup.can_try_again)
     readonly property bool canRestore: restoreState === "ready" && canBackUp && !(mine && FirmwareBackup.outcome === "confirm")
     readonly property string stageText: !box.dev ? ""
-        : FirmwareBackup.stage === "writing" ? "Putting the firmware back… " + FirmwareBackup.percent + "%. Don't unplug your " + box.dev.model + "."
-        : FirmwareBackup.stage === "checking" ? "Reading it back to check it matches the backup…"
-        : FirmwareBackup.restoring && FirmwareBackup.stage === "reading1" ? "Reading what's on it now (copy 1 of 2)…"
-        : FirmwareBackup.restoring && FirmwareBackup.stage === "reading2" ? "Reading what's on it now (copy 2 of 2)…"
-        : FirmwareBackup.stage === "switching" ? "Switching your " + box.dev.model + " into its firmware mode…"
-        : FirmwareBackup.stage === "reading1" ? "Reading the firmware (copy 1 of 2)…"
-        : FirmwareBackup.stage === "reading2" ? "Reading the firmware again (copy 2 of 2)…"
-        : FirmwareBackup.stage === "returning" ? "Putting your " + box.dev.model + " back to normal…"
-        : FirmwareBackup.busy ? "Getting ready…" : ""
+        : FirmwareBackup.stage === "writing" ? qsTr("Putting the firmware back… ") + FirmwareBackup.percent + qsTr("%. Don't unplug your ") + box.dev.model + "."
+        : FirmwareBackup.stage === "checking" ? qsTr("Reading it back to check it matches the backup…")
+        : FirmwareBackup.restoring && FirmwareBackup.stage === "reading1" ? qsTr("Reading what's on it now (copy 1 of 2)…")
+        : FirmwareBackup.restoring && FirmwareBackup.stage === "reading2" ? qsTr("Reading what's on it now (copy 2 of 2)…")
+        : FirmwareBackup.stage === "switching" ? qsTr("Switching your ") + box.dev.model + qsTr(" into its firmware mode…")
+        : FirmwareBackup.stage === "reading1" ? qsTr("Reading the firmware (copy 1 of 2)…")
+        : FirmwareBackup.stage === "reading2" ? qsTr("Reading the firmware again (copy 2 of 2)…")
+        : FirmwareBackup.stage === "returning" ? qsTr("Putting your ") + box.dev.model + qsTr(" back to normal…")
+        : FirmwareBackup.busy ? qsTr("Getting ready…") : ""
 
     Connections {
         target: FirmwareBackup
@@ -113,41 +113,41 @@ Panel {
         x: 68; y: 20; width: box.width - 92; spacing: 10
         Row {
             spacing: 8
-            Txt { objectName: "firmwarehead"; text: "Firmware backup"; font.pixelSize: 17; font.weight: Font.DemiBold }
+            Txt { objectName: "firmwarehead"; text: qsTr("Firmware backup"); font.pixelSize: 17; font.weight: Font.DemiBold }
             Rectangle {
                 objectName: "firmwareexperimental"
                 visible: box.real
                 anchors.verticalCenter: parent.verticalCenter
                 width: expTag.width + 16; height: 22; radius: 11; color: Qt.alpha(box.t.accent2, 0.18)
-                Txt { id: expTag; anchors.centerIn: parent; text: "Experimental"; font.pixelSize: 11; color: box.t.accent2 }
+                Txt { id: expTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: box.t.accent2 }
             }
             Info {
                 name: "firmware"
                 anchors.verticalCenter: parent.verticalCenter
-                text: "Firmware is the small program that runs inside your Beacn gear. A backup is a copy of it saved on this computer, so the version you have now isn't lost. To read it, Lantern Audio switches the device into its firmware mode for a moment and then back. Making a backup only reads from the device; it never changes it."
+                text: qsTr("Firmware is the small program that runs inside your Beacn gear. A backup is a copy of it saved on this computer, so the version you have now isn't lost. To read it, Lantern Audio switches the device into its firmware mode for a moment and then back. Making a backup only reads from the device; it never changes it.")
             }
         }
         Txt {
             objectName: "firmwarewhy"
             width: parent.width; wrapMode: Text.WordWrap; color: box.t.dim
-            text: box.dev ? "Save a copy of your " + box.dev.model + "'s firmware (version " + box.dev.firmware + ") in a folder you pick." : ""
+            text: box.dev ? qsTr("Save a copy of your ") + box.dev.model + qsTr("'s firmware (version ") + box.dev.firmware + qsTr(") in a folder you pick.") : ""
         }
         Column {
             spacing: 4; width: parent.width
             Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: box.t.dim
-                text: "•  Read-only: Lantern Audio reads the firmware twice and keeps it only if both copies match." }
+                text: qsTr("•  Read-only: Lantern Audio reads the firmware twice and keeps it only if both copies match.") }
             Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: box.t.dim
-                text: "•  Your device switches into its firmware mode while it's read, so its sound stops until it's back to normal." }
+                text: qsTr("•  Your device switches into its firmware mode while it's read, so its sound stops until it's back to normal.") }
             Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: box.t.dim
-                text: "•  Saved with a checksum and a small info file (model, version, date), never your serial number." }
+                text: qsTr("•  Saved with a checksum and a small info file (model, version, date), never your serial number.") }
             Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: box.t.dim
-                text: "•  It's a personal copy: Lantern Audio never uploads or shares it." }
+                text: qsTr("•  It's a personal copy: Lantern Audio never uploads or shares it.") }
         }
         Txt {
             objectName: "firmwarewarning"
             visible: box.real
             width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: box.t.accent2
-            text: "Experimental: backing up real Beacn gear hasn't been tested on real devices yet. It only reads and never changes your device, but it does switch it into its firmware mode for a moment. If your device doesn't come back by itself, unplug it, wait a few seconds and plug it back in. Whatever happens, please copy the details below into a bug report so we can make it work for everyone."
+            text: qsTr("Experimental: backing up real Beacn gear hasn't been tested on real devices yet. It only reads and never changes your device, but it does switch it into its firmware mode for a moment. If your device doesn't come back by itself, unplug it, wait a few seconds and plug it back in. Whatever happens, please copy the details below into a bug report so we can make it work for everyone.")
         }
         Txt {
             objectName: "firmwareready"
@@ -161,13 +161,13 @@ Panel {
                 objectName: "firmwarebackup"
                 primary: true
                 enabled: box.canBackUp
-                text: FirmwareBackup.busy && !FirmwareBackup.restoring ? "Backing up…" : "Back up firmware…"
+                text: FirmwareBackup.busy && !FirmwareBackup.restoring ? qsTr("Backing up…") : qsTr("Back up firmware…")
                 onClicked: FirmwareBackup.back_up(box.dev.id, box.dev.kind, box.dev.firmware)
             }
             PillButton {
                 objectName: "firmwarecheck"
                 enabled: !FirmwareBackup.busy && box.dev !== null
-                text: "Check a backup…"
+                text: qsTr("Check a backup…")
                 onClicked: FirmwareBackup.check_backup(box.dev.id, box.dev.kind)
             }
         }
@@ -177,31 +177,31 @@ Panel {
         Rectangle { width: parent.width; height: 1; color: box.t.border }
         Row {
             spacing: 8
-            Txt { objectName: "firmwarerestorehead"; text: "Put a backup back"; font.pixelSize: 15; font.weight: Font.DemiBold }
+            Txt { objectName: "firmwarerestorehead"; text: qsTr("Put a backup back"); font.pixelSize: 15; font.weight: Font.DemiBold }
             Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 width: restTag.width + 16; height: 22; radius: 11; color: Qt.alpha(box.t.accent2, 0.18)
-                Txt { id: restTag; anchors.centerIn: parent; text: box.real ? "Very experimental" : "Experimental"; font.pixelSize: 11; color: box.t.accent2 }
+                Txt { id: restTag; anchors.centerIn: parent; text: box.real ? qsTr("Very experimental") : qsTr("Experimental"); font.pixelSize: 11; color: box.t.accent2 }
             }
             Info {
                 name: "firmwarerestore"
                 anchors.verticalCenter: parent.verticalCenter
-                text: "This writes a backup you made with Lantern Audio back onto the same model of device, for example to undo an update. Only Lantern Audio backups that still match their checksum are taken. What's on the device now is saved first, and after writing, Lantern Audio reads it back and checks it matches the backup."
+                text: qsTr("This writes a backup you made with Lantern Audio back onto the same model of device, for example to undo an update. Only Lantern Audio backups that still match their checksum are taken. What's on the device now is saved first, and after writing, Lantern Audio reads it back and checks it matches the backup.")
             }
         }
         Txt {
             objectName: "firmwarerestorewhy"
             width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: box.t.dim
             text: box.real
-                ? "This changes the firmware on your device. It has only been tested on simulated devices, never on real Beacn gear, and if it goes wrong your device could stop working."
-                : "This changes the firmware on your device. On this simulated device it's a made-up test image, so it's safe to try."
+                ? qsTr("This changes the firmware on your device. It has only been tested on simulated devices, never on real Beacn gear, and if it goes wrong your device could stop working.")
+                : qsTr("This changes the firmware on your device. On this simulated device it's a made-up test image, so it's safe to try.")
         }
         Row {
             spacing: 10
             PillButton {
                 objectName: "firmwarerestore"
                 enabled: box.canRestore
-                text: "Put a backup back…"
+                text: qsTr("Put a backup back…")
                 onClicked: FirmwareBackup.choose_restore(box.dev.id, box.dev.kind, box.dev.firmware)
             }
             // Real gear: a warning button beside it, to turn it on.
@@ -209,14 +209,14 @@ Panel {
                 objectName: "firmwareunlock"
                 visible: box.real && !FirmwareBackup.real_restore_on && box.unlockStep === 0
                 danger: true
-                text: "Turn on at my own risk…"
+                text: qsTr("Turn on at my own risk…")
                 onClicked: { box.understood = false; box.unlockStep = 1 }
             }
             PillButton {
                 objectName: "firmwarelock"
                 visible: box.real && FirmwareBackup.real_restore_on
                 enabled: !FirmwareBackup.busy
-                text: "Turn it off"
+                text: qsTr("Turn it off")
                 onClicked: FirmwareBackup.unlock_real_restore(false)
             }
         }
@@ -224,7 +224,7 @@ Panel {
             objectName: "firmwareunlockedtext"
             visible: box.real && FirmwareBackup.real_restore_on
             width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: box.t.accent2
-            text: "Putting backups back on real gear is on until you close Lantern Audio. You'll still be asked before anything is written."
+            text: qsTr("Putting backups back on real gear is on until you close Lantern Audio. You'll still be asked before anything is written.")
         }
         Column { id: restoreSlot; width: parent.width; visible: FirmwareBackup.restoring && box.hasOutcome }
         Rectangle {
@@ -238,21 +238,21 @@ Panel {
                 Txt {
                     objectName: "firmwareunlockstep"
                     font.weight: Font.DemiBold; color: box.t.danger
-                    text: "Warning " + box.unlockStep + " of 3"
+                    text: qsTr("Warning ") + box.unlockStep + qsTr(" of 3")
                 }
                 Txt {
                     objectName: "firmwareunlocktext"
                     width: parent.width; wrapMode: Text.WordWrap; color: box.t.text
                     text: box.unlockStep === 1
-                        ? "Putting firmware back on real Beacn gear is very experimental. It has only been tested on simulated devices so far, never on a real one."
+                        ? qsTr("Putting firmware back on real Beacn gear is very experimental. It has only been tested on simulated devices so far, never on a real one.")
                         : box.unlockStep === 2
-                        ? "If it goes wrong, for example the cable comes out or the device doesn't take it, your device could stop working, and Lantern Audio may not be able to fix it. Beacn may not be able to help either. Only use a backup you made of this same device."
-                        : "Last step. Turning this on lasts only until you close Lantern Audio. You'll still be asked to confirm each time before anything is written."
+                        ? qsTr("If it goes wrong, for example the cable comes out or the device doesn't take it, your device could stop working, and Lantern Audio may not be able to fix it. Beacn may not be able to help either. Only use a backup you made of this same device.")
+                        : qsTr("Last step. Turning this on lasts only until you close Lantern Audio. You'll still be asked to confirm each time before anything is written.")
                 }
                 Toggle {
                     objectName: "firmwareunderstand"
                     visible: box.unlockStep === 3
-                    label: "I understand this could leave my device unusable"
+                    label: qsTr("I understand this could leave my device unusable")
                     checked: box.understood
                     onToggled: (on) => box.understood = on
                 }
@@ -262,7 +262,7 @@ Panel {
                         objectName: "firmwareunlocknext"
                         danger: box.unlockStep === 3
                         enabled: box.unlockStep < 3 || box.understood
-                        text: box.unlockStep < 3 ? "Continue" : "Turn it on"
+                        text: box.unlockStep < 3 ? qsTr("Continue") : qsTr("Turn it on")
                         onClicked: {
                             if (box.unlockStep < 3) {
                                 box.unlockStep += 1
@@ -275,7 +275,7 @@ Panel {
                     }
                     PillButton {
                         objectName: "firmwareunlockcancel"
-                        text: "Keep it off"
+                        text: qsTr("Keep it off")
                         onClicked: { box.unlockStep = 0; box.understood = false }
                     }
                 }
@@ -297,7 +297,7 @@ Panel {
                 PillButton {
                     objectName: "firmwarestop"
                     visible: FirmwareBackup.busy && box.mine && !box.writing
-                    text: "Stop"
+                    text: qsTr("Stop")
                     onClicked: FirmwareBackup.stop()
                 }
             Txt {
@@ -316,7 +316,7 @@ Panel {
                 textFormat: Text.PlainText
                 visible: box.mine && FirmwareBackup.folder_name !== ""
                 width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: box.t.faint
-                text: "Folder: " + FirmwareBackup.folder_name
+                text: qsTr("Folder: ") + FirmwareBackup.folder_name
             }
             Row {
                 objectName: "firmwareconfirm"
@@ -325,12 +325,12 @@ Panel {
                 PillButton {
                     objectName: "firmwareconfirmyes"
                     danger: true
-                    text: "Put it back"
+                    text: qsTr("Put it back")
                     onClicked: FirmwareBackup.confirm_restore()
                 }
                 PillButton {
                     objectName: "firmwareconfirmno"
-                    text: "Cancel"
+                    text: qsTr("Cancel")
                     onClicked: FirmwareBackup.cancel_restore()
                 }
             }
@@ -338,7 +338,7 @@ Panel {
                 objectName: "firmwaretryagain"
                 visible: box.mine && FirmwareBackup.can_try_again && !FirmwareBackup.busy
                 primary: true
-                text: "Try again"
+                text: qsTr("Try again")
                 onClicked: FirmwareBackup.try_again()
             }
         }
@@ -346,7 +346,7 @@ Panel {
             objectName: "firmwarereport"
             visible: box.real && (box.ready.report || "") !== ""
             width: parent.width
-            report: (box.ready.report || "") + (box.mine && FirmwareBackup.note !== "" ? " Result: " + FirmwareBackup.note : "")
+            report: (box.ready.report || "") + (box.mine && FirmwareBackup.note !== "" ? qsTr(" Result: ") + FirmwareBackup.note : "")
         }
     }
 }

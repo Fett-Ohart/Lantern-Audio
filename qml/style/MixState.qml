@@ -30,7 +30,7 @@ QtObject {
     }
 
     // Apps sending sound to each channel (pretend ones in demo mode).
-    property var demoApps: [["Desk headset", "Speakers"], ["Lantern mic", "Webcam mic"], ["Voice chat"], ["Music player"], ["Web browser"], ["Steam game"], ["Notifications"], [], []]
+    property var demoApps: [[qsTr("Desk headset"), qsTr("Speakers")], [qsTr("Lantern mic"), qsTr("Webcam mic")], [qsTr("Voice chat")], [qsTr("Music player")], [qsTr("Web browser")], [qsTr("Steam game")], [qsTr("Notifications")], [], []]
     property var noApps: [[], [], [], [], [], [], [], [], []]
 
     // Real apps playing sound, from SoundHub: [{id, name, channel}].
@@ -53,11 +53,11 @@ QtObject {
     // everything other people hear: the Stream mix, voice chat and the
     // recordings (on Main Out, only the Stream mix). Main Out has only the
     // first three.
-    readonly property var knobChoices: ["Knob: mute all", "Knob: mute stream", "Knob: mute yours", "Knob: stream only", "Knob: chat only", "Knob: recordings"]
-    readonly property var pressChoices: ["Button: stream", "Button: all", "Button: yours", "Button: stream only", "Button: chat only", "Button: recordings"]
+    readonly property var knobChoices: [qsTr("Knob: mute all"), qsTr("Knob: mute stream"), qsTr("Knob: mute yours"), qsTr("Knob: stream only"), qsTr("Knob: chat only"), qsTr("Knob: recordings")]
+    readonly property var pressChoices: [qsTr("Button: stream"), qsTr("Button: all"), qsTr("Button: yours"), qsTr("Button: stream only"), qsTr("Button: chat only"), qsTr("Button: recordings")]
     readonly property var mainKnob: knobChoices.slice(0, 3)
     readonly property var mainPress: pressChoices.slice(0, 3)
-    readonly property string pressHelp: "What pressing a knob on a Mix or Mix Create mutes, and the button under it on a Mix Create. Stream means everything other people hear: the Stream mix, voice chat and the recordings. Stream only, chat only and recordings mute just that one. On Main Out, mute all silences everything, and stream is just the Stream mix."
+    readonly property string pressHelp: qsTr("What pressing a knob on a Mix or Mix Create mutes, and the button under it on a Mix Create. Stream means everything other people hear: the Stream mix, voice chat and the recordings. Stream only, chat only and recordings mute just that one. On Main Out, mute all silences everything, and stream is just the Stream mix. Shortcut keys that mute a channel \"as its Button setting says\" follow this Button setting, with or without a Mix.")
 
     // Each channel's extra mutes, one letter each: everywhere, only the
     // Stream mix, only voice chat, only the recordings.
@@ -67,6 +67,41 @@ QtObject {
     property var deck: [0, 1, 2, 3, 4, 5, 6, 7, 8]
     property var deckLock: [false, false, false, false, false, false, false, false, false]
     readonly property int maxLocked: 3
+    // Channels the person took away (never Main Out or Mic). Their settings
+    // stay for when they're added again.
+    property var gone: [false, false, false, false, false, false, false, false, false]
+    readonly property var here: [0, 1, 2, 3, 4, 5, 6, 7, 8].filter((i) => !gone[i])
+    // The knobs' list without them.
+    readonly property var knobs: deck.filter((i) => !gone[i])
+    onGoneChanged: { if (gone[selected]) selected = 0; changed() }
+    function setGone(i, on) {
+        if (i < 2 || gone[i] === on) return
+        const g = gone.slice()
+        g[i] = on
+        gone = g
+    }
+    // The channels apps and inputs can play into: [{i, name}]. Read again
+    // when a name changes (`names` counts those).
+    property int names: 0
+    readonly property var places: ({ n: names, v: here.filter((i) => i > 1).map((i) => ({ i: i, name: chans.get(i).name })) }).v
+
+    // Other inputs (a capture card, a second mic) played into channels.
+    readonly property var inputs: { try { return JSON.parse(SoundHub.inputs_json) } catch (e) { return { list: [], picked: [] } } }
+    function inputOf(i) { const p = inputs.picked.find((x) => x.channel === i); return p ? p.name : "" }
+    // It may be loud, so it comes up in the person's ears a little at a time.
+    function pickInput(i, name) {
+        if (name !== "" && !mutedIn(i, "you")) {
+            const g = Object.assign({}, goals), s = Object.assign({}, sets)
+            if (g[i] === undefined) g[i] = chans.get(i).you
+            s[i] = 0
+            chans.setProperty(i, "you", 0)
+            goals = g; sets = s
+            glide.start()
+            sender.stop()
+            SoundHub.update_mixer(JSON.stringify(snapshot()))
+        }
+        return SoundHub.pick_input(i, name)
+    }
     onQuietChanged: changed()
     onDeckChanged: changed()
     onDeckLockChanged: changed()
@@ -83,12 +118,12 @@ QtObject {
     }
     // A few words about a channel's extra mutes, or "".
     function quietText(i) {
-        if (isQuiet(i, 0)) return "Muted everywhere"
+        if (isQuiet(i, 0)) return qsTr("Muted everywhere")
         var out = []
-        if (isQuiet(i, 1)) out.push("Stream")
-        if (isQuiet(i, 2)) out.push("Chat")
-        if (isQuiet(i, 3)) out.push("Recordings")
-        return out.length ? out.join(", ") + " muted" : ""
+        if (isQuiet(i, 1)) out.push(qsTr("Stream"))
+        if (isQuiet(i, 2)) out.push(qsTr("Chat"))
+        if (isQuiet(i, 3)) out.push(qsTr("Recordings"))
+        return out.length ? out.join(", ") + qsTr(" muted") : ""
     }
     // A mute from the hardware (the numbers are src/mix_surface.rs's).
     function pressMute(i, what) {
@@ -96,10 +131,12 @@ QtObject {
             // Everywhere, and back to just how it was before. Muted by hand
             // in both mixes counts as muted everywhere, so this unmutes it.
             var c = chans.get(i)
-            // (Main Out's voice chat and recordings have no button of their
-            // own, so they come back with the rest.)
-            if (i === 0 && (isQuiet(0, 0) || (c.youMuted && c.streamMuted))) { setQuiet(0, 2, false); setQuiet(0, 3, false) }
-            if (!isQuiet(i, 0) && c.youMuted && c.streamMuted) { chans.setProperty(i, "youMuted", false); chans.setProperty(i, "streamMuted", false) }
+            // (Main Out's Stream button covers only the Stream mix: it's
+            // muted everywhere when voice chat and the recordings are too,
+            // and they come back with the rest.)
+            var both = c.youMuted && c.streamMuted && (i !== 0 || (isQuiet(0, 2) && isQuiet(0, 3)))
+            if (i === 0 && (isQuiet(0, 0) || both)) { setQuiet(0, 2, false); setQuiet(0, 3, false) }
+            if (!isQuiet(i, 0) && both) { chans.setProperty(i, "youMuted", false); chans.setProperty(i, "streamMuted", false) }
             else setQuiet(i, 0, !isQuiet(i, 0))
         }
         else if (what === 1) toggleMute(i, "stream")
@@ -127,6 +164,52 @@ QtObject {
         if (i === 0) { setQuiet(0, 2, true); setQuiet(0, 3, true) }
     }
 
+    // The channels' extras (src/fx.rs holds the same names and limits):
+    // each channel's EQ, noise gate and dipping while you talk, and the
+    // Stream mix's limiter. Loudness in dB.
+    readonly property var eqLabels: [qsTr("Bass"), qsTr("Low"), qsTr("Middle"), qsTr("Voice"), qsTr("Clear"), qsTr("Air")]
+    readonly property real eqMin: -12
+    readonly property real eqMax: 6
+    // Our own starting points, by ear and common know-how.
+    readonly property var eqPresets: [
+        { name: qsTr("Flat"), eq: [0, 0, 0, 0, 0, 0] },
+        { name: qsTr("More bass"), eq: [5, 2, 0, 0, 0, 0] },
+        { name: qsTr("Clearer voices"), eq: [-6, -3, 0, 4, 2, 0] },
+        { name: qsTr("Footsteps in games"), eq: [-5, -2, 0, 4, 5, 1] },
+        { name: qsTr("Softer highs"), eq: [0, 0, 0, -2, -5, -6] },
+        { name: qsTr("Late at night"), eq: [-9, -4, 0, 2, 0, -3] }
+    ]
+    function plainFx() {
+        var ch = []
+        for (var i = 0; i < 9; i++) ch.push({ clean: false, eq: [0, 0, 0, 0, 0, 0], gate: false, gateAt: -45, duck: false, duckBy: 12 })
+        return { ch: ch, limit: false, limitAt: -6 }
+    }
+    property var fx: plainFx()
+    // The surround output, and the channel it plays into (the same in every
+    // setup).
+    property bool surround: false
+    property int surroundTo: 5
+    onSurroundChanged: changed()
+    onSurroundToChanged: changed()
+    // Where it's heard: System or the first there is, once that one is gone
+    // (as src/sound_graph.rs has it).
+    readonly property int surroundAt: !gone[surroundTo] ? surroundTo : !gone[6] ? 6 : here.find((i) => i > 1) ?? 0
+    function setSurround(i, on) { if (on) surroundTo = i; surround = on }
+    onFxChanged: changed()
+    // Change one of a channel's extras (i from 1), or the limiter's (i 0).
+    function setFx(i, key, v) {
+        var f = JSON.parse(JSON.stringify(fx))
+        if (i === 0) f[key] = v; else f.ch[i][key] = v
+        fx = f
+    }
+    function setBand(i, b, v) {
+        var eq = fx.ch[i].eq.slice()
+        eq[b] = Math.max(eqMin, Math.min(eqMax, Math.round(v * 2) / 2))
+        setFx(i, "eq", eq)
+    }
+    // Which ready-made EQ a channel has, or -1 for its own.
+    function eqPresetOf(i) { return eqPresets.findIndex((p) => p.eq.join() === fx.ch[i].eq.join()) }
+
     // Listen on the other device (each keeps its own volume).
     property int demoListen: 0         // demo mode's pretend pair
     function swapListening(demo) {
@@ -152,14 +235,16 @@ QtObject {
         if (!on && deckLock[i]) setDeckLock(i, false)
     }
     function moveOnDeck(i, by) {
-        var at = deck.indexOf(i), to = at + by
-        if (at < 0 || to < 0 || to >= deck.length) return
+        // Past any that are taken away.
+        var next = knobs[knobs.indexOf(i) + by]
+        if (knobs.indexOf(i) < 0 || next === undefined) return
+        var at = deck.indexOf(i), to = deck.indexOf(next)
         var d = deck.slice()
         d.splice(at, 1)
         d.splice(to, 0, i)
         deck = d
     }
-    readonly property int lockedCount: deckLock.filter((l) => l).length
+    readonly property int lockedCount: deckLock.filter((l, i) => l && !gone[i]).length
     function setDeckLock(i, on) {
         if (on && lockedCount >= maxLocked) return false
         var l = deckLock.slice()
@@ -171,11 +256,11 @@ QtObject {
     // Mixes the channels can be sent to, and which channels go to each.
     // One letter per channel after Main Out: 1 = sent, 0 = not.
     property ListModel routes: ListModel {
-        ListElement { name: "Your mix"; about: "What you hear"; on: "01111111" }
-        ListElement { name: "Stream mix"; about: "What your audience hears"; on: "11111111" }
-        ListElement { name: "Voice chat mic"; about: "What voice chat apps hear from you"; on: "10000000" }
-        ListElement { name: "Recording 2"; about: "Extra track for recordings"; on: "11011100" }
-        ListElement { name: "Recording 3"; about: "Extra track for recordings"; on: "00010000" }
+        ListElement { name: qsTr("Your mix"); about: qsTr("What you hear"); on: "01111111" }
+        ListElement { name: qsTr("Stream mix"); about: qsTr("What your audience hears"); on: "11111111" }
+        ListElement { name: qsTr("Voice chat mic"); about: qsTr("What voice chat apps hear from you"); on: "10000000" }
+        ListElement { name: qsTr("Recording 2"); about: qsTr("Extra track for recordings"); on: "11011100" }
+        ListElement { name: qsTr("Recording 3"); about: qsTr("Extra track for recordings"); on: "00010000" }
     }
 
     // Which mixes Lantern Link sends to the paired PC, one letter per mix
@@ -233,6 +318,12 @@ QtObject {
         o.quiet = quiet
         o.deck = deck
         o.deckLock = deckLock
+        o.fx = fx
+        o.surround = surround
+        o.surroundTo = surroundTo
+        o.gone = gone
+        // Not kept: tells SoundHub to take what gets louder in small steps.
+        o.gentle = helped || Object.keys(goals).length > 0
         return o
     }
     // Put back what was saved. SoundHub has already checked every value.
@@ -254,9 +345,166 @@ QtObject {
         if (Array.isArray(o.quiet) && o.quiet.length === 9) quiet = o.quiet
         if (Array.isArray(o.deck)) deck = o.deck
         if (Array.isArray(o.deckLock) && o.deckLock.length === 9) deckLock = o.deckLock
+        if (o.fx && Array.isArray(o.fx.ch) && o.fx.ch.length === 9) fx = o.fx
+        if (Array.isArray(o.gone) && o.gone.length === 9) gone = o.gone
+        if (typeof o.surroundTo === "number" && o.surroundTo > 1 && o.surroundTo < 9) surroundTo = o.surroundTo
+        if (typeof o.surround === "boolean") surround = o.surround
         for (var r = 0; r < routes.count; r++)
             if (o.routes && typeof o.routes[r] === "string") routes.setProperty(r, "on", o.routes[r])
     }
+
+    // Another mixer setup: everything changes at once, except that whatever
+    // gets louder in the person's own ears comes up a little at a time.
+    property var goals: ({})
+    property var sets: ({})
+    // Something other than a hand on a fader is turning one up.
+    property bool helped: false
+    function showSetup(text) {
+        if (text === "") return false
+        endFade()
+        const o = JSON.parse(text), up = {}, from = {}
+        for (let i = 1; i < chans.count; i++) {
+            const c = chans.get(i)
+            const was = c.youMuted || isQuiet(i, 0) || !routed(0, i) ? 0 : c.you
+            const on = !o.youMuted[i] && o.quiet[i].charAt(0) !== "1" && o.routes[0].charAt(i - 1) === "1"
+            if (on && o.you[i] > was + 0.05) { up[i] = o.you[i]; o.you[i] = from[i] = was }
+        }
+        load(JSON.stringify(o))
+        sets = from
+        goals = up
+        if (Object.keys(up).length > 0) glide.start()
+        else glide.stop()
+        sender.stop()
+        // Gentle even when no fader moves: Main Out may be coming back.
+        SoundHub.update_mixer(JSON.stringify(Object.assign(snapshot(), { gentle: true })))
+        return true
+    }
+    property Timer glide: Timer {
+        interval: 120; repeat: true
+        onTriggered: {
+            const left = Object.assign({}, mix.goals), sets = {}
+            for (const i in left) {
+                const now = mix.chans.get(Number(i)).you
+                // Moved by hand meanwhile: that wins.
+                if (Math.abs(now - mix.sets[i]) > 0.001) { delete left[i]; continue }
+                const to = Math.min(left[i], now + 0.05)
+                mix.chans.setProperty(Number(i), "you", to)
+                sets[i] = mix.chans.get(Number(i)).you
+                if (to >= left[i]) delete left[i]
+            }
+            mix.goals = left
+            mix.sets = sets
+            if (Object.keys(left).length === 0) stop()
+        }
+    }
+    // "Crossfade when I switch mixer setups": the mixers still to show, one
+    // a step (src/sound_graph.rs `crossfade` plans them), where it's going,
+    // and a copy of the mixer as the last step left it, so anything changed
+    // meanwhile (a fader, a mute, a tick; by hand, a knob, a shortcut key
+    // or another program) wins.
+    property var fadeSteps: []
+    property string fadeTo: ""
+    property var fadeShown: null
+    // Steps down still to come in this plan, and taken so far in this
+    // crossfade (planned again part-way, it doesn't start going down anew).
+    property int fadeDown: 0
+    property int fadeDone: 0
+    function goToSetup(text, before, done) {
+        if (text === "") return false
+        if (!SoundHub.crossfade) return showSetup(text)
+        let plan
+        try { plan = JSON.parse(SoundHub.crossfade_steps(before, text, done || 0)) } catch (e) { plan = null }
+        if (!plan || !plan.steps || plan.steps.length < 2) { endFade(); return showSetup(text) }
+        goals = ({}); glide.stop(); sender.stop()
+        fadeTo = text; fadeShown = null; fadeSteps = plan.steps
+        fadeDown = plan.down || 0; fadeDone = done || 0
+        fader.interval = plan.every
+        fadeStep()
+        fader.start()
+        return true
+    }
+    function endFade() { fader.stop(); fadeSteps = []; fadeTo = ""; fadeShown = null; fadeDown = 0; fadeDone = 0 }
+    // Copy into `goal` whatever is different now from `mark`: a fader to
+    // where it was put, one letter of a tick or mute at a time. True if
+    // anything was.
+    function keepChanges(goal, now, mark) {
+        let any = false
+        const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+        for (const k in now) {
+            if (k === "gentle" || same(now[k], mark[k])) continue
+            any = true
+            const a = now[k], b = mark[k], g = goal[k]
+            if (k === "fx" && a && b && g && typeof a === "object") {
+                for (const f in a) {
+                    if (same(a[f], b[f])) continue
+                    if (Array.isArray(a[f]) && Array.isArray(b[f]) && Array.isArray(g[f]) && a[f].length === g[f].length)
+                        for (let i = 0; i < a[f].length; i++) { if (!same(a[f][i], b[f][i])) g[f][i] = a[f][i] }
+                    else g[f] = a[f]
+                }
+            } else if (k !== "deck" && Array.isArray(a) && Array.isArray(b) && Array.isArray(g) && a.length === b.length && a.length === g.length) {
+                for (let i = 0; i < a.length; i++) {
+                    if (same(a[i], b[i])) continue
+                    if (typeof a[i] === "string" && typeof b[i] === "string" && typeof g[i] === "string" && a[i].length === b[i].length && a[i].length === g[i].length && k !== "names") {
+                        let t = ""
+                        for (let j = 0; j < a[i].length; j++) t += a[i].charAt(j) !== b[i].charAt(j) ? a[i].charAt(j) : g[i].charAt(j)
+                        g[i] = t
+                    } else g[i] = a[i]
+                }
+            } else goal[k] = a
+        }
+        return any
+    }
+    // Where the crossfade is going, with anything changed since the last
+    // step kept as it was put. The second answer: something was.
+    function fadeGoal() {
+        const o = JSON.parse(fadeTo)
+        const handled = fadeShown !== null && keepChanges(o, snapshot(), fadeShown)
+        return [o, handled]
+    }
+    function fadeStep() {
+        const [goal, handled] = fadeGoal()
+        // Changed meanwhile: that wins at once and is kept. The rest still
+        // glides there from where it is now (never jumping up, in any mix).
+        if (handled) { goToSetup(JSON.stringify(goal), JSON.stringify(snapshot()), fadeDone); return }
+        const m = fadeSteps[0]
+        fadeSteps = fadeSteps.slice(1)
+        if (fadeDown > 0) { fadeDown--; fadeDone++ }
+        load(JSON.stringify(m))
+        // (A copy: the mixer's own lists may be changed in place later.)
+        fadeShown = JSON.parse(JSON.stringify(snapshot()))
+        sender.stop()
+        SoundHub.update_mixer(JSON.stringify(Object.assign(snapshot(), { gentle: true })))
+        if (fadeSteps.length === 0) endFade()
+    }
+    property Timer fader: Timer { interval: 120; repeat: true; onTriggered: mix.fadeStep() }
+    // The mixer to keep in a setup: one still coming up counts as there.
+    function meant() {
+        if (fadeTo !== "") return JSON.stringify(fadeGoal()[0])
+        const o = snapshot()
+        for (const i in goals) if (Math.abs(o.you[i] - sets[i]) <= 0.001) o.you[i] = goals[i]
+        return JSON.stringify(o)
+    }
+    // Lantern Audio is closing: a fader still on its way up is saved where
+    // it's going, not half-way. (The sound itself still gets there in steps.)
+    function settle() {
+        if (fadeTo !== "") {
+            const goal = Object.assign(fadeGoal()[0], { gentle: true })
+            endFade()
+            SoundHub.update_mixer(JSON.stringify(goal))
+            return JSON.stringify(goal)
+        }
+        if (Object.keys(goals).length === 0 && !sender.running) return ""
+        const text = meant()
+        goals = ({})
+        glide.stop()
+        sender.stop()
+        SoundHub.update_mixer(text)
+        return text
+    }
+    // (The crossfade starts from what's heard now, which may be on its way.)
+    function switchSetup(name) { const now = JSON.stringify(snapshot()); return goToSetup(SoundHub.switch_setup(name, meant()), now) }
+    function deleteSetup() { const now = JSON.stringify(snapshot()); return goToSetup(SoundHub.delete_setup(meant()), now) }
+    function addSetup(name) { return SoundHub.add_setup(name, meant()) }
 
     // Send changes to SoundHub a few times a second while they keep coming,
     // so dragging a fader or turning a knob doesn't flood PipeWire but is
@@ -264,7 +512,7 @@ QtObject {
     property bool ready: false
     property Timer sender: Timer { interval: 150; onTriggered: SoundHub.update_mixer(JSON.stringify(mix.snapshot())) }
     function changed() { if (ready && !sender.running) sender.start() }
-    property Connections chanWatch: Connections { target: mix.chans; function onDataChanged() { mix.changed() } }
+    property Connections chanWatch: Connections { target: mix.chans; function onDataChanged() { mix.names++; mix.changed() } }
     property Connections routeWatch: Connections { target: mix.routes; function onDataChanged() { mix.changed() } }
     // "Mute the mic" on a real Mic or Studio: the device has no mute of its
     // own, so SoundHub mutes the Beacn mic in PipeWire. It follows

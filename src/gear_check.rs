@@ -188,7 +188,7 @@ fn some_of(names: &[String]) -> String {
 }
 
 /// Settings the check never sends, not even the value they already have.
-const NOT_SENT: [&str; 3] = ["studio.phantom", "suppressor.style", "studio.driverless"];
+const NOT_SENT: [&str; 4] = ["studio.phantom", "suppressor.style", "studio.driverless", "mic.driverless"];
 
 /// A small step away from `now` that's safe to try without asking, or None
 /// when the setting is left for the person to try by ear.
@@ -197,7 +197,8 @@ pub fn nudge(spec: &SettingSpec, now: f64) -> Option<f64> {
     let ears = key.starts_with("headphones.") || key.starts_with("studio.link_");
     // Phantom power can harm some microphones. A "Snapshot" of the room's
     // noise may be taken again just by picking that style. Driverless mode
-    // makes whatever is on a Studio's second port lose its sound.
+    // makes whatever is on a Studio's second port lose its sound, and
+    // no-driver mode makes a Mic show up afresh on the computer.
     if NOT_SENT.contains(&key) {
         return None;
     }

@@ -249,6 +249,12 @@ void free_stream(Stream *s) {
         s->stream = nullptr;
         a.loop_destroy(s->loop);
     }
+    // The mic's last half second may be in it: zeroed before it's freed.
+    {
+        std::lock_guard<std::mutex> g(s->store.m);
+        explicit_bzero(s->store.buf.data(), s->store.buf.size() * sizeof(std::int16_t));
+        s->store.len = 0;
+    }
     delete s;
 }
 

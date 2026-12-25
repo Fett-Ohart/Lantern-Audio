@@ -13,7 +13,7 @@ Column {
     readonly property var t: Theme.c
     width: 520; spacing: 6
     Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: box.t.dim
-        text: "Details for a bug report (no addresses, keys, codes or PC names):" }
+        text: qsTr("Details for a bug report (no addresses, keys, codes or PC names):") }
     Rectangle {
         width: parent.width; height: details.implicitHeight + 12; radius: Math.min(box.t.radius, 6)
         color: box.t.panel; border.color: box.t.border
@@ -22,7 +22,7 @@ Column {
     }
     PillButton {
         objectName: "reportcopy"
-        text: copied ? "Copied" : "Copy details for a bug report"
+        text: copied ? qsTr("Copied") : qsTr("Copy details for a bug report")
         property bool copied: false
         onClicked: { holder.text = box.report; holder.selectAll(); holder.copy(); copied = true; again.restart() }
         Timer { id: again; interval: 2000; onTriggered: parent.copied = false }

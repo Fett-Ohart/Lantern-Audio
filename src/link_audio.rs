@@ -29,6 +29,9 @@ unsafe extern "C" {
 /// Who's listening, as a node's name and the words people see: anyone who
 /// looks at their sound settings can tell a recording from Link.
 pub const LINK: (&str, &str) = ("lantern_audio.link_send", "Lantern Link (sending)");
+pub const RECORDING: (&str, &str) = ("lantern_audio.recording", "Recording (Lantern Audio)");
+pub const REPLAY: (&str, &str) = ("lantern_audio.replay", "Instant replay (Lantern Audio)");
+pub const MIC_LIGHTS: (&str, &str) = ("lantern_audio.mic_lights", "Keeping your mic's lights on (Lantern Audio)");
 pub const HEAR_YOURSELF: (&str, &str) = ("lantern_audio.hear_yourself", "Hear yourself (Lantern Audio)");
 
 /// A name PipeWire can take: no NUL or control characters, not too long.
@@ -225,8 +228,8 @@ mod tests {
             "LINKSOUND sent {sent} blocks (peak {sent_peak}), heard {heard_blocks} blocks (peak {heard_peak}) from {} ms, opened {opened} time(s); first sound {first_peak} with {queued_then} queued, at most {most_queued_after} queued after",
             at.as_millis()
         );
-        // (The loop stops at 300 heard, so that's all there may be to send.)
-        assert!(sent >= heard_blocks, "Chat's sound comes in as blocks: {sent} sent, {heard_blocks} heard");
+        // Each block heard was sent first (the loop ends at 300 heard).
+        assert!(sent >= 300 && sent >= heard_blocks, "Chat's sound comes in as blocks");
         assert!(sent_peak > 8000, "the tone in Chat is there at about half volume");
         assert!(heard_blocks >= 300, "the Link source plays");
         assert!(at < Duration::from_secs(5), "heard within one reopening: {} ms", at.as_millis());

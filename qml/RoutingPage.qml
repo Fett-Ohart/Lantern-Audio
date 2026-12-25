@@ -11,12 +11,13 @@ Flickable {
     id: page
     property bool demo: false
     readonly property var t: Theme.c
-    readonly property var outputs: ["Desk headset", "Speakers", "Stream software", "Voice chat app", "Recorder"]
+    readonly property var outputs: [qsTr("Desk headset"), qsTr("Speakers"), qsTr("Stream software"), qsTr("Voice chat app"), qsTr("Recorder")]
     property var playsOn: [0, 2, 3, 4, 4]
     // Outside demo mode only Your mix plays on a device: the listening
     // device picked on the Mixer page. The other mixes are mics for apps.
     readonly property string listenLabel: {
-        if (SoundHub.listen_on === "") return "No device yet"
+        if (SoundHub.listen_gone) return qsTr("Not plugged in")
+        if (SoundHub.listen_on === "") return qsTr("No device yet")
         var a = []
         try { a = JSON.parse(SoundHub.outputs_json) } catch (e) {}
         var o = Array.isArray(a) ? a.find(x => x.name === SoundHub.listen_on) : undefined
@@ -27,8 +28,8 @@ Flickable {
     ScrollBar.horizontal: ScrollBar { policy: page.contentWidth > page.width ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
     ScrollBar.vertical: ScrollBar { policy: page.contentHeight > page.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
 
-    Txt { x: 24; y: 18; text: "Routing"; font.pixelSize: 24; font.weight: Font.Bold }
-    Txt { x: 24; y: 52; text: "Tick a box to send a channel to a mix. Main Out is always the sum of what you tick."; color: page.t.dim }
+    Txt { x: 24; y: 18; text: qsTr("Routing"); font.pixelSize: 24; font.weight: Font.Bold }
+    Txt { x: 24; y: 52; text: qsTr("Tick a box to send a channel to a mix. Main Out is always the sum of what you tick."); color: page.t.dim }
 
     Panel {
         objectName: "routinggrid"
@@ -40,14 +41,14 @@ Flickable {
                 model: MixState.chans
                 Item {
                     required property int index; required property string name; required property int colorSlot
-                    visible: index > 0; width: index > 0 ? 80 : 0; height: 24
+                    visible: index > 0 && !MixState.gone[index]; width: visible ? 80 : 0; height: 24
                     Rectangle { anchors.horizontalCenter: parent.horizontalCenter; y: 0; width: 18; height: 3; radius: 2; color: page.t.chan[colorSlot % page.t.chan.length] }
                     Txt { anchors.horizontalCenter: parent.horizontalCenter; y: 6; width: 76; text: name; horizontalAlignment: Text.AlignHCenter
                         font.pixelSize: 12; font.weight: Font.DemiBold; elide: Text.ElideRight }
                 }
             }
         }
-        Txt { x: 920; y: 22; text: "Plays on"; font.pixelSize: 12; font.weight: Font.DemiBold; color: page.t.dim }
+        Txt { x: 920; y: 22; text: qsTr("Plays on"); font.pixelSize: 12; font.weight: Font.DemiBold; color: page.t.dim }
         Column {
             x: 16; y: 52; spacing: 8
             Repeater {
@@ -65,12 +66,12 @@ Flickable {
                     Row {
                         x: 244; anchors.verticalCenter: parent.verticalCenter
                         Repeater { model: 8
-                            RouteCell { required property int index; route: rr.index; chan: index + 1; active: rr.on.charAt(index) === "1" } }
+                            RouteCell { required property int index; visible: !MixState.gone[index + 1]; route: rr.index; chan: index + 1; active: rr.on.charAt(index) === "1" } }
                     }
                     Drop {
                         x: 904; anchors.verticalCenter: parent.verticalCenter; width: 230; implicitHeight: 30; size: 12; textColor: page.t.text
                         objectName: "playson:" + rr.index
-                        model: page.demo ? page.outputs : [rr.index === 0 ? page.listenLabel : "Not played here"]
+                        model: page.demo ? page.outputs : [rr.index === 0 ? page.listenLabel : qsTr("Not played here")]
                         currentIndex: page.demo ? page.playsOn[rr.index] : 0
                         onActivated: (i) => { var p = page.playsOn.slice(); p[rr.index] = i; page.playsOn = p }
                     }
@@ -88,17 +89,17 @@ Flickable {
         x: 24; y: 86 + MixState.routes.count * 56 + 124; width: 1180; height: portBox.height + 58
         Row {
             x: 16; y: 14; spacing: 8
-            Txt { text: "Beacn Studio second port"; font.pixelSize: 14; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+            Txt { text: qsTr("Beacn Studio second port"); font.pixelSize: 14; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
             Rectangle {
                 width: rTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18); anchors.verticalCenter: parent.verticalCenter
-                Txt { id: rTag; anchors.centerIn: parent; text: "Experimental"; font.pixelSize: 11; color: page.t.accent2 }
+                Txt { id: rTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: page.t.accent2 }
             }
         }
         PortRoutes { id: portBox; tag: "routingport"; x: 16; y: 46; width: parent.width - 32 }
     }
     Txt {
         x: 24; y: 86 + MixState.routes.count * 56 + 84; width: 1100; wrapMode: Text.WordWrap; color: page.t.faint; font.pixelSize: 12
-        text: page.demo ? "Demo mode: the outputs under Plays on are pretend. Your ticks still change your real sound when Lantern Audio's channels are on in Settings."
-                        : "Your mix plays on the listening device you pick on the Mixer page. The other mixes can't be sent to an output from here yet."
+        text: page.demo ? qsTr("Demo mode: the outputs under Plays on are pretend. Your ticks still change your real sound when Lantern Audio's channels are on in Settings.")
+                        : qsTr("Your mix plays on the listening device you pick on the Mixer page. The other mixes can't be sent to an output from here yet.")
     }
 }

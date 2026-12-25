@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Lantern Audio contributors
-// A round knob tied to one device setting by its key. Drag up or down,
-// scroll, or use the arrow keys to change it; double-click puts it back to
-// its default. Range, steps and units come from the device interface.
+// A round knob tied to one device setting by its key. Drag up or right for
+// more, down or left for less, from anywhere on it; scroll, press its minus
+// and plus, or use the arrow keys. A click on its number (or Enter) opens a
+// small box to type one or go back to Lantern's own value. Range, steps and
+// units come from the device interface.
 import QtQuick
+import QtQuick.Controls
 import LanternAudio
 
 Item {
@@ -43,19 +46,24 @@ Item {
         if (ok && k.alsoKey !== "") ok = DeviceHub.set_value(k.alsoKey, v)
         return ok
     }
-    // A loudness goes up to its default a little at a time.
-    function toDefault() {
-        if (loudness && enabledHere && alsoKey === "" && spec.default > value) DeviceHub.ease_back(k.key, spec.default)
-        else setValue(spec.default)
+    // A loudness goes up to its new place a little at a time.
+    function goTo(v) {
+        // (Both ears go up together the same way, with one EQ for both.)
+        if (loudness && enabledHere && v > value) {
+            DeviceHub.ease_back(k.key, v)
+            if (k.alsoKey !== "") DeviceHub.ease_back(k.alsoKey, v)
+        }
+        else setValue(v)
     }
+    function toDefault() { goTo(spec.default) }
     function nudge(steps) { setValue(value + steps * (spec.step > 0 ? spec.step : span / 100)) }
 
     function text(v) {
         var u = spec.unit || ""
         var d = spec.step >= 1 ? 0 : (spec.step >= 0.1 ? 1 : 2)
-        if (u === "Hz" && v >= 1000) return (v / 1000).toFixed(v >= 10000 ? 0 : 1) + " kHz"
+        if (u === "Hz" && v >= 1000) return (v / 1000).toFixed(v >= 10000 ? 0 : 1) + qsTr(" kHz")
         if (u === ":1") return v.toFixed(1) + ":1"
-        if (k.key === "headphones.balance") return v === 0 ? "Centre" : (v < 0 ? "L " + (-v).toFixed(0) : "R " + v.toFixed(0))
+        if (k.key === "headphones.balance") return v === 0 ? qsTr("Centre") : (v < 0 ? "L " + (-v).toFixed(0) : "R " + v.toFixed(0))
         return v.toFixed(d) + (u ? " " + u : "")
     }
 
@@ -93,28 +101,139 @@ Item {
         }
         MouseArea {
             anchors.fill: parent
-            cursorShape: Qt.SizeVerCursor
+            cursorShape: Qt.SizeAllCursor
             // Keep the drag: without this the page around grabs it and scrolls.
             preventStealing: true
             property real wheelRest: 0
+            property real startX: 0
             property real startY: 0
             property real startV: 0
-            onPressed: (e) => { startY = e.y; startV = k.value; k.forceActiveFocus() }
-            onPositionChanged: (e) => { if (pressed) k.setValue(startV + (startY - e.y) / 150 * k.span) }
+            property bool turning: false
+            onPressed: (e) => { startX = e.x; startY = e.y; startV = k.value; turning = false; k.forceActiveFocus() }
+            // Only how far the pointer moves counts, never where on the dial
+            // it is. A click, or a hand that shakes a little, changes nothing.
+            // (A double-click used to reset the dial, which looked like a
+            // jump when someone let go and took hold again quickly.)
+            onPositionChanged: (e) => {
+                if (!pressed) return
+                var far = (e.x - startX) + (startY - e.y)
+                if (!turning) {
+                    if (Math.abs(e.x - startX) < 4 && Math.abs(e.y - startY) < 4) return
+                    turning = true; startX = e.x; startY = e.y
+                    return
+                }
+                k.setValue(startV + far / 150 * k.span)
+            }
             onWheel: (e) => { var n = Theme.wheelSteps(this, e); if (n !== 0) k.nudge(n) }
-            onDoubleClicked: k.toDefault()
         }
     }
+    // One step less or more. Held down, they keep going.
+    component StepButton: Rectangle {
+        id: sb
+        property int by: 1
+        objectName: by < 0 ? "knobless" : "knobmore"
+        width: 20; height: 20; radius: 10; y: dial.y + dial.height - 9
+        color: sbArea.containsMouse && k.enabledHere ? k.t.track : "transparent"
+        border.color: k.t.border
+        Rectangle { anchors.centerIn: parent; width: 8; height: 1.5; color: sbArea.containsMouse ? k.t.accent : k.t.dim }
+        Rectangle { visible: sb.by > 0; anchors.centerIn: parent; width: 1.5; height: 8; color: sbArea.containsMouse ? k.t.accent : k.t.dim }
+        MouseArea {
+            id: sbArea
+            anchors.fill: parent; anchors.margins: -2; hoverEnabled: true; preventStealing: true
+            cursorShape: Qt.PointingHandCursor
+            onPressed: { k.forceActiveFocus(); k.nudge(sb.by) }
+        }
+        Timer {
+            interval: again ? 90 : 450; repeat: true; running: sbArea.pressed
+            property bool again: false
+            onRunningChanged: if (!running) again = false
+            onTriggered: { again = true; k.nudge(sb.by) }
+        }
+        // The arrow keys on the knob do the same, so Tab doesn't stop here.
+        Accessible.ignored: true
+    }
+    StepButton { by: -1; x: 0 }
+    StepButton { by: 1; x: k.width - width }
     Txt {
+        id: number
+        objectName: "knobnumber"
         anchors.horizontalCenter: parent.horizontalCenter; anchors.top: dial.bottom; anchors.topMargin: 3
         text: k.enabledHere ? k.text(k.value) : "–"
         font.pixelSize: 12; font.weight: Font.DemiBold
-        color: k.activeFocus ? k.t.accent : k.t.text
+        color: k.activeFocus || numberArea.containsMouse ? k.t.accent : k.t.text
+        MouseArea {
+            id: numberArea
+            anchors.fill: parent; anchors.margins: -2; hoverEnabled: true
+            enabled: k.enabledHere; cursorShape: Qt.PointingHandCursor
+            onClicked: { k.forceActiveFocus(); k.openTyping() }
+        }
+    }
+
+    // Read a typed number the way it's shown: "-28", "-28 dB", "2.5 kHz",
+    // "4:1", a comma for a point. Not a number: nothing changes.
+    function typed(str) {
+        var m = /^\s*([+-\u2212]?\d+(?:[.,]\d+)?|[+-\u2212]?[.,]\d+)\s*(k(?:hz)?)?/i.exec(str)
+        if (!m) return NaN
+        var v = parseFloat(m[1].replace("\u2212", "-").replace(",", "."))
+        return m[2] && spec.unit === "Hz" ? v * 1000 : v
+    }
+    // Use a typed number, kept inside the range. What makes headphones
+    // louder comes up a little at a time.
+    function typeValue(str) {
+        var v = typed(str)
+        if (isNaN(v) || !enabledHere) return false
+        v = Math.max(spec.min, Math.min(spec.max, v))
+        goTo(v)
+        return true
+    }
+    readonly property bool typingOpen: typing.item !== null && typing.item.opened
+    readonly property string typingText: typing.item !== null ? typing.item.typedText : ""
+    function openTyping() { if (enabledHere) { typing.active = true; typing.item.open() } }
+    // Made only when it's needed: a page has dozens of knobs.
+    Loader {
+        id: typing
+        active: false
+        sourceComponent: Popup {
+            id: box
+            objectName: "knobtyping"
+            readonly property string typedText: field.text
+            parent: k
+            x: (k.width - width) / 2; y: number.y + number.height + 4
+            padding: 12
+            focus: true
+            margins: 8
+            onOpened: { field.text = k.text(k.value).replace(/^L /, "-").replace(/^R /, ""); field.selectAll(); field.forceActiveFocus() }
+            onClosed: k.forceActiveFocus()
+            background: Rectangle { color: k.t.panel; border.color: k.t.accent; radius: Math.min(k.t.radius, 10) }
+            contentItem: Column {
+                spacing: 8
+                Txt { text: k.label || k.spec.label || ""; font.pixelSize: 12; font.weight: Font.DemiBold }
+                Rectangle {
+                    width: 150; height: 30; radius: Math.min(k.t.radius, 8); color: k.t.well; border.color: field.bad ? k.t.danger : k.t.border
+                    TextInput {
+                        id: field
+                        objectName: "knobfield"
+                        property bool bad: false
+                        anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10
+                        verticalAlignment: TextInput.AlignVCenter; clip: true; selectByMouse: true; maximumLength: 16
+                        color: k.t.text; selectionColor: k.t.accent; selectedTextColor: k.t.onAccent
+                        font.family: Theme.font; font.pixelSize: 14
+                        Accessible.name: k.label || k.spec.label || k.key
+                        onTextEdited: bad = false
+                        onAccepted: { if (k.typeValue(text)) box.close(); else bad = true }
+                    }
+                }
+                Txt { text: qsTr("From %1 to %2. Press Enter.").arg(k.text(k.spec.min)).arg(k.text(k.spec.max)); font.pixelSize: 11; color: k.t.dim }
+                PillButton { objectName: "knobdefault"; height: 30; text: qsTr("Lantern's own: %1").arg(k.text(k.spec.default)); onClicked: { k.toDefault(); box.close() } }
+            }
+        }
     }
     Keys.onUpPressed: nudge(1)
     Keys.onDownPressed: nudge(-1)
     Keys.onRightPressed: nudge(1)
     Keys.onLeftPressed: nudge(-1)
+    Keys.onReturnPressed: openTyping()
+    Keys.onEnterPressed: openTyping()
     // Wide ranges (20 Hz to 20 kHz) take forever one step at a time:
     // Page Up and Page Down jump a tenth of the way, Home and End to the ends.
     // A loudness (a level in dB, or how much bass and subwoofer to add)
@@ -131,7 +250,7 @@ Item {
     activeFocusOnTab: true
     Accessible.role: Accessible.Slider
     Accessible.name: k.label || k.spec.label || k.key
-    Accessible.description: k.enabledHere ? k.text(k.value) : "Not on this device"
+    Accessible.description: k.enabledHere ? k.text(k.value) : qsTr("Not on this device")
     Accessible.onIncreaseAction: nudge(1)
     Accessible.onDecreaseAction: nudge(-1)
 }

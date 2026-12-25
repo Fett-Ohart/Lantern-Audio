@@ -21,7 +21,20 @@ Item {
     property var steps: []
     property int next: 0
     property var sizeBefore: [0, 0]
+    property var tabBefore: [0, 0]
     property string simStudio: ""
+    property string twin: ""
+    property string micBefore: ""
+    property int keepRev: 0
+    property real fadeAt: 0
+    property bool fadeMuted: false
+    property bool fadeTick: false
+    property real knobHad: 0
+
+    property string remoteBefore: ""
+    property real twinGain: 0
+    property string fwOwn: ""
+    property string fwSound: ""
     property string simMic: ""
     property string simOld: ""
     property var fwStudio: null
@@ -124,6 +137,7 @@ Item {
         return out
     }
     property string pairCode: ""
+    property string wrongCode: ""
     function step(name, fn) { steps.push({ name: name, fn: fn }) }
     // Wait (up to about 5 seconds) until cond() is true, then check it.
     function waitFor(name, cond, detail, most) {
@@ -160,7 +174,7 @@ Item {
     }
 
     Timer { id: tick; interval: 70; onTriggered: st.runNext() }
-    Timer { interval: 180000; running: true; onTriggered: { st.check("finished in time", false, "the self-test took over 3 minutes"); st.finish() } }
+    Timer { interval: 225000; running: true; onTriggered: { st.check("finished in time", false, "the self-test took over 3 minutes and 45 seconds"); st.finish() } }
 
     function runNext() {
         if (next >= steps.length) { finish(); return }
@@ -178,7 +192,13 @@ Item {
 
     // ---- Mix and Mix Create ----------------------------------------------
     property string simMix: ""
+    // The computer sleeping and waking.
+    property string wakeMic: ""
+    property string ownMic: ""
+    property real ringWas: 0
+    property int wakesBefore: 0
     property var mixBefore: ({})
+    property var mainBefore: ({})
     function deck() { return JSON.parse(MixDeck.state_json(DeviceHub.current_id)) }
     function simState() { return JSON.parse(DeviceHub.sim_mix_state(simMix)) }
     function mixIn(turn, index, value) { return DeviceHub.sim_mix_input(simMix, turn, index, value) }
@@ -206,6 +226,11 @@ Item {
             find("mixturn:3:-").clicked()
             check("then the knob moves only the Stream mix", near(c.stream, Math.round(was * 100 - 5) / 100) && near(c.you, you), was + " " + c.stream + " " + c.you)
             find("mixswitch").clicked()
+            var r = findIn(win.contentItem, "remotebridge")
+            check("a shortcut switches the knobs to the Stream mix", r.act(JSON.stringify({ do: "view", how: "toggle" })) === "ok Stream mix" && deck().stream === true)
+            check("asking for the Stream mix again keeps it", r.act(JSON.stringify({ do: "view", how: "stream" })) === "ok Stream mix" && deck().stream === true)
+            check("and back to Your mix", r.act(JSON.stringify({ do: "view", how: "yours" })) === "ok Your mix" && deck().stream === false)
+            check("the knobs' key is listed", JSON.parse(ShortcutKeys.keys_json).some((k) => k.id === "view" && k.group === "Mix Create"))
             MixState.setLinked(3, true)
             find("mixbutton:3").clicked()
             check("the button under the knob mutes the stream", c.streamMuted === !st.mixBefore.streamMuted[3])
@@ -289,7 +314,7 @@ Item {
         step("", function () { DeviceHub.demo_unplug(DeviceHub.current_id); win.setDemo(false) })
 
         // A simulated Mix Create, through the whole USB path.
-        step("simulated Mix Create", function () { st.simMix = DeviceHub.sim_plug("mixcreate") })
+        step("simulated Mix Create", function () { st.simMix = DeviceHub.sim_plug("mixcreate:forgets") })
         waitFor("a Mix Create is found and stays open", function () { return win.devices.some((d) => d.serial === st.simMix && d.error === "") && simState().open },
                 function () { return JSON.stringify(win.devices) })
         step("", function () { DeviceHub.select(win.devices.find((d) => d.serial === st.simMix).id) })
@@ -311,6 +336,24 @@ Item {
         step("", function () { st.levelBefore = MixState.chans.get(2).you; mixIn(true, 2, 6) })
         waitFor("turning its knob moves the mixer", function () { return near(MixState.chans.get(2).you, Math.round(st.levelBefore * 100 + 6) / 100) },
                 function () { return st.levelBefore + " " + MixState.chans.get(2).you })
+        // Main Out is on the first knob: it turns Main Out in the mix shown.
+        step("", function () { st.mainBefore = MixState.snapshot(); mixIn(true, 0, 3) })
+        waitFor("its first knob turns Main Out, in both mixes while they're linked", function () {
+            return st.mainBefore.linked[0] && near(MixState.chans.get(0).you, Math.round(st.mainBefore.you[0] * 100 + 3) / 100) && near(MixState.chans.get(0).stream, Math.round(st.mainBefore.stream[0] * 100 + 3) / 100)
+        },
+                function () { return st.mainBefore.you[0] + " " + MixState.chans.get(0).you })
+        step("", function () { MixState.setLinked(0, false); mixTap(0) })
+        waitFor("the mix button turns it to the Stream mix", function () { return deck().stream === true })
+        step("", function () { mixIn(true, 0, -2) })
+        waitFor("then the knob turns Main Out in the Stream mix only", function () {
+            return near(MixState.chans.get(0).stream, Math.round(st.mainBefore.stream[0] * 100 + 1) / 100) && near(MixState.chans.get(0).you, Math.round(st.mainBefore.you[0] * 100 + 3) / 100)
+        }, function () { return JSON.stringify([MixState.chans.get(0).you, MixState.chans.get(0).stream]) })
+        step("", function () {
+            mixTap(0)
+            MixState.setLinked(0, st.mainBefore.linked[0])
+            MixState.chans.setProperty(0, "you", st.mainBefore.you[0]); MixState.chans.setProperty(0, "stream", st.mainBefore.stream[0])
+        })
+        waitFor("and back to Your mix", function () { return deck().stream === false })
         step("", function () { mixTap(12 + 2) })
         waitFor("its button mutes, and turns red", function () { return MixState.chans.get(2).streamMuted && closeTo(simState().lights[2], "#ff1018") },
                 function () { return JSON.stringify(simState().lights) })
@@ -321,6 +364,29 @@ Item {
         waitFor("brightness and your own light colours reach it", function () { var s = simState(); return s.brightness === 35 && s.buttons === 2 && closeTo(s.lights[0], "#102030") },
                 function () { return JSON.stringify(simState()) })
         shot("midnight-mix-simulated")
+        // The computer sleeps, and the Mix Create forgets its screen.
+        step("the computer sleeps", function () {
+            st.wakesBefore = DeviceHub.wakes
+            check("the simulated Mix Create forgets its screen and lights", DeviceHub.sim_sleep() === 1)
+            var s = simState()
+            check("it's dark after the sleep", !s.on && s.brightness === 0 && s.buttons === 0 && s.bands.every((b) => closeTo(b, "#000000")), JSON.stringify(s))
+        })
+        waitFor("after waking, its screen, lights and brightness come back by themselves", function () {
+            var s = simState()
+            return DeviceHub.wakes > st.wakesBefore && s.on && s.brightness === 35 && s.buttons === 2 && closeTo(s.lights[0], "#102030")
+                && [0, 1, 2, 3].every((k) => closeTo(s.bands[k], chanColor(4 + k)))
+        }, function () { return JSON.stringify(simState()) })
+        waitFor("it's read again", function () { return !DeviceHub.scanning })
+        step("after the wake", function () {
+            check("nothing is said about a normal wake", DeviceHub.notice === "" && !shown(find("devicenotice")), DeviceHub.notice)
+            check("Settings says it's experimental, with a (?)", find("wakeexperimental") !== null && find("info:wake") !== null
+                  && find("wakenote").text.indexOf("wakes from sleep") > 0)
+            // As src/hub.rs `forgotten` does: quieter stays, the factory
+            // volume or louder goes back to the profile's.
+            check("its help says which headphone volumes stay", find("info:wake").text.indexOf("quieter than your profile") > 0
+                  && find("info:wake").text.indexOf("factory volume, or louder") > 0, find("info:wake").text)
+            check("its own settings stay as they were", near(v("display.brightness"), 35), v("display.brightness"))
+        })
         step("", function () {
             check("the simulated device got no broken pictures", simState().broken === 0 && !simState().locked, JSON.stringify(simState()))
             MixState.chans.setProperty(2, "you", st.mixBefore.you[2]); MixState.chans.setProperty(2, "stream", st.mixBefore.stream[2])
@@ -332,9 +398,47 @@ Item {
         wait()
     }
     property real levelBefore: 0
+    property var setupBefore: []
+    property string recFolder: ""
 
     // ---- the checks -----------------------------------------------------
+    // ---- A translation, or the made-up one that marks every word --------
+    // Goes through the pages and lists words still in English, and words
+    // that don't fit where they are.
+    property var langSeen: ({})
+    function langLook(where) {
+        step(where, function () {
+            function look(it) {
+                if (!it.visible) return
+                if (it.truncated !== undefined && it.text !== undefined && it.width > 0) {
+                    var text = String(it.text)
+                    if (/[A-Za-z]{3}/.test(text) && text.indexOf("\u27e6") < 0 && !st.langSeen["e" + text]) { st.langSeen["e" + text] = 1; say("LANG english  " + where + ": " + text) }
+                    if (it.truncated && !st.langSeen["t" + text]) { st.langSeen["t" + text] = 1; say("LANG cut  " + where + ": " + text) }
+                }
+                for (var i = 0; i < it.children.length; i++) look(it.children[i])
+            }
+            look(root)
+        })
+    }
+    function langSteps() {
+        var pages = ["mixer", "devices", "channel", "mic", "headphones", "routing", "settings", "link"]
+        pages.forEach(function (name, i) {
+            step("", function () { win.page = i })
+            wait(); wait()
+            langLook(name)
+            shot("lang-" + name)
+        })
+        step("", function () { win.page = 0; pageItem(0).tab = 1 })
+        wait(); langLook("mixer routing")
+        step("", function () { win.page = 3; pageItem(3).tab = 1 })
+        wait(); langLook("mic lighting")
+        step("", function () { win.page = 6; find("makereport").clicked(); find("showtour").clicked() })
+        wait(); langLook("tour")
+        step("the translation is in use", function () { check("the translation is in use", find("tour:title").text.indexOf("\u27e6") === 0, find("tour:title").text) })
+    }
+
     function start() {
+        if (diagnostics.lang_check) { langSteps(); tick.start(); return }
         // Starting point
         step("starts with pretend devices", function () {
             var d = win.devices
@@ -437,6 +541,33 @@ Item {
             find("strip:4").open()
             check("the chevron opens that channel on the Channel page", win.page === 2 && MixState.selected === 4, win.page + " " + MixState.selected)
         })
+        step("", function () { win.page = 0 })
+        wait()
+        step("the Mic's strip leads to its knobs", function () {
+            check("only the Mic's strip has the button", shown(findIn(find("strip:1"), "micknobs")) && !shown(findIn(find("strip:2"), "micknobs")))
+            findIn(find("strip:1"), "micknobs").clicked()
+            check("it opens the Mic page's Voice tab", win.page === 3 && st.pageItem(3).tab === 0, win.page)
+        })
+        wait()
+        step("a knob's number box", function () {
+            var k = find("knob:mic.gain")
+            var had = k.value
+            k.setValue(10)
+            k.openTyping()
+            st.knobHad = had
+        })
+        wait(); wait()
+        step("", function () { diagnostics.grab_window("midnight-knob-typing") })
+        wait()
+        step("", function () {
+            var k = find("knob:mic.gain")
+            check("the box opens with the knob's number in it", k.typingOpen && k.typingText === k.text(10), k.typingText)
+            diagnostics.key(Qt.Key_1); diagnostics.key(Qt.Key_5); diagnostics.key(Qt.Key_Return)
+            check("typing a number and Enter sets it", near(k.value, 15), k.value)
+            k.setValue(st.knobHad)
+            win.page = 2
+        })
+        wait()
         wait()
         step("rename a channel", function () {
             var got = MixState.rename(4, "  Browser games  ")
@@ -450,6 +581,47 @@ Item {
             find("chfader:you").moved(0.3)
             check("the Channel page's faders change the same channel as the mixer", near(MixState.chans.get(4).you, 0.3))
             MixState.rename(4, "Browser")
+        })
+        step("a channel's extras", function () {
+            MixState.selected = 2
+            var fx = MixState.fx
+            check("extras start off", fx.limit === false && fx.ch.every((c) => !c.gate && !c.duck && !c.clean && c.eq.every((g) => g === 0)) && MixState.eqPresetOf(2) === 0)
+            var b = find("fx:band0")
+            b.setValue(50)
+            check("an EQ band stops at +6 dB", MixState.fx.ch[2].eq[0] === 6 && b.shows === "+6.0 dB", b.shows)
+            check("and only its own channel changes", MixState.fx.ch[3].eq[0] === 0 && MixState.eqPresetOf(2) < 0)
+            b.nudge(-1)
+            check("half a dB at a time", MixState.fx.ch[2].eq[0] === 5.5)
+            find("fx:preset").activated(2)
+            check("a ready-made EQ goes on", MixState.eqPresetOf(2) === 2 && MixState.fx.ch[2].eq[3] === 4)
+            find("fx:gate").flip(); find("fx:duck").flip(); find("fx:clean").flip()
+            check("background noise comes out of only this channel", MixState.fx.ch[2].clean && !MixState.fx.ch[3].clean)
+            // As the helper does (src/clean.rs, src/fx.rs): every extra's way
+            // stays until the sound devices are off, noise removal's own
+            // part only until the helper starts again with Lantern Audio.
+            var eh = find("info:extras").text, ch = find("info:clean").text
+            check("the panel's help says which delay goes when", eh.indexOf("until the sound devices are turned off in Settings") > 0
+                  && eh.indexOf("Removing background noise adds a little more delay of its own, and that part goes sooner, when Lantern Audio opens again") > 0, eh)
+            check("and noise removal's help says the same of its own part", ch.indexOf("a little later than the other extras do") > 0
+                  && ch.indexOf("That extra bit stays after you turn it off, until Lantern Audio opens again") > 0, ch)
+            check("surround starts off", !MixState.surround && !find("fx:surround").checked && !shown(find("fx:restart")))
+            find("fx:gateAt").setValue(-52); find("fx:duckBy").setValue(100)
+            check("the gate and the dip are kept, within limits", MixState.fx.ch[2].gate && MixState.fx.ch[2].duck && MixState.fx.ch[2].gateAt === -52 && MixState.fx.ch[2].duckBy === 30)
+        })
+        wait()
+        step("", function () { var p = find("channelextras").parent.parent; p.contentY = Math.max(0, p.contentHeight - p.height) })
+        shot("midnight-channel-extras")
+        step("the stream's limiter", function () {
+            MixState.selected = 0
+            find("fx:limit").flip()
+            check("Main Out has the stream's limiter", shown(find("fx:limit")) && !shown(find("fx:gate")) && MixState.fx.limit)
+        })
+        wait()
+        step("", function () {
+            MixState.selected = 1
+            check("the mic's extras stay on the Mic page", !shown(find("fx:limit")) && !shown(find("fx:gate")))
+            var p = find("channelextras").parent.parent
+            p.contentY = 0
         })
         // Typing a name, then picking another channel (the project owner's screen recording,
         // Dec 15 2026): the name stays with the channel it was typed for.
@@ -500,6 +672,34 @@ Item {
             check("a mouse drag reaches the window", diagnostics.drag(p.x, p.y, p.x, p.y - 90, 12))
             check("dragging a dial up turns it up", k.value > v, v + " -> " + k.value)
             check("dragging a dial doesn't scroll the page", fl.contentY === 0, fl.contentY)
+            // Only the distance counts, wherever on the dial the drag starts
+            // (project owner, Dec 25 2026: "linked to the cursor location on
+            // the dial"): right is more too, and so is up from its right edge.
+            k.setValue(8)
+            diagnostics.drag(p.x, p.y, p.x + 40, p.y, 8)
+            check("dragging a dial right turns it up", k.value > 8, k.value)
+            k.setValue(8)
+            diagnostics.drag(p.x + k.size / 2 - 4, p.y, p.x + k.size / 2 - 4, p.y - 40, 8)
+            check("up is more from the dial's right edge too", k.value > 8, k.value)
+            k.setValue(16)
+            diagnostics.drag(p.x, p.y, p.x, p.y - 40, 8)
+            var held = k.value
+            diagnostics.drag(p.x, p.y, p.x, p.y, 1)
+            diagnostics.drag(p.x, p.y, p.x, p.y, 1)
+            check("letting go and clicking again changes nothing", k.value === held && held > 16, held + " -> " + k.value)
+            k.setValue(10)
+            var more = findIn(k, "knobmore"), less = findIn(k, "knobless")
+            var mp = more.mapToItem(null, 10, 10), lp = less.mapToItem(null, 10, 10)
+            diagnostics.drag(mp.x, mp.y, mp.x, mp.y, 1)
+            check("the plus button is one step more", near(k.value, 10 + k.spec.step), k.value)
+            diagnostics.drag(lp.x, lp.y, lp.x, lp.y, 1)
+            diagnostics.drag(lp.x, lp.y, lp.x, lp.y, 1)
+            check("the minus button is one step less", near(k.value, 10 - k.spec.step), k.value)
+            check("a typed number is used", k.typeValue(" 14 dB") && near(k.value, 14), k.value)
+            check("a comma works as a point", near(k.typed("2,5"), 2.5) && near(k.typed("-28"), -28) && near(k.typed("\u22123.5 dB"), -3.5))
+            check("a typed number stays inside the range", k.typeValue("400") && near(k.value, k.spec.max), k.value)
+            check("words are not a number", !k.typeValue("loud") && near(k.value, k.spec.max), k.value)
+            k.setValue(12)
             v = k.value
             diagnostics.wheel(p.x, p.y, -120)
             check("the mouse wheel on a dial turns it", k.value < v, v + " -> " + k.value)
@@ -639,10 +839,18 @@ Item {
         // Sound devices (stage 5), with a pretend PipeWire: the switch in
         // Settings, the restart prompt, the listening device, apps, routing,
         // renames, default outputs, and turning it all off again.
-        step("", function () { win.setDemo(false); win.page = 6 })
+        step("", function () { win.setDemo(false); win.page = 0 })
         waitFor("sound devices start off, with no file written", function () {
             return SoundHub.state === "off" && !SoundHub.enabled && SoundHub.saved_config() === ""
         }, function () { return SoundHub.state + " " + SoundHub.enabled })
+        step("the mixer says the channels are off", function () {
+            check("the mixer says the channels aren't switched on, with a button", shown(find("channelsoff")) && shown(find("channelsoff:on")) && !shown(find("channelsoff:restart")))
+        })
+        shot("midnight-mixer-channels-off")
+        step("", function () { find("channelsoff:on").clicked() })
+        waitFor("that button switches them on and offers the restart", function () { return SoundHub.enabled && SoundHub.saved_config() !== "" && shown(find("channelsoff:restart")) && !shown(find("channelsoff:on")) }, function () { return SoundHub.state })
+        step("", function () { SoundHub.set_enabled_by_user(false); win.page = 6 })
+        waitFor("and off again", function () { return SoundHub.state === "off" && SoundHub.saved_config() === "" }, function () { return SoundHub.state })
         step("sound devices switch", function () {
             check("Settings shows the sound devices switch", shown(find("soundswitch")))
             check("no restart is asked for while nothing changed", !shown(find("soundrestart")))
@@ -667,6 +875,23 @@ Item {
             check("your mix plays on the Beacn headphones by default", SoundHub.listen_on === "alsa_output.usb-Beacn_Studio_LA0001-00.analog-stereo", SoundHub.listen_on)
             var outs = JSON.parse(SoundHub.outputs_json).map((o) => o.label)
             check("the listening device list holds only real outputs", outs.length === 2 && outs.indexOf("Speakers") >= 0 && outs.indexOf("Beacn Studio headphones") >= 0, outs.join(", "))
+        })
+        // (Chat's extras and the limiter were turned on earlier.)
+        waitFor("the channels' extras start working", function () { return SoundHub.extras === "chat,stream" }, function () { return SoundHub.extras })
+        step("", function () { MixState.fx = MixState.plainFx() })
+        waitFor("and none is at work once they're turned off", function () { return SoundHub.extras === "" }, function () { return SoundHub.extras })
+        step("the mixer's mic unplugged", function () {
+            var g = find("micgone")
+            check("nothing is said while the mixer's mic is there", !g.visible && !SoundHub.mic_gone)
+            g.demo = false
+            SoundHub.mic_gone = true
+            check("with only another mic left, it says nobody hears you", shown(find("micgone:text")) && find("micgone:use").text.indexOf("Beacn Studio mic") > 0, find("micgone:use").text)
+        })
+        shot("midnight-mic-gone")
+        step("", function () {
+            find("micgone:use").clicked()
+            check("the other one is used only when picked", !SoundHub.mic_gone && SoundHub.mic_from.indexOf("Beacn_Studio") > 0 && !find("micgone").visible, SoundHub.mic_from)
+            find("micgone").demo = true
         })
         step("second port routing", function () {
             check("the Routing page offers the Studio's second port on either computer", find("routingport").found && find("routingport:out") !== null)
@@ -756,6 +981,325 @@ Item {
             check("the Music strip lists the app", strip.ch.apps.indexOf("Music player") >= 0, JSON.stringify(strip.ch.apps))
         })
         shot("midnight-mixer-apps")
+        step("mixer setups", function () {
+            check("there's one setup to begin with", SoundHub.setup === "Main" && !find("setup:delete").enabled, SoundHub.setups_json)
+            st.setupBefore = [MixState.chans.get(3).you, MixState.chans.get(3).stream]
+            MixState.setLinked(3, false)
+            MixState.setLevel(3, "you", 0.9)
+            find("setup:new").clicked()
+            find("setup:name").text = "main"
+            find("setup:ok").clicked()
+            check("a name that's taken is refused, in plain words", SoundHub.setup === "Main" && find("setups").trouble.indexOf("already") > 0, find("setups").trouble)
+            find("setup:name").text = "Just me"
+        })
+        shot("midnight-mixer-setup-new")
+        step("", function () {
+            find("setup:ok").clicked()
+            check("a new one is a copy, and in use", SoundHub.setup === "Just me" && find("setuppick").count === 2 && near(MixState.chans.get(3).you, 0.9), SoundHub.setups_json)
+            MixState.setLevel(3, "you", 0.2)
+            MixState.toggleMute(3, "stream")
+            find("setuppick").activated(0)
+            check("switching back starts from what's heard now", SoundHub.setup === "Main" && MixState.chans.get(3).you < 0.26 && !MixState.chans.get(3).streamMuted, MixState.chans.get(3).you)
+            find("setuppick").activated(1)
+            check("gone again before it got there: quieter at once", near(MixState.chans.get(3).you, 0.2) && MixState.chans.get(3).streamMuted, MixState.chans.get(3).you)
+            find("setuppick").activated(0)
+        })
+        waitFor("and comes up a little at a time", function () { return near(MixState.chans.get(3).you, 0.9) }, function () { return MixState.chans.get(3).you })
+        step("", function () {
+            find("setuppick").activated(1)
+            find("setuppick").activated(0)
+            const kept = JSON.parse(MixState.settle() || "{}")
+            check("closed on the way up, it's saved where it was going", MixState.chans.get(3).you < 0.26 && near(kept.you[3], 0.9) && kept.gentle && !MixState.glide.running && MixState.settle() === "", JSON.stringify(kept))
+            find("setuppick").activated(1)
+            find("setup:rename").clicked(); find("setup:name").text = "Quiet evening"; find("setup:ok").clicked()
+            check("renamed", SoundHub.setup === "Quiet evening" && find("setups").ask === "", SoundHub.setups_json)
+            find("setup:delete").clicked()
+        })
+        shot("midnight-mixer-setup-delete")
+        step("", function () {
+            find("setup:ok").clicked()
+            check("deleted, and the other one is used", SoundHub.setup === "Main" && find("setuppick").count === 1 && !MixState.chans.get(3).streamMuted, SoundHub.setups_json)
+            MixState.setLevel(3, "you", 0.1)
+        })
+        wait(); wait(); wait()
+        step("", function () {
+            check("a fader moved by hand stays where it's put", near(MixState.chans.get(3).you, 0.1), MixState.chans.get(3).you)
+            MixState.chans.setProperty(3, "you", st.setupBefore[0]); MixState.chans.setProperty(3, "stream", st.setupBefore[1])
+            MixState.setLinked(3, true)
+            find("fademutes").flip()
+            check("fading mutes can be turned on", SoundHub.fade)
+            MixState.toggleMute(3, "you"); MixState.toggleMute(3, "you")
+            find("fademutes").flip()
+            check("and off", !SoundHub.fade)
+        })
+        // "Crossfade when I switch mixer setups" (off by default).
+        step("crossfading setups", function () {
+            check("the crossfade is offered in Settings, off by default", find("crossfade") !== null && SoundHub.enabled && !SoundHub.crossfade)
+            find("crossfade").flip()
+            check("and can be turned on", SoundHub.crossfade)
+            MixState.setOneLevel(3, "you", 0.3)
+            MixState.addSetup("Fade test")
+            MixState.setOneLevel(3, "you", 0.5)
+            MixState.switchSetup("Main")
+            const v = MixState.chans.get(3).you
+            check("switching goes down over a few steps, not at once", MixState.fader.running && v < 0.5 && v > 0.35, v)
+        })
+        waitFor("and gets there", function () { return !MixState.fader.running && near(MixState.chans.get(3).you, 0.3) }, function () { return MixState.chans.get(3).you })
+        step("", function () {
+            MixState.switchSetup("Fade test")
+            const v = MixState.chans.get(3).you
+            check("going back comes up a step at a time", MixState.fader.running && v <= 0.3 + 0.051, v)
+            st.fadeAt = v
+        })
+        waitFor("each step only a little louder", function () { const v = MixState.chans.get(3).you; return v > st.fadeAt && v <= st.fadeAt + 0.051 },
+                function () { return st.fadeAt + " " + MixState.chans.get(3).you })
+        waitFor("up to where that setup had it", function () { return !MixState.fader.running && near(MixState.chans.get(3).you, 0.5) }, function () { return MixState.chans.get(3).you })
+        // A mute or tick changed while it glides (by hand, a knob, a key or
+        // another program) wins, and the next step doesn't undo it.
+        step("", function () {
+            MixState.switchSetup("Main")
+            st.fadeMuted = MixState.chans.get(4).streamMuted
+            MixState.toggleMute(4, "stream")
+            MixState.setRouted(4, 6, !MixState.routed(4, 6))
+            st.fadeTick = MixState.routed(4, 6)
+        })
+        wait(); wait()
+        step("", function () {
+            check("a mute changed while it glides isn't undone", MixState.chans.get(4).streamMuted === !st.fadeMuted && MixState.routed(4, 6) === st.fadeTick)
+        })
+        waitFor("and it still gets there, keeping the mute", function () { return !MixState.fader.running && near(MixState.chans.get(3).you, 0.3) },
+                function () { return MixState.chans.get(3).you })
+        step("", function () {
+            check("the mute and tick are still as they were put", MixState.chans.get(4).streamMuted === !st.fadeMuted && MixState.routed(4, 6) === st.fadeTick)
+            MixState.toggleMute(4, "stream")
+            MixState.setRouted(4, 6, !st.fadeTick)
+            // (From here, on to the other setup.)
+            MixState.switchSetup("Fade test")
+            const kept = JSON.parse(MixState.meant())
+            check("a setup half way there is kept where it was going", MixState.fader.running && near(kept.you[3], 0.5) && !near(MixState.chans.get(3).you, 0.5), kept.you[3])
+        })
+        step("", function () { MixState.setOneLevel(3, "you", 0.6) })
+        wait(); wait(); wait()
+        step("", function () {
+            check("a fader moved by hand while it glides stays put", !MixState.fader.running && near(MixState.chans.get(3).you, 0.6), MixState.chans.get(3).you)
+            MixState.deleteSetup()
+            check("deleting a setup crossfades too", MixState.fader.running && SoundHub.setup === "Main", SoundHub.setup)
+        })
+        waitFor("to the setup left", function () { return !MixState.fader.running && SoundHub.setup === "Main" && near(MixState.chans.get(3).you, 0.3) },
+                function () { return SoundHub.setup + " " + MixState.chans.get(3).you })
+        step("the sound extras are marked experimental", function () {
+            const tags = ["extras", "channels", "inputs", "addchannel", "setups", "record", "replay", "pads", "miclevellock", "soundextras"]
+            const missing = tags.filter((n) => { const x = find("exp:" + n); return x === null || x.children[0].text !== "Experimental" })
+            check("each sound extra has its Experimental tag", missing.length === 0, missing.join(" "))
+            // Its sentence on a line of its own, wrapping inside the panel.
+            const spill = ["extras", "pads", "soundextras"].filter((n) => { const x = find("expnote:" + n)
+                return x === null || x.wrapMode !== Text.WordWrap || x.width <= 0 || x.width > x.parent.width + 0.5 || x.contentWidth > x.width + 0.5 })
+            check("their notes wrap inside their panels", spill.length === 0, spill.join(" "))
+            check("the mixer setups say so too", shown(find("exp:setups")))
+        })
+        step("", function () {
+            find("crossfade").flip()
+            check("the crossfade turns off", !SoundHub.crossfade && find("setuppick").count === 1)
+            MixState.chans.setProperty(3, "you", st.setupBefore[0])
+        })
+        step("add and take away channels", function () {
+            st.levelBefore = MixState.chans.get(3).you
+            MixState.selected = 0
+            check("Main Out and Mic always stay", !shown(find("addchannel")) && !find("removechannel").parent.visible)
+            MixState.setGone(1, true)
+            check("not even when asked", MixState.here.length === 9)
+            var music = MixState.liveApps.find((a) => a.name === "Music player")
+            check("an app is on Music", music.channel === 3)
+            MixState.selected = 3
+            find("removechannel").clicked()
+            check("a channel goes off the mixer", MixState.gone[3] && MixState.selected === 0 && !shown(find("strip:3")) && shown(find("addchannel")) && shown(find("addchannel:3")) && !shown(find("addchannel:4")))
+            check("off the knobs and the lists too", MixState.knobs.indexOf(3) < 0 && MixState.deck.indexOf(3) >= 0 && MixState.places.length === 6)
+        })
+        waitFor("its app moves to System, and a restart is asked for", function () { return SoundHub.rename_pending && MixState.liveApps.find((a) => a.name === "Music player").channel === 6 },
+                function () { return SoundHub.rename_pending + " " + SoundHub.apps_json })
+        shot("midnight-mixer-channel-gone")
+        step("", function () {
+            var i = MixState.liveApps.findIndex((a) => a.name === "Voice chat")
+            find("appchannel:" + i).activated(1)
+        })
+        waitFor("the app list still moves apps to the right channel", function () { return MixState.liveAppNames[4].indexOf("Voice chat") >= 0 }, function () { return SoundHub.apps_json })
+        step("", function () {
+            SoundHub.forget_app(MixState.liveApps.find((a) => a.name === "Voice chat").id)
+            check("the mixer offers the restart", shown(find("channelrestart")))
+            find("channelrestart:now").clicked()
+        })
+        waitFor("after the restart nothing is left to do", function () { return SoundHub.state === "on" && !SoundHub.rename_pending }, function () { return SoundHub.state + " " + SoundHub.rename_pending })
+        step("", function () {
+            find("addchannel:3").clicked()
+            check("adding it brings its settings back", !MixState.gone[3] && near(MixState.chans.get(3).you, st.levelBefore) && shown(find("strip:3")) && !shown(find("addchannel")))
+        })
+        waitFor("which asks for a restart too", function () { return SoundHub.rename_pending }, function () { return SoundHub.rename_pending })
+        step("", function () { SoundHub.restart_sound() })
+        waitFor("and then its app is back on it", function () { return SoundHub.state === "on" && !SoundHub.rename_pending && MixState.liveAppNames[3].indexOf("Music player") >= 0 }, function () { return SoundHub.state + " " + SoundHub.apps_json })
+        step("surround sound", function () {
+            win.page = 2
+            MixState.selected = 5
+            var s = find("fx:surround")
+            s.flip()
+            check("surround goes on for this channel", MixState.surround && MixState.surroundAt === 5 && s.checked)
+            MixState.selected = 4
+            check("and only this one", !s.checked)
+            MixState.selected = 5
+        })
+        waitFor("which asks for a restart, right there", function () { return shown(find("fx:restart")) }, function () { return SoundHub.rename_pending + " " + SoundHub.state })
+        step("", function () { var p = find("channelextras").parent.parent; p.contentY = Math.max(0, p.contentHeight - p.height) })
+        shot("midnight-channel-surround")
+        step("", function () { find("fx:restart:now").clicked() })
+        waitFor("and works after it", function () { return SoundHub.state === "on" && !SoundHub.rename_pending && SoundHub.extras === "surround" }, function () { return SoundHub.state + " " + SoundHub.rename_pending + " " + SoundHub.extras })
+        // With "Keep putting them back" on too, the person picking the
+        // surround output as the computer's output is left alone; something
+        // else picking the speakers still isn't.
+        step("keeping the defaults with surround on", function () {
+            SoundHub.set_default_outputs_by_user(true)
+            SoundHub.set_keep_defaults_by_user(true)
+            check("the help for keeping the defaults says Surround is left alone", find("info:keepdefaults").text.indexOf("Surround (Lantern Audio), while it's on") > 0, find("info:keepdefaults").text)
+        })
+        waitFor("the System channel is the output", function () { return SoundHub.keep_defaults && SoundHub.default_output() === "lantern_audio.channel.system" },
+                function () { return SoundHub.default_output() })
+        step("", function () { SoundHub.selftest_outside_default(false, "lantern_audio.surround") })
+        waitFor("the person picks Surround as the computer's output", function () { return SoundHub.default_output() === "lantern_audio.surround" },
+                function () { return SoundHub.default_output() })
+        // A report after a look asked for now comes after anything done about
+        // the change.
+        step("", function () { st.keepRev = SoundHub.revision; SoundHub.selftest_look() })
+        waitFor("it isn't put back, and nothing is said", function () {
+            return SoundHub.revision >= st.keepRev + 1 && SoundHub.default_output() === "lantern_audio.surround" && SoundHub.problem === ""
+        }, function () { return SoundHub.default_output() + " " + SoundHub.problem }, 140)
+        step("", function () { SoundHub.selftest_outside_default(false, "alsa_output.pci-0000_00_1f.3.analog-stereo") })
+        waitFor("but the speakers picked by something else still give way to System", function () { return SoundHub.default_output() === "lantern_audio.channel.system" },
+                function () { return SoundHub.default_output() }, 140)
+        step("", function () { SoundHub.set_keep_defaults_by_user(false); SoundHub.set_default_outputs_by_user(false) })
+        waitFor("both off again, the speakers are back", function () {
+            return !SoundHub.keep_defaults && !SoundHub.default_outputs && SoundHub.default_output() === "alsa_output.pci-0000_00_1f.3.analog-stereo"
+        }, function () { return SoundHub.default_output() })
+        step("", function () {
+            check("the device file has the 7.1 output", SoundHub.saved_config().indexOf("Surround (Lantern Audio)") > 0)
+            check("nothing more is asked", !shown(find("fx:restart")))
+            MixState.setGone(5, true)
+            check("with its channel gone it plays on System", MixState.surround && MixState.surroundAt === 6)
+            MixState.setGone(5, false)
+            MixState.selected = 5
+            find("fx:surround").flip()
+            check("off again", !MixState.surround)
+        })
+        waitFor("which asks too", function () { return SoundHub.rename_pending && SoundHub.extras === "" }, function () { return SoundHub.rename_pending + " " + SoundHub.extras })
+        step("", function () { SoundHub.restart_sound() })
+        waitFor("and then the output is gone", function () { return SoundHub.state === "on" && !SoundHub.rename_pending && SoundHub.saved_config().indexOf("Surround (Lantern Audio)") < 0 }, function () { return SoundHub.state + " " + SoundHub.rename_pending })
+        step("an input on a channel", function () {
+            win.page = 2
+            MixState.selected = 7
+            st.levelBefore = MixState.chans.get(7).you
+            var p = find("inputpick")
+            check("the capture card is offered", p.enabled && p.model.length === 2 && p.currentIndex === 0, JSON.stringify(p.model))
+            p.activated(1)
+            check("it's picked, and starts from silent", MixState.inputOf(7).indexOf("Capture_Card") > 0 && p.currentIndex === 1 && MixState.chans.get(7).you < 0.06, SoundHub.inputs_json)
+        })
+        waitFor("coming up a little at a time", function () { return near(MixState.chans.get(7).you, st.levelBefore) }, function () { return MixState.chans.get(7).you })
+        shot("midnight-channel-input")
+        step("", function () {
+            check("an input that isn't there can't be picked", !SoundHub.pick_input(8, "alsa_input.nothing") && !SoundHub.pick_input(1, MixState.inputOf(7)))
+            check("one input is on one channel", SoundHub.pick_input(8, MixState.inputOf(7)) && MixState.inputOf(7) === "" && MixState.inputOf(8) !== "")
+            MixState.pickInput(8, "")
+            check("and let go of", MixState.inputs.picked.length === 0)
+            win.page = 0
+            MixState.selected = 1
+        })
+        step("record channels", function () {
+            win.page = 8
+            check("nothing records by itself", !Recording.recording && !Recording.replaying && !shown(findIn(win.contentItem, "recbadge")) && Recording.folder === "")
+            check("a channel can be left out", find("recordpick:2").checked && !find("recordpick:0").checked)
+            find("recordpick:2").flip()
+            find("record:go").clicked()
+        })
+        waitFor("it records, and every page shows it", function () { return Recording.seconds >= 1 && shown(findIn(win.contentItem, "recbadge")) && find("record:go").text === "Stop recording" }, function () { return Recording.recording + " " + Recording.seconds + " " + Recording.problem })
+        shot("midnight-recording")
+        step("", function () {
+            check("the tray says so too", win.trayToggleText.indexOf("Hide") === 0 && Recording.folder.indexOf("Recordings") > 0 && shown(find("record:where")), Recording.folder)
+            check("what's picked can't change in the middle", !find("recordpick:2").parent.enabled)
+            find("record:go").clicked()
+        })
+        waitFor("and stops", function () { return !Recording.recording && !shown(findIn(win.contentItem, "recbadge")) }, function () { return Recording.recording })
+        step("instant replay", function () {
+            find("recordpick:2").flip()
+            check("there's nothing to save while it's off", !find("replay:save").enabled && !Recording.save_replay("2026-01-01"))
+            find("replay:on").flip()
+        })
+        waitFor("the replay fills", function () { return Recording.held >= 1 && find("replay:save").enabled && shown(findIn(win.contentItem, "recbadge")) }, function () { return Recording.held + " " + Recording.problem })
+        step("", function () { st.recFolder = Recording.folder; find("replay:save").clicked() })
+        waitFor("saving it says where", function () { return Recording.folder.indexOf("Replays") > 0 && Recording.problem === "" }, function () { return Recording.folder + " " + Recording.problem })
+        step("sound buttons", function () {
+            find("replay:on").flip()
+            check("only sound files go on a button", !Recording.use_sound(0, "/etc/passwd") && shown(find("record:problem")) && find("pad:0").empty)
+            check("one that's there does", Recording.use_sound(0, st.recFolder + "/Music.wav") && find("pad:0").it.name === "Music" && !shown(find("record:problem")), Recording.problem)
+            find("pad:0").pressed()
+            check("pressing plays it", Recording.playing === "10000000" && find("pad:0").playing && find("pads:stop").enabled)
+            find("pad:0").pressed()
+            check("pressing again stops it", Recording.playing === "00000000")
+            find("pad:0").change()
+            find("pads:db").setValue(-20)
+            Recording.name_sound(0, "Tada")
+            check("its name and volume can be changed", shown(find("pads:change")) && find("pad:0").it.name === "Tada" && find("pads:db").value === -20)
+        })
+        waitFor("the replay is forgotten", function () { return !Recording.replaying && !shown(findIn(win.contentItem, "recbadge")) }, function () { return Recording.replaying })
+        step("", function () { find("recordpage").contentY = Math.max(0, find("recordpage").contentHeight - find("recordpage").height) })
+        shot("midnight-sound-buttons")
+        step("", function () {
+            find("pads:clear").clicked()
+            check("a sound can be taken off", find("pad:0").empty && !shown(find("pads:change")))
+            check("a bleep covers a live mic", find("bleep").enabled && SoundHub.bleep(0, true) && SoundHub.bleeping)
+        })
+        waitFor("the mic's own sound is muted for others meanwhile", function () { return SoundHub.mic_heard_now() === 0 }, function () { return SoundHub.mic_heard_now() })
+        step("", function () {
+            SoundHub.bleep(2, true)
+            SoundHub.bleep(2, false)
+            check("a shortcut's end never cuts short a held button", SoundHub.bleeping && find("recordpage").mutes() === 2, find("recordpage").mutes())
+            MixState.toggleMute(0, "stream")
+            check("the stream muted on Main Out is said on the page", shown(find("record:note")) && find("recordpage").mutes() === 1022, find("recordpage").mutes())
+            MixState.toggleMute(0, "stream")
+            check("and gone after", !shown(find("record:note")))
+            SoundHub.bleep(0, false)
+        })
+        waitFor("and comes back after", function () { return !SoundHub.bleeping && SoundHub.mic_heard_now() > 0 }, function () { return SoundHub.mic_heard_now() })
+        step("", function () {
+            find("recordpage").contentY = 0
+            win.page = 0
+            Recording.finish()
+        })
+        step("sorting apps", function () {
+            check("sorting starts off", !SoundHub.sort_apps && MixState.liveAppNames[2].length === 0)
+            find("sortapps").flip()
+            check("the switch turns it on", SoundHub.sort_apps)
+        })
+        waitFor("voice chat and the browser go to their channels", function () { return MixState.liveAppNames[2].indexOf("Voice chat") >= 0 && MixState.liveAppNames[4].indexOf("Web browser") >= 0 },
+                function () { return SoundHub.apps_json })
+        step("", function () {
+            check("an app moved by hand stays put", MixState.liveAppNames[3].indexOf("Music player") >= 0, SoundHub.apps_json)
+            var chat = MixState.liveApps.find((a) => a.name === "Voice chat"), web = MixState.liveApps.find((a) => a.name === "Web browser")
+            check("sorted apps can be taken out", SoundHub.forget_app(chat.id) && SoundHub.forget_app(web.id))
+        })
+        waitFor("and aren't sorted straight back in", function () { return MixState.liveAppNames[2].length === 0 && MixState.liveAppNames[4].length === 0 },
+                function () { return SoundHub.apps_json })
+        wait(); wait(); wait()
+        step("", function () {
+            check("still out a moment later", MixState.liveAppNames[2].length === 0)
+            find("sortapps").flip()
+            check("off again", !SoundHub.sort_apps)
+            find("miclevellock").flip()
+            check("the mic's level can be kept", SoundHub.mic_level_lock)
+            find("miclevellock").flip()
+            check("and let go of", !SoundHub.mic_level_lock)
+            var g = Qt.createQmlObject("import LanternAudio; VoiceGuide { width: 200 }", win.contentItem)
+            var words = [g.word]
+            for (var l of [0, 0.5, 0.8, 0.95]) { g.level = l; words.push(g.word) }
+            g.muted = true; words.push(g.word)
+            check("the voice guide says quiet, good and too loud", words.join() === ",wait,quiet,good,loud,", words.join())
+            g.destroy()
+        })
 
         // Routing ticks, renames and faders reach the device file and PipeWire.
         step("routing reaches the sound devices", function () {
@@ -794,7 +1338,51 @@ Item {
         step("", function () { find("defaultoutputs").flip() })
         waitFor("turning it off puts back the output there was before", function () { return !SoundHub.default_outputs && SoundHub.default_output() === "alsa_output.pci-0000_00_1f.3.analog-stereo" },
                 function () { return SoundHub.default_output() })
-        step("", function () { find("defaultoutputs").flip() })
+        step("default mic", function () {
+            st.micBefore = SoundHub.default_mic_now()
+            find("defaultmic").flip()
+        })
+        waitFor("the Voice chat mix can be the default mic", function () { return SoundHub.default_mic && SoundHub.default_mic_now() === "lantern_audio.mic.voicechat" },
+                function () { return SoundHub.default_mic_now() })
+        step("", function () { find("defaultmic").flip() })
+        waitFor("and the mic from before comes back", function () { return !SoundHub.default_mic && st.micBefore !== "" && SoundHub.default_mic_now() === st.micBefore },
+                function () { return SoundHub.default_mic_now() })
+        step("", function () {
+            check("with nothing to put back, keeping the defaults is dimmed", !SoundHub.default_outputs && !SoundHub.default_mic && !find("keepdefaults").enabled && !shown(find("keepdefaults:idle")),
+                  SoundHub.default_outputs + " " + SoundHub.default_mic + " " + find("keepdefaults").enabled)
+            SoundHub.set_keep_defaults_by_user(true)
+            check("and if it's on, it says it does nothing now", shown(find("keepdefaults:idle")))
+            check("and it can still be turned off", find("keepdefaults").enabled)
+            find("keepdefaults").flip()
+            check("off, nothing is said", !SoundHub.keep_defaults && !shown(find("keepdefaults:idle")) && !find("keepdefaults").enabled)
+        })
+        step("", function () { find("defaultoutputs").flip(); find("defaultmic").flip() })
+        waitFor("on again for the next check", function () { return SoundHub.default_output() === "lantern_audio.channel.system" })
+        // "Keep putting them back" (off by default).
+        step("keeping the defaults", function () {
+            check("keeping the defaults is offered, off by default", shown(find("keepdefaults")) && find("keepdefaults").enabled && !SoundHub.keep_defaults)
+            check("an app or the desktop can change the default", SoundHub.selftest_outside_default(false, "alsa_output.pci-0000_00_1f.3.analog-stereo"))
+        })
+        waitFor("with it off, another default is left alone", function () { return SoundHub.default_output() === "alsa_output.pci-0000_00_1f.3.analog-stereo" },
+                function () { return SoundHub.default_output() })
+        // A report after a look asked for now comes after anything that was
+        // done about the change (put back, wrongly): enough to see it stays.
+        step("", function () { st.keepRev = SoundHub.revision; SoundHub.selftest_look() })
+        waitFor("and stays", function () { return SoundHub.revision >= st.keepRev + 1 && SoundHub.default_output() === "alsa_output.pci-0000_00_1f.3.analog-stereo" },
+                function () { return SoundHub.default_output() }, 140)
+        step("", function () { find("keepdefaults").flip(); check("it can be turned on", SoundHub.keep_defaults) })
+        waitFor("turned on, the System channel comes back by itself", function () { return SoundHub.default_output() === "lantern_audio.channel.system" },
+                function () { return SoundHub.default_output() }, 140)
+        step("", function () { SoundHub.selftest_outside_default(true, "alsa_input.usb-Beacn_Studio_LA0001-00.Link__Line1__source") })
+        waitFor("and so does the Voice chat mic, never the Link mic", function () { return SoundHub.default_mic_now() === "lantern_audio.mic.voicechat" },
+                function () { return SoundHub.default_mic_now() }, 140)
+        step("", function () { find("keepdefaults").flip(); SoundHub.selftest_outside_default(false, "alsa_output.pci-0000_00_1f.3.analog-stereo") })
+        waitFor("turned off again, it stops", function () { return !SoundHub.keep_defaults && SoundHub.default_output() === "alsa_output.pci-0000_00_1f.3.analog-stereo" },
+                function () { return SoundHub.default_output() })
+        step("", function () { st.keepRev = SoundHub.revision; SoundHub.selftest_look() })
+        waitFor("and leaves it be", function () { return SoundHub.revision >= st.keepRev + 1 && SoundHub.default_output() === "alsa_output.pci-0000_00_1f.3.analog-stereo" && SoundHub.problem === "" },
+                function () { return SoundHub.default_output() + " " + SoundHub.problem }, 140)
+        step("", function () { find("defaultoutputs").flip(); find("defaultoutputs").flip() })
         waitFor("on again for the next check", function () { return SoundHub.default_output() === "lantern_audio.channel.system" })
         step("turn sound devices off", function () {
             find("soundswitch").flip()
@@ -803,6 +1391,7 @@ Item {
         })
         waitFor("turning sound devices off puts back the default output", function () { return SoundHub.default_output() === "alsa_output.pci-0000_00_1f.3.analog-stereo" },
                 function () { return SoundHub.default_output() })
+        waitFor("and the default mic", function () { return !SoundHub.default_mic && SoundHub.default_mic_now() === st.micBefore }, function () { return SoundHub.default_mic_now() })
         waitFor("a restart is offered to remove the channels", function () { return SoundHub.state === "restart" && shown(find("soundrestart")) })
         step("", function () { SoundHub.restart_sound() })
         waitFor("after the restart the channels are gone", function () { return SoundHub.state === "off" && MixState.liveAppNames[3].length === 0 },
@@ -872,8 +1461,13 @@ Item {
         })
         waitFor("a wrong code is refused and explained", function () { LinkHub.refresh(); return shown(find("linknote")) && find("linknote").text.indexOf("doesn't match") >= 0 },
                 function () { return find("linknote").text })
-        step("link right code", function () {
+        step("link code used up", function () {
             check("a wrong code pairs nothing", st.link().other.state !== "paired" && st.link().other.otherSide !== "paired")
+            check("a code is good for one try: it's gone, and Pair is offered again", st.link().other.code === "" && !shown(find("linkcodefield")) && shown(find("linkask")))
+            find("linkask").clicked()
+        })
+        waitFor("pressing Pair again shows a new code", function () { LinkHub.refresh(); return st.link().other.state === "waiting" && st.link().other.code !== "" && shown(find("linkcodefield")) })
+        step("link right code", function () {
             var code = st.link().other.code
             find("linkcodefield").text = code.substring(0, 3) + " " + code.substring(3)
             find("linkpair").clicked()
@@ -1095,7 +1689,25 @@ Item {
             st.pairCode = code
         })
         waitFor("this PC is asked to type the code", function () { LinkHub.live_refresh(); return shown(find("livecodefield:Streaming PC (pretend)")) }, function () { return LinkHub.live_json })
-        step("", function () {
+        step("link home not now", function () {
+            check("Not now is offered beside the code box", shown(find("livenotnow:Streaming PC (pretend)")))
+            find("livenotnow:Streaming PC (pretend)").clicked()
+            check("Not now takes the question away", !shown(find("livecodefield:Streaming PC (pretend)")) && shown(find("livepair:Streaming PC (pretend)")), LinkHub.live_json)
+            st.pairCode = LinkHub.live_test_partner_asks()
+        })
+        waitFor("a new ask is shown again", function () { LinkHub.live_refresh(); return shown(find("livecodefield:Streaming PC (pretend)")) }, function () { return LinkHub.live_json })
+        step("link home wrong code", function () {
+            st.wrongCode = st.pairCode === "314159" ? "271828" : "314159"
+            find("livecodefield:Streaming PC (pretend)").text = st.wrongCode
+            find("livetyped:Streaming PC (pretend)").clicked()
+        })
+        waitFor("a wrong code ends the pairing and says how to go on", function () { LinkHub.live_refresh(); return !shown(find("livecodefield:Streaming PC (pretend)")) && JSON.parse(LinkHub.live_json).note.indexOf("good for one try") > 0 }, function () { return LinkHub.live_json })
+        step("", function () { st.pairCode = LinkHub.live_test_partner_asks() })
+        waitFor("the next code is asked for", function () { LinkHub.live_refresh(); return shown(find("livecodefield:Streaming PC (pretend)")) }, function () { return LinkHub.live_json })
+        step("link home used code", function () {
+            find("livecodefield:Streaming PC (pretend)").text = st.wrongCode
+            find("livetyped:Streaming PC (pretend)").clicked()
+            check("a code typed before isn't sent again, and the page says so", LinkHub.live_error.indexOf("tried already") > 0 && shown(find("livecodefield:Streaming PC (pretend)")), LinkHub.live_error)
             find("livecodefield:Streaming PC (pretend)").text = st.pairCode
             find("livetyped:Streaming PC (pretend)").clicked()
         })
@@ -1116,6 +1728,24 @@ Item {
             find("liveway:Streaming PC (pretend):both").clicked()
             find("liveshow:Streaming PC (pretend)").clicked()
             check("Show shows the address", shown(find("liveaddress:Streaming PC (pretend)")) && find("liveaddress:Streaming PC (pretend)").text.indexOf("127.0.0.1:") === 0, find("liveaddress:Streaming PC (pretend)").text)
+        })
+        step("link home mutes", function () {
+            check("Link starts unmuted", !LinkHub.live_send_muted && !LinkHub.live_receive_muted && !shown(find("livemuted")) && shown(find("livemutesend")))
+            find("livemutesend").clicked()
+            check("sending can be muted for every PC", LinkHub.live_send_muted && JSON.parse(LinkHub.live_json).sendMuted === true && shown(find("livemuted"))
+                  && find("livemuted").text.indexOf("Sending is muted") === 0 && find("livemutesend").text === "Unmute what this PC sends", find("livemuted").text)
+            check("and that's saved, to stay muted after a restart", st.settings.link_send_muted && diagnostics.saved_settings().indexOf("\"link_send_muted\": true") >= 0)
+            find("livemutereceive").clicked()
+            check("playing too, and it says both", LinkHub.live_receive_muted && JSON.parse(LinkHub.live_json).receiveMuted === true && find("livemuted").text.indexOf("both ways") > 0)
+            var r = findIn(win.contentItem, "remotebridge")
+            check("a shortcut can unmute it", r.act(JSON.stringify({ do: "link", how: "unmute", way: "send" })) === "ok Unmuted" && !LinkHub.live_send_muted
+                  && JSON.parse(LinkHub.live_json).sendMuted === false && find("livemuted").text.indexOf("Playing is muted") === 0)
+            check("muting twice stays muted", r.act(JSON.stringify({ do: "link", how: "mute", way: "receive" })) === "ok Muted" && LinkHub.live_receive_muted)
+            find("livemutereceive").clicked()
+            check("unmuted both ways", !LinkHub.live_receive_muted && !shown(find("livemuted")) && !st.settings.link_receive_muted
+                  && diagnostics.saved_settings().indexOf("\"link_receive_muted\": false") >= 0)
+            check("the Link keys are listed", ["linksend", "linkreceive"].every((id) => JSON.parse(ShortcutKeys.keys_json).some((k) => k.id === id && k.group === "Lantern Link")))
+            check("nothing else is turned down", r.act(JSON.stringify({ do: "link", how: "mute", way: "both" })).indexOf("no ") === 0 && !LinkHub.live_send_muted)
         })
         step("link home hide", function () {
             find("liveshow:Streaming PC (pretend)").clicked()
@@ -1142,6 +1772,24 @@ Item {
             find("livenamefield").text = ""
             find("livenamesave").clicked()
             check("an empty name goes back to the neutral one", st.settings.link_pc_name === "")
+        })
+        step("link home: a damaged key", function () {
+            check("no new key is offered while the key works", !shown(find("livenewkey")) && !LinkHub.live_new_key())
+            find("livetoggle").flip()
+            check("(the key is damaged for this test)", LinkHub.live_test_damage_key())
+            find("livetoggle").flip()
+            check("a damaged key stops Link and says so", !LinkHub.live_running && LinkHub.live_error.indexOf("damaged") > 0, LinkHub.live_error)
+            check("a new key is offered", shown(find("livenewkey")) && !shown(find("livenewkeyask")))
+            find("livenewkey").clicked()
+            check("it asks first and says to pair again", shown(find("livenewkeyask")) && !LinkHub.live_running)
+        })
+        shot("midnight-link-new-key")
+        step("link home: a new key", function () {
+            find("livenewkeyno").clicked()
+            check("Not now changes nothing", LinkHub.live_key_damaged && !shown(find("livenewkeyask")))
+            find("livenewkey").clicked()
+            find("livenewkeyyes").clicked()
+            check("a yes makes the key and Link starts", LinkHub.live_running && !LinkHub.live_key_damaged && LinkHub.live_error === "", LinkHub.live_error)
         })
         waitFor("and other PCs see that again", function () { LinkHub.live_refresh(); return find("livethispc").text === "Gaming PC (pretend)" }, function () { return find("livethispc").text })
         // A PC in another home, with a pretend router that lets Link in.
@@ -1190,6 +1838,14 @@ Item {
             check("Mic page is ready with a pretend Mic", !shown(findIn(st.pageItem(3), "emptystate")))
             var k = find("knob:mic.gain")
             check("gain knob writes the setting", k.setValue(16) && near(v("mic.gain"), 16), v("mic.gain"))
+            k.setValue(15.4)
+            check("there is a starting point for a Mic", shown(find("startpoint:lantern")) && !shown(find("startpoint:undo")))
+            var hadMonitor = v("headphones.monitor"), hadThr = v("compressor.threshold")
+            find("startpoint:lantern").clicked()
+            check("Lantern's starting point is put on", near(v("mic.gain"), 16) && near(v("compressor.threshold"), -28) && near(v("mic.output_gain"), 5), v("mic.gain") + " " + v("compressor.threshold"))
+            check("and one press takes it back", shown(find("startpoint:undo")))
+            find("startpoint:undo").clicked()
+            check("everything is as it was before", near(v("compressor.threshold"), hadThr) && near(v("mic.output_gain"), 0) && !shown(find("startpoint:undo")), v("compressor.threshold"))
             k.setValue(15.4)
             check("knob values snap to the setting's steps", near(v("mic.gain"), 15), v("mic.gain"))
             check("the Mic's gain range is the Mic's own", k.spec.min === 3 && k.spec.max === 20, JSON.stringify(k.spec))
@@ -1257,8 +1913,24 @@ Item {
             if (fl) fl.contentY = 0
         })
         step("lighting", function () {
+            st.tabBefore = [win.page, st.pageItem(3).tab]
+            win.page = 3; st.pageItem(3).tab = 1
             find("choice:light.mode").choose(4)
             check("light style can be changed", near(v("light.mode"), 4) && find("lightring").s.mode === "Meter up", find("lightring").s.mode)
+            const color2Before = v("light.color2")
+            DeviceHub.set_value("light.color2", v("light.color1"))
+            check("two equal colours are pointed out", shown(find("light:same")))
+            DeviceHub.set_value("light.color2", color2Before)
+            check("and not when they differ", !shown(find("light:same")))
+            check("keeping the lights on is offered, off by default", shown(find("miclights")) && !SoundHub.mic_lights)
+            find("miclights").flip()
+            check("it can be turned on", SoundHub.mic_lights)
+            find("miclights").flip()
+            check("and off", !SoundHub.mic_lights)
+            check("a voice style shows its knobs", shown(find("knob:light.meter_sensitivity")) && shown(find("light:about")))
+            find("choice:light.mode").choose(1)
+            check("a rainbow doesn't ask for colours or a voice", !shown(find("swatches:light.color1")) && !shown(find("knob:light.meter_sensitivity")) && shown(find("knob:light.speed")))
+            find("choice:light.mode").choose(4)
             check("the Mic has its eight light styles", find("lightring").modes.length === 8)
             find("choice:light.mute_mode").choose(2)
             DeviceHub.set_value("mic.mute", 1)
@@ -1268,6 +1940,7 @@ Item {
             find("swatches:light.color1").pick(0xffb547)
             check("light colour can be picked", near(v("light.color1"), 0xffb547))
             check("an impossible colour is refused", !DeviceHub.set_value("light.color1", 0x1000000))
+            st.pageItem(3).tab = st.tabBefore[1]; win.page = st.tabBefore[0]
         })
 
         // Studio-only parts
@@ -1580,6 +2253,8 @@ Item {
         step("mic test", function () {
             check("with no recording there's nothing to play", !shown(find("mictest:new")) && !shown(find("mictest:old")) && MicTest.takes === 0)
             find("mictest:record").clicked()
+            const at = find("mictest:output"), outs = JSON.parse(SoundHub.outputs_json)
+            check("it plays on the computer's sound unless another is picked", at.currentIndex === 0 && at.count === outs.length + 1 && find("mictest:record").parent.parent.picked === "", at.count)
             check("Record starts one", MicTest.state === "recording" && find("mictest:record").text === "Stop and listen", MicTest.state)
         })
         waitFor("the bar fills while it records", function () { return MicTest.filled > 0.05 }, function () { return MicTest.filled })
@@ -1593,11 +2268,27 @@ Item {
         step("", function () {
             find("mictest:record").clicked()
             check("two are kept to compare", MicTest.takes === 2 && shown(find("mictest:old")), MicTest.takes)
+            var gain = DeviceHub.value("mic.gain")
+            MicTest.suggest = -4
+            check("the gain can be set for you", shown(find("mictest:gain")) && find("mictest:gain").text.indexOf(String(gain - 4)) > 0, find("mictest:gain").text)
+            find("mictest:gain").clicked()
+            check("down goes at once", near(DeviceHub.value("mic.gain"), gain - 4) && !shown(find("mictest:gain")), DeviceHub.value("mic.gain"))
+            MicTest.suggest = 100
+            check("never past what the mic can do", find("mictest:gain").parent.gainNext === JSON.parse(DeviceHub.spec("mic.gain")).max)
+            MicTest.suggest = 4
+            find("mictest:gain").clicked()
+            check("up goes 3 dB at a time", DeviceHub.value("mic.gain") <= gain - 1, DeviceHub.value("mic.gain"))
+            st.gainBefore = gain
+        })
+        waitFor("and gets there", function () { return near(DeviceHub.value("mic.gain"), st.gainBefore) }, function () { return DeviceHub.value("mic.gain") })
+        step("", function () {
+            MicTest.suggest = 4
             find("mictest:old").clicked()
             check("the one before can be played", MicTest.playing === 1 && find("mictest:old").text === "Stop")
         })
         shot("midnight-mic-test")
         step("", function () {
+            MicTest.suggest = 0
             find("mictest:old").clicked()
             check("and stopped, without losing them", MicTest.state === "idle" && MicTest.takes === 2, MicTest.state)
             DeviceHub.set_value("mic.mute", 1)
@@ -1606,7 +2297,7 @@ Item {
             MicTest.play(0)
             win.page = 0
             check("leaving the page stops it and wipes the recordings", MicTest.state === "idle" && MicTest.takes === 0, MicTest.state + " " + MicTest.takes)
-            check("a mic or headphones that aren't there are refused in plain words", !MicTest.record("", "", false) && MicTest.problem.indexOf("headphones") > 0
+            check("a mic or headphones that aren't there are refused in plain words", !MicTest.record("", "", false) && MicTest.problem.indexOf("Play it on") > 0
                   && !MicTest.record("", "x", false) && MicTest.problem.indexOf("Beacn mic") > 0, MicTest.problem)
             MicTest.forget()
         })
@@ -1641,6 +2332,35 @@ Item {
             check("unplugging the picked device works", DeviceHub.demo_unplug(cur))
             check("another device is picked after an unplug", DeviceHub.current_id !== "" && DeviceHub.current_id !== cur, DeviceHub.current_id)
             check("real devices can't be unplugged from the app", !DeviceHub.demo_unplug("usb:1-2"))
+        })
+        step("two of the same device", function () {
+            var first = win.devices.find((d) => d.kind === "mic")
+            check("one Mic is just called by its model", first.title === "Beacn Mic" && !shown(find("twinnote")), first.title)
+            DeviceHub.select(first.id)
+            st.twinGain = v("mic.gain")
+            st.twin = DeviceHub.demo_plug("mic")
+            var names = win.devices.filter((d) => d.kind === "mic").map((d) => d.title)
+            check("two Mics are numbered", names.join() === "Beacn Mic 1,Beacn Mic 2", names.join())
+            DeviceHub.select(first.id); DeviceHub.set_value("mic.gain", 9); DeviceHub.set_value("mic.mute", 1)
+            DeviceHub.select(st.twin)
+            check("mute goes to both", v("mic.mute") === 1)
+            DeviceHub.set_value("mic.gain", 5); DeviceHub.set_value("mic.mute", 0)
+            DeviceHub.select(first.id)
+            check("and so does unmute", v("mic.mute") === 0)
+            check("they can change places", DeviceHub.make_first(st.twin) && win.devices.find((d) => d.id === st.twin).title === "Beacn Mic 1" && v("mic.gain") === 5, v("mic.gain"))
+            check("and back", DeviceHub.make_first(first.id) && !DeviceHub.make_first(first.id) && v("mic.gain") === 9, v("mic.gain"))
+            DeviceHub.set_value("mic.gain", st.twinGain)
+            DeviceHub.select(st.twin)
+            DeviceHub.set_value("mic.gain", st.twinGain === 9 ? 7 : 9)
+            DeviceHub.select(first.id)
+            check("changing the second Mic leaves the first alone", near(v("mic.gain"), st.twinGain), v("mic.gain"))
+            win.page = 1
+        })
+        wait()
+        step("two Mics on the Devices page", function () {
+            check("the Devices page says each keeps its own settings", shown(find("twinnote")) && find("info:twins") !== null)
+            check("the mic pick for the mixer stays out of demo mode", !shown(find("mixermic")))
+            check("the second Mic can be unplugged", DeviceHub.demo_unplug(st.twin))
         })
         step("", function () { win.page = 3 })
         wait()
@@ -1768,6 +2488,164 @@ Item {
             check("the Studio takes changes again", DeviceHub.set_value("mic.gain", 30))
         })
         wait(); wait()
+
+        // After the computer sleeps: a Mic that forgot gets its settings back.
+        step("a Mic that forgets while the computer sleeps", function () { st.wakeMic = DeviceHub.sim_plug("mic:forgets") })
+        waitFor("it shows up and is read", function () { var d = win.devices.find((d) => d.serial === st.wakeMic); return d && d.error === "" && d.writable && !DeviceHub.scanning },
+                function () { return JSON.stringify(win.devices) })
+        step("", function () {
+            check("a Mic the profile has nothing for fills it, and nothing is kept", DeviceHub.kept_json === "" && !shown(find("devicekept")), DeviceHub.kept_json)
+            DeviceHub.select(win.devices.find((d) => d.serial === st.wakeMic).id)
+            check("its settings can be changed", DeviceHub.set_value("mic.gain", 17) && DeviceHub.set_value("light.mode", 1))
+        })
+        wait(); wait(); wait()
+        step("the computer sleeps", function () {
+            st.wakesBefore = DeviceHub.wakes
+            check("only the Mic that forgets forgot", DeviceHub.sim_sleep() === 1)
+        })
+        waitFor("after waking, the devices are read again by themselves", function () { return DeviceHub.wakes > st.wakesBefore && !DeviceHub.scanning })
+        wait(); wait()
+        step("read again after the wake", function () { DeviceHub.refresh() })
+        waitFor("Look again reads them afresh", function () { return !DeviceHub.scanning })
+        step("the Mic has its settings back", function () {
+            check("the Mic shown is the one that forgot", DeviceHub.current_kind === "mic" && win.devices.find((d) => d.id === DeviceHub.current_id).serial === st.wakeMic)
+            check("its settings are on the Mic itself again", near(v("mic.gain"), 17) && near(v("light.mode"), 1), v("mic.gain") + " " + v("light.mode"))
+            check("nothing is said about a normal wake", DeviceHub.notice === "", DeviceHub.notice)
+            DeviceHub.select(win.devices.find((d) => d.kind === "studio").id)
+            check("the Studio, which didn't forget, is as it was", near(v("mic.gain"), 30) && near(v("light.mode"), 1), v("mic.gain"))
+            // Back as it was, so the Mics plugged in later get the same
+            // profile as before.
+            DeviceHub.select(win.devices.find((d) => d.serial === st.wakeMic).id)
+            DeviceHub.set_value("mic.gain", 12); DeviceHub.set_value("light.mode", 0)
+        })
+        waitFor("its voice in the headphones has come back up", function () { return !DeviceHub.ramping })
+        wait(); wait()
+        step("", function () { check("the Mic can be unplugged", DeviceHub.sim_unplug(st.wakeMic)) })
+        waitFor("and it's gone", function () { return !win.devices.some((d) => d.serial === st.wakeMic) })
+
+        // A Mic that comes in holding settings of its own keeps them as a
+        // profile before the active one goes on it (src/hub.rs keep_own).
+        step("a Mic with settings of its own", function () { st.ownMic = DeviceHub.sim_plug("mic") })
+        waitFor("it shows up and is read", function () { var d = win.devices.find((d) => d.serial === st.ownMic); return d && d.writable && !DeviceHub.scanning })
+        wait(); wait()
+        step("", function () {
+            // (It holds only its defaults: nothing of its own to keep.)
+            check("a new Mic straight from the box keeps nothing", DeviceHub.kept_json === "" && !shown(find("devicekept")), DeviceHub.kept_json)
+            check("no kept profile for it", JSON.parse(DeviceHub.profiles_json).filter((n) => n.indexOf("On device") === 0).length === 0, DeviceHub.profiles_json)
+            check("its gain can be changed as another computer would", DeviceHub.sim_set_setting(st.ownMic, "mic.gain", 5)
+                  && DeviceHub.sim_set_setting(st.ownMic, "light.color1", 0x123456) && !DeviceHub.sim_set_setting(st.ownMic, "eq.band1.gain", 1))
+            check("and it's plugged in again", DeviceHub.sim_replug(st.ownMic))
+        })
+        waitFor("its own settings are kept as a profile", function () { return DeviceHub.kept_json !== "" && !DeviceHub.scanning }, function () { return DeviceHub.kept_json })
+        wait(); wait()
+        step("", function () {
+            var names = JSON.parse(DeviceHub.profiles_json)
+            check("the kept profile is in the list", names.indexOf("On device: Mic") >= 0 && DeviceHub.active_profile === "My settings", DeviceHub.profiles_json)
+            check("a note says so in plain words", shown(find("devicekept")) && find("devicekept:text").text.indexOf("“On device: Mic”") >= 0
+                  && find("devicekept:text").text.indexOf("“My settings”") >= 0, find("devicekept:text").text)
+            check("the note is tagged experimental", shown(find("devicekept:experimental")))
+            check("it says deleting it changes nothing only while another profile is in use",
+                  find("devicekept:text").text.indexOf("you're using another profile") > 0, find("devicekept:text").text)
+            DeviceHub.select(win.devices.find((d) => d.serial === st.ownMic).id)
+            check("the active profile still went on the Mic", near(v("mic.gain"), 12) && near(v("light.color1"), 0x3fe0ff), v("mic.gain"))
+            find("devicekept:use").clicked()
+            check("using those settings picks the kept profile and closes the note", DeviceHub.active_profile === "On device: Mic" && !shown(find("devicekept"))
+                  && near(v("mic.gain"), 5) && near(v("light.color1"), 0x123456), DeviceHub.active_profile + " " + v("mic.gain"))
+            check("going back to your own profile", DeviceHub.switch_profile("My settings") && near(v("mic.gain"), 12))
+        })
+        waitFor("the profile has finished going on", function () { return !DeviceHub.ramping })
+        wait(); wait()
+        step("plugged in again as the profile left it", function () { DeviceHub.sim_replug(st.ownMic) })
+        waitFor("it's read again", function () { var d = win.devices.find((d) => d.serial === st.ownMic); return d && d.writable && !DeviceHub.scanning })
+        wait(); wait()
+        step("", function () {
+            check("a device that matches the profile says nothing", DeviceHub.kept_json === "" && !shown(find("devicekept")), DeviceHub.kept_json)
+            win.page = 0
+        })
+        wait()
+        // The kept profile is deleted from the profile menu without going
+        // on the Mic first (the note says how).
+        step("delete the kept profile", function () {
+            var pm = find("profilemenu")
+            DeviceHub.select(win.devices.find((d) => d.serial === st.ownMic).id)
+            // Its note is up again (it doesn't block the menu).
+            DeviceHub.kept_json = JSON.stringify({ profile: "On device: Mic", device: "Mic", active: "My settings", full: false })
+            check("the kept note is up, offering its settings", shown(find("devicekept")) && shown(find("devicekept:use")))
+            pm.choose("deleteother")
+            var rows = pm.othersPopup.rows, names = []
+            for (var i = 0; i < rows.count; i++) names.push(rows.itemAt(i).name)
+            check("the menu lists the profiles not in use", pm.othersPopup.visible && names.indexOf("On device: Mic") >= 0 && names.indexOf(DeviceHub.active_profile) < 0, names.join(", "))
+            rows.itemAt(names.indexOf("On device: Mic")).deleteButton.clicked()
+            check("it asks first, and says nothing changes on the devices", pm.deletePopup.visible && !pm.othersPopup.visible
+                  && findIn(pm.deletePopup.contentItem, "profiledelete:text").text.indexOf("Nothing changes") >= 0, findIn(pm.deletePopup.contentItem, "profiledelete:text").text)
+            findIn(pm.deletePopup.contentItem, "profiledelete:ok").clicked()
+            check("the kept profile is gone and the one in use stays", JSON.parse(DeviceHub.profiles_json).indexOf("On device: Mic") < 0
+                  && DeviceHub.active_profile === "My settings", DeviceHub.profiles_json + " " + DeviceHub.active_profile)
+            check("and nothing went on the Mic", near(v("mic.gain"), 12) && near(v("light.color1"), 0x3fe0ff) && !DeviceHub.ramping && DeviceHub.phantom_question === "", v("mic.gain"))
+            check("the note about the deleted profile closes", DeviceHub.kept_json === "" && !shown(find("devicekept")), DeviceHub.kept_json)
+            win.page = 3; st.pageItem(3).tab = 0
+        })
+        wait(); wait()
+        // A full list of profiles: a device's own settings can't be kept,
+        // and the note says so (the list itself: src/hub.rs's tests).
+        step("a full list of profiles", function () {
+            check("the note for a full list shows", DeviceHub.sim_kept_full() && shown(find("devicekept")))
+            check("it says they couldn't be kept, and why", find("devicekept:text").text.indexOf("full") >= 0 && !shown(find("devicekept:use")), find("devicekept:text").text)
+            find("devicekept:ok").clicked()
+            check("and closes", DeviceHub.kept_json === "" && !shown(find("devicekept")))
+        })
+        // The Mic's no-driver mode (USB compliance mode).
+        step("no-driver mode on the Mic page", function () {
+            var mp = st.pageItem(3), sec = findIn(mp, "section:nodriver"), sw = findIn(mp, "nodriver:switch")
+            check("the Mic offers no-driver mode, tagged experimental", shown(sec) && sec.experimental && shown(findIn(mp, "nodriver:note")))
+            check("it's off, the Mic's own way", sw && !sw.checked && v("mic.driverless") === 0)
+            sw.flip()
+            check("turning it on asks first and changes nothing yet", shown(findIn(mp, "nodriver:ask")) && v("mic.driverless") === 0)
+            findIn(mp, "nodriver:no").clicked()
+            check("keeping it as it is changes nothing", !shown(findIn(mp, "nodriver:ask")) && v("mic.driverless") === 0)
+            sw.flip()
+            findIn(mp, "nodriver:yes").clicked()
+            check("saying yes turns it on", v("mic.driverless") === 1 && !shown(findIn(mp, "nodriver:ask")) && sw.checked)
+            check("a Reset of the Mic's settings leaves it", DeviceHub.reset_group("usb") === 0 && v("mic.driverless") === 1)
+            DeviceHub.save_profiles()
+            check("profiles never keep it", diagnostics.saved_profiles().indexOf("mic.driverless") < 0)
+        })
+        wait(); wait()
+        step("", function () {
+            var mp = st.pageItem(3)
+            findIn(mp, "nodriver:switch").flip()
+            findIn(mp, "nodriver:yes").clicked()
+            check("and off again", v("mic.driverless") === 0)
+            DeviceHub.select(win.devices.find((d) => d.kind === "studio").id)
+            check("a Studio doesn't show it", !shown(findIn(mp, "section:nodriver")))
+            win.page = 1
+            check("the Mic can be unplugged", DeviceHub.sim_unplug(st.ownMic))
+        })
+        waitFor("and it's gone", function () { return !win.devices.some((d) => d.serial === st.ownMic) })
+
+        // Light rings off when Lantern Audio closes (src/lights_out.rs).
+        step("light rings off at closing", function () {
+            DeviceHub.select(win.devices.find((d) => d.kind === "studio").id)
+            st.ringWas = v("light.brightness")
+            check("the Studio's ring is lit", st.ringWas > 0 && DeviceHub.sim_holds(st.simStudio, "light.brightness", st.ringWas), st.ringWas)
+            check("nothing goes dark unless it's chosen", DeviceHub.lights_out_now() === 0)
+            DeviceHub.set_lights_out(true)
+            check("closing turns the Studio's ring off", DeviceHub.lights_out_now() === 1)
+        })
+        waitFor("the Studio's ring is dark", function () { return DeviceHub.sim_holds(st.simStudio, "light.brightness", 0) })
+        step("Lantern Audio starts again", function () {
+            DeviceHub.save_profiles()
+            check("the profile keeps the ring's brightness", diagnostics.saved_profiles().indexOf("\"light.brightness\": " + st.ringWas) >= 0)
+            check("the Studio is plugged in afresh", DeviceHub.sim_replug(st.simStudio))
+        })
+        waitFor("the ring comes back as the profile says", function () { return DeviceHub.sim_holds(st.simStudio, "light.brightness", st.ringWas) && !DeviceHub.scanning })
+        wait(); wait()
+        step("", function () {
+            check("a ring Lantern Audio turned off isn't kept as the device's own", DeviceHub.kept_json === "", DeviceHub.kept_json)
+            DeviceHub.select(win.devices.find((d) => d.kind === "studio").id)
+            check("and it shows lit again", near(v("light.brightness"), st.ringWas))
+            DeviceHub.set_lights_out(false)
+        })
 
         // Firmware backup (read-only) from the simulated Studio.
         step("firmware backup", function () {
@@ -2137,6 +3015,12 @@ Item {
 
         // Profiles with a (simulated) real Studio
         step("profiles with a real device", function () {
+            // The Mics the firmware checks plugged in held only their
+            // defaults, so nothing was kept from them.
+            var kept = JSON.parse(DeviceHub.profiles_json).filter((n) => n.indexOf("On device: ") === 0)
+            check("new Mics holding only their defaults keep nothing", kept.length === 0, DeviceHub.profiles_json)
+            kept.forEach((n) => DeviceHub.delete_profile(n))
+            DeviceHub.clear_kept()
             var names = JSON.parse(DeviceHub.profiles_json)
             check("your own profiles start with one", names.length === 1 && DeviceHub.active_profile === "My settings", DeviceHub.profiles_json)
             DeviceHub.save_profiles()
@@ -2225,6 +3109,9 @@ Item {
         // Firmware Update button, with a pretend helper and pretend downloads
         // (no network, nothing sent to the device).
         step("firmware update: plug in a Mic", function () {
+            // The Mic another app is using would be a second one, and with
+            // two of a model nothing is updated.
+            DeviceHub.sim_unplug(st.simMic)
             st.simFw = DeviceHub.sim_plug("mic")
             win.page = 1
         })
@@ -2257,6 +3144,7 @@ Item {
         step("firmware update: press Update", function () {
             st.fwDev = win.devices.find((d) => d.serial === st.simFw)
             check("each real device has an Update firmware button", shown(find("fwupdate:" + st.fwDev.id)))
+            st.fwSound = DeviceHub.settings_json()
             FirmwareUpdate.pretend("9.9.9.9", "")
             find("fwupdate:" + st.fwDev.id).clicked()
         })
@@ -2267,6 +3155,7 @@ Item {
             check("pressing Update first opens Lantern's own small window", c.opened, c.visible)
             check("nothing starts before Continue", !FirmwareUpdate.busy)
             check("it says the app is downloaded and deleted afterwards", findIn(c.contentItem, "fwconsent:text").text.indexOf("deletes it") >= 0)
+            check("it says a copy of the firmware is saved first", findIn(c.contentItem, "fwconsent:backup").text.indexOf("won't update without one") >= 0)
             var l = findIn(c.contentItem, "fwconsent:link")
             check("it links to Beacn's own download page", shown(l) && find("firmware:" + st.fwDev.id).beacnPage === "https://beacn.com/pages/downloads")
             l.forceActiveFocus(Qt.TabFocusReason)
@@ -2308,10 +3197,30 @@ Item {
         waitFor("pressing it shows a bar and plain words, not a window", function () {
             return FirmwareUpdate.busy && shown(find("fwbar:" + st.fwDev.id)) && find("fwtext:" + st.fwDev.id).text !== "" && !shown(find("fwupdate:" + st.fwDev.id))
         }, function () { return FirmwareUpdate.text })
+        step("firmware update: closing is refused", function () {
+            win.quitApp()
+            check("Quit doesn't end Lantern Audio while an update runs", FirmwareUpdate.busy && !win.quitting)
+            check("it says why instead", shown(find("closeblocked")) && find("closeblocked:text").text.indexOf("stays open") >= 0, find("closeblocked:text").text)
+        })
         waitFor("the pretend update finishes and the new firmware is checked", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome !== "" },
                 function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
         step("firmware update: done", function () {
-            check("it says the new firmware in plain words", FirmwareUpdate.outcome === "updated" && find("fwmessage:" + st.fwDev.id).text === "Done. Your Beacn Mic now has firmware 9.9.9.9.", FirmwareUpdate.message)
+            var said = find("fwmessage:" + st.fwDev.id).text
+            check("it says the new firmware in plain words", FirmwareUpdate.outcome === "updated" && said.indexOf("Done. Your Beacn Mic now has firmware 9.9.9.9.") === 0, FirmwareUpdate.message)
+            check("and where the copy of the old firmware is", said.indexOf("A copy of its old firmware is saved in") > 0, said)
+            check("the note about closing goes once it's done", !shown(find("closeblocked")))
+            FirmwareUpdate.dismiss()
+        })
+        waitFor("every sound setting is as it was before the update", function () { return DeviceHub.settings_json() === st.fwSound })
+        wait()
+        step("firmware update: no backup", function () {
+            FirmwareUpdate.pretend("9.9.9.9", "nobackup")
+            st.fwConsentAndGo(st.fwDev.id)
+        })
+        waitFor("without a backup the update doesn't go on", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome === "failed" },
+                function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
+        step("", function () {
+            check("it says no copy could be saved and nothing changed", FirmwareUpdate.message.indexOf("couldn't save a copy") >= 0 && FirmwareUpdate.message.indexOf("Nothing was changed") >= 0, FirmwareUpdate.message)
             FirmwareUpdate.dismiss()
         })
         wait()
@@ -2347,9 +3256,192 @@ Item {
         step("", function () { FirmwareUpdate.cancel() })
         waitFor("Stop stops it and nothing changes", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome === "cancelled" },
                 function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
+        step("firmware update: the person's own download", function () {
+            FirmwareUpdate.dismiss()
+            FirmwareUpdate.pretend("9.9.9.9", "")
+            st.fwOwn = FirmwareUpdate.pretend_installer()
+            find("fwupdate:" + st.fwDev.id).clicked()
+            var c = find("firmware:" + st.fwDev.id).consent
+            var go = findIn(c.contentItem, "fwconsent:continue")
+            c.understood = true
+            check("the drop box stays out of the way at first", !shown(findIn(c.contentItem, "fwconsent:box")) && go.enabled)
+            findIn(c.contentItem, "fwconsent:ownway").toggled(true)
+            check("choosing your own download shows the box", shown(findIn(c.contentItem, "fwconsent:box")))
+            check("Continue waits for the file", !go.enabled)
+            check("the words say your file is deleted after", findIn(c.contentItem, "fwconsent:text").text.indexOf("then deletes both") > 0)
+            check("a file that isn't the installer is turned down", !FirmwareUpdate.use_file("file:///etc/os-release") && !go.enabled
+                  && FirmwareUpdate.own_file_problem.indexOf(".pkg") > 0, FirmwareUpdate.own_file_problem)
+            check("Beacn's installer is taken, as a drop gives it", FirmwareUpdate.use_file("file://" + encodeURI(st.fwOwn)) && go.enabled, FirmwareUpdate.own_file)
+            check("its name shows", findIn(c.contentItem, "fwconsent:file").text.indexOf("(pretend).pkg") > 0)
+        })
+        wait()
+        shot("midnight-firmware-own-download", true)
+        step("firmware update: with that file", function () {
+            var c = find("firmware:" + st.fwDev.id).consent
+            findIn(c.contentItem, "fwconsent:continue").clicked()
+            check("it starts, and the file is only for this once", FirmwareUpdate.busy && FirmwareUpdate.own_file === "")
+        })
+        waitFor("the update finishes with the person's file", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome === "updated" },
+                function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
         step("firmware update: finished", function () {
+            check("the file is gone, as it said", !FirmwareUpdate.pretend_exists(st.fwOwn))
             FirmwareUpdate.dismiss()
             check("the Mic can be unplugged", DeviceHub.sim_unplug(st.simFw))
+            st.simMic = DeviceHub.sim_plug("mic:busy")
+        })
+        // ---- The welcome tour, and a bug report for the whole app -------
+        step("the welcome tour", function () {
+            st.pageBefore = win.page
+            check("the tour stays out of the self-test's way", !shown(find("tour")))
+            win.page = 6
+        })
+        wait()
+        step("", function () { find("showtour").clicked() })
+        wait()
+        step("the tour opens", function () {
+            check("Settings opens the tour again", shown(find("tour")) && win.page === 0 && find("tour").step === 0)
+            check("nothing to go back to yet", !shown(find("tour:back")) && shown(find("tour:skip")))
+        })
+        shot("midnight-welcome-tour")
+        step("", function () { find("tour:next").clicked(); find("tour:next").clicked() })
+        wait(); wait()
+        step("the tour turns the pages", function () {
+            check("the third step shows the sound devices part of Settings", win.page === 6 && pageItem(6).contentY > 200, pageItem(6).contentY)
+            find("tour:back").clicked()
+            check("Back goes back", find("tour").step === 1 && win.page === 1)
+            var seen = []
+            while (!find("tour:next").last) { find("tour:next").clicked(); seen.push(win.page) }
+            check("every step has its page", JSON.stringify(seen) === "[6,5,3,7]", JSON.stringify(seen))
+            check("the last step says Done", find("tour:next").text === "Done")
+            find("tour:next").clicked()
+            check("and closes it for good", !shown(find("tour")) && settings.welcome_done)
+        })
+        wait()
+        step("a bug report", function () {
+            check("seeing the tour is saved", JSON.parse(diagnostics.saved_settings()).welcome_done === true)
+            win.page = 6
+            check("no report until asked for", !shown(find("appreport")) && !shown(find("openbugpage")))
+            find("makereport").clicked()
+            var r = find("appreport").report
+            check("the report says the basics", /^Lantern Audio \d/.test(r) && r.indexOf("System: ") > 0 && r.indexOf("Qt: 6.") > 0 && r.indexOf("Sound devices: ") > 0, r)
+            check("the report shows in full, with the way to the bug page", shown(find("appreport")) && shown(find("openbugpage")))
+            check("no serial numbers", win.devices.every((d) => d.serial.length < 6 || r.indexOf(d.serial) < 0), r)
+            check("no folders or profile names", r.indexOf("/home") < 0 && r.indexOf("/tmp") < 0 && r.indexOf(DeviceHub.active_profile) < 0, r)
+        })
+        wait()
+        step("", function () { pageItem(6).contentY = pageItem(6).contentHeight - pageItem(6).height })
+        shot("midnight-bug-report")
+        step("", function () { pageItem(6).contentY = 0; win.page = st.pageBefore })
+        // ---- Shortcut keys and other programs --------------------------
+        step("", function () {
+            st.remoteBefore = JSON.stringify(MixState.snapshot())
+            MixState.setOneLevel(3, "you", 0.1)
+            check("asking for a lot", findIn(win.contentItem, "remotebridge").act(JSON.stringify({ do: "volume", channel: "3", mix: "you", by: false, value: 60 })) === "ok 60")
+        })
+        waitFor("it gets there", function () { return near(MixState.chans.get(3).you, 0.6) }, function () { return MixState.chans.get(3).you })
+        wait(); wait()
+        step("asking again and again is no faster", function () {
+            var r = findIn(win.contentItem, "remotebridge")
+            MixState.setOneLevel(3, "you", 0.1)
+            for (var n = 0; n < 12; n++) r.act(JSON.stringify({ do: "volume", channel: "3", mix: "you", by: false, value: 90 }))
+            check("one step for twelve asks", MixState.chans.get(3).you < 0.16, MixState.chans.get(3).you)
+            MixState.setOneLevel(4, "you", 0.1)
+            for (n = 0; n < 12; n++) r.act(JSON.stringify({ do: "volume", channel: "4", mix: "you", by: true, value: 5 }))
+            check("nor for twelve small ones", MixState.chans.get(4).you < 0.16, MixState.chans.get(4).you)
+        })
+        waitFor("they all count in the end", function () { return near(MixState.chans.get(3).you, 0.9) && near(MixState.chans.get(4).you, 0.7) },
+                function () { return MixState.chans.get(3).you + " " + MixState.chans.get(4).you })
+        wait(); wait()
+        step("", function () { MixState.load(st.remoteBefore) })
+        step("what other programs may ask for", function () {
+            var r = findIn(win.contentItem, "remotebridge")
+            function ask(o) { return r.act(JSON.stringify(o)) }
+            check("a program can't start a recording, only save a replay that's on", ask({ do: "record" }).indexOf("no ") === 0 && ask({ do: "replay" }).indexOf("no The instant replay is off") === 0 && !Recording.recording)
+            check("an empty sound button says so", ask({ do: "sound", pad: 3 }).indexOf("no ") === 0 && ask({ do: "sound", pad: 0 }) === "ok")
+            check("both switches start off", !settings.remote_control && !settings.shortcut_keys && ShortcutKeys.state === "off")
+            var keyList = JSON.parse(ShortcutKeys.keys_json)
+            check("nothing waits for a desktop when it's off", !shown(find("shortcutkeyslist")) && keyList.length >= 11 && keyList.every((k) => k.keys === ""))
+            var groups = []
+            keyList.forEach((k) => { if (groups.indexOf(k.group) < 0) groups.push(k.group) })
+            var heads = keyList.filter((k, n) => find("shortcutkeyslist").startsGroup(n)).length
+            check("the shortcuts are listed under a heading for each kind, each heading once", heads === groups.length && groups[0] === "Mic and listening"
+                  && keyList.every((k) => k.about !== "" && k.group !== "" && find("shortcut:" + k.id) !== null), JSON.stringify(groups) + " " + heads)
+            check("each mixer channel has a key for its own way and one for everywhere", [0, 1, 2, 3, 4, 5, 6, 7, 8].every((i) =>
+                  keyList.some((k) => k.id === "mute" + i && k.group === "Mixer channels") && keyList.some((k) => k.id === "mute" + i + "all")))
+            check("the shortcuts have plain names and an id each", keyList.every((k) => k.about.length <= 80 && /^[a-z0-9]+$/i.test(k.id)
+                  && keyList.filter((o) => o.id === k.id || o.about === k.about).length === 1))
+            var before = MixState.snapshot(), was = JSON.stringify(before)
+            check("a volume by number", ask({ do: "volume", channel: "Chat", mix: "you", by: false, value: 30 }) === "ok 30" && Math.abs(MixState.chans.get(2).you - 0.3) < 0.001)
+            check("a step up", ask({ do: "volume", channel: "chat", mix: "you", by: true, value: 5 }) === "ok 35")
+            check("never past the top", ask({ do: "volume", channel: "2", mix: "you", by: true, value: 100 }) === "ok 100")
+            check("a lot louder comes a little at a time", MixState.chans.get(2).you < 0.45, MixState.chans.get(2).you)
+            check("another step counts from where it's going", ask({ do: "volume", channel: "2", mix: "you", by: true, value: -20 }) === "ok 80" && MixState.chans.get(2).you < 0.5)
+            check("quieter is at once", ask({ do: "volume", channel: "2", mix: "you", by: false, value: 20 }) === "ok 20" && near(MixState.chans.get(2).you, 0.2) && Object.keys(r.rising).length === 0)
+            var stream = MixState.chans.get(0).stream
+            ask({ do: "volume", channel: "0", mix: "you", by: true, value: -10 })
+            check("your listening volume moves alone", MixState.chans.get(0).stream === stream)
+            check("a channel that isn't there", ask({ do: "mute", channel: "Nope", how: "mute", mix: "all" }).indexOf("no There's no channel called Nope") === 0)
+            ask({ do: "mute", channel: "Game", how: "mute", mix: "all" }); ask({ do: "mute", channel: "Game", how: "mute", mix: "all" })
+            check("muting twice stays muted", MixState.mutedIn(5, "you") && MixState.mutedIn(5, "stream"))
+            ask({ do: "mute", channel: "Game", how: "unmute", mix: "all" })
+            check("and unmutes", !MixState.mutedIn(5, "you") && !MixState.mutedIn(5, "stream"))
+            ask({ do: "mute", channel: "Game", how: "toggle", mix: "stream" })
+            check("one mix alone", !MixState.mutedIn(5, "you") && MixState.mutedIn(5, "stream"))
+            check("still muted there after unmuting everywhere", ask({ do: "mute", channel: "Game", how: "unmute", mix: "all" }).indexOf("ok Still muted on the stream") === 0)
+            // Each way a channel mutes, and its own Button choice.
+            MixState.chans.setProperty(2, "press", 0)
+            ask({ do: "mute", channel: "#2", how: "mute", mix: "chosen" })
+            check("a channel's own way: Button: stream mutes the stream", MixState.mutedIn(2, "stream") && !MixState.mutedIn(2, "you"))
+            ask({ do: "mute", channel: "#2", how: "toggle", mix: "chosen" })
+            MixState.chans.setProperty(2, "press", 2)
+            ask({ do: "mute", channel: "#2", how: "toggle", mix: "chosen" })
+            check("and Button: yours mutes only what you hear", !MixState.mutedIn(2, "stream") && MixState.mutedIn(2, "you"))
+            ask({ do: "mute", channel: "#2", how: "toggle", mix: "chosen" })
+            check("which unmutes again", !MixState.mutedIn(2, "you") && !MixState.mutedIn(2, "stream"))
+            ask({ do: "mute", channel: "Chat", how: "mute", mix: "chat" })
+            check("chat only", MixState.isQuiet(2, 2) && !MixState.mutedIn(2, "stream") && !MixState.mutedIn(2, "you"))
+            ask({ do: "mute", channel: "Chat", how: "mute", mix: "chat" })
+            check("muting chat twice stays muted", MixState.isQuiet(2, 2))
+            ask({ do: "mute", channel: "Chat", how: "toggle", mix: "recordings" }); ask({ do: "mute", channel: "Chat", how: "mute", mix: "stream-only" })
+            check("recordings and stream only", MixState.isQuiet(2, 3) && MixState.isQuiet(2, 1))
+            ask({ do: "mute", channel: "Chat", how: "mute", mix: "stream" })
+            ask({ do: "mute", channel: "Chat", how: "unmute", mix: "chat" })
+            check("unmuting chat while the stream is muted leaves the rest muted", !MixState.isQuiet(2, 2) && MixState.isQuiet(2, 1) && MixState.isQuiet(2, 3) && !MixState.chans.get(2).streamMuted)
+            check("Main Out has no parts to mute", ask({ do: "mute", channel: "#0", how: "mute", mix: "chat" }).indexOf("no ") === 0 && !MixState.mutedIn(0, "stream"))
+            // Main Out's own two buttons leave voice chat and the recordings:
+            // "mute everywhere" still mutes them, and doesn't unmute anything.
+            MixState.chans.setProperty(0, "youMuted", true); MixState.chans.setProperty(0, "streamMuted", true)
+            ask({ do: "mute", channel: "#0", how: "mute", mix: "all" })
+            check("Main Out muted by its buttons, then everywhere", MixState.isQuiet(0, 0) && MixState.chans.get(0).youMuted)
+            ask({ do: "mute", channel: "#0", how: "toggle", mix: "all" })
+            check("and the toggle back leaves its buttons as they were", !MixState.isQuiet(0, 0) && MixState.chans.get(0).youMuted && MixState.chans.get(0).streamMuted)
+            MixState.chans.setProperty(0, "youMuted", false); MixState.chans.setProperty(0, "streamMuted", false)
+            MixState.rename(3, "Tunes")
+            ask({ do: "mute", channel: "#3", how: "toggle", mix: "all" })
+            check("a key goes by the channel's place, so a new name doesn't break it", MixState.isQuiet(3, 0))
+            ask({ do: "mute", channel: "#3", how: "toggle", mix: "all" })
+            check("and back", !MixState.isQuiet(3, 0) && !MixState.mutedIn(3, "you"))
+            check("a profile that isn't there", ask({ do: "profile", name: "Nope" }).indexOf("no ") === 0)
+            var s = JSON.parse(ask({ do: "status" }).substring(3))
+            check("the status is all there", s.channels.length === 9 && s.channels[5].streamMuted === true && s.profile === DeviceHub.active_profile, JSON.stringify(s))
+            check("anything else is turned down", ask({ do: "phantom" }).indexOf("no ") === 0 && r.act("junk").indexOf("no ") === 0)
+            MixState.load(was)
+            check("the mixer is as it was", JSON.stringify(MixState.snapshot()) === was)
+        })
+        step("profiles by their place in the list", function () {
+            var r = findIn(win.contentItem, "remotebridge")
+            function ask(o) { return r.act(JSON.stringify(o)) }
+            var names = JSON.parse(DeviceHub.profiles_json), was = DeviceHub.active_profile
+            check("there are profiles to go between", names.length >= 2, DeviceHub.profiles_json)
+            check("the second one", ask({ do: "profileat", place: 2 }) === "ok " + names[1] && DeviceHub.active_profile === names[1], DeviceHub.active_profile)
+            check("the next one after it", ask({ do: "nextprofile" }) === "ok " + names[2 % names.length] && DeviceHub.active_profile === names[2 % names.length], DeviceHub.active_profile)
+            ask({ do: "profileat", place: names.length })
+            check("after the last comes the first", ask({ do: "nextprofile" }) === "ok " + names[0] && DeviceHub.active_profile === names[0])
+            check("again is fine", ask({ do: "profileat", place: 1 }) === "ok " + names[0])
+            check("a place past the end says so", ask({ do: "profileat", place: names.length + 1 }).indexOf("no There's no profile " + (names.length + 1)) === 0 && DeviceHub.active_profile === names[0])
+            check("the profile keys are listed", ["profile1", "profile2", "profile3", "profile4", "nextprofile"].every((id) =>
+                  JSON.parse(ShortcutKeys.keys_json).some((k) => k.id === id && k.group === "Profiles")))
+            DeviceHub.switch_profile(was)
         })
         step("older firmware plugged in", function () {
             st.simOld = DeviceHub.sim_plug("studio:old")
@@ -2364,8 +3456,22 @@ Item {
                   DeviceHub.has("headphones.eq.bass.amount") && !DeviceHub.has("headphones.eq.left.band1.on"))
             check("the deep bass part shows on older firmware", DeviceHub.has("subwoofer.on"))
             st.pageBefore = win.page
-            win.page = 4
+            win.page = 1
         })
+        wait()
+        step("a note about newer firmware", function () {
+            var old = win.devices.find((d) => d.serial === st.simOld)
+            var news = find("firmwarenews:" + old.id)
+            check("older firmware says there's a newer one", shown(news) && findIn(news, "firmwarenews:text").text.indexOf(old.newer) > 0, old.newer)
+            check("the steps stay folded away until asked for", !shown(findIn(news, "firmwarenews:steps")))
+            findIn(news, "firmwarenews:how").opened()
+            check("the steps open", shown(findIn(news, "firmwarenews:steps")))
+            findIn(news, "firmwarenews:link").opened()
+            check("the link is Beacn's own page", news.openedLink === "https://beacn.com/pages/downloads", news.openedLink)
+            check("pretend devices never get the note", win.devices.every((d) => !d.demo || d.newer === ""))
+        })
+        shot("midnight-firmware-news")
+        step("", function () { win.page = 4 })
         wait(); wait()
         step("", function () {
             var b = find("band:headphones.eq.treble.amount")
@@ -2726,6 +3832,15 @@ Item {
                   && saved.indexOf("\"minimize_action\": \"taskbar\"") >= 0 && saved.indexOf("\"start_in_tray\": true") >= 0, saved)
             check("the Settings page shows the choices", find("closeaction").currentIndex === 1 && find("minimizeaction").currentIndex === 1)
         })
+        step("light rings at closing", function () {
+            var lo = find("lightsout")
+            check("turning the light ring off at closing is offered, off by default, tagged experimental",
+                  shown(lo) && !lo.checked && !settings.lights_out && shown(find("lightsoutexperimental")) && shown(find("lightsoutnote")))
+            lo.flip()
+            check("it can be turned on, and is saved", settings.lights_out && lo.checked && diagnostics.saved_settings().indexOf("\"lights_out\": true") >= 0)
+            lo.flip()
+            check("and off again", !settings.lights_out && diagnostics.saved_settings().indexOf("\"lights_out\": false") >= 0)
+        })
         shot("midnight-settings-tray-options")
         step("maximize", function () { find("tb:max").clicked() })
         wait(); wait()
@@ -2828,6 +3943,8 @@ Item {
             var credit = find("credits")
             check("Solar's credit line shows in Settings", credit && shown(credit) && credit.text.indexOf("Solar icons by 480 Design, CC BY 4.0") >= 0
                   && credit.text.indexOf("creativecommons.org/licenses/by/4.0") >= 0)
+            check("and so do the surround sound's and noise removal's", credit.text.indexOf("Surround sound: the SADIE II Database, University of York, Apache License 2.0.") >= 0
+                  && credit.text.indexOf("Noise removal: nnnoiseless, from Xiph's RNNoise, BSD-3-Clause.") >= 0, credit.text)
             check("the icon and font trial choices are gone from Settings", !find("iconset") && !find("fontchoice"))
             win.page = 0
         })
@@ -2884,9 +4001,24 @@ Item {
         step("", function () {
             check("large window works", root.width === 1920)
             check("a tall window keeps the side rail's full size", find("nav:6").height === 56)
+            check("each page's name stands under its icon", [0, 1, 2, 3, 4, 5, 6, 7].every((n) => { const t = findIn(find("nav:" + n), "navname"); return t && t.visible && !t.truncated }))
             win.width = 1464; win.height = 840
         })
         wait()
+
+        // The voice graph on the Mic page, with a pretend voice. Last of all,
+        // as it takes the graph's level over for good.
+        step("", function () { win.page = 3; st.pageItem(3).tab = 0; find("guide").level = 0.3 })
+        for (var vg = 0; vg < 45; vg++) step("", (function (n) { return function () { find("guide").level = 0.45 + 0.35 * Math.abs(Math.sin(n / 4)) } })(vg))
+        step("the voice graph", function () {
+            var g = find("guide")
+            check("the voice graph remembers the last seconds", shown(g) && g.past.length > 10, g.past.length)
+            check("it shows the loudest moment", /-1[0-9]/.test(find("voicepeak").text), find("voicepeak").text)
+            check("and says that's good", g.word === "good", g.word + " " + g.peak)
+            check("the EQ shows where parts of a voice are", shown(findIn(find("voiceeq"), "eqzone")))
+        })
+        shot("midnight-voice-graph")
+        step("", function () { var g = find("guide"); g.level = 1; check("too loud is said at once", g.word === "loud") })
 
         // Let the window finish starting before the first step.
         tick.start()
