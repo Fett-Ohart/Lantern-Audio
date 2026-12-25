@@ -48,6 +48,7 @@ Rectangle {
         name: "gear"; width: 18; height: 18; anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter
         color: pad.chosen || gearArea.containsMouse ? pad.t.accent : pad.t.faint
         MouseArea { id: gearArea; anchors.fill: parent; anchors.margins: -8; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: pad.change() }
+        Tip { area: gearArea; text: qsTr("Change %1").arg(pad.it.name) }
         activeFocusOnTab: true
         Accessible.role: Accessible.Button
         Accessible.name: qsTr("Change %1").arg(pad.it.name)

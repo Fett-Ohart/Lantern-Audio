@@ -32,6 +32,7 @@ Panel {
         Icon { id: chev; name: "chev"; color: chevArea.containsMouse ? s.t.accent : s.t.dim; width: 15; height: 15; anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
             rotation: -90
             MouseArea { id: chevArea; anchors.fill: parent; anchors.margins: -8; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: s.open() }
+            Tip { area: chevArea; text: qsTr("Open this channel's own page: name, colour, sound tools and apps.") }
             activeFocusOnTab: true
             Accessible.role: Accessible.Button
             Accessible.name: qsTr("Open ") + s.ch.name
@@ -61,6 +62,7 @@ Panel {
         name: "lock"; color: on || (can && lockArea.containsMouse) ? s.t.accent : s.t.faint; width: 14; height: 14; anchors.horizontalCenter: parent.horizontalCenter; y: 48
         function flip() { if (can) MixState.setDeckLock(s.idx, !on) }
         MouseArea { id: lockArea; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: lockIcon.flip() }
+        Tip { area: lockArea; text: lockIcon.on ? qsTr("Kept on every page of a Mix Create. Click to let it change with the page.") : lockIcon.can ? qsTr("Keep this channel on every page of a Mix Create.") : qsTr("A Mix Create can keep only so many channels on every page.") }
         activeFocusOnTab: true
         Accessible.role: Accessible.CheckBox
         Accessible.name: qsTr("Keep ") + s.ch.name + qsTr(" on every page of a Mix Create")
@@ -82,6 +84,10 @@ Panel {
             objectName: "fader:" + s.idx + ":you"
             value: s.ch.you; level: s.level; icon: "you"; muted: s.ch.youMuted; chan: s.cc
             label: s.ch.name + qsTr(", your mix")
+            caption: qsTr("You")
+            buttonTip: MixState.muteTip(s.ch.name, "you", s.ch.youMuted, s.idx === 1 && !micInMine)
+            // (The mic can be left out of your headphones by Routing too.)
+            readonly property bool micInMine: ({ on: MixState.mineOn, v: MixState.routed(0, 1) }).v
             onMoved: (v) => MixState.setLevel(s.idx, "you", v)
             onMuteToggled: MixState.toggleMute(s.idx, "you")
         }
@@ -89,6 +95,8 @@ Panel {
             objectName: "fader:" + s.idx + ":stream"
             value: s.ch.stream; level: s.level * 0.97; icon: "stream"; muted: s.ch.streamMuted; selected: false; chan: s.cc
             label: s.ch.name + qsTr(", stream mix")
+            caption: qsTr("Stream")
+            buttonTip: MixState.muteTip(s.ch.name, "stream", s.ch.streamMuted, false)
             onMoved: (v) => MixState.setLevel(s.idx, "stream", v)
             onMuteToggled: MixState.toggleMute(s.idx, "stream")
         }
@@ -97,7 +105,8 @@ Panel {
         id: linkIcon
         name: s.ch.linked ? "link" : "unlink"; color: s.ch.linked ? s.t.accent : s.t.faint
         width: 18; height: 18; anchors.horizontalCenter: parent.horizontalCenter; y: 300
-        MouseArea { anchors.fill: parent; anchors.margins: -6; cursorShape: Qt.PointingHandCursor; onClicked: MixState.setLinked(s.idx, !s.ch.linked) }
+        MouseArea { id: linkArea; anchors.fill: parent; anchors.margins: -6; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: MixState.setLinked(s.idx, !s.ch.linked) }
+        Tip { area: linkArea; text: MixState.linkTip(s.ch.linked) }
         activeFocusOnTab: true
         Accessible.role: Accessible.CheckBox
         Accessible.name: qsTr("Link ") + s.ch.name + qsTr("'s two mixes")

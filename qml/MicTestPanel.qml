@@ -38,8 +38,8 @@ Column {
     function play(which) { mt.level(); MicTest.play_on(mt.output); MicTest.play(which) }
     function record() { mt.level(); gainAt = gainNow; MicTest.record(SoundHub.beacn_mic(DeviceHub.current_serial()), mt.output, DeviceHub.current_id.indexOf("demo:") === 0) }
 
-    Row {
-        spacing: 8
+    Flow {
+        width: parent.width; spacing: 8
         PillButton {
             objectName: "mictest:record"
             primary: !mt.playing; enabled: mt.recording || !mt.muted

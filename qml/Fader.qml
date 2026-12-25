@@ -14,6 +14,8 @@ Item {
     property bool selected: true
     property color chan: Theme.c.accent
     property string label: ""
+    property string caption: ""        // a word under the button ("You")
+    property string buttonTip: ""      // what the button does, and is doing
     signal moved(real v)
     signal muteToggled()
     readonly property var t: Theme.c
@@ -116,6 +118,7 @@ Item {
         Rectangle { visible: f.t.metal; width: 6; height: 6; radius: 3; anchors.top: parent.top; anchors.right: parent.right; anchors.margins: 4
             color: f.muted ? f.t.mute : f.t.accent }
         MouseArea { id: btnArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: f.muteToggled() }
+        Tip { objectName: f.objectName + ":tip"; area: btnArea; text: f.buttonTip }
         activeFocusOnTab: true
         Accessible.role: Accessible.CheckBox
         Accessible.name: qsTr("Mute") + (f.label !== "" ? " " + f.label : "")
@@ -130,5 +133,10 @@ Item {
             visible: btn.activeFocus; anchors.fill: parent; anchors.margins: -3; radius: btn.radius + 3
             color: "transparent"; border.width: 1; border.color: f.t.accent
         }
+    }
+    Txt {
+        visible: f.caption !== ""
+        anchors.top: btn.bottom; anchors.topMargin: 1; anchors.horizontalCenter: parent.horizontalCenter
+        text: f.caption; font.pixelSize: 10; color: f.muted ? f.t.mute : f.t.dim
     }
 }

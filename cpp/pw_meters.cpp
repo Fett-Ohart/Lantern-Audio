@@ -56,6 +56,8 @@ using lantern_pw::api;
 struct Slot {
     std::string name;
     bool sink = false;
+    // A mic something else keeps awake: listen as an app does.
+    bool awake = false;
     pw_stream *stream = nullptr;
     // The loudest sample since the last read, as raw float bits.
     std::atomic<std::uint32_t> peak{0};
@@ -150,13 +152,14 @@ void start_slot(Meters *m, Slot *s) {
         PW_KEY_MEDIA_TYPE, "Audio",
         PW_KEY_MEDIA_CATEGORY, "Monitor",
         PW_KEY_STREAM_MONITOR, "true",
-        PW_KEY_NODE_PASSIVE, "true",
+        PW_KEY_NODE_PASSIVE, s->awake ? "false" : "true",
         PW_KEY_NODE_DONT_RECONNECT, "true",
         // A meter whose node is missing shows nothing rather than the
         // default output's sound (WirePlumber 0.5 falls back otherwise).
         "node.dont-fallback", "true",
         PW_KEY_TARGET_OBJECT, s->name.c_str(),
         PW_KEY_STREAM_CAPTURE_SINK, s->sink ? "true" : "false",
+        PW_KEY_STREAM_DONT_REMIX, lantern_pw::dont_remix(s->name.c_str()),
         PW_KEY_APP_NAME, "Lantern Audio meters",
         PW_KEY_NODE_NAME, "lantern_audio.meter",
         PW_KEY_NODE_DESCRIPTION, "Lantern Audio meter",
@@ -219,14 +222,16 @@ int lantern_meters_set(void *handle, std::size_t count, const char *const *names
     for (std::size_t i = 0; i < count; i++) {
         Slot *s = m->slots[i];
         std::string name = names[i] ? names[i] : "";
-        bool sink = capture_sink[i] != 0;
+        bool sink = capture_sink[i] == 1;
+        bool awake = capture_sink[i] == 2;
         bool running = s->stream && !over(s);
-        bool same = name == s->name && sink == s->sink;
+        bool same = name == s->name && sink == s->sink && awake == s->awake;
         if (same && (running || too_soon(s))) continue;
         stop_slot(s);
         if (!same) s->tries = 0;
         s->name = name;
         s->sink = sink;
+        s->awake = awake;
         start_slot(m, s);
     }
     a.unlock(m->loop);

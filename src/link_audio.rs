@@ -468,7 +468,7 @@ mod tests {
             // The meters change every round, to nodes that are playing, so
             // each closes while its sound runs.
             let first = if turn % 2 == 0 { "lantern_audio.channel.chat" } else { "lantern_audio.mix.you" };
-            meters.set(&[Target { node: first.into(), sink: true }, Target { node: mic_name.clone(), sink: false }]);
+            meters.set(&[Target { node: first.into(), sink: true, awake: false }, Target { node: mic_name.clone(), sink: false, awake: false }]);
             // Each round waits until sound runs (up to 4 s), then closes
             // everything a little later, while it still runs.
             let extra = Duration::from_millis(30 + (turn as u64 * 137) % 300);

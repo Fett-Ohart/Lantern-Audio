@@ -75,6 +75,7 @@ mod shortcut_keys;
 mod sound_graph;
 mod start_points;
 mod sound_hub;
+mod sound_notice;
 mod sound_room;
 mod twins;
 mod updater_look;

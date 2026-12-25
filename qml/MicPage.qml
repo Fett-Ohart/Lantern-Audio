@@ -74,14 +74,18 @@ Item {
         clip: true; boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar { policy: voice.contentHeight > voice.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
 
-        Flow {
+        Packed {
             id: voiceFlow
-            x: 24; width: voice.width - 48; spacing: 14
+            x: 24; width: voice.width - 48
+            // The first three are as tall as each other while they're side by side.
+            readonly property real topHeight: micSec.implicitWidth + hearSec.implicitWidth + (startSec.visible ? startSec.implicitWidth + spacing : 0) + spacing <= width
+                ? Math.max(micSec.implicitHeight, hearSec.implicitHeight, startSec.visible ? startSec.implicitHeight : 0) : 0
 
             Section {
+                id: micSec
                 title: qsTr("Mic"); group: "mic"
                 help: qsTr("Input gain is how much sound the mic picks up. To computer is how loud your voice goes to your computer. Hear your mic is how loud you hear your own voice in the mic's headphones.")
-                width: implicitWidth; height: implicitHeight
+                width: implicitWidth; height: Math.max(implicitHeight, voiceFlow.topHeight)
                 Column {
                     spacing: 10
                     Row {
@@ -148,17 +152,19 @@ Item {
             }
 
             Section {
+                id: hearSec
                 title: qsTr("Hear yourself"); experimental: true
                 help: qsTr("Records up to 10 seconds of your mic, the way other people hear it, and plays it back where you choose: this computer's sound, or for example the headphones in your Beacn. Change a setting and record again to compare. Recordings are never saved or sent anywhere, and they're wiped when you leave this page.")
-                width: implicitWidth; height: implicitHeight
-                MicTestPanel { width: 330; active: page.onScreen && page.tab === 0 && picker.ready; mine: page.demo || guide.heard }
+                width: implicitWidth; height: Math.max(implicitHeight, voiceFlow.topHeight)
+                MicTestPanel { width: Math.min(410, voiceFlow.width - 28); active: page.onScreen && page.tab === 0 && picker.ready; mine: page.demo || guide.heard }
             }
 
             Section {
+                id: startSec
                 visible: startPanel.points.length > 0
                 title: qsTr("Start again"); experimental: true
                 help: qsTr("Lantern's suggestion sets the whole voice part of your mic in one press: gain, equaliser, noise gate, noise removal, compressor and effects. It leaves your lights, headphones and mute as they are. Not a factory reset: only Beacn knows what a brand-new mic holds.")
-                width: implicitWidth; height: implicitHeight
+                width: implicitWidth; height: Math.max(implicitHeight, voiceFlow.topHeight)
                 StartPanel { id: startPanel; width: 300 }
             }
 

@@ -225,6 +225,7 @@ QtObject {
     property Connections listenWatch: Connections {
         target: SoundHub
         function onListening_level(level) { mix.setOneLevel(0, "you", level) }
+        function onStart_levels(you) { JSON.parse(you).forEach((l, i) => mix.setOneLevel(i, "you", l)) }
     }
 
     // The knobs' list: add or take out a channel, move it, lock it.
@@ -287,7 +288,11 @@ QtObject {
         // Muted everywhere: unmute just this one.
         splitAll(i)
         var k = which === "you" ? "youMuted" : "streamMuted"
-        chans.setProperty(i, k, !chans.get(i)[k])
+        const muted = !chans.get(i)[k]
+        chans.setProperty(i, k, muted)
+        // Your own mic isn't sent to your headphones at first (Routing's
+        // tick). Unmuting it there means you want to hear it.
+        if (i === 1 && which === "you" && !muted) setRouted(0, 1, true)
     }
     function setLinked(i, on) { chans.setProperty(i, "linked", on) }
     function rename(i, name) {
@@ -298,11 +303,28 @@ QtObject {
         if (name.length > 0) chans.setProperty(i, "name", name)
         return chans.get(i).name
     }
+    // What the buttons under a channel's sliders do, and are doing now.
+    function muteTip(name, which, muted, leftOut) {
+        if (which === "you")
+            return muted ? qsTr("What you hear. Muted now: click to hear %1.").arg(name)
+                 : leftOut ? qsTr("What you hear. Your own voice isn't in it: tick Mic in the row Your mix under Routing.")
+                 : qsTr("What you hear. Click to mute %1 in your headphones only.").arg(name)
+        return muted ? qsTr("What your stream hears. Muted now: click to let it hear %1.").arg(name)
+                     : qsTr("What your stream hears. Click to mute %1 for the stream only.").arg(name)
+    }
+    function linkTip(linked) { return linked ? qsTr("The two sliders move together. Click to move each by itself.") : qsTr("Each slider moves by itself. Click to move them together.") }
+    // Your mix's ticks, for bindings that follow them.
+    property string mineOn: routes.get(0).on
+    property Connections mineWatch: Connections { target: mix.routes; function onDataChanged() { mix.mineOn = mix.routes.get(0).on } }
+
     function routed(r, ch) { return ch >= 1 && routes.get(r).on.charAt(ch - 1) === "1" }
     function setRouted(r, ch, on) {
         if (ch < 1) return
         var s = routes.get(r).on
         routes.setProperty(r, "on", s.substring(0, ch - 1) + (on ? "1" : "0") + s.substring(ch))
+        // The mic in Your mix: the tick and the strip's headphones button
+        // are one choice to people, so ticking it unmutes it there too.
+        if (r === 0 && ch === 1 && on && chans.get(1).youMuted) chans.setProperty(1, "youMuted", false)
     }
 
     // What SoundHub keeps: the same keys as sound.json's "mixer".

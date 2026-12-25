@@ -49,6 +49,7 @@ Item {
         border.color: gearArea.containsMouse || menu.visible ? root.t.accent : root.t.border
         Icon { name: "gear"; color: root.t.dim; width: 18; height: 18; anchors.centerIn: parent }
         MouseArea { id: gearArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.openMenu(false) }
+        Tip { area: gearArea; text: menu.visible ? "" : qsTr("Manage profiles") }
         activeFocusOnTab: true
         Accessible.role: Accessible.Button
         Accessible.name: qsTr("Manage profiles")

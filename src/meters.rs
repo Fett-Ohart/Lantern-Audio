@@ -4,7 +4,8 @@
 //!
 //! Each meter listens to one PipeWire node: a channel or mix (a sink's
 //! monitor) or a mic. Nothing here changes the sound; the listeners are
-//! passive and only run while a window that shows meters is open.
+//! passive (all but one of a mic that's in use anyway) and only run while a
+//! window that shows meters is open.
 
 use std::ffi::{CString, c_char, c_void};
 
@@ -22,6 +23,10 @@ pub struct Target {
     pub node: String,
     /// The node is an output (listen to what plays into it), not a mic.
     pub sink: bool,
+    /// A mic that's awake anyway (Lantern Audio's channels listen to it): the
+    /// meter counts as a listener too. A passive one could stay asleep there
+    /// for good after the sound was restarted, on a mic that goes to sleep.
+    pub awake: bool,
 }
 
 /// The meters' listeners. Use from one thread only.
@@ -42,7 +47,7 @@ impl Meters {
         // A name with a NUL in it can't be a node name: no meter there.
         let names: Vec<CString> = targets.iter().map(|t| CString::new(t.node.as_str()).unwrap_or_default()).collect();
         let ptrs: Vec<*const c_char> = names.iter().map(|n| n.as_ptr()).collect();
-        let sinks: Vec<u8> = targets.iter().map(|t| u8::from(t.sink)).collect();
+        let sinks: Vec<u8> = targets.iter().map(|t| if t.sink { 1 } else if t.awake { 2 } else { 0 }).collect();
         // SAFETY: the handle is ours; the arrays hold `targets.len()` items
         // and outlive the call (the C side copies the names).
         unsafe { lantern_meters_set(self.handle, targets.len(), ptrs.as_ptr(), sinks.as_ptr()) };
@@ -102,7 +107,7 @@ mod tests {
     #[ignore]
     fn live_meters_on_a_real_pipewire() {
         let mut m = Meters::new().expect("PipeWire should be there");
-        let t = |n: &str| Target { node: n.into(), sink: true };
+        let t = |n: &str| Target { node: n.into(), sink: true, awake: false };
         m.set(&[t("lantern_audio.channel.chat"), t("lantern_audio.channel.music"), t("no.such.node")]);
         let mut heard = [0.0f32; 3];
         for round in 0..40 {
@@ -128,6 +133,46 @@ mod tests {
         println!("METERS PASSED");
     }
 
+    /// Run by tests/pipewire_check.sh with a tone playing into Chat: going
+    /// to another page and back closes and opens every meter, and they must
+    /// all be moving again within about a second, every time.
+    #[test]
+    #[ignore]
+    fn live_meters_come_back_after_a_page_change() {
+        use std::time::{Duration, Instant};
+        let sink = |n: &str| Target { node: n.into(), sink: true, awake: false };
+        let mic = |n: &str, awake| Target { node: n.into(), sink: false, awake };
+        let mut all = vec![sink("lantern_audio.mix.you"), mic("pretend_mic", true)];
+        all.extend(["chat", "music", "browser", "game", "system", "extra1", "extra2"].map(|c| sink(&format!("lantern_audio.channel.{c}"))));
+        all.push(mic("lantern_audio.mic.stream", false));
+        let mut slowest = Duration::ZERO;
+        for round in 0..20u64 {
+            let mut m = Meters::new().expect("PipeWire should be there");
+            m.set(&all);
+            let from = Instant::now();
+            let mut seen = vec![-1.0f32; all.len()];
+            // Main Out, Chat and the Stream mix carry the tone.
+            let up = |s: &[f32]| s.iter().all(|v| *v >= 0.0) && [0, 2, 9].iter().all(|i| s[*i] > 0.05);
+            while !up(&seen) && from.elapsed() < Duration::from_secs(20) {
+                std::thread::sleep(Duration::from_millis(33));
+                for (s, v) in seen.iter_mut().zip(m.read()) {
+                    *s = s.max(v);
+                }
+            }
+            println!("PAGES round {round}: {} ms, {seen:?}", from.elapsed().as_millis());
+            slowest = slowest.max(from.elapsed());
+            // (Some rounds close them before they've all begun.)
+            drop(m);
+            if round % 3 == 0 {
+                let mut m = Meters::new().expect("PipeWire should be there");
+                m.set(&all);
+                std::thread::sleep(Duration::from_millis(round * 10));
+            }
+        }
+        assert!(slowest < Duration::from_millis(1500), "PAGES: the slowest took {slowest:?}");
+        println!("PAGES PASSED");
+    }
+
     /// Run by tests/pipewire_check.sh with a tone playing into Chat and
     /// nothing in Music. A meter of Music that's also fed from Chat (as when
     /// WirePlumber joins it to another device) shows nothing and says it
@@ -137,7 +182,7 @@ mod tests {
     #[ignore]
     fn live_meters_show_only_their_own_node() {
         use std::time::{Duration, Instant};
-        let sink = |n: &str| Target { node: n.into(), sink: true };
+        let sink = |n: &str| Target { node: n.into(), sink: true, awake: false };
         let pw_link = |args: &[&str]| std::process::Command::new("pw-link").args(args).stderr(std::process::Stdio::null()).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
         // Until `ok`, or for `ms`: (did it, the loudest it showed meanwhile).
         let watch = |m: &mut Meters, ms: u64, ok: &dyn Fn(f32) -> bool| {
@@ -168,7 +213,7 @@ mod tests {
         let (loud, _) = watch(&mut m, 1000, &|v| v > 0.01);
         assert!(!loud, "OWNMETER: and not after either");
         // A mic that turns up after its meter was opened.
-        m.set(&[Target { node: "lantern_audio.link.late".into(), sink: false }]);
+        m.set(&[Target { node: "lantern_audio.link.late".into(), sink: false, awake: false }]);
         let (early, _) = watch(&mut m, 1000, &|v| v >= 0.0);
         assert!(!early, "OWNMETER: a mic that isn't there is never silence");
         let mut mic = crate::link_audio::LinkSource::new("lantern_audio.link.late", "Lantern Audio test").expect("a pretend mic");
@@ -205,7 +250,7 @@ mod tests {
         // Without a PipeWire to talk to this is None; with one, odd names
         // simply give no meter.
         if let Some(mut m) = Meters::new() {
-            m.set(&[Target { node: "has\0nul".into(), sink: true }, Target::default()]);
+            m.set(&[Target { node: "has\0nul".into(), sink: true, awake: false }, Target::default()]);
             assert_eq!(m.read().len(), 2);
             m.set(&[]);
             assert!(m.read().is_empty());

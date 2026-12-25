@@ -833,6 +833,9 @@ pub struct SoundSaved {
     pub previous_mic: Option<String>,
     /// The default output before that was turned on, to put it back.
     pub previous_default: Option<String>,
+    /// The output the computer played on when Lantern Audio's channels were
+    /// switched on: where Your mix plays until another is picked.
+    pub usual_output: Option<String>,
     /// Keep putting those two back when something else changes them
     /// (`KeepDefaults`). Off by default.
     pub keep_defaults: bool,
@@ -943,8 +946,40 @@ impl SoundSaved {
         Some(level)
     }
 
+    /// The output the computer played on before Lantern Audio.
+    pub fn usual(&self) -> Option<&str> {
+        self.usual_output.as_deref().or(self.previous_default.as_deref())
+    }
+
+    /// Where Your mix plays now (see `listening_device`).
+    pub fn listening_device(&self, g: &Graph) -> Option<String> {
+        listening_device_or(g, self.listen_on.as_deref(), self.usual())
+    }
+
+    /// The channels are being switched on: keep playing on what the computer
+    /// plays on now and, with levels nobody has touched yet, as loud as it
+    /// is now. True when the levels changed.
+    pub fn start_as_it_was(&mut self, g: &Graph) -> bool {
+        let outs = g.outputs();
+        let now = [&g.default_now, &g.configured_default].into_iter().flatten().find(|d| outs.iter().any(|n| n.name == **d));
+        if let Some(d) = now {
+            self.usual_output = Some(d.clone());
+        }
+        let fresh = Mixer::default().you;
+        if self.mixer.you != fresh {
+            return false;
+        }
+        for (i, l) in self.mixer.you.iter_mut().enumerate() {
+            // (The Mic channel's own level only matters once it's unmuted.)
+            if i != 1 {
+                *l = 1.0;
+            }
+        }
+        true
+    }
+
     pub fn listen(&self) -> Listen {
-        Listen { on: self.listen_on.clone(), level_of: self.listen_level_of.clone(), levels: self.listen_levels.clone() }
+        Listen { usual: self.usual().map(String::from), on: self.listen_on.clone(), level_of: self.listen_level_of.clone(), levels: self.listen_levels.clone() }
     }
 }
 
@@ -952,6 +987,8 @@ impl SoundSaved {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Listen {
     pub on: Option<String>,
+    /// Where it plays with nothing picked, while that's there.
+    pub usual: Option<String>,
     pub level_of: Option<String>,
     pub levels: BTreeMap<String, f32>,
 }
@@ -1080,6 +1117,7 @@ pub fn load(path: &Path) -> SoundSaved {
         apps,
         default_outputs: v.get("default_outputs").and_then(|v| v.as_bool()).unwrap_or(false),
         previous_default: name("previous_default"),
+        usual_output: name("usual_output"),
         default_mic: v.get("default_mic").and_then(|v| v.as_bool()).unwrap_or(false),
         previous_mic: name("previous_mic"),
         keep_defaults: v.get("keep_defaults").and_then(|v| v.as_bool()).unwrap_or(false),
@@ -1131,6 +1169,7 @@ pub fn store(path: &Path, s: &SoundSaved) -> std::io::Result<()> {
     let v = json!({ "mixer": s.mixer.to_json(), "listen_on": s.listen_on, "apps": s.apps,
                     "listen_second": s.listen_second, "listen_levels": s.listen_levels, "listen_level_of": s.listen_level_of,
                     "default_outputs": s.default_outputs, "previous_default": s.previous_default,
+                    "usual_output": s.usual_output,
                     "default_mic": s.default_mic, "previous_mic": s.previous_mic, "keep_defaults": s.keep_defaults, "mic_lights": s.mic_lights,
                     "mic_muted": s.mic_muted, "port_out_mix": s.port_out_mix, "port_in_channel": s.port_in_channel, "inputs": s.inputs,
                     "rate": s.rate.code(), "mic_from": s.mic_from,
@@ -1147,18 +1186,43 @@ pub fn store(path: &Path, s: &SoundSaved) -> std::io::Result<()> {
 }
 
 /// Where Your mix plays: the device the user picked (none while it's
-/// unplugged), or with nothing picked the Beacn headphones, else the first
-/// output.
+/// unplugged), or with nothing picked the best guess (`best_output`).
 pub fn listening_device(g: &Graph, picked: Option<&str>) -> Option<String> {
+    listening_device_or(g, picked, None)
+}
+
+/// The same, with the output that was the computer's own before Lantern
+/// Audio's channels came: with nothing picked, sound stays where it was.
+pub fn listening_device_or(g: &Graph, picked: Option<&str>, usual: Option<&str>) -> Option<String> {
     let outs = g.outputs();
+    let there = |name: &str| outs.iter().find(|n| n.name == name).map(|n| n.name.clone());
     match picked {
         // The one picked, or none while it's unplugged: Your mix is silent
         // until it's back or another is picked, never moved to a device
         // nobody picked (speakers could play it out loud), as with the mic.
-        Some(p) => outs.iter().find(|n| n.name == p).map(|n| n.name.clone()),
-        // Nothing picked yet: a Beacn device's headphones, or the first one.
-        None => g.beacn_output().or_else(|| outs.first().copied()).map(|n| n.name.clone()),
+        Some(p) => there(p),
+        None => usual.and_then(there).or_else(|| best_output(g).map(|n| n.name.clone())),
     }
+}
+
+/// The output most likely to be heard, for when nobody picked one and the
+/// usual one isn't there: a Beacn mixer's headphones, the output the
+/// computer itself plays on now, another sound card or headset, a Beacn
+/// Mic's own socket (often with nothing in it), and a screen last (its
+/// socket is there even without speakers). Main Out is at most
+/// `NEW_DEVICE_LEVEL` there the first time.
+fn best_output(g: &Graph) -> Option<&Node> {
+    g.outputs().into_iter().min_by_key(|n| {
+        let name = n.name.to_lowercase();
+        let screen = name.contains("hdmi") || name.contains("displayport") || name.contains("iec958");
+        match () {
+            _ if is_beacn(n) && n.name.starts_with("alsa_output.") && !name.contains("beacn_mic") => 0,
+            _ if g.default_now.as_ref() == Some(&n.name) => 1,
+            _ if screen => 4,
+            _ if is_beacn(n) => 3,
+            _ => 2,
+        }
+    })
 }
 
 fn close(a: Option<f32>, b: f32) -> bool {
@@ -2243,6 +2307,58 @@ mod tests {
         let c = plan(&g, m, mic.as_deref(), listen.as_deref());
         apply_all(p, &c);
         c
+    }
+
+    /// Outputs by name, in the order the sound system lists them.
+    fn with_outputs(names: &[&str]) -> Graph {
+        let nodes = names.iter().enumerate().map(|(i, n)| Node { id: i as u32 + 1, name: n.to_string(), class: "Audio/Sink".into(), ..Node::default() }).collect();
+        Graph { nodes, ..Graph::default() }
+    }
+
+    const SCREEN: &str = "alsa_output.pci-0000_01_00.1.hdmi-stereo";
+    const HEADSET: &str = "alsa_output.usb-Headset_X-00.analog-stereo";
+    const MIC_SOCKET: &str = "alsa_output.usb-BEACN_BEACN_Mic_X-00.analog-surround-21";
+    const SPEAKERS: &str = "alsa_output.pci-0000_00_1f.3.analog-stereo";
+
+    #[test]
+    fn switching_the_channels_on_keeps_playing_on_what_was_the_default() {
+        // The screen is listed first, and a Beacn Mic has a socket too.
+        let mut g = with_outputs(&[SCREEN, MIC_SOCKET, HEADSET, SPEAKERS]);
+        g.default_now = Some(HEADSET.into());
+        let mut s = SoundSaved::default();
+        assert!(s.start_as_it_was(&g), "the levels nobody touched start as loud as before");
+        assert!(s.mixer.you.iter().enumerate().all(|(i, l)| i == 1 || *l == 1.0));
+        assert_eq!(s.mixer.stream, Mixer::default().stream);
+        assert_eq!(s.listening_device(&g).as_deref(), Some(HEADSET));
+        // Lantern's System channel became the default since: no change.
+        g.default_now = Some(pw_config::channel_node(5));
+        assert_eq!(s.listening_device(&g).as_deref(), Some(HEADSET));
+        // Switched on again meanwhile: what's kept stays, and so do levels.
+        s.mixer.you[3] = 0.3;
+        assert!(!s.start_as_it_was(&g));
+        assert_eq!((s.usual_output.as_deref(), s.mixer.you[3]), (Some(HEADSET), 0.3));
+        // It goes away: speakers, not an empty socket or a screen, and not
+        // louder than a device new to Lantern starts.
+        s.follow_listening(HEADSET);
+        g.nodes.retain(|n| n.name != HEADSET);
+        assert_eq!(s.listening_device(&g).as_deref(), Some(SPEAKERS));
+        assert_eq!(s.follow_listening(SPEAKERS), Some(NEW_DEVICE_LEVEL));
+        g.nodes.retain(|n| n.name != SPEAKERS);
+        assert_eq!(s.listening_device(&g).as_deref(), Some(MIC_SOCKET));
+        g.nodes.retain(|n| n.name != MIC_SOCKET);
+        assert_eq!(s.listening_device(&g).as_deref(), Some(SCREEN));
+        // It's back: so is the sound, at its own level.
+        g = with_outputs(&[SCREEN, HEADSET]);
+        assert_eq!(s.listening_device(&g).as_deref(), Some(HEADSET));
+        assert_eq!(s.follow_listening(HEADSET), Some(1.0));
+        // One the person picked counts for more, and is never replaced.
+        s.listen_on = Some(SPEAKERS.into());
+        assert_eq!(s.listening_device(&g), None);
+        // Channels switched on by an older Lantern: its note of the default
+        // from before does the same.
+        let old = SoundSaved { previous_default: Some(HEADSET.into()), ..SoundSaved::default() };
+        assert_eq!(old.listening_device(&g).as_deref(), Some(HEADSET));
+        assert_eq!(old.listen().usual.as_deref(), Some(HEADSET));
     }
 
     #[test]

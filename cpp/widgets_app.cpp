@@ -148,11 +148,16 @@ extern "C" {
 // Whether the desktop is drawing the app's window right now. On Wayland a
 // minimized window still reads as visible and not minimized (the desktop
 // doesn't say), but it stops being exposed once the desktop stops asking
-// for frames, so this is how the app tells it's out of sight there.
+// for frames, so this is how the app tells it's out of sight there. On X11
+// a minimized window says so in both ways, and one of the two alone isn't
+// believed: either can be left behind when a window comes back.
 bool lantern_window_exposed()
 {
     QWindow* w = main_window();
-    return w && w->isExposed();
+    if (!w) return false;
+    const bool minimized = w->windowStates() & Qt::WindowMinimized;
+    if (QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) return w->isExposed() && !minimized;
+    return w->isExposed() || !minimized;
 }
 
 // Press at (x1, y1), move to (x2, y2) in `steps` moves, release.

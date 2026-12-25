@@ -15,6 +15,9 @@ Flickable {
     property bool demo: false
     signal rescan()
     signal tryDemo()
+    // Neither is offered yet (the self-test turns them on for its checks).
+    property bool firmwareBackup: false
+    property bool firmwareUpdate: FirmwareUpdate.offered()
     // Lantern checks a device's firmware itself after an update, from what
     // this page sees.
     // The whole list goes at once, so a device missing from it reads as
@@ -129,7 +132,7 @@ Flickable {
                         Txt { visible: card.modelData.error === ""; text: qsTr("Firmware ") + card.modelData.firmware; color: page.t.dim; font.pixelSize: 12 }
                         FirmwareNews { device: card.modelData }
                         FirmwareUpdatePanel {
-                            visible: card.modelData.error === "" && card.modelData.demo !== true && card.modelData.serial !== ""
+                            visible: page.firmwareUpdate && card.modelData.error === "" && card.modelData.demo !== true && card.modelData.serial !== ""
                             device: card.modelData
                         }
                         Txt { visible: card.modelData.error !== ""; objectName: "problem:" + card.modelData.id; text: card.modelData.error; color: page.t.danger; font.pixelSize: 12; width: parent.width; wrapMode: Text.WordWrap }
@@ -222,11 +225,12 @@ Flickable {
             onInput: (id, turn, index, value) => page.mixInput(id, turn, index, value)
         }
 
-        // Firmware backup for the picked device (read-only). It stays while
-        // the device is away in its firmware mode.
+        // Firmware backup for the picked device. Not offered for now: no
+        // real device has been seen giving its firmware back. The self-test
+        // shows it, so the code behind it stays tested.
         FirmwarePanel {
             readonly property var picked: page.devices.find((d) => d.id === DeviceHub.current_id) || null
-            visible: (picked !== null && picked.error === "") || holding
+            visible: page.firmwareBackup && ((picked !== null && picked.error === "") || holding)
             device: picked
             devices: page.devices
             width: Math.min(parent.width, 760)

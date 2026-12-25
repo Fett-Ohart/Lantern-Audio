@@ -2650,6 +2650,8 @@ Item {
         // Firmware backup (read-only) from the simulated Studio.
         step("firmware backup", function () {
             st.fwStudio = win.devices.find((d) => d.kind === "studio")
+            check("firmware backup isn't offered", !shown(find("firmwarepanel")))
+            pageItem(1).firmwareBackup = true
             check("the firmware backup panel shows for the picked device", shown(find("firmwarepanel")))
             check("it has a (?) that says it only reads", find("info:firmware") !== null
                   && find("info:firmware").text.indexOf("it never changes it") >= 0)
@@ -3010,6 +3012,8 @@ Item {
             var panel = find("firmwarepanel")
             panel.device = Qt.binding(function () { return panel.picked })
             check("the panel goes back to the picked device", panel.device !== null && panel.device.id === st.fwStudio.id)
+            pageItem(1).firmwareBackup = false
+            check("and it's put away again", !shown(panel))
         })
         wait()
 
@@ -3143,6 +3147,9 @@ Item {
         wait()
         step("firmware update: press Update", function () {
             st.fwDev = win.devices.find((d) => d.serial === st.simFw)
+            check("updating firmware isn't offered while it can't be done", FirmwareUpdate.offered() === pageItem(1).firmwareUpdate
+                  && shown(find("fwupdate:" + st.fwDev.id)) === FirmwareUpdate.offered())
+            pageItem(1).firmwareUpdate = true
             check("each real device has an Update firmware button", shown(find("fwupdate:" + st.fwDev.id)))
             st.fwSound = DeviceHub.settings_json()
             FirmwareUpdate.pretend("9.9.9.9", "")
@@ -3155,7 +3162,8 @@ Item {
             check("pressing Update first opens Lantern's own small window", c.opened, c.visible)
             check("nothing starts before Continue", !FirmwareUpdate.busy)
             check("it says the app is downloaded and deleted afterwards", findIn(c.contentItem, "fwconsent:text").text.indexOf("deletes it") >= 0)
-            check("it says a copy of the firmware is saved first", findIn(c.contentItem, "fwconsent:backup").text.indexOf("won't update without one") >= 0)
+            check("it says there's no way back to the old firmware", findIn(c.contentItem, "fwconsent:oneway").text.indexOf("no way back") >= 0)
+            check("it says the settings are saved first", findIn(c.contentItem, "fwconsent:sound").text.indexOf("saved first") >= 0)
             var l = findIn(c.contentItem, "fwconsent:link")
             check("it links to Beacn's own download page", shown(l) && find("firmware:" + st.fwDev.id).beacnPage === "https://beacn.com/pages/downloads")
             l.forceActiveFocus(Qt.TabFocusReason)
@@ -3207,22 +3215,10 @@ Item {
         step("firmware update: done", function () {
             var said = find("fwmessage:" + st.fwDev.id).text
             check("it says the new firmware in plain words", FirmwareUpdate.outcome === "updated" && said.indexOf("Done. Your Beacn Mic now has firmware 9.9.9.9.") === 0, FirmwareUpdate.message)
-            check("and where the copy of the old firmware is", said.indexOf("A copy of its old firmware is saved in") > 0, said)
             check("the note about closing goes once it's done", !shown(find("closeblocked")))
             FirmwareUpdate.dismiss()
         })
         waitFor("every sound setting is as it was before the update", function () { return DeviceHub.settings_json() === st.fwSound })
-        wait()
-        step("firmware update: no backup", function () {
-            FirmwareUpdate.pretend("9.9.9.9", "nobackup")
-            st.fwConsentAndGo(st.fwDev.id)
-        })
-        waitFor("without a backup the update doesn't go on", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome === "failed" },
-                function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
-        step("", function () {
-            check("it says no copy could be saved and nothing changed", FirmwareUpdate.message.indexOf("couldn't save a copy") >= 0 && FirmwareUpdate.message.indexOf("Nothing was changed") >= 0, FirmwareUpdate.message)
-            FirmwareUpdate.dismiss()
-        })
         wait()
         step("firmware update: offline", function () {
             check("after OK the button is back", shown(find("fwupdate:" + st.fwDev.id)) && !shown(find("fwmessage:" + st.fwDev.id)))
@@ -3286,6 +3282,7 @@ Item {
         step("firmware update: finished", function () {
             check("the file is gone, as it said", !FirmwareUpdate.pretend_exists(st.fwOwn))
             FirmwareUpdate.dismiss()
+            pageItem(1).firmwareUpdate = FirmwareUpdate.offered()
             check("the Mic can be unplugged", DeviceHub.sim_unplug(st.simFw))
             st.simMic = DeviceHub.sim_plug("mic:busy")
         })

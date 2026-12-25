@@ -160,6 +160,7 @@ Flickable {
                     objectName: "chfader:you"
                     value: page.c.you; icon: "you"; muted: page.c.youMuted || page.quiet.charAt(0) === "1"; chan: page.cc
                     label: page.c.name + qsTr(", your mix")
+                    buttonTip: MixState.muteTip(page.c.name, "you", muted, page.sel === 1 && !({ on: MixState.mineOn, v: MixState.routed(0, 1) }).v)
                     onMoved: (v) => MixState.setLevel(page.sel, "you", v)
                     onMuteToggled: MixState.toggleMute(page.sel, "you")
                 }
@@ -173,7 +174,8 @@ Flickable {
                     objectName: "chlink"
                     name: page.c.linked ? "link" : "unlink"; color: page.c.linked ? page.t.accent : page.t.faint
                     width: 22; height: 22; anchors.centerIn: parent
-                    MouseArea { anchors.fill: parent; anchors.margins: -6; cursorShape: Qt.PointingHandCursor; onClicked: MixState.setLinked(page.sel, !page.c.linked) }
+                    MouseArea { id: chLinkArea; anchors.fill: parent; anchors.margins: -6; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: MixState.setLinked(page.sel, !page.c.linked) }
+                    Tip { area: chLinkArea; text: MixState.linkTip(page.c.linked) }
                     activeFocusOnTab: true
                     Accessible.role: Accessible.CheckBox
                     Accessible.name: qsTr("Link ") + page.c.name + qsTr("'s two mixes")
@@ -196,6 +198,7 @@ Flickable {
                     objectName: "chfader:stream"
                     value: page.c.stream; icon: "stream"; muted: page.c.streamMuted || page.quiet.charAt(0) === "1"; chan: page.cc
                     label: page.c.name + qsTr(", stream mix")
+                    buttonTip: MixState.muteTip(page.c.name, "stream", muted, false)
                     onMoved: (v) => MixState.setLevel(page.sel, "stream", v)
                     onMuteToggled: MixState.toggleMute(page.sel, "stream")
                 }

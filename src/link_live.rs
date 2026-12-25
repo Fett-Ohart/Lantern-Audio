@@ -2148,6 +2148,65 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// One of two homes, each behind a router of its own. Run by
+    /// tests/two_homes_check.sh, which builds the routers and starts this
+    /// twice. LANTERN_HOME is "a" or "b", LANTERN_THEIRS the other home's
+    /// internet address when this side types it ("" when it only waits), and
+    /// LANTERN_BETWEEN a folder that stands in for the phone call: each side
+    /// leaves the code it shows there and types the other's.
+    #[test]
+    #[ignore]
+    fn one_of_two_homes() {
+        let var = |n: &str| std::env::var(n).expect("run from tests/two_homes_check.sh");
+        let (me, theirs, between) = (var("LANTERN_HOME"), var("LANTERN_THEIRS"), PathBuf::from(var("LANTERN_BETWEEN")));
+        let other = if me == "a" { "b" } else { "a" };
+        let secret = *NoiseLock::generate().unwrap().secret();
+        let saved = between.join(format!("{me}.json"));
+        let start = || {
+            let l = LinkLive::start(&format!("Home {me}"), &format!("0.0.0.0:{LIVE_PORT}"), NoiseLock::from_secret(&secret).unwrap(), vec![], Some(saved.clone()), fake(&Heard::default())).unwrap();
+            l.set_away(true, RouterLook::Off);
+            l
+        };
+        let linked = |l: &LinkLive| pc(&l.snapshot(), &format!("Home {other}")).is_some_and(|p| p["state"] == "paired" && p["here"] == true);
+        // Both sides have to agree that it's linked, and stay that way.
+        let both_linked = |l: &LinkLive, round: &str| {
+            let t = Instant::now();
+            while t.elapsed() < Duration::from_secs(12) {
+                let snap = l.snapshot();
+                let theirs = std::fs::read_to_string(between.join(format!("code-{other}"))).unwrap_or_default();
+                if let Some(p) = pc(&snap, &format!("Home {other}")) {
+                    if p["state"] == "showing" && !between.join(format!("code-{me}")).exists() {
+                        std::fs::write(between.join("new"), p["code"].as_str().unwrap()).unwrap();
+                        std::fs::rename(between.join("new"), between.join(format!("code-{me}"))).unwrap();
+                    }
+                    if p["state"] == "waiting" && theirs.len() == 6 {
+                        let _ = l.enter_code(p["id"].as_str().unwrap(), &theirs);
+                    }
+                }
+                let mark = between.join(format!("{round}-{me}"));
+                if linked(l) { std::fs::write(&mark, "").unwrap(); } else { let _ = std::fs::remove_file(&mark); }
+                if linked(l) && between.join(format!("{round}-{other}")).exists() {
+                    std::thread::sleep(Duration::from_secs(1));
+                    return linked(l);
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            println!("{me}: {}", l.snapshot());
+            false
+        };
+        let l = start();
+        if !theirs.is_empty() {
+            l.connect_to(&theirs).unwrap();
+        }
+        let first = both_linked(&l, "first");
+        drop(l);
+        println!("RESULT {me} linked {first}");
+        if first {
+            std::thread::sleep(Duration::from_secs(1));
+            println!("RESULT {me} again {}", both_linked(&start(), "again"));
+        }
+    }
+
     #[test]
     fn the_saved_list_skips_damaged_entries_and_keeps_pcs_in_another_home() {
         let dir = std::env::temp_dir().join(format!("lantern-live-load-{}", std::process::id()));

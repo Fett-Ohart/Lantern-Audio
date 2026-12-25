@@ -56,13 +56,20 @@ ApplicationWindow {
     // The mic's meter is really on the mic. Until it is, its level isn't
     // silence, it just isn't known.
     property bool micHeard: false
-    readonly property bool metering: !settings.demo && window.visible && window.visibility !== Window.Minimized
-                                     && window.drawn && (window.page === 0 || window.page === 3 || (window.page === 4 && headphonesPage.listening))
-    // On Wayland a minimized window still reads as visible and not
-    // minimized; it only stops being drawn, once the desktop stops asking
-    // for frames it's offered. Looked at twice a second; while the meters
-    // run, a frame is offered each time, so silent meters (nothing to
-    // redraw) still find out.
+    readonly property bool metersHere: window.page === 0 || window.page === 3 || (window.page === 4 && headphonesPage.listening)
+    // After going to another page they keep listening for a few seconds, so
+    // a look at another page and back doesn't stop the bars.
+    onMetersHereChanged: if (!metersHere) metersLinger.restart()
+    Timer { id: metersLinger; interval: 8000 }
+    readonly property bool metering: !settings.demo && window.visible && window.drawn && (metersHere || metersLinger.running)
+    // Whether the window can be seen (see lantern_window_exposed): what Qt
+    // itself says isn't enough. On Wayland a minimized window still reads
+    // as visible and not minimized; it only stops being drawn, once the
+    // desktop stops asking for frames it's offered. And on X11 one of the
+    // two answers can stay wrong after a window was put away and brought
+    // back, which stopped the meters for good. Looked at twice a second;
+    // while the meters run, a frame is offered each time, so silent meters
+    // (nothing to redraw) still find out.
     property bool drawn: true
     property bool pretendNotDrawn: false     // self-test only
     Timer {
@@ -431,7 +438,7 @@ ApplicationWindow {
                             color: navItem.on ? window.t.accent : window.t.dim
                         }
                         MouseArea { id: navArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: window.page = navItem.pageNo }
-                        ToolTip.visible: navArea.containsMouse || navItem.activeFocus; ToolTip.delay: 500; ToolTip.text: navItem.modelData[1]
+                        Tip { area: navArea; text: navItem.modelData[1] }
                         // Tab reaches each page button, Space or Enter opens it. The
                         // ring shows only with keyboard focus (a click doesn't focus).
                         activeFocusOnTab: true
@@ -463,7 +470,7 @@ ApplicationWindow {
                     color: hideArea.containsMouse ? Qt.alpha(window.t.text, 0.06) : "transparent"
                     Icon { anchors.centerIn: parent; name: "tray"; width: 22; height: 22; lw: 1.8; color: hideArea.containsMouse ? window.t.accent : window.t.faint }
                     MouseArea { id: hideArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: window.hideToTray() }
-                    ToolTip.visible: hideArea.containsMouse || hideButton.activeFocus; ToolTip.delay: 500; ToolTip.text: qsTr("Hide to the tray")
+                    Tip { area: hideArea; text: qsTr("Hide to the tray") }
                     activeFocusOnTab: true
                     Accessible.role: Accessible.Button
                     Accessible.name: qsTr("Hide to the tray")
@@ -491,7 +498,7 @@ ApplicationWindow {
                     Txt { x: 20; width: 42; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 11; color: recBadge.tone; elide: Text.ElideRight
                         text: Recording.recording ? Math.floor(Recording.seconds / 60) + ":" + String(Recording.seconds % 60).padStart(2, "0") : qsTr("Replay") }
                     MouseArea { id: recArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: window.page = 8 }
-                    ToolTip.visible: recArea.containsMouse || recBadge.activeFocus; ToolTip.delay: 500; ToolTip.text: what
+                    Tip { area: recArea; text: recBadge.what }
                     activeFocusOnTab: true
                     Accessible.role: Accessible.Button
                     Accessible.name: what

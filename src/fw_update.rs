@@ -8,9 +8,10 @@
 //!
 //! 1. Make a private work folder in the person's cache (deleted at the end,
 //!    and any leftovers from an earlier run are cleared first).
-//! 2. Save a copy of the current firmware (the backup feature's job; this
-//!    file only calls it) and check it back from disk. A real update never
-//!    starts without one: see [`BeforeUpdate`].
+//! 2. The person's settings were saved by the window before it asked for the
+//!    update, and are put back after it (`DeviceHub::save_before_update`).
+//!    There's no copy of the old firmware: Beacn's devices have no known way
+//!    to give it. See [`BeforeUpdate`].
 //! 3. Download the update helper (our Darling kit) and check it against the
 //!    fingerprint built into Lantern Audio.
 //! 4. Download Beacn's Mac installer from Beacn's public download address,
@@ -793,12 +794,18 @@ pub struct Job {
 /// it saved. `stop` says the person pressed Stop.
 pub type MakeBackup = Box<dyn FnOnce(&Target, &dyn Fn() -> bool) -> Result<PathBuf, String> + Send>;
 
-/// The backup an update makes before anything else. A real update always
-/// has [`BeforeUpdate::Backup`]: it doesn't start unless the backup was
-/// just made and reads back whole. Skipping is only for the code's tests
-/// and the look-only check ([`SkipBackup`]), and `run` refuses a skip
-/// anywhere else.
+/// What is kept safe before an update.
+///
+/// A real update has [`BeforeUpdate::SettingsSaved`]: the window saves every
+/// device's settings and doesn't start the update if it can't. A copy of the
+/// firmware itself ([`BeforeUpdate::Backup`]) is for the day a real device is
+/// known to give one: then the update doesn't start unless it was just made
+/// and reads back whole. Skipping is only for the code's tests and the
+/// look-only check ([`SkipBackup`]), and `run` refuses a skip anywhere else.
 pub enum BeforeUpdate {
+    SettingsSaved,
+    // Kept, tested, and not used by a real update for now.
+    #[allow(dead_code)]
     Backup(MakeBackup),
     Skip(SkipBackup),
 }
@@ -834,6 +841,7 @@ fn skipping_allowed() -> bool {
 
 /// Where the updater puts its own firmware backups:
 /// `~/.local/share/lantern-audio/firmware-backups`.
+#[allow(dead_code)]
 pub fn backup_dir() -> PathBuf {
     data_home().join("lantern-audio").join("firmware-backups")
 }
@@ -1161,7 +1169,7 @@ fn run_in(job: Job, work: &Path, ui: &dyn Progress, serials: &mut Vec<String>) -
     let Job { target, kit: _, installer, own_installer, fetcher, mut driver, seen, backup, back_within, updating, .. } = job;
     let look_only = matches!(backup, BeforeUpdate::Skip(SkipBackup(SkipWhy::LookOnly)));
     match backup {
-        BeforeUpdate::Skip(SkipBackup(SkipWhy::LookOnly)) => {}
+        BeforeUpdate::SettingsSaved | BeforeUpdate::Skip(SkipBackup(SkipWhy::LookOnly)) => {}
         BeforeUpdate::Skip(_) if skipping_allowed() => {}
         BeforeUpdate::Skip(_) => return Outcome::Failed(Fail::Backup("a real update needs a backup".into())),
         BeforeUpdate::Backup(make) => {

@@ -40,4 +40,5 @@ Item {
         color: "transparent"; border.width: 1; border.color: rc.t.accent
     }
     MouseArea { id: cellArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: rc.flip() }
+    Tip { area: cellArea; text: rc.active ? qsTr("%1 goes to %2. Click to take it out.").arg(rc.chanName).arg(rc.routeName) : qsTr("%1 isn't in %2. Click to send it there.").arg(rc.chanName).arg(rc.routeName) }
 }

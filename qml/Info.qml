@@ -36,7 +36,14 @@ Item {
     onActiveFocusChanged: hushed = false
     onVisibleChanged: if (!visible) pinned = false
 
-    onShownChanged: shown ? bubble.open() : bubble.close()
+    // One bubble at a time: pointing at another (?) puts this one away.
+    onShownChanged: {
+        if (!shown) { bubble.close(); if (Theme.openInfo === info) Theme.openInfo = null; return }
+        const other = Theme.openInfo
+        Theme.openInfo = info
+        if (other !== null && other !== info) { other.pinned = false; other.hushed = true }
+        bubble.open()
+    }
 
     // Scrolling the page the (?) is on until it's out of sight closes the
     // bubble (it would stay at the window's edge, over the title bar).

@@ -348,6 +348,7 @@ void *lantern_link_capture_new(const char *target, int capture_sink, const char 
         "node.dont-fallback", "true",
         PW_KEY_TARGET_OBJECT, target,
         PW_KEY_STREAM_CAPTURE_SINK, capture_sink ? "true" : "false",
+        PW_KEY_STREAM_DONT_REMIX, lantern_pw::dont_remix(target),
         PW_KEY_APP_NAME, "Lantern Audio",
         // What the computer's sound settings show it as.
         PW_KEY_NODE_NAME, node_name,

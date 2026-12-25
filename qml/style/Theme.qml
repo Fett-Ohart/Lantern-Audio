@@ -23,21 +23,21 @@ QtObject {
             border: "#3a3026", text: "#f4ece1", dim: "#aea092", faint: "#9b8b7a", accent: "#d4a463", accent2: "#e8c890",
             onAccent: "#1b140c", danger: "#ff5d4a", mute: "#ff5d4a", track: "#120f0b", meterLo: "#c9a06a", meterHi: "#d97a5c", cap: "#fff4e0",
             popup: "#1b1712", navOn: "#24d4a463", edge: "#2effffff", closeBg: "#d9363e", closeInk: "#ffffff",
-            radius: 10, capRadius: 4, ledMeter: false, glow: false, metal: false, light: false, scribble: false, upper: false,
+            radius: 14, capRadius: 5, ledMeter: false, glow: false, metal: false, light: false, scribble: false, upper: false,
             chan: ["#d4a463","#d98b6a","#56c7b8","#e0699b","#8fb84a","#e0c27e","#7fa7ff","#c78df5","#f08a5d"] },
         daylight: { label: qsTr("Daylight"), about: qsTr("Soft light grey, easy on the eyes"), font: "Manrope",
             bg: "#d8dde5", bg2: "#d1d7e0", rail: "#e1e5eb", panel: "#e7eaef", panel2: "#dde2e9", well: "#dde2e9",
             border: "#c3cad5", text: "#1c2430", dim: "#4a5767", faint: "#525d6c", accent: "#0f4ac0", accent2: "#0c40a5",
             onAccent: "#ffffff", danger: "#b51a1f", mute: "#e5484d", track: "#c9d0da", meterLo: "#2fb67a", meterHi: "#f0a030", cap: "#f0f2f5",
             popup: "#e7eaef", navOn: "#240f4ac0", edge: "#33000000", closeBg: "#d9363e", closeInk: "#ffffff",
-            radius: 12, capRadius: 6, ledMeter: false, glow: false, metal: false, light: true, scribble: false, upper: false,
+            radius: 14, capRadius: 6, ledMeter: false, glow: false, metal: false, light: true, scribble: false, upper: false,
             chan: ["#2f6fed","#ef6c3a","#12a5a0","#c94fa0","#3ea34f","#e2a11b","#6a5ae0","#0f8fd8","#e0504f"] },
         console: { label: qsTr("Console"), about: qsTr("Analogue mixing desk: metal faders, LED meters"), font: "Manrope",
             bg: "#1a1b1d", bg2: "#202225", rail: "#141516", panel: "#34373c", panel2: "#2a2c30", well: "#1f2124",
             border: "#4a4e55", text: "#e9e6df", dim: "#bdb9b0", faint: "#bab8b3", accent: "#7dff6a", accent2: "#c8ff9c",
             onAccent: "#111111", danger: "#ff9d97", mute: "#ff3b30", track: "#0c0d0e", meterLo: "#59e85a", meterHi: "#ff3b30", cap: "#d9d6cf",
             popup: "#202225", navOn: "#2d3a2b", edge: "#2effffff", closeBg: "#d9363e", closeInk: "#ffffff",
-            radius: 3, capRadius: 1, ledMeter: true, glow: false, metal: true, light: false, scribble: true, upper: true,
+            radius: 14, capRadius: 4, ledMeter: true, glow: false, metal: true, light: false, scribble: true, upper: true,
             chan: ["#e8e3d6","#e8e3d6","#e8e3d6","#e8e3d6","#e8e3d6","#e8e3d6","#e8e3d6","#e8e3d6","#e8e3d6"] }
     })
     // Text colours (text, dim, faint, accent, accent2, danger) reach 4.5:1 on
@@ -47,6 +47,9 @@ QtObject {
     // rail. edge: the thin edge round the window with our own title bar.
     // closeBg / closeInk: the title bar's close button under the pointer.
     readonly property var c: styles[name] || styles.midnight
+    // The (?) whose bubble is open: opening another one closes it, so two
+    // bubbles never lie on top of each other (Info.qml).
+    property Item openInfo: null
     // The app's font: Manrope (shipped in assets/fonts, SIL Open Font
     // License), in every style. The project owner picked it on Dec 15 2026.
     readonly property string font: c.font
