@@ -124,12 +124,15 @@ ApplicationWindow {
     // device with Lantern's channels on, the computer's own output without.
     // Straight to it, so it's never in a mix that goes back to that PC.
     function tellLinkWhere() {
+        // (While the sound restarts, it stays as it was: never louder.)
+        if (SoundHub.state === "restarting" || SoundHub.state === "starting") return
         let on = ""
         if (SoundHub.state === "on") on = SoundHub.listen_on
         else on = SoundHub.heard_output()
         if (on.startsWith("lantern_audio.")) on = ""
         const c = MixState.chans.count > 0 ? MixState.chans.get(0) : null
-        const mixed = SoundHub.state === "on" && c !== null
+        // Main Out's level and mute count whenever Lantern's channels are in.
+        const mixed = SoundHub.state !== "off" && c !== null
         LinkHub.live_hear_on(on, mixed ? c.you : 1, mixed ? c.youMuted === true : false)
     }
     Connections { target: MixState.chans; function onDataChanged() { window.tellLinkWhere() } }

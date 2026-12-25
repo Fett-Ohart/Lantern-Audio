@@ -126,16 +126,21 @@ fn mine() -> Result<(), String> {
         let mut saved = sg::load(&path);
         // (Not logged in: their default goes to another output by itself once
         // Lantern's is gone. What it was stays written down.)
+        let mut back = session;
         if session && let Ok(text) = tools.dump() {
             for c in defaults(&sg::parse(&text), &saved) {
                 if let Err(e) = tools.apply(&c) {
                     log::warn!("{}: {e}", c.kind());
+                    back = false;
                 }
             }
             // (WirePlumber writes its choice down a moment later.)
             std::thread::sleep(Duration::from_millis(1500));
+        } else {
+            back = false;
         }
-        if session {
+        // (Written down as put back only if it was.)
+        if back {
             (saved.default_outputs, saved.default_mic) = (false, false);
             let _ = sg::store(&path, &saved);
         }

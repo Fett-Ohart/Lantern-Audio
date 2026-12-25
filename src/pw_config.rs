@@ -496,6 +496,26 @@ end
 local MEANWHILE = 0.5 * 0.5 * 0.5
 -- How loud Your mix was, by node id, for when its own device is back.
 local before = {}
+-- The same in a file: WirePlumber remembers the lowered volume, so after a
+-- restart or a login on the stand-in it still has to come up again.
+local memory = State("lantern-audio")
+local kept = nil
+for k, v in pairs(memory:load() or {}) do
+  local at, x = tonumber((k:gsub("^loud%.", ""))), tonumber(v)
+  if at and x then
+    kept = kept or {}
+    kept[at] = x
+  end
+end
+
+local function keep (volumes)
+  kept = volumes
+  local t = {}
+  for i, x in ipairs(volumes or {}) do
+    t["loud." .. i] = tostring(x)
+  end
+  memory:save(t)
+end
 
 local function set_loud (id, volumes)
   local node = nodes_om:lookup { Constraint { "bound-id", "=", id, type = "gobject" } }
@@ -527,7 +547,8 @@ local function hold_down (id)
         end
       end
       if #was > 0 then
-        before[id] = was
+        before[id] = kept or was
+        keep(before[id])
         set_loud(id, less)
         return
       end
@@ -586,6 +607,23 @@ local function park (m, si, want)
   m:set(id, "target.object", "Spa:String", to)
 end
 
+-- Back on its own device: as loud as before, once the sound has moved over.
+local function loud_again (id, want)
+  local was = before[id] or kept
+  if not was then
+    return
+  end
+  before[id] = was
+  Core.timeout_add(500, function ()
+    if before[id] == was and not parked[id] and linkable(want) then
+      set_loud(id, was)
+      before[id] = nil
+      keep(nil)
+    end
+    return false
+  end)
+end
+
 local function check (si)
   local m = metadata_om:lookup()
   local p = si.properties
@@ -610,15 +648,14 @@ local function check (si)
         if m and parked[id] == want and linkable(want) then
           parked[id] = nil
           m:set(id, "target.object", "Spa:String", want)
-          if before[id] then
-            set_loud(id, before[id])
-            before[id] = nil
-          end
+          loud_again(id, want)
         end
       end)
     end
   elseif missing(want) then
     park(m, si, want)
+  elseif kept and not before[id] and p["node.name"] == LISTEN and linkable(want) then
+    loud_again(id, want)
   end
 end
 
