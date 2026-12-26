@@ -7,6 +7,12 @@ import LanternAudio
 Column {
     id: ff
     readonly property var t: Theme.c
+    property string problem: ""
+    Connections {
+        target: LinkHub
+        function onLive_files_told(id, way, problem) { if (way === "always") ff.problem = problem }
+        function onFiles_folderChanged() { ff.problem = "" }
+    }
     spacing: 8
     Flow {
         width: parent.width; spacing: 8
@@ -18,6 +24,7 @@ Column {
         }
         PillButton { objectName: "livefilespick"; about: qsTr("for files from your PCs"); text: qsTr("Pick a folder..."); onClicked: LinkHub.live_files_pick_always() }
         PillButton { objectName: "livefilesreset"; visible: LinkHub.files_folder !== ""; text: qsTr("Use Downloads"); onClicked: LinkHub.live_files_folder("") }
-        Info { name: "livefilesfolder"; height: 36; text: qsTr("Files you say yes to go there. Lantern Link still asks every time.") }
+        Item { width: about.width; height: 36; Info { id: about; anchors.verticalCenter: parent.verticalCenter; name: "livefilesfolder"; text: qsTr("Files you say yes to go there. Lantern Link still asks every time.") } }
     }
+    Txt { objectName: "livefilesproblem"; visible: text !== ""; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: ff.t.danger; text: ff.problem }
 }

@@ -139,7 +139,7 @@ Flickable {
                         EasyText { objectName: "easypc:says"; width: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim; text: page.says(card.p) }
                     }
                 }
-                EasyPcFiles { objectName: "easypc:filesin"; incoming: true; visible: some; peer: card.p; demo: page.demo; width: parent.width }
+                EasyPcFiles { objectName: "easypc:filesin"; incoming: true; visible: some; peer: card.p; demo: page.demo; width: parent.width; dropOn: card }
                 // Linking: a code, once.
                 Row {
                     objectName: "easypc:code"

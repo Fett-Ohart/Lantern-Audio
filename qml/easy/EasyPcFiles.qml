@@ -34,8 +34,19 @@ Column {
     // A press meant for what was here a moment ago does nothing.
     property bool fresh: false
     readonly property string key: (s.batch || "") + ":" + (s.state || "") + (s.hidden === true ? ":hidden" : "")
-    onKeyChanged: { fresh = true; settled.restart() }
+    property string was: ":"
+    onKeyChanged: {
+        if (key === was) return
+        was = key
+        fresh = true; settled.restart(); settle.restart()
+        // They've arrived: "already on their way" is over too.
+        if (!incoming && s.state && !runs) problem = ""
+    }
     Timer { id: settled; interval: 400; onTriggered: f.fresh = false }
+    // The card just moved: a second press meant for a button that went would
+    // hit another one, so for a moment none on the card count.
+    Timer { id: settle; interval: 700 }
+    MouseArea { objectName: "easyfiles:settling:" + f.way; parent: f.dropOn; anchors.fill: parent; z: 10; visible: f.dropOn !== null && settle.running }
 
     function send(urls) {
         const list = Array.from(urls).map(String)
@@ -49,7 +60,7 @@ Column {
         id: drop
         objectName: f.incoming ? "" : "easyfiles:droparea"
         parent: f.dropOn; anchors.fill: parent
-        enabled: f.dropOn !== null && f.visible && f.ready
+        enabled: f.dropOn !== null && !f.incoming && f.visible && f.files.can === true   // when some are on their way, it says so
         keys: ["text/uri-list"]
         onDropped: (d) => { if (d.hasUrls) { d.accept(Qt.CopyAction); f.send(d.urls) } }
         Rectangle {
