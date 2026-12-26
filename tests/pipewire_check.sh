@@ -152,12 +152,14 @@ timeout 1200 dbus-run-session -- sh -c '
         "$LIVE" --ignored --exact --nocapture link_audio::tests::live_link_sound_on_a_real_pipewire > linksound.txt 2>&1 || true
         "$LIVE" --ignored --exact --nocapture link_audio::tests::live_capture_keeps_only_its_own_node > capture.txt 2>&1 || true
         # Sound from another PC, heard where the person listens. (An output of
-        # its own, so nothing else is heard on it.)
+        # its own, so nothing else is heard on it. The tone in Chat stops first:
+        # the live-control test may have left Chat in the Stream mix, which is
+        # what is sent here.)
+        kill $T 2>/dev/null || true
         pw-cli create-node adapter "{ factory.name = support.null-audio-sink node.name = pretend_speakers media.class = Audio/Sink object.linger = true audio.position = [ FL FR ] }" > /dev/null 2>&1
         sleep 1
         "$LIVE" --ignored --exact --nocapture link_live::tests::live_link_plays_where_the_person_listens > linkhear.txt 2>&1 || true
         unplug pretend_speakers
-        kill $T 2>/dev/null || true
         # The channels'"'"' extras (EQ, limiter), with a fresh tone in Chat.
         python3 -c "import wave; r = wave.open(\"tone.wav\"); d = r.readframes(r.getnframes()); w = wave.open(\"longtone.wav\", \"wb\"); w.setparams(r.getparams()); w.writeframes(d * 60); w.close()"
         pw-play --target lantern_audio.channel.chat longtone.wav > /dev/null 2>&1 & T=$!

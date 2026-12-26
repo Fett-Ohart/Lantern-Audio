@@ -18,6 +18,8 @@ Item {
     // The active profile's snapshots, newest first.
     readonly property var snaps: root.readSnaps(DeviceHub.revision)
     function readSnaps(rev) { try { return JSON.parse(DeviceHub.snapshots()) } catch (e) { return [] } }
+    // (Asked again when the list of profiles changes.)
+    function nextName(list) { return DeviceHub.profile_after_delete() }
     function when(made) { return made > 0 ? Qt.formatDateTime(new Date(made * 1000), Qt.locale().dateTimeFormat(Locale.ShortFormat)) : "" }
     implicitWidth: 250; implicitHeight: 32
     // For the self-test, which can't reach inside popups otherwise.
@@ -231,9 +233,8 @@ Item {
             Txt { text: qsTr("Delete “") + confirmDelete.target + "”?"; font.weight: Font.DemiBold; font.pixelSize: 14; width: 290; elide: Text.ElideRight }
             Txt {
                 objectName: "profiledelete:text"
-                // Deleting the one in use goes to the first one left (src/profiles.rs).
                 text: confirmDelete.target === root.active
-                    ? qsTr("Its settings are gone for good, and your devices switch to “") + (root.names.find(n => n !== root.active) || "") + "”."
+                    ? qsTr("Its settings are gone for good, and your devices switch to “") + root.nextName(root.names) + "”."
                     : qsTr("Its settings are gone for good. Nothing changes on your devices.")
                 color: root.t.dim; width: 290; wrapMode: Text.WordWrap; font.pixelSize: 12
             }

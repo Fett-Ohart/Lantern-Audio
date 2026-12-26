@@ -56,6 +56,7 @@ Item {
     property real gainBefore: 0
     property real micLightBefore: 0
     property real studioLightBefore: 0
+    property int pageBeforeKeys: 0
     property real noteGainBefore: 0
     property real clockBefore: 0
     property real scrollBefore: 0
@@ -2123,6 +2124,9 @@ step("", function () { check("the order is part of what's saved", MixState.snaps
             check("a voice EQ goes on the mic", d.displayText === "Deeper voice" && near(v("eq.band3.gain"), -3) && near(v("eq.band1.freq"), 70), d.displayText)
             find("knob:eq.band" + find("eqgraph:eq").picked + ".freq").nudge(1)
             check("changing a band makes it your own again", d.displayText === "Your own")
+            var fk = find("knob:eq.band" + find("eqgraph:eq").picked + ".freq")
+            fk.setValue(2540)
+            check("typing a frequency starts from the exact one", fk.text(fk.value) === "2.5 kHz" && fk.exactText() === "2540 Hz" && near(fk.typed(fk.exactText()), 2540), fk.exactText())
             find("eqpreset:undo:voice").go()
         })
         wait()
@@ -3491,14 +3495,14 @@ step("", function () { check("the order is part of what's saved", MixState.snaps
             check("a program can't start a recording, only save a replay that's on", ask({ do: "record" }).indexOf("no ") === 0 && ask({ do: "replay" }).indexOf("no The instant replay is off") === 0 && !Recording.recording)
             check("an empty sound button says so", ask({ do: "sound", pad: 3 }).indexOf("no ") === 0 && ask({ do: "sound", pad: 0 }) === "ok")
             check("both switches start off", !settings.remote_control && !settings.shortcut_keys && ShortcutKeys.state === "off")
-            var pageBefore = win.page
+            st.pageBeforeKeys = win.page
             win.shortcutKeysAsked = true
             win.shortcutKeysAnswer("missing")
             win.page = 6
             check("a desktop that can't do shortcut keys: the switch goes back off and it says what to do", !settings.shortcut_keys && shown(find("shortcutkeysnote")) && find("shortcutkeysnote").text.indexOf("custom shortcut") > 0)
             win.noShortcutKeys = false
             check("and nothing is said until it's asked", !find("shortcutkeysnote").visible)
-            win.page = pageBefore
+            win.page = st.pageBeforeKeys
             var keyList = JSON.parse(ShortcutKeys.keys_json)
             check("nothing waits for a desktop when it's off", !shown(find("shortcutkeysnote")) && keyList.length >= 11 && keyList.every((k) => k.keys === ""))
             var groups = []

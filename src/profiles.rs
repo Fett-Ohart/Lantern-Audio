@@ -404,6 +404,14 @@ pub(crate) fn write_new(path: &Path, bytes: &[u8], mode: Option<u32>) -> std::io
     })
 }
 
+/// Where the first of the person's own profiles is, rather than a kept "On
+/// device" one nobody picked (which a device's own settings would replace).
+/// None with only kept ones: the first then stays the device's until it's
+/// changed by hand (see write_by_hand).
+fn first_own<'a>(mut list: impl Iterator<Item = &'a Profile>) -> Option<usize> {
+    list.position(|p| p.from_device.is_none())
+}
+
 impl ProfileStore {
     /// Profiles kept in memory only, with these names, the first active.
     pub fn in_memory(names: &[&str]) -> Self {
@@ -568,11 +576,7 @@ impl ProfileStore {
         self.profiles.remove(i);
         self.dirty = true;
         if i == self.active {
-            // The first of the person's own, rather than a kept "On device"
-            // one nobody picked (which a device's own settings would replace).
-            // With only kept ones left, the first stays the device's until
-            // it's changed by hand (see write_by_hand).
-            self.active = self.profiles.iter().position(|p| p.from_device.is_none()).unwrap_or(0);
+            self.active = first_own(self.profiles.iter()).unwrap_or(0);
             Ok(Some(&self.profiles[self.active]))
         } else {
             if i < self.active {
@@ -580,6 +584,13 @@ impl ProfileStore {
             }
             Ok(None)
         }
+    }
+
+    /// The profile that comes into use when the active one is deleted; empty
+    /// if there's no other.
+    pub fn after_delete(&self) -> &str {
+        let left = || self.profiles.iter().enumerate().filter(|(i, _)| *i != self.active).map(|(_, p)| p);
+        left().nth(first_own(left()).unwrap_or(0)).map_or("", |p| p.name.as_str())
     }
 
     /// Remember a setting in the active profile. Unknown settings and
@@ -1382,6 +1393,7 @@ mod tests {
         s.create("Streaming").unwrap();
         s.keep_from_device(DeviceKind::Mic, &[("mic.gain", 7.0)]).unwrap();
         // The person's own one goes first when there is one.
+        assert_eq!(s.after_delete(), FIRST_PROFILE);
         s.delete("Streaming").unwrap();
         assert_eq!(s.active_name(), FIRST_PROFILE);
         // The person's own one before a kept one that's earlier in the list.
@@ -1390,6 +1402,7 @@ mod tests {
         let kept = s.profiles.iter().position(|p| p.from_device.is_some()).unwrap();
         s.profiles.swap(0, kept);
         s.active = s.position("Games").unwrap();
+        assert_eq!(s.after_delete(), FIRST_PROFILE, "what the question before deleting says");
         s.delete("Games").unwrap();
         assert_eq!(s.active_name(), FIRST_PROFILE);
         let _ = std::fs::remove_dir_all(&d);

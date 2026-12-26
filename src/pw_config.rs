@@ -924,7 +924,7 @@ fn remove_if_there(path: &Path) -> std::io::Result<bool> {
 pub struct Wrote {
     /// The device file.
     pub device: bool,
-    /// The WirePlumber 0.4 guard's files, or pipewire-pulse's.
+    /// The WirePlumber 0.4 guard's files.
     pub guard: bool,
 }
 
@@ -1021,7 +1021,8 @@ pub fn write_at(path: &Path, l: &Layout) -> std::io::Result<Wrote> {
     }
     if let Some(pulse) = pulse_file(path) {
         match pulse.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| write_if_changed(&pulse, &pulse_text())) {
-            Ok(changed) => guard |= changed,
+            // (Its text only changes together with the device file's.)
+            Ok(_) => {}
             Err(e) => log::warn!("couldn't write {}: {e}", pulse.display()),
         }
     }
@@ -1379,9 +1380,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let p = dir.join("pipewire").join("pipewire.conf.d").join(FILE_NAME);
         let wp = dir.join("wireplumber");
-        // ("guard" is pipewire-pulse's file here: it's in another folder.)
         let on_and_off = |why: &str| {
-            assert_eq!(write_at(&p, &layout()).unwrap(), Wrote { device: true, guard: true }, "{why}");
+            assert_eq!(write_at(&p, &layout()).unwrap(), Wrote { device: true, guard: false }, "{why}");
             assert!(p.exists(), "the device file is written ({why})");
             assert!(remove_at(&p).unwrap(), "and taken away again ({why})");
             assert!(!p.exists());
