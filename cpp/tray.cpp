@@ -653,7 +653,8 @@ void lantern_tell(const char *title_utf8, const char *text_utf8)
     QDBusMessage m = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.Notifications"), QStringLiteral("/org/freedesktop/Notifications"),
         QStringLiteral("org.freedesktop.Notifications"), QStringLiteral("Notify"));
     // Names come from other PCs, and desktops read some HTML in the text.
-    m.setArguments({ QStringLiteral("Lantern Audio"), 0u, QStringLiteral("lantern-audio"), QString::fromUtf8(title_utf8).toHtmlEscaped(),
+    // The title is plain text everywhere, so it goes as it is.
+    m.setArguments({ QStringLiteral("Lantern Audio"), 0u, QStringLiteral("lantern-audio"), QString::fromUtf8(title_utf8),
         QString::fromUtf8(text_utf8).toHtmlEscaped(), QStringList(), QVariantMap { { QStringLiteral("desktop-entry"), QGuiApplication::desktopFileName() } }, -1 });
     QDBusConnection::sessionBus().call(m, QDBus::NoBlock);
 }

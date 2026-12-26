@@ -263,7 +263,7 @@ Panel {
                         width: cardCol.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: home.t.dim
                         text: card.p.inAnotherHome && !home.awayOn
                             ? qsTr("This PC is in another home. Turn on \"Link with a PC in another home\" below to connect to it.")
-                            : qsTr("If it's on, it may have removed this PC: press Pair to pair again.")
+                            : qsTr("If it's on, this PC may be switched off or removed there. To pair again, press Pair.")
                     }
                     // Not paired yet
                     PillButton {
@@ -401,9 +401,20 @@ Panel {
                         }
                         PillButton {
                             objectName: "liveforget:" + card.p.name
-                            visible: card.p.saved
+                            visible: card.p.saved && !askRemove.visible
                             text: qsTr("Remove")
-                            onClicked: LinkHub.live_forget(card.p.id)
+                            onClicked: { askRemove.visible = true; keepIt.forceActiveFocus() }
+                        }
+                    }
+                    Column {
+                        id: askRemove
+                        objectName: "liveforgetask:" + card.p.name
+                        visible: false; spacing: 10; width: cardCol.width
+                        Txt { width: parent.width; wrapMode: Text.WordWrap; text: qsTr("Remove %1? You'd need a new code to pair again.").arg(card.p.name) }
+                        Row {
+                            spacing: 8
+                            PillButton { objectName: "liveforgetyes:" + card.p.name; text: qsTr("Remove"); primary: true; onClicked: { askRemove.visible = false; LinkHub.live_forget(card.p.id) } }
+                            PillButton { id: keepIt; objectName: "liveforgetno:" + card.p.name; text: qsTr("Keep it"); onClicked: askRemove.visible = false }
                         }
                     }
                 }

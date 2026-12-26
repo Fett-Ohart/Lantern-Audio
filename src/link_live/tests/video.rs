@@ -293,3 +293,20 @@ fn a_restart_keeps_the_quality_and_a_bad_card_is_left_alone() {
     restart(&mut p, true);
     assert_eq!(p.a.live.snapshot()["videoCard"], true);
 }
+
+/// A new name for either PC ends nothing: not showing, not watching.
+#[test]
+fn a_new_name_ends_no_video() {
+    let p = pair_with_video("rename");
+    p.show();
+    for (me, other, old, new) in [(&p.a, &p.b, "Gaming PC", "Desk PC"), (&p.b, &p.a, "Stream PC", "Attic PC")] {
+        assert!(pc(&other.live.snapshot(), old).is_some());
+        me.live.rename(new);
+        until("the new name over there", 10, || {
+            assert!(p.a.live.snapshot()["pcs"][0]["here"] == true && p.b.live.snapshot()["pcs"][0]["here"] == true, "still linked");
+            pc(&other.live.snapshot(), new).is_some()
+        });
+        assert_eq!((video(&p.a)["out"].as_str(), video(&p.b)["watching"].as_bool()), (Some("on"), Some(true)));
+        pictures(&p.b, &p.to_a, 3);
+    }
+}
