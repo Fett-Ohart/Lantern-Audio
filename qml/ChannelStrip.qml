@@ -62,7 +62,7 @@ Panel {
         Icon { id: chev; name: "chev"; color: chevArea.containsMouse ? s.t.accent : s.t.dim; width: 15; height: 15; anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
             rotation: -90
             MouseArea { id: chevArea; anchors.fill: parent; anchors.margins: -8; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: s.open() }
-            Tip { area: chevArea; text: qsTr("Open this channel's own page: name, colour, sound tools and apps.") }
+            Tip { area: chevArea; text: qsTr("Open this channel's own page: name, color, sound tools and apps.") }
             activeFocusOnTab: true
             Accessible.role: Accessible.Button
             Accessible.name: qsTr("Open ") + s.ch.name

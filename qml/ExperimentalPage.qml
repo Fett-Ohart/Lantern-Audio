@@ -12,6 +12,7 @@ Flickable {
     property bool lightsOut: false
     signal lightsOutPicked(bool on)
     signal openPage(int number)
+    signal openLight()
     readonly property var t: Theme.c
     contentHeight: col.height + 40; clip: true
     // [name, what it does, page number, name of its button]
@@ -153,6 +154,7 @@ Flickable {
                         text: qsTr("For a Beacn Mic or Studio. When you quit Lantern Audio or log out, their light rings go dark. Your profile keeps their brightness, so the lights come back when Lantern Audio starts again. Nothing changes while firmware is being updated or backed up.")
                     }
                 }
+                PillButton { objectName: "expopen:light"; text: qsTr("Pick the light's color"); onClicked: page.openLight() }
                 Txt {
                     objectName: "lightsoutnote"
                     width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.faint

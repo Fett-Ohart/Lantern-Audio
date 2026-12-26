@@ -179,7 +179,7 @@ Flickable {
                             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: MixState.chans.setProperty(page.sel, "colorSlot", parent.index) }
                             activeFocusOnTab: true
                             Accessible.role: Accessible.RadioButton
-                            Accessible.name: qsTr("Colour ") + (dot.index + 1) + qsTr(" of ") + page.t.chan.length
+                            Accessible.name: qsTr("Color ") + (dot.index + 1) + qsTr(" of ") + page.t.chan.length
                             Accessible.checkable: true
                             Accessible.checked: dot.chosen
                             Accessible.onPressAction: MixState.chans.setProperty(page.sel, "colorSlot", dot.index)

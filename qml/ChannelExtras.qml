@@ -4,6 +4,7 @@
 // while you talk, or the Stream mix's limiter on Main Out. The settings are
 // MixState.fx; src/fx.rs does the rest.
 import QtQuick
+import QtQuick.Controls
 import LanternAudio
 
 Panel {
@@ -109,7 +110,8 @@ Panel {
                 objectName: "fx:clean"
                 label: qsTr("Remove background noise"); checked: box.f.clean
                 help: qsTr("Takes fans, hiss and keyboard noise out of a voice, like a friend's in a voice chat. Only for channels with just voices: it takes music and game sounds for noise. It plays this channel a little later than the other extras do. That extra bit stays after you turn it off, until Lantern Audio opens again."); helpName: "clean"
-                onToggled: (on) => MixState.setFx(box.chan, "clean", on)
+                // It takes music for noise: on any channel but Chat, ask first.
+                onToggled: (on) => { if (on && box.chan !== 2) askClean.open(); else MixState.setFx(box.chan, "clean", on) }
             }
             Toggle {
                 objectName: "fx:gate"
@@ -143,4 +145,28 @@ Panel {
             }
         }
     }
+
+    Popup {
+        id: askClean
+        readonly property alias words: askCol
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true; focus: true; padding: 20
+        width: Math.min(460, parent ? parent.width - 24 : 460)
+        onOpened: leave.forceActiveFocus()
+        Overlay.modal: Rectangle { color: Qt.alpha("#000000", 0.5) }
+        background: Rectangle { radius: 14; color: box.t.popup; border.color: box.t.accent }
+        contentItem: Column {
+            id: askCol
+            spacing: 14
+            Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 17; font.weight: Font.Bold; text: qsTr("Does music or a game play on %1?").arg(MixState.chans.get(box.chan).name); Accessible.role: Accessible.Heading; Accessible.name: text }
+            Txt { width: parent.width; wrapMode: Text.WordWrap; color: box.t.dim; text: qsTr("Then leave this off. It keeps voices and takes out everything else, so music and game sounds would go missing or sound broken. It's for channels where only people talk.") }
+            Row {
+                spacing: 10
+                PillButton { id: leave; objectName: "clean:leave"; primary: true; text: qsTr("Leave it off"); onClicked: askClean.close() }
+                PillButton { objectName: "clean:on"; text: qsTr("Only voices here, turn it on"); onClicked: { MixState.setFx(box.chan, "clean", true); askClean.close() } }
+            }
+        }
+    }
+    readonly property alias askingClean: askClean
 }

@@ -118,6 +118,13 @@ Flickable {
             EasyText { visible: tongue.visible && page.settings.language !== tongue.first; width: parent.width; wrapMode: Text.WordWrap; size: 14; color: Look.c.dim; text: qsTr("Quit Lantern Audio and open it again to change.") }
         }
 
+        EasyCard {
+            objectName: "easykeys"
+            width: parent.width; title: qsTr("Shortcut keys")
+            EasyText { width: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim; text: qsTr("Pick a key that works while a game or another app is in front. Press the button, then the key.") }
+            ShortcutList { simple: true; width: parent.width }
+        }
+
         Flow {
             width: parent.width; spacing: Look.px(16)
             EasyCard {

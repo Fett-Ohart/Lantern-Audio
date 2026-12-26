@@ -203,6 +203,17 @@ async def run(bus, watcher, binary, own):
                     return props["toggle-state"].value if "toggle-state" in props else None
             return None
 
+        mic = await entries()
+        check("the tray menu can mute the mic", "Mute my mic" in mic, str(mic))
+        plain = await item.get_icon_pixmap()
+        await menu.call_event(mic.get("Mute my mic", 0), "clicked", Variant("i", 0), 0)
+        async def muted():
+            return "Unmute my mic" in await entries() and await item.get_icon_pixmap() != plain
+        check("muted: the menu and the icon say so", await wait_for(muted))
+        await menu.call_event(mic.get("Mute my mic", 0), "clicked", Variant("i", 0), 0)
+        async def heard():
+            return "Mute my mic" in await entries() and await item.get_icon_pixmap() == plain
+        check("and back", await wait_for(heard))
         demo_id = (await entries())["Demo mode"]
         before = await demo_state()
         await menu.call_event(demo_id, "clicked", Variant("i", 0), 0)

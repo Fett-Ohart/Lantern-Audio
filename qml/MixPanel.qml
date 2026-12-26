@@ -194,10 +194,10 @@ Column {
         Section {
             visible: panel.create
             title: qsTr("Button lights"); group: "knobs"
-            help: qsTr("The button under a knob is lit in its channel's colour, and turns red while it's muting. Change a channel's colour on the Channels page.")
+            help: qsTr("The button under a knob is lit in its channel's color, and turns red while it's muting. Change a channel's color on the Channels page.")
             Column {
                 spacing: 8
-                Toggle { key: "buttons.follow"; label: qsTr("Match the channels' colours") }
+                Toggle { key: "buttons.follow"; label: qsTr("Match the channels' colors") }
                 Column {
                     visible: ({ r: DeviceHub.revision, v: DeviceHub.value("buttons.follow") }).v !== 1
                     spacing: 8

@@ -14,6 +14,7 @@ Flickable {
     property real micLevel: -1         // 0 to 1, or -1 when none is being read
     property bool onScreen: visible
     signal tryDemo()
+    signal moreLight()
 
     readonly property real edge: Look.px(28)
     readonly property real inner: width - 2 * edge
@@ -173,6 +174,15 @@ Flickable {
             EasyButton { id: muteButton; objectName: "mymic:mute"; height: Look.px(44); kind: mic.muted ? "bad" : "plain"; icon: mic.muted ? "mute" : "mic"; text: mic.muted ? qsTr("Muted") : qsTr("Mute my mic")
                 says: mic.muted ? qsTr("Your mic is muted. Press to unmute.") : text; onClicked: mic.setMuted(!mic.muted) }
         }
+        Flow {
+            visible: page.ready; width: parent.width; spacing: Look.px(10)
+            EasyFit { height: Math.max(Look.px(38), implicitHeight); verticalAlignment: Text.AlignVCenter; most: parent.width; wrapMode: Text.WordWrap; text: qsTr("Mute it with a key, in any game or app") }
+            KeyPick { action: "mic"; what: qsTr("Mute my mic"); width: Math.min(parent.width, Look.px(300)) }
+            // The light's card is at the end of a long page.
+            EasyButton { objectName: "mymic:light"; height: Look.px(38); text: "     " + qsTr("Light color"); says: qsTr("Light color")
+                Rectangle { x: Look.px(14); width: Look.px(14); height: width; radius: width / 2; anchors.verticalCenter: parent.verticalCenter; border.color: Look.c.dim; color: light.now }
+                onClicked: { page.contentY = Math.max(0, Math.min(page.contentHeight - page.height, light.y)); light.first() } }
+        }
 
         Card {
             objectName: "mymic:none"
@@ -236,7 +246,9 @@ Flickable {
                 Column {
                     id: listCol
                     x: Look.px(18); y: Look.px(18); width: parent.width - 2 * x; spacing: Look.px(12)
-                    EasyText { width: parent.width; wrapMode: Text.WordWrap; size: 17; font.weight: Font.ExtraBold; text: qsTr("What would you like to fix?") }
+                    EasyButton { objectName: "check:open"; width: parent.width; height: Look.px(48); kind: "main"; icon: "mic"; text: qsTr("Check my mic for me"); onClicked: check.begin() }
+                    EasyText { width: parent.width; wrapMode: Text.WordWrap; size: 14; color: Look.c.dim; text: qsTr("Takes 30 seconds. You decide what to keep.") }
+                    EasyText { width: parent.width; wrapMode: Text.WordWrap; size: 17; font.weight: Font.ExtraBold; text: qsTr("Or fix one thing yourself") }
                     Grid {
                         id: listGrid
                         columns: page.roomy || listCol.width < Look.px(560) ? 1 : 2; spacing: Look.px(8)
@@ -337,5 +349,14 @@ Flickable {
                 }
             }
         }
+        EasyLight { id: light; visible: page.ready; width: parent.width; roomy: page.roomy; level: page.heard ? page.micLevel : -1; onMore: page.moreLight() }
+    }
+    readonly property alias checking: check
+    EasyMicCheck {
+        id: check
+        state_: mic
+        level: page.heard ? page.micLevel : -1
+        onScreen: page.onScreen
+        onKept: page.start(page.current)
     }
 }

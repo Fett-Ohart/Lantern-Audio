@@ -106,6 +106,63 @@ Item {
             MixState.gone = MixState.gone.map(() => false); MixState.order = [0, 6, 1, 2, 3, 4, 5, 7, 8]
         })
         wait(); wait()
+        // ---- The light's color, and the mic check ---------------------------
+        s(() => { win.easyPage = 1 })
+        wait()
+        s(() => {
+            const V = (k) => DeviceHub.value(k), c = V("light.color1")
+            click(find("mymic:light")); { const l = find("easylight"), y = l.mapToItem(pageNow(), 0, 0).y; ok("Light color leads to it", y >= -1 && y < pageNow().height - 200 && win.activeFocusItem.objectName.indexOf("easylight:") === 0, y) }
+            click(find("easylight:light.color1:4")); ok("the light's color changes", V("light.color1") === 0xffb547 && c !== 0xffb547, V("light.color1"))
+            find("easylight:light.color1:3").forceActiveFocus(); d.key(Qt.Key_Space); ok("with a key too", V("light.color1") === 0x4dffb5)
+            const b = V("light.brightness"); find("easylight:bright").forceActiveFocus(); d.key(Qt.Key_Left); ok("and its brightness", V("light.brightness") < b, b + " " + V("light.brightness"))
+            click(find("easylight:more")); ok("more about it is in Advanced, on the right tab", !win.simple && win.page === 3 && st.pageItem(3).tab === 1)
+            win.page = 9; st.findIn(find("experimentalpage"), "expopen:light").clicked(); ok("the Experimental page leads there too", win.page === 3 && st.pageItem(3).tab === 1)
+            st.pageItem(3).tab = 0; win.showView(false)
+        })
+        wait()
+        const chk = () => find("easymicpage").checking, inChk = (n) => st.findIn(chk().contentItem, n)
+        s(() => {
+            const a = chk(), many = (v, n) => Array(n).fill((v + 60) / 60)
+            const now = { "gate.on": 0, "gate.threshold": -45, "suppressor.on": 1, "suppressor.amount": 100, "mic.output_gain": 1, "mic.gain": 16, "compressor.on": 1, "compressor.makeup": 5 }
+            const room = { "gate.threshold": { min: -90, max: 0, step: 1 }, "suppressor.amount": { min: 0, max: 100, step: 1 }, "mic.output_gain": { min: 0, max: 12, step: 0.5 }, "mic.gain": { min: 3, max: 20, step: 1 } }
+            const say = (q, k, v) => a.advise({ quiet: many(q, 100), type: many(k, 100), talk: many(v, 130).concat(many(v - 14, 60)) }, now, room), to = (r, k) => { const c = r.changes.find((x) => x.key === k); return c ? c.to : null }
+            let r = say(-50, -40, -20)
+            ok("check: quiet voice gets louder", to(r, "mic.output_gain") === 9 && to(r, "mic.gain") === null, JSON.stringify(r))
+            // Between the keyboard and the soft words, both without the 6 dB
+            // the mic adds after its gate.
+            ok("check: the gate goes above the keyboard, under the words", to(r, "gate.threshold") === -43 && to(r, "gate.on") === 1 && r.hard, to(r, "gate.threshold") + " " + r.hard)
+            ok("check: noise removal by how much room there is", to(r, "suppressor.amount") === 75, to(r, "suppressor.amount"))
+            r = say(-50, -48, -12); ok("check: a good level is left alone", to(r, "mic.output_gain") === null && !r.hard && to(r, "gate.threshold") === -50, JSON.stringify(r))
+            r = say(-50, -48, -38); ok("check: very quiet takes the mic's own gain too, a little", to(r, "mic.output_gain") === 12 && to(r, "mic.gain") === 20, JSON.stringify(r))
+            r = say(-50, -48, -2); ok("check: too loud gets quieter", to(r, "mic.output_gain") === 0 && to(r, "mic.gain") === 8, JSON.stringify(r))
+            r = say(-60, -60, -12); ok("check: a silent room needs nothing", r.changes.length === 0 && r.trouble === "", JSON.stringify(r))
+            ok("check: no voice, no advice", say(-30, -30, -28).trouble === "voice" && a.advise({ quiet: [], type: [], talk: [] }, now, room).trouble === "voice")
+            code = JSON.stringify(DeviceHub.settings_json())
+            click(find("check:open")); ok("the mic check opens", a.visible && a.step === "ready"); a.pace = 4
+        })
+        wait()
+        st.shot("easy-check-start", true)
+        s(() => { inChk("check:next").clicked(); ok("it listens without the gate", chk().step === "quiet" && DeviceHub.value("gate.on") === 0 && DeviceHub.value("suppressor.on") === 0) })
+        st.waitFor("Simple: then typing", () => chk().step === "type", () => chk().step + chk().trouble)
+        st.shot("easy-check-typing", true)
+        st.waitFor("Simple: the talking is heard with the old settings", () => chk().step === "talk" && JSON.stringify(DeviceHub.settings_json()) === code, () => chk().step + chk().trouble)
+        st.waitFor("Simple: then it says what it would change", () => chk().step === "advice", () => chk().step + chk().trouble, 140)
+        s(() => { ok("and nothing is changed yet", JSON.stringify(DeviceHub.settings_json()) === code && chk().plan.changes.length > 0, JSON.stringify(chk().plan)) })
+        wait()
+        st.shot("easy-check-advice", true)
+        s(() => { inChk("check:next").clicked(); ok("trying it puts them on", chk().step === "again" && chk().plan.changes.every((c) => near(DeviceHub.value(c.key), c.to, 0.6))) })
+        st.waitFor("Simple: before and after", () => chk().step === "compare" && MicTest.takes === 2, () => chk().step + chk().trouble + MicTest.takes, 140)
+        st.shot("easy-check-compare", true)
+        s(() => {
+            inChk("check:before").clicked(); ok("before plays", MicTest.state === "playing" && MicTest.playing === 1, MicTest.problem); inChk("check:after").clicked(); ok("after plays", MicTest.playing === 0)
+            inChk("check:no").clicked(); for (let z = 0; z < 80; z++) DeviceHub.step_ramp()
+            ok("Undo puts every setting back", !chk().visible && JSON.stringify(DeviceHub.settings_json()) === code && MicTest.takes === 0)
+            chk().begin(); inChk("check:next").clicked(); d.key(Qt.Key_Escape); for (let z = 0; z < 80; z++) DeviceHub.step_ramp()
+            ok("Escape in the middle does too", !chk().visible && JSON.stringify(DeviceHub.settings_json()) === code)
+            chk().begin(); chk().plan = { changes: [{ key: "mic.output_gain", what: "louder", from: 1, to: 5 }], hard: false, trouble: "" }; was = DeviceHub.value("mic.output_gain"); chk().change("mic.output_gain", 5); chk().keep(); ok("Keep keeps it", near(DeviceHub.value("mic.output_gain"), 5))
+            DeviceHub.set_value("mic.output_gain", was); win.easyPage = 0
+        })
+        wait()
         // ---- Moving bars on the apps --------------------------------------
         s(() => {
             const m = find("easysoundpage").mixer, app = m.apps.find((a) => a.name === "Steam")

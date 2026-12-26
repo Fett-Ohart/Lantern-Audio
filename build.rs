@@ -67,6 +67,10 @@ fn main() {
                 "qml/MicTestPanel.qml",
                 "qml/HeadphonesPage.qml",
                 "qml/RecordPage.qml",
+                "qml/KeyPick.qml",
+                "qml/ShortcutList.qml",
+                "qml/easy/EasyLight.qml",
+                "qml/easy/EasyMicCheck.qml",
                 "qml/SoundPad.qml",
                 "qml/PortRoutes.qml",
                 "qml/RouteCell.qml",
@@ -143,7 +147,7 @@ fn main() {
         // The tray icon (PNG, so it shows even where Qt's SVG support isn't
         // installed) and the app's font.
         .qrc_resources([
-            "assets/lantern-32.png", "assets/lantern-64.png", "assets/lantern-256.png",
+            "assets/lantern-32.png", "assets/lantern-64.png", "assets/lantern-muted-32.png", "assets/lantern-muted-64.png", "assets/lantern-256.png",
             "assets/fonts/manrope/Manrope-Bold.ttf",
             "assets/fonts/manrope/Manrope-Medium.ttf",
             "assets/fonts/manrope/Manrope-Regular.ttf",
@@ -162,6 +166,7 @@ fn main() {
         // Shortcut keys through the desktop (see cpp/shortcuts.h).
         .cpp_file("cpp/shortcuts.h")
         .cpp_file("cpp/shortcuts.cpp")
+        .cpp_file("cpp/own_keys.cpp")
         .cpp_file("cpp/language.cpp")
         // Hearing the computer go to sleep and wake (see src/wake.rs).
         .cpp_file("cpp/sleep_watch.h")

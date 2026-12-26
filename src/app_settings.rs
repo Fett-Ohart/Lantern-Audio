@@ -38,6 +38,8 @@ pub mod qobject {
         #[qproperty(bool, remote_control)]
         /// Shortcut keys that work in any window (src/shortcut_keys.rs).
         #[qproperty(bool, shortcut_keys)]
+        /// The keys picked here, where the desktop can't look after them.
+        #[qproperty(QString, own_keys)]
         /// The language picked (a code, or "" for the computer's own), and
         /// the ones there are: [{code, name}].
         #[qproperty(QString, language)]
@@ -112,6 +114,7 @@ pub struct Saved {
     pub remote_control: bool,
     /// Shortcut keys that work in any window (off by default).
     pub shortcut_keys: bool,
+    pub own_keys: String,
     /// Lantern Link's mutes (off by default).
     pub link_send_muted: bool,
     pub link_receive_muted: bool,
@@ -333,6 +336,7 @@ impl Default for Saved {
             language: String::new(),
             remote_control: false,
             shortcut_keys: false,
+            own_keys: "[]".into(),
             link_send_muted: false,
             link_receive_muted: false,
             lights_out: false,
@@ -390,6 +394,7 @@ pub fn load(path: &Path) -> Saved {
         language: saved.get("language").and_then(|v| v.as_str()).filter(|l| l.len() <= 8 && l.chars().all(|c| c.is_ascii_alphabetic() || c == '_')).unwrap_or("").to_string(),
         remote_control: on("remote_control"),
         shortcut_keys: on("shortcut_keys"),
+        own_keys: saved.get("own_keys").filter(|v| v.is_array()).map_or("[]".into(), |v| v.to_string()),
         link_send_muted: on("link_send_muted"),
         link_receive_muted: on("link_receive_muted"),
         lights_out: on("lights_out"),
@@ -420,6 +425,7 @@ pub fn store(path: &Path, s: &Saved) -> std::io::Result<()> {
         "language": s.language,
         "remote_control": s.remote_control,
         "shortcut_keys": s.shortcut_keys,
+        "own_keys": serde_json::from_str::<serde_json::Value>(&s.own_keys).unwrap_or_default(),
         "link_send_muted": s.link_send_muted,
         "link_receive_muted": s.link_receive_muted,
         "lights_out": s.lights_out,
@@ -469,6 +475,7 @@ pub struct AppSettingsRust {
     languages_json: QString,
     remote_control: bool,
     shortcut_keys: bool,
+    own_keys: QString,
     link_send_muted: bool,
     link_receive_muted: bool,
     lights_out: bool,
@@ -505,6 +512,7 @@ impl Default for AppSettingsRust {
             languages_json: QString::from(&serde_json::json!(crate::lang::choices().into_iter().map(|(code, name)| serde_json::json!({ "code": code, "name": name })).collect::<Vec<_>>()).to_string()),
             remote_control: saved.remote_control,
             shortcut_keys: saved.shortcut_keys,
+            own_keys: QString::from(&saved.own_keys),
             link_send_muted: saved.link_send_muted,
             link_receive_muted: saved.link_receive_muted,
             lights_out: saved.lights_out,
@@ -535,6 +543,7 @@ impl qobject::AppSettings {
             language: self.language().to_string(),
             remote_control: *self.remote_control(),
             shortcut_keys: *self.shortcut_keys(),
+            own_keys: self.own_keys().to_string(),
             link_send_muted: *self.link_send_muted(),
             link_receive_muted: *self.link_receive_muted(),
             lights_out: *self.lights_out(),
@@ -590,7 +599,7 @@ mod tests {
         let p = tmp("roundtrip");
         for t in THEMES {
             for demo in [false, true] {
-                let s = Saved { theme: t.into(), demo, language: "pt_BR".into(), welcome_done: demo, sound_asked: !demo, remote_control: !demo, shortcut_keys: demo, link_send_muted: demo, link_receive_muted: !demo, lights_out: demo, advanced: demo, easy_list: !demo, text_size: "largest".into(), ..Saved::default() };
+                let s = Saved { theme: t.into(), demo, language: "pt_BR".into(), welcome_done: demo, sound_asked: !demo, remote_control: !demo, shortcut_keys: demo, own_keys: r#"[{"code":75,"held":0,"id":"replay","name":"F9"}]"#.into(), link_send_muted: demo, link_receive_muted: !demo, lights_out: demo, advanced: demo, easy_list: !demo, text_size: "largest".into(), ..Saved::default() };
                 store(&p, &s).unwrap();
                 assert_eq!(load(&p), s);
             }

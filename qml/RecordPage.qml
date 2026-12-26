@@ -152,6 +152,11 @@ Flickable {
                         onClicked: Recording.save_replay(page.when())
                     }
                 }
+                Row {
+                    spacing: 14
+                    Txt { y: 9; text: qsTr("Or save it with a key, in any window"); color: page.t.dim }
+                    KeyPick { action: "replay"; what: qsTr("Save the instant replay"); }
+                }
             }
         }
         Row {

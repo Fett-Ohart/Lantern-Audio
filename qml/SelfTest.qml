@@ -486,6 +486,12 @@ Item {
             Theme.name = "midnight"
             check("window is showing", win.visible)
         })
+        step("the tray's mute", function () {
+            var was = DeviceHub.real_mic_mute, m = JSON.stringify(MixState.snapshot())
+            check("the tray offers to mute the mic", win.trayMicText === "Mute my mic" && !win.trayMicMuted, win.trayMicText)
+            win.trayMuteMic(); check("and to unmute it", win.trayMicText === "Unmute my mic" && win.trayMicMuted && win.trayTip !== "")
+            win.trayMuteMic(); check("and back, all as before", win.trayMicText === "Mute my mic" && DeviceHub.real_mic_mute === was && JSON.stringify(MixState.snapshot()) === m)
+        })
 
         // Text is easy to read in every style: 4.5:1 or more on every surface.
         step("text contrast", function () {
@@ -1233,6 +1239,18 @@ step("", function () { check("the order is part of what's saved", MixState.snaps
             MixState.deck = [0, 1, 2, 3, 4, 5, 6, 7, 8]
         })
         wait()
+        step("noise removal asks before music", function () {
+            win.page = 2; MixState.selected = 3
+            var box = find("channelextras"); while (box && !box.askingClean) box = box.parent
+            var ask = box.askingClean, b = (n) => findIn(ask.contentItem, n)
+            find("fx:clean").flip()
+            check("on a music channel it asks first", ask.visible && !MixState.fx.ch[3].clean)
+            b("clean:leave").clicked(); check("leaving it off leaves it off", !ask.visible && !MixState.fx.ch[3].clean && !find("fx:clean").checked)
+            find("fx:clean").flip(); b("clean:on").clicked(); check("or on, when only voices play there", MixState.fx.ch[3].clean && find("fx:clean").checked)
+            find("fx:clean").flip(); check("off never asks", !MixState.fx.ch[3].clean && !ask.visible)
+            MixState.selected = 2; find("fx:clean").flip(); check("Chat never asks", MixState.fx.ch[2].clean); find("fx:clean").flip()
+            win.page = 0
+        })
         step("surround sound", function () {
             win.page = 2
             MixState.selected = 5
@@ -3467,7 +3485,7 @@ step("", function () { check("the order is part of what's saved", MixState.snaps
             check("an empty sound button says so", ask({ do: "sound", pad: 3 }).indexOf("no ") === 0 && ask({ do: "sound", pad: 0 }) === "ok")
             check("both switches start off", !settings.remote_control && !settings.shortcut_keys && ShortcutKeys.state === "off")
             var keyList = JSON.parse(ShortcutKeys.keys_json)
-            check("nothing waits for a desktop when it's off", !shown(find("shortcutkeyslist")) && keyList.length >= 11 && keyList.every((k) => k.keys === ""))
+            check("nothing waits for a desktop when it's off", !shown(find("shortcutkeysnote")) && keyList.length >= 11 && keyList.every((k) => k.keys === ""))
             var groups = []
             keyList.forEach((k) => { if (groups.indexOf(k.group) < 0) groups.push(k.group) })
             var heads = keyList.filter((k, n) => find("shortcutkeyslist").startsGroup(n)).length

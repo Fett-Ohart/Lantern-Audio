@@ -67,7 +67,7 @@ Flickable {
             width: parent.width
             Card {
                 title: qsTr("Look"); span: 4
-                Txt { text: qsTr("Pick a style. Everything stays in the same place; only the colours change."); color: page.t.dim }
+                Txt { text: qsTr("Pick a style. Everything stays in the same place; only the colors change."); color: page.t.dim }
                 Flow {
                     width: parent.width; spacing: 14
                     Repeater {
@@ -151,6 +151,36 @@ Flickable {
                     Txt {
                         visible: page.language !== parent.first; height: 30; verticalAlignment: Text.AlignVCenter; font.pixelSize: 12; color: page.t.dim
                         text: qsTr("Quit Lantern Audio and open it again to change.")
+                    }
+                }
+            }
+            Card {
+                title: qsTr("Shortcut keys"); span: 2
+                Row {
+                    spacing: 10
+                    Toggle {
+                        objectName: "shortcutkeys"
+                        label: qsTr("Use shortcut keys in any window")
+                        checked: page.shortcutKeys
+                        onToggled: (on) => page.shortcutKeysPicked(on)
+                    }
+                    Info {
+                        name: "shortcutkeys"; anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("Mute your mic or a mixer channel, change your listening volume, switch profiles and more while a game or another app is in front. You pick the keys, here or in your desktop's own window. Lantern Audio is only told when one of these is pressed, and never sees anything else you type.")
+                    }
+                }
+                ShortcutList { objectName: "shortcutkeyslist"; width: parent.width }
+                Row {
+                    spacing: 10
+                    Toggle {
+                        objectName: "remotecontrol"
+                        label: qsTr("Let other programs on this PC control Lantern Audio")
+                        checked: page.remoteControl
+                        onToggled: (on) => page.remoteControlPicked(on)
+                    }
+                    Info {
+                        name: "remotecontrol"; anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("For button boxes, macro keys and scripts. They can mute, change volumes, swap your listening device and switch profiles. Only programs you run on this PC can ask, never another PC. They can't turn on phantom power, touch firmware or pair anything. The command lantern-audio do lists it all.")
                     }
                 }
             }
@@ -305,86 +335,6 @@ Flickable {
                     visible: SoundHub.problem !== ""
                     width: parent.width; wrapMode: Text.WordWrap; color: page.t.danger; font.pixelSize: 12
                     text: SoundHub.problem
-                }
-            }
-            Card {
-                title: qsTr("Shortcut keys"); span: 2
-                Row {
-                    spacing: 10
-                    Toggle {
-                        objectName: "shortcutkeys"
-                        label: qsTr("Use shortcut keys in any window")
-                        checked: page.shortcutKeys
-                        onToggled: (on) => page.shortcutKeysPicked(on)
-                    }
-                    Info {
-                        name: "shortcutkeys"; anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("Mute your mic or a mixer channel, change your listening volume, switch profiles and more while a game or another app is in front. Your desktop asks which keys you want and looks after them. Lantern Audio is only told when one of these is pressed, and never sees anything else you type.")
-                    }
-                }
-                Txt {
-                    objectName: "shortcutkeysnote"
-                    visible: page.shortcutKeys && ShortcutKeys.state !== "on"
-                    width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12
-                    color: ShortcutKeys.state === "asking" ? page.t.dim : page.t.danger
-                    text: ShortcutKeys.state === "asking" ? qsTr("Your desktop is asking which keys to use. Look for its window.")
-                        : ShortcutKeys.state === "refused" ? qsTr("No keys were picked. Turn this off and on again to be asked once more.")
-                        : qsTr("Your desktop can't set shortcut keys for apps this way. You can still make your own in your desktop's keyboard settings: turn on the switch below, and use the command lantern-audio do mic toggle. (With the AppImage, put its own file name in place of lantern-audio.)")
-                }
-                Column {
-                    id: keyList
-                    objectName: "shortcutkeyslist"
-                    width: parent.width
-                    visible: page.shortcutKeys && ShortcutKeys.state === "on"
-                    spacing: 6
-                    // Under a heading for each kind, as the list comes.
-                    property var list: JSON.parse(ShortcutKeys.keys_json || "[]")
-                    function startsGroup(i) { return i === 0 || (i < list.length && list[i - 1].group !== list[i].group) }
-                    Repeater {
-                        model: keyList.list
-                        Column {
-                            id: keyRow
-                            required property var modelData
-                            required property int index
-                            spacing: 6
-                            Txt {
-                                visible: keyList.startsGroup(keyRow.index)
-                                objectName: "shortcutgroup:" + keyRow.modelData.group
-                                topPadding: keyRow.index === 0 ? 0 : 6
-                                text: keyRow.modelData.group; font.pixelSize: 12; font.weight: Font.DemiBold; color: page.t.dim
-                            }
-                            Row {
-                                objectName: "shortcut:" + keyRow.modelData.id
-                                spacing: 12
-                                Txt { width: Math.min(440, keyList.width * 0.65); text: keyRow.modelData.about; font.pixelSize: 12; wrapMode: Text.WordWrap }
-                                Txt { text: keyRow.modelData.keys || qsTr("No key picked"); font.pixelSize: 12; color: keyRow.modelData.keys ? page.t.accent : page.t.faint }
-                            }
-                        }
-                    }
-                    Item { width: 1; height: 2 }
-                    PillButton {
-                        id: changeKeys
-                        objectName: "changekeys"; text: qsTr("Change the keys")
-                        property bool cant: false
-                        onClicked: cant = !ShortcutKeys.change_keys()
-                    }
-                    Txt {
-                        visible: changeKeys.cant; font.pixelSize: 12; color: page.t.dim
-                        text: qsTr("You can change them in your desktop's own settings, under keyboard shortcuts. Look for Lantern Audio.")
-                    }
-                }
-                Row {
-                    spacing: 10
-                    Toggle {
-                        objectName: "remotecontrol"
-                        label: qsTr("Let other programs on this PC control Lantern Audio")
-                        checked: page.remoteControl
-                        onToggled: (on) => page.remoteControlPicked(on)
-                    }
-                    Info {
-                        name: "remotecontrol"; anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("For button boxes, macro keys and scripts. They can mute, change volumes, swap your listening device and switch profiles. Only programs you run on this PC can ask, never another PC. They can't turn on phantom power, touch firmware or pair anything. The command lantern-audio do lists it all.")
-                    }
                 }
             }
             Card {

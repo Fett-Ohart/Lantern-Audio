@@ -136,7 +136,11 @@ ApplicationWindow {
             : qsTr("no Turn on \"Let other programs on this PC control Lantern Audio\" in Settings first.")
     }
     RemoteBridge { id: remote; objectName: "remotebridge"; demo: settings.demo; devices: window.devices; mixBridge: mixBridge; onShowWindow: window.showFromTray() }
-    Connections { target: ShortcutKeys; function onPressed(act) { remote.act(act) } }
+    Connections {
+        target: ShortcutKeys
+        function onPressed(act) { remote.act(act) }
+        function onOwn_jsonChanged() { if (settings.own_keys !== ShortcutKeys.own_json) { settings.own_keys = ShortcutKeys.own_json; settings.save() } }
+    }
     Connections {
         target: LinkHub
         function onLive_send_mutedChanged() { if (settings.link_send_muted !== LinkHub.live_send_muted) { settings.link_send_muted = LinkHub.live_send_muted; settings.save() } }
@@ -168,7 +172,7 @@ ApplicationWindow {
     function setShortcutKeys(on) {
         settings.shortcut_keys = on
         settings.save()
-        if (on) ShortcutKeys.turn_on(); else ShortcutKeys.turn_off()
+        if (on) { ShortcutKeys.own_json = settings.own_keys; ShortcutKeys.turn_on() } else ShortcutKeys.turn_off()
     }
 
     Connections {
@@ -208,6 +212,12 @@ ApplicationWindow {
     property bool ownTrayHost: diagnostics.tray_host()
     readonly property string trayToggleText: (window.visible && window.visibility !== Window.Minimized) ? qsTr("Hide Lantern Audio") : Recording.recording ? qsTr("Show Lantern Audio (recording)") : Recording.replaying ? qsTr("Show Lantern Audio (replay is on)") : qsTr("Show Lantern Audio")
     readonly property bool trayDemoOn: settings.demo
+    // The same mute as "Mute my mic" on the Sound page.
+    EasyMicState { id: trayMic; every: true; devices: window.devices }
+    readonly property bool trayMicMuted: trayMic.mics.length > 0 && trayMic.muted
+    readonly property string trayMicText: trayMic.mics.length === 0 ? "" : trayMic.muted ? qsTr("Unmute my mic") : qsTr("Mute my mic")
+    readonly property string trayTip: trayMicMuted ? qsTr("Your mic is muted") : ""
+    function trayMuteMic() { if (trayMic.mics.length > 0) trayMic.setMuted(!trayMic.muted) }
     function trayToggleDemo() { window.setDemo(!settings.demo) }
     property bool quitting: false
     // The welcome tour waits for a window someone can see.
@@ -297,8 +307,8 @@ ApplicationWindow {
         active: window.trayKind === "qt"
         delegate: Platform.SystemTrayIcon {
             visible: true
-            icon.source: "qrc:/qt/qml/LanternAudio/assets/lantern-64.png"
-            tooltip: qsTr("Lantern Audio")
+            icon.source: window.trayMicMuted ? "qrc:/qt/qml/LanternAudio/assets/lantern-muted-64.png" : "qrc:/qt/qml/LanternAudio/assets/lantern-64.png"
+            tooltip: window.trayTip !== "" ? qsTr("Lantern Audio") + ": " + window.trayTip : qsTr("Lantern Audio")
             onActivated: (reason) => {
                 if (reason === Platform.SystemTrayIcon.Trigger || reason === Platform.SystemTrayIcon.DoubleClick) window.toggleFromTray()
             }
@@ -307,6 +317,7 @@ ApplicationWindow {
                     text: window.trayToggleText
                     onTriggered: window.toggleFromTray()
                 }
+                Platform.MenuItem { visible: window.trayMicText !== ""; text: window.trayMicText; onTriggered: window.trayMuteMic() }
                 Platform.MenuItem {
                     text: qsTr("Demo mode")
                     checkable: true
@@ -325,6 +336,7 @@ ApplicationWindow {
         DeviceHub.set_demo_mode(settings.demo)
         DeviceHub.refresh()
         if (!diagnostics.selftest) instance.listen()
+        ShortcutKeys.own_json = settings.own_keys
         if (!diagnostics.selftest && settings.shortcut_keys) ShortcutKeys.turn_on()
         // Link's mutes stay as they were left, even after a restart.
         if (settings.link_send_muted) LinkHub.live_mute("send", "mute")
@@ -563,6 +575,7 @@ ApplicationWindow {
                 lightsOut: settings.lights_out
                 onLightsOutPicked: (on) => { settings.lights_out = on; settings.save(); DeviceHub.set_lights_out(on) }
                 onOpenPage: (n) => { window.page = n }
+                onOpenLight: { micPage.tab = 1; window.page = 3 }
             }
 
             // ---- The Simple view's pages (qml/easy) ----
@@ -580,6 +593,7 @@ ApplicationWindow {
                 demo: settings.demo; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1
                 onTryDemo: window.setDemo(true)
                 onLookAgain: DeviceHub.refresh()
+                onMoreLight: { window.showView(true); micPage.tab = 1; window.page = 3 }
             }
             EasyPcs {
                 objectName: "easypcspage"

@@ -32,10 +32,10 @@ Item {
     readonly property bool byVoice: [qsTr("Solid"), qsTr("Spectrum"), qsTr("Gradient")].indexOf(s.mode) < 0
     readonly property bool usesColours: s.mode !== "Spectrum"
     readonly property bool usesSpeed: s.mode !== "Solid"
-    readonly property string about: s.mode === "Solid" ? qsTr("One colour that stays the same.")
-        : s.mode === "Spectrum" ? qsTr("All the colours of the rainbow, moving round. Speed sets how fast.")
-        : s.mode === "Gradient" ? qsTr("Your two colours blend into each other. Speed sets how fast they move.")
-        : s.mode === "Ring follows your voice" ? qsTr("Rests on your main colour and goes to the second one as you get louder. If you have to be loud for it, turn Level sensitivity up.")
+    readonly property string about: s.mode === "Solid" ? qsTr("One color that stays the same.")
+        : s.mode === "Spectrum" ? qsTr("All the colors of the rainbow, moving round. Speed sets how fast.")
+        : s.mode === "Gradient" ? qsTr("Your two colors blend into each other. Speed sets how fast they move.")
+        : s.mode === "Ring follows your voice" ? qsTr("Rests on your main color and goes to the second one as you get louder. If you have to be loud for it, turn Level sensitivity up.")
         : qsTr("Reacts to sound, and doesn't change by itself. If you have to be loud for it, turn Level sensitivity up.")
     objectName: "lightring"
     width: 240; height: 240

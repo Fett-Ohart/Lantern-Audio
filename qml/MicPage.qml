@@ -39,7 +39,7 @@ Item {
         visible: picker.ready
         x: 26; y: 66; spacing: 22
         Repeater {
-            model: [qsTr("Voice"), qsTr("Lighting")]
+            model: [qsTr("Voice"), qsTr("Light color")]
             Column {
                 id: micTab
                 required property var modelData; required property int index
@@ -53,7 +53,12 @@ Item {
                 Keys.onSpacePressed: page.tab = index
                 Keys.onReturnPressed: page.tab = index
                 Keys.onEnterPressed: page.tab = index
-                Txt { text: modelData; font.pixelSize: 14; font.weight: Font.DemiBold; color: page.tab === index ? page.t.accent : page.t.dim
+                Item { width: tabRow.width; height: tabRow.height
+                    Row { id: tabRow; spacing: 8
+                    // The light's own color, so it's easy to spot.
+                    Rectangle { visible: micTab.index === 1; width: 14; height: 14; radius: 7; color: lightRing.rgb(lightRing.s.c1, 1); border.color: page.t.dim; anchors.verticalCenter: parent.verticalCenter }
+                    Txt { text: micTab.modelData; font.pixelSize: 16; font.weight: Font.DemiBold; color: page.tab === micTab.index ? page.t.accent : page.t.text }
+                    }
                     MouseArea { anchors.fill: parent; anchors.margins: -6; cursorShape: Qt.PointingHandCursor; onClicked: page.tab = index }
                     // Keyboard focus ring round the tab and its underline.
                     Rectangle {
@@ -108,6 +113,7 @@ Item {
                     }
                     Toggle { key: "mic.mute"; label: qsTr("Mute the mic"); helpName: "mute"
                         help: qsTr("While this is on, your computer gets only silence from the mic, so no app and none of Lantern's mixes can hear you. If Lantern Audio is closed while it's on, the mic stays muted until it's plugged in again, you log out, or the computer or its sound restarts.") }
+                    Row { spacing: 10; Txt { y: 9; text: qsTr("With a key"); color: page.t.dim } KeyPick { action: "mic"; what: qsTr("Mute the mic"); width: micSec.width - 130 } }
                     // The mute is made in PipeWire, so without it there's none.
                     Txt {
                         objectName: "mic:mutenote"
@@ -341,15 +347,15 @@ Item {
                                 KeyDrop { key: "light.meter_source"; width: 140 } }
                         }
                         Txt { objectName: "light:about"; width: 420; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim; text: lightRing.about }
-                        Txt { visible: lightRing.usesColours; text: qsTr("Main colour"); font.pixelSize: 12; color: page.t.dim }
+                        Txt { visible: lightRing.usesColours; text: qsTr("Main color"); font.pixelSize: 12; color: page.t.dim }
                         Swatches { visible: lightRing.usesColours; key: "light.color1" }
-                        Txt { visible: lightRing.usesColours && lightRing.s.mode !== "Solid"; text: qsTr("Second colour"); font.pixelSize: 12; color: page.t.dim }
+                        Txt { visible: lightRing.usesColours && lightRing.s.mode !== "Solid"; text: qsTr("Second color"); font.pixelSize: 12; color: page.t.dim }
                         Swatches { visible: lightRing.usesColours && lightRing.s.mode !== "Solid"; key: "light.color2" }
                         Txt {
                             objectName: "light:same"
                             visible: lightRing.sameColours
                             width: 420; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.danger
-                            text: qsTr("Both colours are the same, so this style looks like one plain colour. Pick two different ones.")
+                            text: qsTr("Both colors are the same, so this style looks like one plain color. Pick two different ones.")
                         }
                         Row { spacing: 4; Knob { key: "light.brightness" } Knob { visible: lightRing.usesSpeed; key: "light.speed" } Knob { visible: lightRing.byVoice; key: "light.meter_sensitivity"; label: qsTr("Level sensitivity") } }
                         Row {
@@ -361,7 +367,7 @@ Item {
                                 Txt { text: qsTr("When the computer sleeps"); font.pixelSize: 12; color: page.t.dim }
                                 KeyDrop { key: "light.sleep_mode"; width: 160 } }
                         }
-                        Txt { text: qsTr("Mute colour"); font.pixelSize: 12; color: page.t.dim }
+                        Txt { text: qsTr("Mute color"); font.pixelSize: 12; color: page.t.dim }
                         Swatches { key: "light.mute_color" }
                         Knob { key: "light.sleep_brightness"; label: qsTr("Sleep brightness") }
                     }
