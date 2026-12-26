@@ -25,6 +25,9 @@ Flickable {
     readonly property real gap: Look.px(12)
     readonly property real inner: width - 2 * edge
     readonly property bool roomy: inner >= Look.px(840)
+    // Room for two things beside each other, also in the smallest window, so
+    // the lanterns aren't pushed out of sight.
+    readonly property bool paired: inner >= Look.px(620)
     contentWidth: width; contentHeight: col.height + 2 * edge
     clip: true; boundsBehavior: Flickable.StopAtBounds
     ScrollBar.vertical: ScrollBar { policy: page.contentHeight > page.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
@@ -181,7 +184,7 @@ Flickable {
         Flow {
             width: parent.width; spacing: Look.px(16)
             Column {
-                width: page.roomy ? parent.width - view.width - parent.spacing : parent.width
+                width: page.paired ? parent.width - view.width - parent.spacing : parent.width
                 EasyText { text: qsTr("Sound"); size: 26; font.weight: Font.ExtraBold; Accessible.role: Accessible.Heading; Accessible.name: text }
                 EasyText { width: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim
                     text: page.asList ? qsTr("Slide to make something louder or quieter. Press You or Stream to choose who hears it.")
@@ -212,16 +215,31 @@ Flickable {
             }
         }
 
+        // After an update: some of what's new starts with the next restart of
+        // the sound. (A picked sound asks for it beside itself.)
+        Card {
+            objectName: "easy:updated"
+            visible: !page.demo && mixer_.working && SoundHub.state === "on" && SoundHub.update_pending && !SoundHub.channel_waits && !MixState.soundWaits
+            width: parent.width; height: news.height + Look.px(28)
+            Flow {
+                id: news
+                x: Look.px(20); y: Look.px(14); width: parent.width - 2 * x; spacing: Look.px(16)
+                EasyFit { height: Math.max(Look.px(40), implicitHeight); verticalAlignment: Text.AlignVCenter; most: parent.width; wrapMode: Text.WordWrap
+                    text: qsTr("Lantern has something new for your sound. It starts after a quick restart of the sound, or the next time you log in.") }
+                EasyButton { objectName: "easy:updaterestart"; text: qsTr("Restart sound now"); onClicked: SoundHub.restart_sound() }
+            }
+        }
+
         // What you listen on, and how loud everything is.
         Card {
             width: parent.width; height: hear.y + hear.height + Look.px(18)
-            EasyHear { id: hear; x: listen.x; y: listen.y + listen.height + Look.px(16); width: listen.width; roomy: page.roomy }
+            EasyHear { id: hear; x: listen.x; y: listen.y + listen.height + Look.px(16); width: listen.width; roomy: page.paired }
             Flow {
                 id: listen
                 x: Look.px(20); y: Look.px(18); width: parent.width - 2 * x; spacing: Look.px(24)
                 Column {
                     id: where
-                    width: page.roomy ? Math.min(Look.px(400), parent.width / 2) : parent.width; spacing: Look.px(6)
+                    width: page.paired ? Math.min(Look.px(400), parent.width / 2) : parent.width; spacing: Look.px(6)
                     EasyText { text: qsTr("You hear everything on"); size: 14; font.weight: Font.DemiBold; color: Look.c.dim }
                     Flow {
                         width: parent.width; spacing: Look.px(10)
@@ -244,7 +262,7 @@ Flickable {
                         text: SoundHub.listen_gone ? qsTr("Plug in headphones or speakers, and you hear it again.") : qsTr("Your usual one isn't there, so it plays here.") }
                 }
                 Column {
-                    width: page.roomy ? parent.width - where.width - parent.spacing : parent.width; spacing: Look.px(8)
+                    width: page.paired ? parent.width - where.width - parent.spacing : parent.width; spacing: Look.px(8)
                     Item {
                         width: parent.width; height: allName.height
                         EasyText { id: allName; text: mixer_.allMuted ? qsTr("All sound (muted)") : qsTr("All sound"); strong: true; color: mixer_.allMuted ? Look.c.bad : Look.c.text }

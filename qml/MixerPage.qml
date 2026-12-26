@@ -193,10 +193,11 @@ Flickable {
             Column {
                 id: changed
                 objectName: "channelrestart"
-                visible: page.soundOn && SoundHub.channel_waits && !page.demo
+                visible: page.soundOn && (SoundHub.channel_waits || SoundHub.update_pending && SoundHub.state === "on") && !page.demo
                 x: 20; y: 46; width: parent.width - 40; spacing: 8
                 Txt { width: parent.width; wrapMode: Text.WordWrap; color: page.t.dim
-                    text: qsTr("Your new channel needs a quick restart of your computer's sound, just this once. Sound stops for a second or two.") }
+                    text: SoundHub.channel_waits ? qsTr("Your new channel needs a quick restart of your computer's sound, just this once. Sound stops for a second or two.")
+                                                 : qsTr("Lantern has something new for your sound. It starts after a quick restart of the sound, or the next time you log in.") }
                 PillButton { objectName: "channelrestart:now"; text: qsTr("Restart sound now"); onClicked: SoundHub.restart_sound() }
             }
             ListView {
