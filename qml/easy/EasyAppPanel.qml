@@ -18,6 +18,8 @@ Popup {
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     onOpened: slider.forceActiveFocus(Qt.PopupFocusReason)
     background: Rectangle { radius: Look.px(18); color: Look.c.up; border.width: 2; border.color: Look.c.accent }
+    // (Here and not in the button: that one is gone as soon as this closes.)
+    function moveTo(i) { const a = app; p.close(); mixer.moveApp(a, i) }
     contentItem: Column {
         spacing: Look.px(12)
         Item {
@@ -49,7 +51,7 @@ Popup {
                     objectName: "easyapp:to:" + modelData.i
                     color: Look.c.panel
                     text: modelData.name
-                    onClicked: { const a = p.app; p.close(); p.mixer.moveApp(a, modelData.i) }
+                    onClicked: p.moveTo(modelData.i)
                 }
             }
         }

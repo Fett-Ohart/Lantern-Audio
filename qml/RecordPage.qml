@@ -191,7 +191,14 @@ Flickable {
                     spacing: 10
                     Txt { text: qsTr("They play in"); color: page.t.dim; anchors.verticalCenter: parent.verticalCenter }
                     Drop {
+                        id: padsIn
                         objectName: "pads:channel"; width: 180
+                        // The one they played in may have been taken away (a new
+                        // mixer has only a few): System, else the first there is.
+                        readonly property bool lost: page.visible && !MixState.places.some((p) => p.i === Recording.pads_channel)
+                        onLostChanged: Qt.callLater(padsIn.settle)
+                        Component.onCompleted: settle()
+                        function settle() { if (lost && MixState.places.length > 0) Recording.play_in((MixState.places.find((p) => p.i === 6) || MixState.places[0]).i) }
                         model: MixState.places.map((p) => p.name)
                         currentIndex: MixState.places.findIndex((p) => p.i === Recording.pads_channel)
                         onActivated: (i) => Recording.play_in(MixState.places[i].i)

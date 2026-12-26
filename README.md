@@ -320,17 +320,16 @@ devices for all four models:
    devices in your desktop's sound settings, even when the app is closed
    (done).
 6. **Meters** from the real sound (done).
-7. **Lantern Link with real sound** and proper encrypted pairing (mostly
-   done: the lock, finding PCs at home, two-way sound, a clearer test screen,
-   a real home test, and two-way sound between a Linux PC and a Windows laptop;
-   still to come: a try between two real homes).
+7. **Lantern Link with real sound** and proper encrypted pairing (done: the lock, finding PCs at home, two-way sound, a clearer test screen,
+   a real home test, and two-way sound between a Linux PC and a Windows laptop,
+   video and files).
 8. **Packages** that set up device access for you, so nobody needs a
-   terminal (mostly done: a .deb and a one-file AppImage with Qt inside both
+   terminal (done: a .deb and a one-file AppImage with Qt inside both
    build and check out, Arch and Fedora files are written, and when your
    gear is locked the app offers one button, "Allow Lantern Audio to use
-   your Beacn gear", that asks for your password and adds the rule; still
-   to come: installing with one command, and updates through your system's
-   own updater). See
+   your Beacn gear", that asks for your password and adds the rule. From
+   1.0 on, the .deb is made to get its updates through your system's own
+   updater, see [packaging/apt](packaging/apt/README.md)). See
    [packaging/README.md](packaging/README.md).
 
 Also planned: SteamOS Gaming Mode support and translations.

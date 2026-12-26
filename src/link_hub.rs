@@ -680,7 +680,7 @@ impl qobject::LinkHub {
         };
         // Muted as saved from the first moment, before its thread runs.
         let files_to = if selftest { Some(test_files("here")) } else { lantern_link::files::save_folder() };
-        let start = Start { mutes: self.mutes(), video, card_on: self.rust().video_card.unwrap_or(true), files_to, files_folder: self.files_folder().to_string(), files_kept: self.as_mut().rust_mut().files_kept.take() };
+        let start = Start { mutes: self.mutes(), video, card_on: self.rust().video_card.unwrap_or(false), files_to, files_folder: self.files_folder().to_string(), files_kept: self.as_mut().rust_mut().files_kept.take() };
         match LinkLive::start_with(&crate::link_demo::this_pc_name(), &bind, lock, find_at, save_to, sound, start) {
             Ok(l) => {
                 *WATCHED.lock().unwrap_or_else(|e| e.into_inner()) = Some(l.watched());

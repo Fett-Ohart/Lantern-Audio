@@ -193,11 +193,12 @@ Flickable {
             Column {
                 id: changed
                 objectName: "channelrestart"
-                visible: page.soundOn && (SoundHub.channel_waits || SoundHub.update_pending && SoundHub.state === "on") && !page.demo
+                visible: page.soundOn && (SoundHub.channel_waits || SoundHub.update_pending || SoundHub.name_waits) && !page.demo
                 x: 20; y: 46; width: parent.width - 40; spacing: 8
                 Txt { width: parent.width; wrapMode: Text.WordWrap; color: page.t.dim
                     text: SoundHub.channel_waits ? qsTr("Your new channel needs a quick restart of your computer's sound, just this once. Sound stops for a second or two.")
-                                                 : qsTr("Lantern has something new for your sound. It starts after a quick restart of the sound, or the next time you log in.") }
+                        : !SoundHub.update_pending ? qsTr("Your channels already work. Other programs show their new names after a quick restart of the sound, or the next time you log in.")
+                        : qsTr("Lantern has something new for your sound. It starts after a quick restart of the sound, or the next time you log in.") }
                 PillButton { objectName: "channelrestart:now"; text: qsTr("Restart sound now"); onClicked: SoundHub.restart_sound() }
             }
             ListView {
@@ -261,18 +262,19 @@ Flickable {
                 id: offCol
                 objectName: "channelsoff"
                 visible: !page.demo && !page.soundOn
+                readonly property bool looking: SoundHub.state === "starting"      // not read yet
                 x: 20; y: 16; width: parent.width - 40; spacing: 10
                 Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 16; font.weight: Font.Bold
                     visible: SoundHub.state !== "restarting"
-                    text: SoundHub.state === "restart" && SoundHub.enabled ? qsTr("One step left") : qsTr("The channels aren't switched on") }
-                Txt { width: parent.width; wrapMode: Text.WordWrap; color: page.t.dim
+                    text: offCol.looking ? qsTr("Looking at your sound…") : SoundHub.state === "restart" && SoundHub.enabled ? qsTr("One step left") : qsTr("The channels aren't switched on") }
+                Txt { width: parent.width; wrapMode: Text.WordWrap; color: page.t.dim; visible: !offCol.looking
                     text: SoundHub.state === "restarting" ? qsTr("Restarting your computer's sound…")
                         : SoundHub.state === "missing" ? SoundHub.problem
                         : SoundHub.state === "restart" && SoundHub.enabled ? qsTr("Your computer's sound needs a quick restart to add the channels. Sound stops for a second or two. Or wait, and they appear next time you log in.")
                         : qsTr("Your apps don't go through this mixer yet, so its faders don't change what you hear. Switch the channels on to use it.") }
                 Txt { width: parent.width; wrapMode: Text.WordWrap; color: page.t.danger
                     visible: SoundHub.problem !== "" && SoundHub.state !== "missing" && SoundHub.state !== "restarting"; text: SoundHub.problem }
-                PillButton { objectName: "channelsoff:on"; visible: !SoundHub.enabled && SoundHub.state !== "missing" && SoundHub.state !== "restarting"; primary: true
+                PillButton { objectName: "channelsoff:on"; visible: !offCol.looking && !SoundHub.enabled && SoundHub.state !== "missing" && SoundHub.state !== "restarting"; primary: true
                     text: qsTr("Switch the channels on"); onClicked: SoundHub.set_enabled_by_user(true) }
                 PillButton { objectName: "channelsoff:restart"; visible: SoundHub.enabled && SoundHub.state === "restart"; primary: true
                     text: qsTr("Restart sound now"); onClicked: SoundHub.restart_sound() }

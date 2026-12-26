@@ -44,8 +44,8 @@ Popup {
         if (name === "" || !room) return
         const apps = mixer.apps.filter((a) => picked[a.key]), from = input
         // Apps the stream didn't hear stay private in a new one.
-        const heard = !apps.some((a) => a.channel > 0 && !mixer.hears(a.channel, "stream"))
-        const made = MixState.addChannel(name, back ? back.i : hidden, heard)
+        const places = apps.map((a) => a.channel).filter((c) => c > 0)
+        const made = MixState.addChannel(name, back ? back.i : hidden, places)
         if (made < 0) return
         apps.forEach((a) => mixer.moveApp(a, made))
         if (from !== "") MixState.pickInput(made, from)
