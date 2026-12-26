@@ -1122,7 +1122,11 @@ impl LiveState {
             })
             .map(|p| {
                 let saved = self.saved.iter().find(|s| s.id() == p.id);
+                // It only says hello and never links: removed there (or
+                // switched off there), so it can be paired again here.
+                let forgot = saved.is_some() && self.link.forgot_this_pc(p.id);
                 let state = match &p.state {
+                    PeerState::Paired if forgot => "away",
                     // A saved PC is remembered as Found until it starts a
                     // session: it's paired, just not around (or not proven).
                     PeerState::Found if saved.is_some() => "away",
@@ -1172,7 +1176,7 @@ impl LiveState {
                     // Both there), so sound goes to it.
                     "theyPlay": self.link.peer_wants_sound(p.id),
                     // Switched off on that PC.
-                    "offThere": self.link.off_there(p.id),
+                    "offThere": !forgot && self.link.off_there(p.id),
                     "inAnotherHome": self.link.peer_addr(p.id).is_some_and(|a| !lantern_link::net::allowed(a.ip())),
                 })
             })
@@ -1355,6 +1359,12 @@ impl LinkLive {
         let want = unhex::<16>(id)?;
         let id = LinkId(want);
         (s.link.peer(id).is_some() || s.saved.iter().any(|p| p.id() == id)).then_some(id)
+    }
+
+    /// A new name for this PC. Nothing under way ends for it: sound, video
+    /// and files go on, and the paired PCs hear the name with the next ping.
+    pub fn rename(&self, name: &str) {
+        self.with(|s| s.link.set_name(&clean_name(name)));
     }
 
     /// Ask a found PC to pair: this PC shows a code to type on that PC.
@@ -2892,6 +2902,37 @@ mod tests {
                 assert!(!s["note"].as_str().unwrap().contains("type the code"), "{} shows {} but says: {}", other, card["state"], s["note"]);
             }
         }
+    }
+
+    /// The other way round: that PC closed, lost its list of pairings and is
+    /// back, while this one ran all the time.
+    #[test]
+    fn a_pc_that_closed_and_forgot_this_one_can_be_paired_again() {
+        let dir = std::env::temp_dir().join(format!("lantern-live-forgot-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (pa, pb) = (free_port(), free_port());
+        let mk = |name: &str, me: u16, other: u16, tag: &str| {
+            let heard = Heard::default();
+            let lock = lantern_lock::key_file::load_or_make(&dir.join(format!("{tag}.key"))).unwrap();
+            let live = LinkLive::start(name, &format!("127.0.0.1:{me}"), lock, vec![SocketAddr::from(([127, 0, 0, 1], other))], Some(dir.join(format!("{tag}.json"))), fake(&heard)).unwrap();
+            Pc { live, heard, port: me }
+        };
+        let a = mk("Gaming PC", pa, pb, "a");
+        let b = mk("Stream PC", pb, pa, "b");
+        let (a_id, b_id) = pair(&a, &b);
+        drop(b);
+        assert!(wait(|| pc(&a.live.snapshot(), "Stream PC").is_some_and(|p| p["offThere"] == true)), "it said goodbye");
+        std::fs::remove_file(dir.join("b.json")).unwrap();
+        let b = mk("Stream PC", pb, pa, "b");
+        // The card offers Pair for state away without offThere.
+        assert!(wait_up_to(Duration::from_secs(20), || pc(&a.live.snapshot(), "Stream PC").is_some_and(|p| p["state"] == "away" && p["offThere"] == false)), "{}", a.live.snapshot());
+        let code = a.live.pair(&b_id).unwrap();
+        assert!(wait(|| b.live.snapshot()["asked"] == a_id.as_str()), "b is asked");
+        b.live.enter_code(&a_id, &code).unwrap();
+        assert!(wait(|| pc(&a.live.snapshot(), "Stream PC").is_some_and(|p| p["state"] == "paired" && p["here"] == true)
+            && pc(&b.live.snapshot(), "Gaming PC").is_some_and(|p| p["state"] == "paired")), "paired again");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A PC removed while this one was off shows as away when this one

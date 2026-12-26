@@ -8,6 +8,10 @@
 //! - `selftest_simple`: the same for the Simple view (qml/easy/EasyChecks.qml).
 //! - `stop_signal`: with a simulated Mix Create's screen in use, the signal a
 //!   computer sends at log-out ends the app cleanly, not on the spot.
+//! - `ends_while_watching`: closing and Quit end the app with another PC's
+//!   video open.
+//! - `desktop_message`: what the desktop gets of a message (tests/
+//!   message_check.py). Needs dbus-run-session and python3 dbus-next.
 //! - `helper_signals`: the sound extras' helper ends only when the app does.
 //! - `tray`: checks the tray icon over the same protocol KDE Plasma uses
 //!   (see tests/tray_check.py). Needs dbus-run-session, xvfb-run and the
@@ -25,6 +29,28 @@ fn selftest() {
 #[test]
 fn selftest_simple() {
     window_check("simple");
+}
+
+/// Both ways of ending Lantern Audio really end it while the window with
+/// another PC's video is open: that window says no to an ordinary close.
+#[test]
+fn ends_while_watching() {
+    let run = |how: &str| {
+        let out = Command::new("timeout")
+            .args(["60", BIN, "selftest"])
+            .env("LANTERN_SELFTEST_VIEW", format!("ending-{how}"))
+            .env("QT_QPA_PLATFORM", "offscreen")
+            .env("QT_QUICK_BACKEND", "software")
+            .output()
+            .expect("run the app");
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(!said.contains("SELFTEST FAIL") && said.contains("SELFTEST ENDING"), "{how}: it didn't get that far:\n{said}");
+        assert_eq!(out.status.code(), Some(0), "{how}: it's still running after a minute:\n{said}");
+    };
+    std::thread::scope(|s| {
+        s.spawn(|| run("close"));
+        s.spawn(|| run("quit"));
+    });
 }
 
 fn window_check(view: &str) {
@@ -91,6 +117,20 @@ fn helper_signals() {
     let _ = helper.kill();
     let _ = helper.wait();
     panic!("the helper stayed after its input closed");
+}
+
+/// The desktop gets a message's title as it is and its text escaped.
+#[test]
+fn desktop_message() {
+    let ok = |cmd: &str, args: &[&str]| Command::new(cmd).args(args).output().is_ok_and(|o| o.status.success());
+    if !(ok("dbus-run-session", &["--version"]) && ok("python3", &["-c", "import dbus_next"])) {
+        eprintln!("SKIPPED desktop message: needs dbus-run-session and python3 dbus-next");
+        return;
+    }
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/message_check.py");
+    let out = Command::new("timeout").args(["90", "dbus-run-session", "--", "python3", script, BIN]).output().expect("run the check");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && said.contains("MESSAGE PASSED"), "{said}\n{}", String::from_utf8_lossy(&out.stderr));
 }
 
 #[test]

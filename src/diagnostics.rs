@@ -24,6 +24,7 @@ pub mod qobject {
         #[qproperty(bool, lang_check)]
         /// The self-test only looks at the Simple view (qml/easy/EasyChecks.qml).
         #[qproperty(bool, simple_check)]
+        #[qproperty(QString, ending)]
         #[qproperty(QString, shot_dir)]
         type Diagnostics = super::DiagnosticsRust;
 
@@ -109,6 +110,7 @@ pub struct DiagnosticsRust {
     selftest: bool,
     lang_check: bool,
     simple_check: bool,
+    ending: QString,
     shot_dir: QString,
 }
 
@@ -120,6 +122,11 @@ impl Default for DiagnosticsRust {
             selftest: on("LANTERN_SELFTEST"),
             lang_check: on("LANTERN_SELFTEST") && std::env::var_os("LANTERN_LANG_FILE").is_some(),
             simple_check: on("LANTERN_SELFTEST") && std::env::var("LANTERN_SELFTEST_VIEW").is_ok_and(|v| v == "simple"),
+            ending: QString::from(match std::env::var("LANTERN_SELFTEST_VIEW").as_deref() {
+                Ok("ending-close") => "close",
+                Ok("ending-quit") => "quit",
+                _ => "",
+            }),
             shot_dir: QString::from(&std::env::var("LANTERN_SHOT_DIR").unwrap_or_default()),
         }
     }
@@ -196,7 +203,9 @@ impl qobject::Diagnostics {
     }
 
     pub fn tell(&self, title: &QString, text: &QString) {
-        if std::env::var("LANTERN_SELFTEST").is_err() {
+        // Only the part that ends the app sends one, to a pretend desktop
+        // (tests/message_check.py).
+        if std::env::var("LANTERN_SELFTEST").is_err() || std::env::var("LANTERN_MESSAGE_CHECK").is_ok() {
             crate::tell(&title.to_string(), &text.to_string());
         }
     }

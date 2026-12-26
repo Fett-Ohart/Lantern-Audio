@@ -144,9 +144,9 @@ pub mod qobject {
         #[qinvokable]
         fn live_test_damage_key(self: &LinkHub) -> bool;
 
-        /// Start again if running, so a new name for this PC is used.
+        /// Use a new name for this PC. Nothing under way ends for it.
         #[qinvokable]
-        fn live_restart(self: Pin<&mut LinkHub>);
+        fn live_rename(self: Pin<&mut LinkHub>);
 
         #[qinvokable]
         fn live_refresh(self: Pin<&mut LinkHub>);
@@ -768,15 +768,11 @@ impl qobject::LinkHub {
         std::env::var("LANTERN_SELFTEST").is_ok() && crate::link_net::key_path().is_some_and(|p| std::fs::write(p, b"half a key").is_ok())
     }
 
-    fn live_restart(mut self: Pin<&mut Self>) {
+    fn live_rename(self: Pin<&mut Self>) {
         if let Some(l) = &self.rust().live {
-            // "Link with a PC in another home" stays as it was.
-            let away = l.snapshot()["awayOn"] == true;
-            self.as_mut().live_stop();
-            if self.as_mut().live_start() && away {
-                self.as_mut().live_set_away(true);
-            }
+            l.rename(&crate::link_demo::this_pc_name());
         }
+        self.live_refresh();
     }
 
     fn live_refresh(mut self: Pin<&mut Self>) {

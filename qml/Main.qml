@@ -198,13 +198,13 @@ ApplicationWindow {
         function onNameChanged() { if (settings.theme !== Theme.name) { settings.theme = Theme.name; settings.save() } }
     }
 
-    // The name other PCs see. Saved first, so Link starts again with the new
-    // one. The same name again changes nothing, so Link keeps running.
+    // The name other PCs see. Saved first, so Link reads the new one.
+    // Nothing under way ends for it.
     function namePc(n) {
         const was = settings.link_pc_name
         settings.link_pc_name = n
         if (settings.link_pc_name === was) return
-        settings.save(); LinkHub.live_restart()
+        settings.save(); LinkHub.live_rename()
     }
 
     function setDemo(on) {
@@ -295,13 +295,16 @@ ApplicationWindow {
         closeBlockedTimer.restart()
         return true
     }
+    // Qt.exit, not Qt.quit: that may ask every window first, and one with
+    // another PC's video says no to closing (it goes once watching ends).
+    function endNow() { Qt.exit(0) }
     function quitApp() {
         if (blockedByUpdate()) return
         quitting = true
         letGo()
         settings.save()
         DeviceHub.save_profiles()
-        Qt.quit()
+        endNow()
     }
 
     // Profile changes are saved a moment after they're made.
@@ -310,7 +313,7 @@ ApplicationWindow {
     onClosing: (close) => {
         if (closeDecision() === "hide") { close.accepted = false; hideToTray() }
         else if (blockedByUpdate()) close.accepted = false
-        else { quitting = true; letGo(); Qt.callLater(Qt.quit) }
+        else { quitting = true; letGo(); Qt.callLater(endNow) }
     }
     onVisibilityChanged: (v) => {
         if (v === Window.Maximized) wasMaximized = true

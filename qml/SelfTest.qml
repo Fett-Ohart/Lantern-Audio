@@ -470,6 +470,30 @@ Item {
         step("the translation is in use", function () { check("the translation is in use", find("tour:title").text.indexOf("\u27e6") === 0, find("tour:title").text) })
     }
 
+    // Ending Lantern Audio while another PC's video is open here: tests/
+    // window.rs looks that the program is really gone. `how` is "close" (the
+    // window's X) or "quit" (the tray's Quit).
+    function endingSteps(how) {
+        step("", function () { win.setDemo(false); LinkHub.live_start(); LinkHub.live_test_partner(true) })
+        waitFor("the other PC is found", function () { LinkHub.live_refresh(); return pc() !== undefined })
+        step("", function () { st.pairCode = LinkHub.live_test_partner_asks() })
+        waitFor("it asks to pair", function () { LinkHub.live_refresh(); return pc().state === "waiting" })
+        step("", function () { LinkHub.live_enter_code(pc().id, st.pairCode) })
+        waitFor("the two pair", function () { LinkHub.live_refresh(); return pc().state === "paired" && pc().here && pc().video.can === true }, function () { return LinkHub.live_json })
+        step("", function () { LinkHub.live_set_way(pc().id, "both"); LinkHub.live_test_partner_video("window") })
+        waitFor("it shows a window", function () { LinkHub.live_refresh(); return pc().video.offered === "window" }, function () { return LinkHub.live_json })
+        step("", function () { LinkHub.live_video_watch(pc().id, true) })
+        waitFor("its picture is open here", function () { LinkHub.live_refresh(); return videoWindow() !== null && videoWindow().visible && videoWindow().pictureW > 0 }, function () { return LinkHub.live_json }, 100)
+        step("", function () {
+            // How it arrives is looked at by tests/message_check.py.
+            diagnostics.tell("Stream PC wants to send you \"a photo & more.jpg\"", "In \"Tom & <b>Jerry</b>\".")
+            settings.close_action = "quit"
+            say("SELFTEST ENDING " + how)
+            if (how === "close") win.close(); else win.quitApp()
+            return "wait"
+        })
+    }
+
     function start() {
         // A new person has four channels. The rest of the checks need all nine.
         step("a new person starts small", function () {
@@ -480,6 +504,7 @@ Item {
             MixState.deck = [0, 1, 2, 3, 4, 5, 6, 7, 8]
         })
         wait()
+        if (diagnostics.ending !== "") { steps = []; endingSteps(diagnostics.ending); tick.start(); return }
         if (diagnostics.simple_check) { easyChecks.add(); tick.start(); return }
         // Everything below is about the Advanced view.
         if (diagnostics.lang_check) { langSteps(); tick.start(); return }
@@ -1984,6 +2009,12 @@ step("", function () { check("the order is part of what's saved", MixState.snaps
         waitFor("and Send files is back", function () { LinkHub.live_refresh(); return shown(file("send")) && !shown(file("out:title")) })
         step("link home remove", function () {
             find("liveforget:Streaming PC (pretend)").clicked()
+            check("Remove asks first", shown(find("liveforgetask:Streaming PC (pretend)")) && !shown(find("liveforget:Streaming PC (pretend)")) && pc().saved)
+            find("liveforgetno:Streaming PC (pretend)").clicked()
+            LinkHub.live_refresh()
+            check("Keep it changes nothing", pc().saved && !shown(find("liveforgetask:Streaming PC (pretend)")) && shown(find("liveforget:Streaming PC (pretend)")))
+            find("liveforget:Streaming PC (pretend)").clicked()
+            find("liveforgetyes:Streaming PC (pretend)").clicked()
             LinkHub.live_refresh()
             check("Remove unpairs it", !shown(find("liveforget:Streaming PC (pretend)")))
         })
@@ -1993,7 +2024,7 @@ step("", function () { check("the order is part of what's saved", MixState.snaps
             find("livenamefield").text = "  Desk PC  "
             find("livenamesave").clicked()
             check("the name is saved", st.settings.link_pc_name === "Desk PC", st.settings.link_pc_name)
-            check("and Link starts again with it", LinkHub.live_running, LinkHub.live_error)
+            check("and Link goes on with it", LinkHub.live_running, LinkHub.live_error)
         })
         waitFor("other PCs now see the new name", function () { LinkHub.live_refresh(); return find("livethispc").text === "Desk PC" }, function () { return find("livethispc").text })
         step("link home rename back", function () {
