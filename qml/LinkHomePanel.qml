@@ -245,6 +245,7 @@ Panel {
                         Txt { objectName: "livedelay:" + card.p.name; visible: card.p.state === "paired" && card.p.here && card.p.delayMs > 0; text: qsTr("%1 ms delay").arg(Math.round(card.p.delayMs)); color: home.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
                         Txt { objectName: "livecode:" + card.p.name; visible: card.p.state === "showing"; text: card.p.code; font.pixelSize: 20; font.letterSpacing: 3; font.weight: Font.Bold; color: home.t.accent; anchors.verticalCenter: parent.verticalCenter }
                     }
+                    LinkFilesPart { objectName: "livefilesin:" + card.p.name; incoming: true; visible: some; peer: card.p; roomW: cardCol.width }
                     // Saved here, but its saved key doesn't connect: it's off,
                     // or it removed this PC while this one was off.
                     Txt {
@@ -374,6 +375,7 @@ Panel {
                         text: home.soundText(card.p)
                     }
                     LinkVideoPart { objectName: "livevideo:" + card.p.name; visible: card.p.saved && card.p.way !== "off" && (card.p.here || !!(card.p.video && card.p.video.out)); peer: card.p; roomW: cardCol.width }
+                    LinkFilesPart { objectName: "livefiles:" + card.p.name; visible: some; peer: card.p; roomW: cardCol.width; dropOn: card }
                     Row {
                         spacing: 8
                         PillButton {
@@ -517,6 +519,7 @@ Panel {
                 ? qsTr("Only the PCs you paired with can hear the sound. Pairing and the keys are always locked.")
                 : qsTr("Over the internet the sound is always locked. At home, locking the sound is an extra safety step we recommend, so we suggest leaving it on. With it off, the sound goes across unlocked only while both PCs are on your home network and both have this switch off. Pairing and the keys always stay locked.")
         }
+        LinkFilesFolder { width: parent.width }
         // Only where a card that can do it was found.
         Toggle {
             objectName: "livevideocard"

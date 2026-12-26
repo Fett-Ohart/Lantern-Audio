@@ -49,6 +49,8 @@ On simulated devices:
   PC shows. The solo Lantern Link app showed real screens between two PCs with
   the same video parts, on December 26, 2026. Packing video on a real graphics
   card hasn't been tried.
+- Lantern Link's files, both ways between two copies on one PC, with the names
+  hidden while a screen is shown. Two real PCs haven't tried it yet.
 - The first-start question, and putting everything back, in the app and when a
   package is removed
 - Each app's own loudness and mute

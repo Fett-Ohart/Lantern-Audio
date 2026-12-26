@@ -135,6 +135,11 @@ Lantern Link app is being built in its own repo,
   bar and a red dot on the tray icon show the whole time it's on, and video is
   always locked. What another PC shows opens in a window of its own, and OBS
   can use it like a camera. See [docs/VIDEO.md](docs/VIDEO.md).
+- **Files as well:** press Send files, or drop them on a paired PC's card, any
+  size, straight to that PC and always locked. Nothing is saved until someone
+  there presses Save. They go into "Lantern Link" in Downloads or a folder you
+  pick, sound and video go first, and names stay hidden while the PC that gets
+  them shows its screen. See [docs/FILES.md](docs/FILES.md).
 - **See how it's doing:** the delay right now and moving bars for each PC.
 - **Locked:** pairing uses SPAKE2, so the code itself never goes over the
   network, and Noise to swap and pin the two PCs' keys. The sound is
@@ -232,7 +237,7 @@ All screenshots are taken in demo mode, with pretend apps and gear.
 - **Plain help:** settings most people won't know, like the noise gate or
   "Lock the sound", have a small (?) beside them. Point at it, click or tap
   it, or reach it with Tab to read a short explanation.
-- **Lantern Link:** send sound and video to your other PCs and back, as described
+- **Lantern Link:** send sound, video and files to your other PCs and back, as described
   above. It also has a demo with pretend PCs, and a test with the Lantern
   Link test app on a PC somewhere else.
 - **Devices:** connected gear shows up by itself when you plug it in, with

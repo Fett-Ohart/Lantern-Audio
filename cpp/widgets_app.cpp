@@ -221,6 +221,10 @@ bool lantern_test_key(int key)
 #include <QtCore/QFileInfo>
 #include <QtCore/QStandardPaths>
 #include <QtCore/QByteArray>
+#include <QtCore/QPointer>
+#include <QtCore/QUrl>
+#include <QtGui/QGuiApplication>
+#include <QtGui/QWindow>
 #include <cstring>
 #include <cstdlib>
 
@@ -295,6 +299,56 @@ char* lantern_pick_folder(const char* title_utf8)
         return nullptr;
     std::memcpy(out, bytes.constData(), bytes.size() + 1);
     return out;
+}
+
+// src/link_hub.rs: what was picked, one address on each line.
+void lantern_link_files_picked(const char* what, const char* list);
+
+// Files for Lantern Link, or one folder to save them in. Unlike the windows
+// above it answers later, through lantern_link_files_picked, so sound bars
+// and progress go on meanwhile; closing it answers nothing. The same as in
+// the Lantern Link app.
+void lantern_link_pick_files(const char* what_utf8, const char* title_utf8, bool folder)
+{
+    static QPointer<QFileDialog> open;
+    static QUrl last_place[2];
+    QUrl& last = last_place[folder ? 1 : 0];
+    if (open) {
+        open->raise();
+        open->activateWindow();
+        return;
+    }
+    auto* d = new QFileDialog(nullptr, QString::fromUtf8(title_utf8));
+    open = d;
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    d->setFileMode(folder ? QFileDialog::Directory : QFileDialog::ExistingFiles);
+    if (folder)
+        d->setOption(QFileDialog::ShowDirsOnly);
+    d->setDirectoryUrl(last.isValid() ? last : QUrl::fromLocalFile(QDir::homePath()));
+    const QByteArray what(what_utf8);
+    // (Its own signals for picked files differ: Qt 6.4's own window only
+    // tells of paths, a desktop's only of addresses.)
+    QObject::connect(d, &QDialog::accepted, d, [what, d, folder, &last] {
+        last = d->directoryUrl();
+        QByteArray list;
+        QList<QUrl> urls = d->selectedUrls();
+        // Qt's own window can also name the folder it is in, beside what was
+        // picked there.
+        if (urls.size() > 1)
+            urls.removeAll(d->directoryUrl());
+        if (folder)
+            urls = urls.mid(urls.size() - 1);
+        for (const QUrl& u : urls)
+            list += u.toEncoded() + '\n';
+        lantern_link_files_picked(what.constData(), list.constData());
+    });
+    if (QWindow* w = QGuiApplication::focusWindow()) {
+        d->winId(); // makes its window, so it can belong to ours
+        if (d->windowHandle())
+            d->windowHandle()->setTransientParent(w);
+    }
+    d->setWindowModality(Qt::ApplicationModal);
+    d->open();
 }
 
 void lantern_free_text(char* text)

@@ -46,6 +46,9 @@ use std::time::{Duration, Instant};
 #[path = "link_video.rs"]
 mod video;
 pub use video::{Watched, picture};
+#[path = "link_files.rs"]
+mod files;
+pub use files::{files_folder_from, files_where};
 
 /// Link between Lantern Audio copies at home. The test listener for the
 /// Lantern Link test app keeps `LINK_PORT` (47800), so both can be on.
@@ -471,6 +474,8 @@ struct LiveState {
     save_soon: Option<Instant>,
     /// What this PC shows to paired PCs, and watches from them.
     video: video::Video,
+    /// Files to and from paired PCs.
+    files: files::FilesHere,
     /// A PC paired at home that's looked for over the internet meanwhile
     /// (see look_home_again).
     looked: Option<LinkId>,
@@ -491,11 +496,15 @@ pub struct Start {
     pub video: VideoSystem,
     /// A graphics card may pack video, where this PC has one that can.
     pub card_on: bool,
+    /// Where files from other PCs are saved, unless the person picked a
+    /// folder: that one is `files_folder` ("" for none).
+    pub files_to: Option<PathBuf>,
+    pub files_folder: String,
 }
 
 impl Default for Start {
     fn default() -> Start {
-        Start { mutes: Mutes::default(), video: VideoSystem::none(), card_on: true }
+        Start { mutes: Mutes::default(), video: VideoSystem::none(), card_on: true, files_to: None, files_folder: String::new() }
     }
 }
 
@@ -1131,6 +1140,7 @@ impl LiveState {
                     "state": state,
                     "code": code,
                     "video": saved.map(|s| self.video_snapshot(s)),
+                    "files": saved.map(|s| self.files_snapshot(s)),
                     "here": self.around(p.id) || (state != "away" && p.state != PeerState::Paired && self.link.quiet_us(p.id).is_some_and(|q| q < GONE_US)),
                     "saved": saved.is_some(),
                     "way": saved.map(|s| s.way.key()).unwrap_or("send"),
@@ -1171,7 +1181,7 @@ impl LiveState {
             .filter(|s| self.link.peer(s.id()).is_none())
             .map(|s| json!({ "id": hex(&s.id().0), "short": s.id().short(), "name": s.name, "address": s.address, "state": "away", "code": "",
                              "here": false, "saved": true, "way": s.way.key(), "mix": s.mix, "mixName": mix_label(&s.mix),
-                             "sent": 0, "received": 0, "played": 0, "lost": 0, "delayMs": 0.0, "locked": true, "playing": false, "theyPlay": false, "offThere": false, "hear": s.hear, "level": s.level, "heard": false, "tooLoud": false, "video": self.video_snapshot(s),
+                             "sent": 0, "received": 0, "played": 0, "lost": 0, "delayMs": 0.0, "locked": true, "playing": false, "theyPlay": false, "offThere": false, "hear": s.hear, "level": s.level, "heard": false, "tooLoud": false, "video": self.video_snapshot(s), "files": self.files_snapshot(s),
                              "inAnotherHome": s.away() }))
             .collect();
         let mut all = pcs;
@@ -1264,6 +1274,7 @@ impl LinkLive {
         // plays their sound (before any PC pairs or comes back).
         link.only_wanted_sound();
         link.set_video_codecs(lantern_video::live::readable());
+        link.set_takes_files(true);
         // (One last seen in another home too, whatever that switch says:
         // nothing goes to its address there while it's off, but it may be at
         // home today.)
@@ -1314,6 +1325,7 @@ impl LinkLive {
             save_soon: None,
             looked: None,
             video,
+            files: files::FilesHere::new(start.files_to, start.files_folder),
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let (st, sp) = (state.clone(), stop.clone());
@@ -1699,6 +1711,8 @@ impl Drop for LinkLive {
             // Whoever watches hears first that nothing more comes.
             s.video_goodbye(true);
             s.video.finish();
+            // No half saved file is left behind.
+            s.link.take_files().finish();
             for id in s.saved.iter().map(|p| p.id()).collect::<Vec<_>>() {
                 s.link.set_off(id, true);
             }
@@ -1742,7 +1756,7 @@ mod tests {
     }
 
     #[derive(Default, Clone)]
-    struct Heard {
+    pub(super) struct Heard {
         blocks: Arc<AtomicUsize>,
         opened: Arc<Mutex<Vec<(String, String)>>>,
         mixes: Arc<Mutex<Vec<String>>>,
@@ -1774,7 +1788,7 @@ mod tests {
         }
     }
 
-    fn fake(h: &Heard) -> SoundSystem {
+    pub(super) fn fake(h: &Heard) -> SoundSystem {
         let (m, o, b, pk, top) = (h.mixes.clone(), h.opened.clone(), h.blocks.clone(), h.peak.clone(), h.loudest.clone());
         let (d1, d2, d3) = (h.down.clone(), h.down.clone(), h.down.clone());
         let (ho, hb, hp, ht) = (h.hear_on.clone(), h.hear_blocks.clone(), h.hear_peak.clone(), Arc::new(AtomicUsize::new(0)));
@@ -1794,14 +1808,14 @@ mod tests {
         }
     }
 
-    fn free_port() -> u16 {
+    pub(super) fn free_port() -> u16 {
         std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
     }
 
-    struct Pc {
-        live: LinkLive,
-        heard: Heard,
-        port: u16,
+    pub(super) struct Pc {
+        pub(super) live: LinkLive,
+        pub(super) heard: Heard,
+        pub(super) port: u16,
     }
 
     /// Two copies on this PC; each "finds" the other at its port.
@@ -1823,11 +1837,11 @@ mod tests {
         (mk("Gaming PC", pa, pb, "a.json"), mk("Stream PC", pb, pa, "b.json"))
     }
 
-    fn wait(cond: impl FnMut() -> bool) -> bool {
+    pub(super) fn wait(cond: impl FnMut() -> bool) -> bool {
         wait_up_to(Duration::from_secs(10), cond)
     }
 
-    fn wait_up_to(limit: Duration, mut cond: impl FnMut() -> bool) -> bool {
+    pub(super) fn wait_up_to(limit: Duration, mut cond: impl FnMut() -> bool) -> bool {
         let t = Instant::now();
         while t.elapsed() < limit {
             if cond() {
@@ -1849,7 +1863,7 @@ mod tests {
     }
 
     /// Pair a with b: a asks, b types the code.
-    fn pair(a: &Pc, b: &Pc) -> (String, String) {
+    pub(super) fn pair(a: &Pc, b: &Pc) -> (String, String) {
         assert!(wait(|| pc(&a.live.snapshot(), "Stream PC").is_some() && pc(&b.live.snapshot(), "Gaming PC").is_some()), "they find each other");
         let b_id = pc(&a.live.snapshot(), "Stream PC").unwrap()["id"].as_str().unwrap().to_string();
         let a_id = pc(&b.live.snapshot(), "Gaming PC").unwrap()["id"].as_str().unwrap().to_string();
@@ -2483,7 +2497,7 @@ mod tests {
         }));
     }
 
-    fn one(name: &str, dir: Option<&Path>, file: &str) -> Pc {
+    pub(super) fn one(name: &str, dir: Option<&Path>, file: &str) -> Pc {
         let heard = Heard::default();
         let port = free_port();
         let live = LinkLive::start(name, &format!("127.0.0.1:{port}"), NoiseLock::generate().unwrap(), vec![], dir.map(|d| d.join(file)), fake(&heard)).unwrap();
