@@ -94,6 +94,7 @@ Popup {
                             readonly property var app: mixer.apps[index] || ({ key: "", name: "" })
                             readonly property bool on: p.picked[app.key] === true
                             objectName: "easyadd:app:" + app.name
+                            width: Math.min(implicitWidth, parent.width)
                             height: Look.px(38); kind: on ? "main" : "plain"; icon: on ? "check" : ""; text: app.name
                             Accessible.role: Accessible.CheckBox; Accessible.checkable: true; Accessible.checked: on
                             onClicked: p.pick(app)

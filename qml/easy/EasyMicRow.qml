@@ -28,12 +28,14 @@ Rectangle {
             }
             EasyVoice { visible: mic.listening && parent.width - words.width > Look.px(44) + 8 * bars + Look.px(20); level: r.level; anchors.verticalCenter: parent.verticalCenter }
         }
-        Row {
+        // (With large words and a reason to see, three don't fit in one row.)
+        Flow {
             id: buttons
-            height: Look.px(48); spacing: Look.px(16)
-            EasyButton { objectName: "easymic:trouble"; visible: mic.mics.length === 0 && mic.troubled.length > 0; anchors.verticalCenter: parent.verticalCenter; kind: "main"; text: qsTr("See why"); onClicked: r.openMic() }
-            EasySwitch { objectName: "easymic:hear"; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Hear myself"); checked: mic.hearing; onToggled: (on) => mic.setHearing(on) }
-            EasyButton { objectName: "easymic:mute"; anchors.verticalCenter: parent.verticalCenter; kind: mic.muted ? "bad" : "plain"; icon: mic.muted ? "mute" : "mic"; text: mic.muted ? qsTr("Muted") : qsTr("Mute my mic"); says: mic.muted ? qsTr("Your mic is muted. Press to unmute.") : text; onClicked: mic.setMuted(!mic.muted) }
+            readonly property real natural: (why.visible ? why.implicitWidth + spacing : 0) + hear.implicitWidth + spacing + mute.implicitWidth
+            width: Math.min(natural + 1, flow.width); spacing: Look.px(16)
+            EasyButton { id: why; objectName: "easymic:trouble"; visible: mic.mics.length === 0 && mic.troubled.length > 0; height: Look.px(48); kind: "main"; text: qsTr("See why"); onClicked: r.openMic() }
+            EasySwitch { id: hear; width: implicitWidth; objectName: "easymic:hear"; height: Look.px(48); text: qsTr("Hear myself"); checked: mic.hearing; onToggled: (on) => mic.setHearing(on) }
+            EasyButton { id: mute; objectName: "easymic:mute"; height: Look.px(48); kind: mic.muted ? "bad" : "plain"; icon: mic.muted ? "mute" : "mic"; text: mic.muted ? qsTr("Muted") : qsTr("Mute my mic"); says: mic.muted ? qsTr("Your mic is muted. Press to unmute.") : text; onClicked: mic.setMuted(!mic.muted) }
         }
     }
 }
