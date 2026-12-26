@@ -199,6 +199,9 @@ Item {
             l.forceActiveFocus(); d.key(Qt.Key_Up); ok("arrow up", near(ch(3, "you"), v + 0.02, 1e-3), ch(3, "you"))
             v = ch(3, "you"); const y0 = page.contentY, w = l.mapToItem(null, l.width / 2, l.height / 2); d.wheel(w.x, w.y, -120)
             ok("the wheel turns it down, and the page stays", near(ch(3, "you"), v - 0.02, 1e-3) && page.contentY === y0)
+            const other = find("easylantern:5"), o = other.mapToItem(null, other.width / 2, other.height / 2), v5 = ch(5, "you")
+            ok("on a page that scrolls, the wheel over another lantern isn't for it", Look.wheelIsFor(l) && Look.wheelIsFor(other) === (page.contentHeight <= page.height + 1))
+            if (!Look.wheelIsFor(other)) { d.wheel(o.x, o.y, -120); ok("so its loudness stays", near(ch(5, "you"), v5, 1e-6)); page.cancelFlick(); page.contentY = y0 }
             click(find("easywho:3:stream")); ok("Stream off", !m.hears(3, "stream") && m.hears(3, "you"))
             const mix = mixNow()
             click(find("easymute:3")); ok("Mute", m.look(3).muted && find("easymute:3").text === "Muted")

@@ -80,8 +80,8 @@ Item {
         property real grip: 0
         function go(y) { l.to(1 - (y + area.y - grip - l.glassTop) / l.tall) }
         // Taking hold of the bar doesn't move it; a click beside it does.
-        onPressed: (e) => { const off = e.y + area.y - l.handleAt; const held = Math.abs(off) <= handle.height / 2; grip = held ? off : 0; if (!held) go(e.y) }
+        onPressed: (e) => { l.forceActiveFocus(Qt.MouseFocusReason); const off = e.y + area.y - l.handleAt; const held = Math.abs(off) <= handle.height / 2; grip = held ? off : 0; if (!held) go(e.y) }
         onPositionChanged: (e) => { if (pressed) go(e.y) }
-        onWheel: (e) => { const n = Theme.wheelSteps(this, e); if (n !== 0) l.to(l.value + n * 0.02) }
+        onWheel: (e) => { if (!Look.wheelIsFor(l)) { e.accepted = false; return } const n = Theme.wheelSteps(this, e); if (n !== 0) l.to(l.value + n * 0.02) }
     }
 }
