@@ -88,7 +88,7 @@ Item {
             // name is typed; a new one never lands on it.
             const page = find("easysoundpage"), add = page.adding, row = MixState.order.slice(), knobs = MixState.deck.slice()
             let i = MixState.addChannel("Discord", -1); MixState.chans.setProperty(i, "you", 0.3); MixState.setGone(i, true)
-            const j = MixState.addChannel("Podcasts", -1); ok("a new lantern takes an unused place", j !== i && MixState.chans.get(i).name === "Discord", i + " " + j)
+            const j = MixState.addChannel("Podcasts", -1); ok("a new lantern takes an unused place", j !== i && MixState.chans.get(i).name === "Discord", i + " " + j + " " + JSON.stringify(MixState.chans.get(8)) + JSON.stringify(MixState.fx.ch[8]) + MixState.inputOf(8))
             click(find("easyadd:open")); inBox("easyadd:name").text = "discord"; ok("a name used before is known", add.back && add.back.i === i && add.forgets < 0)
             inBox("easyadd:go").clicked(); ok("and has its settings", !MixState.gone[i] && near(MixState.chans.get(i).you, 0.3))
             // The stream didn't hear the app before, so not in a new one.

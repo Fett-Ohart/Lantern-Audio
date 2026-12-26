@@ -802,7 +802,7 @@ mod tests {
         let port: u16 = net.with(|s| s.link.address()).rsplit(':').next().unwrap().parse().unwrap();
         let mut app = real("Link test app", "127.0.0.1:0");
         app.introduce(&format!("127.0.0.1:{port}")).unwrap();
-        wait(&net, &mut app, |s, _| s["peers"].as_array().unwrap().len() == 1);
+        wait(&net, &mut app, |s, app| s["peers"].as_array().unwrap().len() == 1 && !app.peers().is_empty());
         let code = net.start_pairing().unwrap();
         let lantern = app.peers()[0].id;
         wait(&net, &mut app, |_, app| app.peer(lantern).is_some_and(|p| p.state == PeerState::WaitingForCode));
