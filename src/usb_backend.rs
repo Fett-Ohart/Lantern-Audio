@@ -413,6 +413,19 @@ enum Work {
     MovePortApp(String, String, u8),
 }
 
+/// Every change waiting, oldest first: those set aside while the devices were
+/// read again come before newer ones. What isn't a change stays in `queued`.
+fn all_changes(first: Vec<Outgoing>, queued: &mut std::collections::VecDeque<Work>, newer: impl Iterator<Item = Work>) -> Vec<Outgoing> {
+    let mut batch = first;
+    for w in std::mem::take(queued).into_iter().chain(newer) {
+        match w {
+            Work::Write(more) => batch.extend(more),
+            other => queued.push_back(other),
+        }
+    }
+    batch
+}
+
 /// How long the plug-in watcher must be quiet before the first round of
 /// devices counts as read.
 const SETTLE: Duration = Duration::from_millis(300);
@@ -577,13 +590,7 @@ impl UsbWatcher {
                         Ok(Work::Write(first)) => {
                             // Take every change already waiting, so a dial
                             // turned quickly sends only where it ended up.
-                            let mut batch = first;
-                            for w in work_rx.try_iter() {
-                                match w {
-                                    Work::Write(more) => batch.extend(more),
-                                    other => queued.push_back(other),
-                                }
-                            }
+                            let batch = all_changes(first, &mut queued, work_rx.try_iter());
                             for (id, answers) in send_changes(&known, &mut open, batch) {
                                 on_event(UsbEvent::Sent(id, answers));
                             }
@@ -964,6 +971,18 @@ pub(crate) fn parse_sim_list(list: &str) -> Vec<beacn_lib::sim::SimSpec> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn changes_go_out_in_the_order_they_were_made() {
+        let st = crate::beacn_model::default_settings(DeviceKind::Mic, beacn_lib::version::VersionNumber(1, 3, 2, 40));
+        let one = |seq: u64| Outgoing { id: "usb:1-1".into(), change: crate::beacn_model::Change { key: "mic.gain".into(), path: String::new(), message: crate::beacn_model::set_message(&st, "mic.gain", 5.0).unwrap() }, seq, after: vec![] };
+        // Two were set aside while the devices were read again; a third came
+        // in meanwhile, with another reading.
+        let mut queued: std::collections::VecDeque<Work> = [Work::Write(vec![one(2)]), Work::Recheck, Work::Write(vec![one(3)])].into();
+        let all = all_changes(vec![one(1)], &mut queued, [Work::Recheck, Work::Write(vec![one(4)])].into_iter());
+        assert_eq!(all.iter().map(|o| o.seq).collect::<Vec<_>>(), [1, 2, 3, 4]);
+        assert_eq!(queued.len(), 2);
+    }
     use beacn_lib::sim::{self, Faults, SimSpec};
     use std::sync::{Mutex, MutexGuard, mpsc};
 

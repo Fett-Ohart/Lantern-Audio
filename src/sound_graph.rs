@@ -1889,6 +1889,8 @@ pub(crate) fn run(program: &str, args: &[&str], timeout: Duration) -> Result<Str
     use std::process::{Command, Stdio};
     let mut child = Command::new(program)
         .args(args)
+        // (Meant for the extras' helper alone, which starts these too.)
+        .env_remove("PIPEWIRE_CONFIG_NAME")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

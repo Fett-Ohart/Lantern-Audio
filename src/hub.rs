@@ -1460,7 +1460,16 @@ impl Hub {
             _ => return Err(DeviceError::UnknownDevice(id.to_string())),
         };
         log::debug!("{}: {id} {key} = {value}", backend.name());
+        let was = backend.read(id, key).ok();
         let stored = backend.write(id, key, value)?;
+        // What Undo remembers belongs to the view it was made in: put back
+        // in the other one, it would replace what the person made there.
+        if ["eq.mode", "gate.mode", "compressor.mode"].contains(&key) && was != Some(stored) {
+            self.start_before.remove(id);
+            if key == "eq.mode" {
+                self.eq_before.remove(&(id.to_string(), For::Voice));
+            }
+        }
         // Changed again (by hand, a profile, a reset): what's sent now is
         // what counts.
         self.not_back.retain(|(d, k, _)| !(d == id && k == key));
@@ -5419,7 +5428,7 @@ mod tests {
         h.usb_gone(id);
         h.usb_found(real("1-1", DeviceKind::Mic), Some(held));
         assert_eq!(h.take_kept(), None, "no profile is made of it");
-        settle(&mut h);
+        let_rise(&mut h);
         assert_eq!(all(&h), [1.0, 40.0, -20.0]);
         h.lend_for_test(id);
         settle(&mut h);
@@ -5537,6 +5546,27 @@ mod tests {
         assert_eq!(h.eq_preset("usb:1-1", For::Headphones), Some("More bass"));
         assert!(!h.use_eq_preset("usb:1-2", For::Headphones, "More bass"));
         assert_eq!(h.eq_preset("usb:1-2", For::Voice), None);
+    }
+
+    /// Undo in the other view would replace the EQ made there.
+    #[test]
+    fn switching_the_view_forgets_the_undo() {
+        let mut h = mic_hub();
+        let id = "usb:1-1";
+        h.write(id, "eq.mode", 1.0).unwrap();
+        h.write(id, "eq.band1.gain", 5.0).unwrap();
+        h.write(id, "eq.mode", 0.0).unwrap();
+        h.write(id, "eq.band1.gain", 2.0).unwrap();
+        settle(&mut h);
+        let name = For::Voice.presets()[1].name;
+        assert!(h.use_eq_preset(id, For::Voice, name) && h.can_undo_eq(id, For::Voice));
+        h.write(id, "eq.mode", 0.0).unwrap();
+        assert!(h.can_undo_eq(id, For::Voice), "the same view again changes nothing");
+        assert!(h.use_start_point(id, "lantern") && h.can_undo_start_point(id));
+        h.write(id, "eq.mode", 1.0).unwrap();
+        settle(&mut h);
+        assert!(!h.can_undo_eq(id, For::Voice) && !h.can_undo_start_point(id));
+        assert_eq!(h.read(id, "eq.band1.gain"), Ok(5.0), "the other view's own EQ is as it was");
     }
 
     #[test]

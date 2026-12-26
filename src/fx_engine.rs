@@ -397,6 +397,15 @@ impl Drop for Helper {
     }
 }
 
+/// PipeWire's own programs ask the system to let their sound threads go
+/// before everything else; a program gets that by reading PipeWire's
+/// `client-rt.conf` instead of the plain `client.conf`. Without it, a busy PC
+/// makes the helper late, and all the sound with it. Only for the helper: the
+/// system lets just a few threads a minute go first, and Lantern's meters and
+/// the small programs it starts would use them up. (Where that file isn't
+/// there, PipeWire reads the plain one.)
+const GOES_FIRST: (&str, &str) = ("PIPEWIRE_CONFIG_NAME", "client-rt.conf");
+
 fn start() -> Result<std::process::Child, String> {
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
@@ -404,8 +413,11 @@ fn start() -> Result<std::process::Child, String> {
     // (The tests are a program of their own, so they say where the app is.)
     #[cfg(test)]
     let me = std::env::var_os("LANTERN_FX_PROGRAM").map_or(me, Into::into);
-    Command::new(me)
-        .arg("sound-extras")
+    let mut c = Command::new(me);
+    if std::env::var_os(GOES_FIRST.0).is_none() {
+        c.env(GOES_FIRST.0, GOES_FIRST.1);
+    }
+    c.arg("sound-extras")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         // Ctrl+C in a terminal stops Lantern Audio; the helper then hears
