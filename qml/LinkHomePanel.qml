@@ -63,7 +63,7 @@ Panel {
         var parts = []
         // That PC only gets sound while it's set to Receive or Both there.
         if (p.way === "send" || p.way === "both") parts.push(qsTr("Sending ") + p.mixName + (p.theyPlay ? "" : qsTr(" once that PC picks Receive or Both")))
-        if (p.way === "receive" || p.way === "both") parts.push(p.tooLoud ? qsTr("Its sound is stopped") : !p.playing ? qsTr("Ready to play its sound: nothing comes from it yet")
+        if (p.way === "receive" || p.way === "both") parts.push(p.tooLoud ? qsTr("Its sound is stopped") : !p.playing ? qsTr("Ready to play its sound: nothing comes from it right now")
             : p.heard ? qsTr("You hear its sound where you listen to everything else") : p.hear ? qsTr("Its sound arrives, but there's nothing to play it on") : qsTr("Its sound arrives, only for apps like OBS"))
         return parts.join(". ") + (p.locked ? qsTr(". Locked.") : qsTr(". Not locked (both PCs at home with the switch off)."))
     }

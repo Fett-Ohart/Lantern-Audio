@@ -114,6 +114,8 @@ impl NameWatch {
 /// PipeWire restarted), wait this long before trying again; the loop runs
 /// every millisecond.
 const REOPEN_AFTER: Duration = Duration::from_secs(2);
+/// How long after its last sound a PC still counts as sending.
+const STILL_ARRIVING: Duration = Duration::from_secs(2);
 
 /// Which way sound goes between this PC and a paired PC.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -391,6 +393,8 @@ struct LiveState {
     /// Devices playing sound from paired PCs.
     playing: HashMap<LinkId, Box<dyn SoundOut>>,
     /// The same sound, where the person listens, and on which output that is.
+    /// How much sound came from each PC, and when it last grew.
+    arrived: HashMap<LinkId, (u64, Instant)>,
     hearing: HashMap<LinkId, (String, Box<dyn SoundOut>)>,
     hear_on: HearOn,
     /// The loudness it plays at now (it moves there without a jump).
@@ -885,8 +889,18 @@ impl LiveState {
             if !way.receives() || !self.paired_here(*id) {
                 self.playing.remove(id);
                 self.hearing.remove(id);
+                self.arrived.remove(id);
                 while self.link.play(*id, now).is_some() {}
                 continue;
+            }
+            let received = self.link.stats(*id).received;
+            match self.arrived.get_mut(id) {
+                Some(a) if a.0 != received => *a = (received, Instant::now()),
+                Some(_) => {}
+                None if received > 0 => {
+                    self.arrived.insert(*id, (received, Instant::now()));
+                }
+                None => {}
             }
             while let Some(mut b) = self.link.play(*id, now) {
                 let loud = self.loud.entry(*id).or_insert_with(Loud::new);
@@ -935,6 +949,7 @@ impl LiveState {
         self.out.remove(&id);
         self.playing.remove(&id);
         self.hearing.remove(&id);
+        self.arrived.remove(&id);
         self.hear_gain.remove(&id);
         self.loud.remove(&id);
         self.peaks.remove(&id);
@@ -1031,7 +1046,9 @@ impl LiveState {
                     "delayMs": if saved.is_some_and(|x| x.way.receives()) && s.delay_ms_avg > 0.0 { s.delay_ms_avg }
                         else { self.link.remote_stats(p.id).map_or(s.delay_ms_avg, |r| r.delay_ms_avg.max(s.delay_ms_avg)) },
                     "locked": self.link.sound_locked(p.id).unwrap_or(true),
-                    "playing": self.playing.contains_key(&p.id),
+                    // Its sound comes in right now. The Link device stays
+                    // open for a while when that PC stops sending.
+                    "playing": self.playing.contains_key(&p.id) && self.arrived.get(&p.id).is_some_and(|(_, at)| at.elapsed() < STILL_ARRIVING),
                     "hear": saved.is_none_or(|s| s.hear), "level": saved.map_or(1.0, |s| s.level),
                     // It plays where the person listens right now.
                     "heard": self.hearing.contains_key(&p.id),
@@ -1158,6 +1175,7 @@ impl LinkLive {
             out: HashMap::new(),
             playing: HashMap::new(),
             hearing: HashMap::new(),
+            arrived: HashMap::new(),
             hear_on: HearOn::default(),
             hear_gain: HashMap::new(),
             retry_hear: HashMap::new(),
@@ -1905,6 +1923,20 @@ mod tests {
         assert!(quiet * 500 <= blocks && clicks * 100 <= blocks, "holes in the sound");
         assert!(loudest < full + full / 4, "louder than it was sent: something goes round");
         println!("LINK SOUND PASSED");
+    }
+
+    #[test]
+    fn the_page_sees_when_the_other_pc_stops_sending() {
+        let (a, b) = two(None);
+        let (a_id, b_id) = pair(&a, &b);
+        b.live.set_way(&a_id, Way::Both).unwrap();
+        let plays = |on: bool| wait(|| pc(&b.live.snapshot(), "Gaming PC").is_some_and(|p| p["playing"] == on));
+        assert!(plays(true), "its sound comes in");
+        // a only receives from now on; b stays on Both.
+        a.live.set_way(&b_id, Way::Receive).unwrap();
+        assert!(plays(false), "nothing comes from it any more, and the page says so");
+        a.live.set_way(&b_id, Way::Both).unwrap();
+        assert!(plays(true), "and it's back");
     }
 
     #[test]
