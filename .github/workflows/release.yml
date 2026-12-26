@@ -130,6 +130,9 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: "1"
           QMAKE: qmake6
         run: |
+          # New pictures are only on the main branch once it's merged, so a
+          # rehearsal from another branch doesn't look for them.
+          if [ "$GITHUB_REF_NAME" != release ]; then export LDAI_NO_APPSTREAM=1; fi
           LINUXDEPLOY="$RUNNER_TEMP/tools/linuxdeploy" \
           LINUXDEPLOY_PLUGIN_QT="$RUNNER_TEMP/tools/linuxdeploy-plugin-qt" \
             sh packaging/appimage/build-appimage.sh "$RUNNER_TEMP/out"
