@@ -163,6 +163,7 @@ ApplicationWindow {
     }
     Connections { target: MixState.chans; function onDataChanged() { window.tellLinkWhere() } }
     // Lantern Link's video: its windows and messages, whatever page is open.
+    LinkFiles { objectName: "linkfiles"; pcs: linkVideo.pcs; inFront: window.visible && window.active; onLinkPage: window.openPage === 7; onTell: (title, text) => diagnostics.tell(title, text); onFolderPicked: (folder) => { settings.link_files_folder = folder; settings.save() } }
     LinkVideo { id: linkVideo; objectName: "linkvideo"; inFront: window.visible && window.active; onTell: (title, text) => diagnostics.tell(title, text) }
     readonly property bool trayShowing: linkBar.visible
     readonly property string trayStopText: trayShowing ? qsTr("Stop showing video") : ""
@@ -350,6 +351,7 @@ ApplicationWindow {
 
     function startUp() {
         LinkHub.live_keep_video_card(settings.link_video_card)
+        LinkHub.live_files_folder(settings.link_files_folder)
         if (Theme.order.indexOf(settings.theme) >= 0) Theme.name = settings.theme
         DeviceHub.set_lights_out(settings.lights_out)
         DeviceHub.set_demo_mode(settings.demo)

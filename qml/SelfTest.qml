@@ -107,6 +107,9 @@ Item {
     // and the window with what it shows.
     function pc() { return JSON.parse(LinkHub.live_json).pcs.find((p) => p.name === "Streaming PC (pretend)") }
     function vid(part) { return findIn(root, "video:" + pc().id + ":" + part) }
+    function file(part) { return findIn(root, "files:" + pc().id + ":" + part) }
+    // Time for a card to settle: a press right after it changed is ignored.
+    function pause(ms) { var from = 0; waitFor("(a moment)", function () { if (!from) from = Date.now(); return Date.now() - from >= ms }) }
     function videoWindow() { var w = findIn(win.contentItem, "linkvideo").windows; return w.count > 0 ? w.objectAt(0) : null }
     // The page item currently shown (one of the area's children).
     function pageItem(n) { return find("area").children[n] }
@@ -1939,6 +1942,46 @@ step("", function () { check("the order is part of what's saved", MixState.snaps
         })
         waitFor("Off stops it", function () { LinkHub.live_refresh(); return pc().video.out === "" && !shown(findIn(win.contentItem, "showing")) }, function () { return LinkHub.live_json })
         step("", function () { find("liveway:Streaming PC (pretend):both").clicked() })
+        // ---- Files, both ways, between here and the pretend PC ----
+        waitFor("files can be sent to it", function () { LinkHub.live_refresh(); return shown(file("send")) }, function () { return LinkHub.live_json })
+        step("link files", function () {
+            check("nothing is asked yet", !shown(file("in:title")) && !shown(file("out:title")))
+            check("files can be dropped on its card", file("droparea").enabled && file("droparea").parent === find("livepc:Streaming PC (pretend)"))
+            check("the usual place is named", find("livefilesfolder").text.indexOf("\"Lantern Link\" in your Downloads") > 0 && !shown(find("livefilesreset")), find("livefilesfolder").text)
+            check("only files on this PC", LinkHub.live_files_send(pc().id, JSON.stringify(["https://example.com/a.jpg"])).indexOf("Save it here first") > 0)
+            check("that PC sends a file", LinkHub.live_test_partner_sends("Holiday plans.txt") === "")
+        })
+        waitFor("this PC asks before saving", function () { LinkHub.live_refresh(); return shown(file("in:yes")) && file("in:title").text === "Streaming PC (pretend) wants to send you \"Holiday plans.txt\"" }, function () { return LinkHub.live_json })
+        waitFor("the buttons are ready", function () { return file("in:no").text === "No thanks" && shown(file("in:elsewhere")) && !shown(file("in:reveal")) })
+        shot("midnight-link-files-ask")
+        step("", function () { check("it says where they go", file("in:where").text.indexOf("They go into the folder \"Lantern Link\"") > 0, file("in:where").text) })
+        step("link files hidden", function () { check("a camera is shown", LinkHub.live_video_start(pc().id, "camera", "c1") === "") })
+        waitFor("the name is hidden while something is shown", function () { LinkHub.live_refresh(); return file("in:title").text.indexOf("Holiday") < 0 && shown(file("in:reveal")) }, function () { return file("in:title").text })
+        pause(500)
+        step("", function () { file("in:reveal").clicked() })
+        waitFor("Show tells it", function () { LinkHub.live_refresh(); return file("in:title").text.indexOf("Holiday") > 0 && !shown(file("in:reveal")) }, function () { return file("in:title").text })
+        step("", function () { LinkHub.live_video_stop(pc().id) })
+        pause(500)
+        step("", function () { file("in:yes").clicked() })
+        waitFor("Save saves it", function () { LinkHub.live_refresh(); return file("in:yes").text === "Show in folder" && shown(file("in:yes")) && !shown(file("in:always")) }, function () { return LinkHub.live_json })
+        pause(500)
+        step("", function () { file("in:no").clicked() })
+        waitFor("OK puts it away", function () { LinkHub.live_refresh(); return !shown(file("in:title")) })
+        step("link files folder", function () {
+            check("a folder can be kept for all", LinkHub.live_files_folder("file:///tmp/My%20files") && st.settings.link_files_folder === "/tmp/My files" && diagnostics.saved_settings().indexOf("\"link_files_folder\": \"/tmp/My files\"") > 0, st.settings.link_files_folder)
+            check("it's shown", find("livefilesfolder").text.indexOf("/tmp/My files") > 0 && shown(find("livefilesreset")))
+            check("not just any words", !LinkHub.live_files_folder("somewhere") && LinkHub.files_folder === "/tmp/My files")
+            find("livefilesreset").clicked()
+            check("Use Downloads puts it back", st.settings.link_files_folder === "" && LinkHub.files_folder === "")
+        })
+        step("", function () { check("a file goes the other way", LinkHub.live_files_send(pc().id, JSON.stringify([LinkHub.live_test_file()])) === "") })
+        waitFor("it waits for a yes there", function () { LinkHub.live_refresh(); return shown(file("out:no")) && file("out:no").text === "Stop" && !shown(file("send")) }, function () { return LinkHub.live_json })
+        waitFor("the other PC says yes", function () { return LinkHub.live_test_partner_takes(true) })
+        waitFor("it's there", function () { LinkHub.live_refresh(); return pc().files.out.state === "done" }, function () { return LinkHub.live_json })
+        shot("midnight-link-files-sent")
+        pause(500)
+        step("", function () { file("out:no").clicked() })
+        waitFor("and Send files is back", function () { LinkHub.live_refresh(); return shown(file("send")) && !shown(file("out:title")) })
         step("link home remove", function () {
             find("liveforget:Streaming PC (pretend)").clicked()
             LinkHub.live_refresh()
