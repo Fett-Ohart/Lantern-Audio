@@ -57,7 +57,8 @@ Item {
         if (MixState.mutedIn(1, "stream")) MixState.toggleMute(1, "stream")
     }
     function setMuted(on) {
-        if (!on) clearMixer()
+        // Muted for some only below its own mute: that one stays, and is said.
+        if (!on && (!really || streamOff || (chatOnly && viewersOnly))) clearMixer()
         if ((every || !own) && (DeviceHub.real_mic_mute >= 0 || troubled.length > 0)) DeviceHub.mute_mics(on ? 1 : 0)
         else if (own) { if (ownMuted !== on) DeviceHub.set_value("mic.mute", on ? 1 : 0) }
         else if (on && !MixState.isQuiet(1, 0)) MixState.setQuiet(1, 0, true)

@@ -260,7 +260,7 @@ QtObject {
             // and they come back with the rest.)
             var both = c.youMuted && c.streamMuted && (i !== 0 || (isQuiet(0, 2) && isQuiet(0, 3)))
             if (i === 0 && (isQuiet(0, 0) || both)) { setQuiet(0, 2, false); setQuiet(0, 3, false) }
-            if (!isQuiet(i, 0) && both) { chans.setProperty(i, "youMuted", false); chans.setProperty(i, "streamMuted", false) }
+            if (!isQuiet(i, 0) && both) { if (i !== 1) chans.setProperty(i, "youMuted", false); chans.setProperty(i, "streamMuted", false) }
             else setQuiet(i, 0, !isQuiet(i, 0))
         }
         else if (what === 1) toggleMute(i, "stream")

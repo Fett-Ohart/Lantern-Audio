@@ -139,7 +139,7 @@ Item {
             const really = there && m.really, off = there && m.nobody
             const now = DeviceHub.mute_mics(a.how === "toggle" ? (off ? 0 : -1) : a.how === "mute" ? 1 : 0)
             if (now === 0 && there && !really && m.muted) m.clearMixer()
-            if (now === 0 && there && m.nobody) return "ok Still muted in Lantern"
+            if (now === 0 && there && m.muted) return "ok " + (m.nobody ? "Still muted in Lantern" : m.says)
             // The mute is made in PipeWire: while that doesn't answer, it's
             // remembered and done as soon as it does.
             if (now >= 0 && SoundHub.state === "missing" && bridge.devices.some((d) => !d.demo && (d.kind === "mic" || d.kind === "studio")))

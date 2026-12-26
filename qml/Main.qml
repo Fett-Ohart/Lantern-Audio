@@ -252,13 +252,13 @@ ApplicationWindow {
     Timer { interval: 1500; running: !window.pretendGear && window.trayMicThere && !window.micOff && !window.micWasOn; onTriggered: window.micWasOn = true }
     // Lantern's own mics go away with the channels, and a mute made only
     // there would end unasked: the mic itself takes it over.
-    Connections {
-        target: SoundHub
-        function onEnabledChanged() {
-            if (!SoundHub.enabled && window.micOff && !trayMic.really && DeviceHub.real_mic_mute === 0) Qt.callLater(() => DeviceHub.mute_mics(1))
-        }
+    readonly property bool channelsWanted: SoundHub.enabled
+    onChannelsWantedChanged: {
+        if (channelsWanted || pretendGear || !trayMicThere || trayMic.really || !(trayMic.muted || trayMic.outOff)) return
+        // At once, before the sound restarts; then the bar says it.
+        if (DeviceHub.mute_mics(1) === 1) Qt.callLater(() => { window.micStillMuted = window.micOff })
     }
-    function micOnAgain() { trayMic.setMuted(false); MixState.settle() }
+    function micOnAgain() { if (trayMic.chatOnly) trayMic.clearMixer(); trayMic.setMuted(false); MixState.settle() }
     // True: it asks first, and closes later or not at all.
     property bool micAnswered: false
     function micAsks() {

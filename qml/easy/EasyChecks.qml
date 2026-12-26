@@ -265,6 +265,7 @@ Item {
             const key = () => st.findIn(win.contentItem, "remotebridge").act(JSON.stringify({ do: "mic", how: "toggle" }))
             MixState.pressMute(1, 1); key(); ok("the key undoes a Mix's mute", says.text.indexOf("Muted") < 0, says.text)
             MixState.setQuiet(1, 1, true); key(); ok("muted for viewers only, the key mutes for everyone", win.trayMicOff, says.text)
+            click(mute); ok("the button goes back to just that too", !win.trayMicOff && MixState.isQuiet(1, 1), says.text); key()
             key(); ok("and back to just that", !win.trayMicOff && MixState.isQuiet(1, 1), says.text); MixState.setQuiet(1, 1, false)
             click(mute); ok("its own mute is for everyone", says.text === "Muted. Nobody hears you." && win.trayMicOff, says.text); click(mute)
             MixState.setQuiet(0, 2, true); ok("Main Out muted for friends is said", says.text.indexOf("Main Out is muted") === 0, says.text); MixState.setQuiet(0, 2, false)
@@ -446,10 +447,14 @@ Item {
         s(() => { find("soundoffer:heard").clicked(); ok("the lanterns are lit", !st.shown(find("soundoffer")) && !st.shown(find("easy:off")) && st.shown(find("easy:test")))
             ok("no update waits", !st.shown(find("easy:updated"))); SoundHub.update_pending = true; ok("after an update, the restart is offered here", st.shown(find("easy:updaterestart"))); SoundHub.update_pending = false; win.easyPage = 3 })
         wait()
-        s(() => { ok("Settings says so too", find("easysound:on").checked && find("easysound:out").checked && st.shown(find("easyputback"))); click(find("easyputback")) })
+        s(() => { ok("Settings says so too", find("easysound:on").checked && find("easysound:out").checked && st.shown(find("easyputback")))
+            // A mute made on a Mix goes to the mic itself when the channels go.
+            win.setDemo(true); win.pretendGear = false; MixState.pressMute(1, 1); ok("muted in Lantern only", win.micOff && !win.trayMicOff, find("easymic:says").text); click(find("easyputback")) })
         st.waitFor("Simple: one press puts the sound back", () => SoundHub.state === "off" && !SoundHub.enabled && SoundHub.default_output() === had, () => SoundHub.state + " " + SoundHub.default_output())
         // The mixer's mutes reach nobody while the channels are off.
         s(() => {
+            win.easyPage = 0; ok("the mute outlives the channels, and is said", win.trayMicOff && win.micStillMuted && st.shown(find("stillmuted:on")), find("easymic:says").text)
+            click(find("stillmuted:on")); ok("and one press ends it", !win.trayMicMuted && !MixState.mutedIn(1, "stream")); win.pretendGear = Qt.binding(() => win.saved.demo && DeviceHub.real_mic_mute < 0); win.setDemo(false)
             const demo = win.saved.demo; win.saved.demo = false; MixState.setQuiet(1, 0, true)
             ok("with the channels off, a mute in the mixer isn't called muted", !win.trayMicMuted && find("easymic:says").text.indexOf("Muted") < 0, find("easymic:says").text)
             MixState.setQuiet(1, 0, false); win.saved.demo = demo
