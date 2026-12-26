@@ -143,6 +143,7 @@ ApplicationWindow {
     }
     Connections {
         target: LinkHub
+        function onHome_wantedChanged() { if (settings.link_home_on !== LinkHub.home_wanted) { settings.link_home_on = LinkHub.home_wanted; settings.save() } }
         function onLive_send_mutedChanged() { if (settings.link_send_muted !== LinkHub.live_send_muted) { settings.link_send_muted = LinkHub.live_send_muted; settings.save() } }
         function onLive_receive_mutedChanged() { if (settings.link_receive_muted !== LinkHub.live_receive_muted) { settings.link_receive_muted = LinkHub.live_receive_muted; settings.save() } }
     }
@@ -214,6 +215,7 @@ ApplicationWindow {
         settings.demo = on
         settings.save()
         DeviceHub.set_demo_mode(on)
+        if (!on) Qt.callLater(window.linkAgain)
     }
 
     // ---- Tray and window buttons -------------------------------------
@@ -391,6 +393,7 @@ ApplicationWindow {
         }
     }
 
+    function linkAgain() { if (LinkHub.home_wanted && !settings.demo && !diagnostics.selftest) LinkHub.live_start() }
     function startUp() {
         LinkHub.live_keep_video_card(settings.link_video_card)
         if (!LinkHub.live_files_folder(settings.link_files_folder)) LinkHub.live_files_folder("")
@@ -404,6 +407,10 @@ ApplicationWindow {
         // Link's mutes stay as they were left, even after a restart.
         if (settings.link_send_muted) LinkHub.live_mute("send", "mute")
         if (settings.link_receive_muted) LinkHub.live_mute("receive", "mute")
+        // Link is on again if the person had it on. (Showing a screen never
+        // starts by itself, and neither does a PC in another home.)
+        LinkHub.home_wanted = settings.link_home_on
+        linkAgain()
         // Started at login: wait in the tray (or minimized, with no tray).
         const quiet = !diagnostics.selftest && (settings.start_in_tray || settings.started_at_login)
         if (quiet && trayWorks) hiddenToTray = true

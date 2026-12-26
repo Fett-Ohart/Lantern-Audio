@@ -32,6 +32,7 @@ pub mod qobject {
         /// Lantern Link's mutes (src/link_hub.rs): what this PC sends, and
         /// what it plays from other PCs.
         #[qproperty(bool, link_send_muted)]
+        #[qproperty(bool, link_home_on)]
         #[qproperty(bool, link_receive_muted)]
         #[qproperty(QString, link_pc_name)]
         #[qproperty(bool, start_at_login)]
@@ -124,6 +125,7 @@ pub struct Saved {
     pub own_keys: String,
     /// Lantern Link's mutes (off by default).
     pub link_send_muted: bool,
+    pub link_home_on: bool,
     pub link_receive_muted: bool,
     /// Light rings off when Lantern Audio closes (off by default).
     pub lights_out: bool,
@@ -347,6 +349,7 @@ impl Default for Saved {
             shortcut_keys: false,
             own_keys: "[]".into(),
             link_send_muted: false,
+            link_home_on: false,
             link_receive_muted: false,
             lights_out: false,
             advanced: false,
@@ -408,6 +411,7 @@ pub fn load(path: &Path) -> Saved {
         shortcut_keys: on("shortcut_keys"),
         own_keys: saved.get("own_keys").filter(|v| v.is_array()).map_or("[]".into(), |v| v.to_string()),
         link_send_muted: on("link_send_muted"),
+        link_home_on: on("link_home_on"),
         link_receive_muted: on("link_receive_muted"),
         lights_out: on("lights_out"),
         advanced: on("advanced"),
@@ -441,6 +445,7 @@ pub fn store(path: &Path, s: &Saved) -> std::io::Result<()> {
         "shortcut_keys": s.shortcut_keys,
         "own_keys": serde_json::from_str::<serde_json::Value>(&s.own_keys).unwrap_or_default(),
         "link_send_muted": s.link_send_muted,
+        "link_home_on": s.link_home_on,
         "link_receive_muted": s.link_receive_muted,
         "lights_out": s.lights_out,
         "advanced": s.advanced,
@@ -493,6 +498,7 @@ pub struct AppSettingsRust {
     shortcut_keys: bool,
     own_keys: QString,
     link_send_muted: bool,
+    link_home_on: bool,
     link_receive_muted: bool,
     lights_out: bool,
     advanced: bool,
@@ -536,6 +542,7 @@ impl Default for AppSettingsRust {
             shortcut_keys: saved.shortcut_keys,
             own_keys: QString::from(&saved.own_keys),
             link_send_muted: saved.link_send_muted,
+            link_home_on: saved.link_home_on,
             link_receive_muted: saved.link_receive_muted,
             lights_out: saved.lights_out,
             advanced: saved.advanced,
@@ -569,6 +576,7 @@ impl qobject::AppSettings {
             shortcut_keys: *self.shortcut_keys(),
             own_keys: self.own_keys().to_string(),
             link_send_muted: *self.link_send_muted(),
+            link_home_on: *self.link_home_on(),
             link_receive_muted: *self.link_receive_muted(),
             lights_out: *self.lights_out(),
             advanced: *self.advanced(),
@@ -623,7 +631,7 @@ mod tests {
         let p = tmp("roundtrip");
         for t in THEMES {
             for demo in [false, true] {
-                let s = Saved { theme: t.into(), demo, language: "pt_BR".into(), welcome_done: demo, sound_asked: !demo, remote_control: !demo, shortcut_keys: demo, own_keys: r#"[{"code":75,"held":0,"id":"replay","name":"F9"}]"#.into(), link_send_muted: demo, link_receive_muted: !demo, lights_out: demo, advanced: demo, easy_list: !demo, text_size: "largest".into(), ..Saved::default() };
+                let s = Saved { theme: t.into(), demo, language: "pt_BR".into(), welcome_done: demo, sound_asked: !demo, remote_control: !demo, shortcut_keys: demo, own_keys: r#"[{"code":75,"held":0,"id":"replay","name":"F9"}]"#.into(), link_send_muted: demo, link_home_on: demo, link_receive_muted: !demo, lights_out: demo, advanced: demo, easy_list: !demo, text_size: "largest".into(), ..Saved::default() };
                 store(&p, &s).unwrap();
                 assert_eq!(load(&p), s);
             }

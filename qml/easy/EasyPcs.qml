@@ -32,7 +32,7 @@ Flickable {
     readonly property string myName: demo ? qsTr("Gaming PC") : on && l.me ? l.me.name : pcName !== "" ? pcName : LinkHub.pc_name()
     Timer { interval: 250; repeat: true; running: page.visible && !page.demo && LinkHub.live_running; onTriggered: LinkHub.live_refresh() }
 
-    function turn(v) { if (demo) demoOn = v; else if (v) LinkHub.live_start(); else LinkHub.live_stop() }
+    function turn(v) { if (demo) { demoOn = v; return } LinkHub.home_wanted = v; if (v) LinkHub.live_start(); else LinkHub.live_stop() }
     function change(p, what) {
         if (demo) { demoPc = Object.assign({}, demoPc, what); return }
         if (what.way !== undefined) LinkHub.live_set_way(p.id, what.way)

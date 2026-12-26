@@ -43,6 +43,9 @@ pub mod qobject {
         /// it plays from other PCs. Kept while Link is off too.
         #[qproperty(bool, live_send_muted)]
         #[qproperty(bool, live_receive_muted)]
+        /// The person switched Link on, so it's on again at the next start
+        /// (Main.qml saves it).
+        #[qproperty(bool, home_wanted)]
         type LinkHub = super::LinkHubRust;
 
         /// Start the pretend copies (demo mode).
@@ -382,6 +385,7 @@ pub struct LinkHubRust {
     live_key_damaged: bool,
     live_send_muted: bool,
     live_receive_muted: bool,
+    home_wanted: bool,
     live: Option<LinkLive>,
     hear_on: HearOn,
     /// The graphics card's switch (None: never set, which means on).

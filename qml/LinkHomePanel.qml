@@ -101,7 +101,7 @@ Panel {
                 help: qsTr("Lets this PC find your other PCs with Lantern Audio or the Lantern Link app on your home network, so you can pair them and send sound between them.")
                 helpName: "livetoggle"
                 checked: home.on
-                onToggled: (v) => { if (v) LinkHub.live_start(); else LinkHub.live_stop() }
+                onToggled: (v) => { LinkHub.home_wanted = v; if (v) LinkHub.live_start(); else LinkHub.live_stop() }
             }
             PillButton { objectName: "livefind"; visible: home.on; text: qsTr("Look again"); onClicked: LinkHub.live_find_now() }
         }
@@ -194,7 +194,7 @@ Panel {
             Row {
                 spacing: 10
                 PillButton { objectName: "livenewkeyyes"; text: qsTr("Make a new key"); primary: true
-                    onClicked: { home.askingNewKey = false; if (LinkHub.live_new_key()) LinkHub.live_start() } }
+                    onClicked: { home.askingNewKey = false; if (LinkHub.live_new_key()) { LinkHub.home_wanted = true; LinkHub.live_start() } } }
                 PillButton { id: newKeyNo; objectName: "livenewkeyno"; text: qsTr("Not now"); onClicked: home.askingNewKey = false }
             }
         }

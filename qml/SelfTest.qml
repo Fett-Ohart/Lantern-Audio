@@ -1845,6 +1845,7 @@ step("", function () { check("the order is part of what's saved", MixState.snaps
             check("other PCs see a neutral name, not this computer's own", find("livethispc").text === "Gaming PC (pretend)", find("livethispc").text)
             find("livetoggle").flip()
             check("switching it on starts Link at home", LinkHub.live_running, LinkHub.live_error)
+            check("and that's saved, for the next start", st.settings.link_home_on && diagnostics.saved_settings().indexOf("\"link_home_on\": true") > 0)
             check("it uses the real lock", JSON.parse(LinkHub.live_json).lockReal === true)
             check("a pretend second PC starts", LinkHub.live_test_partner(true))
         })
@@ -2048,6 +2049,7 @@ step("", function () { check("the order is part of what's saved", MixState.snaps
         step("link home: a damaged key", function () {
             check("no new key is offered while the key works", !shown(find("livenewkey")) && !LinkHub.live_new_key())
             find("livetoggle").flip()
+            check("switched off is saved too", !LinkHub.live_running && !st.settings.link_home_on && diagnostics.saved_settings().indexOf("\"link_home_on\": false") > 0)
             check("(the key is damaged for this test)", LinkHub.live_test_damage_key())
             find("livetoggle").flip()
             check("a damaged key stops Link and says so", !LinkHub.live_running && LinkHub.live_error.indexOf("damaged") > 0, LinkHub.live_error)
