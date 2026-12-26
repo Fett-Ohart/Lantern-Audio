@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Puts the newest published .deb of Lantern Audio and Lantern Link into
+# Lantern's own package source on GitHub Pages (see packaging/apt/README.md).
+#
+# Needs, once: the secret APT_SIGNING_KEY, and Settings, Pages, Source set to
+# "GitHub Actions". Without the secret it stops with a note and changes nothing.
+name: Package source
+
+on:
+  release:
+    types: [published]
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apt-source
+  cancel-in-progress: false
+
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+    env:
+      KEY: ${{ secrets.APT_SIGNING_KEY }}
+    steps:
+      - name: Is there a key?
+        id: key
+        run: |
+          if [ -n "$KEY" ]; then echo "there=yes" >> "$GITHUB_OUTPUT"
+          else echo "::notice::No APT_SIGNING_KEY yet, so there is nothing to do."; fi
+
+      - name: Get the code
+        if: steps.key.outputs.there == 'yes'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Get the published packages
+        if: steps.key.outputs.there == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/debs"
+          for repo in Lantern-Audio Lantern-Link; do
+            # The newest finished release with a .deb: no draft, no early test.
+            url=$(gh api "repos/$GITHUB_REPOSITORY_OWNER/$repo/releases?per_page=30" --jq \
+              '[.[] | select((.draft or .prerelease) | not) | .assets[] | select(.name | endswith("_amd64.deb"))][0].browser_download_url // empty')
+            if [ -z "$url" ]; then echo "::notice::No finished .deb of $repo yet"; continue; fi
+            curl -fsSL --retry 3 -o "$RUNNER_TEMP/debs/$(basename "$url")" "$url"
+          done
+          ls -l "$RUNNER_TEMP/debs"
+
+      - name: Build and sign the source
+        if: steps.key.outputs.there == 'yes'
+        run: |
+          GNUPGHOME=$(mktemp -d); export GNUPGHOME
+          printf '%s\n' "$KEY" | gpg --batch --quiet --import
+          # The key that signs is the one the packages know.
+          known=$(gpg --batch --show-keys --with-colons packaging/apt/lantern.asc | sed -n 's/^fpr:*\([0-9A-F]*\):$/\1/p' | head -n 1)
+          gpg --batch --list-secret-keys "$known" >/dev/null || { echo "::error::APT_SIGNING_KEY doesn't belong to packaging/apt/lantern.asc"; exit 1; }
+          sh packaging/apt/build-source.sh "$RUNNER_TEMP/debs" "$RUNNER_TEMP/site/apt"
+          cp packaging/apt/lantern.asc "$RUNNER_TEMP/site/apt/"
+          gpg --batch --dearmor < packaging/apt/lantern.asc > "$RUNNER_TEMP/known.gpg"
+          gpgv --keyring "$RUNNER_TEMP/known.gpg" "$RUNNER_TEMP/site/apt/dists/stable/InRelease"
+          rm -rf "$GNUPGHOME"
+
+      - name: Pack the pages
+        if: steps.key.outputs.there == 'yes'
+        uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
+        with:
+          path: ${{ runner.temp }}/site
+
+      - name: Put them online
+        if: steps.key.outputs.there == 'yes'
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
