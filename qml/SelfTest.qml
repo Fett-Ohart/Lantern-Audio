@@ -1217,9 +1217,9 @@ Item {
             // Its app would be on the stream then: asked first.
             MixState.setRouted(1, 3, false)
             find("removechannel").clicked()
-            check("a private channel asks before it goes", !MixState.gone[3] && shown(find("removechannel:leak")))
+            check("a private channel asks before it goes", !MixState.gone[3] && find("removechannel:leak").askedFor === 3 && find("removechannel:leak").into === 6)
             find("removechannel:stay").clicked()
-            check("and can stay", !MixState.gone[3] && !shown(find("removechannel:leak")))
+            check("and can stay", !MixState.gone[3] && find("removechannel:leak").askedFor < 0)
             MixState.setRouted(1, 3, true)
             find("removechannel").clicked()
             check("a channel goes off the mixer", MixState.gone[3] && MixState.selected === 0 && !shown(find("strip:3")) && shown(find("addchannel")) && MixState.waiting.map((w) => w.i).join() === "3")

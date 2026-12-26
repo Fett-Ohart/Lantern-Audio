@@ -423,6 +423,8 @@ Flickable {
                                     property string openedFor: ""
                                     popup.onAboutToShow: openedFor = appRow.app.key
                                     onActivated: (i) => {
+                                        // (This row went away while its list was open.)
+                                        if (typeof at !== "function") return
                                         const other = openedFor !== "" && openedFor !== appRow.app.key
                                         openedFor = ""
                                         // (First: a move can end this row.)
