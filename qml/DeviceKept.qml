@@ -15,7 +15,7 @@ Rectangle {
     signal leaving()
     visible: note !== null
     height: keptCol.height + 28
-    radius: Math.min(t.radius, 12)
+    radius: 12
     color: t.bg; border.color: t.accent
     MouseArea { anchors.fill: parent }
     function close() { kept.leaving(); DeviceHub.clear_kept() }
@@ -28,7 +28,7 @@ Rectangle {
                 objectName: "devicekept:experimental"
                 anchors.verticalCenter: parent.verticalCenter
                 width: keptTag.width + 16; height: 22; radius: 11; color: Qt.alpha(kept.t.accent2, 0.18)
-                Txt { id: keptTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: kept.t.accent2 }
+                Txt { id: keptTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 12; color: kept.t.accent2 }
             }
             Txt { anchors.verticalCenter: parent.verticalCenter; font.weight: Font.DemiBold; font.pixelSize: 14
                 text: kept.note !== null && kept.note.full ? qsTr("Couldn't keep your device's settings") : qsTr("Settings kept from your device") }
@@ -43,7 +43,7 @@ Rectangle {
                     .arg(kept.note.device).arg(kept.note.profile).arg(kept.note.active)
         }
         Txt {
-            width: parent.width; wrapMode: Text.WordWrap; color: kept.t.faint; font.pixelSize: 11
+            width: parent.width; wrapMode: Text.WordWrap; color: kept.t.faint; font.pixelSize: 12
             text: qsTr("Not tried on real gear yet. If a profile shows up that you didn't expect, a bug report helps.")
         }
         // Right-aligned, in reading order, so Tab goes left to right.

@@ -39,7 +39,7 @@ Item {
         visible: picker.ready
         x: 26; y: 66; spacing: 22
         Repeater {
-            model: [qsTr("Voice"), qsTr("Lighting")]
+            model: [qsTr("Voice"), qsTr("Light color")]
             Column {
                 id: micTab
                 required property var modelData; required property int index
@@ -53,7 +53,12 @@ Item {
                 Keys.onSpacePressed: page.tab = index
                 Keys.onReturnPressed: page.tab = index
                 Keys.onEnterPressed: page.tab = index
-                Txt { text: modelData; font.pixelSize: 14; font.weight: Font.DemiBold; caps: true; color: page.tab === index ? page.t.accent : page.t.dim
+                Item { width: tabRow.width; height: tabRow.height
+                    Row { id: tabRow; spacing: 8
+                    // The light's own color, so it's easy to spot.
+                    Rectangle { visible: micTab.index === 1; width: 14; height: 14; radius: 7; color: lightRing.rgb(lightRing.s.c1, 1); border.color: page.t.dim; anchors.verticalCenter: parent.verticalCenter }
+                    Txt { text: micTab.modelData; font.pixelSize: 16; font.weight: Font.DemiBold; color: page.tab === micTab.index ? page.t.accent : page.t.text }
+                    }
                     MouseArea { anchors.fill: parent; anchors.margins: -6; cursorShape: Qt.PointingHandCursor; onClicked: page.tab = index }
                     // Keyboard focus ring round the tab and its underline.
                     Rectangle {
@@ -74,18 +79,14 @@ Item {
         clip: true; boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar { policy: voice.contentHeight > voice.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
 
-        Packed {
+        Cells {
             id: voiceFlow
             x: 24; width: voice.width - 48
-            // The first three are as tall as each other while they're side by side.
-            readonly property real topHeight: micSec.implicitWidth + hearSec.implicitWidth + (startSec.visible ? startSec.implicitWidth + spacing : 0) + spacing <= width
-                ? Math.max(micSec.implicitHeight, hearSec.implicitHeight, startSec.visible ? startSec.implicitHeight : 0) : 0
-
             Section {
                 id: micSec
-                title: qsTr("Mic"); group: "mic"
+                span: 2
+                title: qsTr("How loud you are"); known: qsTr("Mic level"); group: "mic"
                 help: qsTr("Input gain is how much sound the mic picks up. To computer is how loud your voice goes to your computer. Hear your mic is how loud you hear your own voice in the mic's headphones.")
-                width: implicitWidth; height: Math.max(implicitHeight, voiceFlow.topHeight)
                 Column {
                     spacing: 10
                     Row {
@@ -96,25 +97,28 @@ Item {
                         // The same setting as on the Headphones page.
                         Knob { key: "headphones.monitor" }
                     }
+                    // (Nothing to hear on a pretend mic, so it makes some up.)
+                    PretendVoice { id: made; running: page.onScreen && DeviceHub.current_id.indexOf("demo:") === 0 }
                     VoiceGuide {
                         id: guide
                         objectName: "guide"
-                        width: Math.max(360, micKnobs.width)
+                        width: micSec.width - 36
                         // With two mics the meter hears the mixer's one, so
                         // it can't say anything about the other.
                         readonly property var mics: JSON.parse(SoundHub.mics_json || "[]")
                         readonly property string serial: { const d = page.devices.find((d) => d.id === DeviceHub.current_id); return d ? d.serial : "" }
                         readonly property bool heard: (mics.length < 2 && !SoundHub.mic_gone) || (serial !== "" && SoundHub.mic_from.indexOf(serial) >= 0)
-                        level: heard ? page.micLevel : -1
+                        level: made.running ? made.level : heard ? page.micLevel : -1
                         muted: ({ r: DeviceHub.revision, v: DeviceHub.value("mic.mute") === 1 }).v
                     }
                     Toggle { key: "mic.mute"; label: qsTr("Mute the mic"); helpName: "mute"
                         help: qsTr("While this is on, your computer gets only silence from the mic, so no app and none of Lantern's mixes can hear you. If Lantern Audio is closed while it's on, the mic stays muted until it's plugged in again, you log out, or the computer or its sound restarts.") }
+                    Row { spacing: 10; Txt { y: 9; text: qsTr("With a key"); color: page.t.dim } KeyPick { action: "mic"; what: qsTr("Mute the mic"); width: micSec.width - 130 } }
                     // The mute is made in PipeWire, so without it there's none.
                     Txt {
                         objectName: "mic:mutenote"
                         visible: SoundHub.state === "missing" && DeviceHub.current_id.indexOf("demo:") !== 0
-                        width: Math.max(240, micKnobs.width); wrapMode: Text.WordWrap
+                        width: micSec.width - 36; wrapMode: Text.WordWrap
                         font.pixelSize: 12; color: page.t.danger
                         text: qsTr("Lantern Audio can't mute the mic without PipeWire, so it isn't muted now.")
                     }
@@ -124,7 +128,7 @@ Item {
                         objectName: "mic:usbmutenote"
                         readonly property var dev: page.devices.find((d) => d.id === DeviceHub.current_id)
                         visible: SoundHub.state !== "missing" && !!dev && dev.error !== ""
-                        width: Math.max(240, micKnobs.width); wrapMode: Text.WordWrap
+                        width: micSec.width - 36; wrapMode: Text.WordWrap
                         font.pixelSize: 12; color: page.t.dim
                         text: qsTr("Lantern Audio can't reach this mic over USB right now, so only the mute works here. It silences the mic for every app that gets sound through your desktop's sound system, but an app that records straight from the mic can still hear you, and the mic's own light won't show it.")
                     }
@@ -150,8 +154,8 @@ Item {
                 id: hearSec
                 title: qsTr("Hear yourself")
                 help: qsTr("Records up to 10 seconds of your mic, the way other people hear it, and plays it back where you choose: this computer's sound, or for example the headphones in your Beacn. Change a setting and record again to compare. Recordings are never saved or sent anywhere, and they're wiped when you leave this page.")
-                width: implicitWidth; height: Math.max(implicitHeight, voiceFlow.topHeight)
-                MicTestPanel { width: Math.min(410, voiceFlow.width - 28); active: page.onScreen && page.tab === 0 && picker.ready; mine: DeviceHub.current_id.indexOf("demo:") === 0 || guide.heard }
+                span: 1
+                MicTestPanel { width: hearSec.width - 36; active: page.onScreen && page.tab === 0 && picker.ready; mine: DeviceHub.current_id.indexOf("demo:") === 0 || guide.heard }
             }
 
             Section {
@@ -159,15 +163,15 @@ Item {
                 visible: startPanel.points.length > 0
                 title: qsTr("Start again")
                 help: qsTr("Lantern's suggestion sets the whole voice part of your mic in one press: gain, equaliser, noise gate, noise removal, compressor and effects. It leaves your lights, headphones and mute as they are. Not a factory reset: only Beacn knows what a brand-new mic holds.")
-                width: implicitWidth; height: Math.max(implicitHeight, voiceFlow.topHeight)
-                StartPanel { id: startPanel; width: 300 }
+                span: 1
+                StartPanel { id: startPanel; width: startSec.width - 36 }
             }
 
             Section {
                 id: eqSec
                 help: qsTr("Turns parts of your voice up or down, from deep to bright.")
-                title: qsTr("Equaliser"); group: "eq"
-                width: Math.min(voiceFlow.width, 760); height: implicitHeight
+                title: qsTr("How your voice sounds"); known: qsTr("Equaliser"); group: "eq"
+                span: 4
                 Column {
                     spacing: 10
                     Row {
@@ -178,7 +182,7 @@ Item {
                     }
                     Row {
                         spacing: 10
-                        Txt { text: qsTr("Show what's where for"); font.pixelSize: 11; color: page.t.dim; anchors.verticalCenter: parent.verticalCenter }
+                        Txt { text: qsTr("Show what's where for"); font.pixelSize: 12; color: page.t.dim; anchors.verticalCenter: parent.verticalCenter }
                         Drop {
                             id: voiceKind
                             objectName: "voicekind"
@@ -188,13 +192,28 @@ Item {
                         }
                         Info { text: qsTr("Marks which part of the curve makes a voice sound boomy, nasal, clear and so on. It only helps you find your way and changes nothing. Every voice is a bit different."); name: "voicekind"; anchors.verticalCenter: parent.verticalCenter }
                     }
-                    EqEditor { objectName: "voiceeq"; prefix: "eq"; live: page.onScreen && page.tab === 0 && picker.ready; width: eqSec.width - 28; voice: ["", "low", "middle", "high"][voiceKind.currentIndex] || "" }
+                    EqEditor { objectName: "voiceeq"; prefix: "eq"; live: page.onScreen && page.tab === 0 && picker.ready; width: eqSec.width - 36; voice: ["", "low", "middle", "high"][voiceKind.currentIndex] || "" }
                 }
             }
 
             Section {
+                help: qsTr("Cleans out steady background noise, like a fan or hum, while you talk.")
+                title: qsTr("Static and hum"); known: qsTr("Noise removal"); onKey: "suppressor.on"; group: "suppressor"; span: 2
+                Row {
+                    spacing: 8
+                    Knob { key: "suppressor.amount" }
+                    Column {
+                        spacing: 8; anchors.verticalCenter: parent.verticalCenter
+                        Txt { text: qsTr("Style"); font.pixelSize: 12; color: page.t.dim }
+                        KeyDrop { key: "suppressor.style"; width: 130 }
+                    }
+                    Knob { key: "suppressor.sensitivity" }
+                    Knob { key: "suppressor.adapt" }
+                }
+            }
+            Section {
                 help: qsTr("Mutes your mic while you're not talking, so quiet background sounds like a fan or keyboard don't get through.")
-                title: qsTr("Noise gate"); onKey: "gate.on"; group: "gate"; width: implicitWidth; height: implicitHeight
+                title: qsTr("Keyboard between words"); known: qsTr("Noise gate"); onKey: "gate.on"; group: "gate"; span: 2
                 hint: qsTr("Closes the mic when you're not talking")
                 Column {
                     spacing: 8
@@ -204,7 +223,7 @@ Item {
             }
             Section {
                 help: qsTr("Evens out your voice, so quiet words are easier to hear and loud ones don't get too loud.")
-                title: qsTr("Compressor"); onKey: "compressor.on"; group: "compressor"; width: implicitWidth; height: implicitHeight
+                title: qsTr("Even out loud and quiet"); known: qsTr("Compressor"); onKey: "compressor.on"; group: "compressor"; span: 2
                 Column {
                     spacing: 8
                     ViewPick { key: "compressor.mode" }
@@ -214,31 +233,31 @@ Item {
             }
             Section {
                 help: qsTr("Softens sharp \"s\" and \"sh\" sounds in your voice.")
-                title: qsTr("De-esser"); onKey: "deesser.on"; group: "deesser"; width: implicitWidth; height: implicitHeight
+                title: qsTr("Sharp S sounds"); known: qsTr("De-esser"); onKey: "deesser.on"; group: "deesser"; span: 1
                 Row { Knob { key: "deesser.amount" } }
             }
             Section {
                 help: qsTr("Adds a little brightness and clarity to your voice.")
-                title: qsTr("Sparkle"); onKey: "exciter.on"; group: "exciter"; width: implicitWidth; height: implicitHeight
+                title: qsTr("Shine"); known: qsTr("Sparkle"); onKey: "exciter.on"; group: "exciter"; span: 1
                 Row { spacing: 4; Knob { key: "exciter.amount" } Knob { key: "exciter.freq" } }
             }
             Section {
                 help: qsTr("Adds warmth and fullness to the low part of your voice.")
-                title: qsTr("Low boost"); onKey: "bass.on"; group: "bass"; width: implicitWidth; height: implicitHeight
+                title: qsTr("Fullness"); known: qsTr("Low boost"); onKey: "bass.on"; group: "bass"; span: 1
                 Row {
                     spacing: 8
                     Knob { key: "bass.amount" }
                     Column {
                         visible: ({ r: DeviceHub.revision, v: DeviceHub.has("bass.preset") }).v
                         spacing: 8; anchors.verticalCenter: parent.verticalCenter
-                        Txt { text: qsTr("Style"); font.pixelSize: 11; color: page.t.dim }
+                        Txt { text: qsTr("Style"); font.pixelSize: 12; color: page.t.dim }
                         KeyDrop { key: "bass.preset"; width: 110 }
                     }
                 }
             }
             Section {
                 help: qsTr("Adds extra-deep bass under your voice for a fuller, radio-style sound.")
-                title: qsTr("Deep bass"); onKey: "subwoofer.on"; group: "subwoofer"; width: implicitWidth; height: implicitHeight
+                title: qsTr("Depth"); known: qsTr("Deep bass"); onKey: "subwoofer.on"; group: "subwoofer"; span: 1
                 Row { Knob { key: "subwoofer.amount" } }
             }
             Section {
@@ -247,10 +266,10 @@ Item {
                 visible: page.hasNoDriver && !page.studio
                 title: qsTr("Consoles and phones"); experimental: true
                 help: qsTr("A games console or a phone can't install Beacn's driver. No-driver mode is meant to let the Mic work with them as a plain USB mic. Lantern Audio never changes this by itself: profiles, Reset and the device check leave it as it is.")
-                width: Math.min(voiceFlow.width, 520); height: implicitHeight
+                span: 2
                 Column {
                     spacing: 10
-                    width: noDriverSec.width - 28
+                    width: noDriverSec.width - 36
                     Txt {
                         objectName: "nodriver:note"
                         width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim
@@ -290,21 +309,6 @@ Item {
                     }
                 }
             }
-            Section {
-                help: qsTr("Cleans out steady background noise, like a fan or hum, while you talk.")
-                title: qsTr("Noise removal"); onKey: "suppressor.on"; group: "suppressor"; width: implicitWidth; height: implicitHeight
-                Row {
-                    spacing: 8
-                    Knob { key: "suppressor.amount" }
-                    Column {
-                        spacing: 8; anchors.verticalCenter: parent.verticalCenter
-                        Txt { text: qsTr("Style"); font.pixelSize: 11; color: page.t.dim }
-                        KeyDrop { key: "suppressor.style"; width: 130 }
-                    }
-                    Knob { key: "suppressor.sensitivity" }
-                    Knob { key: "suppressor.adapt" }
-                }
-            }
         }
     }
 
@@ -320,7 +324,7 @@ Item {
         Section {
             id: lightSec
             x: 24; title: qsTr("Light ring"); group: "light"
-            width: Math.min(page.width - 48, 900); height: implicitHeight
+            width: page.width - 48; height: implicitHeight
             Column {
                 spacing: 18
                 Row {
@@ -331,34 +335,34 @@ Item {
                         Row {
                             spacing: 16
                             Column { spacing: 6
-                                Txt { text: qsTr("Light style"); font.pixelSize: 11; color: page.t.dim }
+                                Txt { text: qsTr("Light style"); font.pixelSize: 12; color: page.t.dim }
                                 KeyDrop { key: "light.mode"; width: 210 } }
                             Column { spacing: 6; visible: lightRing.byVoice
-                                Txt { text: qsTr("Level from"); font.pixelSize: 11; color: page.t.dim }
+                                Txt { text: qsTr("Level from"); font.pixelSize: 12; color: page.t.dim }
                                 KeyDrop { key: "light.meter_source"; width: 140 } }
                         }
                         Txt { objectName: "light:about"; width: 420; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim; text: lightRing.about }
-                        Txt { visible: lightRing.usesColours; text: qsTr("Main colour"); font.pixelSize: 11; color: page.t.dim }
+                        Txt { visible: lightRing.usesColours; text: qsTr("Main color"); font.pixelSize: 12; color: page.t.dim }
                         Swatches { visible: lightRing.usesColours; key: "light.color1" }
-                        Txt { visible: lightRing.usesColours && lightRing.s.mode !== "Solid"; text: qsTr("Second colour"); font.pixelSize: 11; color: page.t.dim }
+                        Txt { visible: lightRing.usesColours && lightRing.s.mode !== "Solid"; text: qsTr("Second color"); font.pixelSize: 12; color: page.t.dim }
                         Swatches { visible: lightRing.usesColours && lightRing.s.mode !== "Solid"; key: "light.color2" }
                         Txt {
                             objectName: "light:same"
                             visible: lightRing.sameColours
                             width: 420; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.danger
-                            text: qsTr("Both colours are the same, so this style looks like one plain colour. Pick two different ones.")
+                            text: qsTr("Both colors are the same, so this style looks like one plain color. Pick two different ones.")
                         }
                         Row { spacing: 4; Knob { key: "light.brightness" } Knob { visible: lightRing.usesSpeed; key: "light.speed" } Knob { visible: lightRing.byVoice; key: "light.meter_sensitivity"; label: qsTr("Level sensitivity") } }
                         Row {
                             spacing: 16
                             Column { spacing: 6
-                                Txt { text: qsTr("When muted"); font.pixelSize: 11; color: page.t.dim }
+                                Txt { text: qsTr("When muted"); font.pixelSize: 12; color: page.t.dim }
                                 KeyDrop { key: "light.mute_mode"; width: 160 } }
                             Column { spacing: 6
-                                Txt { text: qsTr("When the computer sleeps"); font.pixelSize: 11; color: page.t.dim }
+                                Txt { text: qsTr("When the computer sleeps"); font.pixelSize: 12; color: page.t.dim }
                                 KeyDrop { key: "light.sleep_mode"; width: 160 } }
                         }
-                        Txt { text: qsTr("Mute colour"); font.pixelSize: 11; color: page.t.dim }
+                        Txt { text: qsTr("Mute color"); font.pixelSize: 12; color: page.t.dim }
                         Swatches { key: "light.mute_color" }
                         Knob { key: "light.sleep_brightness"; label: qsTr("Sleep brightness") }
                     }

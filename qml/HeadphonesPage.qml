@@ -12,6 +12,7 @@ import LanternAudio
 Item {
     id: page
     property var devices: []
+    property bool demo: false
     // The real mic level from 0 to 1, or -1 when none is being read.
     property real micLevel: -1
     // The ear tuning window is checking how quiet the room is.
@@ -61,8 +62,11 @@ Item {
         function onCurrent_idChanged() { page.freshVisit(); page.askDriverless = -1 }
     }
 
+    // Works without any Beacn gear, so it's there before the rest.
+    Loader { id: alone; active: !picker.ready; x: 24; y: 70; width: parent.width - 48; sourceComponent: HearPanel { demo: page.demo } }
+
     DevicePicker { id: picker; title: qsTr("Headphones"); kinds: ["mic", "studio"]; devices: page.devices }
-    EmptyState { visible: !picker.ready; anchors.centerIn: parent; onTryDemo: page.tryDemo() }
+    EmptyState { visible: !picker.ready; anchors.centerIn: parent; anchors.verticalCenterOffset: 35 + alone.height / 2; onTryDemo: page.tryDemo() }
 
     EarTestBox { id: earTest; parent: page; micLevel: page.micLevel; pretend: DeviceHub.current_id.indexOf("demo:") === 0 }
 
@@ -74,23 +78,40 @@ Item {
         clip: true; boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar { policy: body.contentHeight > body.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
 
-        Column {
+        Cells {
             id: col
-            x: 24; spacing: 14; width: body.width - 48
+            x: 24; width: body.width - 48
+
+            HearPanel { readonly property int span: 4; demo: page.demo }
+
+            // The device does the headphone EQ itself, for its own socket.
+            Panel {
+                objectName: "socketnote"
+                visible: page.earEq || page.oldEq
+                readonly property int span: 4
+                implicitHeight: sock.height + 24; inset: true
+                Row {
+                    id: sock
+                    x: 14; y: 12; spacing: 14
+                    Txt { width: col.width - 28 - 14 - toChannel.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim; anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("Everything below is for headphones plugged into the Beacn device itself. The choice above works on anything you listen on, and each channel has an EQ of its own on the Channels page.") }
+                    PillButton { id: toChannel; objectName: "socketnote:open"; text: qsTr("Open Channels"); anchors.verticalCenter: parent.verticalCenter; onClicked: page.openChannel() }
+                }
+            }
 
             Section {
-                title: qsTr("Headphones"); group: "headphones"
-                width: Math.min(col.width, 900); height: implicitHeight
+                title: qsTr("Loudness"); group: "headphones"
+                span: 2
                 Row {
                     spacing: 6
                     Knob { key: "headphones.level"; label: qsTr("Volume") }
                     Knob { key: "headphones.monitor" }
                     Knob { key: "headphones.balance" }
-                    Item { width: 18; height: 1 }
+                    Item { width: 8; height: 1 }
                     Column {
                         spacing: 12; anchors.verticalCenter: parent.verticalCenter
                         Column { spacing: 6
-                            Txt { text: qsTr("Headphone type"); font.pixelSize: 11; color: page.t.dim }
+                            Txt { text: qsTr("Headphone type"); font.pixelSize: 12; color: page.t.dim }
                             KeyDrop { key: "headphones.type"; width: 180 } }
                         Toggle { key: "headphones.mono"; label: qsTr("Mono (same sound in both ears)") }
                         Toggle { key: "headphones.fx"; label: qsTr("Hear your mic with its effects") }
@@ -98,23 +119,9 @@ Item {
                 }
             }
 
-            // The device does the headphone EQ itself, for its own socket.
-            Panel {
-                objectName: "socketnote"
-                visible: page.earEq || page.oldEq
-                width: Math.min(col.width, 900); height: sock.height + 24; inset: true
-                Row {
-                    id: sock
-                    x: 14; y: 12; spacing: 14
-                    Txt { width: Math.min(col.width, 900) - 28 - 14 - toChannel.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim; anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("Everything on this page is for headphones plugged into the Beacn device itself. For any other headphones or speakers, use the EQ on the Channel page.") }
-                    PillButton { id: toChannel; objectName: "socketnote:open"; text: qsTr("Open the Channel page"); anchors.verticalCenter: parent.verticalCenter; onClicked: page.openChannel() }
-                }
-            }
-
             EarTuning {
                 visible: page.earEq
-                width: Math.min(col.width, 900); height: implicitHeight
+                span: 2
                 onTakeTest: earTest.begin()
                 onSeeResults: (saved) => earTest.view(saved)
             }
@@ -125,16 +132,16 @@ Item {
                 visible: page.hasPort
                 title: qsTr("Second port")
                 help: qsTr("The Studio's second USB port takes a second computer, a console or a phone. Its sound can play in your headphones, and a second computer can show which of its apps are playing.")
-                width: Math.min(col.width, 900); height: implicitHeight
+                span: 4
                 Column {
                     spacing: 10
-                    width: portSec.width - 28
+                    width: portSec.width - 36
                     Row {
                         spacing: 8
                         Rectangle {
                             objectName: "portexperimental"
                             width: portTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18)
-                            Txt { id: portTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: page.t.accent2 }
+                            Txt { id: portTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 12; color: page.t.accent2 }
                         }
                         Txt {
                             anchors.verticalCenter: parent.verticalCenter
@@ -229,9 +236,9 @@ Item {
             Section {
                 id: eqSec
                 visible: page.earEq
-                title: qsTr("Headphone EQ"); group: "headphones.eq"
-                help: qsTr("Changes how things sound in your headphones only. It doesn't change what others hear.")
-                width: Math.min(col.width, 900); height: implicitHeight
+                title: qsTr("Headphones in your Beacn"); known: qsTr("Its own headphone EQ"); group: "headphones.eq"
+                help: qsTr("The Beacn device does this one itself, only for headphones plugged into it. If you listen there and also picked a sound at the top of this page, you hear both together. It doesn't change what others hear.")
+                span: 4
                 Column {
                     id: eqParts
                     spacing: 12
@@ -254,7 +261,7 @@ Item {
                             EqEditor {
                                 prefix: "headphones.eq." + ear.modelData[0]
                                 mirror: page.linked ? "headphones.eq.right" : ""
-                                width: eqSec.width - 28
+                                width: eqSec.width - 36
                             }
                         }
                     }
@@ -263,9 +270,9 @@ Item {
 
             Section {
                 visible: page.oldEq
-                title: qsTr("Headphone EQ"); group: "headphones.eq"
-                help: qsTr("Changes how things sound in your headphones only. It doesn't change what others hear.")
-                width: Math.min(col.width, 900); height: implicitHeight
+                title: qsTr("Headphones in your Beacn"); known: qsTr("Its own headphone EQ"); group: "headphones.eq"
+                help: qsTr("The Beacn device does this one itself, only for headphones plugged into it. If you listen there and also picked a sound at the top of this page, you hear both together. It doesn't change what others hear.")
+                span: 4
                 Column {
                     spacing: 12
                     EqPresets { which: "headphones"
@@ -300,7 +307,7 @@ Item {
         anchors.right: parent.right; anchors.rightMargin: 24
         anchors.bottom: parent.bottom; anchors.bottomMargin: 20
         width: Math.min(parent.width - 48, 400); height: earCol.height + 26
-        radius: Math.min(page.t.radius, 12)
+        radius: 12
         color: page.t.bg; border.color: page.t.accent
         Column {
             id: earCol

@@ -20,9 +20,15 @@ pub mod qobject {
         /// "missing" (this desktop can't) or "refused" (the person closed
         /// the desktop's question).
         #[qproperty(QString, state)]
+        /// (Or "own": this desktop has nothing for it, so the person picks
+        /// the keys here and cpp/own_keys.cpp listens for them.)
         /// The shortcuts and the keys the person picked, as JSON:
-        /// [{id, about, group, keys}], in the order Settings lists them.
+        /// [{id, about, group, keys, busy}], in the order Settings lists
+        /// them. `busy`: another program has that key.
         #[qproperty(QString, keys_json)]
+        /// The keys picked here, to keep in the settings: [{id, code, held,
+        /// name}].
+        #[qproperty(QString, own_json)]
         type ShortcutKeys = super::ShortcutKeysRust;
 
         #[qinvokable]
@@ -35,6 +41,20 @@ pub mod qobject {
         /// desktop has none; its System Settings can still do it.
         #[qinvokable]
         fn change_keys(self: &ShortcutKeys) -> bool;
+
+        /// Use this key for a shortcut ("own" only): Qt's key, the
+        /// keyboard's own number for it and what's held with it. Gives ""
+        /// when it works, else why not.
+        #[qinvokable]
+        fn pick_key(self: Pin<&mut ShortcutKeys>, id: &QString, key: i32, code: i32, held: i32) -> QString;
+
+        #[qinvokable]
+        fn forget_key(self: Pin<&mut ShortcutKeys>, id: &QString);
+
+        /// Let go of every key while the person picks one, so they can press
+        /// one that's in use, and take them back after.
+        #[qinvokable]
+        fn listen(self: Pin<&mut ShortcutKeys>, on: bool);
 
         /// A shortcut was pressed: do this (JSON, as src/remote.rs makes).
         #[qsignal]
@@ -139,13 +159,67 @@ fn listed(answer: &str) -> String {
             .map(|k| k.chars().filter(|c| !c.is_control()).collect::<String>())
             .unwrap_or_default()
     };
-    json!(keys().iter().map(|k| json!({ "id": k.id, "about": crate::lang::t(&k.about), "group": crate::lang::t(k.group), "keys": keys_of(&k.id) })).collect::<Vec<_>>()).to_string()
+    let busy = |id: &str| got.as_array().is_some_and(|a| a.iter().any(|k| k["id"] == id && k["busy"] == true));
+    json!(keys().iter().map(|k| json!({ "id": k.id, "about": crate::lang::t(&k.about), "group": crate::lang::t(k.group), "keys": keys_of(&k.id), "busy": busy(&k.id) })).collect::<Vec<_>>()).to_string()
+}
+
+/// A key picked in Lantern Audio's own window.
+#[derive(Clone, Debug, PartialEq)]
+struct Own {
+    id: String,
+    code: i32,
+    held: u32,
+    name: String,
+}
+
+fn read_own(text: &str) -> Vec<Own> {
+    let v: Value = serde_json::from_str(text).unwrap_or_default();
+    let mut out: Vec<Own> = Vec::new();
+    for k in v.as_array().into_iter().flatten() {
+        let (Some(id), Some(code), Some(held), Some(name)) = (k["id"].as_str(), k["code"].as_i64(), k["held"].as_u64(), k["name"].as_str()) else { continue };
+        let known = keys().iter().any(|o| o.id == id) && !out.iter().any(|o| o.id == id);
+        if known && (8..=255).contains(&code) && name.chars().count() <= 60 {
+            out.push(Own { id: id.into(), code: code as i32, held: held as u32 & HELD, name: name.into() });
+        }
+    }
+    out
+}
+
+fn write_own(own: &[Own]) -> String {
+    json!(own.iter().map(|k| json!({ "id": k.id, "code": k.code, "held": k.held, "name": k.name })).collect::<Vec<_>>()).to_string()
+}
+
+// Qt's numbers for keys (Qt::Key) and for what's held (Qt::KeyboardModifier).
+const SHIFT: u32 = 0x0200_0000;
+const CTRL: u32 = 0x0400_0000;
+const ALT: u32 = 0x0800_0000;
+const SUPER: u32 = 0x1000_0000;
+const HELD: u32 = SHIFT | CTRL | ALT | SUPER;
+
+/// Whether a key can be taken away from every other program without getting
+/// in the way: the F keys and the odd ones nobody types with can be alone.
+/// Anything else needs two keys held with it, or the Super key, so typing,
+/// Ctrl+C and the like keep working everywhere.
+fn takeable(key: i32, held: u32) -> bool {
+    let alone = matches!(key,
+        0x0100_0030..=0x0100_0052      // F1 to F35
+        | 0x0100_0006                  // Insert
+        | 0x0100_0008 | 0x0100_0009    // Pause, Print
+        | 0x0100_0026                  // Scroll Lock
+        | 0x0100_0070..=0x0100_00d3    // volume, media and launch keys
+    );
+    let holds = [SHIFT, CTRL, ALT].iter().filter(|m| held & **m != 0).count();
+    alone || held & SUPER != 0 || holds >= 2
 }
 
 unsafe extern "C" {
     fn lantern_keys_start(ids: *const *const c_char, about: *const *const c_char, count: c_int, state: extern "C" fn(*const c_char, *const c_char), pressed: extern "C" fn(*const c_char));
     fn lantern_keys_stop();
     fn lantern_keys_configure() -> bool;
+    fn lantern_own_keys_possible() -> bool;
+    fn lantern_own_keys_clear();
+    fn lantern_own_keys_add(id: *const c_char, code: c_int, held: u32, pressed: extern "C" fn(*const c_char)) -> bool;
+    fn lantern_own_keys_name(key: c_int, held: u32, out: *mut c_char, room: c_int) -> c_int;
 }
 
 static WINDOW: Mutex<Option<CxxQtThread<qobject::ShortcutKeys>>> = Mutex::new(None);
@@ -170,6 +244,15 @@ fn text(p: *const c_char) -> String {
 extern "C" fn on_state(state: *const c_char, keys: *const c_char) {
     let (state, keys) = (text(state), listed(&text(keys)));
     tell_window(move |mut me| {
+        // SAFETY: on the main thread here, like every call to it.
+        if state == "missing" && unsafe { lantern_own_keys_possible() } {
+            me.as_mut().set_state(QString::from("own"));
+            me.take_own();
+            return;
+        }
+        // The desktop does it after all (its portal started late).
+        // SAFETY: as above.
+        unsafe { lantern_own_keys_clear() };
         me.as_mut().set_keys_json(QString::from(&keys));
         me.as_mut().set_state(QString::from(&state));
     });
@@ -184,11 +267,12 @@ extern "C" fn on_pressed(id: *const c_char) {
 pub struct ShortcutKeysRust {
     state: QString,
     keys_json: QString,
+    own_json: QString,
 }
 
 impl Default for ShortcutKeysRust {
     fn default() -> Self {
-        Self { state: QString::from("off"), keys_json: QString::from(&listed("[]")) }
+        Self { state: QString::from("off"), keys_json: QString::from(&listed("[]")), own_json: QString::from("[]") }
     }
 }
 
@@ -209,9 +293,76 @@ impl qobject::ShortcutKeys {
     pub fn turn_off(mut self: Pin<&mut Self>) {
         // SAFETY: main thread; does nothing when never started.
         unsafe { lantern_keys_stop() };
+        // SAFETY: as above.
+        unsafe { lantern_own_keys_clear() };
         *WINDOW.lock().unwrap_or_else(|p| p.into_inner()) = None;
         self.as_mut().set_keys_json(QString::from(&listed("[]")));
         self.as_mut().set_state(QString::from("off"));
+    }
+
+    /// Listen for the keys picked here, and list them.
+    fn take_own(mut self: Pin<&mut Self>) {
+        // SAFETY: main thread, as is everything on this object.
+        unsafe { lantern_own_keys_clear() };
+        let mut list = Vec::new();
+        for k in read_own(&self.own_json().to_string()) {
+            let id = CString::new(k.id.as_str()).unwrap_or_default();
+            // SAFETY: main thread; the id is copied, and on_pressed is
+            // always there.
+            let got = unsafe { lantern_own_keys_add(id.as_ptr(), k.code, k.held, on_pressed) };
+            list.push(json!({ "id": k.id, "keys": k.name, "busy": !got }));
+        }
+        self.as_mut().set_keys_json(QString::from(&listed(&json!(list).to_string())));
+    }
+
+    pub fn pick_key(mut self: Pin<&mut Self>, id: &QString, key: i32, code: i32, held: i32) -> QString {
+        let (id, held) = (id.to_string(), held as u32 & HELD);
+        if self.state().to_string() != "own" || !keys().iter().any(|k| k.id == id) || !(8..=255).contains(&code) {
+            return QString::from(crate::lang::t("That key can't be used."));
+        }
+        if !takeable(key, held) {
+            return QString::from(crate::lang::t("That one is needed for typing. Use an F key, or hold two of Ctrl, Alt and Shift with another key."));
+        }
+        let mut buf = [0u8; 128];
+        // SAFETY: writes at most the given number of bytes.
+        let n = unsafe { lantern_own_keys_name(key, held, buf.as_mut_ptr().cast(), buf.len() as c_int) };
+        let name = String::from_utf8_lossy(&buf[..n.clamp(0, 128) as usize]).into_owned();
+        // One key does one thing: the newest wins.
+        let mut own = read_own(&self.own_json().to_string());
+        own.retain(|k| k.id != id && (k.code, k.held) != (code, held));
+        own.push(Own { id: id.clone(), code, held, name });
+        let before = self.own_json().clone();
+        self.as_mut().set_own_json(QString::from(&write_own(&own)));
+        self.as_mut().take_own();
+        let list: Value = serde_json::from_str(&self.keys_json().to_string()).unwrap_or_default();
+        if list.as_array().is_some_and(|a| a.iter().any(|k| k["id"] == id && k["busy"] == true)) {
+            self.as_mut().set_own_json(before);
+            self.as_mut().take_own();
+            return QString::from(crate::lang::t("Your desktop or another program uses that key already. Try another one."));
+        }
+        QString::from("")
+    }
+
+    pub fn forget_key(mut self: Pin<&mut Self>, id: &QString) {
+        let id = id.to_string();
+        let mut own = read_own(&self.own_json().to_string());
+        own.retain(|k| k.id != id);
+        self.as_mut().set_own_json(QString::from(&write_own(&own)));
+        if self.state().to_string() == "own" {
+            self.take_own();
+        }
+    }
+
+    pub fn listen(self: Pin<&mut Self>, on: bool) {
+        if self.state().to_string() != "own" {
+            return;
+        }
+        if on {
+            self.take_own();
+        } else {
+            // SAFETY: main thread.
+            unsafe { lantern_own_keys_clear() };
+        }
     }
 
     pub fn change_keys(&self) -> bool {
@@ -223,6 +374,28 @@ impl qobject::ShortcutKeys {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keys_people_type_with_are_left_alone() {
+        let f = |n: i32| 0x0100_0030 + n - 1;
+        assert!(takeable(f(9), 0) && takeable(f(1), CTRL) && takeable(0x0100_0008, 0));
+        // S, Ctrl+S, Shift+S, Enter, an arrow and Alt+Tab aren't.
+        for (k, m) in [(0x53, 0), (0x53, CTRL), (0x53, SHIFT), (0x0100_0004, 0), (0x0100_0012, SHIFT), (0x0100_0001, ALT)] {
+            assert!(!takeable(k, m), "{k:x} {m:x}");
+        }
+        assert!(takeable(0x53, CTRL | SHIFT) && takeable(0x53, SUPER) && takeable(0x53, CTRL | ALT));
+    }
+
+    #[test]
+    fn picked_keys_come_back_and_nonsense_doesnt() {
+        let own = vec![Own { id: "replay".into(), code: 75, held: 0, name: "F9".into() }, Own { id: "mic".into(), code: 39, held: CTRL | ALT, name: "Ctrl+Alt+S".into() }];
+        assert_eq!(read_own(&write_own(&own)), own);
+        assert!(read_own("x").is_empty());
+        assert!(read_own(r#"[{"id":"nope","code":75,"held":0,"name":"F9"},{"id":"mic","code":4,"held":0,"name":"F9"},{"id":"mic","code":75,"held":-1,"name":"F9"}]"#).is_empty());
+        let v: Value = serde_json::from_str(&listed(r#"[{"id":"replay","keys":"F9","busy":true}]"#)).unwrap();
+        let r = v.as_array().unwrap().iter().find(|k| k["id"] == "replay").unwrap();
+        assert!(r["keys"] == "F9" && r["busy"] == true);
+    }
 
     #[test]
     fn every_shortcut_does_something_we_know() {

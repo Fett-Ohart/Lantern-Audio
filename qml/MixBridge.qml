@@ -38,7 +38,7 @@ Item {
         }
         return { chans: chans, deck: MixState.knobs, listening: listening, note: note,
                  pal: { bg: t.bg, panel: t.panel, border: t.border, text: t.text, dim: t.dim, faint: t.faint, accent: t.accent, accent2: t.accent2,
-                        onAccent: t.onAccent, mute: t.mute, track: t.track, meterLo: t.meterLo, meterHi: t.meterHi, font: t.font, radius: t.radius } }
+                        onAccent: t.onAccent, mute: t.mute, track: t.track, meterLo: t.meterLo, meterHi: t.meterHi, font: t.font, radius: Theme.radius } }
     }
     // Once per turn of the event loop, however many things changed.
     function push() { if (active) MixDeck.set_mixer(JSON.stringify(mixer())) }

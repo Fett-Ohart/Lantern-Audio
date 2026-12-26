@@ -12,13 +12,13 @@ Column {
     property string report: ""
     readonly property var t: Theme.c
     width: 520; spacing: 6
-    Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: box.t.dim
+    Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: box.t.dim
         text: qsTr("Details for a bug report (no addresses, keys, codes or PC names):") }
     Rectangle {
-        width: parent.width; height: details.implicitHeight + 12; radius: Math.min(box.t.radius, 6)
+        width: parent.width; height: details.implicitHeight + 12; radius: 6
         color: box.t.panel; border.color: box.t.border
         Txt { id: details; objectName: "reportdetails"; x: 8; y: 6; width: parent.width - 16; wrapMode: Text.WordWrap
-            font.pixelSize: 11; color: box.t.dim; text: box.report }
+            font.pixelSize: 12; color: box.t.dim; text: box.report }
     }
     PillButton {
         objectName: "reportcopy"

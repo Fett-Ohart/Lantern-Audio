@@ -4,6 +4,7 @@
 // while you talk, or the Stream mix's limiter on Main Out. The settings are
 // MixState.fx; src/fx.rs does the rest.
 import QtQuick
+import QtQuick.Controls
 import LanternAudio
 
 Panel {
@@ -15,19 +16,19 @@ Panel {
     readonly property bool mic: chan === 1
     readonly property bool main: chan === 0
     // Room for whatever is shown under the title.
-    height: Math.max(240, (box.main ? limiter.y + limiter.height : box.mic ? micNote.y + micNote.height : chanFx.y + chanFx.height) + 12)
+    height: Math.max(box.mic ? 0 : 240, (box.main ? limiter.y + limiter.height : box.mic ? micNote.y + micNote.height : chanFx.y + chanFx.height) + 18)
 
     Column {
         id: head
         x: 20; y: 16; width: box.width - 40; spacing: 4
         Row {
             spacing: 8
-            Txt { text: box.main ? qsTr("Stream safety") : qsTr("Channel extras"); font.pixelSize: 15; font.weight: Font.DemiBold }
+            Txt { text: box.main ? qsTr("Stream safety") : qsTr("Channel extras"); font.pixelSize: 16; font.weight: Font.Bold }
             Rectangle {
                 objectName: "exp:extras"
                 visible: !box.mic
                 width: fxTag.width + 16; height: 22; radius: 11; color: Qt.alpha(box.t.accent2, 0.18); anchors.verticalCenter: parent.verticalCenter
-                Txt { id: fxTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: box.t.accent2 }
+                Txt { id: fxTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 12; color: box.t.accent2 }
             }
             Info {
                 name: "extras"; anchors.verticalCenter: parent.verticalCenter
@@ -36,9 +37,9 @@ Panel {
             }
         }
         // On its own line, so it wraps in a narrow window.
-        Txt { objectName: "expnote:extras"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: box.t.dim; visible: !box.mic; text: qsTr("Only tried on a test sound system so far, so give it a listen before you go live.") }
+        Txt { objectName: "expnote:extras"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: box.t.dim; visible: !box.mic; text: qsTr("Only tried on a test sound system so far, so give it a listen before you go live.") }
         Txt {
-            visible: !box.mic && SoundHub.state !== "on"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: box.t.faint
+            visible: !box.mic && SoundHub.state !== "on"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: box.t.dim
             text: qsTr("These start working once Lantern Audio's sound devices are on in Settings.")
         }
     }
@@ -109,7 +110,8 @@ Panel {
                 objectName: "fx:clean"
                 label: qsTr("Remove background noise"); checked: box.f.clean
                 help: qsTr("Takes fans, hiss and keyboard noise out of a voice, like a friend's in a voice chat. Only for channels with just voices: it takes music and game sounds for noise. It plays this channel a little later than the other extras do. That extra bit stays after you turn it off, until Lantern Audio opens again."); helpName: "clean"
-                onToggled: (on) => MixState.setFx(box.chan, "clean", on)
+                // It takes music for noise: on any channel but Chat, ask first.
+                onToggled: (on) => { if (on && box.chan !== 2) askClean.open(); else MixState.setFx(box.chan, "clean", on) }
             }
             Txt { objectName: "fx:cleannote"; width: 300; wrapMode: Text.WordWrap; font.pixelSize: 11; color: box.t.dim; text: qsTr("Only for voices, like a call. Music and videos sound broken with it.") }
             Toggle {
@@ -144,4 +146,28 @@ Panel {
             }
         }
     }
+
+    Popup {
+        id: askClean
+        readonly property alias words: askCol
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true; focus: true; padding: 20
+        width: Math.min(460, parent ? parent.width - 24 : 460)
+        onOpened: leave.forceActiveFocus()
+        Overlay.modal: Rectangle { color: Qt.alpha("#000000", 0.5) }
+        background: Rectangle { radius: 14; color: box.t.popup; border.color: box.t.accent }
+        contentItem: Column {
+            id: askCol
+            spacing: 14
+            Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 17; font.weight: Font.Bold; text: qsTr("Does music or a game play on %1?").arg(MixState.chans.get(box.chan).name); Accessible.role: Accessible.Heading; Accessible.name: text }
+            Txt { width: parent.width; wrapMode: Text.WordWrap; color: box.t.dim; text: qsTr("Then leave this off. It keeps voices and takes out everything else, so music and game sounds would go missing or sound broken. It's for channels where only people talk.") }
+            Row {
+                spacing: 10
+                PillButton { id: leave; objectName: "clean:leave"; primary: true; text: qsTr("Leave it off"); onClicked: askClean.close() }
+                PillButton { objectName: "clean:on"; text: qsTr("Only voices here, turn it on"); onClicked: { MixState.setFx(box.chan, "clean", true); askClean.close() } }
+            }
+        }
+    }
+    readonly property alias askingClean: askClean
 }

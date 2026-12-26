@@ -72,7 +72,7 @@ Item {
         objectName: "knobtitle"
         anchors.horizontalCenter: parent.horizontalCenter
         text: k.label || k.spec.label || ""
-        font.pixelSize: 11; color: k.t.dim
+        font.pixelSize: 12; color: k.t.dim
         width: parent.width; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
     }
     Canvas {
@@ -82,7 +82,7 @@ Item {
         property real p: k.pos
         property color accent: k.t.accent
         property color track: k.t.track
-        property color cap: k.t.metal ? "#c9c5bc" : (k.t.light ? "#f4f6f9" : k.t.panel2)
+        property color cap: k.t.light ? "#f4f6f9" : k.t.panel2
         onPChanged: requestPaint()
         onAccentChanged: requestPaint()
         onTrackChanged: requestPaint()
@@ -189,7 +189,7 @@ Item {
     // What the box starts with: the value as it is, where the knob shows a
     // frequency rounded ("2.5 kHz" for 2540 Hz).
     function exactText() {
-        if (spec.unit === "Hz") return Math.round(value * 10) / 10 + " Hz"
+        if (spec.unit === "Hz") return Math.round(value * 10) / 10 + " Hz"  // not text
         return text(value).replace(/^L /, "-").replace(/^R /, "")
     }
     readonly property bool typingOpen: typing.item !== null && typing.item.opened
@@ -210,12 +210,12 @@ Item {
             margins: 8
             onOpened: { field.text = field.before = k.exactText(); field.bad = false; field.selectAll(); field.forceActiveFocus() }
             onClosed: k.forceActiveFocus()
-            background: Rectangle { color: k.t.popup; border.color: k.t.accent; radius: Math.min(k.t.radius, 10) }
+            background: Rectangle { color: k.t.popup; border.color: k.t.accent; radius: 10 }
             contentItem: Column {
                 spacing: 8
                 Txt { text: k.label || k.spec.label || ""; font.pixelSize: 12; font.weight: Font.DemiBold }
                 Rectangle {
-                    width: 150; height: 30; radius: Math.min(k.t.radius, 8); color: k.t.well; border.color: field.bad ? k.t.danger : k.t.border
+                    width: 150; height: 30; radius: 8; color: k.t.well; border.color: field.bad ? k.t.danger : k.t.border
                     TextInput {
                         id: field
                         objectName: "knobfield"
@@ -231,7 +231,7 @@ Item {
                         onAccepted: { if (text === before || k.typeValue(text)) box.close(); else bad = true }
                     }
                 }
-                Txt { text: qsTr("From %1 to %2. Press Enter.").arg(k.text(k.spec.min)).arg(k.text(k.spec.max)); font.pixelSize: 11; color: k.t.dim }
+                Txt { text: qsTr("From %1 to %2. Press Enter.").arg(k.text(k.spec.min)).arg(k.text(k.spec.max)); font.pixelSize: 12; color: k.t.dim }
                 PillButton { objectName: "knobdefault"; height: 30; text: qsTr("Lantern's own: %1").arg(k.text(k.spec.default)); onClicked: { k.toDefault(); box.close() } }
             }
         }

@@ -38,7 +38,7 @@ On simulated devices:
 
 - Finding devices, reading and changing Mic and Studio settings, profiles and
   backups
-- The mixer, routing, sound devices and meters through PipeWire
+- The mixer, who hears what, sound devices and meters through PipeWire
 - Mix and Mix Create knobs, buttons, screens and lights
 - The Studio's second USB port and the 48/96 kHz setting
 - Mic extras: ear tuning, hearing warnings, profile snapshots
@@ -53,6 +53,8 @@ On simulated devices:
 - Noise removal and surround sound for headphones
 - Adding and removing channels, recording, instant replay and sound buttons
 - Recovering after sleep, and 37 shortcut keys
+- The Simple view (`qml/easy`): lanterns or a list, "My mic", Other PCs, Settings
+  and text size, beside every page as it was in Advanced
 - Knobs that go by how far you drag, with minus and plus buttons and typing
 - A live graph of your voice, and an EQ that names where a voice sounds boomy,
   nasal or clear

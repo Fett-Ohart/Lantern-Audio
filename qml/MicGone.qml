@@ -12,7 +12,7 @@ Rectangle {
     readonly property var t: Theme.c
     readonly property var other: { const m = JSON.parse(SoundHub.mics_json || "[]"); return m.length > 0 ? m[0] : null }
     visible: !demo && SoundHub.mic_gone && other !== null && SoundHub.state === "on"
-    width: line.width + 36; height: 56; radius: Math.min(t.radius, 14)
+    width: line.width + 36; height: 56; radius: 14
     color: t.bg; border.color: t.danger
     // Clicks on it don't reach the page underneath.
     MouseArea { anchors.fill: parent }

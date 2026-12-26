@@ -119,7 +119,7 @@ Panel {
                 visible: box.real
                 anchors.verticalCenter: parent.verticalCenter
                 width: expTag.width + 16; height: 22; radius: 11; color: Qt.alpha(box.t.accent2, 0.18)
-                Txt { id: expTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: box.t.accent2 }
+                Txt { id: expTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 12; color: box.t.accent2 }
             }
             Info {
                 name: "firmware"
@@ -181,7 +181,7 @@ Panel {
             Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 width: restTag.width + 16; height: 22; radius: 11; color: Qt.alpha(box.t.accent2, 0.18)
-                Txt { id: restTag; anchors.centerIn: parent; text: box.real ? qsTr("Very experimental") : qsTr("Experimental"); font.pixelSize: 11; color: box.t.accent2 }
+                Txt { id: restTag; anchors.centerIn: parent; text: box.real ? qsTr("Very experimental") : qsTr("Experimental"); font.pixelSize: 12; color: box.t.accent2 }
             }
             Info {
                 name: "firmwarerestore"
@@ -230,7 +230,7 @@ Panel {
         Rectangle {
             objectName: "firmwareunlockbox"
             visible: box.unlockStep > 0
-            width: parent.width; height: unlockCol.implicitHeight + 28; radius: Math.min(box.t.radius, 12)
+            width: parent.width; height: unlockCol.implicitHeight + 28; radius: 12
             color: Qt.alpha(box.t.danger, 0.10); border.color: box.t.danger
             Column {
                 id: unlockCol
@@ -315,7 +315,7 @@ Panel {
                 objectName: "firmwarefolder"
                 textFormat: Text.PlainText
                 visible: box.mine && FirmwareBackup.folder_name !== ""
-                width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: box.t.faint
+                width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: box.t.faint
                 text: qsTr("Folder: ") + FirmwareBackup.folder_name
             }
             Row {

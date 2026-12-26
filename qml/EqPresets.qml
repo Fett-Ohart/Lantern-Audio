@@ -19,7 +19,7 @@ Column {
 
     Row {
         spacing: 10
-        Txt { text: qsTr("Ready-made EQ"); font.pixelSize: 11; color: ep.t.dim; anchors.verticalCenter: parent.verticalCenter }
+        Txt { text: qsTr("Ready-made EQ"); font.pixelSize: 12; color: ep.t.dim; anchors.verticalCenter: parent.verticalCenter }
         Drop {
             id: drop
             objectName: "eqpreset:" + ep.which

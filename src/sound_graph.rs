@@ -619,6 +619,9 @@ pub struct Mixer {
     /// The channel the surround output plays into (Main Out counts as 0).
     /// Whether it's on is `fx.surround`. Both are the same in every setup.
     pub surround_to: usize,
+    /// The channels as the pages show them, Main Out first. The person drags
+    /// them into the order they like; numbers and settings stay the same.
+    pub order: Vec<u8>,
 }
 
 /// How many colours a style has for the channels.
@@ -650,9 +653,14 @@ impl Default for Mixer {
             fx: crate::fx::Fx::default(),
             gone: vec![false; 9],
             surround_to: 5,
+            order: vec![0, 6, 1, 2, 3, 4, 5, 7, 8],
         }
     }
 }
+
+/// What a new person has besides Main Out: System, Mic and Game. The rest
+/// waits behind "Add a channel".
+const BASICS: [usize; 4] = [0, 6, 1, 5];
 
 /// A channel name as typed, with zero-width and text-direction characters
 /// (and the stand-in for half an emoji) taken out; None if it has a line
@@ -669,6 +677,14 @@ pub fn clean_name(s: &str) -> Option<String> {
 }
 
 impl Mixer {
+    /// The mixer of someone who has never had one: only the basic channels,
+    /// in the same order on a Mix's knobs. (`default` keeps all nine: that's
+    /// what anything missing in a saved one means.)
+    pub fn new_person() -> Self {
+        let order: Vec<u8> = vec![0, 6, 1, 5, 2, 3, 4, 7, 8];
+        Self { gone: (0..9).map(|i| !BASICS.contains(&i)).collect(), deck: order.clone(), order, ..Self::default() }
+    }
+
     /// From the JSON the pages send. Anything missing or odd keeps the
     /// default, so a bad file or message never breaks the mixer.
     pub fn from_json(v: &Value) -> Self {
@@ -758,6 +774,16 @@ impl Mixer {
         if let Some(c) = v.get("surroundTo").and_then(Value::as_u64).filter(|c| (2..9).contains(c)) {
             m.surround_to = c as usize;
         }
+        if let Some(a) = v.get("order").and_then(Value::as_array) {
+            // Every channel once, whatever the file says, and Main Out first.
+            let mut order = vec![0u8];
+            for n in a.iter().filter_map(Value::as_u64).filter(|n| *n < 9).map(|n| n as u8).chain(m.order.iter().copied()) {
+                if !order.contains(&n) {
+                    order.push(n);
+                }
+            }
+            m.order = order;
+        }
         m
     }
 
@@ -766,7 +792,7 @@ impl Mixer {
                 "youMuted": self.you_muted, "streamMuted": self.stream_muted,
                 "colors": self.colors, "linked": self.linked, "knob": self.knob, "press": self.press,
                 "quiet": self.quiet, "deck": self.deck, "deckLock": self.deck_lock, "fx": self.fx.to_json(), "gone": self.gone,
-                "surround": self.fx.surround, "surroundTo": self.surround_to })
+                "surround": self.fx.surround, "surroundTo": self.surround_to, "order": self.order })
     }
 
     /// The mixes other people hear the mic in now (places in `MIXES`).
@@ -794,6 +820,7 @@ impl Mixer {
         Some(self.surround_to - 1).filter(|c| self.has_channel(*c)).or_else(|| self.stand_in())
     }
 
+    /// Whether the person has this channel (the device file's numbering).
     pub fn has_channel(&self, c: usize) -> bool {
         (1..CHANNELS.len()).contains(&c) && !self.gone[c + 1]
     }
@@ -873,6 +900,8 @@ pub struct SoundSaved {
     /// The ways through the extras' helper that were used once and so stay in
     /// place (names as in src/fx.rs), whichever setup is in use.
     pub fx_kept: Vec<String>,
+    /// How everything sounds where the person listens ("More bass").
+    pub hear: crate::fx::Hear,
     /// A short fade when a channel is muted or unmuted.
     pub fade: bool,
     /// Faders glide from one mixer setup to the next (`crossfade`).
@@ -925,10 +954,17 @@ impl SoundSaved {
         }
     }
 
-    /// Whether the person has this channel (the device file's numbering).
+    /// What the sound should follow: the mixer, with the sound picked for
+    /// listening.
+    pub fn in_use(&self) -> Mixer {
+        let mut m = self.mixer.in_use();
+        m.fx.hear = self.hear.clone();
+        m
+    }
+
     /// Remember the ways the extras in use need. True when that's news.
     pub fn keep_ways(&mut self) -> bool {
-        let new: Vec<String> = self.mixer.in_use().fx.lanes().into_keys().filter(|id| !self.fx_kept.contains(id)).collect();
+        let new: Vec<String> = self.in_use().fx.lanes().into_keys().filter(|id| !self.fx_kept.contains(id)).collect();
         self.fx_kept.extend_from_slice(&new);
         !new.is_empty()
     }
@@ -1137,6 +1173,16 @@ pub fn sound_path() -> Option<PathBuf> {
     crate::app_settings::settings_path().and_then(|p| p.parent().map(|d| d.join("sound.json")))
 }
 
+/// The settings to start with: as saved, or a new person's when there's no
+/// trace of an earlier Lantern (no settings and no sound devices of ours).
+pub fn load_or_new(path: &Path, devices: Option<&Path>) -> SoundSaved {
+    let mut s = load(path);
+    if !path.exists() && !devices.is_some_and(Path::exists) {
+        s.mixer = Mixer::new_person();
+    }
+    s
+}
+
 pub fn load(path: &Path) -> SoundSaved {
     // (One that can't be read is kept beside the new one: the mixer in it
     // took time to set up.)
@@ -1192,6 +1238,7 @@ pub fn load(path: &Path) -> SoundSaved {
         sort_apps: v.get("sort_apps").and_then(|v| v.as_bool()).unwrap_or(false),
         apps_left: v.get("apps_left").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|a| a.as_str()).map(String::from).take(MAX_LEFT).collect(),
         fx_kept: v.get("fx_kept").and_then(|v| v.as_array()).map(|a| crate::fx::all_ids().filter(|id| a.iter().any(|x| x == id)).map(String::from).collect()).unwrap_or_default(),
+        hear: crate::fx::Hear::from_json(v.get("hear").unwrap_or(&Value::Null)),
         setups: crate::setups::Setups::from_json(v.get("setups").unwrap_or(&Value::Null)),
         fade: v.get("fade").and_then(|v| v.as_bool()).unwrap_or(false),
         crossfade: v.get("crossfade").and_then(|v| v.as_bool()).unwrap_or(false),
@@ -1229,7 +1276,7 @@ pub fn store(path: &Path, s: &SoundSaved) -> std::io::Result<()> {
                     "mic_muted": s.mic_muted, "port_out_mix": s.port_out_mix, "port_in_channel": s.port_in_channel, "inputs": s.inputs,
                     "rate": s.rate.code(), "mic_from": s.mic_from,
                     "mic_level_lock": s.mic_level_lock, "mic_levels": s.mic_levels, "sort_apps": s.sort_apps, "apps_left": s.apps_left,
-                    "setups": s.setups.to_json(), "fx_kept": s.fx_kept, "fade": s.fade, "crossfade": s.crossfade });
+                    "setups": s.setups.to_json(), "fx_kept": s.fx_kept, "hear": s.hear.to_json(), "fade": s.fade, "crossfade": s.crossfade });
     // Device names in it hold serial numbers, so only this user can read it.
     crate::profiles::write_new(path, serde_json::to_string_pretty(&v)?.as_bytes(), Some(0o600))
 }
@@ -1342,6 +1389,16 @@ pub fn plan(g: &Graph, m: &Mixer, mic: Option<&str>, listen: Option<&str>) -> Ve
         let from = if g.through.iter().any(|t| t == crate::fx::SURROUND) { after } else { pw_config::surround_node() };
         if !g.by_name(&from).is_some_and(|s| s.sends_to.contains(&n.name)) {
             out.push(Change::Target { id: n.id, to: from });
+        }
+    }
+    // Your mix to where the person listens, after the sound picked for that,
+    // or straight.
+    if let Some(n) = g.by_name(&crate::fx::listen_in()) {
+        let after = crate::fx::sink(crate::fx::HEAR);
+        let now = g.by_name(&after).is_some_and(|s| s.sends_to.contains(&n.name));
+        let want = g.through.iter().any(|t| t == crate::fx::HEAR);
+        if now != want {
+            out.push(Change::Target { id: n.id, to: if want { after } else { pw_config::mix_node(0) } });
         }
     }
     // Main Out: "you" is how loud Your mix plays, "stream" how loud the
@@ -1502,13 +1559,16 @@ pub fn climb(g: &Graph, changes: &mut Vec<Change>, silent: &[String], waiting: &
         if mute.unwrap_or(n.muted == Some(true)) || !to.unwrap_or(plays) {
             continue;
         }
-        let back = route.is_some_and(|(ch, mix)| waiting.iter().any(|w| w == ch || w == crate::fx::STREAM && mix == MIXES[1]));
-        let unfed = route.is_some_and(|(ch, mix)| {
-            let end = format!("{PREFIX}route.{ch}.{mix}.in");
+        // The lane this way takes: its channel's, the Stream mix's, or (Main
+        // Out) the one for the sound picked for listening.
+        let on_lane = |lanes: &[String]| lanes.iter().any(|l| route.map_or(l == crate::fx::HEAR, |(ch, mix)| l == ch || l == crate::fx::STREAM && mix == MIXES[1]));
+        let back = on_lane(waiting);
+        let unfed = {
+            let end = route.map_or_else(crate::fx::listen_in, |(ch, mix)| format!("{PREFIX}route.{ch}.{mix}.in"));
             let moving = g.by_name(&end).is_some_and(|e| changes.iter().any(|c| matches!(c, Change::Target { id, .. } if *id == e.id)));
             back && (moving || !g.nodes.iter().any(|s| s.sends_to.contains(&end)))
-        });
-        let hushed = unfed || route.is_some_and(|(ch, mix)| silent.iter().any(|s| s == ch || s == crate::fx::STREAM && mix == MIXES[1]));
+        };
+        let hushed = unfed || on_lane(silent);
         let between = n.sends_to.is_empty() && !back && route.is_some_and(|(_, mix)| mix != MIXES[0]);
         let now = if n.muted == Some(true) || !plays && !between || hushed { 0.0 } else { n.level.unwrap_or(0.0) };
         let at = changes.iter().position(|c| matches!(c, Change::Level { id, .. } if *id == n.id));
@@ -3045,6 +3105,33 @@ mod tests {
             }
         }
         assert!(sync(&mut p, &m).is_empty());
+    }
+
+    #[test]
+    fn a_new_person_starts_with_the_basics_and_everyone_else_keeps_theirs() {
+        let dir = std::env::temp_dir().join(format!("lantern-new-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (file, conf) = (dir.join("sound.json"), dir.join("devices.conf"));
+        let here = |m: &Mixer| m.order.iter().filter(|c| !m.gone[usize::from(**c)]).map(|c| m.names[usize::from(*c)].clone()).collect::<Vec<_>>();
+        let new = load_or_new(&file, Some(&conf)).mixer;
+        assert_eq!(here(&new), ["Main Out", "System", "Mic", "Game"]);
+        assert_eq!(new.deck[..4], [0, 6, 1, 5], "the four knobs of a Mix");
+        assert_eq!(Mixer::from_json(&new.to_json()), new);
+        // Sound devices of ours, or settings from before: nothing goes.
+        std::fs::write(&conf, "").unwrap();
+        assert_eq!(here(&load_or_new(&file, Some(&conf)).mixer).len(), 9);
+        std::fs::remove_file(&conf).unwrap();
+        std::fs::write(&file, r#"{"mixer":{"names":["Main Out"]}}"#).unwrap();
+        assert_eq!(here(&load_or_new(&file, Some(&conf)).mixer), ["Main Out", "System", "Mic", "Chat", "Music", "Browser", "Game", "Extra 1", "Extra 2"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_order_always_has_every_channel_once() {
+        let o = |v: Value| Mixer::from_json(&json!({ "order": v })).order;
+        assert_eq!(o(json!([0, 5, 1, 6, 2, 3, 4, 7, 8])), [0, 5, 1, 6, 2, 3, 4, 7, 8]);
+        assert_eq!(o(json!([5, 5, 0, 99, "x", -1, 3])), [0, 5, 3, 6, 1, 2, 4, 7, 8]);
+        assert_eq!(o(json!("no")), Mixer::default().order);
     }
 
     #[test]

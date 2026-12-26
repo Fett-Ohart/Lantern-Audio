@@ -68,7 +68,7 @@ Column {
             onOpened: news.openLink()
         }
         Txt {
-            width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: news.t.faint
+            width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: news.t.faint
             text: qsTr("Checked against Beacn's release notes in ") + (news.device.newerAsOf || "") + qsTr(". Lantern Audio doesn't go online to check.")
         }
     }

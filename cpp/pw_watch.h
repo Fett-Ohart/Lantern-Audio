@@ -161,7 +161,11 @@ private:
             return v ? static_cast<std::uint32_t>(std::strtoul(v, nullptr, 10)) : PW_ID_ANY;
         };
         if (std::strcmp(type, PW_TYPE_INTERFACE_Node) == 0) {
-            const char *name = spa_dict_lookup(props, PW_KEY_NODE_NAME);
+            // (A target that's only a number is a node's serial: apps can
+            // share a name.)
+            const std::string &t = w->seen_.target;
+            bool serial = !t.empty() && t.find_first_not_of("0123456789") == std::string::npos;
+            const char *name = spa_dict_lookup(props, serial ? PW_KEY_OBJECT_SERIAL : PW_KEY_NODE_NAME);
             w->seen_.nodes[id] = name ? name : "";
         } else if (std::strcmp(type, PW_TYPE_INTERFACE_Link) == 0) {
             w->seen_.links[id] = {number(PW_KEY_LINK_OUTPUT_NODE), number(PW_KEY_LINK_INPUT_NODE)};

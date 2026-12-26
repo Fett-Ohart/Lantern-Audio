@@ -33,6 +33,8 @@ pub mod qobject {
         #[qproperty(bool, enabled)]
         /// A channel was renamed; the new names show after a restart.
         #[qproperty(bool, rename_pending)]
+        /// A channel was added that only plays after a restart.
+        #[qproperty(bool, channel_waits)]
         /// Lantern Audio updated its sound devices' files while they were
         /// loaded; the update is used after a restart.
         #[qproperty(bool, update_pending)]
@@ -49,6 +51,11 @@ pub mod qobject {
         #[qproperty(bool, mic_level_lock)]
         /// The channels' extras at work now, by name, with commas between.
         #[qproperty(QString, extras)]
+        /// How everything sounds where the person listens: one of `SOUNDS` in
+        /// src/fx.rs, how strong (0 to 1), and its switch to compare.
+        #[qproperty(QString, hear_sound)]
+        #[qproperty(f32, hear_strength)]
+        #[qproperty(bool, hear_on)]
         /// The mixer's mic is unplugged and another Beacn mic is there: the
         /// mixer hears neither until the person picks it.
         #[qproperty(bool, mic_gone)]
@@ -195,6 +202,12 @@ pub mod qobject {
         #[qinvokable]
         fn set_fade_by_user(self: Pin<&mut SoundHub>, on: bool);
 
+        /// Pick how everything sounds where the person listens. It works while
+        /// Lantern Audio runs, on whatever they listen on, and never makes
+        /// anything louder. Recordings and other people don't get it.
+        #[qinvokable]
+        fn set_hear(self: Pin<&mut SoundHub>, sound: &QString, strength: f32, on: bool);
+
         /// Turn the crossfade between mixer setups on or off.
         #[qinvokable]
         fn set_crossfade_by_user(self: Pin<&mut SoundHub>, on: bool);
@@ -232,6 +245,16 @@ pub mod qobject {
         /// remember it for that app.
         #[qinvokable]
         fn move_app(self: Pin<&mut SoundHub>, id: i32, channel: i32) -> bool;
+
+        /// A channel that was away becomes a new one: the apps remembered
+        /// for the old one no longer go to it.
+        #[qinvokable]
+        fn forget_apps_of(self: Pin<&mut SoundHub>, channel: i32);
+
+        /// The channel an app like this usually goes to (as the mixer counts
+        /// them), or -1 when it isn't one we know.
+        #[qinvokable]
+        fn usual_channel(self: &SoundHub, app: &QString) -> i32;
 
         /// How loud one app plays, before its channel (0 to 1, as on a
         /// fader), and its own mute. The desktop's sound settings show the
@@ -318,6 +341,11 @@ pub mod qobject {
         /// Main Out (Your mix), Mic, Chat to Extra 2, then the Stream mix.
         #[qinvokable]
         fn levels(self: Pin<&mut SoundHub>) -> QString;
+
+        /// How loud each app was in that same look, as {"id": 0 to 1}; the
+        /// silent ones are left out.
+        #[qinvokable]
+        fn app_levels(self: &SoundHub) -> QString;
 
         /// The headphones of the Beacn device with this serial as PipeWire
         /// names them, or "" when they aren't there: where the ear tuning
@@ -511,6 +539,33 @@ const SETTLE: Duration = Duration::from_secs(15);
 /// How many meters: Main Out, Mic, the seven other channels, Stream mix.
 const METERS: usize = 10;
 
+/// The most apps that get a listener of their own. Each is one more stream
+/// in the sound system, so there are few, and only for apps that share a
+/// channel: one that's alone on its channel is as loud as that.
+const APP_METERS: usize = 8;
+
+/// Which apps' own sound to listen to (by serial), each staying in its place
+/// so that one coming or going never opens the others' again.
+fn app_aims(g: &Graph, before: &[Option<u64>; APP_METERS]) -> [Option<u64>; APP_METERS] {
+    let apps = g.apps();
+    let shared: Vec<u64> = apps.iter().filter(|a| alone_on(&apps, a).is_none() && a.serial > 0 && !a.muted.unwrap_or(false)).map(|a| a.serial).collect();
+    let mut now = before.map(|b| b.filter(|s| shared.contains(s)));
+    for s in shared {
+        if !now.contains(&Some(s))
+            && let Some(free) = now.iter_mut().find(|n| n.is_none())
+        {
+            *free = Some(s);
+        }
+    }
+    now
+}
+
+/// The channel an app has to itself (the device file's numbering).
+fn alone_on(apps: &[&sg::Node], a: &sg::Node) -> Option<usize> {
+    let c = sg::app_channel(a)?;
+    (apps.iter().filter(|b| sg::app_channel(b) == Some(c)).count() == 1).then_some(c)
+}
+
 /// What each meter listens to, in the order `levels` gives them. Only
 /// nodes that are there now; the rest get no listener.
 fn meter_targets(g: &Graph) -> Vec<Target> {
@@ -565,6 +620,7 @@ pub struct SoundHubRust {
     problem: QString,
     enabled: bool,
     rename_pending: bool,
+    channel_waits: bool,
     update_pending: bool,
     default_outputs: bool,
     default_mic: bool,
@@ -577,6 +633,9 @@ pub struct SoundHubRust {
     sort_apps: bool,
     mic_level_lock: bool,
     extras: QString,
+    hear_sound: QString,
+    hear_strength: f32,
+    hear_on: bool,
     mic_gone: bool,
     listen_gone: bool,
     listen_instead: bool,
@@ -608,6 +667,9 @@ pub struct SoundHubRust {
     jobs: Option<mpsc::Sender<Job>>,
     meters: Option<Meters>,
     metering: bool,
+    /// The apps with a listener of their own, and what `levels` found.
+    app_aims: [Option<u64>; APP_METERS],
+    app_levels: QString,
     /// A window shows meters, and the screen of a Mix does.
     window_metering: bool,
     mix_metering: bool,
@@ -630,14 +692,15 @@ pub struct SoundHubRust {
 impl Default for SoundHubRust {
     fn default() -> Self {
         let sound_path = sg::sound_path();
-        let mut saved = sound_path.as_deref().map(sg::load).unwrap_or_default();
-        saved.keep_ways();
         let config = pw_config::config_path();
+        let mut saved = sound_path.as_deref().map(|p| sg::load_or_new(p, config.as_deref())).unwrap_or_default();
+        saved.keep_ways();
         Self {
             state: QString::from("starting"),
             problem: QString::default(),
             enabled: config.as_ref().is_some_and(|c| c.exists()),
             rename_pending: false,
+            channel_waits: false,
             update_pending: false,
             default_outputs: saved.default_outputs,
             default_mic: saved.default_mic,
@@ -648,6 +711,9 @@ impl Default for SoundHubRust {
             sort_apps: saved.sort_apps,
             mic_level_lock: saved.mic_level_lock,
             extras: QString::default(),
+            hear_sound: QString::from(&saved.hear.sound),
+            hear_strength: saved.hear.strength,
+            hear_on: saved.hear.on,
             mic_gone: false,
             listen_gone: false,
             listen_instead: false,
@@ -676,6 +742,8 @@ impl Default for SoundHubRust {
             jobs: None,
             meters: None,
             metering: false,
+            app_aims: [None; APP_METERS],
+            app_levels: QString::default(),
             window_metering: false,
             mix_metering: false,
             remeter: false,
@@ -1430,7 +1498,7 @@ impl qobject::SoundHub {
         Job::Sync {
             gentle: Gentle::default(),
             ways: s.ways(),
-            mixer: Box::new(s.mixer.in_use()),
+            mixer: Box::new(s.in_use()),
             listen: s.listen(),
             apps: s.apps.iter().filter(|(_, c)| s.has_channel(**c)).map(|(a, c)| (a.clone(), *c)).collect(),
             mic_muted: s.mic_muted,
@@ -1603,10 +1671,15 @@ impl qobject::SoundHub {
             && enabled
             && (1..pw_config::CHANNELS.len()).any(|i| {
                 match g.by_name(&pw_config::channel_node(i)) {
-                    Some(n) => gone[i + 1] || n.description != format!("{} (Lantern Audio)", names[i + 1]),
+                    // (A spare one is out of the desktop's sight already.)
+                    Some(n) if gone[i + 1] => n.class != pw_config::MIX_CLASS,
+                    Some(n) => n.class == pw_config::MIX_CLASS || n.description != format!("{} (Lantern Audio)", names[i + 1]),
                     None => !gone[i + 1],
                 }
             } || g.by_name(&pw_config::surround_node()).is_some() != self.rust().saved.mixer.layout(None, None).surround.is_some());
+        // Added, but the running sound devices have none for it (from before
+        // spare ones were made): it can't play until a restart.
+        let waits = loaded && enabled && (1..pw_config::CHANNELS.len()).any(|i| !gone[i + 1] && g.by_name(&pw_config::channel_node(i)).is_none());
         let outputs: Vec<_> = g.outputs().iter().map(|n| json!({ "name": n.name, "label": if n.description.is_empty() { &n.name } else { &n.description } })).collect();
         let listen = if loaded { g.by_name(&format!("{}listen.out", pw_config::PREFIX)).and_then(|n| n.sends_to.first().cloned()).filter(|t| !t.starts_with(pw_config::PREFIX)) } else { None };
         let apps: Vec<_> = g.apps().iter().map(|a| json!({ "id": a.id, "name": if a.app.is_empty() { &a.name } else { &a.app }, "channel": sg::app_heard_in(a, &self.rust().saved.mixer).map_or(0, |c| c + 1),
@@ -1629,7 +1702,8 @@ impl qobject::SoundHub {
             self.as_mut().set_update_pending(false);
         } else if (g.by_name(&format!("{}.out", pw_config::port_out_name())).is_none()
             || !self.rust().saved.inputs.is_empty() && g.by_name(&format!("{}.out", pw_config::input_name(0))).is_none()
-            || self.rust().saved.mixer.in_use().fx.any() && g.by_name(&crate::fx::sink(crate::fx::STREAM)).is_none())
+            || self.rust().saved.in_use().fx.any() && g.by_name(&crate::fx::sink(crate::fx::STREAM)).is_none()
+            || self.rust().saved.in_use().fx.lanes().contains_key(crate::fx::HEAR) && g.by_name(&crate::fx::sink(crate::fx::HEAR)).is_none())
             && !*self.update_pending()
         {
             // Loaded from a file older than the Studio's second port, other
@@ -1638,11 +1712,12 @@ impl qobject::SoundHub {
             self.as_mut().set_update_pending(true);
         }
         // (A way that's only kept in place isn't at work.)
-        let at_work = self.rust().saved.mixer.in_use().fx.lanes();
+        let at_work = self.rust().saved.in_use().fx.lanes();
         let extras = QString::from(&self.rust().graph.through.iter().filter(|t| at_work.contains_key(*t)).cloned().collect::<Vec<_>>().join(","));
         self.as_mut().set_extras(extras);
         self.as_mut().set_state(QString::from(state));
         self.as_mut().set_rename_pending(renamed);
+        self.as_mut().set_channel_waits(waits);
         self.as_mut().set_outputs_json(QString::from(&serde_json::Value::Array(outputs).to_string()));
         self.as_mut().set_listen_on(QString::from(listen.as_deref().unwrap_or("")));
         self.as_mut().set_mics_json(QString::from(&serde_json::Value::Array(mics).to_string()));
@@ -1656,7 +1731,7 @@ impl qobject::SoundHub {
         if state != "missing" && self.problem().to_string() == crate::lang::t(NOT_FOUND) {
             self.as_mut().set_problem(QString::default());
         }
-        let extras_back = !self.rust().saved.mixer.in_use().fx.any() || self.rust().graph.nodes.iter().any(|n| n.name.starts_with(&format!("{}fxrun.", pw_config::PREFIX)));
+        let extras_back = !self.rust().saved.in_use().fx.any() || self.rust().graph.nodes.iter().any(|n| n.name.starts_with(&format!("{}fxrun.", pw_config::PREFIX)));
         if extras_back && self.problem().to_string() == crate::lang::t(EXTRAS_FAILED) {
             self.as_mut().set_problem(QString::default());
         }
@@ -2016,6 +2091,18 @@ impl qobject::SoundHub {
         QString::from(sg::clean_name(&name.to_string()).unwrap_or_default().as_str())
     }
 
+    pub fn usual_channel(&self, app: &QString) -> i32 {
+        let name = app.to_string();
+        let g = &self.rust().graph;
+        let binary = g.apps().iter().find(|a| a.app == name).map(|a| a.binary.clone()).unwrap_or_default();
+        crate::app_sort::channel_for(&name, &binary).map_or(-1, |c| c as i32 + 1)
+    }
+
+    pub fn forget_apps_of(mut self: Pin<&mut Self>, channel: i32) {
+        self.as_mut().rs().saved.apps.retain(|_, c| *c as i32 + 1 != channel);
+        self.save();
+    }
+
     pub fn move_app(mut self: Pin<&mut Self>, id: i32, channel: i32) -> bool {
         // The mixer's channel 2 (Chat) is the device file's channel 1.
         let Some(ch) = usize::try_from(channel).ok().and_then(|c| c.checked_sub(1)) else { return false };
@@ -2192,6 +2279,22 @@ impl qobject::SoundHub {
     pub fn set_fade_by_user(mut self: Pin<&mut Self>, on: bool) {
         self.as_mut().rs().saved.fade = on;
         self.as_mut().set_fade(on);
+        self.save();
+        let job = self.sync_job();
+        self.send(job);
+    }
+
+    pub fn set_hear(mut self: Pin<&mut Self>, sound: &QString, strength: f32, on: bool) {
+        // (Read like the settings file: anything odd keeps its default.)
+        let h = crate::fx::Hear::from_json(&json!({ "sound": sound.to_string(), "strength": strength, "on": on }));
+        self.as_mut().set_hear_sound(QString::from(&h.sound));
+        self.as_mut().set_hear_strength(h.strength);
+        self.as_mut().set_hear_on(h.on);
+        if h == self.rust().saved.hear {
+            return;
+        }
+        self.as_mut().rs().saved.hear = h;
+        self.as_mut().rs().saved.keep_ways();
         self.save();
         let job = self.sync_job();
         self.send(job);
@@ -2448,6 +2551,13 @@ impl qobject::SoundHub {
             targets[1] = Target::default();
             targets[METERS - 1] = Target::default();
         }
+        if self.rust().window_metering {
+            let aims = app_aims(&self.rust().graph, &self.rust().app_aims);
+            self.as_mut().rs().app_aims = aims;
+            // (None at the end that nobody needs: usually none at all.)
+            let last = aims.iter().rposition(Option::is_some).map_or(0, |i| i + 1);
+            targets.extend(aims[..last].iter().map(|a| Target { node: a.map(|s| s.to_string()).unwrap_or_default(), sink: false, awake: false }));
+        }
         if let Some(m) = self.as_mut().rs().meters.as_mut() {
             m.set(&targets);
         }
@@ -2486,7 +2596,27 @@ impl qobject::SoundHub {
         }
         let peaks = self.as_mut().rs().meters.as_mut().map(Meters::read).unwrap_or_default();
         let v: Vec<f32> = (0..METERS).map(|i| meters::position(peaks.get(i).copied().unwrap_or(0.0))).collect();
+        let r = self.rust();
+        let apps = r.graph.apps();
+        let each: serde_json::Map<_, _> = apps
+            .iter()
+            .filter(|a| !a.muted.unwrap_or(false))
+            .filter_map(|a| {
+                let l = match alone_on(&apps, a) {
+                    // (Channel 1 of the device file is meter 2.)
+                    Some(c) => v[c + 1],
+                    None => meters::position(peaks.get(METERS + r.app_aims.iter().position(|s| *s == Some(a.serial))?).copied().unwrap_or(0.0)),
+                };
+                (l > 0.0).then(|| (a.id.to_string(), json!(l)))
+            })
+            .collect();
+        let each = QString::from(&serde_json::Value::Object(each).to_string());
+        self.as_mut().rs().app_levels = each;
         QString::from(&serde_json::to_string(&v).unwrap_or_default())
+    }
+
+    pub fn app_levels(&self) -> QString {
+        self.rust().app_levels.clone()
     }
 
     pub fn default_output(&self) -> QString {
@@ -2561,6 +2691,23 @@ mod tests {
         g.default_now = Some(crate::pw_config::channel_node(6));
         assert_eq!(super::heard_on(&g, &outs[0]), outs[0], "through the listening device, not the channel");
         assert_eq!(super::heard_on(&g, ""), "", "nowhere, so the page says so");
+    }
+
+    #[test]
+    fn only_apps_that_share_a_channel_get_a_listener_of_their_own() {
+        let app = |id: u32, ch: usize| sg::Node { id, serial: u64::from(id) + 100, name: format!("app{id}"), app: format!("app{id}"), class: "Stream/Output/Audio".into(), sends_to: vec![crate::pw_config::channel_node(ch)], ..sg::Node::default() };
+        let mut g = sg::Graph { nodes: vec![app(1, 5), app(2, 5), app(3, 4)], ..Default::default() };
+        assert_eq!(g.apps().len(), 3);
+        let first = super::app_aims(&g, &[None; super::APP_METERS]);
+        assert_eq!(first[..3], [Some(101), Some(102), None], "app 3 is as loud as its channel");
+        // One goes, one comes: the other keeps its place.
+        g.nodes[0] = app(4, 5);
+        assert_eq!(super::app_aims(&g, &first)[..3], [Some(104), Some(102), None]);
+        // A muted one isn't listened to, and there are never too many.
+        g.nodes[1].muted = Some(true);
+        assert_eq!(super::app_aims(&g, &first)[..2], [Some(104), None]);
+        g.nodes = (1..40).map(|i| app(i, 5)).collect();
+        assert!(super::app_aims(&g, &first).iter().all(Option::is_some));
     }
 
     #[test]

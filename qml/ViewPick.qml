@@ -13,6 +13,6 @@ Row {
     readonly property var spec: ({ id: DeviceHub.current_id, v: JSON.parse(DeviceHub.spec(vp.key)) }).v
     visible: ({ r: DeviceHub.revision, v: DeviceHub.has(vp.key) }).v
     spacing: 10
-    Txt { text: vp.spec.label || ""; font.pixelSize: 11; color: vp.t.dim; anchors.verticalCenter: parent.verticalCenter }
+    Txt { text: vp.spec.label || ""; font.pixelSize: 12; color: vp.t.dim; anchors.verticalCenter: parent.verticalCenter }
     KeyDrop { key: vp.key; width: 130 }
 }

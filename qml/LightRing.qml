@@ -26,16 +26,16 @@ Item {
     readonly property bool moving: s.mode !== "Solid" && !(s.muted && s.onMute !== 0)
     // This style mixes both colours, but they're the same, so it can only look
     // like one plain colour (seen on a real Mic: it looked like a broken light).
-    readonly property bool sameColours: ["Solid", "Spectrum"].indexOf(s.mode) < 0 && s.c1 === s.c2
+    readonly property bool sameColours: [qsTr("Solid"), qsTr("Spectrum")].indexOf(s.mode) < 0 && s.c1 === s.c2
     // What the chosen style does and which knobs mean something for it, so
     // the page doesn't offer ones that change nothing.
-    readonly property bool byVoice: ["Solid", "Spectrum", "Gradient"].indexOf(s.mode) < 0
+    readonly property bool byVoice: [qsTr("Solid"), qsTr("Spectrum"), qsTr("Gradient")].indexOf(s.mode) < 0
     readonly property bool usesColours: s.mode !== "Spectrum"
     readonly property bool usesSpeed: s.mode !== "Solid"
-    readonly property string about: s.mode === "Solid" ? qsTr("One colour that stays the same.")
-        : s.mode === "Spectrum" ? qsTr("All the colours of the rainbow, moving round. Speed sets how fast.")
-        : s.mode === "Gradient" ? qsTr("Your two colours blend into each other. Speed sets how fast they move.")
-        : s.mode === "Ring follows your voice" ? qsTr("Rests on your main colour and goes to the second one as you get louder. If you have to be loud for it, turn Level sensitivity up.")
+    readonly property string about: s.mode === "Solid" ? qsTr("One color that stays the same.")
+        : s.mode === "Spectrum" ? qsTr("All the colors of the rainbow, moving round. Speed sets how fast.")
+        : s.mode === "Gradient" ? qsTr("Your two colors blend into each other. Speed sets how fast they move.")
+        : s.mode === "Ring follows your voice" ? qsTr("Rests on your main color and goes to the second one as you get louder. If you have to be loud for it, turn Level sensitivity up.")
         : qsTr("Reacts to sound, and doesn't change by itself. If you have to be loud for it, turn Level sensitivity up.")
     objectName: "lightring"
     width: 240; height: 240

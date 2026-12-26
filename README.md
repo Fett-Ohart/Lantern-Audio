@@ -41,22 +41,38 @@ Linux.
   it is. If Lantern Audio met them the wrong way round, one press swaps them.
 - **Shortcut keys:** mute the mic or any mixer channel, change your listening
   volume, swap listening devices, load a profile, switch a Mix Create's knobs
-  between Your mix and the Stream mix, or mute what Lantern Link sends or
-  plays, from any app. Off until you turn them on in Settings; your desktop
-  asks first and lets you pick the keys. Some desktops can't do that (Linux
-  Mint's is one): the switch then goes back off, and Settings says how to
-  make a shortcut yourself.
+  between Your mix and the Stream mix, mute what Lantern Link sends or plays,
+  or save the instant replay, from any app. Press "Set a key" in
+  Settings (or beside "Mute my mic"), then the key. Desktops that look after
+  such keys themselves ask you in a window of their own; on others with X11,
+  such as Linux Mint, Lantern Audio listens for just the keys you picked.
 - **For scripts and button boxes:** turn on "Let other programs on this PC
   control Lantern Audio" in Settings, then `lantern-audio do mic toggle`.
   `lantern-audio do help` lists the rest. It works only for you, on this PC,
   and never over the network.
-- **Each app's own loudness and mute**, on the Mixer's Apps tab. Your
-  computer remembers them for the app; the channel's fader comes on top.
+- **Mute from the tray:** right-click Lantern's icon for "Mute my mic". The
+  icon is crossed out while your mic is muted.
+- **A mixer that starts small:** Main Out, System, Mic and Game. Add a
+  channel when you want one (a name, then the apps or the input for it), up to
+  nine in all, drag them into any order, and take them away again. Updating
+  keeps every channel you have.
+- **See which app is making the sound:** every app in the list has a bar that
+  moves with it, next to its own loudness and mute. Your computer remembers
+  those for the app; the channel's fader comes on top.
+- **"Check my mic for me":** be quiet, type, talk. In about 30 seconds Lantern
+  says what it would change and why, you hear before and after, and nothing
+  stays unless you keep it.
 - **Sorting apps into channels** by what they are, if you turn it on. Moving
   one yourself always wins.
 - **Keep my mic's level**, for when other apps keep turning it down, and a
   guide that says whether your voice is loud enough.
-- **Extras for each channel** (Channel page): a six-band equaliser, a noise
+- **How everything sounds to you,** with one choice for any headphones or
+  speakers: Normal, More bass, Clearer voices, Brighter, Softer or Less boom.
+  A slider sets how much of it, and a switch lets you compare. Only you hear
+  it (streams, voice chat and recordings stay as they are), it never makes
+  things louder, and it works while Lantern Audio is running. If your Beacn
+  device's own headphone EQ is on as well, Lantern says so.
+- **Extras for each channel** (Channels page): a six-band equaliser, a noise
   gate, taking background noise out of a friend's voice, and turning a
   channel down while you talk. The Stream mix can have a limiter, so it never
   gets louder than you set.
@@ -68,8 +84,7 @@ Linux.
 - **Mixer setups:** keep the whole mixer under a name, like one for streaming
   and one for just you, and switch in one pick. What gets louder in your ears
   comes up in small steps.
-- **Your own channels and inputs:** take channels off the mixer and bring them
-  back, and play a capture card or a second mic into one.
+- **Other inputs:** play a capture card or a second mic into a channel.
 - **Recording and sounds:** each channel into its own sound file, an instant
   replay of the last 30 seconds to 5 minutes, eight sound buttons, and a bleep to cover a
   word. Nothing records until you turn it on, it shows on every page while
@@ -149,44 +164,62 @@ Lantern Audio keeps a copy of it (see
 ## Screenshots
 
 <p align="center">
-  <img src="docs/images/screenshots/mixer.png" alt="The Mixer page with nine channels, your mix and stream mix, and the routing grid" width="100%">
+  <img src="docs/images/screenshots/simple-sound.png" alt="The Simple view: a lantern for every kind of sound, with the apps playing under it and buttons for You and Stream" width="100%">
 </p>
 
-| Mic | Routing |
+| My mic (Simple) | Mic (Advanced) |
 | --- | --- |
-| <img src="docs/images/screenshots/mic.png" alt="Mic page with equaliser, noise gate, compressor and de-esser"> | <img src="docs/images/screenshots/routing.png" alt="Routing page: which channels go to which mix"> |
-| **Lantern Link** | **Devices** |
-| <img src="docs/images/screenshots/link-home.png" alt="Lantern Link page with a paired streaming PC, set to send the Voice chat mic and play its sound back"> | <img src="docs/images/screenshots/devices.png" alt="Devices page with pretend Mic, Studio and Mix Create"> |
+| <img src="docs/images/screenshots/simple-mic.png" alt="Simple's mic page: pick what bothers you, move one slider, listen to yourself"> | <img src="docs/images/screenshots/mic.png" alt="Advanced's Mic page, with every part named for what it does"> |
+| **Mixer** | **Who hears what** |
+| <img src="docs/images/screenshots/mixer.png" alt="The Mixer page with four channels to start with, a place to add more, and every playing app with a moving bar"> | <img src="docs/images/screenshots/who-hears-what.png" alt="A map with lines from every channel to who hears it"> |
+| **Channels** | **Devices** |
+| <img src="docs/images/screenshots/channels.png" alt="The Channels page with one channel's name, color, loudness and apps"> | <img src="docs/images/screenshots/devices.png" alt="The Devices page with a pretend Mic, Studio and Mix Create"> |
 | **Headphones** | **Mic lighting** |
-| <img src="docs/images/screenshots/headphones.png" alt="Headphones page with volume, headphone EQ and sound settings"> | <img src="docs/images/screenshots/mic-lighting.png" alt="Mic lighting page with colours and light styles for the Mic"> |
+| <img src="docs/images/screenshots/headphones.png" alt="The Headphones page with loudness, ear tuning and an equaliser"> | <img src="docs/images/screenshots/mic-lighting.png" alt="Mic lighting page with colors and light styles for the Mic"> |
 
-Four looks to pick from in Settings: Midnight (the default), Ember, Daylight
-and Console.
+Five looks to pick from in Settings: Lantern (the default for new people),
+Midnight, Ember, Daylight and Console. If you picked one before, you keep it.
 
 <p align="center">
-  <img src="docs/images/screenshots/four-looks.png" alt="The Mixer page in the Midnight, Ember, Daylight and Console looks" width="100%">
+  <img src="docs/images/screenshots/five-looks.png" alt="One window in five looks from left to right: Lantern, Midnight, Ember, Daylight and Console" width="100%">
 </p>
 
-All screenshots are taken in demo mode by `lantern-audio selftest`.
+All screenshots are taken in demo mode, with pretend apps and gear.
 
 ## What it does today
 
+- **Simple and Advanced:** Lantern opens in Simple, with four pages in plain
+  words. Every kind of sound is a lantern you slide up or down (or a line in
+  a list), with buttons for who hears it and the apps playing in it. "My mic"
+  starts from what bothers you, such as "My P's and B's pop", and brings up
+  the one slider that helps, so you set it by ear and can undo it. "Other
+  PCs" links your PCs, and Settings has the looks and three text sizes.
+  Advanced, at the top of the window, has every page listed below. Both work
+  on the same sound and the same settings, so changing over changes nothing
+  else, and Lantern remembers which one you like.
 - **Mixer:** channels for your mic, chat, music, browser, game, system sounds
-  and two extras, with your mix, the stream mix and a routing grid.
-- **Mic:** voice settings (equaliser with ready-made starting points, noise
-  gate, compressor, de-esser and more) and lighting. "Hear yourself"
+  and two extras, with your mix, the stream mix, the apps playing now and ticks
+  for who hears each channel.
+- **Mic:** voice settings and lighting. Every part says what it's for, with
+  its usual name under it: "Static and hum" (noise removal), "Keyboard
+  between words" (noise gate), "Even out loud and quiet" (compressor),
+  "Sharp S sounds" (de-esser) and more, and an equaliser with ready-made
+  starting points. "Hear yourself"
   records up to 10 seconds of your mic and plays it back on
   your computer's sound, or on the output you pick; the recording stays in memory, is never saved or
   sent, and is wiped when you leave the page. "Start again"
   sets the whole voice part in one press, with an undo. "Keep the lights on"
   keeps listening to your mic so its lights don't go off; it's off until you
   turn it on, and nothing it hears is kept.
-- **Headphones:** volume, hearing your own mic, balance and a headphone EQ
-  with ready-made starting points. "Tuned to your ears" (experimental) is a
+- **Headphones:** volume, hearing your own mic, balance and the device's
+  own headphone EQ (for headphones plugged into it) with ready-made starting
+  points. "Tuned to your ears" (experimental) is a
   listening test with quiet beeps that adjusts the EQ to how well each ear
   hears; its results stay on your computer. A note shows when a boost gets
   big, and the two ears are kept close to each other in loudness.
-- **Routing:** tick a box to send a channel to a mix.
+- **Who hears what:** a map with a line from every channel to who hears it:
+  you, your stream, your voice chat, a recording. Press a channel, then
+  press who should hear it, or switch to plain tick boxes.
 - **Plain help:** settings most people won't know, like the noise gate or
   "Lock the sound", have a small (?) beside them. Point at it, click or tap
   it, or reach it with Tab to read a short explanation.
@@ -206,7 +239,7 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   for half a second to swap between two listening devices, which each keep
   their own volume. On a Mix Create the buttons under the knobs mute too, the
   mix button picks which mix the knobs turn, the half-moon buttons show the
-  next four channels, and the lights follow the channels' colours. The
+  next four channels, and the lights follow the channels' colors. The
   Devices page picks which channels are on the knobs, in what order, and
   which stay put on every page. It works while the window is hidden in the
   tray. This has **only been tested on simulated devices**: if a real one's
@@ -230,7 +263,7 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   channels show up as outputs in your desktop's sound settings, and its
   mixes as microphones for voice chat and recording. Routing ticks, faders
   and mutes on the mixer move the real sound straight away, apps can be
-  sent into a channel from the mixer's Apps tab, and the System channel can
+  sent into a channel from the mixer's list of apps, and the System channel can
   be your default output. It's a few small files in your home folder, made
   for PipeWire, which most Linux desktops use; turning it off removes them.
   It keeps working while Lantern Audio is closed, and removing the .deb, Arch
@@ -385,7 +418,8 @@ Command-line tools for testing:
 - `lantern-audio demo` opens the window in demo mode
 - `lantern-audio selftest` opens the window with pretend devices, clicks
   through every page by itself and reports any problems (the automatic tests
-  run it off screen)
+  run it off screen). With `LANTERN_SELFTEST_VIEW=simple` it goes through the
+  Simple view instead
 - `lantern-link-tester` (in `crates/lantern-link-tester`) is the Lantern Link
   test app; see [docs/LINK-TEST.md](docs/LINK-TEST.md)
 - `lantern-audio put-back` puts your computer's sound back as it was before
@@ -450,7 +484,7 @@ A few ground rules:
   restart);
 - two separate copies of the app pairing and sending sound to each other;
 - `lantern-audio selftest`, which opens the real window off screen and clicks
-  through every page in every look (over 1,200 checks, with a pretend
+  through every page in every look (over 1,300 checks, and 200 more for the Simple view, with a pretend
   PipeWire for the sound devices and a pretend second PC for Lantern Link);
 - `tests/tray_check.py`, which talks to the tray icon the same way KDE does
   (needs `dbus-run-session`, `xvfb-run` and the Python `dbus-next` package;

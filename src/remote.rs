@@ -38,7 +38,7 @@ Main Out to 8 for Extra 2. How it mutes: all (everywhere, the usual), you
 (Your mix), stream (everything others hear: the Stream mix, voice chat and
 the recordings), stream-only (the Stream mix only, not voice chat or the
 recordings), chat, recordings, or chosen (the way its Button setting on the
-Channel page says).";
+Channels page says).";
 
 /// The longest request, in bytes.
 pub const MAX: usize = 1000;

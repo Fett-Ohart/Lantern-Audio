@@ -43,7 +43,7 @@ Column {
         text: box.routes.found && box.routes.rate === 48000 ? qsTr("Sample rate is set to 48 kHz in Settings, so the second port's sound may stop. Automatic or 96 kHz there fixes it.")
               : SoundHub.state !== "on" ? qsTr("Sending and playing the second port's sound works once Sound devices is on in Settings.")
               : !box.routes.found ? qsTr("Your computer's sound settings don't show the Studio's second port yet. Pick the Studio's \"Link\" profile in your sound settings (older Linux versions don't have it).")
-              : box.routes.echo ? qsTr("The channel the second port plays in is ticked for the mix you send to it, so the second computer hears itself. Untick it on the Routing page, or pick another channel or mix.")
+              : box.routes.echo ? qsTr("The channel the second port plays in is ticked for the mix you send to it, so the second computer hears itself. Take it out under Who hears what, or pick another channel or mix.")
               : ""
     }
     Txt {

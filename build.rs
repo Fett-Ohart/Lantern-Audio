@@ -35,13 +35,14 @@ fn main() {
             .qml_file(cxx_qt_build::QmlFile::from("qml/style/Theme.qml").singleton(true))
             .qml_file(cxx_qt_build::QmlFile::from("qml/style/MixState.qml").singleton(true))
             .qml_file(cxx_qt_build::QmlFile::from("qml/style/IconPaths.qml").singleton(true))
+            .qml_file(cxx_qt_build::QmlFile::from("qml/easy/Look.qml").singleton(true))
             .qml_files([
                 "qml/MixerPage.qml",
                 "qml/DevicesPage.qml",
                 "qml/SettingsPage.qml",
                 "qml/SetupPanel.qml",
                 "qml/Icon.qml",
-                "qml/Packed.qml",
+                "qml/Cells.qml",
                 "qml/Panel.qml",
                 "qml/StartPanel.qml",
                 "qml/Tip.qml",
@@ -66,17 +67,25 @@ fn main() {
                 "qml/MicTestPanel.qml",
                 "qml/HeadphonesPage.qml",
                 "qml/RecordPage.qml",
+                "qml/KeyPick.qml",
+                "qml/ShortcutList.qml",
+                "qml/easy/EasyLight.qml",
+                "qml/easy/EasyMicCheck.qml",
                 "qml/SoundPad.qml",
-                "qml/RoutingPage.qml",
                 "qml/PortRoutes.qml",
                 "qml/RouteCell.qml",
                 "qml/Knob.qml",
                 "qml/Toggle.qml",
                 "qml/Info.qml",
                 "qml/AccessPanel.qml",
+                "qml/Bar.qml",
+                "qml/WhoHearsPage.qml",
+                "qml/ListenPick.qml",
+                "qml/AdvancedRail.qml",
                 "qml/FirmwarePanel.qml",
                 "qml/FirmwareNews.qml",
                 "qml/Section.qml",
+                "qml/Card.qml",
                 "qml/KeyDrop.qml",
                 "qml/Swatches.qml",
                 "qml/BandSlider.qml",
@@ -84,6 +93,9 @@ fn main() {
                 "qml/ViewPick.qml",
                 "qml/EqGraph.qml",
                 "qml/EarTuning.qml",
+                "qml/HearPanel.qml",
+                "qml/PretendVoice.qml",
+                "qml/LevelLine.qml",
                 "qml/EarTestBox.qml",
                 "qml/EqPresets.qml",
                 "qml/DevicePicker.qml",
@@ -100,12 +112,42 @@ fn main() {
                 "qml/RemoteBridge.qml",
                 "qml/MixBridge.qml",
                 "qml/MixPanel.qml",
+                // The Simple view (not joined to the window yet).
+                "qml/easy/EasyAppPanel.qml",
+                "qml/easy/EasyButton.qml",
+                "qml/easy/EasyCard.qml",
+                "qml/easy/EasyChecks.qml",
+                "qml/easy/EasyDrop.qml",
+                "qml/easy/EasyField.qml",
+                "qml/easy/EasyFit.qml",
+                "qml/easy/EasyHear.qml",
+                "qml/easy/EasyAdd.qml",
+                "qml/easy/EasyChannelPanel.qml",
+                "qml/easy/EasyIcon.qml",
+                "qml/easy/EasyLantern.qml",
+                "qml/easy/EasyMic.qml",
+                "qml/easy/EasyMicRow.qml",
+                "qml/easy/EasyMicState.qml",
+                "qml/easy/EasyMixer.qml",
+                "qml/easy/EasyMute.qml",
+                "qml/easy/EasyPcs.qml",
+                "qml/easy/EasyPick.qml",
+                "qml/easy/EasyRail.qml",
+                "qml/easy/EasyRing.qml",
+                "qml/easy/EasyRow.qml",
+                "qml/easy/EasySettings.qml",
+                "qml/easy/EasySlider.qml",
+                "qml/easy/EasySound.qml",
+                "qml/easy/EasySwitch.qml",
+                "qml/easy/EasyText.qml",
+                "qml/easy/EasyVoice.qml",
+                "qml/easy/EasyWho.qml",
             ]))
         .files(["src/app_instance.rs", "src/app_settings.rs", "src/device_hub.rs", "src/diagnostics.rs", "src/ear_test_hub.rs", "src/firmware_hub.rs", "src/firmware_update.rs", "src/link_hub.rs", "src/shortcut_keys.rs", "src/mic_test_hub.rs", "src/mix_deck.rs", "src/record_hub.rs", "src/sound_hub.rs", "src/usb_access.rs"])
         // The tray icon (PNG, so it shows even where Qt's SVG support isn't
         // installed) and the app's font.
         .qrc_resources([
-            "assets/lantern-32.png", "assets/lantern-64.png", "assets/lantern-256.png",
+            "assets/lantern-32.png", "assets/lantern-64.png", "assets/lantern-muted-32.png", "assets/lantern-muted-64.png", "assets/lantern-256.png",
             "assets/fonts/manrope/Manrope-Bold.ttf",
             "assets/fonts/manrope/Manrope-Medium.ttf",
             "assets/fonts/manrope/Manrope-Regular.ttf",
@@ -124,6 +166,7 @@ fn main() {
         // Shortcut keys through the desktop (see cpp/shortcuts.h).
         .cpp_file("cpp/shortcuts.h")
         .cpp_file("cpp/shortcuts.cpp")
+        .cpp_file("cpp/own_keys.cpp")
         .cpp_file("cpp/language.cpp")
         // Hearing the computer go to sleep and wake (see src/wake.rs).
         .cpp_file("cpp/sleep_watch.h")

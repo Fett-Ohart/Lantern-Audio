@@ -39,6 +39,26 @@ ApplicationWindow {
 
     readonly property var t: Theme.c
     property int page: 0
+    // ---- Simple and Advanced --------------------------------------------
+    // Simple has four pages of its own (qml/easy), Advanced has them all.
+    // Both show the same sound and settings, so changing over changes
+    // nothing else. The choice is remembered.
+    readonly property bool simple: !settings.advanced
+    property int easyPage: 0
+    readonly property int openPage: simple ? -1 : page     // -1: none of Advanced's
+    // The page on the other side that's about the same thing comes along.
+    function showView(advanced) {
+        if (settings.advanced === advanced) return
+        if (advanced) { if (easyTwin(page) !== easyPage) page = [0, 3, 7, 6][easyPage] }
+        else easyPage = easyTwin(page)
+        settings.advanced = advanced
+        settings.save()
+    }
+    function easyTwin(n) { return n === 3 || n === 4 ? 1 : n === 7 ? 2 : n === 1 || n === 6 || n === 9 ? 3 : 0 }
+    // A page of Advanced, from anywhere.
+    function openAdvanced(n) { page = n; showView(true); page = n }
+    onSimpleChanged: Qt.callLater(window.dropHiddenFocus)
+    onEasyPageChanged: Qt.callLater(window.dropHiddenFocus)
     // A page hidden by a click mustn't keep keyboard focus: Space or the
     // arrows would change its settings out of sight.
     onPageChanged: Qt.callLater(window.dropHiddenFocus)
@@ -46,6 +66,7 @@ ApplicationWindow {
     readonly property var devices: ({ r: DeviceHub.revision, v: DeviceHub.devices_json ? JSON.parse(DeviceHub.devices_json) : [] }).v
 
     AppSettings { id: settings }
+    readonly property var saved: settings
 
     // ---- Live sound levels ----------------------------------------------
     // Real meters listen to Lantern's channels only while a page that shows
@@ -56,7 +77,7 @@ ApplicationWindow {
     // The mic's meter is really on the mic. Until it is, its level isn't
     // silence, it just isn't known.
     property bool micHeard: false
-    readonly property bool metersHere: window.page === 0 || window.page === 3 || (window.page === 4 && headphonesPage.listening)
+    readonly property bool metersHere: simple ? easyPage < 2 : page === 0 || page === 3 || (page === 4 && headphonesPage.listening)
     // After going to another page they keep listening for a few seconds, so
     // a look at another page and back doesn't stop the bars.
     onMetersHereChanged: if (!metersHere) metersLinger.restart()
@@ -83,7 +104,7 @@ ApplicationWindow {
     onMeteringChanged: {
         SoundHub.set_metering(metering)
         micHeard = false
-        if (!metering) levels = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        if (!metering) { levels = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; MixState.hearApps("{}", true) }
     }
     Timer {
         id: meterTick
@@ -100,6 +121,7 @@ ApplicationWindow {
                 out.push(target >= prev ? target : Math.max(target, prev - 0.025))
             }
             window.levels = out
+            MixState.hearApps(SoundHub.app_levels())
             window.micHeard = got.length > 1 && Number(got[1]) >= 0
         }
     }
@@ -114,7 +136,11 @@ ApplicationWindow {
             : qsTr("no Turn on \"Let other programs on this PC control Lantern Audio\" in Settings first.")
     }
     RemoteBridge { id: remote; objectName: "remotebridge"; demo: settings.demo; devices: window.devices; mixBridge: mixBridge; onShowWindow: window.showFromTray() }
-    Connections { target: ShortcutKeys; function onPressed(act) { remote.act(act) } }
+    Connections {
+        target: ShortcutKeys
+        function onPressed(act) { remote.act(act) }
+        function onOwn_jsonChanged() { if (settings.own_keys !== ShortcutKeys.own_json) { settings.own_keys = ShortcutKeys.own_json; settings.save() } }
+    }
     Connections {
         target: LinkHub
         function onLive_send_mutedChanged() { if (settings.link_send_muted !== LinkHub.live_send_muted) { settings.link_send_muted = LinkHub.live_send_muted; settings.save() } }
@@ -147,7 +173,7 @@ ApplicationWindow {
         settings.shortcut_keys = on
         settings.save()
         noShortcutKeys = false; shortcutKeysAsked = on
-        if (on) ShortcutKeys.turn_on(); else ShortcutKeys.turn_off()
+        if (on) { ShortcutKeys.own_json = settings.own_keys; ShortcutKeys.turn_on() } else ShortcutKeys.turn_off()
     }
     // Turned on by hand on a desktop that can't do it: the switch goes back
     // off, and the page says what to do instead. (At a start the desktop may
@@ -164,6 +190,15 @@ ApplicationWindow {
     Connections {
         target: Theme
         function onNameChanged() { if (settings.theme !== Theme.name) { settings.theme = Theme.name; settings.save() } }
+    }
+
+    // The name other PCs see. Saved first, so Link starts again with the new
+    // one. The same name again changes nothing, so Link keeps running.
+    function namePc(n) {
+        const was = settings.link_pc_name
+        settings.link_pc_name = n
+        if (settings.link_pc_name === was) return
+        settings.save(); LinkHub.live_restart()
     }
 
     function setDemo(on) {
@@ -189,6 +224,12 @@ ApplicationWindow {
     property bool ownTrayHost: diagnostics.tray_host()
     readonly property string trayToggleText: (window.visible && window.visibility !== Window.Minimized) ? qsTr("Hide Lantern Audio") : Recording.recording ? qsTr("Show Lantern Audio (recording)") : Recording.replaying ? qsTr("Show Lantern Audio (replay is on)") : qsTr("Show Lantern Audio")
     readonly property bool trayDemoOn: settings.demo
+    // The same mute as "Mute my mic" on the Sound page.
+    EasyMicState { id: trayMic; every: true; devices: window.devices }
+    readonly property bool trayMicMuted: trayMic.mics.length > 0 && trayMic.muted
+    readonly property string trayMicText: trayMic.mics.length === 0 ? "" : trayMic.muted ? qsTr("Unmute my mic") : qsTr("Mute my mic")
+    readonly property string trayTip: trayMicMuted ? qsTr("Your mic is muted") : ""
+    function trayMuteMic() { if (trayMic.mics.length > 0) trayMic.setMuted(!trayMic.muted) }
     function trayToggleDemo() { window.setDemo(!settings.demo) }
     property bool quitting: false
     // The welcome tour waits for a window someone can see.
@@ -278,8 +319,8 @@ ApplicationWindow {
         active: window.trayKind === "qt"
         delegate: Platform.SystemTrayIcon {
             visible: true
-            icon.source: "qrc:/qt/qml/LanternAudio/assets/lantern-64.png"
-            tooltip: qsTr("Lantern Audio")
+            icon.source: window.trayMicMuted ? "qrc:/qt/qml/LanternAudio/assets/lantern-muted-64.png" : "qrc:/qt/qml/LanternAudio/assets/lantern-64.png"
+            tooltip: window.trayTip !== "" ? qsTr("Lantern Audio") + ": " + window.trayTip : qsTr("Lantern Audio")
             onActivated: (reason) => {
                 if (reason === Platform.SystemTrayIcon.Trigger || reason === Platform.SystemTrayIcon.DoubleClick) window.toggleFromTray()
             }
@@ -288,6 +329,7 @@ ApplicationWindow {
                     text: window.trayToggleText
                     onTriggered: window.toggleFromTray()
                 }
+                Platform.MenuItem { visible: window.trayMicText !== ""; text: window.trayMicText; onTriggered: window.trayMuteMic() }
                 Platform.MenuItem {
                     text: qsTr("Demo mode")
                     checkable: true
@@ -306,6 +348,7 @@ ApplicationWindow {
         DeviceHub.set_demo_mode(settings.demo)
         DeviceHub.refresh()
         if (!diagnostics.selftest) instance.listen()
+        ShortcutKeys.own_json = settings.own_keys
         if (!diagnostics.selftest && settings.shortcut_keys) ShortcutKeys.turn_on()
         // Link's mutes stay as they were left, even after a restart.
         if (settings.link_send_muted) LinkHub.live_mute("send", "mute")
@@ -411,146 +454,33 @@ ApplicationWindow {
         anchors.margins: window.shadow
         Rectangle {
             anchors.fill: parent
-            gradient: Gradient { GradientStop { position: 0; color: window.t.bg } GradientStop { position: 1; color: window.t.bg2 } }
+            color: window.t.bg
+        }
+        Rectangle { visible: window.simple; anchors.fill: parent; color: Look.c.bg }
+
+        // The Simple view's pages, at the left.
+        EasyRail {
+            id: easyRail
+            objectName: "easyrail"
+            visible: window.simple
+            height: parent.height; page: window.easyPage
+            textSize: settings.text_size
+            win: window; demo: settings.demo
+            canHide: window.trayWorks && !window.ownBar
+            onPicked: (n) => window.easyPage = n
+            onRecordPicked: window.openAdvanced(8)
         }
 
-        // Left rail
-        Rectangle {
+        // The Advanced view's.
+        AdvancedRail {
             id: rail
-            width: 76; height: parent.height
-            color: window.t.rail
-            border.color: window.t.light ? window.t.border : "transparent"
-            Rectangle { visible: window.t.glow; anchors.right: parent.right; width: 1; height: parent.height; color: window.t.border }
-            Icon { name: "lantern"; color: window.t.accent; width: 26; height: 26; anchors.horizontalCenter: parent.horizontalCenter; y: 14 }
-            // With our own title bar, the top of the rail moves the window too.
-            Item {
-                visible: window.ownBar
-                width: parent.width; height: 50
-                DragHandler { target: null; onActiveChanged: if (active) window.startSystemMove() }
-                TapHandler { onDoubleTapped: window.maximizeButton() }
-            }
-            Column {
-                id: navCol
-                // The page buttons sit between the Lantern mark and the buttons at
-                // the foot of the rail. In a short window they get a little smaller
-                // and closer together, so Settings is never cut off or covered.
-                readonly property int count: navRep.model.length
-                readonly property real room: rail.height - y - railFoot.height - railFoot.anchors.bottomMargin - 10
-                readonly property bool squeezed: room < count * 56 + (count - 1) * 10
-                readonly property int itemSize: squeezed ? Math.max(36, Math.min(56, Math.floor((room - (count - 1) * 4) / count))) : 56
-                anchors.horizontalCenter: parent.horizontalCenter; y: 56; spacing: squeezed ? 4 : 10
-                Repeater {
-                    id: navRep
-                    // [icon, name, page number]. Link sits after Routing; its page
-                    // number comes after Settings so older page numbers stay put.
-                    model: [["mixer", qsTr("Mixer"), 0], ["device", qsTr("Devices"), 1], ["strip", qsTr("Channel"), 2], ["mic", qsTr("Mic"), 3], ["headphones", qsTr("Headphones"), 4], ["route", qsTr("Routing"), 5], ["record", qsTr("Recording and sounds"), 8], ["link", qsTr("Lantern Link"), 7], ["gear", qsTr("Settings"), 6], ["flask", qsTr("Experimental"), 9]]
-                    Rectangle {
-                        id: navItem
-                        required property var modelData
-                        required property int index
-                        readonly property int pageNo: modelData[2]
-                        readonly property bool on: pageNo === window.page
-                        objectName: "nav:" + pageNo
-                        width: 56; height: navCol.itemSize
-                        radius: window.t.metal ? 6 : (window.t.glow ? Math.min(18, height / 2 - 4) : Math.min(window.t.radius + 6, 28, height / 2))
-                        color: on ? window.t.navOn
-                                  : (navArea.containsMouse ? Qt.alpha(window.t.text, 0.06) : "transparent")
-                        border.color: on && window.t.metal ? window.t.accent : "transparent"
-                        border.width: on && window.t.metal ? 1 : 0
-                        Rectangle { visible: navItem.on && !window.t.metal; width: 3; height: 26; radius: 2; color: window.t.accent; anchors.verticalCenter: parent.verticalCenter; x: -10 }
-                        // The page's name stands under its icon; a short window has
-                        // room for the icon only, and the name shows on hover.
-                        readonly property bool named: height >= 50
-                        Icon { anchors.horizontalCenter: parent.horizontalCenter; y: navItem.named ? 7 : (navItem.height - height) / 2; name: navItem.modelData[0]; width: navItem.named ? 25 : Math.min(28, navItem.height - 16); height: width; lw: 1.8; color: navItem.on ? window.t.accent : window.t.dim }
-                        Txt {
-                            objectName: "navname"
-                            visible: navItem.named
-                            anchors.horizontalCenter: parent.horizontalCenter; y: navItem.height - height - 5
-                            width: 74; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
-                            // A longer word, or Console's capitals, get a little smaller rather than cut.
-                            fontSizeMode: Text.HorizontalFit; minimumPixelSize: 8
-                            font.pixelSize: 11; font.letterSpacing: 0; text: navItem.pageNo === 8 ? qsTr("Recording") : navItem.modelData[1]
-                            color: navItem.on ? window.t.accent : window.t.dim
-                        }
-                        MouseArea { id: navArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: window.page = navItem.pageNo }
-                        Tip { area: navArea; text: navItem.named ? "" : navItem.modelData[1]; x: navItem.width + 10; y: (navItem.height - height) / 2 }
-                        // Tab reaches each page button, Space or Enter opens it. The
-                        // ring shows only with keyboard focus (a click doesn't focus).
-                        activeFocusOnTab: true
-                        Accessible.role: Accessible.PageTab
-                        Accessible.name: navItem.modelData[1]
-                        Accessible.selected: navItem.on
-                        Accessible.onPressAction: window.page = navItem.pageNo
-                        Keys.onSpacePressed: window.page = navItem.pageNo
-                        Keys.onReturnPressed: window.page = navItem.pageNo
-                        Keys.onEnterPressed: window.page = navItem.pageNo
-                        Rectangle {
-                            visible: navItem.activeFocus; anchors.fill: parent; anchors.margins: -3; radius: navItem.radius + 3
-                            color: "transparent"; border.width: 1; border.color: window.t.accent
-                        }
-                    }
-                }
-            }
-            Column {
-                id: railFoot
-                anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 14; spacing: 12
-                // Hide to the tray: the way to "minimize to tray" on desktops
-                // that don't tell apps about their own minimize button.
-                Rectangle {
-                    id: hideButton
-                    objectName: "hidebutton"
-                    visible: window.trayWorks && !window.ownBar
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    width: 40; height: 40; radius: 12
-                    color: hideArea.containsMouse ? Qt.alpha(window.t.text, 0.06) : "transparent"
-                    Icon { anchors.centerIn: parent; name: "tray"; width: 22; height: 22; lw: 1.8; color: hideArea.containsMouse ? window.t.accent : window.t.faint }
-                    MouseArea { id: hideArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: window.hideToTray() }
-                    Tip { area: hideArea; text: qsTr("Hide to the tray") }
-                    activeFocusOnTab: true
-                    Accessible.role: Accessible.Button
-                    Accessible.name: qsTr("Hide to the tray")
-                    Accessible.onPressAction: window.hideToTray()
-                    Keys.onSpacePressed: window.hideToTray()
-                    Keys.onReturnPressed: window.hideToTray()
-                    Keys.onEnterPressed: window.hideToTray()
-                    Rectangle {
-                        visible: hideButton.activeFocus; anchors.fill: parent; anchors.margins: -3; radius: hideButton.radius + 3
-                        color: "transparent"; border.width: 1; border.color: window.t.accent
-                    }
-                }
-                // Recording, or keeping a replay: shown on every page, and a
-                // click goes to where it's turned off.
-                Rectangle {
-                    id: recBadge
-                    objectName: "recbadge"
-                    visible: Recording.recording || Recording.replaying
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    width: 66; height: 24; radius: 12
-                    readonly property color tone: Recording.recording ? window.t.danger : window.t.accent
-                    readonly property string what: Recording.recording ? qsTr("Recording") : qsTr("Instant replay is on")
-                    color: Qt.alpha(tone, 0.2)
-                    Rectangle { x: 8; anchors.verticalCenter: parent.verticalCenter; width: 8; height: 8; radius: 4; color: recBadge.tone }
-                    Txt { x: 20; width: 42; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 11; color: recBadge.tone; elide: Text.ElideRight
-                        text: Recording.recording ? Math.floor(Recording.seconds / 60) + ":" + String(Recording.seconds % 60).padStart(2, "0") : qsTr("Replay") }
-                    MouseArea { id: recArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: window.page = 8 }
-                    Tip { area: recArea; text: recBadge.what }
-                    activeFocusOnTab: true
-                    Accessible.role: Accessible.Button
-                    Accessible.name: what
-                    Accessible.onPressAction: window.page = 8
-                    Keys.onSpacePressed: window.page = 8
-                    Keys.onReturnPressed: window.page = 8
-                    Keys.onEnterPressed: window.page = 8
-                    Rectangle { visible: recBadge.activeFocus; anchors.fill: parent; anchors.margins: -3; radius: 15; color: "transparent"; border.width: 1; border.color: window.t.accent }
-                }
-                Rectangle {
-                    objectName: "demobadge"
-                    visible: settings.demo
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    width: 60; height: 22; radius: 11; color: Qt.alpha(window.t.accent2, 0.2)
-                    Txt { anchors.centerIn: parent; text: qsTr("Demo"); font.pixelSize: 11; color: window.t.accent2 }
-                }
-            }
+            objectName: "rail"
+            visible: !window.simple
+            height: parent.height; page: window.page
+            wide: root.width >= 1400
+            win: window; demo: settings.demo
+            canHide: window.trayWorks && !window.ownBar
+            onPicked: (n) => window.page = n
         }
 
         MicGone {
@@ -559,41 +489,63 @@ ApplicationWindow {
             anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 20
         }
 
+        // The top of the window: Simple or Advanced, and our own title bar.
+        Item {
+            id: topBar
+            anchors.left: window.simple ? easyRail.right : rail.right; anchors.right: parent.right; anchors.top: parent.top
+            height: viewPick.height + 14
+        }
         TitleBar {
             id: titleBar
             objectName: "titlebar"
             visible: window.ownBar
             win: window
-            anchors.left: rail.right; anchors.right: parent.right; anchors.top: parent.top
-            height: window.ownBar ? 34 : 0
+            anchors.fill: topBar
             onMinimizeClicked: window.minimizeButton()
             onMaximizeClicked: window.maximizeButton()
             onCloseClicked: window.close()
+            // Beside the switch, if there's room.
+            textLeft: viewPick.anchors.leftMargin + viewPick.width + 16
+        }
+        EasyPick {
+            id: viewPick
+            objectName: "viewpick"
+            anchors.left: topBar.left; anchors.leftMargin: window.simple ? Look.px(28) : 24; y: 8
+            says: qsTr("View")
+            choices: [qsTr("Simple"), qsTr("Advanced")]
+            current: window.simple ? 0 : 1
+            onPicked: (i) => window.showView(i === 1)
         }
 
         Item {
             id: area
             objectName: "area"
-            anchors.left: rail.right; anchors.right: parent.right; anchors.top: titleBar.bottom; anchors.bottom: parent.bottom
+            anchors.left: topBar.left; anchors.right: parent.right; anchors.top: topBar.bottom; anchors.bottom: parent.bottom
             MixerPage {
-                anchors.fill: parent; visible: window.page === 0; demo: settings.demo; live: window.levels
+                anchors.fill: parent; visible: window.openPage === 0; demo: settings.demo; live: window.levels
                 onOpenChannel: (i) => { MixState.selected = i; window.page = 2 }
                 onOpenMic: { micPage.tab = 0; window.page = 3 }
             }
             DevicesPage {
-                anchors.fill: parent; visible: window.page === 1
+                anchors.fill: parent; visible: window.openPage === 1
                 devices: window.devices; scanning: DeviceHub.scanning; demo: settings.demo
                 onRescan: DeviceHub.refresh()
+                onOpenPage: (n) => { window.page = n }
                 onTryDemo: window.setDemo(true)
                 onMixInput: (id, turn, index, value) => mixBridge.input(id, turn, index, value)
             }
-            ChannelPage { anchors.fill: parent; visible: window.page === 2; demo: settings.demo }
-            MicPage { id: micPage; anchors.fill: parent; visible: window.page === 3; onScreen: visible && window.visible && window.drawn; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
-            HeadphonesPage { id: headphonesPage; onOpenChannel: { if (MixState.selected < 2) MixState.selected = 6; window.page = 2 } anchors.fill: parent; visible: window.page === 4; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
-            RoutingPage { anchors.fill: parent; visible: window.page === 5; demo: settings.demo }
+            ChannelPage { anchors.fill: parent; visible: window.openPage === 2; demo: settings.demo }
+            MicPage { id: micPage; anchors.fill: parent; visible: window.openPage === 3; onScreen: visible && window.visible && window.drawn; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
+            HeadphonesPage { id: headphonesPage; demo: settings.demo; onOpenChannel: { if (MixState.selected < 2) MixState.selected = 6; window.page = 2 } anchors.fill: parent; visible: window.openPage === 4; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
+            WhoHearsPage {
+                objectName: "whohears"
+                anchors.fill: parent; visible: window.openPage === 5; demo: settings.demo
+                asBoxes: settings.who_boxes
+                onViewPicked: (boxes) => { settings.who_boxes = boxes; settings.save() }
+            }
             SettingsPage {
                 id: settingsPage
-                anchors.fill: parent; visible: window.page === 6
+                anchors.fill: parent; visible: window.openPage === 6
                 devices: window.devices
                 onShowTour: window.tourAgain = true
                 shortcutKeys: settings.shortcut_keys
@@ -611,6 +563,7 @@ ApplicationWindow {
                 startInTray: settings.start_in_tray
                 startAtLogin: settings.start_at_login
                 lightsOut: settings.lights_out
+                onOpenLight: { micPage.tab = 1; window.page = 3 }
                 onLightsOutPicked: (on) => { settings.lights_out = on; settings.save(); DeviceHub.set_lights_out(on) }
                 onStartAtLoginPicked: (on) => { loginError = settings.set_login_start(on) }
                 trayWorks: window.trayWorks
@@ -621,28 +574,60 @@ ApplicationWindow {
                 onOwnTitleBarPicked: (on) => { settings.own_title_bar = on; settings.save() }
             }
             LinkPage {
-                anchors.fill: parent; visible: window.page === 7
+                anchors.fill: parent; visible: window.openPage === 7
                 demo: settings.demo
                 lockSound: settings.link_lock_sound
                 onTryDemo: window.setDemo(true)
                 onLockSoundPicked: (on) => { settings.link_lock_sound = on; settings.save() }
                 pcName: settings.link_pc_name
-                // Saved first, so Link starts again with the new name. The
-                // same name again changes nothing, so Link keeps running.
-                onPcNamePicked: (n) => {
-                    var was = settings.link_pc_name
-                    settings.link_pc_name = n
-                    if (settings.link_pc_name === was) return
-                    settings.save(); LinkHub.live_restart()
-                }
+                onPcNamePicked: (n) => window.namePc(n)
             }
 
-            RecordPage { objectName: "recordpage"; anchors.fill: parent; visible: window.page === 8; demo: settings.demo }
+            RecordPage { objectName: "recordpage"; anchors.fill: parent; visible: window.openPage === 8; demo: settings.demo }
             ExperimentalPage {
                 objectName: "experimentalpage"
-                anchors.fill: parent; visible: window.page === 9
+                anchors.fill: parent; visible: window.openPage === 9
                 demo: settings.demo
                 onOpenPage: (n) => { window.page = n }
+            }
+
+            // ---- The Simple view's pages (qml/easy) ----
+            EasySound {
+                objectName: "easysoundpage"
+                anchors.fill: parent; visible: window.simple && window.easyPage === 0
+                demo: settings.demo; devices: window.devices; live: window.levels; micHeard: window.metering && window.micHeard
+                asList: settings.easy_list
+                onListPicked: (on) => { settings.easy_list = on; settings.save() }
+                onOpenMic: window.easyPage = 1
+            }
+            EasyMic {
+                objectName: "easymicpage"
+                anchors.fill: parent; visible: window.simple && window.easyPage === 1; onScreen: visible && window.visible && window.drawn
+                demo: settings.demo; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1
+                onTryDemo: window.setDemo(true)
+                onLookAgain: DeviceHub.refresh()
+                onMoreLight: { window.showView(true); micPage.tab = 1; window.page = 3 }
+            }
+            EasyPcs {
+                objectName: "easypcspage"
+                anchors.fill: parent; visible: window.simple && window.easyPage === 2
+                demo: settings.demo; pcName: settings.link_pc_name
+                onPcNamePicked: (n) => window.namePc(n)
+                onAdvanced: window.openAdvanced(7)
+            }
+            EasySettings {
+                id: easySettings
+                objectName: "easysettingspage"
+                anchors.fill: parent; visible: window.simple && window.easyPage === 3
+                demo: settings.demo; settings: window.saved; trayWorks: window.trayWorks; noShortcutKeys: window.noShortcutKeys
+                onTextSizePicked: (size) => { settings.text_size = size; settings.save() }
+                onLanguagePicked: (code) => { settings.language = code; settings.save() }
+                onCloseActionPicked: (a) => { settings.close_action = a; settings.save() }
+                onStartAtLoginPicked: (on) => { loginError = settings.set_login_start(on) }
+                onDemoToggled: (on) => window.setDemo(on)
+                onReportAsked: report = diagnostics.app_report(settingsPage.reportFacts())
+                onShowTour: window.tourAgain = true
+                onAdvanced: window.openAdvanced(6)
             }
 
             // Offers to look after the computer's sound, once.
@@ -669,8 +654,9 @@ ApplicationWindow {
                 z: 4
                 visible: window.tourAgain || (!settings.welcome_done && window.tourSeen && !soundOffer.visible && !diagnostics.selftest)
                 anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 20
-                width: Math.min(parent.width - 40, 400)
-                onTurnTo: (page, place) => { window.page = page; if (place !== "") Qt.callLater(settingsPage.bring, place) }
+                width: Math.min(parent.width - 40, Look.px(400))
+                simple: window.simple
+                onTurnTo: (page, place) => { if (window.simple) { window.easyPage = page; return } window.page = page; if (place !== "") Qt.callLater(settingsPage.bring, place) }
                 onFinished: { window.focusPast(tour); window.tourAgain = false; settings.welcome_done = true; settings.save() }
             }
 
@@ -685,7 +671,7 @@ ApplicationWindow {
                 anchors.bottom: parent.bottom; anchors.bottomMargin: 20
                 width: Math.min(parent.width - 48, 460)
                 height: askCol.height + 28
-                radius: Math.min(window.t.radius, 12)
+                radius: 12
                 color: window.t.bg; border.color: window.t.accent
                 Column {
                     id: askCol
@@ -725,7 +711,7 @@ ApplicationWindow {
                 anchors.top: parent.top; anchors.topMargin: 20
                 width: Math.min(parent.width - 48, 460)
                 height: closeBlockedText.height + 28
-                radius: Math.min(window.t.radius, 12)
+                radius: 12
                 color: window.t.bg; border.color: window.t.danger
                 Txt {
                     id: closeBlockedText
@@ -757,7 +743,7 @@ ApplicationWindow {
                 anchors.bottom: parent.bottom; anchors.bottomMargin: phantomAsk.visible ? phantomAsk.height + 32 : 20
                 width: Math.min(parent.width - 48, noticeText.implicitWidth + 64)
                 height: noticeText.height + 24
-                radius: Math.min(window.t.radius, 12)
+                radius: 12
                 color: window.t.bg; border.color: window.t.danger
                 Txt {
                     id: noticeText

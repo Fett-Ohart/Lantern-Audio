@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Lantern Audio contributors
 // One mixer channel: name, two faders (your mix and stream mix), mute
-// buttons, link, the apps routed to it and the knob/button choices.
+// buttons, link and the apps routed to it. What a Mix's knob and button do
+// for it is on the Channels page.
 import QtQuick
 import LanternAudio
 
@@ -11,28 +12,57 @@ Panel {
     property int idx: 0
     property real level: 0
     signal open()              // the chevron: show this channel on the Channel page
+    // Dragged by its name to another place in the row (not Main Out): where
+    // its left edge would be now.
+    property bool held: false
+    property real pulled: 0
+    signal dragged(real to)
+    signal nudged(int by)              // the same with the arrow keys
     signal openMic()           // the Mic's own knobs, on the Mic page
     readonly property color cc: t.chan[(ch.colorSlot === undefined ? idx : ch.colorSlot) % t.chan.length]
     objectName: "strip:" + idx
-    width: 147; height: 452
+    width: 147; height: 380
 
-    Rectangle { // scribble strip for the Console style
-        visible: s.t.scribble
-        x: 10; y: 9; width: parent.width - 20; height: 26; radius: 1
-        color: "#ece6d4"; rotation: s.idx % 2 ? 0.6 : -0.5
-        Text { anchors.centerIn: parent; width: parent.width - 8; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; text: s.ch.name; font.pixelSize: 15; font.italic: true; font.bold: true; color: "#20283a"; textFormat: Text.PlainText }
-    }
     Item {
-        visible: !s.t.scribble
         width: parent.width; height: 42
-        Icon { name: "drag"; color: s.t.faint; width: 14; height: 14; x: 8; anchors.verticalCenter: parent.verticalCenter }
-        // Between the drag handle and the chevron; a long name ends in "…".
+        MouseArea {
+            enabled: s.idx > 0; width: chev.x - 8; height: parent.height; hoverEnabled: true; preventStealing: true
+            cursorShape: s.held ? Qt.ClosedHandCursor : enabled ? Qt.OpenHandCursor : Qt.ArrowCursor
+            property real grabbed: 0
+            onPressed: (e) => { grabbed = mapToItem(s, e.x, 0).x; s.pulled = s.x }
+            onPositionChanged: (e) => {
+                if (!pressed) return
+                const to = mapToItem(s.parent, e.x, 0).x - grabbed
+                if (!s.held && Math.abs(to - s.pulled) < 8) return
+                s.pulled = to; s.held = true; s.dragged(to)
+            }
+            onReleased: s.held = false
+            onCanceled: s.held = false
+        }
+        Item {
+            id: grip
+            objectName: "grip:" + s.idx
+            visible: s.idx > 0; x: 8; width: 16; height: 20; anchors.verticalCenter: parent.verticalCenter
+            EasyIcon { anchors.centerIn: parent; width: 16; height: 16; name: "grip"; color: grip.activeFocus || s.held ? s.t.accent : s.t.dim }
+            MouseArea { id: gripArea; anchors.fill: parent; acceptedButtons: Qt.NoButton; hoverEnabled: true; cursorShape: Qt.OpenHandCursor }
+            Tip { area: gripArea; text: qsTr("Drag to put this channel somewhere else in the row. With the keyboard: the left and right arrow keys.") }
+            activeFocusOnTab: true
+            Accessible.role: Accessible.Button
+            Accessible.name: qsTr("Move %1").arg(s.ch.name)
+            Accessible.description: qsTr("The left and right arrow keys move it along the row")
+            Accessible.onIncreaseAction: s.nudged(1)
+            Accessible.onDecreaseAction: s.nudged(-1)
+            Keys.onLeftPressed: s.nudged(-1)
+            Keys.onRightPressed: s.nudged(1)
+            Rectangle { visible: grip.activeFocus; anchors.fill: parent; anchors.margins: -3; radius: 6; color: "transparent"; border.color: s.t.accent }
+        }
+                // Beside the chevron; a long name ends in "…".
         Txt { text: s.ch.name; anchors.centerIn: parent; width: parent.width - 60; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
-            font.pixelSize: 15; font.weight: Font.DemiBold }
+            font.pixelSize: 15; font.weight: Font.Bold }
         Icon { id: chev; name: "chev"; color: chevArea.containsMouse ? s.t.accent : s.t.dim; width: 15; height: 15; anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
             rotation: -90
             MouseArea { id: chevArea; anchors.fill: parent; anchors.margins: -8; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: s.open() }
-            Tip { area: chevArea; text: qsTr("Open this channel's own page: name, colour, sound tools and apps.") }
+            Tip { area: chevArea; text: qsTr("Open this channel's own page: name, color, sound tools and apps.") }
             activeFocusOnTab: true
             Accessible.role: Accessible.Button
             Accessible.name: qsTr("Open ") + s.ch.name
@@ -46,45 +76,18 @@ Panel {
             } }
         Rectangle {
             anchors.bottom: parent.bottom; x: 10; width: parent.width - 20; height: 3; radius: 2; color: s.cc
-            Rectangle { visible: s.t.glow; anchors.fill: parent; anchors.margins: -3; radius: 4; color: Qt.rgba(s.cc.r, s.cc.g, s.cc.b, 0.25) }
         }
     }
     // Muted some other way than the two buttons below (from a Mix, or on
     // the Channel page).
-    Txt { objectName: "quiet:" + s.idx; visible: text !== ""; text: MixState.quietText(s.idx); y: 47; x: 6; width: parent.width - 12; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
-        font.pixelSize: 11; font.weight: Font.DemiBold; color: s.t.danger }
-    Icon {
-        id: lockIcon
-        objectName: "striplock:" + s.idx
-        readonly property bool on: MixState.deckLock[s.idx]
-        readonly property bool can: on || (MixState.onDeck(s.idx) && MixState.lockedCount < MixState.maxLocked)
-        visible: MixState.quiet[s.idx] === "0000"
-        name: "lock"; color: on || (can && lockArea.containsMouse) ? s.t.accent : s.t.faint; width: 14; height: 14; anchors.horizontalCenter: parent.horizontalCenter; y: 48
-        function flip() { if (can) MixState.setDeckLock(s.idx, !on) }
-        MouseArea { id: lockArea; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: lockIcon.flip() }
-        Tip { area: lockArea; text: lockIcon.on ? qsTr("Kept on every page of a Mix Create. Click to let it change with the page.") : lockIcon.can ? qsTr("Keep this channel on every page of a Mix Create.") : qsTr("A Mix Create can keep only so many channels on every page.") }
-        activeFocusOnTab: true
-        Accessible.role: Accessible.CheckBox
-        Accessible.name: qsTr("Keep ") + s.ch.name + qsTr(" on every page of a Mix Create")
-        Accessible.checkable: true
-        Accessible.checked: on
-        Accessible.onPressAction: flip()
-        Accessible.onToggleAction: flip()
-        Keys.onSpacePressed: flip()
-        Keys.onReturnPressed: flip()
-        Keys.onEnterPressed: flip()
-        Rectangle {
-            visible: lockIcon.activeFocus; anchors.fill: parent; anchors.margins: -4; radius: 6
-            color: "transparent"; border.width: 1; border.color: s.t.accent
-        }
-    }
+    Txt { objectName: "quiet:" + s.idx; visible: text !== ""; text: MixState.quietText(s.idx); y: 44; x: 6; width: parent.width - 12; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
+        font.pixelSize: 12; font.weight: Font.DemiBold; color: s.t.danger }
     Row {
-        x: 14; y: 66; spacing: 11
+        anchors.horizontalCenter: parent.horizontalCenter; y: 50; spacing: 8
         Fader {
             objectName: "fader:" + s.idx + ":you"
-            value: s.ch.you; level: s.level; icon: "you"; muted: s.ch.youMuted; chan: s.cc
+            value: s.ch.you; level: s.level; icon: "you"; muted: s.ch.youMuted
             label: s.ch.name + qsTr(", your mix")
-            caption: qsTr("You")
             buttonTip: MixState.muteTip(s.ch.name, "you", s.ch.youMuted, s.idx === 1 && !micInMine)
             // (The mic can be left out of your headphones by Routing too.)
             readonly property bool micInMine: ({ on: MixState.mineOn, v: MixState.routed(0, 1) }).v
@@ -93,9 +96,8 @@ Panel {
         }
         Fader {
             objectName: "fader:" + s.idx + ":stream"
-            value: s.ch.stream; level: s.level * 0.97; icon: "stream"; muted: s.ch.streamMuted; selected: false; chan: s.cc
+            value: s.ch.stream; level: s.level * 0.97; icon: "stream"; muted: s.ch.streamMuted
             label: s.ch.name + qsTr(", stream mix")
-            caption: qsTr("Stream")
             buttonTip: MixState.muteTip(s.ch.name, "stream", s.ch.streamMuted, false)
             onMoved: (v) => MixState.setLevel(s.idx, "stream", v)
             onMuteToggled: MixState.toggleMute(s.idx, "stream")
@@ -104,7 +106,7 @@ Panel {
     Icon {
         id: linkIcon
         name: s.ch.linked ? "link" : "unlink"; color: s.ch.linked ? s.t.accent : s.t.faint
-        width: 18; height: 18; anchors.horizontalCenter: parent.horizontalCenter; y: 300
+        width: 18; height: 18; anchors.horizontalCenter: parent.horizontalCenter; y: 286
         MouseArea { id: linkArea; anchors.fill: parent; anchors.margins: -6; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: MixState.setLinked(s.idx, !s.ch.linked) }
         Tip { area: linkArea; text: MixState.linkTip(s.ch.linked) }
         activeFocusOnTab: true
@@ -123,14 +125,14 @@ Panel {
         }
     }
     Rectangle {
-        x: 8; y: 324; width: parent.width - 16; height: 62; radius: Math.min(s.t.radius, 8); color: s.t.well
-        border.color: s.t.light ? s.t.border : "transparent"
-        Column {
+        x: 8; y: 310; width: parent.width - 16; height: 62; radius: 8; color: s.t.well
+                Column {
             x: 7; y: 6; spacing: 3
             Repeater {
-                model: s.idx === 1 ? s.ch.apps.slice(0, 1) : s.ch.apps
+                // Three fit; more are counted.
+                model: s.idx === 1 ? s.ch.apps.slice(0, 1) : s.ch.apps.length > 3 ? s.ch.apps.slice(0, 2).concat([qsTr("and %1 more").arg(s.ch.apps.length - 2)]) : s.ch.apps
                 Txt { required property var modelData; required property int index
-                    text: modelData; font.pixelSize: 11; font.weight: Font.DemiBold; width: 125; elide: Text.ElideRight
+                    text: modelData; font.pixelSize: 12; font.weight: Font.DemiBold; width: s.width - 30; elide: Text.ElideRight
                     color: index === 0 && s.idx <= 1 ? s.t.accent : s.t.dim }
             }
         }
@@ -143,10 +145,6 @@ Panel {
             height: 26; width: parent.width - 10; text: qsTr("Gain and voice")
             onClicked: s.openMic()
         }
-        Txt { visible: s.ch.apps.length === 0 && s.idx !== 1; text: qsTr("No apps yet"); font.pixelSize: 11; color: s.t.faint; anchors.centerIn: parent }
+        Txt { visible: s.ch.apps.length === 0 && s.idx !== 1; text: qsTr("No apps yet"); font.pixelSize: 12; color: s.t.faint; anchors.centerIn: parent }
     }
-    Drop { x: 8; y: 392; width: parent.width - 16; model: s.ch.main ? MixState.mainKnob : MixState.knobChoices
-        currentIndex: s.ch.knob; onActivated: (i) => MixState.chans.setProperty(s.idx, "knob", i) }
-    Drop { x: 8; y: 422; width: parent.width - 16; model: s.ch.main ? MixState.mainPress : MixState.pressChoices
-        currentIndex: s.ch.press; onActivated: (i) => MixState.chans.setProperty(s.idx, "press", i) }
 }

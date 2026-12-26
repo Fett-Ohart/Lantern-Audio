@@ -29,7 +29,7 @@ Column {
         }
         Column {
             spacing: 8; anchors.verticalCenter: parent.verticalCenter
-            Txt { text: qsTr("Shape"); font.pixelSize: 11; color: ed.t.dim }
+            Txt { text: qsTr("Shape"); font.pixelSize: 12; color: ed.t.dim }
             KeyDrop { key: ed.bandKey + "type"; alsoKey: ed.also("type"); width: 140 }
         }
         Knob { key: ed.bandKey + "freq"; alsoKey: ed.also("freq") }

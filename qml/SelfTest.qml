@@ -123,20 +123,8 @@ Item {
         return 0.2126 * ch(k.r) + 0.7152 * ch(k.g) + 0.0722 * ch(k.b)
     }
     function contrast(a, b) { var x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) }
-    // Every surface text sits on in a style: window, rail, cards (Console's
-    // metal ones too), insets and wells in cards, popups.
-    function surfaces(c) {
-        var out = { bg: c.bg, bg2: c.bg2, rail: c.rail }
-        var cards = c.metal ? ["#44484e", "#3a3d42", "#2e3034", "#26282b", c.panel] : [over(c.panel, c.bg), over(c.panel, c.bg2)]
-        for (var i = 0; i < cards.length; i++) {
-            out["card" + i] = cards[i]
-            out["inset in card" + i] = over(c.panel2, cards[i])
-            out["well in card" + i] = over(c.well, cards[i])
-        }
-        out["inset on bg"] = over(c.panel2, c.bg); out["inset on bg2"] = over(c.panel2, c.bg2)
-        out.popup = c.light ? over(c.panel, c.bg) : (c.glow ? "#1a1f45" : c.bg2)
-        return out
-    }
+    // Every surface text sits on in a style.
+    function surfaces(c) { return { window: c.bg, rail: c.rail, card: c.panel, inset: c.panel2, well: c.well, button: c.navOn, popup: c.popup } }
     property string pairCode: ""
     property string wrongCode: ""
     function step(name, fn) { steps.push({ name: name, fn: fn }) }
@@ -152,6 +140,8 @@ Item {
     }
     function link() { return LinkHub.state_json ? JSON.parse(LinkHub.state_json) : ({ running: false }) }
     function wait() { step("", function () {}) }
+    // Something in the window for adding a channel.
+    function popped(name) { return findIn(pageItem(0).adding.contentItem, name) }
     // Press a device's Update firmware button, tick I understand in the
     // consent window and press Continue.
     function fwConsentAndGo(id) {
@@ -175,7 +165,8 @@ Item {
     }
 
     Timer { id: tick; interval: 70; onTriggered: st.runNext() }
-    Timer { interval: 255000; running: true; onTriggered: { st.check("finished in time", false, "the self-test took over 4 minutes and 15 seconds"); st.finish() } }
+    EasyChecks { id: easyChecks; st: st }
+    Timer { interval: 290000; running: true; onTriggered: { st.check("finished in time", false, "the self-test took over 4 minutes and 50 seconds"); st.finish() } }
 
     function runNext() {
         if (next >= steps.length) { finish(); return }
@@ -427,6 +418,7 @@ Item {
     }
     property real levelBefore: 0
     property var setupBefore: []
+    property string orderNow: ""
     property string recFolder: ""
 
     // ---- the checks -----------------------------------------------------
@@ -451,12 +443,17 @@ Item {
     function langSteps() {
         var pages = ["mixer", "devices", "channel", "mic", "headphones", "routing", "settings", "link"]
         pages.forEach(function (name, i) {
-            step("", function () { win.page = i })
+            step("", function () { win.showView(true); win.page = i })
             wait(); wait()
             langLook(name)
             shot("lang-" + name)
         })
-        step("", function () { win.page = 0; pageItem(0).tab = 1 })
+        for (var e = 0; e < 4; e++) (function (p) {
+            step("", function () { win.showView(false); win.easyPage = p })
+            wait(); wait()
+            langLook("simple " + p); shot("lang-simple-" + p)
+        })(e)
+        step("", function () { win.showView(true); win.page = 0 })
         wait(); langLook("mixer routing")
         step("", function () { win.page = 3; pageItem(3).tab = 1 })
         wait(); langLook("mic lighting")
@@ -466,6 +463,17 @@ Item {
     }
 
     function start() {
+        // A new person has four channels. The rest of the checks need all nine.
+        step("a new person starts small", function () {
+            check("a new person's mixer has four channels", MixState.shown.join() === "0,6,1,5" && MixState.knobs.join() === "0,6,1,5", MixState.shown + " / " + MixState.knobs)
+            check("and room for more", MixState.spare === 5)
+            MixState.gone = MixState.gone.map(() => false)
+            MixState.order = [0, 6, 1, 2, 3, 4, 5, 7, 8]
+            MixState.deck = [0, 1, 2, 3, 4, 5, 6, 7, 8]
+        })
+        wait()
+        if (diagnostics.simple_check) { easyChecks.add(); tick.start(); return }
+        // Everything below is about the Advanced view.
         if (diagnostics.lang_check) { langSteps(); tick.start(); return }
         // Starting point
         step("starts with pretend devices", function () {
@@ -473,8 +481,17 @@ Item {
             check("starts in demo mode with three pretend devices", d.length === 3 && settings.demo, JSON.stringify(d.map((x) => x.kind)))
             check("every pretend device is marked as pretend", d.every((x) => x.demo === true))
             check("a Mic is picked first", DeviceHub.current_kind === "mic", DeviceHub.current_kind)
-            check("starts on the Mixer in Midnight", win.page === 0 && Theme.name === "midnight")
+            check("a new person starts in Simple, on Sound, in the Lantern style", win.simple && win.easyPage === 0 && Theme.name === "lantern" && shown(find("easysoundpage")))
+            win.showView(true)
+            check("Advanced starts on the Mixer", win.page === 0 && shown(pageItem(0)) && !shown(find("easysoundpage")))
+            Theme.name = "midnight"
             check("window is showing", win.visible)
+        })
+        step("the tray's mute", function () {
+            var was = DeviceHub.real_mic_mute, m = JSON.stringify(MixState.snapshot())
+            check("the tray offers to mute the mic", win.trayMicText === "Mute my mic" && !win.trayMicMuted, win.trayMicText)
+            win.trayMuteMic(); check("and to unmute it", win.trayMicText === "Unmute my mic" && win.trayMicMuted && win.trayTip !== "")
+            win.trayMuteMic(); check("and back, all as before", win.trayMicText === "Mute my mic" && DeviceHub.real_mic_mute === was && JSON.stringify(MixState.snapshot()) === m)
         })
 
         // Text is easy to read in every style: 4.5:1 or more on every surface.
@@ -488,7 +505,6 @@ Item {
                 }
                 check(name + ": text on an accent button reaches 4.5:1", st.contrast(c.onAccent, c.accent) >= 4.5)
             }
-            check("Daylight's dim text is the darker grey", Theme.styles.daylight.dim === "#4a5767", Theme.styles.daylight.dim)
         })
 
         // Every page in every style, with screenshots
@@ -509,7 +525,7 @@ Item {
                             wait(); wait()
                             step("lighting tab in " + style, function () {
                                 check(style + ": light ring preview shows", shown(find("lightring")))
-                                // Console's capitals made the longer knob titles too wide to fit.
+                                // A longer title mustn't be cut.
                                 var cut = ["light.brightness", "light.speed", "light.meter_sensitivity", "light.sleep_brightness"]
                                     .filter(function (k) { return findIn(find("knob:" + k), "knobtitle").truncated })
                                 check(style + ": light knob titles fit", cut.length === 0, cut.join(", "))
@@ -832,38 +848,40 @@ Item {
         step("", function () { win.width = st.sizeBefore[0]; win.height = st.sizeBefore[1] })
         wait()
 
-        // Routing shared between the Routing page and the mixer
+        // Routing shared between Who hears what and the mixer
         step("", function () { win.page = 5 })
         wait()
         step("routing", function () {
             var before = MixState.routed(2, 3)
             var cell = findIn(st.pageItem(5), "route:2:3")
             cell.flip()
-            check("ticking a box on the Routing page changes the route", MixState.routed(2, 3) === !before)
+            check("ticking a box on Who hears what changes the route", MixState.routed(2, 3) === !before)
             var mixCell = findIn(find("mixerrouting"), "route:2:3")
             check("the mixer's routing grid shows the same tick", mixCell.active === !before)
             mixCell.flip()
-            check("unticking under the mixer shows on the Routing page", cell.active === before)
+            check("unticking under the mixer shows on Who hears what", cell.active === before)
+            var map = find("whohears")
+            check("Who hears what opens as a map", shown(find("whomap")) && !shown(find("whoboxes")))
+            find("whochan:3").go()
+            check("pressing a channel picks it", map.chan === 3 && find("whochan:3").Accessible.checked && !find("whochan:5").Accessible.checked)
+            var had = MixState.routed(2, 3), voice = find("who:2")
+            voice.flip()
+            check("pressing who should hear it switches just that", MixState.routed(2, 3) === !had && voice.on === !had && cell.active === !had)
+            voice.Keys.spacePressed(null)
+            check("Space on it switches it back", MixState.routed(2, 3) === had && voice.Accessible.checked === had)
+            check("a channel says who hears it", find("whochan:3").Accessible.description.indexOf(MixState.whoNames[0]) > 0, find("whochan:3").Accessible.description)
+            find("whoview:1").go()
+            check("the tick boxes show, and that's remembered", shown(find("whoboxes")) && !shown(find("whomap")) && win.saved.who_boxes)
+            find("whoview:0").go()
+            check("and the map again", shown(find("whomap")) && !win.saved.who_boxes)
+            MixState.setGone(8, true)
+            check("a channel taken away isn't on the map", map.shownChans.length === 7 && !find("whochan:8"))
+            MixState.setGone(8, false)
             MixState.setRouted(0, 0, true)
             check("Main Out can't be routed into a mix", MixState.routes.get(0).on.length === 8)
             win.page = 0
         })
         wait(); wait()
-        step("", function () {
-            st.pageItem(0).tab = 1
-            findIn(find("mixerrouting"), "route:2:3").forceActiveFocus(Qt.TabFocusReason)
-            var tab = find("mixertab:0")
-            var p = tab.mapToItem(null, tab.width / 2, 8)
-            diagnostics.drag(p.x, p.y, p.x, p.y, 1)
-        })
-        wait(); wait()
-        step("", function () {
-            check("a mouse click on the mixer's Apps tab shows it", st.pageItem(0).tab === 0)
-            check("and keyboard focus leaves the hidden routing grid", !findIn(find("mixerrouting"), "route:2:3").activeFocus
-                  && win.activeFocusItem !== null && win.activeFocusItem.visible, win.activeFocusItem)
-            st.pageItem(0).tab = 1
-        })
-
         // Sound devices (stage 5), with a pretend PipeWire: the switch in
         // Settings, the restart prompt, the listening device, apps, routing,
         // renames, default outputs, and turning it all off again.
@@ -938,7 +956,7 @@ Item {
             find("micgone").demo = true
         })
         step("second port routing", function () {
-            check("the Routing page offers the Studio's second port on either computer", find("routingport").found && find("routingport:out") !== null)
+            check("Who hears what offers the Studio's second port on either computer", find("whoport").found && find("whoport:out") !== null)
             var p = JSON.parse(SoundHub.port_json)
             check("the Studio's second port is found in the computer's sound", p.found && p.outMix === -1 && p.inChannel === -1 && !p.echo, SoundHub.port_json)
             SoundHub.pick_port_out(4)
@@ -967,7 +985,7 @@ Item {
         step("", function () { SoundHub.pick_port_out(4); win.page = 5 })
         wait()
         step("", function () {
-            check("the Routing page shows the second port outside demo mode", shown(find("routingport")) && find("routingport:out").currentText === "Recording 3")
+            check("Who hears what shows the second port outside demo mode", shown(find("whoport")) && find("whoport:out").currentText === "Recording 3")
             st.pageItem(5).contentY = st.pageItem(5).contentHeight - st.pageItem(5).height
         })
         shot("midnight-routing-second-port")
@@ -978,7 +996,7 @@ Item {
         step("", function () { st.pageItem(6).contentY = 0 })
 
         // The mixer's listening device and apps
-        step("", function () { win.page = 0; st.pageItem(0).tab = 0 })
+        step("", function () { win.page = 0 })
         waitFor("the mixer lists the apps playing sound", function () { return MixState.liveApps.length === 4 && shown(find("appchannel:0")) },
                 function () { return SoundHub.apps_json })
         step("listening device and apps", function () {
@@ -1140,7 +1158,7 @@ Item {
         waitFor("to the setup left", function () { return !MixState.fader.running && SoundHub.setup === "Main" && near(MixState.chans.get(3).you, 0.3) },
                 function () { return SoundHub.setup + " " + MixState.chans.get(3).you })
         step("the sound extras are marked experimental", function () {
-            const tags = ["extras", "channels", "inputs", "addchannel", "pads"]
+            const tags = ["extras", "channels", "inputs", "pads"]
             const missing = tags.filter((n) => { const x = find("exp:" + n); return x === null || x.children[0].text !== "Experimental" })
             check("each sound extra has its Experimental tag", missing.length === 0, missing.join(" "))
             // Its sentence on a line of its own, wrapping inside the panel.
@@ -1164,30 +1182,83 @@ Item {
             check("an app is on Music", music.channel === 3)
             MixState.selected = 3
             find("removechannel").clicked()
-            check("a channel goes off the mixer", MixState.gone[3] && MixState.selected === 0 && !shown(find("strip:3")) && shown(find("addchannel")) && shown(find("addchannel:3")) && !shown(find("addchannel:4")))
+            check("a channel goes off the mixer", MixState.gone[3] && MixState.selected === 0 && !shown(find("strip:3")) && shown(find("addchannel")) && MixState.waiting.map((w) => w.i).join() === "3")
             check("off the knobs and the lists too", MixState.knobs.indexOf(3) < 0 && MixState.deck.indexOf(3) >= 0 && MixState.places.length === 6)
         })
-        waitFor("its app moves to System, and a restart is asked for", function () { return SoundHub.rename_pending && MixState.liveApps.find((a) => a.name === "Music player").channel === 6 },
+        waitFor("its app moves to System, and the mixer asks for nothing", function () { return !shown(find("channelrestart")) && MixState.liveApps.find((a) => a.name === "Music player").channel === 6 },
                 function () { return SoundHub.rename_pending + " " + SoundHub.apps_json })
         shot("midnight-mixer-channel-gone")
         step("", function () {
             var i = MixState.liveApps.findIndex((a) => a.name === "Voice chat")
-            find("appchannel:" + i).activated(1)
+            find("appchannel:" + i).activated(MixState.places.findIndex((p) => p.i === 4))
         })
         waitFor("the app list still moves apps to the right channel", function () { return MixState.liveAppNames[4].indexOf("Voice chat") >= 0 }, function () { return SoundHub.apps_json })
-        step("", function () {
+        step("adding a channel", function () {
             SoundHub.forget_app(MixState.liveApps.find((a) => a.name === "Voice chat").id)
-            check("the mixer offers the restart", shown(find("channelrestart")))
-            find("channelrestart:now").clicked()
+            const add = find("addchannel"), box = pageItem(0).adding
+            const q = add.mapToItem(null, add.width / 2, 40)
+            diagnostics.drag(q.x, q.y, q.x, q.y, 1)
+            check("Add a channel opens its window", box.visible)
+            check("it asks for a name first", !popped("easyadd:go").enabled && popped("easyadd:name").activeFocus)
         })
-        waitFor("after the restart nothing is left to do", function () { return SoundHub.state === "on" && !SoundHub.rename_pending }, function () { return SoundHub.state + " " + SoundHub.rename_pending })
+        wait(); wait()
+        shot("midnight-mixer-add", true)
         step("", function () {
-            find("addchannel:3").clicked()
+            popped("easyadd:ready:3").clicked()
+            check("a ready name fills itself in", pageItem(0).adding.name === "Music" && pageItem(0).adding.slot === 3)
+            popped("easyadd:go").clicked()
             check("adding it brings its settings back", !MixState.gone[3] && near(MixState.chans.get(3).you, st.levelBefore) && shown(find("strip:3")) && !shown(find("addchannel")))
+            check("last in the row and on the knobs", MixState.shown[8] === 3 && MixState.knobs[8] === 3, MixState.shown + " / " + MixState.knobs)
         })
-        waitFor("which asks for a restart too", function () { return SoundHub.rename_pending }, function () { return SoundHub.rename_pending })
-        step("", function () { SoundHub.restart_sound() })
-        waitFor("and then its app is back on it", function () { return SoundHub.state === "on" && !SoundHub.rename_pending && MixState.liveAppNames[3].indexOf("Music player") >= 0 }, function () { return SoundHub.state + " " + SoundHub.apps_json })
+        waitFor("its app is back on it, without a restart", function () { return !SoundHub.rename_pending && !SoundHub.channel_waits && MixState.liveAppNames[3].indexOf("Music player") >= 0 }, function () { return SoundHub.rename_pending + " " + SoundHub.channel_waits + " " + SoundHub.apps_json })
+        step("a channel of one's own", function () {
+            MixState.setGone(8, true)
+            const box = pageItem(0).adding; box.begin()
+            popped("easyadd:name").text = "Podcasts"
+            popped("easyadd:app:Voice chat").clicked()
+            popped("easyadd:go").clicked()
+            check("a new one, with its name", !box.visible && MixState.chans.get(8).name === "Podcasts" && MixState.shown[8] === 8, MixState.chans.get(8).name)
+        })
+        waitFor("and the app that was ticked", function () { return MixState.liveAppNames[8].indexOf("Voice chat") >= 0 }, function () { return SoundHub.apps_json })
+        step("another order", function () {
+            MixState.rename(8, "Extra 2")
+            SoundHub.forget_app(MixState.liveApps.find((a) => a.name === "Voice chat").id)
+            
+            const row = MixState.shown.slice(), g = find("grip:" + row[1]), p = g.mapToItem(null, g.width / 2, g.height / 2), step = find("strip:" + row[2]).mapToItem(null, 0, 0).x - find("strip:" + row[1]).mapToItem(null, 0, 0).x
+            diagnostics.drag(p.x, p.y, p.x + step * 1.6, p.y, 14)
+            check("dragging a channel moves it", MixState.shown.indexOf(row[1]) === 3 || MixState.shown.indexOf(row[1]) === 2, row + " -> " + MixState.shown)
+            check("the ones it passes move up", MixState.shown[1] === row[2] && MixState.shown.length === 9)
+            const at = MixState.shown.indexOf(row[1])
+            g.forceActiveFocus(); diagnostics.key(Qt.Key_Left)
+            check("the arrow keys move it too", MixState.shown.indexOf(row[1]) === at - 1, MixState.shown)
+            for (var i = 0; i < 9; i++) diagnostics.key(Qt.Key_Left)
+            check("never before Main Out", MixState.shown[0] === 0 && MixState.shown.indexOf(row[1]) === 1, MixState.shown)
+            check("the lists follow", MixState.places[0].i === row[1])
+            check("Main Out has no grip", !shown(find("grip:0")))
+            st.orderNow = MixState.shown.join()
+        })
+step("", function () { check("the order is part of what's saved", MixState.snapshot().order.join() === st.orderNow, MixState.snapshot().order) })
+        step("only the basic ones", function () {
+            check("with all nine there's a way back", shown(find("fewerchannels")))
+            find("fewerchannels").clicked(); popped("easyadd:basics").clicked()
+            check("the four basic ones stay", MixState.shown.slice().sort().join() === "0,1,5,6" && !shown(find("fewerchannels")) && shown(find("addchannel")), MixState.shown)
+            MixState.gone = MixState.gone.map(() => false)
+            MixState.order = [0, 6, 1, 2, 3, 4, 5, 7, 8]
+            MixState.deck = [0, 1, 2, 3, 4, 5, 6, 7, 8]
+        })
+        wait()
+        step("noise removal asks before music", function () {
+            win.page = 2; MixState.selected = 3
+            var box = find("channelextras"); while (box && !box.askingClean) box = box.parent
+            var ask = box.askingClean, b = (n) => findIn(ask.contentItem, n)
+            find("fx:clean").flip()
+            check("on a music channel it asks first", ask.visible && !MixState.fx.ch[3].clean)
+            b("clean:leave").clicked(); check("leaving it off leaves it off", !ask.visible && !MixState.fx.ch[3].clean && !find("fx:clean").checked)
+            find("fx:clean").flip(); b("clean:on").clicked(); check("or on, when only voices play there", MixState.fx.ch[3].clean && find("fx:clean").checked)
+            find("fx:clean").flip(); check("off never asks", !MixState.fx.ch[3].clean && !ask.visible)
+            MixState.selected = 2; find("fx:clean").flip(); check("Chat never asks", MixState.fx.ch[2].clean); find("fx:clean").flip()
+            win.page = 0
+        })
         step("surround sound", function () {
             win.page = 2
             MixState.selected = 5
@@ -1491,7 +1562,7 @@ Item {
         wait()
         step("link page", function () {
             var nav5 = find("nav:5"), nav7 = find("nav:7"), nav6 = find("nav:6")
-            check("Link sits in the side menu right after Routing", nav7 && nav5.y < nav7.y && nav7.y < nav6.y,
+            check("Link sits in the side menu right before Settings", nav7 && nav5.y < nav7.y && nav7.y < nav6.y,
                   nav5.y + " " + (nav7 ? nav7.y : "none") + " " + nav6.y)
             check("the Link page shows", shown(st.pageItem(7)) && st.pageItem(7).width > 500)
             check("demo mode starts the pretend copies", LinkHub.running)
@@ -2130,6 +2201,17 @@ Item {
         })
         waitFor("Undo brings your own EQ back", function () { return near(v("headphones.eq.left.band4.gain"), st.gainBefore) && find("eqpreset:headphones").displayText === "Your own" && !shown(find("eqpreset:undo:headphones")) },
                 function () { return v("headphones.eq.left.band4.gain") + " " + st.gainBefore })
+
+        // The one choice for any headphones, beside the device's own EQ.
+        step("how everything sounds", function () {
+            check("nothing is said about two EQs without a pick", !MixState.twoEqs && MixState.deviceEq)
+            find("hear:sound").activated(1); MixState.pretendBeacnOut = true
+            check("the device's own EQ on top of it is said", MixState.twoEqs && shown(find("hear:onlythis")))
+            find("hear:onlythis").clicked()
+        })
+        waitFor("one press leaves only this one", function () { return !MixState.deviceEq && !shown(find("hear:onlythis")) && find("eqpreset:headphones").displayText === "Flat" })
+        step("", function () { DeviceHub.undo_eq("headphones"); MixState.pretendBeacnOut = false; MixState.pickSound(0) })
+        waitFor("and Undo brings the device's own back", function () { return MixState.deviceEq && near(v("headphones.eq.left.band4.gain"), st.gainBefore) })
 
         // Looking after the listener's ears (hearing.rs).
         step("hearing notes", function () {
@@ -3417,12 +3499,12 @@ Item {
             win.shortcutKeysAsked = true
             win.shortcutKeysAnswer("missing")
             win.page = 6
-            check("a desktop that can't do shortcut keys: the switch goes back off and it says what to do", !settings.shortcut_keys && shown(find("shortcutkeysnote")) && find("shortcutkeysnote").text.indexOf("Custom Shortcuts") > 0)
+            check("a desktop that can't do shortcut keys: the switch goes back off and it says what to do", !settings.shortcut_keys && shown(find("shortcutkeysnote")) && find("shortcutkeysnote").text.indexOf("custom shortcut") > 0)
             win.noShortcutKeys = false
             check("and nothing is said until it's asked", !find("shortcutkeysnote").visible)
             win.page = st.pageBeforeKeys
             var keyList = JSON.parse(ShortcutKeys.keys_json)
-            check("nothing waits for a desktop when it's off", !shown(find("shortcutkeyslist")) && keyList.length >= 11 && keyList.every((k) => k.keys === ""))
+            check("nothing waits for a desktop when it's off", !shown(find("shortcutkeysnote")) && keyList.length >= 11 && keyList.every((k) => k.keys === ""))
             var groups = []
             keyList.forEach((k) => { if (groups.indexOf(k.group) < 0) groups.push(k.group) })
             var heads = keyList.filter((k, n) => find("shortcutkeyslist").startsGroup(n)).length
@@ -3927,7 +4009,7 @@ Item {
         step("", function () {
             check("with the desktop's title bar, ours is hidden", !shown(find("titlebar")) && !shown(findIn(win.contentItem, "grips")))
             check("with the desktop's title bar, the hide-to-tray button shows", shown(find("hidebutton")))
-            check("the pages take the title bar's room back", find("area").y === 0)
+            check("Simple and Advanced stay at the top", shown(find("viewpick")) && find("area").y >= find("viewpick").y + find("viewpick").height)
             win.close()
         })
         wait()
@@ -3938,7 +4020,7 @@ Item {
         })
         wait()
         step("", function () {
-            check("our own title bar comes back", settings.own_title_bar && shown(find("titlebar")) && find("area").y === 34)
+            check("our own title bar comes back", settings.own_title_bar && shown(find("titlebar")) && shown(find("viewpick")))
             check("the Settings page shows the title bar choice", find("titlebaraction").currentIndex === 0)
         })
         step("no tray", function () {
@@ -3997,7 +4079,7 @@ Item {
         // Icons and font (Solar and Manrope, the project owner's picks)
         step("icons and font", function () {
             win.page = 6
-            check("every style uses Manrope", Theme.order.every(function (n) { return Theme.styles[n].font === "Manrope" }) && Theme.font === "Manrope")
+            check("the app uses Manrope", Theme.font === "Manrope")
             check("Manrope is installed with the app", Qt.fontFamilies().indexOf("Manrope") >= 0)
             var names = ["mixer", "device", "strip", "mic", "headphones", "route", "gear", "you", "you-off", "stream",
                          "stream-off", "link", "unlink", "lock", "chev", "on", "off", "drag", "tray"]
@@ -4037,9 +4119,9 @@ Item {
         wait(); wait()
         step("", function () {
             check("smallest window size works", root.width === win.minimumWidth && root.height === win.minimumHeight, root.width + "x" + root.height)
-            var gear = find("nav:6"), badge = find("demobadge")
+            var gear = find("nav:9"), badge = find("demobadge")
             var bottom = gear.mapToItem(root, 0, gear.height).y
-            check("the Settings button fits the side rail in the smallest window", bottom <= root.height
+            check("the last page button fits the side rail in the smallest window", bottom <= root.height
                   && (!badge.visible || bottom + 4 <= badge.mapToItem(root, 0, 0).y), bottom + " / " + badge.mapToItem(root, 0, 0).y)
             win.page = 2
         })
@@ -4063,8 +4145,8 @@ Item {
         wait(); wait()
         step("", function () {
             check("large window works", root.width === 1920)
-            check("a tall window keeps the side rail's full size", find("nav:6").height === 56)
-            check("each page's name stands under its icon", [0, 1, 2, 3, 4, 5, 6, 7].every((n) => { const t = findIn(find("nav:" + n), "navname"); return t && t.visible && !t.truncated }))
+            check("a tall window keeps the side rail's full size", find("nav:6").height === 42)
+            check("each page's name stands beside its drawing", [0, 1, 2, 3, 4, 5, 6, 7].every((n) => { const t = findIn(find("nav:" + n), "navname"); return t && t.visible && !t.truncated }))
             win.width = 1464; win.height = 840
         })
         wait()

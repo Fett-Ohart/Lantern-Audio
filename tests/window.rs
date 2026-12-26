@@ -5,6 +5,7 @@
 //! - `selftest`: runs `lantern-audio selftest`, which clicks through every
 //!   page in every style with pretend devices (see qml/SelfTest.qml). Runs
 //!   without a screen, so it works anywhere `cargo test` does.
+//! - `selftest_simple`: the same for the Simple view (qml/easy/EasyChecks.qml).
 //! - `stop_signal`: with a simulated Mix Create's screen in use, the signal a
 //!   computer sends at log-out ends the app cleanly, not on the spot.
 //! - `helper_signals`: the sound extras' helper ends only when the app does.
@@ -18,8 +19,18 @@ const BIN: &str = env!("CARGO_BIN_EXE_lantern-audio");
 
 #[test]
 fn selftest() {
+    window_check("");
+}
+
+#[test]
+fn selftest_simple() {
+    window_check("simple");
+}
+
+fn window_check(view: &str) {
     let out = Command::new("timeout")
-        .args(["300", BIN, "selftest"])
+        .args(["330", BIN, "selftest"])
+        .env("LANTERN_SELFTEST_VIEW", view)
         .env("QT_QPA_PLATFORM", "offscreen")
         .env("QT_QUICK_BACKEND", "software")
         .output()

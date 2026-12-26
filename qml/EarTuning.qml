@@ -29,9 +29,9 @@ Section {
             Rectangle {
                 width: tag.implicitWidth + 18; height: 22; radius: 11; anchors.verticalCenter: parent.verticalCenter
                 color: Qt.alpha(tuned.t.accent2, 0.2)
-                Txt { id: tag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: tuned.t.accent2 }
+                Txt { id: tag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 12; color: tuned.t.accent2 }
             }
-            Txt { text: qsTr("Not tried on real Beacn headphones yet, so trust your ears over the chart."); font.pixelSize: 12; color: tuned.t.dim; anchors.verticalCenter: parent.verticalCenter }
+            Txt { width: tuned.width - 160; wrapMode: Text.WordWrap; text: qsTr("Not tried on real Beacn headphones yet, so trust your ears over the chart."); font.pixelSize: 12; color: tuned.t.dim; anchors.verticalCenter: parent.verticalCenter }
         }
         Row {
             spacing: 14
@@ -42,7 +42,7 @@ Section {
                     Drop {
                         id: list
                         objectName: "tuning:pick"
-                        width: 210; implicitHeight: 30; size: 12; textColor: tuned.t.text
+                        width: 170; implicitHeight: 34; size: 12; textColor: tuned.t.text
                         model: [qsTr("None")].concat(tuned.saved.map((s) => s.name))
                         // Follows the model too: a changed list puts the box
                         // back to its first entry (see KeyDrop.qml).
@@ -51,7 +51,7 @@ Section {
                         Accessible.name: qsTr("Listening test to use")
                         onActivated: (i) => { tuned.pick(i === 0 ? 0 : tuned.saved[i - 1].id); list.currentIndex = Qt.binding(list.shownIndex) }
                     }
-                    PillButton { objectName: "tuning:new"; height: 30; text: tuned.saved.length === 0 ? qsTr("Take the listening test") : qsTr("New test"); primary: tuned.saved.length === 0; onClicked: tuned.takeTest() }
+                    PillButton { objectName: "tuning:new"; height: 34; text: tuned.saved.length === 0 ? qsTr("Take the listening test") : qsTr("New test"); primary: tuned.saved.length === 0; onClicked: tuned.takeTest() }
                 }
                 // Kept in place (dimmed) with none picked, so nothing jumps.
                 Row {
@@ -73,7 +73,7 @@ Section {
         id: renameBox
         objectName: "tuningrename"
         parent: list; y: list.height + 6; width: 320; padding: 14; modal: true; focus: true
-        background: Rectangle { radius: Math.min(tuned.t.radius, 10); color: tuned.t.popup; border.color: tuned.t.border }
+        background: Rectangle { radius: 10; color: tuned.t.popup; border.color: tuned.t.border }
         property real which: 0
         function ask() { which = tuned.used.id; field.text = tuned.used.name; err.text = ""; open(); field.forceActiveFocus(); field.selectAll() }
         function done() { err.text = DeviceHub.rename_tuning(which, field.text); if (err.text === "") close() }
@@ -85,7 +85,7 @@ Section {
                 objectName: "tuningrename:field"
                 width: 290; height: 34; maximumLength: 40
                 font.pixelSize: 14; font.family: Theme.font; color: tuned.t.text; selectByMouse: true
-                background: Rectangle { radius: Math.min(tuned.t.radius, 8); color: tuned.t.panel2; border.color: field.activeFocus ? tuned.t.accent : tuned.t.border }
+                background: Rectangle { radius: 8; color: tuned.t.panel2; border.color: field.activeFocus ? tuned.t.accent : tuned.t.border }
                 onAccepted: renameBox.done()
             }
             Txt { id: err; objectName: "tuningrename:error"; visible: text !== ""; color: tuned.t.danger; width: 290; wrapMode: Text.WordWrap; font.pixelSize: 12 }
@@ -98,7 +98,7 @@ Section {
         id: deleteBox
         objectName: "tuningdelete"
         parent: list; y: list.height + 6; width: 320; padding: 14; modal: true; focus: true
-        background: Rectangle { radius: Math.min(tuned.t.radius, 10); color: tuned.t.popup; border.color: tuned.t.border }
+        background: Rectangle { radius: 10; color: tuned.t.popup; border.color: tuned.t.border }
         contentItem: Column {
             spacing: 10
             Txt { text: tuned.used ? qsTr("Delete “") + tuned.used.name + "”?" : ""; font.weight: Font.DemiBold; font.pixelSize: 14; width: 290; elide: Text.ElideRight }

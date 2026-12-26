@@ -32,19 +32,19 @@ Item {
     onCurrentChanged: Qt.callLater(fix)
     Connections { target: DeviceHub; function onCurrent_kindChanged() { Qt.callLater(dp.fix) } }
 
-    Txt { x: 24; y: 18; text: dp.title; font.pixelSize: 24; font.weight: Font.Bold }
+    Txt { x: 24; y: 14; text: dp.title; font.pixelSize: 26; font.weight: Font.Bold; Accessible.role: Accessible.Heading; Accessible.name: text }
     Row {
         visible: dp.suitable.length > 0
-        anchors.right: parent.right; anchors.rightMargin: 24; y: 18; spacing: 10
+        anchors.right: parent.right; anchors.rightMargin: 24; y: 12; spacing: 10
         Rectangle {
             visible: dp.current !== undefined && dp.current.demo === true
             anchors.verticalCenter: parent.verticalCenter
             width: tag.width + 16; height: 22; radius: 11; color: Qt.alpha(dp.t.accent2, 0.18)
-            Txt { id: tag; anchors.centerIn: parent; text: qsTr("Pretend"); font.pixelSize: 11; color: dp.t.accent2 }
+            Txt { id: tag; anchors.centerIn: parent; text: qsTr("Pretend"); font.pixelSize: 12; color: dp.t.accent2 }
         }
         Drop {
             objectName: "devicepicker"
-            width: 260; implicitHeight: 30; size: 12; textColor: dp.t.text
+            width: 280; implicitHeight: 36; size: 13; textColor: dp.t.text
             model: dp.suitable.map((d) => d.name !== "" ? d.name + "  ·  " + d.model : d.title + "  ·  " + d.serial)
             currentIndex: dp.suitable.findIndex((d) => d.id === DeviceHub.current_id)
             onActivated: (i) => DeviceHub.select(dp.suitable[i].id)
