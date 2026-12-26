@@ -334,7 +334,7 @@ impl Default for Saved {
             start_in_tray: false,
             own_title_bar: true,
             link_lock_sound: true,
-            link_video_card: true,
+            link_video_card: false,
             link_pc_name: String::new(),
             welcome_done: false,
             sound_asked: false,
@@ -383,7 +383,7 @@ pub fn load(path: &Path) -> Saved {
     let start_in_tray = saved.get("start_in_tray").and_then(|v| v.as_bool()).unwrap_or(false);
     let own_title_bar = saved.get("own_title_bar").and_then(|v| v.as_bool()).unwrap_or(true);
     let link_lock_sound = saved.get("link_lock_sound").and_then(|v| v.as_bool()).unwrap_or(true);
-    let link_video_card = saved.get("link_video_card").and_then(|v| v.as_bool()).unwrap_or(true);
+    let link_video_card = saved.get("link_video_card").and_then(|v| v.as_bool()).unwrap_or(false);
     let link_pc_name = clean_pc_name(saved.get("link_pc_name").and_then(|v| v.as_str()).unwrap_or(""));
     Saved {
         theme: theme.into(),

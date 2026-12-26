@@ -2639,14 +2639,14 @@ mod tests {
         assert_eq!(s.follow_listening("speakers"), Some(0.9));
         // Also one that is neither picked nor the last one: standing in for
         // it twice mustn't make it louder.
-        s.follow_listening("quiet earbuds");
+        s.follow_listening("earbuds");
         s.mixer.you[0] = 0.1;
         for i in 0..50 {
             s.follow_listening(&format!("other{i}"));
             s.mixer.you[0] = 0.4;
         }
         assert!(s.listen_levels.len() <= LEVELS_KEPT && s.listen_levels.contains_key("phones"));
-        assert_eq!(s.listen().level(Some("quiet earbuds"), 0.9), 0.1);
+        assert_eq!(s.listen().level(Some("earbuds"), 0.9), 0.1);
         let path = tmpdir("levels").join("sound.json");
         store(&path, &s).unwrap();
         assert_eq!(load(&path), s);

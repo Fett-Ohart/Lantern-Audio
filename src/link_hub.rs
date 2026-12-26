@@ -603,7 +603,7 @@ impl qobject::LinkHub {
             )
         };
         // Muted as saved from the first moment, before its thread runs.
-        let start = Start { mutes: self.mutes(), video, card_on: self.rust().video_card.unwrap_or(true) };
+        let start = Start { mutes: self.mutes(), video, card_on: self.rust().video_card.unwrap_or(false) };
         match LinkLive::start_with(&crate::link_demo::this_pc_name(), &bind, lock, find_at, save_to, sound, start) {
             Ok(l) => {
                 *WATCHED.lock().unwrap_or_else(|e| e.into_inner()) = Some(l.watched());
