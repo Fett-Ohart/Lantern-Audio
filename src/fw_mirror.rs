@@ -9,7 +9,8 @@
 //! Only the mouse goes through, never a key: in Beacn's update window Escape
 //! means Continue.
 
-use std::ffi::{CStr, CString, c_char, c_int, c_long, c_uint, c_ulong, c_void};
+use std::ffi::{CString, c_char, c_int, c_long, c_uint, c_ulong, c_void};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 type Display = c_void;
@@ -66,6 +67,8 @@ api! {
         XPutImage(*mut Display, c_ulong, *mut c_void, *mut c_void, c_int, c_int, c_int, c_int, c_uint, c_uint) -> c_int;
         XDestroyImage(*mut c_void) -> c_int;
         XFlush(*mut Display) -> c_int;
+        XSetIOErrorHandler(Option<unsafe extern "C" fn(*mut Display) -> c_int>) -> *mut c_void;
+        XSetIOErrorExitHandler(*mut Display, Option<unsafe extern "C" fn(*mut Display, *mut c_void)>, *mut c_void);
         XSetErrorHandler(Option<unsafe extern "C" fn(*mut Display, *mut c_void) -> c_int>) -> *mut c_void;
     }
     c"libXcomposite.so.1" {
@@ -117,10 +120,36 @@ struct Message {
     data: [c_long; 5],
 }
 
-/// Xlib ends the whole program on any error, such as a window somebody else
-/// closed. Beacn's app may be writing then, so nothing here may end it.
-unsafe extern "C" fn carry_on(_: *mut Display, _: *mut c_void) -> c_int {
+/// Set when the window or a screen is gone, so that `Mirror` stops there and
+/// can be opened again. One mirror at a time is all there is.
+static LOST: AtomicBool = AtomicBool::new(false);
+
+/// XErrorEvent up to its error code.
+#[repr(C)]
+struct Mistake {
+    kind: c_int,
+    display: *mut Display,
+    resource: c_ulong,
+    serial: c_ulong,
+    code: u8,
+}
+
+// Xlib ends the whole program on any error, such as a window somebody else
+// closed or a screen that went away. Beacn's app may be writing then, and
+// this program has to stay to look after it.
+unsafe extern "C" fn carry_on(_: *mut Display, e: *mut c_void) -> c_int {
+    // SAFETY: Xlib hands over an XErrorEvent. 3 is BadWindow, 9 BadDrawable.
+    if !e.is_null() && matches!(unsafe { (*(e as *const Mistake)).code }, 3 | 9) {
+        LOST.store(true, Ordering::SeqCst);
+    }
     0
+}
+unsafe extern "C" fn screen_gone(_: *mut Display) -> c_int {
+    LOST.store(true, Ordering::SeqCst);
+    0
+}
+unsafe extern "C" fn stay(_: *mut Display, _: *mut c_void) {
+    LOST.store(true, Ordering::SeqCst);
 }
 
 pub struct Mirror {
@@ -155,7 +184,9 @@ impl Mirror {
         // SAFETY: plain Xlib calls on displays opened here; the pointers
         // handed in live for the call.
         unsafe {
+            LOST.store(false, Ordering::SeqCst);
             (api.XSetErrorHandler)(Some(carry_on));
+            (api.XSetIOErrorHandler)(Some(screen_gone));
             let inside = (api.XOpenDisplay)(hidden.as_ptr());
             if inside.is_null() {
                 return Err("the hidden screen didn't open".into());
@@ -164,6 +195,9 @@ impl Mirror {
             if outside.is_null() {
                 (api.XCloseDisplay)(inside);
                 return Err("the desktop's screen didn't open".into());
+            }
+            for d in [inside, outside] {
+                (api.XSetIOErrorExitHandler)(d, Some(stay), std::ptr::null_mut());
             }
             // Every window there keeps its whole picture (0: the screen still
             // draws them by itself). Beacn's app doesn't always paint again
@@ -186,6 +220,12 @@ impl Mirror {
         }
     }
 
+    /// The window was closed by force, or one of the screens is gone. This
+    /// mirror is of no more use then; another may be opened.
+    pub fn lost(&self) -> bool {
+        LOST.load(Ordering::SeqCst)
+    }
+
     pub fn title(&self, title: &str) {
         let t = CString::new(title).unwrap_or_default();
         // SAFETY: our own window; the text lives for the call.
@@ -199,6 +239,9 @@ impl Mirror {
     /// true when the person asked to close the window; it stays open.
     pub fn turn(&mut self) -> bool {
         let mut closing = false;
+        if self.lost() {
+            return false;
+        }
         // SAFETY: events are read into room for a whole XEvent and looked at
         // as the kind they say they are; pictures are freed after drawing.
         unsafe {

@@ -41,6 +41,24 @@ pub enum StartError {
     Launch(String),
 }
 
+/// Starts a program in a session of its own, away from the terminal Lantern
+/// Audio may have been started in: Ctrl+C there, or closing it, reaches every
+/// program of the terminal, and would end Beacn's app in the middle of an
+/// update.
+pub fn on_its_own(c: &mut Command) -> &mut Command {
+    use std::os::unix::process::CommandExt;
+    unsafe extern "C" {
+        fn setsid() -> i32;
+    }
+    // SAFETY: only `setsid`, which may be called between fork and exec.
+    unsafe {
+        c.pre_exec(|| {
+            setsid();
+            Ok(())
+        })
+    }
+}
+
 /// The hidden screen: an Xvfb that only this session uses.
 struct HiddenScreen {
     child: Child,
@@ -88,7 +106,7 @@ impl HiddenScreen {
         if let Some(libs) = &screen.libs {
             cmd.env("LD_LIBRARY_PATH", libs);
         }
-        let mut child = cmd
+        let mut child = on_its_own(&mut cmd)
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", work.join("darling-home"))
             .stdin(Stdio::null())
@@ -157,8 +175,7 @@ impl HiddenSession {
         let mut session = HiddenSession { darling, work: work.to_path_buf(), app: None, screen: Some(screen), writing };
         let log = fs::File::create(work.join("darling.log")).map_err(|e| StartError::Launch(e.to_string()))?;
         let log2 = log.try_clone().map_err(|e| StartError::Launch(e.to_string()))?;
-        let child = session
-            .command()
+        let child = on_its_own(&mut session.command())
             .arg(program)
             .stdin(Stdio::null())
             .stdout(log)
@@ -312,6 +329,19 @@ fn stop_leftovers(prefix: &Path) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ctrl+C goes to the whole group of a terminal's programs.
+    #[test]
+    fn a_program_on_its_own_isnt_in_our_group() {
+        let mut c = on_its_own(Command::new("sleep").arg("30")).spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        let stat = fs::read_to_string(format!("/proc/{}/stat", c.id())).unwrap();
+        let after: Vec<&str> = stat.rsplit(')').next().unwrap().split_whitespace().collect();
+        // After the name: state, parent, group, session.
+        assert_eq!((after[2], after[3]), (c.id().to_string().as_str(), c.id().to_string().as_str()));
+        let _ = c.kill();
+        let _ = c.wait();
+    }
 
     #[test]
     fn a_kit_without_darling_is_refused() {

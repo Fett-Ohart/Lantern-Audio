@@ -28,8 +28,9 @@ use crate::fw_mirror::Mirror;
 use crate::fw_update::{self, Download, Driver, DriverEnd, DriverEnv, Fail, Job, Outcome, Progress, SeenAfter, Step, Target};
 use crate::{devices, firmware_news, updater_look};
 use anyhow::{Context, Result, bail};
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -54,6 +55,11 @@ struct Found {
     model: String,
     serial: String,
     firmware: String,
+}
+
+/// Prints a line; a terminal that is gone doesn't matter.
+fn say(line: &str) {
+    let _ = writeln!(std::io::stdout(), "{line}");
 }
 
 fn read_all() -> Vec<Result<Found, String>> {
@@ -94,18 +100,39 @@ fn choose(found: &[Result<Found, String>], way: Way) -> Result<(Found, DeviceKin
 /// Beacn's app starts and after it has ended.
 struct Again;
 
-impl SeenAfter for Again {
-    fn wait_for(&self, serial: &str, _: &str, timeout: Duration, cancelled: &dyn Fn() -> bool) -> Option<String> {
-        let from = Instant::now();
-        loop {
-            if let Some(d) = read_all().into_iter().flatten().find(|d| d.serial == serial) {
-                return Some(d.firmware);
-            }
-            if cancelled() || from.elapsed() > timeout {
-                return None;
-            }
-            std::thread::sleep(Duration::from_secs(2));
+/// A device may still answer with its old firmware for a moment before it
+/// restarts into the new one, so the old version counts only after this.
+const STILL_OLD: Duration = Duration::from_secs(45);
+
+/// Waits until `read` finds the device with another firmware than `before`.
+/// The old one is only believed once `still_old` is over.
+fn wait_new(read: &dyn Fn() -> Vec<Result<Found, String>>, serial: &str, before: &str, still_old: Duration, timeout: Duration, pause: Duration, cancelled: &dyn Fn() -> bool) -> Option<String> {
+    let from = Instant::now();
+    loop {
+        let now = read().into_iter().flatten().find(|d| d.serial == serial).map(|d| d.firmware);
+        match now {
+            Some(v) if v != before || from.elapsed() >= still_old => return Some(v),
+            _ if cancelled() || from.elapsed() > timeout => return now,
+            _ => std::thread::sleep(pause),
         }
+    }
+}
+
+/// What can be said of the device once everything is over.
+fn state_of(found: &[Result<Found, String>], serial: &str) -> String {
+    if let Some(d) = found.iter().flatten().find(|d| d.serial == serial) {
+        return d.firmware.clone();
+    }
+    match found.iter().find_map(|d| d.as_ref().err()) {
+        Some(e) => format!("a Beacn device is there but can't be read: {e}"),
+        None if found.is_empty() => "no Beacn device is there".into(),
+        None => "another Beacn device is there, not this one".into(),
+    }
+}
+
+impl SeenAfter for Again {
+    fn wait_for(&self, serial: &str, before: &str, timeout: Duration, cancelled: &dyn Fn() -> bool) -> Option<String> {
+        wait_new(&read_all, serial, before, STILL_OLD, timeout, Duration::from_secs(2), cancelled)
     }
     fn present(&self, serial: &str) -> bool {
         read_all().iter().flatten().any(|d| d.serial == serial)
@@ -121,6 +148,8 @@ impl SeenAfter for Again {
 struct ByHand {
     folder: PathBuf,
     way: Way,
+    /// How Beacn's app ended, for the report.
+    ended: Arc<Mutex<String>>,
 }
 
 impl Driver for ByHand {
@@ -139,10 +168,14 @@ impl Driver for ByHand {
         if self.way == Way::Update {
             ui.step(Step::Update);
         }
-        let mut session = HiddenSession::start_sized(env.kit, env.work, &env.app.join("Contents/MacOS").join(exe), env.writing.clone(), SCREEN)
-            .map_err(|e| Some(Fail::Helper(format!("{e:?}"))))?;
+        let mut session = HiddenSession::start_sized(env.kit, env.work, &env.app.join("Contents/MacOS").join(exe), env.writing.clone(), SCREEN).map_err(|e| {
+            // It didn't start, so nothing was begun.
+            env.writing.store(false, Ordering::SeqCst);
+            Some(Fail::Helper(format!("{e:?}")))
+        })?;
+        let from = Instant::now();
         let mut mirror = match Mirror::open(session.display(), SCREEN, TITLE) {
-            Ok(m) => m,
+            Ok(m) => Some(m),
             Err(e) => {
                 // Nobody has seen the app yet, so nobody pressed anything.
                 env.writing.store(false, Ordering::SeqCst);
@@ -151,22 +184,33 @@ impl Driver for ByHand {
             }
         };
         let mut looked = Instant::now();
-        loop {
-            let closing = mirror.turn();
+        let how = loop {
+            let closing = mirror.as_mut().is_some_and(Mirror::turn);
             if closing && self.way == Way::Look || ui.cancelled() {
-                break; // never in an update: `Watch` refuses to cancel there
+                break "The window was closed"; // never in an update: `Watch` refuses to cancel there
             }
-            if closing {
-                mirror.title("This window stays open until the update is over. Say so in the chat.");
+            if let (true, Some(m)) = (closing, &mirror) {
+                m.title("This window stays open until the update is over. Say so in the chat.");
             }
             if looked.elapsed() > Duration::from_millis(500) {
                 looked = Instant::now();
-                if !session.running() || self.folder.join(FINISHED).exists() {
-                    break;
+                if !session.running() {
+                    break "Beacn's app ended by itself";
+                }
+                if self.folder.join(FINISHED).exists() {
+                    break "The person said it was over";
+                }
+                // Closed by force, or the desktop's screen restarted: the app
+                // goes on, so show it again as soon as that works.
+                if mirror.as_ref().is_none_or(Mirror::lost) {
+                    drop(mirror.take());
+                    mirror = Mirror::open(session.display(), SCREEN, TITLE).ok();
                 }
             }
             std::thread::sleep(Duration::from_millis(8));
-        }
+        };
+        let secs = from.elapsed().as_secs();
+        *self.ended.lock().unwrap_or_else(|p| p.into_inner()) = format!("{how} after {secs} seconds.");
         // It holds on to the hidden screen, which goes next.
         drop(mirror);
         // The app has ended, or the person said the update is over.
@@ -175,18 +219,24 @@ impl Driver for ByHand {
         if let Err(e) = fw_update::keep_log(&env.work.join("darling.log"), &self.folder, std::slice::from_ref(&env.target.serial)) {
             log::warn!("couldn't keep the log: {e}");
         }
+        if how == "Beacn's app ended by itself" && secs < 10 {
+            return Err(Some(Fail::Helper(format!("Beacn's app closed after {secs} seconds"))));
+        }
         Ok(if self.way == Way::Update { DriverEnd::Updated } else { DriverEnd::UpToDate })
     }
 }
 
 struct Say {
     stop: Arc<AtomicBool>,
-    way: Way,
+    began: Arc<AtomicBool>,
 }
 
 impl Progress for Say {
     fn step(&self, step: Step) {
-        println!("{}", match step {
+        if step == Step::Update {
+            self.began.store(true, Ordering::SeqCst);
+        }
+        say(match step {
             Step::Ready | Step::Backup => "Getting ready",
             Step::Helper => "Unpacking our helper",
             Step::Download => "Downloading Beacn's app from Beacn",
@@ -222,20 +272,32 @@ pub fn run() -> Result<()> {
     if let Err(e) = Mirror::possible() {
         bail!("Beacn's app can't be shown here: {e}.");
     }
+    // Before any device is opened: Beacn's app of an earlier run may still be
+    // at work, if this program was ended by force.
+    let work = fw_update::cache_dir().join("lantern-audio/firmware-update/darling-prefix");
+    if !crate::fw_darling::session_processes(&work).is_empty() {
+        bail!("Beacn's app from an earlier run is still open. Don't unplug the device, and don't start this again.");
+    }
+    // Held to the end, so that neither Lantern Audio nor a second one of
+    // these starts meanwhile and talks to the device.
+    let place = crate::app_instance::claim(&crate::app_instance::socket_path()).context("Keeping Lantern Audio closed meanwhile")?;
+    crate::app_instance::serve(place, |_| {}, |_, _| "no A Beacn device is being updated.".into());
     let Some(_mode) = crate::firmware_switch::ModeFlag::take() else { bail!("A firmware job is running.") };
     let (device, kind) = choose(&read_all(), way).map_err(|e| anyhow::anyhow!(e))?;
-    println!("{}, firmware {}", kind.label(), device.firmware);
+    say(&format!("{}, firmware {}", kind.label(), device.firmware));
+    let began = Arc::new(AtomicBool::new(false));
 
     let stop = Arc::new(AtomicBool::new(false));
     {
-        let stop = stop.clone();
+        let (stop, began) = (stop.clone(), began.clone());
         ctrlc::set_handler(move || {
-            if way == Way::Update {
-                println!("\nBeacn's app may be writing, so this doesn't stop it. Close Beacn's app when the update is over.");
+            if began.load(Ordering::SeqCst) {
+                say("\nBeacn's app may be writing, so this doesn't stop it. Close Beacn's app when the update is over.");
             }
             stop.store(true, Ordering::SeqCst);
         })?;
     }
+    let ended_how = Arc::new(Mutex::new(String::new()));
     let job = Job {
         target: Target { device_id: "by-hand".into(), kind, serial: device.serial.clone(), firmware: device.firmware.clone() },
         cache: fw_update::cache_dir(),
@@ -243,7 +305,7 @@ pub fn run() -> Result<()> {
         installer: fw_update::BEACN_MAC_INSTALLER,
         own_installer: None,
         fetcher: Box::new(updater_look::LocalKit(kit)),
-        driver: Box::new(ByHand { folder: folder.clone(), way }),
+        driver: Box::new(ByHand { folder: folder.clone(), way, ended: ended_how.clone() }),
         seen: Box::new(Again),
         backup: match way {
             Way::Look => fw_update::BeforeUpdate::Skip(fw_update::SkipBackup::look_only()),
@@ -257,15 +319,22 @@ pub fn run() -> Result<()> {
         log_dir: None, // the driver keeps it, however this ends
         keep_awake: true,
     };
-    let outcome = fw_update::run(job, &Say { stop, way });
+    let outcome = fw_update::run(job, &Say { stop, began });
     let ended = match (&outcome, way) {
         (Outcome::UpToDate, Way::Look) => "Beacn's app was open and could only look.".to_string(),
         (o, _) => format!("{} ({o:?})", o.message(kind.label())),
     };
-    let now = Again.wait_for(&device.serial, "", Duration::from_secs(20), &|| false).unwrap_or_else(|| "can't be read right now".into());
-    let text = format!("Lantern Audio {}, updater by hand, {way:?}\n{}\nFirmware before: {}\nFirmware now: {now}\n{ended}\n", crate::version_text(), kind.label(), device.firmware).replace(&device.serial, "(serial)");
+    let how = ended_how.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    let text = format!(
+        "Lantern Audio {}, updater by hand, {way:?}\n{}\nFirmware before: {}\nFirmware now: {}\n{how}\n{ended}\n",
+        crate::version_text(),
+        kind.label(),
+        device.firmware,
+        state_of(&read_all(), &device.serial),
+    )
+    .replace(&device.serial, "(serial)");
     write_report(&folder, &text)?;
-    println!("\n{text}");
+    say(&format!("\n{text}"));
     Ok(())
 }
 
@@ -310,6 +379,29 @@ mod tests {
         assert!(choose(&[dev(mic, "1.3.2.199")], Way::Look).is_ok());
     }
 
+    /// The old version isn't believed at once, a restart in between doesn't
+    /// matter, and what is there at the end is said as it is.
+    #[test]
+    fn a_device_slow_to_come_back_is_waited_for() {
+        let mix = "Beacn Mix";
+        let ms = Duration::from_millis;
+        let go = |answers: Vec<Vec<Result<Found, String>>>, still: u64| {
+            let left = std::cell::RefCell::new(answers);
+            let read = move || {
+                let mut l = left.borrow_mut();
+                if l.len() > 1 { l.remove(0) } else { l[0].clone() }
+            };
+            wait_new(&read, "s", "1.0.0.1", ms(still), ms(200), ms(1), &|| false)
+        };
+        let old = || vec![dev(mix, "1.0.0.1")];
+        assert_eq!(go(vec![old(), vec![], vec![Err("busy".into())], vec![dev(mix, "2.0.0.0")]], 10_000).as_deref(), Some("2.0.0.0"));
+        assert_eq!(go(vec![old()], 20).as_deref(), Some("1.0.0.1"), "it stayed old");
+        assert_eq!(go(vec![old(), vec![]], 10_000), None, "gone for good");
+        assert_eq!(state_of(&old(), "s"), "1.0.0.1");
+        assert!(state_of(&[Err("busy".into())], "s").contains("can't be read: busy"));
+        assert!(state_of(&[], "s").contains("no Beacn"));
+    }
+
     /// The wrong kit for a run starts nothing: the lock belongs to a look,
     /// and a kit without it to an update.
     #[test]
@@ -328,7 +420,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let target = Target { device_id: "x".into(), kind: DeviceKind::Mix, serial: "s".into(), firmware: "1.0.0.1".into() };
         let env = DriverEnv { work: &dir, kit: &dir, app: &dir, target: &target, seen: &Again, writing: Arc::default() };
-        let mut d = ByHand { folder: dir.clone(), way: Way::Look };
+        let mut d = ByHand { folder: dir.clone(), way: Way::Look, ended: Arc::default() };
         assert!(matches!(d.run(&env, &Quiet), Err(Some(Fail::Helper(_)))));
         std::fs::remove_dir_all(&dir).unwrap();
     }
