@@ -19,7 +19,7 @@ mkdir -p lang assets/lang
 for ts in lang/*.ts ${new:-}; do
     [ "$ts" = 'lang/*.ts' ] && continue
     code=$(basename "$ts" .ts)
-    "$qt/lupdate" -silent -no-obsolete -locations none $(ls qml/*.qml qml/style/*.qml | grep -v SelfTest) "$work/rust_texts.js" -source-language en -target-language "$code" -ts "$ts"
+    "$qt/lupdate" -silent -no-obsolete -locations none $(ls qml/*.qml qml/style/*.qml qml/easy/*.qml | grep -v SelfTest) "$work/rust_texts.js" -source-language en -target-language "$code" -ts "$ts"
     [ "$code" = en ] && continue
     "$qt/lrelease" -silent "$ts" -qm "assets/lang/$code.qm"
     echo "$code: $(grep -c '<translation type="unfinished"' "$ts" || true) of $(grep -c '<message' "$ts") left to translate"

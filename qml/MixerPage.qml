@@ -127,7 +127,7 @@ Flickable {
                     objectName: "listengone"
                     // Lantern plays elsewhere, or nowhere, while the picked one is away.
                     readonly property bool away: !page.demo && (SoundHub.listen_gone || SoundHub.listen_instead)
-                    width: 200; elide: Text.ElideRight; font.pixelSize: 12; font.weight: Font.DemiBold; color: away ? page.t.danger : page.t.dim
+                    width: 200; fontSizeMode: Text.HorizontalFit; minimumPixelSize: 9; font.pixelSize: 12; font.weight: Font.DemiBold; color: away ? page.t.danger : page.t.dim
                     text: !away ? qsTr("You hear everything on") : SoundHub.listen_gone ? qsTr("Silent until it's back") : qsTr("Yours is gone, so here")
                 }
                 ListenPick { id: listenPick; objectName: "listening"; demo: page.demo; width: 200 }
@@ -279,7 +279,7 @@ Flickable {
             x: appsCard.width + 12; width: parent.width - x; height: parent.height
             readonly property var chansHere: page.order.filter((i) => i > 0 && !MixState.gone[i])
             readonly property real cell: (width - 176) / Math.max(1, chansHere.length)
-            Txt { x: 20; y: 16; text: qsTr("Who hears what"); font.pixelSize: 16; font.weight: Font.Bold }
+            Txt { x: 20; y: 16; width: 134; fontSizeMode: Text.HorizontalFit; minimumPixelSize: 11; text: qsTr("Who hears what"); font.pixelSize: 16; font.weight: Font.Bold }
             Row {
                 x: 160; y: 20
                 Repeater {

@@ -157,6 +157,6 @@ Rectangle {
             onClicked: rail.picked(8)
         }
         Txt { objectName: "demobadge"; visible: rail.demo; width: parent.width; leftPadding: rail.wide ? 12 : 0; horizontalAlignment: rail.wide ? Text.AlignLeft : Text.AlignHCenter
-            text: rail.wide ? qsTr("Pretend sound and gear") : qsTr("Demo"); font.pixelSize: 12; font.weight: Font.DemiBold; color: rail.t.accent2; elide: Text.ElideRight }
+            text: rail.wide ? qsTr("Pretend sound and gear") : qsTr("Demo"); font.pixelSize: 12; font.weight: Font.DemiBold; color: rail.t.accent2; wrapMode: Text.WordWrap }
     }
 }
