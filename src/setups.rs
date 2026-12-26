@@ -49,6 +49,13 @@ fn whole(now: &Mixer, kept: &Value) -> Mixer {
     m
 }
 
+/// Whether others hear this channel in a mix (1 the stream, 2 voice chat),
+/// whatever Main Out does.
+fn heard_in(m: &Mixer, mix: usize, ch: usize) -> bool {
+    let off = |i: usize| m.quiet[ch].as_bytes().get(i) == Some(&b'1');
+    m.routed(mix, ch) && !m.stream_muted[ch] && !off(0) && !off(mix)
+}
+
 impl Setups {
     pub fn from_json(v: &Value) -> Self {
         let mut s = Setups::default();
@@ -146,8 +153,10 @@ impl Setups {
                     to.replace_range(ch - 1..ch, &r[ch - 1..ch]);
                 }
             }
-            if from.iter().any(|c| !m.on_stream(*c)) {
-                m.routes[1].replace_range(ch - 1..ch, "0");
+            for mix in [1, 2] {
+                if from.iter().any(|c| !heard_in(&m, mix, *c)) {
+                    m.routes[mix].replace_range(ch - 1..ch, "0");
+                }
             }
             *kept = part(&m);
         }
@@ -160,15 +169,11 @@ impl Setups {
     pub fn leaks(&self, now: &Mixer, going: &[usize], back: &[usize]) -> Option<usize> {
         let here = |c: &usize| (!now.gone[*c] || back.contains(c)) && !going.contains(c);
         let to = [6].into_iter().chain(2..now.gone.len()).find(here)?;
-        let hears = |m: &Mixer, mix: usize, ch: usize| {
-            let off = |i: usize| m.quiet[ch].as_bytes().get(i) == Some(&b'1');
-            m.routed(mix, ch) && !m.stream_muted[ch] && !off(0) && !off(mix)
-        };
         let others = self.list.iter().filter(|(n, _)| *n != self.active());
         let gone = |c: &&usize| (2..now.gone.len()).contains(*c) && !now.gone[**c];
         others
             .map(|(_, kept)| whole(now, kept))
-            .any(|m| going.iter().filter(gone).any(|c| [1, 2].iter().any(|x| hears(&m, *x, to) && !hears(&m, *x, *c))))
+            .any(|m| going.iter().filter(gone).any(|c| [1, 2].iter().any(|x| heard_in(&m, *x, to) && !heard_in(&m, *x, *c))))
             .then_some(to)
     }
 

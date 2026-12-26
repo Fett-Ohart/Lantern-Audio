@@ -16,8 +16,8 @@ to turn things up and down, with everything else one press away.
 > many PCs. If that happened to you, the 0.1.1 page says how to get your sound
 > back.
 
-It comes with **Lantern Link**, our own product for sending sound and video
-privately between your PCs, built right into the app with nothing extra to
+It comes with **Lantern Link**, our own product for sending sound, video and
+files privately between your PCs, built right into the app with nothing extra to
 install on Linux.
 
 > **Unofficial.** Lantern Audio is an independent project. It is not made by,
@@ -56,8 +56,9 @@ install on Linux.
   (not when you log out), and the next start tells you if it's still muted.
 - **A mixer that starts small:** Main Out, System, Mic and Game. Add a
   channel when you want one (a name, then the apps or the input for it), up to
-  nine in all, drag them into any order, and take them away again. Updating
-  keeps every channel you have.
+  nine in all, drag them into any order, and take them away again.
+  Lantern asks first if a channel's apps would then be heard by your stream or
+  voice chat. Updating keeps every channel you have.
 - **See which app is making the sound:** every app in the list has a bar that
   moves with it, next to its own loudness and mute. Your computer remembers
   those for the app; the channel's fader comes on top.

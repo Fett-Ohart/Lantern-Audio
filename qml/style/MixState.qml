@@ -152,6 +152,7 @@ QtObject {
     // there stays private here, in every setup.
     function addChannel(name, slot, from) {
         const heard = (from || []).every((c) => routed(1, c) && !mutedIn(c, "stream") && !isQuiet(c, 1))
+        const chat = (from || []).every((c) => routed(2, c) && !mutedIn(c, "stream") && !isQuiet(c, 2))
         const made = slot > 1 ? slot : freshPlace
         if (made < 0) return -1
         const fresh = made !== slot
@@ -166,6 +167,7 @@ QtObject {
             pretendApps = pretendApps.map((a) => a.channel === made ? Object.assign({}, a, { channel: 6 }) : a)
         }
         if (!heard) setRouted(1, made, false)
+        if (!chat) setRouted(2, made, false)
         rename(made, name)
         // Last in the row, on the screen and on the knobs.
         order = order.filter((c) => c !== made).concat([made])
