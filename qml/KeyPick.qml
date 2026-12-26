@@ -11,7 +11,9 @@ Column {
     id: kp
     property string action: ""         // which shortcut, by its id
     property string what: ""           // what it does, for screen readers
-    readonly property string how: ShortcutKeys.state
+    property string how: ShortcutKeys.state
+    // Every key we hold is let go while one is picked, or a used one would act.
+    property var listen: (on) => ShortcutKeys.listen(on)
     readonly property var mine: { try { return JSON.parse(ShortcutKeys.keys_json).find((k) => k.id === kp.action) || {} } catch (e) { return {} } }
     property bool catching: false
     property bool soon: false          // switched on just now, to pick a key
@@ -26,11 +28,11 @@ Column {
 
     function begin() {
         wrong = ""; cant = false
-        if (how === "own") { ShortcutKeys.listen(false); catching = true; catcher.forceActiveFocus() }
+        if (how === "own") { catching = true; catcher.forceActiveFocus(); listen(false) }   // (in this order: another one still waiting takes them back when it loses the focus)
         else if (how === "on") cant = !ShortcutKeys.change_keys()
         else { soon = true; asked = true; Window.window.setShortcutKeys(true) }   // (off until now)
     }
-    function end() { if (!catching) return; catching = false; ShortcutKeys.listen(true) }
+    function end() { if (!catching) return; catching = false; listen(true) }
     onHowChanged: if (soon && how !== "asking") { soon = false; if (how === "own") begin() }
     onVisibleChanged: if (!visible) end()
     Component.onDestruction: end()
@@ -49,7 +51,7 @@ Column {
             if (e.key === Qt.Key_Escape && e.modifiers === Qt.NoModifier) { kp.end(); pick.forceActiveFocus(); return }
             kp.wrong = ShortcutKeys.pick_key(kp.action, e.key, e.nativeScanCode, e.modifiers)
             if (kp.wrong === "") { kp.end(); pick.forceActiveFocus() }
-            else ShortcutKeys.listen(false)
+            else kp.listen(false)
         }
     }
     Flow {

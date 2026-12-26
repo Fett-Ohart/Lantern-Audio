@@ -56,6 +56,16 @@
     <modalias>usb:v33AEp*</modalias>
   </provides>
   <releases>
+    <release version="1.0.0" date="2026-12-26">
+      <description>
+        <p>
+          A whole new look: Simple for turning things up and down, and
+          everything else one press away. One choice for how everything
+          sounds to you, a 30-second mic check, keys for muting your mic,
+          and Lantern Link shows screens and cameras and sends files.
+        </p>
+      </description>
+    </release>
     <release version="0.9.0" date="2026-12-26">
       <description>
         <p>

@@ -153,9 +153,11 @@ Flickable {
                     onToggled: (v) => SoundHub.set_enabled_by_user(v) }
                 Column {
                     objectName: "easysound:restart"
-                    visible: SoundHub.state === "restart" || SoundHub.state === "restarting" || SoundHub.rename_pending || SoundHub.update_pending
+                    visible: SoundHub.state === "restart" || SoundHub.state === "restarting" || SoundHub.name_waits || SoundHub.channel_waits || SoundHub.update_pending
                     width: parent.width; spacing: Look.px(8)
-                    EasyText { width: parent.width; wrapMode: Text.WordWrap; strong: true; text: SoundHub.state === "restarting" ? qsTr("Restarting your computer's sound…") : qsTr("One step left: your computer's sound needs a quick restart. Everything goes quiet for a second or two.") }
+                    EasyText { width: parent.width; wrapMode: Text.WordWrap; strong: true; text: SoundHub.state === "restarting" ? qsTr("Restarting your computer's sound…")
+                        : SoundHub.state === "on" && !SoundHub.channel_waits && !SoundHub.update_pending ? qsTr("Your lanterns already work. Other programs show their new names after a quick restart of the sound, or the next time you log in.")
+                        : qsTr("One step left: your computer's sound needs a quick restart. Everything goes quiet for a second or two.") }
                     EasyButton { objectName: "easysound:restart:now"; visible: SoundHub.state !== "restarting"; kind: "main"; text: qsTr("Restart sound now"); onClicked: SoundHub.restart_sound() }
                 }
                 EasySwitch { objectName: "easysound:out"; visible: SoundHub.enabled; width: parent.width; enabled: !MixState.gone[6]; text: qsTr("New apps play through Lantern by themselves"); checked: SoundHub.default_outputs; onToggled: (v) => SoundHub.set_default_outputs_by_user(v) }
@@ -187,7 +189,7 @@ Flickable {
             EasySwitch { objectName: "easydemo"; width: parent.width; text: qsTr("Just try it out, with pretend sound and gear"); checked: page.demo; onToggled: (v) => page.demoToggled(v) }
             Flow {
                 width: parent.width; spacing: Look.px(12)
-                EasyFit { height: Math.max(Look.px(40), implicitHeight); verticalAlignment: Text.AlignVCenter; most: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim; text: qsTr("Looking for shortcut keys, the title bar or another setting?") }
+                EasyFit { height: Math.max(Look.px(40), implicitHeight); verticalAlignment: Text.AlignVCenter; most: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim; text: qsTr("Looking for the title bar or another setting?") }
                 EasyButton { objectName: "easysettings:more"; text: qsTr("Open it in Advanced"); onClicked: page.advanced() }
             }
         }

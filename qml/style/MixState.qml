@@ -139,14 +139,16 @@ QtObject {
     // parts in another order, so the extras are compared one by one.)
     function untouchedLevel(i) { const v = chans.get(i).you; return Math.abs(v - firstLevels[i]) <= 0.005 || v >= 0.995 }
     function plainExtras(i) { const p = plainFx().ch[i], f = fx.ch[i]; return !p || !f || Object.keys(p).every((k) => JSON.stringify(f[k]) === JSON.stringify(p[k])) }
-    function touched(i) { return !untouchedLevel(i) || chans.get(i).name !== factory[i] || inputOf(i) !== "" || !plainExtras(i) }
+    function touched(i) { return i > 1 && (!untouchedLevel(i) || chans.get(i).name !== factory[i] || inputOf(i) !== "" || !plainExtras(i)) }
     // Where a new one goes: a place nobody has used yet, if there is one.
     readonly property int freshPlace: ({ n: names, f: fx, v: ([7, 8, 4, 3, 2, 5, 6].find((i) => gone[i] && !touched(i)) ?? [7, 8, 4, 3, 2, 5, 6].find((i) => gone[i])) ?? -1 }).v
     // Make one. `slot` is a ready one's number, or -1 for a new one, which
     // starts plain in the place least likely to be missed. Gives its number,
     // or -1 when all nine are there.
-    // `heard`: whether the stream hears a new one.
-    function addChannel(name, slot, heard) {
+    // `from`: the channels its apps play in now. What the stream doesn't hear
+    // there stays private here, in every setup.
+    function addChannel(name, slot, from) {
+        const heard = (from || []).every((c) => routed(1, c) && !mutedIn(c, "stream") && !isQuiet(c, 1))
         const made = slot > 1 ? slot : freshPlace
         if (made < 0) return -1
         const fresh = made !== slot
@@ -155,11 +157,12 @@ QtObject {
             for (const k in plain) chans.setProperty(made, k, plain[k])
             const q = quiet.slice(); q[made] = "0000"; quiet = q
             const f = JSON.parse(JSON.stringify(fx)); f.ch[made] = plainFx().ch[made]; fx = f
-            for (let r = 0; r < routes.count; r++) setRouted(r, made, r === 0 || r === 1 && heard !== false)
+            for (let r = 0; r < routes.count; r++) setRouted(r, made, r < 2)
             if (inputOf(made) !== "") SoundHub.pick_input(made, "")
             SoundHub.forget_apps_of(made)
             pretendApps = pretendApps.map((a) => a.channel === made ? Object.assign({}, a, { channel: 6 }) : a)
         }
+        if (!heard) setRouted(1, made, false)
         rename(made, name)
         // Last in the row, on the screen and on the knobs.
         order = order.filter((c) => c !== made).concat([made])
@@ -168,6 +171,7 @@ QtObject {
         // At once, so an app can move there right after this.
         sender.stop()
         SoundHub.update_mixer(JSON.stringify(snapshot()))
+        SoundHub.channel_added(made, fresh, (from || []).join())
         return made
     }
     // Back to what a new person has; the rest can be added again.

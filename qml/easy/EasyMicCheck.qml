@@ -13,6 +13,8 @@ Popup {
     id: p
     property var state_: null          // the EasyMicState
     property real level: -1            // as the meters give it: 0 = -60 dB, 1 = full
+    property bool heard_: true         // apps, and so Lantern, hear this mic
+    property bool other: false         // they hear another one, and can change to this one
     property bool onScreen: true
     signal kept()
     readonly property bool demo: DeviceHub.current_id.indexOf("demo:") === 0
@@ -48,6 +50,7 @@ Popup {
 
     function start() {
         if (state_.ownMuted) { fail(qsTr("Your mic is muted. Unmute it and try again.")); return }
+        if (!heard_) { fail(other ? qsTr("Your apps hear the other mic right now, so I can't listen to this one. Close this, press \"Let them hear this one\", then try again.") : qsTr("I can't listen to this mic right now. Unplug it, plug it in again, and try once more.")); return }
         heard = { quiet: [], type: [], talk: [] }
         device = DeviceHub.current_id
         change("gate.on", 0); change("suppressor.on", 0)

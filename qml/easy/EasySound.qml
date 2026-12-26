@@ -413,12 +413,21 @@ Flickable {
                                 onMoved: (v) => mixer_.setAppVolume(app, v)
                                 onMuteFlipped: mixer_.setAppMuted(app, !app.muted)
                                 EasyDrop {
+                                    objectName: "easyrow:" + appRow.app.name + ":place"
                                     width: Look.px(200); implicitHeight: Look.px(40)
                                     Accessible.name: qsTr("The lantern %1 is on").arg(appRow.app.name)
                                     model: mixer_.places.map((p) => qsTr("In %1").arg(p.name))
                                     function at() { return model === undefined ? -1 : mixer_.places.findIndex((p) => p.i === appRow.app.channel) }
                                     currentIndex: at()
-                                    onActivated: (i) => { mixer_.moveApp(appRow.app, mixer_.places[i].i); currentIndex = Qt.binding(at) }
+                                    // (Another app can have this row by the time one is picked.)
+                                    property string openedFor: ""
+                                    popup.onAboutToShow: openedFor = appRow.app.key
+                                    onActivated: (i) => {
+                                        const other = openedFor !== "" && openedFor !== appRow.app.key
+                                        openedFor = ""
+                                        if (!other && mixer_.places[i]) mixer_.moveApp(appRow.app, mixer_.places[i].i)
+                                        currentIndex = Qt.binding(at)
+                                    }
                                 }
                             }
                         }

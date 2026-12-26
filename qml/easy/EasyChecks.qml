@@ -159,6 +159,11 @@ Item {
         })
         wait()
         st.shot("easy-check-start", true)
+        s(() => {
+            const a = chk(); a.heard_ = false; a.other = true; a.start()
+            ok("a mic nobody hears isn't checked", a.step === "problem" && a.trouble.indexOf("Let them hear this one") > 0 && DeviceHub.value("gate.on") === 1, a.step + a.trouble)
+            a.heard_ = true; a.other = false; a.begin()
+        })
         s(() => { inChk("check:next").clicked(); ok("it listens without the gate", chk().step === "quiet" && DeviceHub.value("gate.on") === 0 && DeviceHub.value("suppressor.on") === 0) })
         st.waitFor("Simple: then typing", () => chk().step === "type", () => chk().step + chk().trouble)
         st.shot("easy-check-typing", true)
@@ -227,7 +232,7 @@ Item {
             click(find("easymute:3")); ok("Muted brings it back to you", m.hears(3, "you") && !m.hears(3, "stream"))
             click(find("easywho:3:stream")); ok("both hear it again", m.hears(3, "you") && m.hears(3, "stream"))
             MixState.setRouted(1, 3, false); ok("a box unticked in Advanced shows", !m.look(3).stream); click(find("easywho:3:stream")); ok("and the button ticks it", MixState.routed(1, 3))
-            ok("friendly names", m.nameOf(2) === "Friends" && m.nameOf(5) === "Games")
+            ok("lanterns have their own names", m.nameOf(2) === "Chat" && m.nameOf(5) === "Game" && m.nameOf(6) === "Everything else")
             MixState.rename(2, "Buddies"); ok("own names stay", m.nameOf(2) === "Buddies")
             click(find("easyapp:Steam")); ok("an app opens its panel", page.openKey === "Steam", page.openKey)
             const at = () => m.apps.find((a) => a.name === "Steam")
@@ -261,6 +266,9 @@ Item {
             const m = find("easysoundpage").mixer, v = ch(4, "you"); find("easyrow:4:volume").forceActiveFocus(); d.key(Qt.Key_Left); ok("the list moves the same sound", near(ch(4, "you"), v - 0.02, 1e-3))
             click(find("easyrow:4:mute")); ok("the list mutes", m.look(4).muted); click(find("easyrow:4:mute"))
             const a = find("easyrow:Steam:volume"); a.forceActiveFocus(); d.key(Qt.Key_Left); ok("an app keeps the keyboard while it changes", win.activeFocusItem === a)
+            const box = find("easyrow:Steam:place"), on = () => m.apps.find((x) => x.name === "Steam").channel, was = on(), to = m.places.findIndex((q) => q.i !== was)
+            box.openedFor = "another app"; box.activated(to); ok("another app in the row by then isn't moved", on() === was && box.currentIndex === m.places.findIndex((q) => q.i === was), on())
+            box.activated(to); ok("the list moves an app", on() === m.places[to].i, on()); m.moveApp(m.apps.find((x) => x.name === "Steam"), was)
             win.saved.easy_list = false; win.easyPage = 1
         })
         wait()
@@ -283,6 +291,13 @@ Item {
             find("easylogin").activated(1); ok("starts with the computer", win.saved.start_at_login === true && find("easylogin").currentIndex === 1); find("easylogin").activated(0); ok("and not", win.saved.start_at_login === false)
             click(find("easyreport")); ok("a report can be made", st.shown(find("easyreportbox")) && find("easyreportbox").report.indexOf("Lantern Audio") === 0)
             click(find("easysettings:more")); ok("the rest is in Advanced", !win.simple && win.page === 6); win.showView(false)
+            // Two keys being set one after the other: ours stay let go.
+            const picks = ["louder", "quieter"].map((k) => find("keycatch:" + k)).filter((k) => k).map((k) => k.parent); let held = true
+            ok("two keys can be set here", picks.length === 2, picks.length)
+            for (const k of picks) { k.how = "own"; k.listen = (on) => held = on }
+            if (picks.length === 2) { picks[0].begin(); picks[1].begin(); ok("only the last one waits, and used keys do nothing", !picks[0].catching && picks[1].catching && !held, held); picks[1].end(); ok("and then they work again", held) }
+            for (const k of picks) k.how = "off"
+            ok("a PC in another home says which switch", find("easypcspage").says({ saved: true, state: "away", way: "both", inAnotherHome: true }).indexOf("another home") > 0)
             click(find("easytour"))
         })
         wait()

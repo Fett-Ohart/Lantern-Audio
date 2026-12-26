@@ -254,6 +254,12 @@ pub mod qobject {
         #[qinvokable]
         fn forget_apps_of(self: Pin<&mut SoundHub>, channel: i32);
 
+        /// A channel was added (as the mixer counts them): the kept setups
+        /// get it too (`Setups::channel_added`). `from` is where its apps
+        /// played, with commas between.
+        #[qinvokable]
+        fn channel_added(self: Pin<&mut SoundHub>, channel: i32, fresh: bool, from: &QString);
+
         /// The channel an app like this usually goes to (as the mixer counts
         /// them), or -1 when it isn't one we know.
         #[qinvokable]
@@ -2017,8 +2023,10 @@ impl qobject::SoundHub {
     }
 
     pub fn pick_input(mut self: Pin<&mut Self>, channel: i32, name: &QString) -> bool {
-        let Some(c) = usize::try_from(channel).ok().and_then(|c| c.checked_sub(1)).filter(|c| self.rust().saved.has_channel(*c)) else { return false };
         let name = name.to_string();
+        // (Cleared also on a channel that was taken away.)
+        let known = |c: &usize| self.rust().saved.has_channel(*c) || name.is_empty() && (1..pw_config::CHANNELS.len()).contains(c);
+        let Some(c) = usize::try_from(channel).ok().and_then(|c| c.checked_sub(1)).filter(known) else { return false };
         if !name.is_empty() && !sg::inputs(&self.rust().graph).iter().any(|n| n.name == name) {
             return false;
         }
@@ -2113,6 +2121,16 @@ impl qobject::SoundHub {
 
     pub fn forget_apps_of(mut self: Pin<&mut Self>, channel: i32) {
         self.as_mut().rs().saved.apps.retain(|_, c| *c as i32 + 1 != channel);
+        self.save();
+    }
+
+    pub fn channel_added(mut self: Pin<&mut Self>, channel: i32, fresh: bool, from: &QString) {
+        let channels = 2..=pw_config::CHANNELS.len();
+        let Some(ch) = usize::try_from(channel).ok().filter(|c| channels.contains(c)) else { return };
+        let from: Vec<usize> = from.to_string().split(',').filter_map(|c| c.parse().ok()).filter(|c| channels.contains(c)).collect();
+        let me = self.as_mut().rs();
+        let now = me.saved.mixer.clone();
+        me.saved.setups.channel_added(&now, ch, fresh, &from);
         self.save();
     }
 

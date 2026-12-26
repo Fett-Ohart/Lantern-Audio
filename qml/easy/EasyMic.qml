@@ -354,6 +354,7 @@ Flickable {
     EasyMicCheck {
         id: check
         state_: mic
+        heard_: page.demo || page.heard; other: page.asMixerMic !== null
         level: page.heard ? page.micLevel : -1
         onScreen: page.onScreen
         onKept: page.start(page.current)

@@ -11,6 +11,7 @@ Item {
     // The person sees Lantern right now, and the page with the question.
     property bool inFront: false
     property bool onLinkPage: false
+    property bool simple: false        // the page has another name there
     signal tell(string title, string text)
     signal folderPicked(string folder)
     visible: false
@@ -33,7 +34,7 @@ Item {
                     var now = Date.now()
                     if ((inFront && onLinkPage) || (toldAt[key] !== undefined && now - toldAt[key] < 20000)) continue
                     toldAt[key] = now
-                    tell(s.title, qsTr("Open Lantern Link in Lantern Audio to say yes or no."))
+                    tell(s.title, simple ? qsTr("Open Other PCs in Lantern Audio to say yes or no.") : qsTr("Open Lantern Link in Lantern Audio to say yes or no."))
                 } else if (!inFront && (s.state === "done" || s.state === "no" || (s.state === "failed" && saidOf[key] !== undefined))) {
                     tell(s.title, s.state === "done" && ways[k] === "into" && s.where ? qsTr("In %1.").arg(s.where) : "")
                 }

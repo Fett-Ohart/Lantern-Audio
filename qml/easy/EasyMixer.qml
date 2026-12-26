@@ -22,12 +22,12 @@ Item {
     Connections { target: MixState.routes; function onDataChanged() { m.seen++ } }
     Connections { target: MixState; function onQuietChanged() { m.seen++ } function onGoneChanged() { m.seen++ } }
 
-    // A channel still called what it came with gets a plainer name; a name
-    // someone gave it is theirs.
+    // "System" says little to most people. The others keep the name they
+    // have, which is also the one other programs show.
     function nameOf(i) {
         const n = MixState.chans.get(i).name
         if (n !== factory[i]) return n
-        return i === 2 ? qsTr("Friends") : i === 5 ? qsTr("Games") : i === 6 ? qsTr("Everything else") : n
+        return i === 6 ? qsTr("Everything else") : n
     }
     // Kept as text first: the list of apps comes in anew several times a
     // second, and a new array each time would build every lantern again,
