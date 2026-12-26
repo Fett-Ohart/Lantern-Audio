@@ -12,7 +12,7 @@ Audio keeps this copy so it builds without fetching code.
 - `docs/LINK.md`, `docs/LINK-TEST.md`, `docs/VIDEO.md`,
   `docs/FILES.md`
 
-This copy matches Lantern-Link commit 399deb1.
+This copy matches Lantern-Link commit 199acc9.
 
 Make changes to these folders in the Lantern-Link repo first, run its
 tests, then copy the folders here and update the commit above. Its
@@ -23,10 +23,10 @@ two copies are the same.
 
 `docs/VIDEO.md` is Lantern-Link's own copy, so it speaks of that app. Three
 things differ here: the switch for the graphics card is on the Other PCs page
-(Advanced), a new name for this PC ends what's shown or watched, and the tests
+(Advanced), a new name for this PC doesn't start Link afresh, and the tests
 run with `cargo test -p lantern-audio --lib link`.
 
-The folder for files is on that page too.
+For files the folder is on that page too.
 
 What `docs/VIDEO.md` and `docs/FILES.md` say about `app/` in the
 Lantern-Link repo lives here

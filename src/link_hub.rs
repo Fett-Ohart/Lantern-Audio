@@ -144,9 +144,9 @@ pub mod qobject {
         #[qinvokable]
         fn live_test_damage_key(self: &LinkHub) -> bool;
 
-        /// Start again if running, so a new name for this PC is used.
+        /// Use a new name for this PC. Nothing under way ends for it.
         #[qinvokable]
-        fn live_restart(self: Pin<&mut LinkHub>);
+        fn live_rename(self: Pin<&mut LinkHub>);
 
         #[qinvokable]
         fn live_refresh(self: Pin<&mut LinkHub>);
@@ -344,7 +344,7 @@ pub mod qobject {
 }
 
 use crate::link_demo::LinkDemo;
-use crate::link_live::{FilesKept, HearOn, LinkLive, Mutes, SoundSystem, Start, Watched, Way, files_folder_from, files_where, picture};
+use crate::link_live::{HearOn, LinkLive, Mutes, SoundSystem, Start, Watched, Way, files_folder_from, files_where, picture};
 use crate::link_net::{LinkNet, RouterLook};
 use lantern_link::upnp::fake;
 use core::pin::Pin;
@@ -376,8 +376,6 @@ pub struct LinkHubRust {
     test_router: Option<fake::FakeRouter>,
     live_running: bool,
     files_folder: QString,
-    /// Files that go on in the Link that starts next.
-    files_kept: Option<FilesKept>,
     files_where: QString,
     live_json: QString,
     live_error: QString,
@@ -680,7 +678,7 @@ impl qobject::LinkHub {
         };
         // Muted as saved from the first moment, before its thread runs.
         let files_to = if selftest { Some(test_files("here")) } else { lantern_link::files::save_folder() };
-        let start = Start { mutes: self.mutes(), video, card_on: self.rust().video_card.unwrap_or(false), files_to, files_folder: self.files_folder().to_string(), files_kept: self.as_mut().rust_mut().files_kept.take() };
+        let start = Start { mutes: self.mutes(), video, card_on: self.rust().video_card.unwrap_or(false), files_to, files_folder: self.files_folder().to_string() };
         match LinkLive::start_with(&crate::link_demo::this_pc_name(), &bind, lock, find_at, save_to, sound, start) {
             Ok(l) => {
                 *WATCHED.lock().unwrap_or_else(|e| e.into_inner()) = Some(l.watched());
@@ -771,19 +769,11 @@ impl qobject::LinkHub {
         std::env::var("LANTERN_SELFTEST").is_ok() && crate::link_net::key_path().is_some_and(|p| std::fs::write(p, b"half a key").is_ok())
     }
 
-    fn live_restart(mut self: Pin<&mut Self>) {
+    fn live_rename(self: Pin<&mut Self>) {
         if let Some(l) = &self.rust().live {
-            // "Link with a PC in another home" stays as it was.
-            let away = l.snapshot()["awayOn"] == true;
-            let files = self.as_mut().rust_mut().live.as_mut().map(|l| l.files_for_the_next());
-            self.as_mut().live_stop();
-            self.as_mut().rust_mut().files_kept = files;
-            if self.as_mut().live_start() && away {
-                self.as_mut().live_set_away(true);
-            }
-            // (Link couldn't start: they end here.)
-            self.as_mut().rust_mut().files_kept = None;
+            l.rename(&crate::link_demo::this_pc_name());
         }
+        self.live_refresh();
     }
 
     fn live_refresh(mut self: Pin<&mut Self>) {
