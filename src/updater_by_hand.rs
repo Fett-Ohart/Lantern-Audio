@@ -166,6 +166,10 @@ impl Driver for ByHand {
         // From the moment the app is open the person may press Update at
         // any time, so an update counts as begun before it starts.
         if self.way == Way::Update {
+            // A stop asked for since the last look still counts.
+            if ui.cancelled() {
+                return Err(None);
+            }
             ui.step(Step::Update);
         }
         let mut session = HiddenSession::start_sized(env.kit, env.work, &env.app.join("Contents/MacOS").join(exe), env.writing.clone(), SCREEN).map_err(|e| {
@@ -186,15 +190,20 @@ impl Driver for ByHand {
         let mut looked = Instant::now();
         let how = loop {
             let closing = mirror.as_mut().is_some_and(Mirror::turn);
-            if closing && self.way == Way::Look || ui.cancelled() {
-                break "The window was closed"; // never in an update: `Watch` refuses to cancel there
+            // Neither in an update: `Watch` refuses to cancel there.
+            if closing && self.way == Way::Look {
+                break "The window was closed";
+            }
+            if ui.cancelled() {
+                break "It was stopped";
             }
             if let (true, Some(m)) = (closing, &mirror) {
                 m.title("This window stays open until the update is over. Say so in the chat.");
             }
             if looked.elapsed() > Duration::from_millis(500) {
                 looked = Instant::now();
-                if !session.running() {
+                // Its own look too: the app may have started itself anew.
+                if !session.running() && !app_alive(env.app) {
                     break "Beacn's app ended by itself";
                 }
                 if self.folder.join(FINISHED).exists() {
@@ -224,6 +233,17 @@ impl Driver for ByHand {
         }
         Ok(if self.way == Way::Update { DriverEnd::Updated } else { DriverEnd::UpToDate })
     }
+}
+
+unsafe extern "C" {
+    fn signal(number: i32, how: usize) -> usize;
+}
+
+/// Whether a program from inside `app` runs, whoever started it.
+fn app_alive(app: &Path) -> bool {
+    let want = format!("{}/Contents/", app.display());
+    let Ok(dir) = std::fs::read_dir("/proc") else { return false };
+    dir.flatten().any(|p| std::fs::read(p.path().join("cmdline")).is_ok_and(|c| String::from_utf8_lossy(&c).contains(&want)))
 }
 
 struct Say {
@@ -296,6 +316,11 @@ pub fn run() -> Result<()> {
             }
             stop.store(true, Ordering::SeqCst);
         })?;
+    }
+    // Ctrl+\ would end this program and leave Beacn's app alone.
+    // SAFETY: sets how one signal is treated, 1 being "ignore it".
+    unsafe {
+        signal(3, 1);
     }
     let ended_how = Arc::new(Mutex::new(String::new()));
     let job = Job {
@@ -400,6 +425,20 @@ mod tests {
         assert_eq!(state_of(&old(), "s"), "1.0.0.1");
         assert!(state_of(&[Err("busy".into())], "s").contains("can't be read: busy"));
         assert!(state_of(&[], "s").contains("no Beacn"));
+    }
+
+    #[test]
+    fn an_app_started_anew_is_seen() {
+        let app = std::env::temp_dir().join(format!("lantern-alive-{}/B.app", std::process::id()));
+        std::fs::create_dir_all(app.join("Contents")).unwrap();
+        assert!(!app_alive(&app));
+        std::fs::write(app.join("Contents/x"), "sleep 30; :").unwrap();
+        let mut c = std::process::Command::new("sh").arg(app.join("Contents/x")).spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(app_alive(&app));
+        let _ = c.kill();
+        let _ = c.wait();
+        let _ = std::fs::remove_dir_all(app.parent().unwrap());
     }
 
     /// The wrong kit for a run starts nothing: the lock belongs to a look,
