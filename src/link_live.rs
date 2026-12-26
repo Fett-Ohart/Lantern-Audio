@@ -1846,7 +1846,8 @@ mod tests {
         let code = a.pair(&b_id).unwrap();
         assert!(wait(|| b.snapshot()["asked"] == a_id.as_str()));
         b.enter_code(&a_id, &code).unwrap();
-        assert!(wait(|| pc(&a.snapshot(), "Stream PC").is_some_and(|p| p["state"] == "paired")));
+        let paired = |l: &LinkLive, who: &str| pc(&l.snapshot(), who).is_some_and(|p| p["state"] == "paired");
+        assert!(wait(|| paired(&a, "Stream PC") && paired(&b, "Gaming PC")));
         // Both ways on: what b plays must never be in what it sends back.
         a.set_way(&b_id, Way::Both).unwrap();
         b.set_way(&a_id, Way::Both).unwrap();
