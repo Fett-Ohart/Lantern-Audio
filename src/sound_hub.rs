@@ -890,7 +890,8 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
     // The person's own default output, not put back yet (WirePlumber keeps
     // it, and it may still be starting), and the tries left.
     let mut defaults_later: Vec<(Change, u8)> = vec![];
-    // "Mute the mic", and whether it was just turned off (unmute once).
+    // "Mute the mic", and whether it was turned off and the mic still has to
+    // be unmuted (once).
     let mut mic_muted = false;
     let mut unmute = false;
     let mut muted_at: Option<Instant> = None;
@@ -994,7 +995,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                 }
                 rate = r;
                 mic_pick = mic_from;
-                unmute |= mic_muted && !m;
+                unmute = !m && (unmute || mic_muted);
                 mic_muted = m;
                 want = Some((*mixer, listen, apps, port));
             }
@@ -1150,7 +1151,10 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             10
         }) };
         // The mic's mute holds whether or not Lantern's devices are on.
-        let mut changes = sg::plan_mic_mute(&graph, mic_muted, std::mem::take(&mut unmute));
+        let mut changes = sg::plan_mic_mute(&graph, mic_muted, unmute);
+        // (Kept until there's a mic: one that's away now may come back as it
+        // was, muted.)
+        unmute &= mic_away;
         if mic_muted && !changes.is_empty() {
             muted_at = Some(Instant::now());
         }
@@ -1827,7 +1831,7 @@ impl qobject::SoundHub {
             return;
         }
         let went: Vec<usize> = (1..pw_config::CHANNELS.len()).filter(|i| m.gone[i + 1] && !self.rust().saved.mixer.gone[i + 1]).collect();
-        let back = !m.gone[SYSTEM + 1] && self.rust().saved.mixer.gone[SYSTEM + 1] && self.rust().saved.outputs_wait;
+        let back = !m.gone[SYSTEM + 1] && self.rust().saved.mixer.gone[SYSTEM + 1] && self.rust().saved.outputs_wait && *self.enabled();
         let surround_went = self.rust().saved.mixer.fx.surround && !m.fx.surround && self.rust().graph.by_name(&pw_config::surround_node()).is_some();
         self.as_mut().rs().saved.mixer = m;
         self.as_mut().rs().saved.keep_ways();
@@ -1917,6 +1921,7 @@ impl qobject::SoundHub {
             let saved = &mut self.as_mut().rs().saved;
             saved.fx_kept.clear();
             saved.keep_ways();
+            saved.outputs_wait = false;
             self.save();
         }
         if on && !*self.enabled() && !self.rust().graph.has_lantern() {

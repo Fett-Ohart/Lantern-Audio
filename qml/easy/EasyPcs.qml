@@ -152,12 +152,13 @@ Flickable {
                             EasyText { anchors.centerIn: parent; text: digit.modelData; size: 26; strong: true } }
                     }
                 }
+                EasyButton { objectName: "easypc:stopcode"; visible: card.p.state === "showing"; text: qsTr("Not now"); onClicked: LinkHub.live_turn_down(card.p.id) }
                 Flow {
                     visible: card.p.state === "waiting"; width: parent.width; spacing: Look.px(10)
                     EasyField { id: code; objectName: "easypc:typed"; width: Look.px(170); size: 20; maximumLength: 7; placeholderText: "123 456"; Accessible.name: qsTr("The code from the other PC")
                         inputMethodHints: Qt.ImhDigitsOnly; validator: RegularExpressionValidator { regularExpression: /[0-9 -]{0,7}/ }
                         onAccepted: go.clicked() }
-                    EasyButton { id: go; objectName: "easypc:go"; height: code.height; kind: "main"; text: qsTr("Link them"); onClicked: { LinkHub.live_enter_code(card.p.id, code.text); code.text = "" } }
+                    EasyButton { id: go; objectName: "easypc:go"; height: code.height; kind: "main"; text: qsTr("Link them"); onClicked: { const six = code.text.replace(/[^0-9]/g, "").length === 6; LinkHub.live_enter_code(card.p.id, code.text); if (six) code.text = "" } }
                     EasyButton { objectName: "easypc:notnow"; height: code.height; text: qsTr("Not now"); onClicked: { LinkHub.live_turn_down(card.p.id); code.text = "" } }
                 }
                 EasyButton {

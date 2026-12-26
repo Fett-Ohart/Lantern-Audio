@@ -477,6 +477,8 @@ pub const RAMP_STEP_DB: f64 = 3.0;
 const MUTE: &str = "mic.mute";
 /// A profile picked by hand has the mic on, and it was muted.
 const MIC_ON: &str = "Your mic is on now. It was muted, but this profile has it on.";
+/// Simple or Advanced view of a part that has both.
+const VIEWS: [&str; 3] = ["eq.mode", "gate.mode", "compressor.mode"];
 /// The light ring's brightness on a Mic or Studio.
 const LIGHT: &str = "light.brightness";
 
@@ -1466,7 +1468,7 @@ impl Hub {
         let stored = backend.write(id, key, value)?;
         // What Undo remembers belongs to the view it was made in: put back
         // in the other one, it would replace what the person made there.
-        if ["eq.mode", "gate.mode", "compressor.mode"].contains(&key) && was != Some(stored) {
+        if VIEWS.contains(&key) && was != Some(stored) {
             self.start_before.remove(id);
             if key == "eq.mode" {
                 self.eq_before.remove(&(id.to_string(), For::Voice));
@@ -2467,6 +2469,9 @@ impl Hub {
             // Driverless and no-driver mode change how the device shows up
             // over USB; only their own question changes them.
             .filter(|s| s.key != "mic.mute" && !crate::beacn_model::USB_MODES.contains(&s.key))
+            // Which view the person looks at isn't sound: a reset must work
+            // on that one, not swap it for the other, untouched one.
+            .filter(|s| !VIEWS.contains(&s.key))
             .filter(|s| self.aim(id, s.key).is_some_and(|v| v != s.default) || self.read(id, s.key).is_ok_and(|v| v != s.default))
             .map(|s| (s.key.to_string(), s.default))
             .collect();
@@ -4476,6 +4481,21 @@ mod tests {
         let studio = real("1-1", DeviceKind::Studio);
         h.usb_found(studio, Some(crate::beacn_model::default_settings(DeviceKind::Studio, beacn_lib::version::VersionNumber(1, 3, 2, 40))));
         h
+    }
+
+    /// A reset puts the view the person looks at back to its defaults and
+    /// stays on it.
+    #[test]
+    fn a_reset_keeps_the_view() {
+        let mut h = studio_hub();
+        for (group, view, key, v) in [("compressor", "compressor.mode", "compressor.ratio", 9.0), ("gate", "gate.mode", "gate.ratio", 5.0)] {
+            h.write("usb:1-1", view, 1.0).unwrap();
+            let there = h.read("usb:1-1", key).unwrap();
+            h.write("usb:1-1", key, v).unwrap();
+            assert!(h.reset_group("usb:1-1", group).unwrap() > 0);
+            assert_eq!(h.read("usb:1-1", view), Ok(1.0));
+            assert_ne!(h.read("usb:1-1", key), Ok(v), "it was {there}");
+        }
     }
 
     #[test]

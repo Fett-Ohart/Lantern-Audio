@@ -1190,6 +1190,7 @@ Item {
         step("", function () {
             check("a fader moved by hand while it glides stays put", !MixState.fader.running && near(MixState.chans.get(3).you, 0.6), MixState.chans.get(3).you)
             MixState.deleteSetup()
+            check("deleting a setup keeps the mic as it was", !MixState.micCameOn)
             check("deleting a setup crossfades too", MixState.fader.running && SoundHub.setup === "Main", SoundHub.setup)
         })
         // An input picked half-way there starts from silence, and still comes

@@ -18,6 +18,7 @@ Item {
     property real heard: -1            // an app's own sound now, 0 to 1
     property int chan: -1              // a lantern's name opens its own panel
     signal namePressed(var at)
+    function pressName() { nameBox.go() }
     default property alias after: end.data
     signal moved(real v)
     signal muteFlipped()

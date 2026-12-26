@@ -38,9 +38,11 @@ Item {
 
     // (Advanced can also mute a channel for the Stream mix alone.)
     function hears(i, who) { return MixState.routed(who === "you" ? 0 : 1, i) && !MixState.mutedIn(i, who) && (who === "you" || !MixState.isQuiet(i, 1)) }
+    // Or only in voice chat or a recording (ticked so in Advanced).
+    function elsewhere(i) { return [2, 3, 4].some((r) => MixState.routed(r, i) && !MixState.mutedIn(i, "stream") && !MixState.isQuiet(i, Math.min(r, 3))) }
     function look(i) {
         const c = MixState.chans.get(i), you = hears(i, "you"), stream = hears(i, "stream")
-        return { name: nameOf(i), value: c.you, you: you, stream: stream, muted: !you && !stream, alone: !c.linked }
+        return { name: nameOf(i), value: c.you, you: you, stream: stream, muted: !you && !stream && !elsewhere(i), alone: !c.linked }
     }
     function setVolume(i, v) { MixState.stopGlide(i); MixState.setLevel(i, "you", v) }
     function setHears(i, who, on) {
@@ -55,9 +57,9 @@ Item {
     // "Mute" is for everyone, and pressing it again puts back just what was
     // heard before.
     function flipMute(i) {
-        if (hears(i, "you") || hears(i, "stream")) { if (!MixState.isQuiet(i, 0)) MixState.setQuiet(i, 0, true); return }
+        if (hears(i, "you") || hears(i, "stream") || elsewhere(i)) { if (!MixState.isQuiet(i, 0)) MixState.setQuiet(i, 0, true); return }
         if (MixState.isQuiet(i, 0)) MixState.setQuiet(i, 0, false)
-        if (!hears(i, "you") && !hears(i, "stream")) setHears(i, "you", true)
+        if (!hears(i, "you") && !hears(i, "stream") && !elsewhere(i)) setHears(i, "you", true)
     }
 
     // ---- Apps ------------------------------------------------------------

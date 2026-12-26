@@ -274,6 +274,8 @@ Panel {
                         text: qsTr("Pair"); primary: true
                         onClicked: LinkHub.live_pair(card.p.id)
                     }
+                    PillButton { objectName: "livestopcode:" + card.p.name; visible: card.p.state === "showing"; text: qsTr("Not now")
+                        onClicked: LinkHub.live_turn_down(card.p.id) }
                     Row {
                         visible: card.p.state === "waiting"
                         spacing: 8
@@ -294,7 +296,7 @@ Panel {
                             onAccepted: typed.clicked()
                         }
                         PillButton { id: typed; objectName: "livetyped:" + card.p.name; text: qsTr("Pair"); primary: true
-                            onClicked: { LinkHub.live_enter_code(card.p.id, code.text); code.text = "" } }
+                            onClicked: { const six = code.text.replace(/[^0-9]/g, "").length === 6; LinkHub.live_enter_code(card.p.id, code.text); if (six) code.text = "" } }
                         PillButton { objectName: "livenotnow:" + card.p.name; text: qsTr("Not now")
                             onClicked: { LinkHub.live_turn_down(card.p.id); code.text = "" } }
                     }

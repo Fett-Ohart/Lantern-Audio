@@ -429,6 +429,7 @@ Flickable {
                             objectName: "easyrow:" + line.modelData
                             width: parent.width; name: line.look.name; roomy: page.roomy; chan: line.modelData
                             onNamePressed: (at) => page.openOwn(line.modelData, at)
+                            Component.onCompleted: if (page.again === chan) { page.again = -1; Qt.callLater(pressName) }
                             under: line.apps.length === 0 ? mixer_.besides(line.modelData).join(", ") || qsTr("No apps playing") : line.apps.length === 1 ? "" : qsTr("%1 apps").arg(line.apps.length)
                             value: line.look.value; level: page.levels[line.modelData] || 0; muted: line.look.muted
                             onMoved: (v) => mixer_.setVolume(line.modelData, v)

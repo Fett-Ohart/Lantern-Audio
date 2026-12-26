@@ -15,6 +15,7 @@ Item {
     property var mixBridge: null
     property var micState: null        // the tray's EasyMicState
     signal showWindow()
+    signal tell(string title, string text)   // as a message on the desktop
     visible: false
 
     // A channel by its name on the mixer (any capitals), or by number. The
@@ -122,7 +123,16 @@ Item {
     // phantom power asks first (DeviceHub sees to both). The one that's on
     // already is put on again too, as the menu does: after a wake that's
     // how the person gets back what a device forgot.
-    function loadProfile(name) { return DeviceHub.switch_profile(name) }
+    // One that opens a muted mic says so on the desktop: the window's own
+    // note isn't seen while it's closed or behind a game. Gives the answer
+    // for whoever asked.
+    function loadProfile(name, said) {
+        const muted = DeviceHub.real_mic_mute === 1
+        if (!DeviceHub.switch_profile(name)) return "no That profile couldn't be switched to right now."
+        if (!muted || DeviceHub.real_mic_mute !== 0) return said
+        tell(qsTr("Your mic is on now"), qsTr("It was muted, but the profile %1 has it on.").arg(name))
+        return said + (said === "ok" ? " " : ". ") + "Your mic is on now. It was muted, but this profile has it on."
+    }
 
     Timer { id: unbleep; interval: 1000; onTriggered: SoundHub.bleep(2, false) }
     // Gives "ok", "ok <text>" or "no <why>".
@@ -181,7 +191,7 @@ Item {
         if (a.do === "swap") return MixState.swapListening(bridge.demo) ? "ok" : "no There's no second listening device to swap to."
         if (a.do === "profile") {
             if (JSON.parse(DeviceHub.profiles_json || "[]").indexOf(a.name) < 0) return "no There's no profile called " + a.name + "."
-            return loadProfile(a.name) ? "ok" : "no That profile couldn't be switched to right now."
+            return loadProfile(a.name, "ok")
         }
         // By its place in the list of profiles, or the one after this one
         // (passing over "On device" ones kept from a device: going round
@@ -192,7 +202,7 @@ Item {
                 return "no There's no profile " + a.place + ": your list has " + names.length + "."
             const name = a.do === "profileat" ? names[a.place - 1] : DeviceHub.next_profile()
             if (name === "") return "no There's no other profile to go to."
-            return loadProfile(name) ? "ok " + name : "no That profile couldn't be switched to right now."
+            return loadProfile(name, "ok " + name)
         }
         const i = channel(a.channel)
         if (i < 0) return noChannel(a.channel)

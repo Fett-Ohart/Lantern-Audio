@@ -133,7 +133,16 @@ impl Setups {
         }
         self.list.remove(self.at.min(self.list.len() - 1));
         self.at = 0;
-        Some(whole(now, &self.list[0].1))
+        let mut m = whole(now, &self.list[0].1);
+        // Nobody picked that one, so a mic muted for others stays muted, by
+        // its own mutes and by Main Out's.
+        for ch in [0, 1] {
+            m.stream_muted[ch] |= now.stream_muted[ch];
+            let both = m.quiet[ch].bytes().zip(now.quiet[ch].bytes());
+            m.quiet[ch] = both.map(|(a, b)| if a == b'1' || b == b'1' { '1' } else { '0' }).collect();
+        }
+        self.list[0].1 = part(&m);
+        Some(m)
     }
 
     /// A channel was added (`ch` counts Main Out as 0): the kept setups get
@@ -281,6 +290,28 @@ mod tests {
             s.add(&format!("S{i}"), &m).unwrap();
         }
         assert!(s.add("one more", &m).is_err() && s.names().len() == MAX);
+    }
+
+    /// Deleting a setup never opens a mic that was muted in it.
+    #[test]
+    fn a_muted_mic_stays_muted_when_its_setup_is_deleted() {
+        let mut s = Setups::default();
+        let m = Mixer::default();
+        for (stream, quiet, out) in [(true, "0000", "0000"), (false, "1000", "0000"), (false, "0110", "0000"), (false, "0000", "0010")] {
+            s.add("Two", &m).unwrap();
+            let mut now = m.clone();
+            now.stream_muted[1] = stream;
+            now.quiet[1] = quiet.into();
+            now.quiet[0] = out.into();
+            now.quiet[4] = "1000".into();
+            let main = s.delete(&now).unwrap();
+            assert_eq!((main.stream_muted[1], main.quiet[1].as_str(), main.quiet[0].as_str()), (stream, quiet, out));
+            assert_eq!(main.quiet[4], "0000", "the others are as that setup has them");
+            s.add("Three", &main).unwrap();
+            let again = s.switch("Main", &main).unwrap();
+            assert_eq!((again.stream_muted[1], again.quiet[1].as_str()), (stream, quiet), "and it's kept so");
+            s = Setups::default();
+        }
     }
 
     #[test]

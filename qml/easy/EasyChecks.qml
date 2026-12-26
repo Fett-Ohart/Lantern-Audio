@@ -15,6 +15,7 @@ Item {
     property real was: 0
     property string code: ""
     property string lockedMic: ""
+    property int listWas: 0
 
     function find(n) { return st.find(n) }
     function ok(name, is, more) { st.check("Simple: " + name, is, more) }
@@ -382,6 +383,23 @@ Item {
         s(() => {
             const m = find("easysoundpage").mixer, v = ch(4, "you"); find("easyrow:4:volume").forceActiveFocus(); d.key(Qt.Key_Left); ok("the list moves the same sound", near(ch(4, "you"), v - 0.02, 1e-3))
             click(find("easyrow:4:mute")); ok("the list mutes", m.look(4).muted); click(find("easyrow:4:mute"))
+            // Heard only in voice chat: not muted, and Mute mutes it there.
+            const on = [0, 1, 2, 3, 4].map((r) => MixState.routed(r, 4)); on.forEach((x, r) => MixState.setRouted(r, 4, r === 2))
+            ok("only in voice chat isn't muted", !m.look(4).muted && !m.look(4).you && !m.look(4).stream)
+            m.flipMute(4); ok("and can be muted", m.look(4).muted && MixState.mutedIn(4, "stream")); m.flipMute(4)
+            ok("and back, for voice chat only", !m.look(4).muted && !m.look(4).you); on.forEach((x, r) => MixState.setRouted(r, 4, x))
+            find("easyrow:4").pressName(); const own = find("easysoundpage").ownPanel, was0 = MixState.shown.indexOf(4)
+            inOwn(was0 > 1 ? "easychan:earlier" : "easychan:later").clicked(); t.listWas = was0; ok("moved in the list", MixState.shown.indexOf(4) !== was0, MixState.shown)
+        })
+        wait()
+        s(() => {
+            const own = find("easysoundpage").ownPanel
+            ok("its panel is open again in the list", own.visible && own.chan === 4, own.visible + " " + own.chan)
+            inOwn(t.listWas > 1 ? "easychan:later" : "easychan:earlier").clicked(); ok("and moved back", MixState.shown.indexOf(4) === t.listWas); own.close()
+        })
+        wait()
+        s(() => {
+            const m = find("easysoundpage").mixer
             const a = find("easyrow:Steam:volume"); a.forceActiveFocus(); d.key(Qt.Key_Left); ok("an app keeps the keyboard while it changes", win.activeFocusItem === a)
             const box = find("easyrow:Steam:place"), on = () => m.apps.find((x) => x.name === "Steam").channel, was = on(), to = m.places.findIndex((q) => q.i !== was)
             box.openedFor = "another app"; box.activated(to); ok("another app in the row by then isn't moved", on() === was && box.currentIndex === m.places.findIndex((q) => q.i === was), on())

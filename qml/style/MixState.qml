@@ -356,7 +356,7 @@ QtObject {
     onSurroundToChanged: changed()
     // Where it's heard: System or the first there is, once that one is gone
     // (as src/sound_graph.rs has it).
-    readonly property int surroundAt: !gone[surroundTo] ? surroundTo : !gone[6] ? 6 : here.find((i) => i > 1) ?? 0
+    readonly property int surroundAt: !gone[surroundTo] ? surroundTo : !gone[6] ? 6 : here.find((i) => i > 1 && !hidden[i]) ?? here.find((i) => i > 1) ?? 0
     function setSurround(i, on) { if (on) surroundTo = i; surround = on }
     onFxChanged: changed()
     // Change one of a channel's extras (i from 1), or the limiter's (i 0).
@@ -596,6 +596,7 @@ QtObject {
     function showSetup(text) {
         if (text === "") return false
         endFade()
+        glides = ({})
         const o = JSON.parse(text), up = {}, from = {}
         for (let i = 1; i < chans.count; i++) {
             const c = chans.get(i)
@@ -649,7 +650,7 @@ QtObject {
         let plan
         try { plan = JSON.parse(SoundHub.crossfade_steps(before, text, done || 0)) } catch (e) { plan = null }
         if (!plan || !plan.steps || plan.steps.length < 2) { endFade(); return showSetup(text) }
-        goals = ({}); glide.stop(); sender.stop()
+        goals = ({}); glides = ({}); glide.stop(); sender.stop()
         fadeTo = text; fadeShown = null; fadeSteps = plan.steps
         fadeDown = plan.down || 0; fadeDone = done || 0
         fader.interval = plan.every
@@ -716,6 +717,13 @@ QtObject {
         if (fadeTo !== "") return JSON.stringify(fadeGoal()[0])
         const o = snapshot()
         for (const i in goals) if (Math.abs(o.you[i] - sets[i]) <= 0.001) o.you[i] = goals[i]
+        // A typed level on its way, with its stream fader if they're linked.
+        for (const i in glides) {
+            const by = glides[i].goal - o.you[i]
+            if (Math.abs(o.you[i] - glides[i].was) > 0.001) continue
+            o.you[i] = glides[i].goal
+            if (chans.get(Number(i)).linked) o.stream[i] = clamp(o.stream[i] + by)
+        }
         return JSON.stringify(o)
     }
     // Lantern Audio is closing: a fader still on its way up is saved where
@@ -727,17 +735,26 @@ QtObject {
             SoundHub.update_mixer(JSON.stringify(goal))
             return JSON.stringify(goal)
         }
-        if (Object.keys(goals).length === 0 && !sender.running) return ""
+        if (Object.keys(goals).length === 0 && Object.keys(glides).length === 0 && !sender.running) return ""
         const text = meant()
-        goals = ({})
+        goals = ({}); glides = ({})
         glide.stop()
         sender.stop()
         SoundHub.update_mixer(text)
         return text
     }
     // (The crossfade starts from what's heard now, which may be on its way.)
-    function switchSetup(name) { const now = JSON.stringify(snapshot()); return goToSetup(SoundHub.switch_setup(name, meant()), now) }
-    function deleteSetup() { const now = JSON.stringify(snapshot()); return goToSetup(SoundHub.delete_setup(meant()), now) }
+    function switchSetup(name) { const now = JSON.stringify(snapshot()); return newSetup(SoundHub.switch_setup(name, meant()), now) }
+    function deleteSetup() { const now = JSON.stringify(snapshot()); return newSetup(SoundHub.delete_setup(meant()), now) }
+    // The setup picked last has the mic on for the stream or voice chat, and
+    // the one before had it off: the page says so.
+    property bool micCameOn: false
+    function newSetup(text, before) {
+        const o = JSON.parse(before), on = (m, r) => m.routes[r].charAt(0) === "1" && [0, 1].every((i) => !m.streamMuted[i] && m.quiet[i].charAt(0) !== "1" && m.quiet[i].charAt(r) !== "1")
+        const to = text === "" ? o : JSON.parse(text)
+        micCameOn = DeviceHub.real_mic_mute !== 1 && [1, 2].some((r) => !on(o, r) && on(to, r))
+        return goToSetup(text, before)
+    }
     function addSetup(name) { return SoundHub.add_setup(name, meant()) }
 
     // Send changes to SoundHub a few times a second while they keep coming,
