@@ -1630,6 +1630,7 @@ dependencies = [
  "flate2",
  "lantern-link",
  "lantern-lock",
+ "lantern-video",
  "log",
  "nnnoiseless",
  "serde_json",
@@ -1655,6 +1656,13 @@ dependencies = [
  "lantern-link",
  "snow",
  "spake2",
+]
+
+[[package]]
+name = "lantern-video"
+version = "0.1.0"
+dependencies = [
+ "lantern-link",
 ]
 
 [[package]]

@@ -150,12 +150,12 @@ pub fn compose(version: &str, c: &Computer, app: &Value) -> String {
         let n = |k: &str| p.get(k).and_then(Value::as_f64).unwrap_or(0.0).round() as i64;
         let on = |k: &str| p.get(k).and_then(Value::as_bool) == Some(true);
         l.push(format!(
-            "Linked PC {}: {}, {}{}; sent {}, received {}, lost {}, late {}, ran dry {}; delay {} ms (highest {}), waiting time {} ms",
+            "Linked PC {}: {}, {}{}; sent {}, received {}, lost {}, late {}, ran dry {}; delay {} ms (highest {}), waiting time {} ms{}",
             i + 1,
             if on("here") { "connected" } else { "not connected" },
             or(text(p, "way", 10), "send"),
             if on("stopped") { ", stopped for being too loud" } else { "" },
-            n("sent"), n("received"), n("lost"), n("late"), n("dry"), n("delay"), n("delayMax"), n("wait")
+            n("sent"), n("received"), n("lost"), n("late"), n("dry"), n("delay"), n("delayMax"), n("wait"), text(p, "video", 300)
         ));
     }
     let devices = app.get("devices").and_then(Value::as_array).cloned().unwrap_or_default();

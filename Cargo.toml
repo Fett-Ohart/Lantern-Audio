@@ -14,6 +14,8 @@ beacn-lib = { path = "crates/beacn-lib" }
 # The pretend home router (test-router) is for `lantern-audio selftest` only.
 lantern-link = { path = "crates/lantern-link", features = ["test-router"] }
 lantern-lock = { path = "crates/lantern-lock" }
+# Packing and unpacking video for Lantern Link (our own code; libvpx and dav1d beside it).
+lantern-video = { path = "crates/lantern-video" }
 anyhow = "1"
 log = "0.4"
 env_logger = "0.11"
@@ -35,13 +37,18 @@ cxx-qt-build = "0.10"
 
 # Our own editable copies of outside libraries (see each folder's UPSTREAM.md).
 [workspace]
-members = [".", "crates/lantern-link", "crates/lantern-lock", "crates/lantern-link-tester", "crates/nnnoiseless"]
-default-members = [".", "crates/lantern-link", "crates/lantern-lock", "crates/lantern-link-tester", "crates/nnnoiseless"]
+members = [".", "crates/lantern-link", "crates/lantern-lock", "crates/lantern-video", "crates/lantern-link-tester", "crates/nnnoiseless"]
+default-members = [".", "crates/lantern-link", "crates/lantern-lock", "crates/lantern-video", "crates/lantern-link-tester", "crates/nnnoiseless"]
 # Outside libraries keep their own tests; we don't run them with ours.
 exclude = ["crates/snow", "crates/spake2", "crates/sha2"]
 
 # Its sums run on the sound thread: quick in a debug build too.
 [profile.dev.package.nnnoiseless]
+opt-level = 3
+
+# Turning colors and sizes of whole pictures is far too slow unoptimized,
+# also in tests.
+[profile.dev.package.lantern-video]
 opt-level = 3
 
 [patch.crates-io]

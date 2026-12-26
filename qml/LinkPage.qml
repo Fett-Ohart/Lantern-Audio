@@ -17,6 +17,7 @@ Flickable {
     property bool lockSound: true
     signal tryDemo()
     signal lockSoundPicked(bool on)
+    signal videoCardPicked(bool on)
     property string pcName: ""
     signal pcNamePicked(string name)
     onLockSoundChanged: LinkHub.net_set_lock_sound(lockSound)
@@ -497,6 +498,7 @@ Flickable {
         x: 24; y: 92; width: page.contentWidth - 48
         lockSound: page.lockSound
         onLockSoundPicked: (on) => page.lockSoundPicked(on)
+        onVideoCardPicked: (on) => page.videoCardPicked(on)
         pcName: page.pcName
         onPcNamePicked: (n) => page.pcNamePicked(n)
         onTryDemo: page.tryDemo()

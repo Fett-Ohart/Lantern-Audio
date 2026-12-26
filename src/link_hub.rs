@@ -200,6 +200,38 @@ pub mod qobject {
         #[qinvokable]
         fn live_set_mix(self: Pin<&mut LinkHub>, id: &QString, mix: &QString) -> bool;
 
+        /// What can be shown to other PCs, as JSON: "ready", then "screens",
+        /// "windows" and "cameras" (each with "id" and "label"), or
+        /// "asksScreen" and "asksWindow" when the desktop asks itself. Read in
+        /// the background, so ask again every second while it's on show.
+        #[qinvokable]
+        fn live_video_things(self: &LinkHub) -> QString;
+
+        /// Show a "screen", "window" or "camera" to a paired PC. Gives ""
+        /// when it starts, else why not.
+        #[qinvokable]
+        fn live_video_start(self: Pin<&mut LinkHub>, id: &QString, what: &QString, thing: &QString) -> QString;
+
+        #[qinvokable]
+        fn live_video_stop(self: Pin<&mut LinkHub>, id: &QString) -> bool;
+
+        /// Watch what a paired PC shows, or stop.
+        #[qinvokable]
+        fn live_video_watch(self: Pin<&mut LinkHub>, id: &QString, on: bool) -> bool;
+
+        /// How video shown to a paired PC should look: rows (720, 1080, 1440
+        /// or 2160), pictures a second (30 or 60), and sharp for text.
+        #[qinvokable]
+        fn live_video_quality(self: Pin<&mut LinkHub>, id: &QString, rows: i32, rate: i32, sharp: bool) -> bool;
+
+        /// The person's switch: whether a graphics card may pack video.
+        #[qinvokable]
+        fn live_set_video_card(self: Pin<&mut LinkHub>, on: bool);
+
+        /// The same switch as saved, before Link starts.
+        #[qinvokable]
+        fn live_keep_video_card(self: Pin<&mut LinkHub>, on: bool);
+
         /// "Link with a PC in another home" on or off (the home router is
         /// asked to let Link in while it's on).
         #[qinvokable]
@@ -224,6 +256,15 @@ pub mod qobject {
         #[qinvokable]
         fn live_test_partner_asks(self: Pin<&mut LinkHub>) -> QString;
 
+        /// Self-test only: the pretend second PC shows this one a "screen",
+        /// "window" or "camera", or stops ("").
+        #[qinvokable]
+        fn live_test_partner_video(self: Pin<&mut LinkHub>, what: &QString) -> QString;
+
+        /// Self-test only: the pretend second PC watches this one, or stops.
+        #[qinvokable]
+        fn live_test_partner_watch(self: Pin<&mut LinkHub>, on: bool) -> bool;
+
         /// Self-test only: set the pretend second PC's way for this PC.
         #[qinvokable]
         fn live_test_partner_way(self: Pin<&mut LinkHub>, way: &QString) -> bool;
@@ -231,7 +272,7 @@ pub mod qobject {
 }
 
 use crate::link_demo::LinkDemo;
-use crate::link_live::{HearOn, LinkLive, Mutes, SoundSystem, Way};
+use crate::link_live::{HearOn, LinkLive, Mutes, SoundSystem, Start, Watched, Way, picture};
 use crate::link_net::{LinkNet, RouterLook};
 use lantern_link::upnp::fake;
 use core::pin::Pin;
@@ -269,6 +310,8 @@ pub struct LinkHubRust {
     live_receive_muted: bool,
     live: Option<LinkLive>,
     hear_on: HearOn,
+    /// The graphics card's switch (None: never set, which means on).
+    video_card: Option<bool>,
     live_last_note: String,
     /// Self-test only: a pretend second PC.
     test_partner: Option<LinkLive>,
@@ -548,19 +591,22 @@ impl qobject::LinkHub {
         let selftest = std::env::var("LANTERN_SELFTEST").is_ok();
         // The self-test stays on this PC, finds only its pretend partner,
         // saves nothing and plays nothing.
-        let (bind, find_at, save_to, sound) = if selftest {
-            ("127.0.0.1:0".to_string(), Vec::new(), None, crate::link_live::test_sound_system())
+        let (bind, find_at, save_to, sound, video) = if selftest {
+            ("127.0.0.1:0".to_string(), Vec::new(), None, crate::link_live::test_sound_system(), crate::video::pretend())
         } else {
             (
                 format!("0.0.0.0:{}", crate::link_live::LIVE_PORT),
                 crate::link_live::home_broadcast(crate::link_live::LIVE_PORT),
                 crate::link_live::saved_path(),
                 SoundSystem::pipewire(),
+                crate::video_linux::system(),
             )
         };
         // Muted as saved from the first moment, before its thread runs.
-        match LinkLive::start_muted(&crate::link_demo::this_pc_name(), &bind, lock, find_at, save_to, sound, self.mutes()) {
+        let start = Start { mutes: self.mutes(), video, card_on: self.rust().video_card.unwrap_or(true) };
+        match LinkLive::start_with(&crate::link_demo::this_pc_name(), &bind, lock, find_at, save_to, sound, start) {
             Ok(l) => {
+                *WATCHED.lock().unwrap_or_else(|e| e.into_inner()) = Some(l.watched());
                 l.set_lock_sound(self.rust().lock_sound.unwrap_or(true));
                 l.keep_used_codes(self.rust().used_codes.clone());
                 l.set_hear_on(self.rust().hear_on.clone());
@@ -756,6 +802,50 @@ impl qobject::LinkHub {
         self.live_result(r)
     }
 
+    fn live_video_things(&self) -> QString {
+        self.rust().live.as_ref().map(|l| QString::from(&l.video_things().to_string())).unwrap_or_default()
+    }
+
+    fn live_video_start(self: Pin<&mut Self>, id: &QString, what: &QString, thing: &QString) -> QString {
+        let why = match &self.rust().live {
+            Some(l) => l.video_start(&id.to_string(), &what.to_string(), &thing.to_string()),
+            None => "Turn Lantern Link on first.".into(),
+        };
+        self.live_refresh();
+        QString::from(&crate::lang::t(&why))
+    }
+
+    fn live_video_stop(self: Pin<&mut Self>, id: &QString) -> bool {
+        let ok = self.rust().live.as_ref().is_some_and(|l| l.video_stop(&id.to_string()));
+        self.live_refresh();
+        ok
+    }
+
+    fn live_video_watch(self: Pin<&mut Self>, id: &QString, on: bool) -> bool {
+        let ok = self.rust().live.as_ref().is_some_and(|l| l.video_watch(&id.to_string(), on));
+        self.live_refresh();
+        ok
+    }
+
+    fn live_video_quality(self: Pin<&mut Self>, id: &QString, rows: i32, rate: i32, sharp: bool) -> bool {
+        let q = crate::video::Quality { rows: rows.max(0) as usize, fps: rate.max(0) as u32, sharp };
+        let ok = self.rust().live.as_ref().is_some_and(|l| l.video_quality(&id.to_string(), q));
+        self.live_refresh();
+        ok
+    }
+
+    fn live_set_video_card(mut self: Pin<&mut Self>, on: bool) {
+        self.as_mut().rust_mut().video_card = Some(on);
+        if let Some(l) = &self.rust().live {
+            l.set_video_card(on);
+        }
+        self.live_refresh();
+    }
+
+    fn live_keep_video_card(mut self: Pin<&mut Self>, on: bool) {
+        self.as_mut().rust_mut().video_card = Some(on);
+    }
+
     fn live_set_away(mut self: Pin<&mut Self>, on: bool) {
         // The self-test never asks a real router: a pretend one that lets
         // Link in, unless the test picked another.
@@ -802,7 +892,8 @@ impl qobject::LinkHub {
         }
         let Some(me) = self.rust().live.as_ref().map(|l| l.local_addr()) else { return false };
         let Ok(lock) = lantern_lock::NoiseLock::generate() else { return false };
-        match LinkLive::start("Streaming PC (pretend)", "127.0.0.1:0", lock, vec![me], None, crate::link_live::test_sound_system()) {
+        let start = Start { video: crate::video::pretend(), ..Start::default() };
+        match LinkLive::start_with("Streaming PC (pretend)", "127.0.0.1:0", lock, vec![me], None, crate::link_live::test_sound_system(), start) {
             Ok(p) => {
                 let at = p.local_addr();
                 if let Some(l) = &self.rust().live {
@@ -821,9 +912,75 @@ impl qobject::LinkHub {
         QString::from(&p.pair(&me).unwrap_or_default())
     }
 
+    fn live_test_partner_video(self: Pin<&mut Self>, what: &QString) -> QString {
+        let (Some(p), Some(l)) = (self.rust().test_partner.as_ref(), self.rust().live.as_ref()) else { return QString::from("no partner") };
+        let (me, what) = (l.my_id(), what.to_string());
+        if what.is_empty() {
+            p.video_stop(&me);
+            return QString::default();
+        }
+        // Its list is read in the background.
+        let of = match what.as_str() {
+            "screen" => "screens",
+            "window" => "windows",
+            _ => "cameras",
+        };
+        for _ in 0..200 {
+            if let Some(id) = p.video_things()[of][0]["id"].as_str() {
+                return QString::from(&p.video_start(&me, &what, id));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        QString::from("nothing to show")
+    }
+
+    fn live_test_partner_watch(self: Pin<&mut Self>, on: bool) -> bool {
+        let (Some(p), Some(l)) = (self.rust().test_partner.as_ref(), self.rust().live.as_ref()) else { return false };
+        p.video_watch(&l.my_id(), on)
+    }
+
     fn live_test_partner_way(self: Pin<&mut Self>, way: &QString) -> bool {
         let (Some(p), Some(l)) = (self.rust().test_partner.as_ref(), self.rust().live.as_ref()) else { return false };
         let Some(w) = Way::from_key(&way.to_string()) else { return false };
         p.set_way(&l.my_id(), w).is_ok()
     }
+}
+
+/// The pictures being watched, for the part of the window that shows them.
+static WATCHED: std::sync::Mutex<Option<Watched>> = std::sync::Mutex::new(None);
+
+/// For cpp/video_view.cpp: the picture due now from the PC `pc`, if it's a
+/// newer one than `n`. Kept until `lantern_link_picture_done`.
+///
+/// # Safety
+/// `pc` is a C string and the other pointers can be written to.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lantern_link_picture(
+    pc: *const std::ffi::c_char,
+    n: *mut u64,
+    pixels: *mut *const u8,
+    w: *mut u32,
+    h: *mut u32,
+) -> *const lantern_video::live::Shot {
+    // SAFETY: the caller's promise.
+    let (id, have) = unsafe { (std::ffi::CStr::from_ptr(pc).to_string_lossy(), *n) };
+    let watched = WATCHED.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let Some(shot) = watched.and_then(|w| picture(&w, &id, have)) else {
+        return std::ptr::null();
+    };
+    // SAFETY: the caller's promise; the pixels live as long as the shot.
+    unsafe {
+        (*n, *pixels, *w, *h) = (shot.n, shot.pixels.as_ptr(), shot.w as u32, shot.h as u32);
+    }
+    std::sync::Arc::into_raw(shot)
+}
+
+/// Gives a picture back.
+///
+/// # Safety
+/// `shot` came from `lantern_link_picture` and is given back once.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lantern_link_picture_done(shot: *const lantern_video::live::Shot) {
+    // SAFETY: the caller's promise.
+    drop(unsafe { std::sync::Arc::from_raw(shot) });
 }

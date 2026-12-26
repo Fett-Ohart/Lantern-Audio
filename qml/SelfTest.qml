@@ -103,6 +103,11 @@ Item {
         return null
     }
     function find(name) { return findIn(root, name) }
+    // Lantern Link's video: the pretend second PC, one of its card's parts,
+    // and the window with what it shows.
+    function pc() { return JSON.parse(LinkHub.live_json).pcs.find((p) => p.name === "Streaming PC (pretend)") }
+    function vid(part) { return findIn(root, "video:" + pc().id + ":" + part) }
+    function videoWindow() { var w = findIn(win.contentItem, "linkvideo").windows; return w.count > 0 ? w.objectAt(0) : null }
     // The page item currently shown (one of the area's children).
     function pageItem(n) { return find("area").children[n] }
     function shown(item) {
@@ -1877,6 +1882,63 @@ step("", function () { check("the order is part of what's saved", MixState.snaps
             check("and Hide hides it again", !shown(find("liveaddress:Streaming PC (pretend)")))
         })
         shot("midnight-link-home")
+        // ---- Video, both ways, with made-up pictures ----
+        waitFor("a PC that can take video offers to show it something", function () { LinkHub.live_refresh(); return shown(vid("screen")) }, function () { return LinkHub.live_json })
+        step("link video", function () {
+            check("nothing is shown yet, and no bar or window is there", !shown(findIn(win.contentItem, "showing")) && win.trayStopText === "" && findIn(win.contentItem, "linkvideo").windows.count === 0)
+            check("it says how to see that PC's screen here", shown(vid("nothing")) && vid("nothing").text.indexOf("start it on that PC") > 0)
+            vid("screen").clicked()
+            check("Show a screen opens its choices, and shows nothing by itself", shown(vid("setup")) && pc().video.out === "", LinkHub.live_json)
+        })
+        waitFor("this PC's screens are listed", function () { return shown(vid("thing")) && vid("thing").count === 1 && vid("start").enabled }, function () { return LinkHub.live_video_things() })
+        shot("midnight-link-video-setup")
+        step("link video start", function () {
+            check("it warns that everything on it can be seen", vid("about").text.indexOf("private messages too") > 0, vid("about").text)
+            vid("start").clicked()
+            check("Start showing starts it", pc().video.out !== "" && !shown(vid("setup")), LinkHub.live_json)
+        })
+        waitFor("it waits for Watch over there", function () { LinkHub.live_refresh(); return pc().video.out === "waiting" && vid("state").text.indexOf("nobody has pressed Watch there yet") > 0 }, function () { return vid("state").text })
+        step("link video bar", function () {
+            var bar = findIn(win.contentItem, "showing")
+            check("a bar says so on every page", shown(bar) && bar.text.indexOf("Showing") === 0 && bar.text.indexOf("Streaming PC (pretend)") > 0, bar.text)
+            check("the tray too, with a way to stop", win.trayShowing && win.trayStopText === "Stop showing video" && win.trayTip === "Showing your screen to Streaming PC (pretend)", win.trayTip)
+            check("the other PC presses Watch", LinkHub.live_test_partner_watch(true))
+        })
+        waitFor("pictures go there", function () { LinkHub.live_refresh(); return pc().video.out === "on" && pc().video.w > 0 && vid("state").text.indexOf(" a second") > 0 }, function () { return vid("state").text }, 100)
+        step("link video quality", function () {
+            findIn(root, "videosize:" + pc().id + ":720").clicked()
+            check("a smaller size can be picked", pc().video.rows === 720 && findIn(root, "videosize:" + pc().id + ":720").primary, LinkHub.live_json)
+            check("a size that isn't offered is turned down", !LinkHub.live_video_quality(pc().id, 555, 60, false) && pc().video.rows === 720)
+        })
+        waitFor("and the pictures follow", function () { LinkHub.live_refresh(); return pc().video.h === 720 }, function () { return LinkHub.live_json }, 100)
+        shot("midnight-link-video-on")
+        step("link video stop", function () {
+            findIn(win.contentItem, "showing:stop").clicked()
+            check("Stop showing on the bar ends it", pc().video.out === "" && !shown(findIn(win.contentItem, "showing")) && win.trayStopText === "", LinkHub.live_json)
+            check("the other PC shows its window", LinkHub.live_test_partner_video("window") === "")
+        })
+        waitFor("this PC is offered to watch", function () { LinkHub.live_refresh(); return shown(vid("watch")) && vid("offer").text === "Streaming PC (pretend) is showing a window" }, function () { return LinkHub.live_json })
+        step("link video watch", function () {
+            check("nothing opens until Watch", videoWindow() === null)
+            vid("watch").clicked()
+            check("Watch becomes Stop watching", shown(vid("unwatch")) && !shown(vid("watch")))
+        })
+        waitFor("a window of its own shows the picture", function () { return videoWindow() !== null && videoWindow().pictureW === 1000 && videoWindow().pictureH === 700 }, function () { return videoWindow() ? videoWindow().pictureW + " x " + videoWindow().pictureH : "no window" }, 100)
+        step("link video window", function () {
+            check("named after that PC", videoWindow().title === "Streaming PC (pretend): window" && !videoWindow().gone, videoWindow().title)
+            videoWindow().close()
+        })
+        waitFor("closing it stops watching", function () { LinkHub.live_refresh(); return videoWindow() === null && pc().video.watching === false && shown(vid("watch")) }, function () { return LinkHub.live_json })
+        step("", function () { vid("watch").clicked() })
+        waitFor("it can be watched again", function () { return videoWindow() !== null && videoWindow().pictureW > 0 }, function () { return LinkHub.live_json }, 100)
+        step("link video ended there", function () { LinkHub.live_test_partner_video("") })
+        waitFor("when it stops there, the window goes", function () { LinkHub.live_refresh(); return videoWindow() === null && pc().video.offered === "" }, function () { return LinkHub.live_json })
+        step("link video off", function () {
+            check("a camera can be shown", LinkHub.live_video_start(pc().id, "camera", "c1") === "", LinkHub.live_json)
+            find("liveway:Streaming PC (pretend):off").clicked()
+        })
+        waitFor("Off stops it", function () { LinkHub.live_refresh(); return pc().video.out === "" && !shown(findIn(win.contentItem, "showing")) }, function () { return LinkHub.live_json })
+        step("", function () { find("liveway:Streaming PC (pretend):both").clicked() })
         step("link home remove", function () {
             find("liveforget:Streaming PC (pretend)").clicked()
             LinkHub.live_refresh()

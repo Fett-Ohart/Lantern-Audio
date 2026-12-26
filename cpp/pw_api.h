@@ -54,6 +54,16 @@ struct Api {
     decltype(&pw_core_disconnect) core_disconnect = nullptr;
     decltype(&pw_proxy_destroy) proxy_destroy = nullptr;
     decltype(&pw_proxy_add_listener) proxy_listen = nullptr;
+    // For video (cpp/pw_video.cpp).
+    decltype(&pw_thread_loop_signal) signal = nullptr;
+    decltype(&pw_thread_loop_timed_wait) timed_wait = nullptr;
+    decltype(&pw_properties_set) props_set = nullptr;
+    decltype(&pw_context_connect_fd) context_connect_fd = nullptr;
+    decltype(&pw_stream_new) stream_new_on = nullptr;
+    decltype(&pw_stream_add_listener) stream_listen = nullptr;
+    decltype(&pw_stream_update_params) stream_params = nullptr;
+    decltype(&pw_stream_trigger_process) trigger = nullptr;
+    decltype(&pw_stream_set_active) stream_active = nullptr;
 };
 
 inline Api &api() {
@@ -85,6 +95,15 @@ inline Api &api() {
         LANTERN_SYM(core_disconnect, pw_core_disconnect)
         LANTERN_SYM(proxy_destroy, pw_proxy_destroy)
         LANTERN_SYM(proxy_listen, pw_proxy_add_listener)
+        LANTERN_SYM(signal, pw_thread_loop_signal)
+        LANTERN_SYM(timed_wait, pw_thread_loop_timed_wait)
+        LANTERN_SYM(props_set, pw_properties_set)
+        LANTERN_SYM(context_connect_fd, pw_context_connect_fd)
+        LANTERN_SYM(stream_new_on, pw_stream_new)
+        LANTERN_SYM(stream_listen, pw_stream_add_listener)
+        LANTERN_SYM(stream_params, pw_stream_update_params)
+        LANTERN_SYM(trigger, pw_stream_trigger_process)
+        LANTERN_SYM(stream_active, pw_stream_set_active)
 #undef LANTERN_SYM
         x.init(nullptr, nullptr);
         x.ok = true;
