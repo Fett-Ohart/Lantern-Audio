@@ -7,8 +7,8 @@
 A free, native Linux app for Beacn audio gear: the **Beacn Mic**, **Beacn
 Studio**, **Beacn Mix** and **Beacn Mix Create**. It is built with Qt 6 and
 Rust, made for KDE Plasma and other Linux desktops on Wayland or X11 (SteamOS
-desktop mode included), and its layout follows the official app so it feels
-familiar.
+desktop mode included). It opens in a simple view for anyone who just wants
+to turn things up and down, with everything else one press away.
 
 > **Still on the 0.1.0 download?** Please update to
 > [0.1.1](https://github.com/Fett-Ohart/Lantern-Audio/releases/tag/v0.1.1-early).
@@ -197,9 +197,9 @@ All screenshots are taken in demo mode, with pretend apps and gear.
   Advanced, at the top of the window, has every page listed below. Both work
   on the same sound and the same settings, so changing over changes nothing
   else, and Lantern remembers which one you like.
-- **Mixer:** channels for your mic, chat, music, browser, game, system sounds
-  and two extras, with your mix, the stream mix, the apps playing now and ticks
-  for who hears each channel.
+- **Mixer:** starts with Main Out, System, Mic and Game, and grows to nine
+  channels as you add them, with your mix, the stream mix, the apps playing now
+  and ticks for who hears each channel.
 - **Mic:** voice settings and lighting. Every part says what it's for, with
   its usual name under it: "Static and hum" (noise removal), "Keyboard
   between words" (noise gate), "Even out loud and quiet" (compressor),
@@ -484,7 +484,7 @@ A few ground rules:
   restart);
 - two separate copies of the app pairing and sending sound to each other;
 - `lantern-audio selftest`, which opens the real window off screen and clicks
-  through every page in every look (over 1,300 checks, and 200 more for the Simple view, with a pretend
+  through every page in every look (over 1,400 checks, and 300 more for the Simple view, with a pretend
   PipeWire for the sound devices and a pretend second PC for Lantern Link);
 - `tests/tray_check.py`, which talks to the tray icon the same way KDE does
   (needs `dbus-run-session`, `xvfb-run` and the Python `dbus-next` package;

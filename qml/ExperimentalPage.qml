@@ -120,9 +120,11 @@ Flickable {
                     spacing: 8
                     width: parent.width
                     Txt {
+                        id: wakeNote
                         objectName: "wakenote"
                         anchors.verticalCenter: parent.verticalCenter
-                        width: Math.min(parent.width - 40, implicitWidth)
+                        width: Math.min(parent.width - 40, Math.ceil(wakeSize.advanceWidth) + 4)
+                        TextMetrics { id: wakeSize; font: wakeNote.font; text: wakeNote.text }
                         wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.faint
                         text: qsTr("When your computer wakes from sleep, Lantern Audio puts your profile back on your Beacn gear by itself. Not tried on real gear yet.")
                     }
