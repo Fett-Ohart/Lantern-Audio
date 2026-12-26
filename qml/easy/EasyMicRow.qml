@@ -24,7 +24,9 @@ Rectangle {
                 id: words
                 width: Math.min(implicitWidth, parent.width - Look.px(44)); anchors.verticalCenter: parent.verticalCenter
                 EasyText { text: qsTr("Your mic"); size: 16; strong: true }
-                EasyText { objectName: "easymic:says"; width: Math.min(implicitWidth, words.parent.width - Look.px(44)); wrapMode: Text.WordWrap; size: 14; color: mic.muted ? Look.c.bad : Look.c.dim; text: mic.says }
+                // (Not from its own implicitWidth, which changes as it wraps.)
+                TextMetrics { id: saysSize; font: saysText.font; text: mic.says }
+                EasyText { id: saysText; objectName: "easymic:says"; width: Math.min(Math.ceil(saysSize.advanceWidth) + 2, words.parent.width - Look.px(44)); wrapMode: Text.WordWrap; size: 14; color: mic.muted ? Look.c.bad : Look.c.dim; text: mic.says }
             }
             EasyVoice { visible: mic.listening && parent.width - words.width > Look.px(44) + 8 * bars + Look.px(20); level: r.level; anchors.verticalCenter: parent.verticalCenter }
         }
