@@ -76,11 +76,11 @@ impl HiddenScreen {
         None
     }
 
-    fn start(screen: &ScreenProgram, work: &Path) -> Result<HiddenScreen, StartError> {
+    fn start(screen: &ScreenProgram, work: &Path, size: (u32, u32)) -> Result<HiddenScreen, StartError> {
         // -displayfd 1: Xvfb picks a free display number and writes it on
         // its standard output once it is ready.
         let mut cmd = Command::new(&screen.program);
-        cmd.args(["-displayfd", "1", "-screen", "0", "1280x800x24", "-nolisten", "tcp", "-noreset"]);
+        cmd.args(["-displayfd", "1", "-screen", "0", &format!("{}x{}x24", size.0, size.1), "-nolisten", "tcp", "-noreset"]);
         if let Some(xkb) = &screen.xkb {
             cmd.arg("-xkbdir").arg(xkb);
         }
@@ -140,6 +140,11 @@ impl HiddenSession {
     /// Starts Darling with Beacn's app (`program` is the app's executable,
     /// `BEACN.app/Contents/MacOS/<name>`), all inside `work`.
     pub fn start(kit: &Path, work: &Path, program: &Path, writing: Arc<AtomicBool>) -> Result<HiddenSession, StartError> {
+        Self::start_sized(kit, work, program, writing, (1280, 800))
+    }
+
+    /// The same with a hidden screen of a given size.
+    pub fn start_sized(kit: &Path, work: &Path, program: &Path, writing: Arc<AtomicBool>, size: (u32, u32)) -> Result<HiddenSession, StartError> {
         let darling = kit.join("bin/darling");
         if !darling.is_file() {
             return Err(StartError::NoDarling);
@@ -148,7 +153,7 @@ impl HiddenSession {
         for d in ["darling-home", "darling-prefix", "darling-tmp"] {
             fs::create_dir_all(work.join(d)).map_err(|e| StartError::Launch(e.to_string()))?;
         }
-        let screen = HiddenScreen::start(&xvfb, work)?;
+        let screen = HiddenScreen::start(&xvfb, work, size)?;
         let mut session = HiddenSession { darling, work: work.to_path_buf(), app: None, screen: Some(screen), writing };
         let log = fs::File::create(work.join("darling.log")).map_err(|e| StartError::Launch(e.to_string()))?;
         let log2 = log.try_clone().map_err(|e| StartError::Launch(e.to_string()))?;

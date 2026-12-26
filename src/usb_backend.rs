@@ -952,6 +952,8 @@ pub(crate) fn parse_sim_list(list: &str) -> Vec<beacn_lib::sim::SimSpec> {
             let mut spec = base.serial(&serial).faults(f.clone());
             if old && matches!(k, DeviceType::BeacnMic | DeviceType::BeacnStudio) {
                 spec = spec.firmware(OLD_SIM_FIRMWARE);
+            } else if old {
+                spec = spec.firmware(beacn_lib::version::VersionNumber(1, 2, 0, 10));
             }
             if let Some(apps) = pc2
                 && k == DeviceType::BeacnStudio

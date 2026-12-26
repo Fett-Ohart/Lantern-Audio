@@ -40,6 +40,7 @@ mod hearing;
 mod firmware_update;
 mod fw_awake;
 mod fw_darling;
+mod fw_mirror;
 mod fw_unpack;
 mod fx;
 mod fx_engine;
@@ -80,6 +81,7 @@ mod sound_hub;
 mod sound_notice;
 mod sound_room;
 mod twins;
+mod updater_by_hand;
 mod updater_look;
 mod usb_access;
 mod usb_backend;
@@ -262,6 +264,8 @@ pub fn run() -> Result<()> {
         "check" => devices::check(std::env::args().nth(2).as_deref().unwrap_or("")),
         // The updater's real-device check (see updater_look.rs).
         "updater-look" => updater_look::run(),
+        // The first real update, pressed by a person (see updater_by_hand.rs).
+        "updater-by-hand" => updater_by_hand::run(),
         "watch" => devices::watch(),
         "version" | "-V" | "--version" => {
             println!("Lantern Audio {}", version_text());
