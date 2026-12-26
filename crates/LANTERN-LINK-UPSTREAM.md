@@ -12,7 +12,7 @@ Audio keeps this copy so it builds without fetching code.
 - `docs/LINK.md`, `docs/LINK-TEST.md`, `docs/VIDEO.md`,
   `docs/FILES.md`
 
-This copy matches Lantern-Link commit 399deb1.
+This copy matches Lantern-Link commit 199acc9.
 
 Make changes to these folders in the Lantern-Link repo first, run its
 tests, then copy the folders here and update the commit above. Its
