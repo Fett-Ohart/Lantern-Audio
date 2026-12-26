@@ -31,6 +31,10 @@ pub mod qobject {
         /// A privacy-safe bug report when Link couldn't start (empty if it did).
         #[qproperty(QString, net_report)]
         #[qproperty(bool, live_running)]
+        // The folder picked for files from other PCs ("" for the usual one),
+        // and the place they go to in words.
+        #[qproperty(QString, files_folder)]
+        #[qproperty(QString, files_where)]
         #[qproperty(QString, live_json)]
         #[qproperty(QString, live_error)]
         /// This PC's Link key file is damaged, so a new key is offered.
@@ -232,6 +236,71 @@ pub mod qobject {
         #[qinvokable]
         fn live_keep_video_card(self: Pin<&mut LinkHub>, on: bool);
 
+        /// Open the desktop's window for picking files for a paired PC. What's
+        /// picked is offered there right away; live_files_told says when that
+        /// can't be.
+        #[qinvokable]
+        fn live_files_pick(self: Pin<&mut LinkHub>, id: &QString);
+
+        /// Offer files to a paired PC: a JSON list of the desktop's addresses
+        /// for them (or whole paths). Gives "" or why not.
+        #[qinvokable]
+        fn live_files_send(self: Pin<&mut LinkHub>, id: &QString, list_json: &QString) -> QString;
+
+        /// Save the files `batch` asks about, or say no. `folder` is "" for
+        /// the usual place. False when that question isn't there any more.
+        #[qinvokable]
+        fn live_files_answer(self: Pin<&mut LinkHub>, id: &QString, batch: &QString, yes: bool, folder: &QString) -> bool;
+
+        /// Pick a folder for just these files; they're saved there then.
+        #[qinvokable]
+        fn live_files_pick_folder(self: Pin<&mut LinkHub>, id: &QString, batch: &QString);
+
+        /// Use the folder just picked for all files from now on, or not.
+        #[qinvokable]
+        fn live_files_always(self: Pin<&mut LinkHub>, id: &QString, on: bool) -> bool;
+
+        /// Say the names of these files, though this PC shows something.
+        #[qinvokable]
+        fn live_files_reveal(self: Pin<&mut LinkHub>, id: &QString, batch: &QString) -> bool;
+
+        /// Stop files from ("in") or to ("out") a PC, or put away how they
+        /// ended.
+        #[qinvokable]
+        fn live_files_stop(self: Pin<&mut LinkHub>, id: &QString, way: &QString) -> bool;
+
+        /// Open the folder the files from a PC were saved in.
+        #[qinvokable]
+        fn live_files_show(self: &LinkHub, id: &QString) -> bool;
+
+        /// The folder for all files from other PCs, "" for the usual one.
+        /// Works while Link is off too.
+        #[qinvokable]
+        fn live_files_folder(self: Pin<&mut LinkHub>, folder: &QString) -> bool;
+
+        /// Pick that folder in the desktop's window.
+        #[qinvokable]
+        fn live_files_pick_always(self: Pin<&mut LinkHub>);
+
+        /// How a pick in the desktop's window went: `way` is "out" (files to
+        /// send) or "in" (a folder to save in), `problem` is "" when all is
+        /// well.
+        #[qsignal]
+        fn live_files_told(self: Pin<&mut LinkHub>, id: QString, way: QString, problem: QString);
+
+        /// Self-test only: the pretend second PC sends this one a small file
+        /// of that name.
+        #[qinvokable]
+        fn live_test_partner_sends(self: Pin<&mut LinkHub>, name: &QString) -> QString;
+
+        /// Self-test only: a small file to send, and where it is.
+        #[qinvokable]
+        fn live_test_file(self: &LinkHub) -> QString;
+
+        /// Self-test only: the pretend second PC answers this one's files.
+        #[qinvokable]
+        fn live_test_partner_takes(self: Pin<&mut LinkHub>, yes: bool) -> bool;
+
         /// "Link with a PC in another home" on or off (the home router is
         /// asked to let Link in while it's on).
         #[qinvokable]
@@ -269,14 +338,16 @@ pub mod qobject {
         #[qinvokable]
         fn live_test_partner_way(self: Pin<&mut LinkHub>, way: &QString) -> bool;
     }
+
+    impl cxx_qt::Threading for LinkHub {}
 }
 
 use crate::link_demo::LinkDemo;
-use crate::link_live::{HearOn, LinkLive, Mutes, SoundSystem, Start, Watched, Way, picture};
+use crate::link_live::{HearOn, LinkLive, Mutes, SoundSystem, Start, Watched, Way, files_folder_from, files_where, picture};
 use crate::link_net::{LinkNet, RouterLook};
 use lantern_link::upnp::fake;
 use core::pin::Pin;
-use cxx_qt::CxxQtType;
+use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
 
 /// Shown when this PC's key file is damaged.
@@ -303,6 +374,8 @@ pub struct LinkHubRust {
     /// Self-test only: a pretend home router.
     test_router: Option<fake::FakeRouter>,
     live_running: bool,
+    files_folder: QString,
+    files_where: QString,
     live_json: QString,
     live_error: QString,
     live_key_damaged: bool,
@@ -603,7 +676,8 @@ impl qobject::LinkHub {
             )
         };
         // Muted as saved from the first moment, before its thread runs.
-        let start = Start { mutes: self.mutes(), video, card_on: self.rust().video_card.unwrap_or(true) };
+        let files_to = if selftest { Some(test_files("here")) } else { lantern_link::files::save_folder() };
+        let start = Start { mutes: self.mutes(), video, card_on: self.rust().video_card.unwrap_or(false), files_to, files_folder: self.files_folder().to_string() };
         match LinkLive::start_with(&crate::link_demo::this_pc_name(), &bind, lock, find_at, save_to, sound, start) {
             Ok(l) => {
                 *WATCHED.lock().unwrap_or_else(|e| e.into_inner()) = Some(l.watched());
@@ -846,6 +920,129 @@ impl qobject::LinkHub {
         self.as_mut().rust_mut().video_card = Some(on);
     }
 
+    fn live_files_pick(self: Pin<&mut Self>, id: &QString) {
+        self.pick(&format!("send:{id}"), &crate::lang::t("Pick files to send"), false);
+    }
+
+    fn live_files_send(self: Pin<&mut Self>, id: &QString, list_json: &QString) -> QString {
+        let list: Vec<String> = serde_json::from_str(&list_json.to_string()).unwrap_or_default();
+        let why = match &self.rust().live {
+            Some(l) => l.files_send(&id.to_string(), &list),
+            None => "Turn Lantern Link on first.".into(),
+        };
+        self.live_refresh();
+        QString::from(&crate::lang::t(&why))
+    }
+
+    fn live_files_answer(self: Pin<&mut Self>, id: &QString, batch: &QString, yes: bool, folder: &QString) -> bool {
+        let ok = self.rust().live.as_ref().is_some_and(|l| l.files_answer(&id.to_string(), &batch.to_string(), yes, &folder.to_string()));
+        self.live_refresh();
+        ok
+    }
+
+    fn live_files_pick_folder(self: Pin<&mut Self>, id: &QString, batch: &QString) {
+        self.pick(&format!("folder:{id}:{batch}"), &crate::lang::t("Pick a folder for these files"), true);
+    }
+
+    fn live_files_always(mut self: Pin<&mut Self>, id: &QString, on: bool) -> bool {
+        let folder = self.rust().live.as_ref().filter(|l| l.files_always(&id.to_string(), on)).map(|l| l.files_folder());
+        if let Some(f) = &folder {
+            self.as_mut().say_files_folder(f);
+        }
+        self.live_refresh();
+        folder.is_some()
+    }
+
+    fn live_files_reveal(self: Pin<&mut Self>, id: &QString, batch: &QString) -> bool {
+        let ok = self.rust().live.as_ref().is_some_and(|l| l.files_reveal(&id.to_string(), &batch.to_string()));
+        self.live_refresh();
+        ok
+    }
+
+    fn live_files_stop(self: Pin<&mut Self>, id: &QString, way: &QString) -> bool {
+        let ok = self.rust().live.as_ref().is_some_and(|l| l.files_stop(&id.to_string(), &way.to_string()));
+        self.live_refresh();
+        ok
+    }
+
+    fn live_files_show(&self, id: &QString) -> bool {
+        self.rust().live.as_ref().is_some_and(|l| l.files_show(&id.to_string()))
+    }
+
+    fn live_files_folder(mut self: Pin<&mut Self>, folder: &QString) -> bool {
+        let Some(f) = files_folder_from(&folder.to_string()) else { return false };
+        if let Some(l) = &self.rust().live {
+            l.set_files_folder(&f);
+        }
+        self.as_mut().say_files_folder(&f);
+        self.live_refresh();
+        true
+    }
+
+    fn live_files_pick_always(self: Pin<&mut Self>) {
+        self.pick("always", &crate::lang::t("Pick a folder for files from your PCs"), true);
+    }
+
+    /// The window shows this folder, and Main.qml saves it.
+    fn say_files_folder(mut self: Pin<&mut Self>, folder: &str) {
+        self.as_mut().set_files_where(QString::from(&crate::lang::t(&files_where(folder))));
+        self.set_files_folder(QString::from(folder));
+    }
+
+    /// The desktop's window for files or a folder. `what` comes back with
+    /// the answer (see `picked`).
+    fn pick(self: Pin<&mut Self>, what: &str, title: &str, folder: bool) {
+        *PICKING.lock().unwrap_or_else(|e| e.into_inner()) = Some(self.qt_thread());
+        let text = |t: &str| std::ffi::CString::new(t.replace('\0', ""));
+        if let (Ok(what), Ok(title)) = (text(what), text(title)) {
+            // SAFETY: two C strings, on the window's thread.
+            unsafe { lantern_link_pick_files(what.as_ptr(), title.as_ptr(), folder) };
+        }
+    }
+
+    /// What was picked, as the desktop's addresses.
+    fn picked(mut self: Pin<&mut Self>, what: &str, list: Vec<String>) {
+        let mut parts = what.splitn(3, ':');
+        let (kind, id) = (parts.next().unwrap_or(""), QString::from(parts.next().unwrap_or("")));
+        let gone = || crate::lang::t("That question isn't there any more.");
+        match (kind, parts.next(), list.first()) {
+            (_, _, None) => {}
+            ("send", ..) => {
+                let list = QString::from(&serde_json::json!(list).to_string());
+                let why = self.as_mut().live_files_send(&id, &list);
+                self.live_files_told(id, QString::from("out"), why);
+            }
+            ("folder", Some(batch), Some(folder)) => {
+                let ok = self.as_mut().live_files_answer(&id, &QString::from(batch), true, &QString::from(folder));
+                self.live_files_told(id, QString::from("in"), if ok { QString::default() } else { QString::from(&gone()) });
+            }
+            ("always", _, Some(folder)) => {
+                self.live_files_folder(&QString::from(folder));
+            }
+            _ => {}
+        }
+    }
+
+    fn live_test_partner_sends(self: Pin<&mut Self>, name: &QString) -> QString {
+        let (Some(p), Some(l)) = (self.rust().test_partner.as_ref(), self.rust().live.as_ref()) else { return QString::from("no partner") };
+        let Some(from) = make_test_file(&name.to_string()) else { return QString::from("no file") };
+        QString::from(&p.files_send(&l.my_id(), &[from]))
+    }
+
+    fn live_test_file(&self) -> QString {
+        if std::env::var("LANTERN_SELFTEST").is_err() {
+            return QString::default();
+        }
+        QString::from(&make_test_file("My song.txt").unwrap_or_default())
+    }
+
+    fn live_test_partner_takes(self: Pin<&mut Self>, yes: bool) -> bool {
+        let (Some(p), Some(l)) = (self.rust().test_partner.as_ref(), self.rust().live.as_ref()) else { return false };
+        let me = l.my_id();
+        let batch = p.snapshot()["pcs"].as_array().and_then(|a| a.iter().find(|x| x["id"] == me.as_str()).map(|x| x["files"]["into"]["batch"].clone()));
+        batch.and_then(|b| b.as_str().map(|b| p.files_answer(&me, b, yes, ""))).unwrap_or(false)
+    }
+
     fn live_set_away(mut self: Pin<&mut Self>, on: bool) {
         // The self-test never asks a real router: a pretend one that lets
         // Link in, unless the test picked another.
@@ -892,7 +1089,7 @@ impl qobject::LinkHub {
         }
         let Some(me) = self.rust().live.as_ref().map(|l| l.local_addr()) else { return false };
         let Ok(lock) = lantern_lock::NoiseLock::generate() else { return false };
-        let start = Start { video: crate::video::pretend(), ..Start::default() };
+        let start = Start { video: crate::video::pretend(), files_to: Some(test_files("there")), ..Start::default() };
         match LinkLive::start_with("Streaming PC (pretend)", "127.0.0.1:0", lock, vec![me], None, crate::link_live::test_sound_system(), start) {
             Ok(p) => {
                 let at = p.local_addr();
@@ -943,6 +1140,41 @@ impl qobject::LinkHub {
         let (Some(p), Some(l)) = (self.rust().test_partner.as_ref(), self.rust().live.as_ref()) else { return false };
         let Some(w) = Way::from_key(&way.to_string()) else { return false };
         p.set_way(&l.my_id(), w).is_ok()
+    }
+}
+
+/// The self-test's own folders for files, never the person's.
+fn test_files(what: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("lantern-selftest-files-{}", std::process::id())).join(what)
+}
+
+fn make_test_file(name: &str) -> Option<String> {
+    let at = test_files("from").join(lantern_link::files::safe_name(name));
+    std::fs::create_dir_all(test_files("from")).ok()?;
+    std::fs::write(&at, vec![7u8; 100_000]).ok()?;
+    at.to_str().map(String::from)
+}
+
+/// Where what's picked in the desktop's window goes.
+static PICKING: std::sync::Mutex<Option<cxx_qt::CxxQtThread<qobject::LinkHub>>> = std::sync::Mutex::new(None);
+
+unsafe extern "C" {
+    /// cpp/widgets_app.cpp
+    fn lantern_link_pick_files(what_utf8: *const std::ffi::c_char, title_utf8: *const std::ffi::c_char, folder: bool);
+}
+
+/// For cpp/widgets_app.cpp: what was picked, one address on each line. The
+/// hub hears of it a moment later, when nothing else is using it.
+///
+/// # Safety
+/// Both are C strings.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lantern_link_files_picked(what: *const std::ffi::c_char, list: *const std::ffi::c_char) {
+    // SAFETY: as promised above.
+    let text = |p| unsafe { std::ffi::CStr::from_ptr(p) }.to_string_lossy().into_owned();
+    let (what, list) = (text(what), text(list));
+    if let Some(qt) = PICKING.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        let _ = qt.queue(move |hub| hub.picked(&what, list.lines().map(String::from).collect()));
     }
 }
 

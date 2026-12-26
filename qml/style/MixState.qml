@@ -132,11 +132,22 @@ QtObject {
     // The ones there's a ready place for, by name (their old settings and
     // name come back with them).
     readonly property var waiting: ({ n: names, v: [2, 3, 4, 5, 6, 7, 8].filter((i) => gone[i] && (i < 7 || chans.get(i).name !== factory[i])).map((i) => ({ i: i, name: chans.get(i).name })) }).v
+    // Whether a channel holds something of the person's own.
+    readonly property var firstLevels: [0.72, 0.82, 0.55, 0.66, 0.40, 0.55, 0.55, 0.55, 0.55]
+    // (Lantern puts every channel at full when it starts looking after the
+    // sound, so that isn't the person's own. What's saved comes back with its
+    // parts in another order, so the extras are compared one by one.)
+    function untouchedLevel(i) { const v = chans.get(i).you; return Math.abs(v - firstLevels[i]) <= 0.005 || v >= 0.995 }
+    function plainExtras(i) { const p = plainFx().ch[i], f = fx.ch[i]; return !p || !f || Object.keys(p).every((k) => JSON.stringify(f[k]) === JSON.stringify(p[k])) }
+    function touched(i) { return i > 1 && (!untouchedLevel(i) || chans.get(i).name !== factory[i] || inputOf(i) !== "" || !plainExtras(i)) }
+    // Where a new one goes: a place nobody has used yet, if there is one.
+    readonly property int freshPlace: ({ n: names, f: fx, v: ([7, 8, 4, 3, 2, 5, 6].find((i) => gone[i] && !touched(i)) ?? [7, 8, 4, 3, 2, 5, 6].find((i) => gone[i])) ?? -1 }).v
     // Make one. `slot` is a ready one's number, or -1 for a new one, which
     // starts plain in the place least likely to be missed. Gives its number,
     // or -1 when all nine are there.
-    function addChannel(name, slot) {
-        const made = slot > 1 && gone[slot] ? slot : ([7, 8, 4, 3, 2, 5, 6].find((i) => gone[i]) ?? -1)
+    // `heard`: whether the stream hears a new one.
+    function addChannel(name, slot, heard) {
+        const made = slot > 1 ? slot : freshPlace
         if (made < 0) return -1
         const fresh = made !== slot
         if (fresh) {
@@ -144,7 +155,7 @@ QtObject {
             for (const k in plain) chans.setProperty(made, k, plain[k])
             const q = quiet.slice(); q[made] = "0000"; quiet = q
             const f = JSON.parse(JSON.stringify(fx)); f.ch[made] = plainFx().ch[made]; fx = f
-            for (let r = 0; r < routes.count; r++) setRouted(r, made, r < 2)
+            for (let r = 0; r < routes.count; r++) setRouted(r, made, r === 0 || r === 1 && heard !== false)
             if (inputOf(made) !== "") SoundHub.pick_input(made, "")
             SoundHub.forget_apps_of(made)
             pretendApps = pretendApps.map((a) => a.channel === made ? Object.assign({}, a, { channel: 6 }) : a)

@@ -867,6 +867,18 @@ impl Mixer {
         (level, muted || main || self.gone[ch] || self.is_quiet(ch, 0) || (only > 0 && self.is_quiet(ch, only)))
     }
 
+    /// Whether an app is louder in the channel `to` than in `from` (the
+    /// device file's numbering): in the person's own ears, and in a mix
+    /// others hear.
+    pub fn louder_in(&self, from: usize, to: usize) -> (bool, bool) {
+        let heard = |mix: usize, c: usize| match self.route_level(c + 1, mix) {
+            (level, false) if self.routed(mix, c + 1) => level,
+            _ => 0.0,
+        };
+        let up = |mix: usize| heard(mix, to) > heard(mix, from) + RISE;
+        (up(0), (1..MIXES.len()).any(up))
+    }
+
     fn is_quiet(&self, ch: usize, which: usize) -> bool {
         self.quiet[ch].as_bytes().get(which) == Some(&b'1')
     }
@@ -1010,6 +1022,9 @@ pub fn inputs(g: &Graph) -> Vec<&Node> {
 /// the speakers' level could be far too loud in new headphones.
 pub const NEW_DEVICE_LEVEL: f32 = 0.5;
 
+/// How many listening devices' levels are remembered.
+const LEVELS_KEPT: usize = 32;
+
 impl SoundSaved {
     /// Your mix now plays on this device, whether it was picked, swapped to,
     /// or is standing in for one that was unplugged. Keeps the old device's
@@ -1023,9 +1038,14 @@ impl SoundSaved {
         if let Some(b) = &before {
             self.listen_levels.insert(b.clone(), self.mixer.you[0]);
         }
-        // Only the devices in use are remembered.
-        let keep = [before.as_deref(), Some(now), self.listen_on.as_deref(), self.listen_second.as_deref()];
-        self.listen_levels.retain(|k, _| keep.contains(&Some(k.as_str())));
+        // A few dozen are remembered, always the ones in use. Past that the
+        // loudest goes first: it's quiet ones that mustn't come back louder.
+        let keep = [before.as_deref(), Some(now), self.listen_on.as_deref(), self.listen_second.as_deref(), self.usual()].map(|k| k.map(String::from));
+        while self.listen_levels.len() > LEVELS_KEPT {
+            let spare = self.listen_levels.iter().filter(|(k, _)| !keep.iter().flatten().any(|u| u == *k));
+            let Some(k) = spare.max_by(|a, b| a.1.total_cmp(b.1)).map(|(k, _)| k.clone()) else { break };
+            self.listen_levels.remove(&k);
+        }
         // The first device ever keeps the mixer's own level.
         let new = if before.is_some() { self.mixer.you[0].min(NEW_DEVICE_LEVEL) } else { self.mixer.you[0] };
         let level = Some(self.listen_levels.get(now).copied().unwrap_or(new)).filter(|l| *l != self.mixer.you[0])?;
@@ -1209,7 +1229,7 @@ pub fn load(path: &Path) -> SoundSaved {
             .and_then(|v| v.as_object())
             .into_iter()
             .flatten()
-            .take(20)
+            .take(LEVELS_KEPT)
             .filter(|(k, _)| pw_config::usable_node_name(k))
             .filter_map(|(k, l)| Some((k.clone(), l.as_f64().filter(|l| (0.0..=1.0).contains(l))? as f32)))
             .collect(),
@@ -2617,11 +2637,16 @@ mod tests {
         assert_eq!(s.follow_listening("speakers"), Some(0.9));
         assert_eq!(s.follow_listening("new headphones"), Some(NEW_DEVICE_LEVEL));
         assert_eq!(s.follow_listening("speakers"), Some(0.9));
-        // Only devices in use are remembered.
+        // Also one that is neither picked nor the last one: standing in for
+        // it twice mustn't make it louder.
+        s.follow_listening("earbuds");
+        s.mixer.you[0] = 0.1;
         for i in 0..50 {
             s.follow_listening(&format!("other{i}"));
+            s.mixer.you[0] = 0.4;
         }
-        assert!(s.listen_levels.len() <= 4 && s.listen_levels.contains_key("phones"));
+        assert!(s.listen_levels.len() <= LEVELS_KEPT && s.listen_levels.contains_key("phones"));
+        assert_eq!(s.listen().level(Some("earbuds"), 0.9), 0.1);
         let path = tmpdir("levels").join("sound.json");
         store(&path, &s).unwrap();
         assert_eq!(load(&path), s);

@@ -110,7 +110,13 @@ if [ "$1" = remove ] && [ -x /usr/bin/lantern-audio ]; then
     /usr/bin/lantern-audio put-back everyone || true
 fi
 POST
+# Its updates come through the computer's own Update Manager.
+sh "$here/packaging/apt/apt-source.sh" add >> "$root/DEBIAN/postinst"
+sh "$here/packaging/apt/apt-source.sh" remove >> "$root/DEBIAN/postrm"
 chmod 755 "$root/DEBIAN/postinst" "$root/DEBIAN/postrm" "$root/DEBIAN/prerm"
+
+# So dpkg can tell whether an installed file was damaged.
+(cd "$root" && find . -type f -not -path './DEBIAN/*' -printf '%P\0' | sort -z | xargs -0 md5sum > DEBIAN/md5sums)
 
 mkdir -p "$out"
 dpkg-deb --root-owner-group --build "$root" "$out/lantern-audio_${version}_$arch.deb"

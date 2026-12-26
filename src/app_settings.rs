@@ -28,6 +28,7 @@ pub mod qobject {
         #[qproperty(bool, own_title_bar)]
         #[qproperty(bool, link_lock_sound)]
         #[qproperty(bool, link_video_card)]
+        #[qproperty(QString, link_files_folder)]
         /// Lantern Link's mutes (src/link_hub.rs): what this PC sends, and
         /// what it plays from other PCs.
         #[qproperty(bool, link_send_muted)]
@@ -105,6 +106,8 @@ pub struct Saved {
     /// Lantern Link may pack video on a graphics card. On unless the person
     /// turned it off, or a try on the card took Lantern down.
     pub link_video_card: bool,
+    /// The folder picked for files from other PCs, "" for Downloads.
+    pub link_files_folder: String,
     /// The name Lantern Link shows other PCs at home. Empty means the
     /// neutral default ("Lantern PC"): the PC's own name is never sent.
     pub link_pc_name: String,
@@ -334,7 +337,8 @@ impl Default for Saved {
             start_in_tray: false,
             own_title_bar: true,
             link_lock_sound: true,
-            link_video_card: true,
+            link_video_card: false,
+            link_files_folder: String::new(),
             link_pc_name: String::new(),
             welcome_done: false,
             sound_asked: false,
@@ -383,7 +387,7 @@ pub fn load(path: &Path) -> Saved {
     let start_in_tray = saved.get("start_in_tray").and_then(|v| v.as_bool()).unwrap_or(false);
     let own_title_bar = saved.get("own_title_bar").and_then(|v| v.as_bool()).unwrap_or(true);
     let link_lock_sound = saved.get("link_lock_sound").and_then(|v| v.as_bool()).unwrap_or(true);
-    let link_video_card = saved.get("link_video_card").and_then(|v| v.as_bool()).unwrap_or(true);
+    let link_video_card = saved.get("link_video_card").and_then(|v| v.as_bool()).unwrap_or(false);
     let link_pc_name = clean_pc_name(saved.get("link_pc_name").and_then(|v| v.as_str()).unwrap_or(""));
     Saved {
         theme: theme.into(),
@@ -394,6 +398,7 @@ pub fn load(path: &Path) -> Saved {
         own_title_bar,
         link_lock_sound,
         link_video_card,
+        link_files_folder: saved.get("link_files_folder").and_then(|v| v.as_str()).unwrap_or("").to_string(),
         link_pc_name,
         // Whoever saw the tour before there was a Simple view gets the new one.
         welcome_done: on("welcome_done") && saved.get("advanced").is_some(),
@@ -427,6 +432,7 @@ pub fn store(path: &Path, s: &Saved) -> std::io::Result<()> {
         "own_title_bar": s.own_title_bar,
         "link_lock_sound": s.link_lock_sound,
         "link_video_card": s.link_video_card,
+        "link_files_folder": s.link_files_folder,
         "link_pc_name": s.link_pc_name,
         "welcome_done": s.welcome_done,
         "sound_asked": s.sound_asked,
@@ -477,6 +483,7 @@ pub struct AppSettingsRust {
     own_title_bar: bool,
     link_lock_sound: bool,
     link_video_card: bool,
+    link_files_folder: QString,
     link_pc_name: QString,
     sound_asked: bool,
     welcome_done: bool,
@@ -519,6 +526,7 @@ impl Default for AppSettingsRust {
             own_title_bar: saved.own_title_bar,
             link_lock_sound: saved.link_lock_sound,
             link_video_card: saved.link_video_card,
+            link_files_folder: QString::from(&saved.link_files_folder),
             link_pc_name: QString::from(&saved.link_pc_name),
             welcome_done: saved.welcome_done,
             sound_asked: saved.sound_asked,
@@ -552,6 +560,7 @@ impl qobject::AppSettings {
             own_title_bar: *self.own_title_bar(),
             link_lock_sound: *self.link_lock_sound(),
             link_video_card: *self.link_video_card(),
+            link_files_folder: self.link_files_folder().to_string(),
             link_pc_name: clean_pc_name(&self.link_pc_name().to_string()),
             welcome_done: *self.welcome_done(),
             sound_asked: *self.sound_asked(),

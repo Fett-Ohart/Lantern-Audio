@@ -35,6 +35,9 @@ pub mod qobject {
         #[qproperty(bool, rename_pending)]
         /// A channel was added that only plays after a restart.
         #[qproperty(bool, channel_waits)]
+        /// A new or renamed channel works, but other programs still see its old
+        /// name (or "Unused channel") until a restart.
+        #[qproperty(bool, name_waits)]
         /// Lantern Audio updated its sound devices' files while they were
         /// loaded; the update is used after a restart.
         #[qproperty(bool, update_pending)]
@@ -621,6 +624,7 @@ pub struct SoundHubRust {
     enabled: bool,
     rename_pending: bool,
     channel_waits: bool,
+    name_waits: bool,
     update_pending: bool,
     default_outputs: bool,
     default_mic: bool,
@@ -701,6 +705,7 @@ impl Default for SoundHubRust {
             enabled: config.as_ref().is_some_and(|c| c.exists()),
             rename_pending: false,
             channel_waits: false,
+            name_waits: false,
             update_pending: false,
             default_outputs: saved.default_outputs,
             default_mic: saved.default_mic,
@@ -1677,6 +1682,13 @@ impl qobject::SoundHub {
                     None => !gone[i + 1],
                 }
             } || g.by_name(&pw_config::surround_node()).is_some() != self.rust().saved.mixer.layout(None, None).surround.is_some());
+        let names_wait = loaded
+            && enabled
+            && (1..pw_config::CHANNELS.len()).any(|i| {
+                !gone[i + 1]
+                    && g.by_name(&pw_config::channel_node(i))
+                        .is_some_and(|n| n.class == pw_config::MIX_CLASS || n.description != format!("{} (Lantern Audio)", names[i + 1]))
+            });
         // Added, but the running sound devices have none for it (from before
         // spare ones were made): it can't play until a restart.
         let waits = loaded && enabled && (1..pw_config::CHANNELS.len()).any(|i| !gone[i + 1] && g.by_name(&pw_config::channel_node(i)).is_none());
@@ -1718,6 +1730,7 @@ impl qobject::SoundHub {
         self.as_mut().set_state(QString::from(state));
         self.as_mut().set_rename_pending(renamed);
         self.as_mut().set_channel_waits(waits);
+        self.as_mut().set_name_waits(names_wait);
         self.as_mut().set_outputs_json(QString::from(&serde_json::Value::Array(outputs).to_string()));
         self.as_mut().set_listen_on(QString::from(listen.as_deref().unwrap_or("")));
         self.as_mut().set_mics_json(QString::from(&serde_json::Value::Array(mics).to_string()));
@@ -2114,9 +2127,23 @@ impl qobject::SoundHub {
             self.as_mut().rs().saved.apps.insert(app.app.clone(), ch);
             self.save();
         }
-        self.as_mut().send(Job::Change(Change::Target { id: app.id, to: pw_config::channel_node(ch) }));
-        let job = self.sync_job();
-        self.send(job);
+        // Into a channel that's turned up more than where it plays now: that
+        // one comes up from silence, so the app doesn't jump at anybody.
+        let louder = {
+            let m = &self.rust().saved.mixer;
+            sg::app_heard_in(&app, m).filter(|from| *from != ch).map_or((false, false), |from| m.louder_in(from, ch))
+        };
+        let mut job = self.sync_job();
+        if louder.0 || louder.1 {
+            if let Job::Sync { gentle, .. } = &mut job {
+                *gentle = Gentle { climb: false, everyone: louder.1, from_silence: vec![ch] };
+            }
+            self.as_mut().send(job);
+            self.send(Job::Change(Change::Target { id: app.id, to: pw_config::channel_node(ch) }));
+        } else {
+            self.as_mut().send(Job::Change(Change::Target { id: app.id, to: pw_config::channel_node(ch) }));
+            self.send(job);
+        }
         true
     }
 
@@ -3532,6 +3559,25 @@ mod tests {
         let steps = done.lock().unwrap().iter().filter(|c| matches!(c, Change::Level { id, .. } if *id == music)).count();
         assert!(steps < 20, "{steps} levels set for one knob");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An app moved to a channel that's turned up more comes up gently, for
+    /// whoever hears it louder there.
+    #[test]
+    fn a_louder_channel_is_noticed_for_each_who_hears_it() {
+        let mut m = sg::Mixer::default();
+        let (system, music) = (super::SYSTEM, 2);
+        for c in [system, music] {
+            (m.you[c + 1], m.stream[c + 1]) = (0.1, 0.1);
+        }
+        assert_eq!(m.louder_in(system, music), (false, false));
+        m.you[music + 1] = 0.55;
+        assert_eq!((m.louder_in(system, music), m.louder_in(music, system).0), ((true, false), false));
+        m.stream[music + 1] = 0.55;
+        assert_eq!(m.louder_in(system, music), (true, true));
+        m.quiet[music + 1] = "1000".into();
+        assert_eq!(m.louder_in(system, music), (false, false), "muted there");
+        assert_eq!(m.louder_in(music, system), (true, true), "and out of a muted one");
     }
 
     /// A channel taken away: its apps play in the stand-in channel (System),

@@ -84,6 +84,23 @@ Item {
         })
         wait()
         s(() => {
+            // One that was taken away comes back as it was, also when its
+            // name is typed; a new one never lands on it.
+            const page = find("easysoundpage"), add = page.adding, row = MixState.order.slice(), knobs = MixState.deck.slice()
+            let i = MixState.addChannel("Discord", -1); MixState.chans.setProperty(i, "you", 0.3); MixState.setGone(i, true)
+            const j = MixState.addChannel("Podcasts", -1); ok("a new lantern takes an unused place", j !== i && MixState.chans.get(i).name === "Discord", i + " " + j + " " + JSON.stringify(MixState.chans.get(8)) + JSON.stringify(MixState.fx.ch[8]) + MixState.inputOf(8))
+            click(find("easyadd:open")); inBox("easyadd:name").text = "discord"; ok("a name used before is known", add.back && add.back.i === i && add.forgets < 0)
+            inBox("easyadd:go").clicked(); ok("and has its settings", !MixState.gone[i] && near(MixState.chans.get(i).you, 0.3))
+            // The stream didn't hear the app before, so not in a new one.
+            const app = page.mixer.apps.find((a) => a.channel === 6); page.mixer.setHears(6, "stream", false)
+            click(find("easyadd:open")); inBox("easyadd:name").text = "Calls"; if (app) add.pick(app); inBox("easyadd:go").clicked()
+            const k = MixState.order[MixState.order.length - 1]; ok("a private app stays private in a new lantern", app && MixState.chans.get(k).name === "Calls" && !page.mixer.hears(k, "stream"), k)
+            page.mixer.setHears(6, "stream", true); if (app) page.mixer.moveApp(page.mixer.apps.find((a) => a.name === app.name), 6)
+            for (const c of [i, j, k]) { MixState.rename(c, MixState.factory[c]); MixState.chans.setProperty(c, "you", MixState.firstLevels[c]); MixState.setRouted(1, c, true); MixState.setGone(c, true) }
+            MixState.order = row; MixState.deck = knobs
+        })
+        wait()
+        s(() => {
             const page = find("easysoundpage"), n = find("easyname:4"), c = find("easycard:6")
             show(n); const a = n.mapToItem(null, n.width / 2, n.height / 2), z = c.mapToItem(null, 60, 60); d.drag(a.x, a.y, z.x, z.y, 10)
             ok("a lantern can be dragged to another place", MixState.shown.join() === "0,4,6,1,5" && page.pulled === -1 && !page.ownPanel.visible, MixState.shown)
@@ -199,6 +216,9 @@ Item {
             l.forceActiveFocus(); d.key(Qt.Key_Up); ok("arrow up", near(ch(3, "you"), v + 0.02, 1e-3), ch(3, "you"))
             v = ch(3, "you"); const y0 = page.contentY, w = l.mapToItem(null, l.width / 2, l.height / 2); d.wheel(w.x, w.y, -120)
             ok("the wheel turns it down, and the page stays", near(ch(3, "you"), v - 0.02, 1e-3) && page.contentY === y0)
+            const other = find("easylantern:5"), o = other.mapToItem(null, other.width / 2, other.height / 2), v5 = ch(5, "you")
+            ok("on a page that scrolls, the wheel over another lantern isn't for it", Look.wheelIsFor(l) && Look.wheelIsFor(other) === (page.contentHeight <= page.height + 1))
+            if (!Look.wheelIsFor(other)) { d.wheel(o.x, o.y, -120); ok("so its loudness stays", near(ch(5, "you"), v5, 1e-6)); page.cancelFlick(); page.contentY = y0 }
             click(find("easywho:3:stream")); ok("Stream off", !m.hears(3, "stream") && m.hears(3, "you"))
             const mix = mixNow()
             click(find("easymute:3")); ok("Mute", m.look(3).muted && find("easymute:3").text === "Muted")
@@ -211,6 +231,7 @@ Item {
             MixState.rename(2, "Buddies"); ok("own names stay", m.nameOf(2) === "Buddies")
             click(find("easyapp:Steam")); ok("an app opens its panel", page.openKey === "Steam", page.openKey)
             const at = () => m.apps.find((a) => a.name === "Steam")
+            const to = "easyapp:to:3", inPanel = (n) => st.findIn(page.appPanel.contentItem, n); ok("where it can go is there", inPanel(to) !== null); inPanel(to).clicked(); ok("and it moves, and the panel closes", at().channel === 3 && page.openKey === "", at().channel); m.moveApp(at(), 5); click(find("easyapp:Steam"))
             v = at().level; const game = ch(5, "you"); d.key(Qt.Key_Right); ok("its own volume, not the lantern's", near(at().level, v + 0.02, 1e-3) && ch(5, "you") === game, at().level)
             d.key(Qt.Key_Escape)
         })
@@ -279,6 +300,8 @@ Item {
         s(() => {
             const p = find("easypcspage")
             click(find("easypc:play")); ok("its sound can be switched off", p.demoPc.way === "send" && !st.shown(find("easypc:volume"))); click(find("easypc:send")); ok("both off", p.demoPc.way === "off"); click(find("easypc:send")); click(find("easypc:play")); ok("and on", p.demoPc.way === "both")
+            click(find("easyvideo:watch")); ok("pretend video is watched", p.demoPc.video.watching && st.shown(find("easyvideo:unwatch"))); click(find("easyvideo:unwatch"))
+            click(find("easyvideo:window")); ok("a window to show is picked first", st.shown(find("easyvideo:thing")) && p.demoPc.video.out === ""); click(find("easyvideo:start")); ok("and shown", st.shown(find("easyvideo:stop"))); click(find("easyvideo:stop")); ok("until Stop", st.shown(find("easyvideo:screen")))
             ok("nothing real started", !LinkHub.live_running)
             win.setDemo(false)
         })
@@ -309,6 +332,22 @@ Item {
             LinkHub.live_mute("send", "mute"); ok("a mute is said", st.shown(find("easypcs:muted"))); click(find("easypcs:unmute")); ok("and taken away", !LinkHub.live_send_muted && !st.shown(find("easypcs:muted")))
         })
         st.shot("easy-linked")
+        // Video, both ways.
+        st.waitFor("Simple: it can be shown something", () => { LinkHub.live_refresh(); return st.shown(find("easyvideo:screen")) }, () => LinkHub.live_json)
+        s(() => { ok("nothing is shown yet", !st.shown(find("easyvideo:showing")) && !st.shown(find("showing"))); find("easyvideo:screen").forceActiveFocus(); d.key(Qt.Key_Space) })
+        st.waitFor("Simple: what can be shown is listed", () => st.shown(find("easyvideo:thing")) && find("easyvideo:start").enabled && find("easyvideo:never").activeFocus, () => LinkHub.live_video_things())
+        st.shot("easy-video-setup")
+        s(() => { find("easyvideo:start").forceActiveFocus(); d.key(Qt.Key_Space); ok("Start showing starts it", pc().video.out !== "" && !st.shown(find("easyvideo:setup")), LinkHub.live_json) })
+        st.waitFor("Simple: it waits for Watch there", () => { LinkHub.live_refresh(); return pc().video.out === "waiting" && find("easyvideo:state").text.indexOf("press Watch") > 0 && find("easyvideo:stop").activeFocus }, () => find("easyvideo:state").text)
+        s(() => { ok("the bar on every page says it", st.shown(find("showing"))); win.easyPage = 0; ok("here too", st.shown(find("showing"))); win.easyPage = 2; LinkHub.live_test_partner_watch(true) })
+        st.waitFor("Simple: pictures go there", () => { LinkHub.live_refresh(); return pc().video.out === "on" && find("easyvideo:state").text === "They can see your screen" }, () => LinkHub.live_json, 100)
+        st.shot("easy-video-on")
+        s(() => { click(find("easyvideo:stop")); LinkHub.live_refresh(); ok("Stop showing ends it", pc().video.out === "" && !st.shown(find("showing")), LinkHub.live_json); ok("the other PC shows its window", LinkHub.live_test_partner_video("window") === "") })
+        st.waitFor("Simple: that is said here", () => { LinkHub.live_refresh(); return st.shown(find("easyvideo:watch")) && find("easyvideo:offer").text === "It's showing a window" }, () => LinkHub.live_json)
+        s(() => click(find("easyvideo:watch")))
+        st.waitFor("Simple: Watch opens a window with the picture", () => { LinkHub.live_refresh(); const w = st.videoWindow(); return w !== null && w.pictureW > 0 && st.shown(find("easyvideo:unwatch")) }, () => LinkHub.live_json, 100)
+        s(() => { click(find("easyvideo:unwatch")); LinkHub.live_test_partner_video("") })
+        st.waitFor("Simple: and it ends", () => { LinkHub.live_refresh(); return st.videoWindow() === null && !st.shown(find("easyvideo:offer")) }, () => LinkHub.live_json)
         s(() => { click(find("easypc:unlink")); ok("unlinking asks first", st.shown(find("easypc:unlink:yes")) && JSON.parse(LinkHub.live_json).pcs[0].saved === true) })
         wait()
         s(() => { click(find("easypc:unlink:yes")); LinkHub.live_refresh(); ok("and then unlinks", JSON.parse(LinkHub.live_json).pcs.every((p) => !p.saved), LinkHub.live_json); LinkHub.live_test_partner(false); click(find("easypcs:on")); ok("Link goes off", !LinkHub.live_running); win.easyPage = 0 })
@@ -359,7 +398,8 @@ Item {
         st.shot("easy-first-start")
         s(() => { ok("the question comes first", st.shown(find("soundoffer:yes")) && !SoundHub.enabled); find("soundoffer:yes").clicked() })
         st.waitFor("Simple: yes sets it all up", () => SoundHub.state === "on" && st.shown(find("soundoffer:heard")), () => SoundHub.state)
-        s(() => { find("soundoffer:heard").clicked(); ok("the lanterns are lit", !st.shown(find("soundoffer")) && !st.shown(find("easy:off")) && st.shown(find("easy:test"))); win.easyPage = 3 })
+        s(() => { find("soundoffer:heard").clicked(); ok("the lanterns are lit", !st.shown(find("soundoffer")) && !st.shown(find("easy:off")) && st.shown(find("easy:test")))
+            ok("no update waits", !st.shown(find("easy:updated"))); SoundHub.update_pending = true; ok("after an update, the restart is offered here", st.shown(find("easy:updaterestart"))); SoundHub.update_pending = false; win.easyPage = 3 })
         wait()
         s(() => { ok("Settings says so too", find("easysound:on").checked && find("easysound:out").checked && st.shown(find("easyputback"))); click(find("easyputback")) })
         st.waitFor("Simple: one press puts the sound back", () => SoundHub.state === "off" && !SoundHub.enabled && SoundHub.default_output() === had, () => SoundHub.state + " " + SoundHub.default_output())

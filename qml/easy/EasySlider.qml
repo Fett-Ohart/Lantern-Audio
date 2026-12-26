@@ -53,9 +53,9 @@ Item {
         property real grip: 0           // where on the handle it was taken
         function go(x) { s.to((x - grip - knob.width / 2) / (s.width - knob.width)) }
         // Taking hold of the handle doesn't move it; a click beside it does.
-        onPressed: (e) => { const mid = knob.x + knob.width / 2; grip = Math.abs(e.x - mid) <= knob.width / 2 ? e.x - mid : 0; if (grip === 0) go(e.x) }
+        onPressed: (e) => { s.forceActiveFocus(Qt.MouseFocusReason); const mid = knob.x + knob.width / 2; grip = Math.abs(e.x - mid) <= knob.width / 2 ? e.x - mid : 0; if (grip === 0) go(e.x) }
         onPositionChanged: (e) => { if (pressed) go(e.x) }
         onReleased: s.released()
-        onWheel: (e) => { const n = Theme.wheelSteps(this, e); if (n !== 0) s.to(s.value + n * s.step) }
+        onWheel: (e) => { if (!Look.wheelIsFor(s)) { e.accepted = false; return } const n = Theme.wheelSteps(this, e); if (n !== 0) s.to(s.value + n * s.step) }
     }
 }

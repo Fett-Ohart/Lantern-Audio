@@ -10,7 +10,7 @@
 # and the build run with --offline. As written, this spec only builds on a
 # machine with network access (for example a plain `rpmbuild`).
 Name:           lantern-audio
-Version:        0.9.0
+Version:        1.0.0
 Release:        1%{?dist}
 Summary:        Unofficial Linux app for Beacn audio gear
 License:        GPL-3.0-or-later
@@ -69,6 +69,11 @@ fi
 %{_udevrulesdir}/70-lantern-audio-beacn.rules
 
 %changelog
+* Sat Dec 26 2026 Joshua C <107557387+Fett-Ohart@users.noreply.github.com> - 1.0.0-1
+- A new look: Simple for turning things up and down, Advanced for all of it.
+- One choice for how everything sounds to you, and a 30-second mic check.
+- Lantern Link shows a screen, a window or a camera, and sends files.
+
 * Sat Dec 26 2026 Joshua C <107557387+Fett-Ohart@users.noreply.github.com> - 0.9.0-1
 - The Beacn Mic is confirmed on real hardware.
 - Lantern Audio offers to look after the computer's sound at the first start,

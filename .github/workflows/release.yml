@@ -40,6 +40,7 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: write   # only the last step uses it, to make the draft
+      pages: read
     env:
       # linuxdeploy and its Qt plugin, pinned to fixed releases and checked
       # against these SHA-256 sums before they run.
@@ -70,6 +71,19 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "notes=$notes" >> "$GITHUB_OUTPUT"
           echo "::notice::This build is for $tag${notes:+ with notes from $notes}"
+
+      # The .deb tells computers where updates come from once lantern.asc is
+      # here, so that place has to work first (packaging/apt/README.md).
+      - name: Is the package source ready?
+        if: github.ref_name == 'release'
+        env:
+          HAVE_KEY: ${{ secrets.APT_SIGNING_KEY != '' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -f packaging/apt/lantern.asc ] || exit 0
+          [ "$HAVE_KEY" = true ] || { echo "::error::Add the secret APT_SIGNING_KEY first"; exit 1; }
+          how=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type 2>/dev/null || true)
+          [ "$how" = workflow ] || { echo "::error::Set Settings, Pages, Source to GitHub Actions first"; exit 1; }
 
       - name: Install build tools
         run: |

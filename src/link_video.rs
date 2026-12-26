@@ -264,6 +264,11 @@ impl Video {
         }
     }
 
+    /// This PC shows something to someone, or waits for a Watch there.
+    pub(super) fn shows(&self) -> bool {
+        !self.out.is_empty()
+    }
+
     fn stop_out(&mut self, id: LinkId) {
         if let Some(o) = self.out.remove(&id) {
             self.retire(o.sending);
@@ -445,6 +450,8 @@ impl LiveState {
         }
         self.video.stop_out(id);
         self.video.notes.remove(&id);
+        // Names of files are hidden again.
+        self.files_hide_names();
         let seen = self.link.clock();
         let sending = Sending::start(
             (self.video.open)(what, thing),

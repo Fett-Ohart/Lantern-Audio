@@ -7,8 +7,8 @@
 A free, native Linux app for Beacn audio gear: the **Beacn Mic**, **Beacn
 Studio**, **Beacn Mix** and **Beacn Mix Create**. It is built with Qt 6 and
 Rust, made for KDE Plasma and other Linux desktops on Wayland or X11 (SteamOS
-desktop mode included), and its layout follows the official app so it feels
-familiar.
+desktop mode included). It opens in a simple view for anyone who just wants
+to turn things up and down, with everything else one press away.
 
 > **Still on the 0.1.0 download?** Please update to
 > [0.1.1](https://github.com/Fett-Ohart/Lantern-Audio/releases/tag/v0.1.1-early).
@@ -136,6 +136,11 @@ Lantern Link app is being built in its own repo,
   always locked. What another PC shows opens in a window of its own, and OBS
   can use it like a camera. How it works and what it promises is in
   [docs/VIDEO.md](docs/VIDEO.md).
+- **Files as well:** press Send files, or drop them on a paired PC's card, any
+  size, straight to that PC and always locked. Nothing is saved until someone
+  there presses Save. They go into "Lantern Link" in Downloads or a folder you
+  pick, sound and video go first, and names stay hidden while the PC that gets
+  them shows its screen. See [docs/FILES.md](docs/FILES.md).
 - **See how it's doing:** the delay right now and moving bars for each PC.
 - **Locked:** pairing uses SPAKE2, so the code itself never goes over the
   network, and Noise to swap and pin the two PCs' keys. The sound is
@@ -207,9 +212,9 @@ All screenshots are taken in demo mode, with pretend apps and gear.
   Advanced, at the top of the window, has every page listed below. Both work
   on the same sound and the same settings, so changing over changes nothing
   else, and Lantern remembers which one you like.
-- **Mixer:** channels for your mic, chat, music, browser, game, system sounds
-  and two extras, with your mix, the stream mix, the apps playing now and ticks
-  for who hears each channel.
+- **Mixer:** starts with Main Out, System, Mic and Game, and grows to nine
+  channels as you add them, with your mix, the stream mix, the apps playing now
+  and ticks for who hears each channel.
 - **Mic:** voice settings and lighting. Every part says what it's for, with
   its usual name under it: "Static and hum" (noise removal), "Keyboard
   between words" (noise gate), "Even out loud and quiet" (compressor),
@@ -233,7 +238,7 @@ All screenshots are taken in demo mode, with pretend apps and gear.
 - **Plain help:** settings most people won't know, like the noise gate or
   "Lock the sound", have a small (?) beside them. Point at it, click or tap
   it, or reach it with Tab to read a short explanation.
-- **Lantern Link:** send sound and video to your other PCs and back, as described
+- **Lantern Link:** send sound, video and files to your other PCs and back, as described
   above. It also has a demo with pretend PCs, and a test with the Lantern
   Link test app on a PC somewhere else.
 - **Devices:** connected gear shows up by itself when you plug it in, with
@@ -499,13 +504,13 @@ A few ground rules:
   restart);
 - two separate copies of the app pairing and sending sound to each other;
 - `lantern-audio selftest`, which opens the real window off screen and clicks
-  through every page in every look (over 1,300 checks, and 200 more for the Simple view, with a pretend
+  through every page in every look (over 1,400 checks, and 300 more for the Simple view, with a pretend
   PipeWire for the sound devices and a pretend second PC for Lantern Link);
 - `tests/tray_check.py`, which talks to the tray icon the same way KDE does
   (needs `dbus-run-session`, `xvfb-run` and the Python `dbus-next` package;
   skipped with a note if they're missing).
 
-Three more checks are run by hand. `sh tests/guard_check.sh` unplugs and
+Four more checks are run by hand. `sh tests/guard_check.sh` unplugs and
 replugs pretend headphones and checks that sound moves over quietly and comes
 back (needs WirePlumber 0.4). The second is `sh tests/pipewire_check.sh`. It starts
 a private PipeWire with pretend sound cards, loads Lantern's sound devices
@@ -515,7 +520,9 @@ channel (needs `pipewire`, `wireplumber`, `pipewire-pulse` and `pactl`; it
 never touches your own sound). The third,
 `sh tests/goes_first_check.sh`, checks
 that sound goes before other work even where the desktop's portal refuses it
-(needs root, in a container say).
+(needs root, in a container say). The fourth, `sh tests/apt_source_check.sh`,
+tries Lantern's own package source with stand-in packages (see
+[packaging/apt](packaging/apt/README.md)).
 
 ## License
 

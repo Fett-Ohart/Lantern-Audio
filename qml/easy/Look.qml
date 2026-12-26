@@ -48,4 +48,14 @@ QtObject {
         "strip": "M4 5h16v14H4zM9 5v14M12.500 9h4M12.500 13h4",
         "flask": "M9.500 3h5M10.500 3v6L5 18.500A1.700 1.700 0 0 0 6.500 21h11a1.700 1.700 0 0 0 1.500-2.500L13.500 9V3M8 15h8"
     })
+
+    // On a page that scrolls, the wheel scrolls it, so nothing gets louder or
+    // quieter on the way down. Once you've used a slider, the wheel moves that
+    // one while you point at it. Where nothing scrolls, it always does.
+    function wheelIsFor(slider) {
+        if (slider.activeFocus) return true
+        for (let p = slider.parent; p; p = p.parent)
+            if (p.flickableDirection !== undefined && p.interactive && p.contentHeight > p.height + 1) return false
+        return true
+    }
 }
