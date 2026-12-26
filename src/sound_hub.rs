@@ -254,8 +254,11 @@ pub mod qobject {
         #[qinvokable]
         fn move_app(self: Pin<&mut SoundHub>, id: i32, channel: i32) -> bool;
 
-        /// A channel that was away becomes a new one: the apps remembered
-        /// for the old one no longer go to it.
+        /// Whether an app is remembered for this channel.
+        #[qinvokable]
+        fn remembers(self: &SoundHub, channel: i32) -> bool;
+        /// A channel that was away or hidden becomes a new one: the apps
+        /// remembered for the old one no longer go to it.
         #[qinvokable]
         fn forget_apps_of(self: Pin<&mut SoundHub>, channel: i32);
 
@@ -2141,6 +2144,10 @@ impl qobject::SoundHub {
         let g = &self.rust().graph;
         let binary = g.apps().iter().find(|a| a.app == name).map(|a| a.binary.clone()).unwrap_or_default();
         crate::app_sort::channel_for(&name, &binary).map_or(-1, |c| c as i32 + 1)
+    }
+
+    pub fn remembers(&self, channel: i32) -> bool {
+        self.rust().saved.apps.values().any(|c| *c as i32 + 1 == channel)
     }
 
     pub fn forget_apps_of(mut self: Pin<&mut Self>, channel: i32) {

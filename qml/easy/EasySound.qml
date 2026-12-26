@@ -311,7 +311,7 @@ Flickable {
 
         // Something plays in a channel that isn't in the row.
         Repeater {
-            model: mixer_.busyHidden === "[]" ? 0 : mixer_.hiddenOnes.length
+            model: !mixer_.working || mixer_.busyHidden === "[]" ? 0 : mixer_.hiddenOnes.length
             Card {
                 id: tucked
                 required property int index
@@ -323,7 +323,7 @@ Flickable {
                     id: tuck
                     x: Look.px(20); y: Look.px(14); width: parent.width - 2 * x; spacing: Look.px(12)
                     EasyFit { height: Math.max(Look.px(44), implicitHeight); verticalAlignment: Text.AlignVCenter; most: parent.width; wrapMode: Text.WordWrap
-                        text: qsTr("%1 plays through %2, which isn't shown here.").arg(tucked.one.what).arg(tucked.one.name) }
+                        text: qsTr("Playing in %1, which isn't shown here: %2").arg(tucked.one.name).arg(tucked.one.what) }
                     EasyButton { objectName: "easy:hidden:show"; height: Look.px(44); text: qsTr("Show %1").arg(tucked.one.name); onClicked: MixState.show(tucked.one.i) }
                     EasyDrop {
                         objectName: "easy:hidden:move"
@@ -333,7 +333,7 @@ Flickable {
                         currentIndex: 0
                         onActivated: (k) => { const to = mixer_.lanterns[k - 1]; currentIndex = 0; if (k > 0) tucked.apps.forEach((a) => mixer_.moveApp(a, to)) }
                     }
-                    EasyButton { objectName: "easy:hidden:leave"; height: Look.px(44); kind: "ghost"; text: qsTr("It's fine there"); onClicked: { const l = Object.assign({}, mixer_.leftAlone); l[tucked.one.i] = true; mixer_.leftAlone = l } }
+                    EasyButton { objectName: "easy:hidden:leave"; height: Look.px(44); kind: "ghost"; text: qsTr("It's fine there"); onClicked: MixState.leaveHidden(tucked.one.i, true) }
                 }
             }
         }

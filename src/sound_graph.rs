@@ -636,6 +636,8 @@ pub struct Mixer {
     /// Channels that work like any other but aren't in the row on the pages,
     /// which say so while something plays in one. Never one of `BASICS`.
     pub hidden: Vec<bool>,
+    /// Hidden ones the person knows something plays in ("It's fine there").
+    pub fine: Vec<bool>,
     /// The channel the surround output plays into (Main Out counts as 0).
     /// Whether it's on is `fx.surround`. Both are the same in every setup.
     pub surround_to: usize,
@@ -673,6 +675,7 @@ impl Default for Mixer {
             fx: crate::fx::Fx::default(),
             gone: vec![false; 9],
             hidden: vec![false; 9],
+            fine: vec![false; 9],
             surround_to: 5,
             order: vec![0, 6, 1, 2, 3, 4, 5, 7, 8],
         }
@@ -750,6 +753,7 @@ impl Mixer {
         flag("gone", &mut m.gone);
         m.gone[..2].fill(false);
         flag("hidden", &mut m.hidden);
+        flag("fine", &mut m.fine);
         BASICS.iter().for_each(|i| m.hidden[*i] = false);
         // A choice from a list: a whole number below the list's length
         // (`limit` gives it for Main Out, then for the other channels).
@@ -814,25 +818,8 @@ impl Mixer {
         json!({ "names": self.names, "routes": self.routes, "you": self.you, "stream": self.stream,
                 "youMuted": self.you_muted, "streamMuted": self.stream_muted,
                 "colors": self.colors, "linked": self.linked, "knob": self.knob, "press": self.press,
-                "quiet": self.quiet, "deck": self.deck, "deckLock": self.deck_lock, "fx": self.fx.to_json(), "gone": self.gone, "hidden": self.hidden,
+                "quiet": self.quiet, "deck": self.deck, "deckLock": self.deck_lock, "fx": self.fx.to_json(), "gone": self.gone, "hidden": self.hidden, "fine": self.fine,
                 "surround": self.fx.surround, "surroundTo": self.surround_to, "order": self.order })
-    }
-
-    /// Whether nobody has changed anything about this channel, and it goes
-    /// where System goes. (Lantern puts levels at full by itself.)
-    fn untouched(&self, i: usize) -> bool {
-        let d = Mixer::default();
-        let level = |now: f32, first: f32| (now - first).abs() <= 0.005 || now >= 0.995;
-        self.names[i] == d.names[i]
-            && level(self.you[i], d.you[i])
-            && level(self.stream[i], d.stream[i])
-            && !self.you_muted[i]
-            && !self.stream_muted[i]
-            && self.quiet[i] == d.quiet[i]
-            && !self.deck_lock[i]
-            && self.fx.ch[i] == d.fx.ch[i]
-            && !(self.fx.surround && self.surround_to == i)
-            && self.routes[..3].iter().all(|r| r.as_bytes()[i - 1] == r.as_bytes()[5])
     }
 
     /// Whether the stream hears this channel (Main Out counts as 0).
@@ -1318,20 +1305,18 @@ pub fn load(path: &Path) -> SoundSaved {
         rate: v.get("rate").and_then(|v| v.as_str()).and_then(RateChoice::from_code).unwrap_or_default(),
         port_in_channel: v.get("port_in_channel").and_then(|v| v.as_u64()).map(|c| c as usize).filter(|c| (1..CHANNELS.len()).contains(c)),
     };
-    // From before channels could be taken away (up to 0.9): everybody had
-    // all nine then.
-    if v.get("mixer").is_some_and(|m| m.is_object() && m.get("gone").is_none()) { only_basics(saved) } else { saved }
+    // From before the row had an order (up to 0.9): everybody began with all
+    // nine then.
+    if v.get("mixer").is_some_and(|m| m.is_object() && m.get("order").is_none()) { only_basics(saved) } else { saved }
 }
 
-/// Leaves the basic channels in the row. One that nothing was ever done with
-/// waits behind "Add a channel"; any other keeps working just as it did and
-/// is only hidden, so nothing sounds different after the update.
+/// Leaves the basic channels in the row. The others are only hidden and keep
+/// working just as they did, so nothing sounds different after the update:
+/// something may play in one that Lantern never heard of (an app told in the
+/// desktop's settings to play there).
 fn only_basics(mut s: SoundSaved) -> SoundSaved {
-    for i in (0..9).filter(|i| !BASICS.contains(i)) {
-        // (Files count a channel one lower than the mixer.)
-        let used = s.apps.values().any(|c| c + 1 == i) || s.inputs.iter().any(|(_, c)| c + 1 == i) || s.port_in_channel == Some(i - 1);
-        let plain = !used && s.setups.names().len() < 2 && s.mixer.untouched(i);
-        (s.mixer.gone[i], s.mixer.hidden[i]) = (plain, !plain);
+    for i in 0..9 {
+        s.mixer.hidden[i] = !BASICS.contains(&i) && !s.mixer.gone[i];
     }
     s
 }
@@ -2568,37 +2553,29 @@ mod tests {
     const MIC_SOCKET: &str = "alsa_output.usb-BEACN_BEACN_Mic_X-00.analog-surround-21";
     const SPEAKERS: &str = "alsa_output.pci-0000_00_1f.3.analog-stereo";
 
-    /// An update from 0.9 leaves the basic channels in the row: the unused
-    /// ones wait, the used ones stay as they were and are only hidden.
+    /// An update from 0.9 leaves the basic channels in the row. The others
+    /// stay as they were and are only hidden; one taken away stays away.
     #[test]
     fn an_update_shows_only_the_basic_channels() {
         let p = tmpdir("only_basics").join("sound.json");
-        let write = |change: &dyn Fn(&mut Value)| {
-            store(&p, &SoundSaved::default()).unwrap();
-            let mut v: Value = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
-            let m = v["mixer"].as_object_mut().unwrap();
-            m.remove("gone");
-            m.remove("hidden");
-            change(&mut v);
-            std::fs::write(&p, v.to_string()).unwrap();
-            let s = load(&p);
-            let at = |l: &[bool]| (0..9).filter(|i| l[*i]).collect::<Vec<_>>();
-            (at(&s.mixer.gone), at(&s.mixer.hidden))
-        };
-        assert_eq!(write(&|_| {}), (vec![2, 3, 4, 7, 8], vec![]));
-        let used = |v: &mut Value| {
-            v["apps"] = json!({ "Spotify": 2, "Game": 4 });
-            v["inputs"] = json!([["alsa_input.card", 6]]);
-            v["mixer"]["routes"][1] = json!("11101111");
-            v["mixer"]["names"][8] = json!("Podcasts");
-        };
-        assert_eq!(write(&used), (vec![2], vec![3, 4, 7, 8]));
-        // Kept from then on, and never done again.
+        let mut old = SoundSaved::default();
+        old.mixer.gone[4] = true;
+        old.mixer.routes[1] = "11101111".into();
+        store(&p, &old).unwrap();
+        let mut v: Value = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
+        // (0.9 wrote `gone`, but neither of these.)
+        let m = v["mixer"].as_object_mut().unwrap();
+        m.remove("order");
+        m.remove("hidden");
+        std::fs::write(&p, v.to_string()).unwrap();
         let mut s = load(&p);
+        let at = |l: &[bool]| (0..9).filter(|i| l[*i]).collect::<Vec<_>>();
+        assert_eq!((at(&s.mixer.gone), at(&s.mixer.hidden)), (vec![4], vec![2, 3, 7, 8]));
+        assert_eq!(s.mixer.routes, old.mixer.routes, "who hears what is as it was");
+        // Kept from then on, and never done again.
         s.mixer.hidden[3] = false;
         store(&p, &s).unwrap();
         assert_eq!(load(&p).mixer, s.mixer);
-        assert!(!s.mixer.on_stream(4), "a private one stays private");
         let _ = std::fs::remove_dir_all(p.parent().unwrap());
     }
 
@@ -3286,7 +3263,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lantern-new-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (file, conf) = (dir.join("sound.json"), dir.join("devices.conf"));
-        let here = |m: &Mixer| m.order.iter().filter(|c| !m.gone[usize::from(**c)]).map(|c| m.names[usize::from(*c)].clone()).collect::<Vec<_>>();
+        let here = |m: &Mixer| m.order.iter().filter(|c| !m.gone[usize::from(**c)] && !m.hidden[usize::from(**c)]).map(|c| m.names[usize::from(*c)].clone()).collect::<Vec<_>>();
         let new = load_or_new(&file, Some(&conf)).mixer;
         assert_eq!(here(&new), ["Main Out", "System", "Mic", "Game"]);
         assert_eq!(new.deck[..4], [0, 6, 1, 5], "the four knobs of a Mix");

@@ -98,7 +98,7 @@ Panel {
                 id: liveToggle
                 objectName: "livetoggle"
                 label: qsTr("Link with my PCs at home")
-                help: qsTr("Lets this PC find your other PCs with Lantern Audio or the Lantern Link app on your home network, so you can pair them and send sound between them.")
+                help: qsTr("Lets this PC find your other PCs with Lantern Audio or the Lantern Link app on your home network, so you can pair them and share sound, your screen and files.")
                 helpName: "livetoggle"
                 checked: home.on
                 onToggled: (v) => { LinkHub.home_wanted = v; if (v) LinkHub.live_start(); else LinkHub.live_stop() }

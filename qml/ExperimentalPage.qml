@@ -103,7 +103,7 @@ Flickable {
                     }
                     Info {
                         name: "sortapps"; anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("Voice chat apps go to Chat, music players to Music, browsers to Browser and Windows games to Game, the first time each one plays sound. Apps you move yourself stay where you put them, and a channel you renamed is left alone. Lantern goes by the app's name, so it won't know every app.")
+                        text: qsTr("Voice chat apps go to Chat, music players to Music, browsers to Browser and Windows games to Game, the first time each one plays sound. Only into channels you have: add Chat, Music or Browser on the Mixer first. Apps you move yourself stay where you put them, and a channel you renamed is left alone. Lantern goes by the app's name, so it won't know every app.")
                     }
                 }
             }

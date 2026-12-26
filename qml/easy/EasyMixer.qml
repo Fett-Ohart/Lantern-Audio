@@ -12,15 +12,14 @@ Item {
     property bool demo: false
 
     // ---- Lanterns --------------------------------------------------------
-    // The channels apps can play into, in the person's own order. The two
-    // extra ones only show once they're in use.
+    // The channels apps can play into, in the person's own order.
     readonly property var order: MixState.order.filter((i) => i > 1)
     readonly property var factory: MixState.factory
     // Counts changes of the mixer, for bindings that read it.
     property int seen: 0
     Connections { target: MixState.chans; function onDataChanged() { m.seen++ } }
     Connections { target: MixState.routes; function onDataChanged() { m.seen++ } }
-    Connections { target: MixState; function onQuietChanged() { m.seen++ } function onGoneChanged() { m.seen++ } function onHiddenChanged() { m.seen++ } }
+    Connections { target: MixState; function onQuietChanged() { m.seen++ } function onGoneChanged() { m.seen++ } function onHiddenChanged() { m.seen++ } function onFineChanged() { m.seen++ } }
 
     // "System" says little to most people. The others keep the name they
     // have, which is also the one other programs show.
@@ -32,7 +31,7 @@ Item {
     // Kept as text first: the list of apps comes in anew several times a
     // second, and a new array each time would build every lantern again,
     // under the hand that is moving it.
-    readonly property string lanternList: ({ n: seen, v: order.filter((i) => !MixState.gone[i] && !MixState.hidden[i] && (i < 7 || MixState.inputOf(i) !== "" || (MixState.surround && MixState.surroundAt === i) || apps.some((a) => a.channel === i) || MixState.chans.get(i).name !== factory[i])).join() }).v
+    readonly property string lanternList: ({ n: seen, v: order.filter((i) => !MixState.gone[i] && !MixState.hidden[i]).join() }).v
     readonly property var lanterns: lanternList === "" ? [] : lanternList.split(",").map(Number)
     readonly property string placeList: ({ n: seen, v: JSON.stringify(order.filter((i) => !MixState.gone[i]).map((i) => ({ i: i, name: nameOf(i) }))) }).v
     readonly property var places: JSON.parse(placeList)
@@ -83,10 +82,9 @@ Item {
     readonly property var apps: heardApps.map((a) => held[a.key] === undefined ? a : Object.assign({}, a, { level: held[a.key].at }))
     // Hidden channels something plays in, for the line that says so. As text
     // first, for the same reason as above: [{i, name, what}].
-    property var leftAlone: ({})
-    readonly property string busyHidden: ({ n: seen, v: JSON.stringify(order.filter((i) => MixState.hidden[i] && !MixState.gone[i] && !leftAlone[i]).map((i) => {
+    readonly property string busyHidden: ({ n: seen, v: JSON.stringify(order.filter((i) => MixState.hidden[i] && !MixState.gone[i] && !MixState.fine[i]).map((i) => {
         const input = MixState.inputOf(i), from = input === "" ? null : MixState.inputs.list.find((x) => x.name === input)
-        return { i: i, name: nameOf(i), what: apps.filter((a) => a.channel === i).map((a) => a.name).concat(from ? [from.label] : []).join(", ") }
+        return { i: i, name: nameOf(i), what: apps.filter((a) => a.channel === i).map((a) => a.name).concat(from ? [from.label] : []).concat(MixState.portHere && MixState.portIn === i ? [qsTr("The PC on the second USB port")] : []).join(", ") }
     }).filter((h) => h.what !== "")) }).v
     readonly property var hiddenOnes: JSON.parse(busyHidden)
     readonly property var homeless: apps.filter((a) => a.channel === 0)

@@ -68,7 +68,7 @@ Flickable {
             Column {
                 width: page.roomy ? parent.width - link.width - parent.spacing : parent.width
                 EasyText { text: qsTr("Other PCs"); size: 26; font.weight: Font.ExtraBold; Accessible.role: Accessible.Heading; Accessible.name: text }
-                EasyText { width: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim; text: qsTr("Share sound with another PC of yours, like the one you stream from. No extra cables.") }
+                EasyText { width: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim; text: qsTr("Share sound, your screen and files with another PC of yours. No extra cables.") }
             }
             EasySwitch { id: link; objectName: "easypcs:on"; width: implicitWidth; text: qsTr("Link my PCs"); checked: page.on; onToggled: (v) => page.turn(v) }
         }
@@ -229,7 +229,7 @@ Flickable {
             EasyText { visible: (page.l.note || "") !== ""; width: parent.width; wrapMode: Text.WordWrap; text: page.l.note || "" }
             EasyButton { objectName: "easypcs:newcode"; visible: !!page.l.retry; kind: "main"; text: qsTr("New code"); onClicked: LinkHub.live_pair(page.l.retry) }
             EasyText { visible: page.l.otherVersion === true; width: parent.width; wrapMode: Text.WordWrap; text: qsTr("Another PC here has a different version of Lantern. Update Lantern on both PCs, then they can link.") }
-            EasyText { visible: (page.l.mixTrouble || "") !== ""; width: parent.width; wrapMode: Text.WordWrap; text: SoundHub.enabled ? qsTr("Your sound can't be sent just yet. Lantern tries again in a moment.") : qsTr("To send your sound, Lantern has to look after it first: turn that on on the Sound page.") }
+            EasyText { visible: (page.l.mixTrouble || "") !== ""; width: parent.width; wrapMode: Text.WordWrap; text: SoundHub.enabled ? qsTr("Your sound can't be sent just yet. Lantern tries again in a moment.") : qsTr("To send your sound, Lantern has to look after it first. You can turn that on from the Sound page.") }
         }
 
         EasyCard {

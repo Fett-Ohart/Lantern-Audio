@@ -372,6 +372,12 @@ fn open_window() -> i32 {
     // nothing left to save by then.
     // The app object itself is never deleted, for the same reason.
     drop(engine);
+    if !selftest {
+        // Opened again from here on, it starts anew.
+        app_instance::let_go(&app_instance::socket_path());
+    }
+    // The way in through the home router goes with the app.
+    link_router::close_all();
     code
 }
 

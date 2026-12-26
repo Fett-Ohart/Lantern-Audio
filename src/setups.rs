@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 pub const MAX: usize = 20;
 const FIRST: &str = "Main";
 /// What stays the same whichever setup is in use.
-const SHARED: [&str; 7] = ["names", "colors", "gone", "hidden", "surround", "surroundTo", "order"];
+const SHARED: [&str; 8] = ["names", "colors", "gone", "hidden", "fine", "surround", "surroundTo", "order"];
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Setups {

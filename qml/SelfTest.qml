@@ -502,8 +502,11 @@ Item {
             MixState.gone = MixState.gone.map((g, i) => g && i !== 3); MixState.hidden = MixState.hidden.map((h, i) => i === 3)
             check("a hidden one isn't in the row but still there", MixState.shown.length === 4 && MixState.here.indexOf(3) > 0 && MixState.places.some((p) => p.i === 3) && !shown(find("strip:3")), MixState.shown)
             check("what's saved says so", MixState.snapshot().hidden[3] === true)
+            { const was = MixState.deck.slice(), row = MixState.order.slice()
+              MixState.deck = MixState.shown.concat([3]); MixState.placeChannel(5, 1); check("the knobs go along with one hidden", MixState.knobs.filter((c) => c !== 3).join() === MixState.shown.join(), MixState.knobs + " " + MixState.shown)
+              MixState.order = row; MixState.deck = was }
             MixState.keepBasics(); check("the basic ones leave it alone", MixState.hidden[3] && !MixState.gone[3])
-            MixState.show(3); check("and it can be shown", MixState.shown.indexOf(3) > 0 && find("strip:3").visible, MixState.shown)
+            MixState.show(3); check("and it can be shown", MixState.shown.indexOf(3) > 0, MixState.shown)
             MixState.gone = MixState.gone.map(() => false)
             MixState.order = [0, 6, 1, 2, 3, 4, 5, 7, 8]
             MixState.deck = [0, 1, 2, 3, 4, 5, 6, 7, 8]
@@ -1253,6 +1256,8 @@ Item {
             check("a ready name fills itself in", pageItem(0).adding.name === "Music" && pageItem(0).adding.back.i === 3)
             popped("easyadd:go").clicked()
             check("adding it brings its settings back", !MixState.gone[3] && near(MixState.chans.get(3).you, st.levelBefore) && shown(find("strip:3")) && !shown(find("addchannel")))
+            MixState.hidden = MixState.hidden.map((h, i) => i === 3); check("a hidden one leaves the row", !shown(find("strip:3")))
+            MixState.show(3); check("and comes back into it", shown(find("strip:3")))
             check("last in the row and on the knobs", MixState.shown[8] === 3 && MixState.knobs[8] === 3, MixState.shown + " / " + MixState.knobs)
         })
         waitFor("its app is back on it, without a restart", function () { return !SoundHub.rename_pending && !SoundHub.channel_waits && MixState.liveAppNames[3].indexOf("Music player") >= 0 }, function () { return SoundHub.rename_pending + " " + SoundHub.channel_waits + " " + SoundHub.apps_json })

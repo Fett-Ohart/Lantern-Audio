@@ -83,9 +83,15 @@ Item {
         s(() => { st.findIn(find("easy:hidden:3"), "easy:hidden:show").clicked(); ok("or the channel shown", MixState.shown.indexOf(3) > 0 && !MixState.hidden[3] && !find("easy:hidden:3"), MixState.shown)
             MixState.hidden = MixState.hidden.map((h, i) => i === 3) })
         wait()
-        s(() => { st.findIn(find("easy:hidden:3"), "easy:hidden:leave").clicked(); ok("or left there", MixState.hidden[3] && !find("easy:hidden:3"))
+        s(() => { st.findIn(find("easy:hidden:3"), "easy:hidden:leave").clicked(); ok("or left there, which is kept", MixState.snapshot().fine[3] && MixState.hidden[3] && !find("easy:hidden:3"))
+            const g = MixState.gone, h = MixState.hidden
+            MixState.gone = MixState.gone.map(() => false); MixState.hidden = MixState.hidden.map((x, i) => MixState.basics.indexOf(i) < 0)
+            ok("with everything hidden, a new one takes a place nobody uses", MixState.freshPlace === 7, MixState.freshPlace)
+            MixState.setRouted(1, 7, false); ok("nor one kept from the stream", MixState.freshPlace !== 7, MixState.freshPlace); MixState.setRouted(1, 7, true)
+            MixState.rename(7, "Mine"); ok("never one of the person's own", MixState.freshPlace === (Recording.pads_channel === 8 ? 4 : 8), MixState.freshPlace); MixState.rename(7, "Extra 1")
+            MixState.gone = g; MixState.hidden = h
             ok("and it's offered by name", MixState.waiting.some((r) => r.i === 3) && MixState.here.indexOf(3) > 0)
-            MixState.hidden = MixState.hidden.map(() => false); MixState.gone = MixState.gone.map((g, i) => g || i === 3); ok("back to the basic ones", MixState.shown.join() === had, MixState.shown) })
+            MixState.show(3); MixState.gone = MixState.gone.map((g, i) => g || i === 3); ok("back to the basic ones", MixState.shown.join() === had, MixState.shown) })
         wait()
         for (const how of [["lantern", "normal", 1464, 840], ["daylight", "largest", 900, 560]]) {
             s(() => { Theme.name = how[0]; win.saved.text_size = how[1]; win.width = how[2]; win.height = how[3] })

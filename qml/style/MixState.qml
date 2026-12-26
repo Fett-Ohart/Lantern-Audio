@@ -103,7 +103,11 @@ QtObject {
     // Channels that work like the others but aren't in the row.
     property var hidden: [false, false, false, false, false, false, false, false, false]
     onHiddenChanged: changed()
-    function show(i) { hidden = hidden.map((h, k) => h && k !== i) }
+    // Those the person said it's fine to have something playing in.
+    property var fine: [false, false, false, false, false, false, false, false, false]
+    onFineChanged: changed()
+    function show(i) { if (fine[i]) leaveHidden(i, false); if (hidden[i]) hidden = hidden.map((h, k) => h && k !== i) }
+    function leaveHidden(i, on) { fine = fine.map((f, k) => k === i ? on : f) }
     readonly property var here: [0, 1, 2, 3, 4, 5, 6, 7, 8].filter((i) => !gone[i])
     // The knobs' list without them.
     readonly property var knobs: deck.filter((i) => !gone[i])
@@ -125,7 +129,7 @@ QtObject {
     function placeChannel(i, at) {
         const from = shown.indexOf(i), to = Math.max(1, Math.min(shown.length - 1, at))
         if (from < 1 || from === to) return false
-        const same = knobs.join() === shown.join()
+        const same = knobs.filter((c) => !hidden[c]).join() === shown.join()
         const row = shown.filter((c) => c !== i)
         row.splice(to, 0, i)
         order = row.concat(order.filter((c) => gone[c] || hidden[c]))
@@ -149,7 +153,15 @@ QtObject {
     function plainExtras(i) { const p = plainFx().ch[i], f = fx.ch[i]; return !p || !f || Object.keys(p).every((k) => JSON.stringify(f[k]) === JSON.stringify(p[k])) }
     function touched(i) { return i > 1 && (!untouchedLevel(i) || chans.get(i).name !== factory[i] || inputOf(i) !== "" || !plainExtras(i)) }
     // Where a new one goes: a place nobody has used yet, if there is one.
-    readonly property int freshPlace: ({ n: names, f: fx, v: ([7, 8, 4, 3, 2, 5, 6].find((i) => gone[i] && !touched(i)) ?? [7, 8, 4, 3, 2, 5, 6].find((i) => gone[i])) ?? -1 }).v
+    // Else a hidden one that nothing plays in or belongs to.
+    // (One with a mute or a tick changed was meant for something, and what
+    // plays in it may be private.)
+    readonly property int portIn: { try { const p = JSON.parse(SoundHub.port_json).inChannel; return p > 1 ? p : -1 } catch (e) { return -1 } }
+    readonly property bool portHere: { try { return JSON.parse(SoundHub.port_json).found === true } catch (e) { return false } }
+    function plainWays(i) { const c = chans.get(i); return quiet[i] === "0000" && !c.youMuted && !c.streamMuted && routed(0, i) && routed(1, i) }
+    function idle(i) { return hidden[i] && !touched(i) && plainWays(i) && portIn !== i && !liveApps.some((a) => a.channel === i) && !SoundHub.remembers(i) && Recording.pads_channel !== i && !(surround && surroundTo === i) }
+    readonly property var places9: [7, 8, 4, 3, 2, 5, 6]
+    readonly property int freshPlace: ({ n: names, f: fx, v: (places9.find((i) => gone[i] && !touched(i)) ?? places9.find((i) => idle(i)) ?? places9.find((i) => gone[i])) ?? -1 }).v
     // Make one. `slot` is a ready one's number, or -1 for a new one, which
     // starts plain in the place least likely to be missed. Gives its number,
     // or -1 when all nine are there.
@@ -521,6 +533,7 @@ QtObject {
         o.surroundTo = surroundTo
         o.gone = gone
         o.hidden = hidden
+        o.fine = fine
         o.order = order
         // Not kept: tells SoundHub to take what gets louder in small steps.
         o.gentle = helped || Object.keys(goals).length > 0
@@ -548,6 +561,7 @@ QtObject {
         if (o.fx && Array.isArray(o.fx.ch) && o.fx.ch.length === 9) fx = o.fx
         if (Array.isArray(o.gone) && o.gone.length === 9) gone = o.gone
         if (Array.isArray(o.hidden) && o.hidden.length === 9) hidden = o.hidden
+        if (Array.isArray(o.fine) && o.fine.length === 9) fine = o.fine
         if (Array.isArray(o.order) && o.order.length === 9) order = o.order
         if (typeof o.surroundTo === "number" && o.surroundTo > 1 && o.surroundTo < 9) surroundTo = o.surroundTo
         if (typeof o.surround === "boolean") surround = o.surround

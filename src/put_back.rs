@@ -34,13 +34,26 @@ fn people(passwd: &str) -> Vec<(String, u32, PathBuf)> {
         .collect()
 }
 
-/// As root: everyone on this computer who has Lantern Audio's devices, or
-/// has it start at login.
+/// The people (by number) who have the installed program `me` open. (After an
+/// update the old one can still run; its file counts as deleted then.)
+fn has_it_open(me: &Path) -> Vec<u32> {
+    let Ok(all) = std::fs::read_dir("/proc") else { return Vec::new() };
+    all.flatten()
+        .filter(|e| std::fs::read_link(e.path().join("exe")).is_ok_and(|x| crate::autostart::undeleted(x) == me))
+        .filter(|e| e.file_name().to_str() != Some(&std::process::id().to_string()))
+        .filter_map(|e| std::fs::metadata(e.path()).ok())
+        .map(|m| std::os::unix::fs::MetadataExt::uid(&m))
+        .collect()
+}
+
+/// As root: everyone on this computer who has Lantern Audio's devices, has
+/// it start at login, or has it open.
 fn everyone() {
     let Ok(me) = std::env::current_exe() else { return };
     let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+    let open = has_it_open(&me);
     for (name, uid, home) in people(&passwd) {
-        if ![DEVICE_FILE, LOGIN_FILE].iter().any(|f| home.join(f).exists()) {
+        if !open.contains(&uid) && ![DEVICE_FILE, LOGIN_FILE].iter().any(|f| home.join(f).exists()) {
             continue;
         }
         // (That person's session, if there is one: the sound to restart.)

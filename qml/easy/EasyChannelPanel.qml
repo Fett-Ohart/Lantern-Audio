@@ -74,8 +74,8 @@ Popup {
                 required property var modelData
                 width: col.width; height: Look.px(36)
                 EasyText { text: here.modelData.name; elide: Text.ElideRight; width: parent.width - (out.visible ? out.width + 8 : 0); anchors.verticalCenter: parent.verticalCenter }
-                EasyButton { id: out; objectName: "easychan:out:" + here.modelData.name; visible: p.home > 0 && p.home !== p.chan; anchors.right: parent.right; height: Look.px(36); color: Look.c.panel; text: qsTr("Take out")
-                    Accessible.name: qsTr("Take %1 out").arg(here.modelData.name); onClicked: p.put(here.modelData.key, p.home) }
+                EasyButton { id: out; objectName: "easychan:out:" + here.modelData.name; visible: p.home > 0 && p.home !== p.chan; anchors.right: parent.right; height: Look.px(36); color: Look.c.panel; text: qsTr("Move to %1").arg(p.mixer && p.home > 0 ? p.mixer.nameOf(p.home) : "")
+                    Accessible.name: qsTr("Move %1 to %2").arg(here.modelData.name).arg(p.mixer && p.home > 0 ? p.mixer.nameOf(p.home) : ""); onClicked: p.put(here.modelData.key, p.home) }
             }
         }
         EasyText { width: parent.width; wrapMode: Text.WordWrap; size: 14; strong: true; text: qsTr("Add an app") }

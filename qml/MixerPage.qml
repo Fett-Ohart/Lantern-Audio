@@ -124,11 +124,11 @@ Flickable {
         PillButton {
             objectName: "hiddenbusy"
             // The first hidden channel something plays in.
-            readonly property int at: MixState.hidden.findIndex((h, i) => h && page.apps[i] !== undefined && page.apps[i].length > 0)
+            readonly property int at: MixState.hidden.findIndex((h, i) => h && !MixState.gone[i] && !MixState.fine[i] && (page.apps[i] !== undefined && page.apps[i].length > 0 || MixState.portHere && MixState.portIn === i || MixState.inputs.picked.some((x) => x.channel === i && MixState.inputs.list.some((l) => l.name === x.name))))
             readonly property string called: ({ n: MixState.names, v: at < 0 ? "" : MixState.chans.get(at).name }).v
             visible: at > 0; x: title.width + 14; anchors.verticalCenter: parent.verticalCenter
             text: qsTr("Show %1, it's in use").arg(called)
-            Accessible.name: at < 0 ? "" : qsTr("%1 plays through %2, which isn't shown here. Show it").arg(page.apps[at].join(", ")).arg(called)
+            Accessible.name: at < 0 ? "" : qsTr("%1 isn't shown, but something plays in it. Show it").arg(called)
             onClicked: MixState.show(at)
         }
         Row {
