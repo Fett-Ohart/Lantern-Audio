@@ -48,13 +48,13 @@ Linux.
   control Lantern Audio" in Settings, then `lantern-audio do mic toggle`.
   `lantern-audio do help` lists the rest. It works only for you, on this PC,
   and never over the network.
-- **Each app's own loudness and mute**, on the Mixer's Apps tab. Your
+- **Each app's own loudness and mute**, on the Mixer page. Your
   computer remembers them for the app; the channel's fader comes on top.
 - **Sorting apps into channels** by what they are, if you turn it on. Moving
   one yourself always wins.
 - **Keep my mic's level**, for when other apps keep turning it down, and a
   guide that says whether your voice is loud enough.
-- **Extras for each channel** (Channel page): a six-band equaliser, a noise
+- **Extras for each channel** (Channels page): a six-band equaliser, a noise
   gate, taking background noise out of a friend's voice, and turning a
   channel down while you talk. The Stream mix can have a limiter, so it never
   gets louder than you set.
@@ -145,25 +145,27 @@ Lantern Audio keeps a copy of it (see
 ## Screenshots
 
 <p align="center">
-  <img src="docs/images/screenshots/mixer.png" alt="The Mixer page with nine channels, your mix and stream mix, and the routing grid" width="100%">
+  <img src="docs/images/screenshots/simple-sound.png" alt="The Simple view: a lantern for every kind of sound, with the apps playing under it and buttons for You and Stream" width="100%">
 </p>
 
-| Mic | Routing |
+| My mic (Simple) | Mic (Advanced) |
 | --- | --- |
-| <img src="docs/images/screenshots/mic.png" alt="Mic page with equaliser, noise gate, compressor and de-esser"> | <img src="docs/images/screenshots/routing.png" alt="Routing page: which channels go to which mix"> |
-| **Lantern Link** | **Devices** |
-| <img src="docs/images/screenshots/link-home.png" alt="Lantern Link page with a paired streaming PC, set to send the Voice chat mic and play its sound back"> | <img src="docs/images/screenshots/devices.png" alt="Devices page with pretend Mic, Studio and Mix Create"> |
+| <img src="docs/images/screenshots/simple-mic.png" alt="Simple's mic page: pick what bothers you, move one slider, listen to yourself"> | <img src="docs/images/screenshots/mic.png" alt="Advanced's Mic page, with every part named for what it does"> |
+| **Mixer** | **Who hears what** |
+| <img src="docs/images/screenshots/mixer.png" alt="The Mixer page with nine channels, your mix and stream mix, and the apps playing now"> | <img src="docs/images/screenshots/who-hears-what.png" alt="A map with lines from every channel to who hears it"> |
+| **Channels** | **Devices** |
+| <img src="docs/images/screenshots/channels.png" alt="The Channels page with one channel's name, colour, loudness and apps"> | <img src="docs/images/screenshots/devices.png" alt="The Devices page with a pretend Mic, Studio and Mix Create"> |
 | **Headphones** | **Mic lighting** |
-| <img src="docs/images/screenshots/headphones.png" alt="Headphones page with volume, headphone EQ and sound settings"> | <img src="docs/images/screenshots/mic-lighting.png" alt="Mic lighting page with colours and light styles for the Mic"> |
+| <img src="docs/images/screenshots/headphones.png" alt="The Headphones page with loudness, ear tuning and an equaliser"> | <img src="docs/images/screenshots/mic-lighting.png" alt="Mic lighting page with colours and light styles for the Mic"> |
 
 Five looks to pick from in Settings: Lantern (the default for new people),
 Midnight, Ember, Daylight and Console. If you picked one before, you keep it.
 
 <p align="center">
-  <img src="docs/images/screenshots/four-looks.png" alt="The Mixer page in the Midnight, Ember, Daylight and Console looks" width="100%">
+  <img src="docs/images/screenshots/five-looks.png" alt="One window in five looks from left to right: Lantern, Midnight, Ember, Daylight and Console" width="100%">
 </p>
 
-All screenshots are taken in demo mode by `lantern-audio selftest`.
+All screenshots are taken in demo mode, with pretend apps and gear.
 
 ## What it does today
 
@@ -177,9 +179,13 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   on the same sound and the same settings, so changing over changes nothing
   else, and Lantern remembers which one you like.
 - **Mixer:** channels for your mic, chat, music, browser, game, system sounds
-  and two extras, with your mix, the stream mix and a routing grid.
-- **Mic:** voice settings (equaliser with ready-made starting points, noise
-  gate, compressor, de-esser and more) and lighting. "Hear yourself"
+  and two extras, with your mix, the stream mix, the apps playing now and ticks
+  for who hears each channel.
+- **Mic:** voice settings and lighting. Every part says what it's for, with
+  its usual name under it: "Static and hum" (noise removal), "Keyboard
+  between words" (noise gate), "Even out loud and quiet" (compressor),
+  "Sharp S sounds" (de-esser) and more, and an equaliser with ready-made
+  starting points. "Hear yourself"
   (experimental) records up to 10 seconds of your mic and plays it back on
   your computer's sound, or on the output you pick; the recording stays in memory, is never saved or
   sent, and is wiped when you leave the page. "Start again" (experimental)
@@ -191,7 +197,9 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   listening test with quiet beeps that adjusts the EQ to how well each ear
   hears; its results stay on your computer. A note shows when a boost gets
   big, and the two ears are kept close to each other in loudness.
-- **Routing:** tick a box to send a channel to a mix.
+- **Who hears what:** a map with a line from every channel to who hears it:
+  you, your stream, your voice chat, a recording. Press a channel, then
+  press who should hear it, or switch to plain tick boxes.
 - **Plain help:** settings most people won't know, like the noise gate or
   "Lock the sound", have a small (?) beside them. Point at it, click or tap
   it, or reach it with Tab to read a short explanation.

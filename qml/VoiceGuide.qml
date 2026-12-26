@@ -51,7 +51,7 @@ Column {
         id: box
         Rectangle { width: parent.width; height: box.yOf(guide.high); color: Qt.alpha(guide.t.danger, 0.22) }
         Rectangle { y: box.yOf(guide.high); width: parent.width; height: box.yOf(guide.low) - y; color: Qt.alpha(guide.t.accent, 0.22) }
-        Txt { x: 8; y: box.yOf(guide.high) + 4; text: qsTr("Your voice here"); font.pixelSize: 11; color: guide.t.dim }
+        Txt { x: 8; y: box.yOf(guide.high) + 4; text: qsTr("Your voice here"); font.pixelSize: 12; color: guide.t.dim }
         Canvas {
             id: graph
             anchors.fill: parent

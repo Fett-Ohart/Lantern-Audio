@@ -233,7 +233,7 @@ Popup {
             }
             Repeater {
                 model: ["125", "250", "500", "1k", "2k", "4k", "8k"]
-                Txt { required property var modelData; required property int index; x: chart.px(index) - width / 2; y: 170; text: modelData; font.pixelSize: 11; color: box.t.dim }
+                Txt { required property var modelData; required property int index; x: chart.px(index) - width / 2; y: 170; text: modelData; font.pixelSize: 12; color: box.t.dim }
             }
         }
         Row {

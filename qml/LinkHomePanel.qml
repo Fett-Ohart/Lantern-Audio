@@ -68,7 +68,7 @@ Panel {
         return parts.join(". ") + (p.locked ? qsTr(". Locked.") : qsTr(". Not locked (both PCs at home with the switch off)."))
     }
 
-    Txt { x: 20; y: 16; text: qsTr("Your PCs at home"); font.pixelSize: 16; font.weight: Font.DemiBold }
+    Txt { x: 20; y: 16; text: qsTr("Your PCs at home"); font.pixelSize: 16; font.weight: Font.Bold }
     Txt { id: homeDesc; objectName: "linkhomedesc"; x: 20; y: 42; width: parent.width - 40; wrapMode: Text.WordWrap; color: home.t.dim; font.pixelSize: 12
         text: qsTr("Link this PC with your other PCs that run Lantern Audio, on your home network. Pair once with a code and they find each other by themselves after that. ")
             + qsTr("For each PC you pick whether this PC sends its sound, plays the sound that PC sends, or both. Sound you receive plays where you listen, and apps like OBS can record it as \"Lantern Link: from\" that PC.") }
@@ -151,7 +151,7 @@ Panel {
         }
         Txt {
             objectName: "livenamenote"
-            width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: home.t.faint
+            width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: home.t.faint
             text: qsTr("Lantern Audio never sends your computer's own name. Other PCs at home see the name above, so they can tell your PCs apart. Leave it empty for \"Lantern PC\".")
         }
 
@@ -443,7 +443,7 @@ Panel {
             Txt {
                 objectName: "liveawayoff"
                 visible: !home.awayOn
-                width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: home.t.faint
+                width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: home.t.faint
                 text: qsTr("While this is off, nothing from the internet is read and your router isn't asked to let anything in. PCs you paired over the internet stay in your list for when it's on.")
             }
             Txt {
@@ -508,7 +508,7 @@ Panel {
         }
         Txt {
             objectName: "livelocknote"
-            width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11
+            width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12
             color: home.lockSound ? home.t.faint : home.t.dim
             text: home.lockSound
                 ? qsTr("Only the PCs you paired with can hear the sound. Pairing and the keys are always locked.")

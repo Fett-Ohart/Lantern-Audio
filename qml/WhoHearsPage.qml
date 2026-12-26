@@ -236,7 +236,7 @@ Flickable {
                 Txt { text: qsTr("Beacn Studio second port"); font.pixelSize: 16; font.weight: Font.Bold; anchors.verticalCenter: parent.verticalCenter }
                 Rectangle {
                     width: rTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18); anchors.verticalCenter: parent.verticalCenter
-                    Txt { id: rTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: page.t.accent2 }
+                    Txt { id: rTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 12; color: page.t.accent2 }
                 }
             }
             PortRoutes { id: portBox; tag: "whoport"; x: 20; y: 50; width: parent.width - 40 }

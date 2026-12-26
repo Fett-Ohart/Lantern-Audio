@@ -34,7 +34,7 @@ Flickable {
     // most private address on the page, and the page may be on a stream.
     property bool netOwnShown: false
     onNetOnChanged: if (!netOn) { netAddressShown = false; netOwnShown = false }
-    contentWidth: Math.max(width, 1180); contentHeight: Math.max(height, page.demo ? netPanel.y + netPanel.height + 150 : homePanel.y + homePanel.height + 120)
+    contentWidth: Math.max(width, page.demo ? 1180 : 824); contentHeight: Math.max(height, page.demo ? netPanel.y + netPanel.height + 150 : homePanel.y + homePanel.height + 120)
     clip: true; boundsBehavior: Flickable.StopAtBounds
     ScrollBar.horizontal: ScrollBar { objectName: "linkpage:hscroll"; policy: page.contentWidth > page.width ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
     ScrollBar.vertical: ScrollBar { policy: page.contentHeight > page.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
@@ -59,9 +59,9 @@ Flickable {
              : st === "showing" ? qsTr("Showing a code") : st === "found" ? qsTr("Found, not paired") : qsTr("Not found yet")
     }
 
-    Txt { x: 24; y: 18; text: qsTr("Lantern Link"); font.pixelSize: 24; font.weight: Font.Bold }
-    Txt { x: 24; y: 52; width: 1100; wrapMode: Text.WordWrap; color: page.t.dim
-        text: qsTr("Send your sound to another of your PCs, such as a streaming PC, at home or in another home over the internet. Only PCs you pair with a code can send or receive.") }
+    Txt { x: 24; y: 14; text: qsTr("Other PCs"); font.pixelSize: 26; font.weight: Font.Bold; Accessible.role: Accessible.Heading; Accessible.name: text }
+    Txt { x: 24; y: 50; font.pixelSize: 14; width: page.contentWidth - 48; wrapMode: Text.WordWrap; color: page.t.dim
+        text: qsTr("Send sound to another of your PCs, or hear it here. This is Lantern Link: only PCs you pair with a code can send or receive.") }
 
     // ---- This PC and the other PC -----------------------------------------
     Panel {
@@ -69,7 +69,7 @@ Flickable {
         visible: page.demo
         x: 24; y: 92; width: 740; height: 420
 
-        Txt { x: 20; y: 16; text: qsTr("Your PCs"); font.pixelSize: 16; font.weight: Font.DemiBold }
+        Txt { x: 20; y: 16; text: qsTr("Your PCs"); font.pixelSize: 16; font.weight: Font.Bold }
         Row {
             x: 20; y: 50; spacing: 16
             // This PC
@@ -187,7 +187,7 @@ Flickable {
         objectName: "linksends"
         visible: page.demo
         x: 780; y: 92; width: 376; height: 270
-        Txt { x: 20; y: 16; text: qsTr("What to send"); font.pixelSize: 16; font.weight: Font.DemiBold }
+        Txt { x: 20; y: 16; text: qsTr("What to send"); font.pixelSize: 16; font.weight: Font.Bold }
         Txt { x: 20; y: 42; width: 336; wrapMode: Text.WordWrap; color: page.t.dim; font.pixelSize: 12
             text: qsTr("Each mix you tick shows up on the paired PC as its own sound device.") }
         Column {
@@ -210,7 +210,7 @@ Flickable {
         visible: page.demo
         x: 780; y: 378; width: 376; height: 134
         opacity: page.on ? 1 : 0.5
-        Txt { x: 20; y: 16; text: qsTr("Strangers stay out"); font.pixelSize: 16; font.weight: Font.DemiBold }
+        Txt { x: 20; y: 16; text: qsTr("Strangers stay out"); font.pixelSize: 16; font.weight: Font.Bold }
         Txt { objectName: "linkstrangertext"; x: 20; y: 42; width: 336; wrapMode: Text.WordWrap; color: page.t.dim; font.pixelSize: 12
             text: page.on && page.s.stranger.tries > 0
                   ? qsTr("A pretend unknown PC sent ") + page.s.stranger.tries + qsTr(" bits of sound. This PC refused ") + page.s.stranger.refused + qsTr(" and played ") + page.s.stranger.heard + "."
@@ -254,7 +254,7 @@ Flickable {
             return ""
         }
 
-        Txt { x: 20; y: 16; text: qsTr("Test with a PC somewhere else"); font.pixelSize: 16; font.weight: Font.DemiBold }
+        Txt { x: 20; y: 16; text: qsTr("Test with a PC somewhere else"); font.pixelSize: 16; font.weight: Font.Bold }
         Txt { id: netDesc; objectName: "linknetdesc"; x: 20; y: 42; width: 1090; wrapMode: Text.WordWrap; color: page.t.dim; font.pixelSize: 12
             text: qsTr("Send a test sound to the Lantern Link test app on another PC, at home or in another home over the internet. No Beacn gear needed. Only test sounds go out, never your real sound. The pairing is always locked with keys, and so is the sound unless you turn off Lock the sound below, so only the PC you pair with can hear it.") }
         Toggle {
@@ -341,7 +341,7 @@ Flickable {
             }
             Txt {
                 objectName: "linknetprivacy"
-                width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: page.t.faint
+                width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.faint
                 visible: page.netOn && netPanel.router.state !== "off" && netPanel.router.state !== "shared"
                 text: qsTr("The other person sees your home's internet address, and you see theirs. The way in closes when you turn this off")
                       + (netPanel.router.noLimit ? qsTr(" (this router keeps it until then, or until it restarts).") : qsTr(" (or by itself within an hour if Lantern Audio stops suddenly)."))
@@ -451,7 +451,7 @@ Flickable {
             }
             Txt {
                 objectName: "linknetlocknote"
-                width: 530; wrapMode: Text.WordWrap; font.pixelSize: 11
+                width: 530; wrapMode: Text.WordWrap; font.pixelSize: 12
                 color: page.lockSound ? page.t.faint : page.t.dim
                 text: page.lockSound
                     ? qsTr("Only the PC you paired with can hear the sound.")
@@ -482,7 +482,7 @@ Flickable {
                     Txt { text: qsTr("Holding back"); color: page.t.dim; font.pixelSize: 12 }
                     Txt { text: netPanel.r ? netPanel.r.buffer.toFixed(0) + qsTr(" ms") : "–"; font.pixelSize: 12 }
                 }
-                Txt { x: 14; y: 98; width: 500; wrapMode: Text.WordWrap; font.pixelSize: 11; color: page.t.faint
+                Txt { x: 14; y: 98; width: 500; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.faint
                     visible: page.netOn && page.n.overInternet
                     text: qsTr("Over the internet the delay is higher than it will be at home on one network.") }
             }
@@ -494,7 +494,7 @@ Flickable {
     LinkHomePanel {
         id: homePanel
         visible: !page.demo
-        x: 24; y: 92; width: 1132
+        x: 24; y: 92; width: page.contentWidth - 48
         lockSound: page.lockSound
         onLockSoundPicked: (on) => page.lockSoundPicked(on)
         pcName: page.pcName
@@ -503,7 +503,7 @@ Flickable {
     }
 
     Column {
-        x: 24; y: page.demo ? netPanel.y + netPanel.height + 14 : homePanel.y + homePanel.height + 14; width: 1132; spacing: 10
+        x: 24; y: page.demo ? netPanel.y + netPanel.height + 14 : homePanel.y + homePanel.height + 14; width: page.contentWidth - 48; spacing: 10
         Txt {
             width: parent.width; wrapMode: Text.WordWrap; color: page.t.faint; font.pixelSize: 12
             text: qsTr("Lantern Link is our own product for sending sound privately between your PCs, made for Lantern Audio and built into it. It's original code, unofficial and not affiliated with Beacn. ")

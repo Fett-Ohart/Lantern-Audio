@@ -62,11 +62,12 @@ Column {
         }
     }
     Row {
-        spacing: 8
-        Txt { text: qsTr("Play it on"); anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12; color: mt.t.dim }
+        id: playOn
+        width: parent.width; spacing: 8
+        Txt { id: onWord; text: qsTr("Play it on"); anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12; color: mt.t.dim }
         Drop {
             objectName: "mictest:output"
-            width: 240; enabled: !mt.recording
+            width: Math.min(240, playOn.width - onWord.width - 8); enabled: !mt.recording
             model: [qsTr("This computer's sound")].concat(mt.outputs.map(o => o.label))
             function shownIndex() { return model !== undefined && mt.pickedThere ? 1 + mt.outputs.findIndex(o => o.name === mt.picked) : 0 }
             currentIndex: shownIndex()

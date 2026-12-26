@@ -8,11 +8,12 @@ import LanternAudio
 Slider {
     id: bar
     readonly property var t: Theme.c
+    property color ink: t.accent
     implicitWidth: 140; implicitHeight: 28; from: 0; to: 1; hoverEnabled: true
     background: Rectangle {
         x: bar.leftPadding; y: bar.topPadding + bar.availableHeight / 2 - 4; width: bar.availableWidth; height: 8; radius: 4; color: bar.t.track
         border.width: bar.t.light ? 1 : 0; border.color: bar.t.border
-        Rectangle { width: Math.max(8, bar.visualPosition * parent.width); height: 8; radius: 4; color: bar.t.accent }
+        Rectangle { width: Math.max(8, bar.visualPosition * parent.width); height: 8; radius: 4; color: bar.ink }
     }
     handle: Rectangle {
         x: bar.leftPadding + bar.visualPosition * (bar.availableWidth - width); y: bar.topPadding + bar.availableHeight / 2 - height / 2

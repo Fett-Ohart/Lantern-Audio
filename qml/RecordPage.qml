@@ -13,7 +13,7 @@ Flickable {
     property bool demo: false
     readonly property var t: Theme.c
     readonly property bool ready: !demo && SoundHub.state === "on"
-    contentWidth: Math.max(width, 1160); contentHeight: Math.max(height, col.y + col.height + 24)
+    contentWidth: Math.max(width, 824); contentHeight: Math.max(height, col.y + col.height + 24)
     clip: true; boundsBehavior: Flickable.StopAtBounds
     ScrollBar.horizontal: ScrollBar { policy: page.contentWidth > page.width ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
     ScrollBar.vertical: ScrollBar { policy: page.contentHeight > page.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
@@ -51,12 +51,12 @@ Flickable {
         Recording.start(JSON.stringify(picked), SoundHub.mic_from, when(), mutes())
     }
 
-    Txt { x: 24; y: 18; text: qsTr("Recording and sounds"); font.pixelSize: 24; font.weight: Font.Bold }
-    Txt { x: 24; y: 52; text: qsTr("Nothing here records until you turn it on, and recordings stay on this computer."); color: page.t.dim }
+    Txt { x: 24; y: 14; text: qsTr("Recording and sounds"); font.pixelSize: 26; font.weight: Font.Bold; Accessible.role: Accessible.Heading; Accessible.name: text }
+    Txt { x: 24; y: 50; font.pixelSize: 14; text: qsTr("Nothing here records until you turn it on, and recordings stay on this computer."); color: page.t.dim }
 
     Column {
         id: col
-        x: 24; y: 88; width: page.contentWidth - 48; spacing: 16
+        x: 24; y: 88; width: page.contentWidth - 48; spacing: 14
         Txt {
             objectName: "record:off"
             visible: !page.ready; width: parent.width; wrapMode: Text.WordWrap; color: page.t.accent
@@ -72,11 +72,11 @@ Flickable {
                 x: 20; y: 18; width: parent.width - 40; spacing: 14
                 Row {
                     spacing: 8
-                    Txt { text: qsTr("Record channels"); font.pixelSize: 16; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+                    Txt { text: qsTr("Record channels"); font.pixelSize: 16; font.weight: Font.Bold; anchors.verticalCenter: parent.verticalCenter }
                     Rectangle {
                         objectName: "exp:record"
                         width: recTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18); anchors.verticalCenter: parent.verticalCenter
-                        Txt { id: recTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: page.t.accent2 }
+                        Txt { id: recTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 12; color: page.t.accent2 }
                     }
                     Info { name: "record"; anchors.verticalCenter: parent.verticalCenter
                         text: qsTr("Makes a separate sound file for each thing you pick, all starting together, so you can edit them apart. Channels are recorded at full volume, whatever their faders say, but one that's muted on the stream is silent in its file too, and so is your mic while you bleep it. Each file takes about 700 MB an hour. If other people's voices are in it, let them know you're recording.") }
@@ -126,11 +126,11 @@ Flickable {
                 x: 20; y: 18; width: parent.width - 40; spacing: 14
                 Row {
                     spacing: 8
-                    Txt { text: qsTr("Instant replay"); font.pixelSize: 16; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+                    Txt { text: qsTr("Instant replay"); font.pixelSize: 16; font.weight: Font.Bold; anchors.verticalCenter: parent.verticalCenter }
                     Rectangle {
                         objectName: "exp:replay"
                         width: repTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18); anchors.verticalCenter: parent.verticalCenter
-                        Txt { id: repTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: page.t.accent2 }
+                        Txt { id: repTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 12; color: page.t.accent2 }
                     }
                     Info { name: "replay"; anchors.verticalCenter: parent.verticalCenter
                         text: qsTr("While it's on, Lantern Audio remembers the last bit of sound, and Save keeps it as a file. Until you save, it's only in this computer's memory, and turning it off forgets it. It's always off when Lantern Audio starts.") }
@@ -171,17 +171,17 @@ Flickable {
                     width: parent.width; spacing: 4
                     Row {
                         spacing: 8
-                        Txt { text: qsTr("Sound buttons"); font.pixelSize: 16; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+                        Txt { text: qsTr("Sound buttons"); font.pixelSize: 16; font.weight: Font.Bold; anchors.verticalCenter: parent.verticalCenter }
                         Info { name: "pads"; anchors.verticalCenter: parent.verticalCenter
                             text: qsTr("Pick or drop a short sound file on a button, then press it to play. The sound goes into the channel you choose, so that channel's faders, mutes and routing decide who hears it. The first four can have shortcut keys, in Settings.") }
                         Rectangle {
                             objectName: "exp:pads"
                             width: padTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18); anchors.verticalCenter: parent.verticalCenter
-                            Txt { id: padTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: page.t.accent2 }
+                            Txt { id: padTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 12; color: page.t.accent2 }
                         }
                     }
                     // On its own line, so it wraps in a narrow window.
-                    Txt { objectName: "expnote:pads"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: page.t.dim; text: qsTr("Only tried on a test sound system so far, so give it a listen before you go live.") }
+                    Txt { objectName: "expnote:pads"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim; text: qsTr("Only tried on a test sound system so far, so give it a listen before you go live.") }
                 }
                 Row {
                     spacing: 10

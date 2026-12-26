@@ -144,7 +144,7 @@ Item {
             }
             Txt {
                 visible: DeviceHub.demo; width: 248; leftPadding: 10; rightPadding: 10; topPadding: 4
-                wrapMode: Text.WordWrap; font.pixelSize: 11; color: root.t.dim
+                wrapMode: Text.WordWrap; font.pixelSize: 12; color: root.t.dim
                 text: qsTr("Demo mode has its own pretend profiles. Turn it off to back up your own.")
             }
         }
@@ -325,7 +325,7 @@ Item {
                             Column {
                                 x: 10; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 166
                                 Txt { width: parent.width; elide: Text.ElideRight; text: snapRow.modelData.name; font.pixelSize: 13 }
-                                Txt { width: parent.width; elide: Text.ElideRight; text: root.when(snapRow.modelData.made); font.pixelSize: 11; color: root.t.dim }
+                                Txt { width: parent.width; elide: Text.ElideRight; text: root.when(snapRow.modelData.made); font.pixelSize: 12; color: root.t.dim }
                             }
                             Row {
                                 anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; spacing: 6

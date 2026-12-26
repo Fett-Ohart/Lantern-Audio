@@ -505,6 +505,7 @@ ApplicationWindow {
                 anchors.fill: parent; visible: window.openPage === 1
                 devices: window.devices; scanning: DeviceHub.scanning; demo: settings.demo
                 onRescan: DeviceHub.refresh()
+                onOpenPage: (n) => { window.page = n }
                 onTryDemo: window.setDemo(true)
                 onMixInput: (id, turn, index, value) => mixBridge.input(id, turn, index, value)
             }

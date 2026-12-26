@@ -99,7 +99,7 @@ Flickable {
                 Rectangle {
                     objectName: "exp:addchannel"
                     width: addTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18); anchors.horizontalCenter: parent.horizontalCenter
-                    Txt { id: addTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: page.t.accent2 }
+                    Txt { id: addTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 12; color: page.t.accent2 }
                 }
                 Repeater {
                     model: [2, 3, 4, 5, 6, 7, 8]

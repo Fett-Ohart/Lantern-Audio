@@ -15,6 +15,7 @@ Flickable {
     property bool demo: false
     signal rescan()
     signal tryDemo()
+    signal openPage(int n)
     // Neither is offered yet (the self-test turns them on for its checks).
     property bool firmwareBackup: false
     property bool firmwareUpdate: FirmwareUpdate.offered()
@@ -56,7 +57,7 @@ Flickable {
         property string says: text
         signal pressed()
         anchors.verticalCenter: parent.verticalCenter
-        font.pixelSize: 11; color: linkArea.containsMouse || link.activeFocus ? page.t.accent : page.t.dim
+        font.pixelSize: 13; font.weight: Font.DemiBold; color: linkArea.containsMouse || link.activeFocus ? page.t.accent : page.t.dim
         MouseArea { id: linkArea; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: link.pressed() }
         activeFocusOnTab: true
         Accessible.role: Accessible.Button
@@ -70,23 +71,18 @@ Flickable {
             color: "transparent"; border.width: 1; border.color: page.t.accent
         }
     }
-    function icon(kind) { return kind === "mix" || kind === "mixcreate" ? "device" : (kind === "studio" ? "strip" : "mic") }
+    function icon(kind) { return kind === "mix" || kind === "mixcreate" ? "mixer" : kind === "studio" ? "sound" : "mic" }
 
     Column {
         id: content
         visible: page.devices.length > 0
-        x: 24; y: 20; spacing: 14; width: page.width - 48
-        Column {
-            spacing: 6
-            Txt { text: qsTr("Devices"); font.pixelSize: 24; font.weight: Font.Bold }
-            Txt { text: page.demo ? qsTr("Demo mode is on, so pretend devices are listed too. Changes to them aren't sent anywhere.") : qsTr("Beacn devices plugged into this computer. Click one to pick it."); color: page.t.dim }
-        }
-        Row {
-            visible: page.devices.some((d) => !d.demo)
-            spacing: 12
-            PillButton { objectName: "lookagain"; text: page.scanning ? qsTr("Looking…") : qsTr("Look again"); enabled: !page.scanning; onClicked: page.rescan() }
-            Txt { anchors.verticalCenter: parent.verticalCenter; color: page.t.faint; font.pixelSize: 12
-                text: qsTr("Devices show up here by themselves when you plug them in.") }
+        x: 24; y: 14; spacing: 16; width: page.width - 48
+        Item {
+            width: parent.width; height: 58
+            Txt { id: head; text: qsTr("Devices"); font.pixelSize: 26; font.weight: Font.Bold; Accessible.role: Accessible.Heading; Accessible.name: text }
+            Txt { anchors.top: head.bottom; anchors.topMargin: 3; width: parent.width - 160; elide: Text.ElideRight; font.pixelSize: 14; color: page.t.dim
+                text: page.demo ? qsTr("Pretend gear to look around with. What you change here goes nowhere.") : qsTr("Your Beacn gear shows up here by itself when you plug it in. Press one to pick it.") }
+            PillButton { objectName: "lookagain"; visible: page.devices.some((d) => !d.demo); anchors.right: parent.right; y: 8; text: page.scanning ? qsTr("Looking…") : qsTr("Look again"); enabled: !page.scanning; onClicked: page.rescan() }
         }
         AccessPanel {
             visible: page.needAccess || page.askedHere
@@ -103,9 +99,8 @@ Flickable {
                     readonly property bool picked: modelData.id === DeviceHub.current_id
                     objectName: "devicecard:" + modelData.id
                     readonly property bool sim: modelData.id.indexOf("usb:sim.") === 0
-                    width: 300; height: Math.max(132, info.implicitHeight + 56)
-                    border.color: picked ? page.t.accent : page.t.border
-                    border.width: picked ? 2 : 1
+                    width: Math.max(320, Math.min(400, (content.width - 32) / 3)); height: Math.max(150, info.implicitHeight + 66)
+                    border.color: page.t.accent; border.width: picked ? 2 : 0
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: DeviceHub.select(card.modelData.id) }
                     // Tab reaches each card, Space or Enter picks it. The ring shows
                     // only with keyboard focus (a click doesn't focus the card).
@@ -122,11 +117,11 @@ Flickable {
                         visible: card.activeFocus; anchors.fill: parent; anchors.margins: -4; radius: card.radius + 4
                         color: "transparent"; border.width: 1; border.color: page.t.accent
                     }
-                    Icon { name: page.icon(card.modelData.kind); color: page.t.accent; width: 34; height: 34; x: 18; y: 18 }
+                    EasyIcon { name: page.icon(card.modelData.kind); color: page.t.accent; width: 32; height: 32; x: 20; y: 18 }
                     Column {
                         id: info
-                        x: 66; y: 16; spacing: 4; width: parent.width - 80
-                        Txt { objectName: "devicename:" + card.modelData.id; text: card.modelData.name !== "" ? card.modelData.name : card.modelData.title; font.pixelSize: 17; font.weight: Font.DemiBold; width: parent.width; elide: Text.ElideRight }
+                        x: 68; y: 16; spacing: 4; width: parent.width - 84
+                        Txt { objectName: "devicename:" + card.modelData.id; text: card.modelData.name !== "" ? card.modelData.name : card.modelData.title; font.pixelSize: 18; font.weight: Font.Bold; width: parent.width; elide: Text.ElideRight }
                         Txt { visible: card.modelData.name !== ""; text: card.modelData.model; color: page.t.dim; font.pixelSize: 12 }
                         Txt { visible: card.modelData.error === ""; text: qsTr("Serial ") + (card.modelData.serial !== "" ? card.modelData.serial : "unreadable"); color: page.t.dim; font.pixelSize: 12 }
                         Txt { visible: card.modelData.error === ""; text: qsTr("Firmware ") + card.modelData.firmware; color: page.t.dim; font.pixelSize: 12 }
@@ -136,10 +131,10 @@ Flickable {
                             device: card.modelData
                         }
                         Txt { visible: card.modelData.error !== ""; objectName: "problem:" + card.modelData.id; text: card.modelData.error; color: page.t.danger; font.pixelSize: 12; width: parent.width; wrapMode: Text.WordWrap }
-                        Txt { visible: card.modelData.error === "" && !card.modelData.writable; text: qsTr("Press Look again to read its settings"); color: page.t.faint; font.pixelSize: 11 }
+                        Txt { visible: card.modelData.error === "" && !card.modelData.writable; text: qsTr("Press Look again to read its settings"); color: page.t.faint; font.pixelSize: 12 }
                     }
                     Row {
-                        anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 12; spacing: 8
+                        anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 16; spacing: 16
                         CardLink {
                             objectName: "rename:" + card.modelData.id
                             visible: card.modelData.serial !== "" && card.modelData.error === ""
@@ -162,12 +157,12 @@ Flickable {
                             visible: card.sim
                             objectName: "simtag:" + card.modelData.id
                             width: simTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18)
-                            Txt { id: simTag; anchors.centerIn: parent; text: qsTr("Simulated"); font.pixelSize: 11; color: page.t.accent2 }
+                            Txt { id: simTag; anchors.centerIn: parent; text: qsTr("Simulated"); font.pixelSize: 12; color: page.t.accent2 }
                         }
                         Rectangle {
                             visible: card.modelData.demo === true
                             width: tag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18)
-                            Txt { id: tag; anchors.centerIn: parent; text: qsTr("Pretend"); font.pixelSize: 11; color: page.t.accent2 }
+                            Txt { id: tag; anchors.centerIn: parent; text: qsTr("Pretend"); font.pixelSize: 12; color: page.t.accent2 }
                         }
                     }
                 }
@@ -236,9 +231,11 @@ Flickable {
             width: Math.min(parent.width, 760)
         }
 
-        Txt {
+        Row {
             visible: !page.mixPicked && DeviceHub.current_kind !== ""
-            text: qsTr("Settings for a Mic or Studio are on the Mic and Headphones pages."); color: page.t.faint
+            spacing: 10
+            PillButton { objectName: "devices:mic"; primary: true; text: qsTr("Mic settings"); onClicked: page.openPage(3) }
+            PillButton { objectName: "devices:headphones"; text: qsTr("Headphones in it"); onClicked: page.openPage(4) }
         }
     }
 

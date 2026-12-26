@@ -34,7 +34,7 @@ Rectangle {
         anchors.fill: parent; keys: ["text/uri-list"]
         onDropped: (d) => { if (d.hasUrls && d.urls.length === 1) { d.accept(Qt.CopyAction); pad.dropped(d.urls[0].toString()) } }
     }
-    Txt { x: 10; y: 8; text: pad.index + 1; font.pixelSize: 11; color: pad.t.faint }
+    Txt { x: 10; y: 8; text: pad.index + 1; font.pixelSize: 12; color: pad.t.faint }
     Txt {
         x: 10; y: 26; width: parent.width - 46; elide: Text.ElideRight
         text: pad.empty ? qsTr("Pick a sound") : pad.it.name

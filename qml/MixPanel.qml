@@ -54,7 +54,7 @@ Column {
                 Rectangle {
                     objectName: "mixexperimental"
                     width: expTag.width + 16; height: 22; radius: 11; color: Qt.alpha(panel.t.accent2, 0.18)
-                    Txt { id: expTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: panel.t.accent2 }
+                    Txt { id: expTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 12; color: panel.t.accent2 }
                 }
                 Txt { text: qsTr("Nobody has tried this on a real ") + (panel.create ? qsTr("Mix Create") : qsTr("Mix")) + qsTr(" yet"); font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
             }
@@ -64,14 +64,13 @@ Column {
     }
 
     // ---- Its screen -----------------------------------------------------
-    Flow {
-        width: panel.width; spacing: 14
+    Cells {
+        width: panel.width
         Section {
             title: qsTr("Its screen now")
             help: panel.create
                 ? qsTr("A live copy of the device's screen. Turn a knob for volume. Press it to mute, or hold it for half a second to swap your two listening devices. The button under each knob mutes too. The mix button switches between turning Your mix and the Stream mix, and the half-moon buttons go to the next four channels.")
                 : qsTr("A live copy of the device's screen. Turn a knob for volume. Press it to mute, or hold it for half a second to swap your two listening devices. A Mix has four knobs, so it shows the first four channels in the list.")
-            width: implicitWidth; height: implicitHeight
             Column {
                 spacing: 8
                 Rectangle {
@@ -139,7 +138,6 @@ Column {
         Section {
             title: qsTr("Channels on the knobs")
             help: qsTr("Tick the channels you want on the knobs and put them in order. Four fit at a time") + (panel.create ? qsTr("; the half-moon buttons go to the next four") : "") + qsTr(". A locked channel keeps its knob on every page (three at most). Main Out can have a knob too: it turns Main Out in the mix the device is showing") + (panel.create ? qsTr(", Your mix or the Stream mix, and both while its two faders are linked.") : qsTr(", Your mix."))
-            width: 330; height: implicitHeight
             Column {
                 spacing: 4
                 Repeater {
@@ -173,10 +171,10 @@ Column {
     }
 
     // ---- Settings -------------------------------------------------------
-    Flow {
-        width: panel.width; spacing: 14
+    Cells {
+        width: panel.width
         Section {
-            title: panel.create ? qsTr("Screen and buttons") : qsTr("Screen and knobs"); group: "display"; width: implicitWidth; height: implicitHeight
+            title: panel.create ? qsTr("Screen and buttons") : qsTr("Screen and knobs"); group: "display"
             Column {
                 spacing: 10
                 Row {
@@ -184,9 +182,9 @@ Column {
                     Knob { key: "display.brightness"; label: qsTr("Screen") }
                     Knob { visible: panel.create; key: "buttons.brightness"; label: qsTr("Buttons") }
                     Column { spacing: 6; anchors.verticalCenter: parent.verticalCenter
-                        Txt { text: qsTr("Dim the screen after"); font.pixelSize: 11; color: panel.t.dim }
+                        Txt { text: qsTr("Dim the screen after"); font.pixelSize: 12; color: panel.t.dim }
                         KeyDrop { key: "display.dim_after"; width: 160 }
-                        Txt { text: qsTr("Each step of a knob"); font.pixelSize: 11; color: panel.t.dim }
+                        Txt { text: qsTr("Each step of a knob"); font.pixelSize: 12; color: panel.t.dim }
                         KeyDrop { key: "knobs.speed"; width: 160 } }
                 }
                 Toggle { key: "display.meters"; label: qsTr("Show sound levels"); helpName: "mixmeters"
@@ -195,8 +193,8 @@ Column {
         }
         Section {
             visible: panel.create
-            title: qsTr("Button lights"); group: "knobs"; width: implicitWidth; height: implicitHeight
-            help: qsTr("The button under a knob is lit in its channel's colour, and turns red while it's muting. Change a channel's colour on the Channel page.")
+            title: qsTr("Button lights"); group: "knobs"
+            help: qsTr("The button under a knob is lit in its channel's colour, and turns red while it's muting. Change a channel's colour on the Channels page.")
             Column {
                 spacing: 8
                 Toggle { key: "buttons.follow"; label: qsTr("Match the channels' colours") }
@@ -206,11 +204,11 @@ Column {
                     Repeater {
                         model: 4
                         Column { required property int index; spacing: 4
-                            Txt { text: qsTr("Button ") + (parent.index + 1); font.pixelSize: 11; color: panel.t.dim }
+                            Txt { text: qsTr("Button ") + (parent.index + 1); font.pixelSize: 12; color: panel.t.dim }
                             Swatches { key: "knob" + (parent.index + 1) + ".color" } }
                     }
                 }
-                Txt { text: qsTr("Mix and page buttons"); font.pixelSize: 11; color: panel.t.dim }
+                Txt { text: qsTr("Mix and page buttons"); font.pixelSize: 12; color: panel.t.dim }
                 Swatches { key: "buttons.color" }
             }
         }

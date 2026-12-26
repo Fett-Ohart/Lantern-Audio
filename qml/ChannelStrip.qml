@@ -44,7 +44,7 @@ Panel {
     // Muted some other way than the two buttons below (from a Mix, or on
     // the Channel page).
     Txt { objectName: "quiet:" + s.idx; visible: text !== ""; text: MixState.quietText(s.idx); y: 44; x: 6; width: parent.width - 12; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
-        font.pixelSize: 11; font.weight: Font.DemiBold; color: s.t.danger }
+        font.pixelSize: 12; font.weight: Font.DemiBold; color: s.t.danger }
     Row {
         anchors.horizontalCenter: parent.horizontalCenter; y: 50; spacing: 8
         Fader {

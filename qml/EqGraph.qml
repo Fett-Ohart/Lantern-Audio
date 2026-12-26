@@ -204,7 +204,7 @@ Item {
                 Txt {
                     objectName: "eqzone"
                     anchors.horizontalCenter: parent.horizontalCenter; y: 6
-                    text: zone.modelData[0]; font.pixelSize: 11; color: eq.t.dim
+                    text: zone.modelData[0]; font.pixelSize: 12; color: eq.t.dim
                 }
             }
         }
@@ -228,7 +228,7 @@ Item {
                 color: isPicked ? eq.t.accent : Qt.alpha(eq.t.accent, 0.25)
                 border.color: eq.t.accent; border.width: 1.5
                 opacity: b.on && b.type !== 0 ? 1 : 0.4
-                Txt { anchors.centerIn: parent; text: h.index + 1; font.pixelSize: 11; font.weight: Font.Bold; color: h.isPicked ? eq.t.onAccent : eq.t.text }
+                Txt { anchors.centerIn: parent; text: h.index + 1; font.pixelSize: 12; font.weight: Font.Bold; color: h.isPicked ? eq.t.onAccent : eq.t.text }
                 Rectangle {
                     visible: eq.activeFocus && h.isPicked; anchors.fill: parent; anchors.margins: -4; radius: width / 2
                     color: "transparent"; border.width: 1.5; border.color: eq.t.text
@@ -262,11 +262,11 @@ Item {
     // Axis labels
     Repeater {
         model: [[100, "100"], [1000, "1k"], [10000, "10k"]]
-        Txt { required property var modelData; x: plot.x + eq.xOf(modelData[0]) - width / 2; y: plot.y + plot.height + 4; text: modelData[1]; font.pixelSize: 10; color: eq.t.faint }
+        Txt { required property var modelData; x: plot.x + eq.xOf(modelData[0]) - width / 2; y: plot.y + plot.height + 4; text: modelData[1]; font.pixelSize: 11; color: eq.t.faint }
     }
     Repeater {
         model: [12, 0, -12]
         Txt { required property var modelData; x: 0; width: 28; horizontalAlignment: Text.AlignRight; y: plot.y + eq.yOf(modelData) - 7
-            text: (modelData > 0 ? "+" : "") + modelData; font.pixelSize: 10; color: eq.t.faint }
+            text: (modelData > 0 ? "+" : "") + modelData; font.pixelSize: 11; color: eq.t.faint }
     }
 }

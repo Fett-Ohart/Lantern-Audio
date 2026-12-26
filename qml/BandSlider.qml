@@ -41,7 +41,7 @@ Item {
         color: "transparent"; border.width: 1; border.color: bs.t.accent
     }
 
-    Txt { anchors.horizontalCenter: parent.horizontalCenter; text: (bs.value > 0 ? "+" : "") + bs.value.toFixed(1); font.pixelSize: 10; color: bs.activeFocus ? bs.t.accent : bs.t.dim }
+    Txt { anchors.horizontalCenter: parent.horizontalCenter; text: (bs.value > 0 ? "+" : "") + bs.value.toFixed(1); font.pixelSize: 11; color: bs.activeFocus ? bs.t.accent : bs.t.dim }
     Rectangle {
         id: slot
         y: 18; height: 104; width: 4; radius: 2; anchors.horizontalCenter: parent.horizontalCenter; color: bs.t.track
@@ -69,5 +69,5 @@ Item {
             onWheel: (e) => { var n = Theme.wheelSteps(this, e); if (n !== 0) bs.setValue(bs.value + n * 0.5) }
         }
     }
-    Txt { anchors.horizontalCenter: parent.horizontalCenter; y: 130; text: bs.label; font.pixelSize: 10; color: bs.t.faint }
+    Txt { anchors.horizontalCenter: parent.horizontalCenter; y: 130; text: bs.label; font.pixelSize: 11; color: bs.t.faint }
 }

@@ -15,19 +15,19 @@ Panel {
     readonly property bool mic: chan === 1
     readonly property bool main: chan === 0
     // Room for whatever is shown under the title.
-    height: Math.max(240, (box.main ? limiter.y + limiter.height : box.mic ? micNote.y + micNote.height : chanFx.y + chanFx.height) + 12)
+    height: Math.max(box.mic ? 0 : 240, (box.main ? limiter.y + limiter.height : box.mic ? micNote.y + micNote.height : chanFx.y + chanFx.height) + 18)
 
     Column {
         id: head
         x: 20; y: 16; width: box.width - 40; spacing: 4
         Row {
             spacing: 8
-            Txt { text: box.main ? qsTr("Stream safety") : qsTr("Channel extras"); font.pixelSize: 15; font.weight: Font.DemiBold }
+            Txt { text: box.main ? qsTr("Stream safety") : qsTr("Channel extras"); font.pixelSize: 16; font.weight: Font.Bold }
             Rectangle {
                 objectName: "exp:extras"
                 visible: !box.mic
                 width: fxTag.width + 16; height: 22; radius: 11; color: Qt.alpha(box.t.accent2, 0.18); anchors.verticalCenter: parent.verticalCenter
-                Txt { id: fxTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: box.t.accent2 }
+                Txt { id: fxTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 12; color: box.t.accent2 }
             }
             Info {
                 name: "extras"; anchors.verticalCenter: parent.verticalCenter
@@ -36,9 +36,9 @@ Panel {
             }
         }
         // On its own line, so it wraps in a narrow window.
-        Txt { objectName: "expnote:extras"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: box.t.dim; visible: !box.mic; text: qsTr("Only tried on a test sound system so far, so give it a listen before you go live.") }
+        Txt { objectName: "expnote:extras"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: box.t.dim; visible: !box.mic; text: qsTr("Only tried on a test sound system so far, so give it a listen before you go live.") }
         Txt {
-            visible: !box.mic && SoundHub.state !== "on"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: box.t.faint
+            visible: !box.mic && SoundHub.state !== "on"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: box.t.dim
             text: qsTr("These start working once Lantern Audio's sound devices are on in Settings.")
         }
     }

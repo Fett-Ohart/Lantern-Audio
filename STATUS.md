@@ -33,7 +33,7 @@ On simulated devices:
 
 - Finding devices, reading and changing Mic and Studio settings, profiles and
   backups
-- The mixer, routing, sound devices and meters through PipeWire
+- The mixer, who hears what, sound devices and meters through PipeWire
 - Mix and Mix Create knobs, buttons, screens and lights
 - The Studio's second USB port and the 48/96 kHz setting
 - Mic extras: ear tuning, hearing warnings, profile snapshots, "Hear yourself"

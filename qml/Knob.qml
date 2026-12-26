@@ -72,7 +72,7 @@ Item {
         objectName: "knobtitle"
         anchors.horizontalCenter: parent.horizontalCenter
         text: k.label || k.spec.label || ""
-        font.pixelSize: 11; color: k.t.dim
+        font.pixelSize: 12; color: k.t.dim
         width: parent.width; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
     }
     Canvas {
@@ -223,7 +223,7 @@ Item {
                         onAccepted: { if (k.typeValue(text)) box.close(); else bad = true }
                     }
                 }
-                Txt { text: qsTr("From %1 to %2. Press Enter.").arg(k.text(k.spec.min)).arg(k.text(k.spec.max)); font.pixelSize: 11; color: k.t.dim }
+                Txt { text: qsTr("From %1 to %2. Press Enter.").arg(k.text(k.spec.min)).arg(k.text(k.spec.max)); font.pixelSize: 12; color: k.t.dim }
                 PillButton { objectName: "knobdefault"; height: 30; text: qsTr("Lantern's own: %1").arg(k.text(k.spec.default)); onClicked: { k.toDefault(); box.close() } }
             }
         }

@@ -36,13 +36,13 @@ Rectangle {
         { page: 1, place: "", title: qsTr("Your Beacn gear"),
           text: qsTr("Plug in your Beacn gear and it shows up here by itself. If your computer keeps it locked, a button here asks to allow it. No gear yet? Demo mode in Settings lets you try everything with pretend devices.") },
         { page: 6, place: "sound", title: qsTr("Add the channels"),
-          text: qsTr("Chat, Music, Game and the others can join your computer's sound settings, so each app gets its own fader. Turn on the first switch here when you're ready. Your sound stops for a second or two while they're added.") },
+          text: qsTr("Chat, Music, Game and the others can join your computer's sound settings, so each app gets its own fader. Turn on the switch under Sound here when you're ready. Your sound stops for a second or two while they're added.") },
         { page: 5, place: "", title: qsTr("Choose who hears what"),
           text: qsTr("Each mix has its own list of channels. You could hear your music while your voice chat doesn't. Apps can be moved to another channel here too.") },
         { page: 3, place: "", title: qsTr("Your mic"),
           text: qsTr("Set how loud and how clear your voice is here. The page next to it does the same for your headphones. The small (?) signs say what each setting does.") },
         { page: 7, place: "", title: qsTr("Got a second PC?"),
-          text: qsTr("Lantern Link sends sound between your own PCs, with no extra cables. That's the whole tour. You'll find it again at the bottom of Settings.") }
+          text: qsTr("Lantern Link sends sound between your own PCs, with no extra cables. That's the whole tour. You'll find it again in Settings.") }
     ]
     readonly property var now: steps[step]
     onStepChanged: if (visible) turnTo(steps[step].page, steps[step].place)

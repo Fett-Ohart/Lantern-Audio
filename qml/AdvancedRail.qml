@@ -49,7 +49,7 @@ Rectangle {
         x: rail.wide ? 22 : (rail.width - width) / 2; y: rail.wide ? 16 : 14; width: 28; height: 28
         Pic { anchors.fill: parent; name: "lantern"; ink: rail.t.text }
         Pic { anchors.fill: parent; name: "flame"; ink: rail.t.accent }
-        Txt { visible: rail.wide; x: 38; anchors.verticalCenter: parent.verticalCenter; text: "Lantern"; font.pixelSize: 16; font.weight: Font.ExtraBold }
+        Txt { visible: rail.wide; x: 38; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Lantern"); font.pixelSize: 16; font.weight: Font.ExtraBold }
     }
     // With our own title bar, the top of the rail moves the window too.
     Item {

@@ -26,8 +26,8 @@ Flickable {
 
     Column {
         id: col
-        x: 24; y: 24; spacing: 18; width: Math.min(page.width - 48, 900)
-        Txt { text: qsTr("Experimental"); font.pixelSize: 22; font.weight: Font.DemiBold }
+        x: 24; y: 14; spacing: 14; width: page.width - 48
+        Txt { bottomPadding: -14; text: qsTr("Experimental"); font.pixelSize: 26; font.weight: Font.Bold; Accessible.role: Accessible.Heading; Accessible.name: text }
         Txt {
             objectName: "experimentalabout"
             width: parent.width; wrapMode: Text.WordWrap; color: page.t.dim
@@ -35,22 +35,22 @@ Flickable {
         }
         Panel {
             width: parent.width; height: setCol.height + 32
-            SetupPanel { id: setCol; objectName: "setups"; x: 16; y: 16; width: Math.min(parent.width - 32, 320) }
+            SetupPanel { id: setCol; objectName: "setups"; x: 20; y: 16; width: Math.min(parent.width - 40, 320) }
         }
         Panel {
             visible: SoundHub.enabled
             width: parent.width; height: sndCol.height + 32
             Column {
                 id: sndCol
-                x: 16; y: 16; width: parent.width - 32; spacing: 12
+                x: 20; y: 16; width: parent.width - 40; spacing: 12
                 Column {
                     visible: SoundHub.enabled; spacing: 4; width: parent.width
                     Row {
                         spacing: 8
-                        Txt { text: qsTr("Sound"); font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+                        Txt { text: qsTr("Sound"); font.pixelSize: 16; font.weight: Font.Bold; anchors.verticalCenter: parent.verticalCenter }
                     }
                     // On its own line, so it wraps in a narrow window.
-                    Txt { objectName: "expnote:soundextras"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: page.t.dim; text: qsTr("Only tried on a test sound system so far, so give it a listen before you go live.") }
+                    Txt { objectName: "expnote:soundextras"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim; text: qsTr("Only tried on a test sound system so far, so give it a listen before you go live.") }
                 }
                 Row {
                     visible: SoundHub.enabled; spacing: 10
@@ -65,7 +65,7 @@ Flickable {
                     Txt {
                         objectName: "keepdefaults:idle"
                         visible: SoundHub.keep_defaults && !SoundHub.default_outputs && !SoundHub.default_mic
-                        anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 11; color: page.t.dim
+                        anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12; color: page.t.dim
                         text: qsTr("(nothing to put back while both are off in Settings)")
                     }
                     Info {
@@ -118,8 +118,8 @@ Flickable {
             width: parent.width; height: gearCol.height + 32
             Column {
                 id: gearCol
-                x: 16; y: 16; width: parent.width - 32; spacing: 12
-                Txt { text: qsTr("Your Beacn gear"); font.weight: Font.DemiBold }
+                x: 20; y: 16; width: parent.width - 40; spacing: 12
+                Txt { text: qsTr("Your Beacn gear"); font.pixelSize: 16; font.weight: Font.Bold }
                 // Coming back after the computer sleeps (src/wake.rs). Nothing to
                 // set: it's said here because it changes the devices by itself.
                 Row {
@@ -128,7 +128,7 @@ Flickable {
                     Txt {
                         objectName: "wakenote"
                         anchors.verticalCenter: parent.verticalCenter
-                        width: Math.min(parent.width - 40, 700)
+                        width: Math.min(parent.width - 40, implicitWidth)
                         wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.faint
                         text: qsTr("When your computer wakes from sleep, Lantern Audio puts your profile back on your Beacn gear by itself. Not tried on real gear yet.")
                     }
@@ -164,8 +164,8 @@ Flickable {
             width: parent.width; height: moreCol.height + 32
             Column {
                 id: moreCol
-                x: 16; y: 16; width: parent.width - 32; spacing: 14
-                Txt { text: qsTr("On other pages"); font.weight: Font.DemiBold }
+                x: 20; y: 16; width: parent.width - 40; spacing: 14
+                Txt { text: qsTr("On other pages"); font.pixelSize: 16; font.weight: Font.Bold }
                 Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim; text: qsTr("These belong to a channel or a device, so they stay next to it.") }
                 Repeater {
                     model: page.places

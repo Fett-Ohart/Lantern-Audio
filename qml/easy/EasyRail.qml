@@ -19,7 +19,7 @@ Rectangle {
     Row {
         x: Look.px(22); y: Look.px(16); spacing: Look.px(10)
         EasyIcon { name: "lantern"; size: 28; EasyIcon { name: "flame"; size: 28; color: Look.c.accent } }
-        EasyText { text: "Lantern"; size: 16; font.weight: Font.ExtraBold; anchors.verticalCenter: parent.verticalCenter }
+        EasyText { text: qsTr("Lantern"); size: 16; font.weight: Font.ExtraBold; anchors.verticalCenter: parent.verticalCenter }
     }
     // With our own title bar, the top moves the window too.
     Item {

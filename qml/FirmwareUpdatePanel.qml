@@ -133,7 +133,7 @@ Column {
                     }
                     PillButton { objectName: "fwconsent:pick"; height: 28; text: FirmwareUpdate.own_file !== "" ? qsTr("Pick another file") : qsTr("Pick the file"); onClicked: FirmwareUpdate.pick_file() }
                     Txt {
-                        width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: fw.t.faint
+                        width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: fw.t.faint
                         text: qsTr("Once the update is done, this file is deleted. If it doesn't finish, the file stays so you can try again.")
                     }
                 }
@@ -207,7 +207,7 @@ Column {
         id: stop
         objectName: "fwstop:" + fw.device.id
         visible: fw.running && FirmwareUpdate.can_cancel
-        text: qsTr("Stop"); font.pixelSize: 11; color: stopArea.containsMouse || stop.activeFocus ? fw.t.accent : fw.t.faint
+        text: qsTr("Stop"); font.pixelSize: 12; color: stopArea.containsMouse || stop.activeFocus ? fw.t.accent : fw.t.faint
         MouseArea { id: stopArea; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
             onClicked: FirmwareUpdate.cancel() }
         activeFocusOnTab: true
@@ -228,7 +228,7 @@ Column {
         id: close
         objectName: "fwclose:" + fw.device.id
         visible: fw.done
-        text: "OK"; font.pixelSize: 11; color: closeArea.containsMouse || close.activeFocus ? fw.t.accent : fw.t.faint
+        text: "OK"; font.pixelSize: 12; color: closeArea.containsMouse || close.activeFocus ? fw.t.accent : fw.t.faint
         MouseArea { id: closeArea; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
             onClicked: FirmwareUpdate.dismiss() }
         activeFocusOnTab: true

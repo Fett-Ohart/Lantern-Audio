@@ -26,8 +26,8 @@
   <url type="bugtracker">https://github.com/Fett-Ohart/Lantern-Audio/issues</url>
   <screenshots>
     <screenshot type="default">
-      <caption>The mixer, with your mix and the stream mix</caption>
-      <image>https://raw.githubusercontent.com/Fett-Ohart/Lantern-Audio/main/docs/images/screenshots/mixer.png</image>
+      <caption>The Simple view: a lantern for every kind of sound</caption>
+      <image>https://raw.githubusercontent.com/Fett-Ohart/Lantern-Audio/main/docs/images/screenshots/simple-sound.png</image>
     </screenshot>
     <screenshot>
       <caption>Mic settings</caption>
@@ -38,12 +38,12 @@
       <image>https://raw.githubusercontent.com/Fett-Ohart/Lantern-Audio/main/docs/images/screenshots/headphones.png</image>
     </screenshot>
     <screenshot>
-      <caption>Choosing where each app's sound goes</caption>
-      <image>https://raw.githubusercontent.com/Fett-Ohart/Lantern-Audio/main/docs/images/screenshots/routing.png</image>
+      <caption>Choosing who hears what</caption>
+      <image>https://raw.githubusercontent.com/Fett-Ohart/Lantern-Audio/main/docs/images/screenshots/who-hears-what.png</image>
     </screenshot>
     <screenshot>
-      <caption>Lantern Link, for sending sound between your own PCs</caption>
-      <image>https://raw.githubusercontent.com/Fett-Ohart/Lantern-Audio/main/docs/images/screenshots/link-home.png</image>
+      <caption>The mixer, with your mix and the stream mix</caption>
+      <image>https://raw.githubusercontent.com/Fett-Ohart/Lantern-Audio/main/docs/images/screenshots/mixer.png</image>
     </screenshot>
     <screenshot>
       <caption>Your Beacn gear on the Devices page</caption>

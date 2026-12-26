@@ -29,9 +29,9 @@ Section {
             Rectangle {
                 width: tag.implicitWidth + 18; height: 22; radius: 11; anchors.verticalCenter: parent.verticalCenter
                 color: Qt.alpha(tuned.t.accent2, 0.2)
-                Txt { id: tag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: tuned.t.accent2 }
+                Txt { id: tag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 12; color: tuned.t.accent2 }
             }
-            Txt { text: qsTr("Not tried on real Beacn headphones yet, so trust your ears over the chart."); font.pixelSize: 12; color: tuned.t.dim; anchors.verticalCenter: parent.verticalCenter }
+            Txt { width: tuned.width - 160; wrapMode: Text.WordWrap; text: qsTr("Not tried on real Beacn headphones yet, so trust your ears over the chart."); font.pixelSize: 12; color: tuned.t.dim; anchors.verticalCenter: parent.verticalCenter }
         }
         Row {
             spacing: 14
@@ -42,7 +42,7 @@ Section {
                     Drop {
                         id: list
                         objectName: "tuning:pick"
-                        width: 210; implicitHeight: 30; size: 12; textColor: tuned.t.text
+                        width: 170; implicitHeight: 34; size: 12; textColor: tuned.t.text
                         model: [qsTr("None")].concat(tuned.saved.map((s) => s.name))
                         // Follows the model too: a changed list puts the box
                         // back to its first entry (see KeyDrop.qml).
@@ -51,7 +51,7 @@ Section {
                         Accessible.name: qsTr("Listening test to use")
                         onActivated: (i) => { tuned.pick(i === 0 ? 0 : tuned.saved[i - 1].id); list.currentIndex = Qt.binding(list.shownIndex) }
                     }
-                    PillButton { objectName: "tuning:new"; height: 30; text: tuned.saved.length === 0 ? qsTr("Take the listening test") : qsTr("New test"); primary: tuned.saved.length === 0; onClicked: tuned.takeTest() }
+                    PillButton { objectName: "tuning:new"; height: 34; text: tuned.saved.length === 0 ? qsTr("Take the listening test") : qsTr("New test"); primary: tuned.saved.length === 0; onClicked: tuned.takeTest() }
                 }
                 // Kept in place (dimmed) with none picked, so nothing jumps.
                 Row {
