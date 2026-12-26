@@ -187,6 +187,7 @@ Flickable {
         EasyCard {
             width: parent.width
             EasySwitch { objectName: "easydemo"; width: parent.width; text: qsTr("Just try it out, with pretend sound and gear"); checked: page.demo; onToggled: (v) => page.demoToggled(v) }
+            EasyText { width: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim; text: qsTr("The gear and apps are pretend then. The lanterns are your own: what you change on them stays.") }
             Flow {
                 width: parent.width; spacing: Look.px(12)
                 EasyFit { height: Math.max(Look.px(40), implicitHeight); verticalAlignment: Text.AlignVCenter; most: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim; text: qsTr("Looking for the title bar or another setting?") }

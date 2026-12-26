@@ -12,10 +12,14 @@ Popup {
     property int chan: -1
     readonly property var row: mixer ? mixer.lanterns : []
     readonly property int at: row.indexOf(chan)
+    // Asked first when others would hear its apps then.
+    property bool asks: false
+    readonly property int into: MixState.leaksInto([chan])
+    function takeAway() { const c = chan; close(); MixState.setGone(c, true) }
     width: Math.min(Look.px(380), (parent && parent.Window.window ? parent.Window.window.width : 900) - 24)
     padding: Look.px(18); margins: 10; focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-    onOpened: { field.text = mixer.nameOf(chan); field.forceActiveFocus(Qt.PopupFocusReason) }
+    onOpened: { asks = false; field.text = mixer.nameOf(chan); field.forceActiveFocus(Qt.PopupFocusReason) }
     // Only when it was changed: a name of ours stays translated.
     function rename() { const n = field.text.trim(); if (chan > 1 && n !== "" && n !== mixer.nameOf(chan)) MixState.rename(chan, n) }
     onAboutToHide: rename()
@@ -36,6 +40,18 @@ Popup {
             EasyButton { objectName: "easychan:later"; enabled: p.at >= 0 && p.at < p.row.length - 1; color: Look.c.panel; text: qsTr("Move back"); onClicked: p.move(1) }
         }
         EasyText { width: parent.width; wrapMode: Text.WordWrap; size: 13; color: Look.c.dim; text: qsTr("Taking it away keeps its settings. Its apps go to another lantern.") }
-        EasyButton { objectName: "easychan:remove"; kind: "bad"; enabled: p.row.length > 1; text: qsTr("Take this lantern away"); onClicked: { const c = p.chan; p.close(); MixState.setGone(c, true) } }
+        EasyButton { objectName: "easychan:remove"; kind: "bad"; enabled: p.row.length > 1; visible: !leak.visible; text: qsTr("Take this lantern away"); onClicked: { if (p.into < 0) p.takeAway(); else { p.asks = true; stay.forceActiveFocus(Qt.TabFocusReason) } } }
+        Column {
+            id: leak
+            objectName: "easychan:leak"
+            visible: p.asks && p.into >= 0; width: parent.width; spacing: Look.px(8)
+            EasyText { width: parent.width; wrapMode: Text.WordWrap; strong: true
+                text: leak.visible ? qsTr("Your stream or voice chat can't hear this one. Its apps go to %1, which they can hear. Take it away?").arg(p.mixer.nameOf(p.into)) : "" }
+            Flow {
+                width: parent.width; spacing: Look.px(8)
+                EasyButton { id: stay; objectName: "easychan:stay"; kind: "main"; text: qsTr("Leave it"); onClicked: p.asks = false }
+                EasyButton { objectName: "easychan:anyway"; kind: "bad"; text: qsTr("Take it away"); onClicked: p.takeAway() }
+            }
+        }
     }
 }

@@ -136,7 +136,7 @@ Flickable {
     onInUseChanged: if (!inUse && mine) { MicTest.forget(); mine = false }
     Component.onDestruction: if (mine) MicTest.forget()
     Timer {
-        interval: 50; repeat: true; running: page.mine && (page.recording || page.playing)
+        interval: 50; repeat: true; running: page.mine && !check.visible && (page.recording || page.playing)
         onTriggered: {
             MicTest.listening_level(SoundHub.level_on(SoundHub.heard_on()))
             MicTest.tick()

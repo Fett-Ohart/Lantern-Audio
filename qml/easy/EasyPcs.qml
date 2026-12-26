@@ -55,6 +55,7 @@ Flickable {
         if (p.offThere) return qsTr("Switched off on that PC")
         if (p.state === "away" && p.inAnotherHome && l.awayOn !== true) return qsTr("This one is in another home. To reach it, turn on \"Link with a PC in another home\". The button at the bottom takes you there.")
         if (p.silent) return qsTr("Lost it for a moment. Looking for it…")
+        if (p.forgot) return qsTr("It's on, but this PC may be switched off or unlinked there. Turn it on there, or link again.")
         return p.state === "paired" && p.here ? qsTr("Connected") : qsTr("Not there right now. Is it on, with Lantern open?")
     }
 

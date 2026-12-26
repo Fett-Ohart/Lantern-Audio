@@ -177,6 +177,16 @@ QtObject {
     // Back to what a new person has; the rest can be added again.
     readonly property var basics: [0, 6, 1, 5]
     readonly property bool more: here.some((i) => basics.indexOf(i) < 0)
+    // Would taking these channels away let others hear what they can't hear
+    // now? Their apps go to System, or to the first one left (as
+    // src/sound_graph.rs, stand_in). That channel, or -1.
+    function leaksInto(list) {
+        const left = here.filter((i) => i > 1 && list.indexOf(i) < 0)
+        const to = left.indexOf(6) >= 0 ? 6 : left.length ? left[0] : -1
+        if (to < 0) return -1
+        const hears = (r, c) => routed(r, c) && !mutedIn(c, "stream") && !isQuiet(c, r)
+        return list.some((c) => c > 1 && !gone[c] && [1, 2].some((r) => hears(r, to) && !hears(r, c))) ? to : -1
+    }
     function keepBasics() { gone = gone.map((g, i) => basics.indexOf(i) < 0) }
 
     // The channels apps and inputs can play into: [{i, name}]. Read again

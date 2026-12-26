@@ -449,7 +449,7 @@ Flickable {
                         }
                     }
                     Txt { anchors.verticalCenter: sw.verticalCenter; width: demoRow.width - 70; wrapMode: Text.WordWrap; color: page.t.dim
-                        text: qsTr("Shows pretend devices and moving meters, so you can try every screen without hardware. Changes to pretend devices go nowhere; real devices still work as usual.") }
+                        text: qsTr("Shows pretend devices and moving meters, so you can try every screen without hardware. Changes to pretend devices go nowhere; real devices still work as usual. The mixer is your own: what you change there stays.") }
                 }
             }
         }

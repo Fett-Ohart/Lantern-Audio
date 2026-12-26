@@ -1214,6 +1214,13 @@ Item {
             var music = MixState.liveApps.find((a) => a.name === "Music player")
             check("an app is on Music", music.channel === 3)
             MixState.selected = 3
+            // Its app would be on the stream then: asked first.
+            MixState.setRouted(1, 3, false)
+            find("removechannel").clicked()
+            check("a private channel asks before it goes", !MixState.gone[3] && shown(find("removechannel:leak")))
+            find("removechannel:stay").clicked()
+            check("and can stay", !MixState.gone[3] && !shown(find("removechannel:leak")))
+            MixState.setRouted(1, 3, true)
             find("removechannel").clicked()
             check("a channel goes off the mixer", MixState.gone[3] && MixState.selected === 0 && !shown(find("strip:3")) && shown(find("addchannel")) && MixState.waiting.map((w) => w.i).join() === "3")
             check("off the knobs and the lists too", MixState.knobs.indexOf(3) < 0 && MixState.deck.indexOf(3) >= 0 && MixState.places.length === 6)
@@ -1273,7 +1280,11 @@ Item {
 step("", function () { check("the order is part of what's saved", MixState.snapshot().order.join() === st.orderNow, MixState.snapshot().order) })
         step("only the basic ones", function () {
             check("with all nine there's a way back", shown(find("fewerchannels")))
+            MixState.setRouted(1, 2, false)
             find("fewerchannels").clicked(); popped("easyadd:basics").clicked()
+            check("a private one among them asks first", !MixState.gone[2] && popped("easyadd:leak").visible)
+            popped("easyadd:anyway").clicked()
+            MixState.setRouted(1, 2, true)
             check("the four basic ones stay", MixState.shown.slice().sort().join() === "0,1,5,6" && !shown(find("fewerchannels")) && shown(find("addchannel")), MixState.shown)
             MixState.gone = MixState.gone.map(() => false)
             MixState.order = [0, 6, 1, 2, 3, 4, 5, 7, 8]

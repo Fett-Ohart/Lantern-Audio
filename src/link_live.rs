@@ -1177,6 +1177,8 @@ impl LiveState {
                     "theyPlay": self.link.peer_wants_sound(p.id),
                     // Switched off on that PC.
                     "offThere": !forgot && self.link.off_there(p.id),
+                    // It answers, but only as if it didn't know this PC.
+                    "forgot": forgot,
                     "inAnotherHome": self.link.peer_addr(p.id).is_some_and(|a| !lantern_link::net::allowed(a.ip())),
                 })
             })
@@ -2930,7 +2932,7 @@ mod tests {
         std::fs::remove_file(dir.join("b.json")).unwrap();
         let b = mk("Stream PC", pb, pa, "b");
         // The card offers Pair for state away without offThere.
-        assert!(wait_up_to(Duration::from_secs(20), || pc(&a.live.snapshot(), "Stream PC").is_some_and(|p| p["state"] == "away" && p["offThere"] == false)), "{}", a.live.snapshot());
+        assert!(wait_up_to(Duration::from_secs(20), || pc(&a.live.snapshot(), "Stream PC").is_some_and(|p| p["state"] == "away" && p["offThere"] == false && p["forgot"] == true)), "{}", a.live.snapshot());
         let code = a.live.pair(&b_id).unwrap();
         assert!(wait(|| b.live.snapshot()["asked"] == a_id.as_str()), "b is asked");
         b.live.enter_code(&a_id, &code).unwrap();

@@ -118,6 +118,13 @@ Item {
         s(() => { click(find("easyname:4")) })
         wait()
         s(() => {
+            // Its app would be on the stream then: asked first.
+            const m = find("easysoundpage").mixer
+            m.setHears(4, "stream", false); inOwn("easychan:remove").clicked()
+            ok("a private lantern asks before it goes", !MixState.gone[4] && inOwn("easychan:leak").visible && !inOwn("easychan:remove").visible && MixState.leaksInto([4]) === 6)
+            inOwn("easychan:stay").clicked(); ok("and can stay", !MixState.gone[4] && !inOwn("easychan:leak").visible)
+            m.setHears(6, "stream", false); ok("no question when the others aren't heard either", MixState.leaksInto([4]) < 0); m.setHears(6, "stream", true)
+            m.setHears(4, "stream", true)
             inOwn("easychan:remove").clicked()
             ok("taken away, its app goes to System", MixState.gone[4] && find("easysoundpage").mixer.apps.find((a) => a.name === "Web browser").channel === 6)
             MixState.gone = MixState.gone.map(() => false); MixState.order = [0, 6, 1, 2, 3, 4, 5, 7, 8]
