@@ -447,7 +447,11 @@ Item {
         st.shot("easy-first-start")
         s(() => { ok("the question comes first", st.shown(find("soundoffer:yes")) && !SoundHub.enabled); find("soundoffer:yes").clicked() })
         st.waitFor("Simple: yes sets it all up", () => SoundHub.state === "on" && st.shown(find("soundoffer:heard")), () => SoundHub.state)
-        s(() => { find("soundoffer:heard").clicked(); ok("the lanterns are lit", !st.shown(find("soundoffer")) && !st.shown(find("easy:off")) && st.shown(find("easy:test")))
+        s(() => { find("soundoffer:heard").clicked(); 
+            // (A fresh start; here the levels have been moved by now.)
+            const kept = JSON.stringify(MixState.snapshot()), ones = JSON.stringify(Array(9).fill(1)); SoundHub.start_levels(ones, ones)
+            ok("others hear every channel at its full level from the start", [0, 1, 2, 3, 4, 5, 6, 7, 8].every((i) => MixState.chans.get(i).stream === 1 && MixState.chans.get(i).you === 1), MixState.chans.get(6).stream); MixState.load(kept)
+            ok("the lanterns are lit", !st.shown(find("soundoffer")) && !st.shown(find("easy:off")) && st.shown(find("easy:test")))
             ok("no update waits", !st.shown(find("easy:updated"))); SoundHub.update_pending = true; ok("after an update, the restart is offered here", st.shown(find("easy:updaterestart"))); SoundHub.update_pending = false; win.easyPage = 3 })
         wait()
         s(() => { ok("Settings says so too", find("easysound:on").checked && find("easysound:out").checked && st.shown(find("easyputback")))

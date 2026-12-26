@@ -157,7 +157,10 @@ QtObject {
         if (made < 0) return -1
         const fresh = made !== slot
         if (fresh) {
-            const plain = { you: 0.55, stream: 0.55, youMuted: false, streamMuted: false, linked: true, knob: 0, press: 0, colorSlot: made }
+            // At full if the channel its apps come from is, or they'd get
+            // much quieter by moving.
+            const at = (side) => (from || []).length > 0 && from.every((c) => chans.get(c)[side] >= 0.995) ? 1 : 0.55
+            const plain = { you: at("you"), stream: at("stream"), youMuted: false, streamMuted: false, linked: true, knob: 0, press: 0, colorSlot: made }
             for (const k in plain) chans.setProperty(made, k, plain[k])
             const q = quiet.slice(); q[made] = "0000"; quiet = q
             const f = JSON.parse(JSON.stringify(fx)); f.ch[made] = plainFx().ch[made]; fx = f
@@ -381,7 +384,10 @@ QtObject {
     property Connections listenWatch: Connections {
         target: SoundHub
         function onListening_level(level) { mix.setOneLevel(0, "you", level) }
-        function onStart_levels(you) { JSON.parse(you).forEach((l, i) => mix.setOneLevel(i, "you", l)) }
+        function onStart_levels(you, stream) {
+            JSON.parse(you).forEach((l, i) => mix.setOneLevel(i, "you", l))
+            JSON.parse(stream).forEach((l, i) => mix.setOneLevel(i, "stream", l))
+        }
     }
 
     // The knobs' list: add or take out a channel, move it, lock it.

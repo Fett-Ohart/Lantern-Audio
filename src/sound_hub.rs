@@ -177,10 +177,10 @@ pub mod qobject {
         fn listening_level(self: Pin<&mut SoundHub>, level: f64);
 
         /// The channels are being switched on with levels nobody touched
-        /// yet: the ones for your ears start as loud as the sound was (a
-        /// JSON list, one per mixer channel).
+        /// yet: they start as loud as the sound was, for your ears and for
+        /// others (two JSON lists, one number per mixer channel).
         #[qsignal]
-        fn start_levels(self: Pin<&mut SoundHub>, you: QString);
+        fn start_levels(self: Pin<&mut SoundHub>, you: QString, stream: QString);
 
         /// Turn "keep my mic's level" on or off.
         #[qinvokable]
@@ -1902,8 +1902,9 @@ impl qobject::SoundHub {
         if on && !*self.enabled() && !self.rust().graph.has_lantern() {
             let me = self.as_mut().rs();
             if me.saved.start_as_it_was(&me.graph) {
-                let you = me.saved.mixer.you.clone();
-                self.as_mut().start_levels(QString::from(&serde_json::to_string(&you).unwrap_or_default()));
+                let list = |l: &Vec<f32>| QString::from(&serde_json::to_string(l).unwrap_or_default());
+                let (you, stream) = (list(&me.saved.mixer.you), list(&me.saved.mixer.stream));
+                self.as_mut().start_levels(you, stream);
             }
             self.save();
         }

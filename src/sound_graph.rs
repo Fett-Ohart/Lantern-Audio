@@ -1088,6 +1088,11 @@ impl SoundSaved {
                 *l = 1.0;
             }
         }
+        // The same for what goes out: a stream, a friend or another PC would
+        // hear next to nothing, and Simple doesn't show that side.
+        if self.mixer.stream == Mixer::default().stream {
+            self.mixer.stream.fill(1.0);
+        }
         true
     }
 
@@ -2477,7 +2482,7 @@ mod tests {
         let mut s = SoundSaved::default();
         assert!(s.start_as_it_was(&g), "the levels nobody touched start as loud as before");
         assert!(s.mixer.you.iter().enumerate().all(|(i, l)| i == 1 || *l == 1.0));
-        assert_eq!(s.mixer.stream, Mixer::default().stream);
+        assert!(s.mixer.stream.iter().all(|l| *l == 1.0), "and others hear it at its full level");
         assert_eq!(s.listening_device(&g).as_deref(), Some(HEADSET));
         // Lantern's System channel became the default since: no change.
         g.default_now = Some(pw_config::channel_node(5));
