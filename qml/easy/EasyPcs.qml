@@ -25,7 +25,7 @@ Flickable {
     readonly property var l: LinkHub.live_json ? JSON.parse(LinkHub.live_json) : ({ on: false })
     // Demo mode has one pretend PC, and nothing is sent.
     property bool demoOn: true
-    property var demoPc: ({ id: "demo", name: qsTr("Streaming PC"), state: "paired", code: "", here: true, saved: true, way: "both", mix: "stream", hear: true, level: 0.8, video: { can: true, out: "", offered: "screen", watching: false } })
+    property var demoPc: ({ id: "demo", name: qsTr("Streaming PC"), state: "paired", code: "", here: true, saved: true, way: "both", mix: "stream", hear: true, level: 0.8, video: { can: true, out: "", offered: "screen", watching: false }, files: { can: true } })
     readonly property bool on: demo ? demoOn : LinkHub.live_running && l.on === true
     readonly property var pcs: !on ? [] : demo ? [demoPc] : l.pcs || []
     readonly property var noPc: ({ id: "", name: "", state: "found", code: "", here: false, saved: false, way: "send", mix: "stream", hear: true, level: 1 })
@@ -138,6 +138,7 @@ Flickable {
                         EasyText { objectName: "easypc:says"; width: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim; text: page.says(card.p) }
                     }
                 }
+                EasyPcFiles { objectName: "easypc:filesin"; incoming: true; visible: some; peer: card.p; demo: page.demo; width: parent.width }
                 // Linking: a code, once.
                 Row {
                     objectName: "easypc:code"
@@ -206,6 +207,8 @@ Flickable {
                 Rectangle { visible: film.visible && film.height > 0; width: parent.width; height: 1; color: Look.c.line }
                 EasyPcVideo { id: film; objectName: "easypc:video"; peer: card.p; demo: page.demo; width: parent.width; onPretend: (w) => page.change(card.p, { video: w })
                     visible: card.p.saved && !card.asks && card.p.way !== "off" && !!card.p.video && (card.p.here || !!card.p.video.out) }
+                Rectangle { visible: post.visible; width: parent.width; height: 1; color: Look.c.line }
+                EasyPcFiles { id: post; objectName: "easypc:files"; visible: some && !card.asks; peer: card.p; demo: page.demo; width: parent.width; dropOn: card }
                 Flow {
                     visible: card.p.saved && !card.asks; width: parent.width; spacing: Look.px(10)
                     EasyButton { objectName: "easypc:unlink"; visible: !card.sure; kind: "ghost"; text: qsTr("Unlink this PC"); onClicked: card.sure = true }
