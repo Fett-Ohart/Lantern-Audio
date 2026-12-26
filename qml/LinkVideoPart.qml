@@ -108,6 +108,8 @@ Column {
     property bool stopHad: false
     function stopLeft() { stopHad = stopBtn.activeFocus }
     function quality(rows, rate, sharp) { LinkHub.live_video_quality(pid, rows, rate, sharp) }
+    // Never what was picked for another PC, should a card change hands.
+    onPidChanged: { kind = ""; thing = ""; lost = false; problem = ""; hand = "" }
     onVisibleChanged: if (!visible) { kind = ""; problem = ""; hand = "" }
     Timer { interval: v.ready ? 1000 : 200; repeat: true; triggeredOnStart: true; running: v.kind !== "" && v.visible; onTriggered: v.look() }
 
