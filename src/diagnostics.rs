@@ -87,6 +87,10 @@ pub mod qobject {
         #[qinvokable]
         fn window_exposed(self: &Diagnostics) -> bool;
 
+        /// A small message from the desktop (not in the self-test).
+        #[qinvokable]
+        fn tell(self: &Diagnostics, title: &QString, text: &QString);
+
         /// Which tray icon the app uses: "own" (cpp/tray.cpp) or "qt".
         #[qinvokable]
         fn tray_kind(self: &Diagnostics) -> QString;
@@ -189,6 +193,12 @@ impl qobject::Diagnostics {
 
     pub fn window_exposed(&self) -> bool {
         crate::window_exposed()
+    }
+
+    pub fn tell(&self, title: &QString, text: &QString) {
+        if std::env::var("LANTERN_SELFTEST").is_err() {
+            crate::tell(&title.to_string(), &text.to_string());
+        }
     }
 
     pub fn tray_kind(&self) -> QString {

@@ -162,6 +162,11 @@ ApplicationWindow {
         LinkHub.live_hear_on(on, mixed ? c.you : 1, mixed ? c.youMuted === true : false)
     }
     Connections { target: MixState.chans; function onDataChanged() { window.tellLinkWhere() } }
+    // Lantern Link's video: its windows and messages, whatever page is open.
+    LinkVideo { id: linkVideo; objectName: "linkvideo"; inFront: window.visible && window.active; onTell: (title, text) => diagnostics.tell(title, text) }
+    readonly property bool trayShowing: linkBar.visible
+    readonly property string trayStopText: trayShowing ? qsTr("Stop showing video") : ""
+    function trayStopShowing() { linkBar.stopAll() }
     Connections {
         target: SoundHub
         function onRevisionChanged() { window.tellLinkWhere() }
@@ -228,7 +233,7 @@ ApplicationWindow {
     EasyMicState { id: trayMic; every: true; devices: window.devices }
     readonly property bool trayMicMuted: trayMic.mics.length > 0 && trayMic.muted
     readonly property string trayMicText: trayMic.mics.length === 0 ? "" : trayMic.muted ? qsTr("Unmute my mic") : qsTr("Mute my mic")
-    readonly property string trayTip: trayMicMuted ? qsTr("Your mic is muted") : ""
+    readonly property string trayTip: trayShowing ? linkBar.plain : trayMicMuted ? qsTr("Your mic is muted") : ""
     function trayMuteMic() { if (trayMic.mics.length > 0) trayMic.setMuted(!trayMic.muted) }
     function trayToggleDemo() { window.setDemo(!settings.demo) }
     property bool quitting: false
@@ -319,7 +324,7 @@ ApplicationWindow {
         active: window.trayKind === "qt"
         delegate: Platform.SystemTrayIcon {
             visible: true
-            icon.source: window.trayMicMuted ? "qrc:/qt/qml/LanternAudio/assets/lantern-muted-64.png" : "qrc:/qt/qml/LanternAudio/assets/lantern-64.png"
+            icon.source: window.trayShowing ? "qrc:/qt/qml/LanternAudio/assets/lantern-showing-64.png" : window.trayMicMuted ? "qrc:/qt/qml/LanternAudio/assets/lantern-muted-64.png" : "qrc:/qt/qml/LanternAudio/assets/lantern-64.png"
             tooltip: window.trayTip !== "" ? qsTr("Lantern Audio") + ": " + window.trayTip : qsTr("Lantern Audio")
             onActivated: (reason) => {
                 if (reason === Platform.SystemTrayIcon.Trigger || reason === Platform.SystemTrayIcon.DoubleClick) window.toggleFromTray()
@@ -330,6 +335,7 @@ ApplicationWindow {
                     onTriggered: window.toggleFromTray()
                 }
                 Platform.MenuItem { visible: window.trayMicText !== ""; text: window.trayMicText; onTriggered: window.trayMuteMic() }
+                Platform.MenuItem { visible: window.trayStopText !== ""; text: window.trayStopText; onTriggered: window.trayStopShowing() }
                 Platform.MenuItem {
                     text: qsTr("Demo mode")
                     checkable: true
@@ -343,6 +349,7 @@ ApplicationWindow {
     }
 
     function startUp() {
+        LinkHub.live_keep_video_card(settings.link_video_card)
         if (Theme.order.indexOf(settings.theme) >= 0) Theme.name = settings.theme
         DeviceHub.set_lights_out(settings.lights_out)
         DeviceHub.set_demo_mode(settings.demo)
@@ -517,10 +524,13 @@ ApplicationWindow {
             onPicked: (i) => window.showView(i === 1)
         }
 
+        // While this PC shows video to another one, on every page.
+        LinkShowingBar { id: linkBar; objectName: "showing"; anchors.left: topBar.left; anchors.right: parent.right; anchors.top: topBar.bottom; pcs: linkVideo.pcs }
+
         Item {
             id: area
             objectName: "area"
-            anchors.left: topBar.left; anchors.right: parent.right; anchors.top: topBar.bottom; anchors.bottom: parent.bottom
+            anchors.left: topBar.left; anchors.right: parent.right; anchors.top: linkBar.bottom; anchors.bottom: parent.bottom
             MixerPage {
                 anchors.fill: parent; visible: window.openPage === 0; demo: settings.demo; live: window.levels
                 onOpenChannel: (i) => { MixState.selected = i; window.page = 2 }
@@ -579,6 +589,7 @@ ApplicationWindow {
                 lockSound: settings.link_lock_sound
                 onTryDemo: window.setDemo(true)
                 onLockSoundPicked: (on) => { settings.link_lock_sound = on; settings.save() }
+                onVideoCardPicked: (on) => { LinkHub.live_set_video_card(on); settings.link_video_card = on; settings.save() }
                 pcName: settings.link_pc_name
                 onPcNamePicked: (n) => window.namePc(n)
             }
