@@ -185,7 +185,7 @@ Lantern Audio keeps a copy of it (see
 
 | My mic (Simple) | Mic (Advanced) |
 | --- | --- |
-| <img src="docs/images/screenshots/simple-mic.png" alt="Simple's mic page: pick what bothers you, move one slider, listen to yourself"> | <img src="docs/images/screenshots/mic.png" alt="Advanced's Mic page, with every part named for what it does"> |
+| <img src="docs/images/screenshots/simple-mic.png" alt="Simple's mic page: pick what bothers you, such as a loud keyboard, move one slider, listen to yourself"> | <img src="docs/images/screenshots/mic.png" alt="Advanced's Mic page, with every part named for what it does"> |
 | **Mixer** | **Who hears what** |
 | <img src="docs/images/screenshots/mixer.png" alt="The Mixer page with four channels to start with, a place to add more, and every playing app with a moving bar"> | <img src="docs/images/screenshots/who-hears-what.png" alt="A map with lines from every channel to who hears it"> |
 | **Channels** | **Devices** |
