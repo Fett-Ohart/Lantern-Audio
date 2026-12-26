@@ -33,7 +33,7 @@ Item {
                     var now = Date.now()
                     if ((inFront && onLinkPage) || (toldAt[key] !== undefined && now - toldAt[key] < 20000)) continue
                     toldAt[key] = now
-                    tell(s.title, qsTr("Open Lantern Link in Lantern Audio to say yes or no."))
+                    tell(s.title, qsTr("Open Other PCs in Lantern Audio to say yes or no."))
                 } else if (!inFront && (s.state === "done" || s.state === "no" || (s.state === "failed" && saidOf[key] !== undefined))) {
                     tell(s.title, s.state === "done" && ways[k] === "into" && s.where ? qsTr("In %1.").arg(s.where) : "")
                 }

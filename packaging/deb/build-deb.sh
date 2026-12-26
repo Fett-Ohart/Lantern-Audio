@@ -84,7 +84,7 @@ Description: Unofficial Linux app for Beacn audio gear
  Lantern Audio is a free, unofficial native Linux app for Beacn Mic,
  Studio, Mix and Mix Create: a mixer with your mix and a stream mix, mic
  and headphone settings, lighting, profiles, and Lantern Link for sending
- sound and video between your own PCs. It is not made by or affiliated with Beacn.
+ sound, video and files between your own PCs. It is not made by or affiliated with Beacn.
 CTRL
 cat > "$root/DEBIAN/postinst" <<'POST'
 #!/bin/sh

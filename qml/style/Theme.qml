@@ -35,7 +35,7 @@ QtObject {
             onAccent: "#ffffff", danger: "#b3261e", mute: "#d93a3f", track: "#cfd8e5", meterLo: "#1f56c4", meterHi: "#b3261e", cap: "#ffffff",
             popup: "#e9eef6", navOn: "#e9eef6", edge: "#33000000",
             chan: ["#1f56c4","#0a6f6a","#c9562a","#a83d85","#2f8a40","#a87610","#6a5ae0","#0f7fc0","#c9403f"] },
-        console: { label: qsTr("Console"), about: qsTr("Dark grey with green, like a mixing desk"), light: false,
+        console: { label: qsTr("Console"), about: qsTr("Dark gray with green, like a mixing desk"), light: false,
             bg: "#17191b", rail: "#101213", panel: "#26292c", panel2: "#2f3236", well: "#1e2023",
             border: "#4c5257", text: "#f0f1ee", dim: "#b9bdb8", faint: "#a9ada8", accent: "#8be36b", accent2: "#7cc8ee",
             onAccent: "#0c1c06", danger: "#ff9a90", mute: "#ff5a50", track: "#0b0c0d", meterLo: "#8be36b", meterHi: "#ff9a90", cap: "#e9e7e1",
