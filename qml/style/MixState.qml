@@ -88,6 +88,9 @@ QtObject {
 
     // Each channel's extra mutes, one letter each: everywhere, only the
     // Stream mix, only voice chat, only the recordings.
+    // The mixer's mutes only reach other programs while Lantern's channels
+    // are on.
+    property bool working: ["on", "starting", "restarting"].indexOf(SoundHub.state) >= 0
     property var quiet: ["0000", "0000", "0000", "0000", "0000", "0000", "0000", "0000", "0000"]
     // The channels on a Mix's or Mix Create's knobs, in order, and which of
     // them keep their knob on every page.

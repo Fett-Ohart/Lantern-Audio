@@ -23,7 +23,7 @@ Flickable {
     clip: true; boundsBehavior: Flickable.StopAtBounds
     ScrollBar.vertical: ScrollBar { policy: page.contentHeight > page.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
 
-    EasyMicState { id: mic; devices: page.devices; level: page.heard ? page.micLevel : -1 }
+    EasyMicState { id: mic; demo: page.demo; devices: page.devices; level: page.heard ? page.micLevel : -1 }
     readonly property bool ready: mic.mics.some((d) => d.id === DeviceHub.current_id)
     // The page shows a mic: if something else is picked, pick the first.
     function pickMic() { if (visible && !ready && mic.mics.length > 0) DeviceHub.select(mic.mics[0].id) }
@@ -171,7 +171,7 @@ Flickable {
                 EasyText { text: qsTr("My mic"); size: 26; font.weight: Font.ExtraBold; Accessible.role: Accessible.Heading; Accessible.name: text }
                 EasyText { objectName: "mymic:says"; width: parent.width; wrapMode: Text.WordWrap; color: mic.muted ? Look.c.bad : Look.c.dim; text: mic.says }
             }
-            EasyButton { id: muteButton; objectName: "mymic:mute"; height: Look.px(44); kind: mic.muted ? "bad" : "plain"; icon: mic.muted ? "mute" : "mic"; text: mic.muted ? qsTr("Muted") : qsTr("Mute my mic")
+            EasyButton { id: muteButton; visible: mic.there; objectName: "mymic:mute"; height: Look.px(44); kind: mic.muted ? "bad" : "plain"; icon: mic.muted ? "mute" : "mic"; text: mic.muted ? qsTr("Muted") : qsTr("Mute my mic")
                 says: mic.muted ? qsTr("Your mic is muted. Press to unmute.") : text; onClicked: mic.setMuted(!mic.muted) }
         }
         Flow {

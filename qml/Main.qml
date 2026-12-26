@@ -231,9 +231,9 @@ ApplicationWindow {
     readonly property string trayToggleText: (window.visible && window.visibility !== Window.Minimized) ? qsTr("Hide Lantern Audio") : Recording.recording ? qsTr("Show Lantern Audio (recording)") : Recording.replaying ? qsTr("Show Lantern Audio (replay is on)") : qsTr("Show Lantern Audio")
     readonly property bool trayDemoOn: settings.demo
     // The same mute as "Mute my mic" on the Sound page.
-    EasyMicState { id: trayMic; every: true; devices: window.devices }
+    EasyMicState { id: trayMic; every: true; demo: settings.demo; devices: window.devices }
     // (Also a mic that's there but can't be reached: its mute is ours.)
-    readonly property bool trayMicThere: trayMic.mics.length > 0 || DeviceHub.real_mic_mute === 1
+    readonly property bool trayMicThere: trayMic.there
     readonly property bool trayMicMuted: trayMicThere && trayMic.muted
     readonly property string trayMicText: !trayMicThere ? "" : trayMic.muted ? qsTr("Unmute my mic") : qsTr("Mute my mic")
     readonly property string trayTip: trayShowing ? linkBar.plain : trayMicMuted ? qsTr("Your mic is muted") : ""

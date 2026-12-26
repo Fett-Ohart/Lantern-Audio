@@ -440,6 +440,12 @@ Item {
         wait()
         s(() => { ok("Settings says so too", find("easysound:on").checked && find("easysound:out").checked && st.shown(find("easyputback"))); click(find("easyputback")) })
         st.waitFor("Simple: one press puts the sound back", () => SoundHub.state === "off" && !SoundHub.enabled && SoundHub.default_output() === had, () => SoundHub.state + " " + SoundHub.default_output())
+        // The mixer's mutes reach nobody while the channels are off.
+        s(() => {
+            const demo = win.saved.demo; win.saved.demo = false; MixState.setQuiet(1, 0, true)
+            ok("with the channels off, a mute in the mixer isn't called muted", !win.trayMicMuted && find("easymic:says").text.indexOf("Muted") < 0, find("easymic:says").text)
+            MixState.setQuiet(1, 0, false); win.saved.demo = demo
+        })
         // ---- The mic's level only counts on the pages that show it --------
         s(() => { win.easyPage = 0; ok("meters on Sound", win.metersHere); win.easyPage = 1; ok("meters on My mic", win.metersHere); win.easyPage = 3; ok("none on Settings", !win.metersHere) })
         // ---- Closing with a muted mic, and the next start -----------------

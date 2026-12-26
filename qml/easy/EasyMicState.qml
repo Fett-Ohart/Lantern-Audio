@@ -8,6 +8,11 @@ Item {
     id: m
     visible: false
     property var devices: []
+    property bool demo: false
+    // Lantern only looks after Beacn mics. With none here it can't say that
+    // nobody hears the person: another mic may be open.
+    readonly property bool there: demo || mics.length > 0 || DeviceHub.real_mic_mute === 1
+    readonly property bool mixes: there && (demo || MixState.working)
     property real level: -1
     readonly property var mics: devices.filter((d) => (d.kind === "mic" || d.kind === "studio") && d.error === "")
     // Plugged in, but it can't be used (locked by the computer, say).
@@ -25,10 +30,10 @@ Item {
     Connections { target: MixState; function onQuietChanged() { m.seen++ } }
     // Muted in the mixer for the stream, for voice chat, or for everyone. A
     // button on a Mix does the first by default, so it has to show here.
-    readonly property bool streamOff: ({ n: seen, v: MixState.mutedIn(1, "stream") }).v
-    readonly property bool chatOnly: ({ n: seen, v: MixState.isQuiet(1, 2) }).v
-    readonly property bool viewersOnly: ({ n: seen, v: MixState.isQuiet(1, 1) }).v
-    readonly property bool nobody: ownMuted || streamOff || (chatOnly && viewersOnly)
+    readonly property bool streamOff: mixes && ({ n: seen, v: MixState.mutedIn(1, "stream") }).v
+    readonly property bool chatOnly: mixes && ({ n: seen, v: MixState.isQuiet(1, 2) }).v
+    readonly property bool viewersOnly: mixes && ({ n: seen, v: MixState.isQuiet(1, 1) }).v
+    readonly property bool nobody: (there && ownMuted) || streamOff || (chatOnly && viewersOnly)
     readonly property bool muted: nobody || chatOnly || viewersOnly
     readonly property bool hearing: ({ n: seen, v: MixState.routed(0, 1) && !MixState.mutedIn(1, "you") }).v
     readonly property bool listening: level >= 0 && !muted

@@ -11,7 +11,7 @@ Rectangle {
     property real level: -1            // -1: nobody is listening to it now
     property bool roomy: true
     signal openMic()
-    EasyMicState { id: mic; every: true; devices: r.devices; level: r.level }
+    EasyMicState { id: mic; every: true; demo: r.demo; devices: r.devices; level: r.level }
     radius: Look.px(18); color: Look.c.panel
     height: flow.height + Look.px(28)
     Flow {
@@ -31,11 +31,11 @@ Rectangle {
         // (With large words and a reason to see, three don't fit in one row.)
         Flow {
             id: buttons
-            readonly property real natural: (why.visible ? why.implicitWidth + spacing : 0) + hear.implicitWidth + spacing + mute.implicitWidth
+            readonly property real natural: (why.visible ? why.implicitWidth + spacing : 0) + (mic.there ? hear.implicitWidth + spacing + mute.implicitWidth : 0)
             width: Math.min(natural + 1, flow.width); spacing: Look.px(16)
             EasyButton { id: why; objectName: "easymic:trouble"; visible: mic.mics.length === 0 && mic.troubled.length > 0; height: Look.px(48); kind: "main"; text: qsTr("See why"); onClicked: r.openMic() }
-            EasySwitch { id: hear; width: implicitWidth; objectName: "easymic:hear"; height: Look.px(48); text: qsTr("Hear myself"); checked: mic.hearing; onToggled: (on) => mic.setHearing(on) }
-            EasyButton { id: mute; objectName: "easymic:mute"; height: Look.px(48); kind: mic.muted ? "bad" : "plain"; icon: mic.muted ? "mute" : "mic"; text: mic.muted ? qsTr("Muted") : qsTr("Mute my mic"); says: mic.muted ? qsTr("Your mic is muted. Press to unmute.") : text; onClicked: mic.setMuted(!mic.muted) }
+            EasySwitch { id: hear; visible: mic.there; width: implicitWidth; objectName: "easymic:hear"; height: Look.px(48); text: qsTr("Hear myself"); checked: mic.hearing; onToggled: (on) => mic.setHearing(on) }
+            EasyButton { id: mute; visible: mic.there; objectName: "easymic:mute"; height: Look.px(48); kind: mic.muted ? "bad" : "plain"; icon: mic.muted ? "mute" : "mic"; text: mic.muted ? qsTr("Muted") : qsTr("Mute my mic"); says: mic.muted ? qsTr("Your mic is muted. Press to unmute.") : text; onClicked: mic.setMuted(!mic.muted) }
         }
     }
 }
