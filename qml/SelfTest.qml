@@ -1205,7 +1205,7 @@ Item {
         shot("midnight-mixer-add", true)
         step("", function () {
             popped("easyadd:ready:3").clicked()
-            check("a ready name fills itself in", pageItem(0).adding.name === "Music" && pageItem(0).adding.slot === 3)
+            check("a ready name fills itself in", pageItem(0).adding.name === "Music" && pageItem(0).adding.back.i === 3)
             popped("easyadd:go").clicked()
             check("adding it brings its settings back", !MixState.gone[3] && near(MixState.chans.get(3).you, st.levelBefore) && shown(find("strip:3")) && !shown(find("addchannel")))
             check("last in the row and on the knobs", MixState.shown[8] === 3 && MixState.knobs[8] === 3, MixState.shown + " / " + MixState.knobs)

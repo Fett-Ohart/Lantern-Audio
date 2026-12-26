@@ -11,11 +11,15 @@ Popup {
     id: p
     property bool demo: false
     property bool simple: false        // it says "lantern" there
-    property int slot: -1              // a ready one that was pressed
     property var picked: ({})          // the apps' keys
     property string input: ""
     readonly property string name: field.text.trim()
-    readonly property bool room: MixState.spare > 0
+    // An extra one Simple doesn't show, as nothing is in it, can be used too.
+    readonly property int hidden: simple && MixState.spare === 0 ? mixer.order.find((i) => mixer.lanterns.indexOf(i) < 0) ?? -1 : -1
+    readonly property bool room: MixState.spare > 0 || hidden > 0
+    // One that was taken away and is called this comes back as it was.
+    readonly property var back: MixState.waiting.find((r) => r.name.toLowerCase() === name.toLowerCase()) || null
+    readonly property int forgets: room && hidden < 0 && name !== "" && !back && MixState.touched(MixState.freshPlace) ? MixState.freshPlace : -1
     signal added(int i)
     EasyMixer { id: mixer; demo: p.demo }
     parent: Overlay.overlay
@@ -25,13 +29,13 @@ Popup {
     height: Math.min(col.height + 2 * padding, parent ? parent.height - 24 : 700)
     padding: Look.px(20)
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-    function begin() { slot = -1; picked = ({}); input = ""; field.text = ""; flick.contentY = 0; open() }
+    function begin() { picked = ({}); input = ""; field.text = ""; flick.contentY = 0; open() }
     onOpened: (room ? field : close_).forceActiveFocus(Qt.PopupFocusReason)
     function pick(app) { const k = Object.assign({}, picked); if (k[app.key]) delete k[app.key]; else k[app.key] = true; picked = k }
     // "Browser" ticks the browsers that are playing, and so on: to change
     // before anything moves.
     function useReady(r) {
-        slot = r.i; field.text = r.name
+        field.text = r.name
         const k = {}
         if (r.name === MixState.factory[r.i]) mixer.apps.forEach((a) => { if (SoundHub.usual_channel(a.name) === r.i) k[a.key] = true })
         picked = k
@@ -39,8 +43,9 @@ Popup {
     function go() {
         if (name === "" || !room) return
         const apps = mixer.apps.filter((a) => picked[a.key]), from = input
-        const same = MixState.waiting.find((r) => r.i === slot && r.name === name)
-        const made = MixState.addChannel(name, same ? slot : -1)
+        // Apps the stream didn't hear stay private in a new one.
+        const heard = !apps.some((a) => a.channel > 0 && !mixer.hears(a.channel, "stream"))
+        const made = MixState.addChannel(name, back ? back.i : hidden, heard)
         if (made < 0) return
         apps.forEach((a) => mixer.moveApp(a, made))
         if (from !== "") MixState.pickInput(made, from)
@@ -109,13 +114,16 @@ Popup {
                     onActivated: (i) => p.input = i === 0 ? "" : list[i - 1].name
                 }
             }
+            EasyText { objectName: "easyadd:forgets"; visible: p.forgets > 0; width: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim
+                text: visible ? qsTr("Every place has been used, so this one takes the place of %1, and the settings %1 had are forgotten.").arg(MixState.chans.get(p.forgets).name) : "" }
             EasyButton { objectName: "easyadd:go"; visible: p.room; enabled: p.name !== ""; kind: "main"; height: Look.px(46); icon: "plus"; text: p.simple ? qsTr("Add this lantern") : qsTr("Add this channel"); onClicked: p.go() }
             // Fewer again: nothing is lost, each can be added again.
             Column {
                 visible: MixState.more; width: parent.width; spacing: Look.px(8)
                 Rectangle { width: parent.width; height: 1; color: Look.c.line }
                 EasyText { width: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim
-                    text: qsTr("Too many? Keep only Main Out, System, Mic and Game. Apps in the others go to System, and each one can be added again with its settings.") }
+                    text: p.simple ? qsTr("Too many? Keep only %1 and %2. Apps in the others go to %1, and each one can be added again with its settings.").arg(mixer.nameOf(6)).arg(mixer.nameOf(5))
+                        : qsTr("Too many? Keep only Main Out, System, Mic and Game. Apps in the others go to System, and each one can be added again with its settings.") }
                 EasyButton { objectName: "easyadd:basics"; text: qsTr("Keep only the basic ones"); onClicked: { MixState.keepBasics(); p.close() } }
             }
         }
