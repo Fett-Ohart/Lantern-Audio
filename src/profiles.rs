@@ -737,8 +737,17 @@ impl ProfileStore {
     pub fn go_back(&mut self, name: &str, now: u64) -> Result<&Profile, &'static str> {
         let p = &mut self.profiles[self.active];
         let kinds = p.snapshots[p.snapshot(name).ok_or(msg::SNAPSHOT_GONE)?].kinds.clone();
+        // A mic that's muted now stays muted: nobody expects it to go live.
+        let muted: Vec<String> = if p.muted() == Some(true) { p.kinds.iter().filter(|(_, m)| m.contains_key("mic.mute")).map(|(k, _)| k.clone()).collect() } else { Vec::new() };
         p.keep_before(now);
         p.kinds.extend(kinds);
+        if !muted.is_empty() {
+            for (place, m) in p.kinds.iter_mut() {
+                if muted.contains(place) || m.contains_key("mic.mute") {
+                    m.insert("mic.mute".into(), 1.0);
+                }
+            }
+        }
         self.dirty = true;
         Ok(p)
     }

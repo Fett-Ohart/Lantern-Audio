@@ -475,6 +475,8 @@ pub const RAMP_STEP_DB: f64 = 3.0;
 
 /// "Mute the mic".
 const MUTE: &str = "mic.mute";
+/// A profile picked by hand has the mic on, and it was muted.
+const MIC_ON: &str = "Your mic is on now. It was muted, but this profile has it on.";
 /// The light ring's brightness on a Mic or Studio.
 const LIGHT: &str = "light.brightness";
 
@@ -2348,8 +2350,13 @@ impl Hub {
             return if self.shown_profiles().active_name() == name { Ok(()) } else { Err(IN_TEST) };
         }
         let demo = self.demo_profiles.is_some();
+        let muted = self.shown_profiles().active().muted() == Some(true);
         let p = self.shown_profiles_mut().switch(name)?.clone();
         self.apply(&p, demo);
+        // (Said, so nobody talks into a mic they think is muted.)
+        if muted && p.muted() == Some(false) && self.devices().iter().any(|d| d.pretend == demo && d.kind.has_audio()) {
+            self.scan.notice = Some(MIC_ON.into());
+        }
         Ok(())
     }
 
@@ -2385,15 +2392,20 @@ impl Hub {
     }
 
     /// Delete a profile. If it was the active one, the next is put on the
-    /// devices.
+    /// devices; a mic that's muted stays muted.
     pub fn delete_profile(&mut self, name: &str) -> Result<(), &'static str> {
         if !self.lent.is_empty() && self.shown_profiles().active_name() == name {
             return Err(IN_TEST);
         }
         let demo = self.demo_profiles.is_some();
-        let next = self.shown_profiles_mut().delete(name)?.cloned();
+        let muted = self.shown_profiles().active().muted() == Some(true);
+        let next = self.shown_profiles_mut().delete(name)?.is_some();
         self.kept_follow(name, None);
-        if let Some(p) = next {
+        if next {
+            if muted {
+                self.shown_profiles_mut().record_mute_everywhere(1.0);
+            }
+            let p = self.shown_profiles().active().clone();
             self.apply(&p, demo);
         }
         Ok(())
@@ -2959,6 +2971,24 @@ mod tests {
         assert_eq!(h.reset_group(&id, "compressor").unwrap(), 2);
         assert_eq!(h.read(&id, "compressor.ratio").unwrap(), 3.0);
         assert_eq!(h.read(&id, "gate.ratio").unwrap(), 5.0, "other groups untouched");
+    }
+
+    /// Only picking a profile by hand may switch a muted mic on.
+    #[test]
+    fn going_back_or_deleting_a_profile_keeps_a_muted_mic_muted() {
+        let mut h = studio_hub();
+        h.write("usb:1-1", MUTE, 0.0).unwrap();
+        h.take_snapshot("On").unwrap();
+        h.write("usb:1-1", MUTE, 1.0).unwrap();
+        h.go_back("On").unwrap();
+        assert_eq!(h.read("usb:1-1", MUTE), Ok(1.0));
+        assert_eq!(h.profiles.active().muted(), Some(true), "also at the next start");
+        h.write("usb:1-1", MUTE, 0.0).unwrap();
+        h.create_profile("New").unwrap();
+        h.write("usb:1-1", MUTE, 1.0).unwrap();
+        h.delete_profile("New").unwrap();
+        assert_eq!(h.read("usb:1-1", MUTE), Ok(1.0));
+        assert_eq!(h.profiles.active().muted(), Some(true));
     }
 
     #[test]
@@ -4459,6 +4489,7 @@ mod tests {
         h.write("usb:1-1", "headphones.level", -10.0).unwrap();
         h.switch_profile("Quiet").unwrap();
         assert_eq!(h.read("usb:1-1", "mic.mute"), Ok(0.0));
+        assert_eq!(h.take_notice().as_deref(), Some(MIC_ON));
         assert_eq!(h.read("usb:1-1", "headphones.level"), Ok(-30.0), "quieter happens at once");
         assert!(!h.ramping());
     }

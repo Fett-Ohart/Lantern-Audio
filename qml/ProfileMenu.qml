@@ -161,7 +161,7 @@ Item {
         else if (what === "snap") {
             const today = new Date()
             nameBox.ask("snap", qsTr("Save a snapshot"), qsTr("It keeps “") + active + qsTr("” as it is right now, so you can try things and go back."),
-                        Qt.locale().toString(today, "MMM d, ") + Qt.locale().toString(today, Qt.locale().timeFormat(Locale.ShortFormat)))
+                        Qt.formatDateTime(today, "MMM d, ") + Qt.formatDateTime(today, Qt.locale().timeFormat(Locale.ShortFormat)))
         }
         else if (what === "back") { snapBox.open() }
         else if (what === "backup") { DeviceHub.back_up_profiles(); say(DeviceHub.profile_message) }

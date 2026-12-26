@@ -1827,6 +1827,7 @@ impl qobject::SoundHub {
             return;
         }
         let went: Vec<usize> = (1..pw_config::CHANNELS.len()).filter(|i| m.gone[i + 1] && !self.rust().saved.mixer.gone[i + 1]).collect();
+        let back = !m.gone[SYSTEM + 1] && self.rust().saved.mixer.gone[SYSTEM + 1] && self.rust().saved.outputs_wait;
         let surround_went = self.rust().saved.mixer.fx.surround && !m.fx.surround && self.rust().graph.by_name(&pw_config::surround_node()).is_some();
         self.as_mut().rs().saved.mixer = m;
         self.as_mut().rs().saved.keep_ways();
@@ -1846,6 +1847,9 @@ impl qobject::SoundHub {
         }
         self.as_mut().send(job);
         self.as_mut().let_go(&went, to);
+        if back {
+            self.as_mut().set_default_outputs_by_user(true);
+        }
         if surround_went {
             self.let_go_of_surround(surround_to);
         }
@@ -1880,6 +1884,8 @@ impl qobject::SoundHub {
         let ours = went.contains(&SYSTEM) && self.rust().saved.default_outputs;
         if ours {
             self.as_mut().set_default_outputs_by_user(false);
+            self.as_mut().rs().saved.outputs_wait = true;
+            self.save();
         }
         let g = &self.rust().graph;
         let mut changes = Vec::new();
@@ -2488,6 +2494,7 @@ impl qobject::SoundHub {
     }
 
     pub fn set_default_outputs_by_user(mut self: Pin<&mut Self>, on: bool) {
+        self.as_mut().rs().saved.outputs_wait = false;
         if on == self.rust().saved.default_outputs {
             self.as_mut().set_default_outputs(on);
             return;

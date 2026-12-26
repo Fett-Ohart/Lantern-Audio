@@ -274,7 +274,8 @@ public:
     {
         SniToolTip tip;
         tip.title = QStringLiteral("Lantern Audio");
-        tip.text = window_text("trayTip", QString());
+        // (Desktops may read this as HTML, and a PC's name can be in it.)
+        tip.text = window_text("trayTip", QString()).toHtmlEscaped();
         return {
             { QStringLiteral("Category"), QStringLiteral("ApplicationStatus") },
             { QStringLiteral("Id"), QStringLiteral("lantern-audio") },

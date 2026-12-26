@@ -113,6 +113,14 @@ Item {
         })
         wait()
         s(() => {
+            const add = find("easysoundpage").adding; MixState.setGone(6, true)
+            click(find("easyadd:open")); inBox("easyadd:name").text = "everything ELSE"
+            ok("System is called the same here", add.back && add.back.i === 6 && inBox("easyadd:ready:6").text === "Everything else", inBox("easyadd:ready:6").text)
+            inBox("easyadd:ready:6").clicked(); inBox("easyadd:go").clicked()
+            ok("and comes back with its own name", !MixState.gone[6] && ch(6, "name") === "System", ch(6, "name")); MixState.order = [0, 6].concat(MixState.order.filter((c) => c !== 0 && c !== 6))
+        })
+        wait()
+        s(() => {
             // One that was taken away comes back as it was, also when its
             // name is typed; a new one never lands on it.
             const page = find("easysoundpage"), add = page.adding, row = MixState.order.slice(), knobs = MixState.deck.slice()
@@ -141,10 +149,29 @@ Item {
         s(() => {
             const own = find("easysoundpage").ownPanel
             inOwn("easychan:later").clicked(); ok("moved with a button", MixState.shown.indexOf(4) > MixState.shown.indexOf(6), MixState.shown)
+        })
+        wait()
+        s(() => {
+            const own = find("easysoundpage").ownPanel
+            ok("its panel is open again there", own.visible && own.chan === 4 && inOwn("easychan:later").activeFocus, own.visible + " " + own.chan)
             inOwn("easychan:name").text = "Web"; own.close(); ok("and renamed", ch(4, "name") === "Web", ch(4, "name")); MixState.rename(4, "Browser")
         })
         wait()
         s(() => { click(find("easyname:4")) })
+        wait()
+        s(() => {
+            // An app put on a hidden one brings it back; hidden ones come
+            // last for the apps of one that goes.
+            const m = find("easysoundpage").mixer, app = () => m.apps.find((a) => a.name === "Web browser")
+            const gone = MixState.gone.slice(), hid = MixState.hidden.slice()
+            MixState.gone = gone.map(() => false); MixState.hidden = hid.map((h, i) => i === 2); MixState.leaveHidden(2, true)
+            MixState.setRouted(1, 3, false); MixState.setGone(6, true)
+            ok("apps of one that goes play where it shows", MixState.leaksInto([3]) === 4, MixState.leaksInto([3])); MixState.setRouted(1, 3, true); MixState.setGone(6, false)
+            m.moveApp(app(), 2); ok("an app's new lantern shows", !MixState.hidden[2] && !MixState.fine[2]); m.moveApp(app(), 4)
+            MixState.hidden = hid; MixState.gone = gone
+        })
+        wait()
+        s(() => { if (!find("easysoundpage").ownPanel.visible) click(find("easyname:4")) })
         wait()
         s(() => {
             // Its app would be on the stream then: asked first.
@@ -192,6 +219,11 @@ Item {
         st.wait()
         s(() => ok("and goes up a little at a time", yours() > 0.5 && yours() < 0.8, yours()))
         st.waitFor("to the number", () => Math.abs(yours() - 0.8) < 1e-3 && !lan().gliding, () => yours())
+        // It goes on when the lanterns are made anew.
+        s(() => { lan().glideTo(0.3); find("easyview").picked(1) })
+        st.waitFor("also in the list", () => Math.abs(yours() - 0.3) < 1e-3 && MixState.glides[5] === undefined, () => yours())
+        s(() => find("easyview").picked(0))
+        wait()
         s(() => { lan().glideTo(0.1); MixState.setLevel(5, "you", 0.7) })
         wait()
         s(() => ok("a hand on it wins", Math.abs(yours() - 0.7) < 1e-3 && !lan().gliding, yours()))

@@ -284,7 +284,7 @@ Flickable {
                         }
                     }
                     Info { name: "bleep"; anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("Covers your mic with a beep for everyone else for as long as you hold it, ten seconds at most. It takes a moment to start, so press it just before the word.") }
+                        text: qsTr("Covers your mic with a beep for everyone else for as long as you hold it, ten seconds at most. It takes a moment to start, so press it just before the word. It works for apps that use a mic from Lantern; one that uses the Beacn mic itself still hears the word.") }
                     Txt { objectName: "bleep:note"; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12; color: page.t.dim; text: qsTr("Only the others hear the beep, you don't.") }
                 }
             }

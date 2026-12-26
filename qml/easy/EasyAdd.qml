@@ -18,7 +18,9 @@ Popup {
     readonly property int hidden: simple && MixState.spare === 0 ? mixer.order.find((i) => mixer.lanterns.indexOf(i) < 0) ?? -1 : -1
     readonly property bool room: MixState.spare > 0 || hidden > 0
     // One that was taken away and is called this comes back as it was.
-    readonly property var back: MixState.waiting.find((r) => r.name.toLowerCase() === name.toLowerCase()) || null
+    readonly property var back: MixState.waiting.find((r) => [r.name, called(r)].some((n) => n.toLowerCase() === name.toLowerCase())) || null
+    // The Simple view has its own word for System.
+    function called(r) { return simple ? mixer.nameOf(r.i) : r.name }
     readonly property int forgets: room && hidden < 0 && name !== "" && !back && MixState.touched(MixState.freshPlace) ? MixState.freshPlace : -1
     // Every place may hold a channel that's only hidden: then one of those
     // can be shown, but there's none for a new name.
@@ -38,7 +40,7 @@ Popup {
     // "Browser" ticks the browsers that are playing, and so on: to change
     // before anything moves.
     function useReady(r) {
-        field.text = r.name
+        field.text = called(r)
         const k = {}
         if (r.name === MixState.factory[r.i]) mixer.apps.forEach((a) => { if (SoundHub.usual_channel(a.name) === r.i) k[a.key] = true })
         picked = k
@@ -48,7 +50,7 @@ Popup {
         const apps = mixer.apps.filter((a) => picked[a.key]), from = input
         // Apps the stream didn't hear stay private in a new one.
         const places = apps.map((a) => a.channel).filter((c) => c > 0)
-        const made = MixState.addChannel(name, back ? back.i : hidden, places)
+        const made = MixState.addChannel(back && name === called(back) ? back.name : name, back ? back.i : hidden, places)
         if (made < 0) return
         apps.forEach((a) => mixer.moveApp(a, made))
         if (from !== "") MixState.pickInput(made, from)
@@ -80,8 +82,8 @@ Popup {
                     Repeater {
                         id: ready
                         model: MixState.waiting
-                        EasyButton { required property var modelData; objectName: "easyadd:ready:" + modelData.i; height: Look.px(36); text: modelData.name; says: qsTr("Call it %1").arg(modelData.name)
-                            border.color: p.name === modelData.name ? Look.c.accent : Look.c.line; onClicked: p.useReady(modelData) }
+                        EasyButton { required property var modelData; objectName: "easyadd:ready:" + modelData.i; height: Look.px(36); text: p.called(modelData); says: qsTr("Call it %1").arg(text)
+                            border.color: p.name === text ? Look.c.accent : Look.c.line; onClicked: p.useReady(modelData) }
                     }
                 }
             }

@@ -859,9 +859,10 @@ impl Mixer {
     }
 
     /// Where sound from a channel that was taken away plays: System, else
-    /// the first one there is (the device file's numbering).
+    /// the first one that shows, else the first there is (the device file's
+    /// numbering).
     pub fn stand_in(&self) -> Option<usize> {
-        [5].into_iter().chain(1..CHANNELS.len()).find(|c| self.has_channel(*c))
+        [5].into_iter().chain((1..CHANNELS.len()).filter(|c| !self.hidden[c + 1])).chain(1..CHANNELS.len()).find(|c| self.has_channel(*c))
     }
 
     pub fn routed(&self, mix: usize, ch: usize) -> bool {
@@ -953,6 +954,9 @@ pub struct SoundSaved {
     pub crossfade: bool,
     /// "Make Lantern channels my default outputs".
     pub default_outputs: bool,
+    /// That was on when the System channel was taken away: it's on again
+    /// when the channel is back.
+    pub outputs_wait: bool,
     /// The same for the default mic: the Voice chat mix.
     pub default_mic: bool,
     pub previous_mic: Option<String>,
@@ -1273,6 +1277,7 @@ pub fn load(path: &Path) -> SoundSaved {
             .collect(),
         apps,
         default_outputs: v.get("default_outputs").and_then(|v| v.as_bool()).unwrap_or(false),
+        outputs_wait: v.get("outputs_wait").and_then(|v| v.as_bool()).unwrap_or(false),
         previous_default: name("previous_default"),
         // (An older Lantern didn't write it down: it's where Your mix played
         // last, so an update moves nobody's sound.)
@@ -1342,7 +1347,7 @@ pub fn store(path: &Path, s: &SoundSaved) -> std::io::Result<()> {
     }
     let v = json!({ "mixer": s.mixer.to_json(), "listen_on": s.listen_on, "apps": s.apps,
                     "listen_second": s.listen_second, "listen_levels": s.listen_levels, "listen_level_of": s.listen_level_of,
-                    "default_outputs": s.default_outputs, "previous_default": s.previous_default,
+                    "default_outputs": s.default_outputs, "outputs_wait": s.outputs_wait, "previous_default": s.previous_default,
                     "usual_output": s.usual_output,
                     "default_mic": s.default_mic, "previous_mic": s.previous_mic, "keep_defaults": s.keep_defaults, "mic_lights": s.mic_lights,
                     "mic_muted": s.mic_muted, "port_out_mix": s.port_out_mix, "port_in_channel": s.port_in_channel, "inputs": s.inputs,
@@ -3310,6 +3315,8 @@ mod tests {
         assert_eq!(s.stand_in(), Some(5));
         s.mixer.gone[6] = true;
         assert_eq!(s.stand_in(), Some(1));
+        s.mixer.hidden[2] = true;
+        assert_eq!(s.stand_in(), Some(2), "one that shows comes first");
         s.mixer.gone = [false, false, true, true, true, true, true, true, true].into();
         assert_eq!(s.stand_in(), None);
     }

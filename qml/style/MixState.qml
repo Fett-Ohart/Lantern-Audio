@@ -211,7 +211,7 @@ QtObject {
     property bool leaksElsewhere: false
     function leaksInto(list, back) {
         const left = [2, 3, 4, 5, 6, 7, 8].filter((i) => (!gone[i] || (back || []).indexOf(i) >= 0) && list.indexOf(i) < 0)
-        const to = left.indexOf(6) >= 0 ? 6 : left.length ? left[0] : -1
+        const to = left.indexOf(6) >= 0 ? 6 : left.find((i) => !hidden[i] || (back || []).indexOf(i) >= 0) ?? left[0] ?? -1
         if (to < 0) return -1
         const hears = (r, c) => routed(r, c) && !mutedIn(c, "stream") && !isQuiet(c, r)
         const now = list.some((c) => c > 1 && !gone[c] && [1, 2].some((r) => hears(r, to) && !hears(r, c)))
@@ -219,6 +219,24 @@ QtObject {
         return now || leaksElsewhere ? to : -1
     }
     function keepBasics() { gone = gone.map((g, i) => basics.indexOf(i) < 0 && !hidden[i]) }
+
+    // To a typed level a little at a time, so it never jumps at anybody.
+    // (Here, so it goes on whichever page shows.)
+    property var glides: ({})
+    function glideTo(i, v) { const g = Object.assign({}, glides); g[i] = { goal: Math.max(0, Math.min(1, v)), was: chans.get(i).you }; glides = g }
+    function stopGlide(i) { if (glides[i] === undefined) return; const g = Object.assign({}, glides); delete g[i]; glides = g }
+    property Timer glider: Timer {
+        interval: 40; repeat: true; running: Object.keys(mix.glides).length > 0
+        onTriggered: Object.keys(mix.glides).forEach((k) => {
+            const i = Number(k), g = mix.glides[k], at = mix.chans.get(i).you
+            // Moved from somewhere else meanwhile: that wins.
+            if (mix.gone[i] || Math.abs(at - g.was) > 0.001) { mix.stopGlide(i); return }
+            const next = at < g.goal ? Math.min(g.goal, at + 0.02) : Math.max(g.goal, at - 0.02)
+            mix.setLevel(i, "you", next)
+            g.was = mix.chans.get(i).you
+            if (next === g.goal) mix.stopGlide(i)
+        })
+    }
 
     // The channels apps and inputs can play into: [{i, name}]. Read again
     // when a name changes (`names` counts those).

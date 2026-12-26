@@ -34,12 +34,19 @@ Popup {
     height: Math.min(col.height + 2 * padding, (parent && parent.Window.window ? parent.Window.window.height : 700) - 20)
     padding: Look.px(18); margins: 10; focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-    onOpened: { asks = false; flick.contentY = 0; field.text = mixer.nameOf(chan); field.forceActiveFocus(Qt.PopupFocusReason) }
+    onOpened: { asks = false; flick.contentY = 0; field.text = mixer.nameOf(chan)
+        const button = moved < 0 ? earlier : moved > 0 ? later : null, other = moved < 0 ? later : earlier
+        moved = 0
+        ;(button === null ? field : button.enabled ? button : other).forceActiveFocus(Qt.PopupFocusReason)
+    }
     // Only when it was changed: a name of ours stays translated.
     function rename() { const n = field.text.trim(); if (chan > 1 && n !== "" && n !== mixer.nameOf(chan)) MixState.rename(chan, n) }
     onAboutToHide: rename()
     // Past the next one that shows here.
-    function move(by) { const next = row[at + by]; if (next !== undefined) MixState.placeChannel(chan, MixState.shown.indexOf(next)) }
+    function move(by) { const next = row[at + by]; if (next === undefined) return; moved = by; placed(); if (!MixState.placeChannel(chan, MixState.shown.indexOf(next))) moved = 0 }
+    // Which way it was just moved: the panel comes back with that button.
+    property int moved: 0
+    signal placed()
     background: Rectangle { radius: Look.px(18); color: Look.c.up; border.width: 2; border.color: Look.c.accent }
     contentItem: Flickable {
         id: flick
@@ -66,7 +73,7 @@ Popup {
         }
         EasyField { id: field; objectName: "easychan:name"; width: parent.width; maximumLength: 24; Accessible.name: qsTr("Its name"); onAccepted: p.close() }
         EasyText { width: parent.width; wrapMode: Text.WordWrap; size: 14; strong: true; text: qsTr("Plays here now") }
-        EasyText { visible: p.onIt === "[]"; width: parent.width; wrapMode: Text.WordWrap; size: 13; color: Look.c.dim; text: qsTr("No apps playing") }
+        EasyText { visible: p.onIt === "[]"; width: parent.width; wrapMode: Text.WordWrap; size: 13; color: Look.c.dim; text: p.opened && p.mixer.besides(p.chan).join(", ") || qsTr("No apps playing") }
         Repeater {
             model: JSON.parse(p.onIt)
             Item {
@@ -117,10 +124,10 @@ Popup {
         Rectangle { width: parent.width; height: 1; color: Look.c.line }
         Flow {
             width: parent.width; spacing: Look.px(8)
-            EasyButton { objectName: "easychan:earlier"; enabled: p.at > 0; color: Look.c.panel; text: qsTr("Move forward"); onClicked: p.move(-1) }
-            EasyButton { objectName: "easychan:later"; enabled: p.at >= 0 && p.at < p.row.length - 1; color: Look.c.panel; text: qsTr("Move back"); onClicked: p.move(1) }
+            EasyButton { id: earlier; objectName: "easychan:earlier"; enabled: p.at > 0; color: Look.c.panel; text: qsTr("Move forward"); onClicked: p.move(-1) }
+            EasyButton { id: later; objectName: "easychan:later"; enabled: p.at >= 0 && p.at < p.row.length - 1; color: Look.c.panel; text: qsTr("Move back"); onClicked: p.move(1) }
         }
-        EasyText { width: parent.width; wrapMode: Text.WordWrap; size: 13; color: Look.c.dim; text: qsTr("Taking it away keeps its settings. Its apps go to another lantern.") }
+        EasyText { width: parent.width; wrapMode: Text.WordWrap; size: 13; color: Look.c.dim; text: p.chan === 6 && SoundHub.default_outputs ? qsTr("Taking it away keeps its settings. Its apps go to another lantern, and new apps play past Lantern until it's back.") : qsTr("Taking it away keeps its settings. Its apps go to another lantern.") }
         EasyButton { objectName: "easychan:remove"; kind: "bad"; enabled: p.row.length > 1; visible: !leak.visible; text: qsTr("Take this lantern away"); onClicked: { p.into = MixState.leaksInto([p.chan]); if (p.into < 0) p.takeAway(); else { p.asks = true; stay.forceActiveFocus(Qt.TabFocusReason) } } }
         Column {
             id: leak

@@ -91,7 +91,9 @@ Flickable {
 
     // ---- A lantern's own panel, and dragging it to another place ----------
     readonly property alias ownPanel: own
-    EasyChannelPanel { id: own; mixer: mixer_; demo: page.demo; onClosed: if (parent) parent.forceActiveFocus(Qt.PopupFocusReason) }
+    EasyChannelPanel { id: own; mixer: mixer_; demo: page.demo; onPlaced: page.again = chan; onClosed: if (parent) parent.forceActiveFocus(Qt.PopupFocusReason) }
+    // Moved in the row, which is made anew then: its panel opens again there.
+    property int again: -1
     function openOwn(i, button) { own.chan = i; own.parent = button; own.x = 0; own.y = button.height + 6; own.open() }
     property int pulled: -1            // the lantern being dragged
     function dropLantern() {
@@ -112,6 +114,7 @@ Flickable {
         objectName: "easyname:" + chan
         implicitHeight: Math.max(nmText.height, Look.px(28))
         function go() { page.openOwn(chan, nm) }
+        Component.onCompleted: if (page.again === chan) { page.again = -1; Qt.callLater(go) }
         activeFocusOnTab: true
         Accessible.role: Accessible.Button
         Accessible.name: text
@@ -366,7 +369,8 @@ Flickable {
                         y: Look.px(14); x: Look.px(10); width: parent.width - 2 * x; spacing: Look.px(10)
                         Name { id: called; width: parent.width; middle: true; chan: card.modelData; text: card.look.name }
                         EasyLantern { objectName: "easylantern:" + card.modelData; anchors.horizontalCenter: parent.horizontalCenter; says: qsTr("%1, volume").arg(card.look.name)
-                            value: card.look.value; level: page.levels[card.modelData] || 0; off: card.look.muted; onMoved: (v) => mixer_.setVolume(card.modelData, v) }
+                            value: card.look.value; level: page.levels[card.modelData] || 0; off: card.look.muted; onMoved: (v) => mixer_.setVolume(card.modelData, v)
+                            gliding: MixState.glides[card.modelData] !== undefined; onGlideTo: (v) => MixState.glideTo(card.modelData, v) }
                         EasyWho { objectName: "easywho:" + card.modelData; anchors.horizontalCenter: parent.horizontalCenter; name: card.look.name; you: card.look.you; stream: card.look.stream
                             onPressed: (who) => mixer_.setHears(card.modelData, who, !mixer_.hears(card.modelData, who)) }
                         EasyMute { objectName: "easymute:" + card.modelData; width: parent.width; name: card.look.name; muted: card.look.muted; onClicked: mixer_.flipMute(card.modelData) }
@@ -374,7 +378,7 @@ Flickable {
                     Column {
                         y: upper.y + upper.height + Look.px(10); x: upper.x; width: upper.width; spacing: Look.px(6)
                         Repeater { model: card.apps.length; AppButton { required property int index; app: card.apps[index] || page.noApp; width: upper.width } }
-                        EasyText { visible: card.apps.length === 0; width: parent.width; height: Look.px(34); horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; text: qsTr("No apps playing"); size: 13; color: Look.c.dim; elide: Text.ElideRight }
+                        EasyText { visible: card.apps.length === 0; width: parent.width; height: Look.px(34); horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; text: mixer_.besides(card.modelData).join(", ") || qsTr("No apps playing"); size: 13; color: Look.c.dim; elide: Text.ElideRight }
                     }
                 }
             }
@@ -425,7 +429,7 @@ Flickable {
                             objectName: "easyrow:" + line.modelData
                             width: parent.width; name: line.look.name; roomy: page.roomy; chan: line.modelData
                             onNamePressed: (at) => page.openOwn(line.modelData, at)
-                            under: line.apps.length === 0 ? qsTr("No apps playing") : line.apps.length === 1 ? "" : qsTr("%1 apps").arg(line.apps.length)
+                            under: line.apps.length === 0 ? mixer_.besides(line.modelData).join(", ") || qsTr("No apps playing") : line.apps.length === 1 ? "" : qsTr("%1 apps").arg(line.apps.length)
                             value: line.look.value; level: page.levels[line.modelData] || 0; muted: line.look.muted
                             onMoved: (v) => mixer_.setVolume(line.modelData, v)
                             onMuteFlipped: mixer_.flipMute(line.modelData)

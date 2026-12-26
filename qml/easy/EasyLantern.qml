@@ -19,25 +19,10 @@ Item {
     readonly property real handleAt: glassTop + tall * (1 - value)
     signal moved(real v)
     implicitWidth: 150 * k; implicitHeight: glassTop + tall + 22 * k
-    // Moving it by hand ends a glide.
-    function to(v) { glide.stop(); l.moved(Math.max(0, Math.min(1, v))) }
-    // To a typed number a little at a time, so it never jumps at anybody.
-    function glideTo(v) { glide.goal = Math.max(0, Math.min(1, v)); glide.was = value; glide.restart() }
-    readonly property bool gliding: glide.running
-    Timer {
-        id: glide
-        property real goal: 0
-        property real was: 0
-        interval: 40; repeat: true
-        onTriggered: {
-            // Moved from somewhere else meanwhile: that wins.
-            if (Math.abs(l.value - was) > 0.001) { stop(); return }
-            const next = l.value < goal ? Math.min(goal, l.value + 0.02) : Math.max(goal, l.value - 0.02)
-            l.moved(next)
-            was = l.value
-            if (next === goal) stop()
-        }
-    }
+    // A typed number: it goes there a little at a time (MixState.glideTo).
+    signal glideTo(real v)
+    property bool gliding: false
+    function to(v) { l.moved(Math.max(0, Math.min(1, v))) }
     readonly property alias typing: typed
     function type(first) { number.text = first === undefined ? Math.round(value * 100) : first; typed.open(); if (first === undefined) number.selectAll() }
     Popup {

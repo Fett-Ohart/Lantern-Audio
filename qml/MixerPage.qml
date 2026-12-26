@@ -260,6 +260,7 @@ Flickable {
                             var ok = other ? false
                                    : i < MixState.places.length ? SoundHub.move_app(arow.modelData.id, MixState.places[i].i)
                                    : (arow.modelData.channel >= 2 && SoundHub.forget_app(arow.modelData.id))
+                            if (ok && i < MixState.places.length) MixState.show(MixState.places[i].i)
                             if (!ok) appBox.currentIndex = Qt.binding(appBox.shownIndex)
                         }
                     }

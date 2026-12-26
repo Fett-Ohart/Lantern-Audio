@@ -168,7 +168,8 @@ impl Setups {
     /// other setups but not one that goes.
     pub fn leaks(&self, now: &Mixer, going: &[usize], back: &[usize]) -> Option<usize> {
         let here = |c: &usize| (!now.gone[*c] || back.contains(c)) && !going.contains(c);
-        let to = [6].into_iter().chain(2..now.gone.len()).find(here)?;
+        let shows = |c: &usize| !now.hidden[*c] || back.contains(c);
+        let to = [6].into_iter().chain((2..now.gone.len()).filter(shows)).chain(2..now.gone.len()).find(here)?;
         let others = self.list.iter().filter(|(n, _)| *n != self.active());
         let gone = |c: &&usize| (2..now.gone.len()).contains(*c) && !now.gone[**c];
         others

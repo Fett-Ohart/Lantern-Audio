@@ -130,7 +130,7 @@ pub fn disabled(text: &str) -> bool {
 }
 
 /// The program an entry of ours starts: the reverse of `exec_quote`.
-fn exec_target(text: &str) -> Option<PathBuf> {
+pub(crate) fn exec_target(text: &str) -> Option<PathBuf> {
     let line = text.lines().find_map(|l| l.strip_prefix("Exec="))?;
     let quoted = line.strip_suffix(" login")?.strip_prefix('"')?.strip_suffix('"')?;
     // The file's own escapes first (`\\` is one backslash), then the
