@@ -962,6 +962,26 @@ impl Hub {
         (!self.kept.is_empty()).then(|| self.kept.remove(0))
     }
 
+    /// Lantern Audio is closing in the middle of a listening test: what the
+    /// test turned off goes straight back, as there's no time for steps.
+    /// (None of it is the headphone volume.) Never while a firmware job has
+    /// the devices. Returns how many devices it was.
+    pub fn give_back(&mut self, firmware_busy: bool) -> usize {
+        if firmware_busy {
+            return 0;
+        }
+        let lent = std::mem::take(&mut self.lent);
+        for (id, was) in &lent {
+            self.ramp.retain(|r| r.id != *id || !was.iter().any(|(k, _)| *k == r.key));
+            for (key, v) in was {
+                if let Err(e) = self.scan.write(id, key, *v) {
+                    log::warn!("closing: {key} couldn't be put back after the listening test: {e}");
+                }
+            }
+        }
+        lent.len()
+    }
+
     /// The person's choice about the light ring at closing (settings.json).
     pub fn set_lights_out(&mut self, on: bool) {
         self.lights_out = on;
@@ -1178,7 +1198,9 @@ impl Hub {
         if let Some(dev) = self.scan.device(id) {
             let rising: Vec<String> = self.ramp.iter().filter(|r| r.id == id).map(|r| r.key.clone()).collect();
             self.rose.retain(|(k, serial, _)| !(*k == dev.kind && *serial == dev.serial));
-            self.rose.extend(rising.into_iter().map(|key| (dev.kind, dev.serial.clone(), key)));
+            // What the listening test turned off isn't the person's either.
+            let lent = self.lent.get(id).into_iter().flatten().map(|(k, _)| k.clone());
+            self.rose.extend(rising.into_iter().chain(lent).map(|key| (dev.kind, dev.serial.clone(), key)));
         }
         if let Some((_, at)) = self.after_wake.iter().find(|(d, _)| d == id) {
             self.slept_gone.retain(|(d, _)| d != id);
@@ -5384,6 +5406,23 @@ mod tests {
         settle(&mut h);
         assert_eq!(all(&h), [0.0, 0.0, -100.0]);
         assert_eq!(kept(&h), [1.0, 40.0, -20.0]);
+        // Closing in the middle of it: all of it goes back at once.
+        assert_eq!(h.give_back(true), 0, "never during a firmware job");
+        assert_eq!(h.give_back(false), 1);
+        settle(&mut h);
+        assert_eq!((all(&h), h.in_test(id)), ([1.0, 40.0, -20.0], false));
+        h.lend_for_test(id);
+        settle(&mut h);
+        // Unplugged in the middle of it: the device comes back as the test
+        // had it, and that isn't settings of its own.
+        let held = mic_with(&[("headphones.mono", 0.0), ("headphones.balance", 0.0), (MONITOR, -100.0)]);
+        h.usb_gone(id);
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(held));
+        assert_eq!(h.take_kept(), None, "no profile is made of it");
+        settle(&mut h);
+        assert_eq!(all(&h), [1.0, 40.0, -20.0]);
+        h.lend_for_test(id);
+        settle(&mut h);
         let_rise(&mut h);
         h.end_test(id);
         settle(&mut h);

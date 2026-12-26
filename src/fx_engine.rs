@@ -857,6 +857,80 @@ mod tests {
         panic!("EXTRAS: the recording has no sound in it")
     }
 
+    /// Every processor core busy with something else: a tone has no holes,
+    /// straight to the headphones, through the channels, and through an EQ in
+    /// the helper. (Needs a system that lets sound threads go first, as
+    /// desktops do; it says so and only shows the numbers where it doesn't.)
+    #[test]
+    #[ignore = "needs PipeWire; run by tests/pipewire_check.sh"]
+    fn live_a_busy_computer_on_a_real_pipewire() {
+        use std::process::{Command, Stdio};
+        /// The most urgent way a program's threads are run (0: none goes first).
+        fn first(pid: u32) -> u32 {
+            let tasks = std::fs::read_dir(format!("/proc/{pid}/task")).expect("BUSY: the program's threads");
+            tasks
+                .flatten()
+                .filter_map(|t| std::fs::read_to_string(t.path().join("stat")).ok())
+                .filter_map(|s| s.rsplit_once(')')?.1.split_whitespace().nth(37)?.parse::<u32>().ok())
+                .max()
+                .unwrap_or(0)
+        }
+        fn helper() -> Option<u32> {
+            let out = Command::new("pgrep").args(["-n", "-f", "lantern-audio sound-extras"]).output().ok()?;
+            String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+        }
+        // Holes of a millisecond and more in ten seconds of the tone.
+        let holes = |name: &str, node: &str| {
+            let e = Exact::start(name, node, 48000);
+            std::thread::sleep(Duration::from_secs(10));
+            let s = e.stop();
+            let left: Vec<f32> = s.chunks_exact(2).map(|c| c[0].abs()).collect();
+            let from = left.iter().position(|x| *x > 0.01).expect("BUSY: no sound at all");
+            let to = left.iter().rposition(|x| *x > 0.01).unwrap_or(0);
+            let (mut n, mut total, mut run) = (0, 0, 0);
+            for x in &left[from..=to] {
+                if *x < 1e-4 {
+                    run += 1;
+                } else {
+                    if run >= 48 {
+                        (n, total) = (n + 1, total + run / 48);
+                    }
+                    run = 0;
+                }
+            }
+            println!("BUSY {name}: {n} holes, {total} ms in all, in {} ms", (to - from) / 48);
+            total
+        };
+        let cores = std::thread::available_parallelism().map_or(4, usize::from);
+        let mut busy: Vec<_> = (0..cores * 3).map(|_| Command::new("sh").args(["-c", "while :; do :; done"]).spawn().expect("BUSY: sh")).collect();
+        let play = |to: &str| Command::new("pw-play").args(["--target", to, "longtone.wav"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("BUSY: pw-play");
+        let mut plain = play("pretend_headphones");
+        std::thread::sleep(Duration::from_secs(1));
+        let without = holes("without-lantern", "pretend_headphones");
+        let player_first = first(plain.id()) > 0;
+        let _ = plain.kill();
+        let _ = plain.wait();
+
+        let (mut t, mut r, mut m) = (sg::Real::default(), fx::Runner::default(), sg::Mixer::default());
+        m.you[2] = 1.0;
+        settle(&mut t, &mut r, &m, &[], "plain");
+        let channels = holes("through-the-channels", "pretend_headphones");
+        m.fx.ch[2].eq[5] = -12.0;
+        settle(&mut t, &mut r, &m, &[], "EQ");
+        let with = holes("through-the-helper", "pretend_headphones");
+        let helper_first = helper().is_some_and(|p| first(p) > 0);
+        for b in &mut busy {
+            let _ = b.kill();
+            let _ = b.wait();
+        }
+        println!("BUSY sound threads go first: PipeWire's own player {player_first}, the helper {helper_first}");
+        assert_eq!(helper_first, player_first, "BUSY: the helper is run like PipeWire's own programs");
+        if player_first {
+            assert!(channels <= without + 10 && with <= without + 10, "BUSY: holes: {without} without, {channels} with the channels, {with} with the helper");
+        }
+        println!("BUSY PASSED");
+    }
+
     /// When there's sound in it (over -60 dB), as "from-to ms (loudest)".
     fn spans(s: &[f32], rate: u32) -> String {
         let block = rate as usize / 1000 * 2 * 5;

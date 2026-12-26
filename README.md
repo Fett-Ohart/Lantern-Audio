@@ -43,7 +43,9 @@ Linux.
   volume, swap listening devices, load a profile, switch a Mix Create's knobs
   between Your mix and the Stream mix, or mute what Lantern Link sends or
   plays, from any app. Off until you turn them on in Settings; your desktop
-  asks first and lets you pick the keys.
+  asks first and lets you pick the keys. Some desktops can't do that (Linux
+  Mint's is one): the switch then goes back off, and Settings says how to
+  make a shortcut yourself.
 - **For scripts and button boxes:** turn on "Let other programs on this PC
   control Lantern Audio" in Settings, then `lantern-audio do mic toggle`.
   `lantern-audio do help` lists the rest. It works only for you, on this PC,

@@ -155,6 +155,20 @@ fn swap_whole(text: &str, part: &str, with: &str, starts: bool) -> String {
 }
 
 /// Everything `lantern-audio` does, by command. `src/main.rs` just calls this.
+/// PipeWire's own programs ask the system to let their sound threads go
+/// before everything else; a program gets that by reading PipeWire's
+/// `client-rt.conf` instead of the plain `client.conf`. Without it, a busy PC
+/// makes the channel extras' helper late, and all the sound with it. (Where
+/// that file isn't there any more, newer PipeWire does it by itself and reads
+/// the plain one.)
+fn sound_goes_first() {
+    const NAME: &str = "PIPEWIRE_CONFIG_NAME";
+    if std::env::var_os(NAME).is_none() {
+        // SAFETY: called before Qt or any other thread starts.
+        unsafe { std::env::set_var(NAME, "client-rt.conf") };
+    }
+}
+
 pub fn run() -> Result<()> {
     // The log can be pasted into a bug report: paths say "~" for the home
     // folder and never the user name.
@@ -171,6 +185,7 @@ pub fn run() -> Result<()> {
             writeln!(buf, "[{} {:<5} {}] {text}", buf.timestamp(), record.level(), record.target())
         })
         .init();
+    sound_goes_first();
     // Simulated devices instead of real USB, for tests and screenshots.
     usb_backend::install_sim_from_env();
 

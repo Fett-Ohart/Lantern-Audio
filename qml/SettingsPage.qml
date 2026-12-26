@@ -28,6 +28,8 @@ Flickable {
     property var devices: []
     signal showTour()
     property bool shortcutKeys: false
+    // The desktop was asked just now and can't.
+    property bool noShortcutKeys: false
     signal shortcutKeysPicked(bool on)
     property string language: ""
     property var languages: []
@@ -234,12 +236,17 @@ Flickable {
         }
         Txt {
             objectName: "shortcutkeysnote"
-            visible: page.shortcutKeys && ShortcutKeys.state !== "on"
+            visible: page.noShortcutKeys || (page.shortcutKeys && ShortcutKeys.state !== "on")
             width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12
             color: ShortcutKeys.state === "asking" ? page.t.dim : page.t.danger
             text: ShortcutKeys.state === "asking" ? qsTr("Your desktop is asking which keys to use. Look for its window.")
                 : ShortcutKeys.state === "refused" ? qsTr("No keys were picked. Turn this off and on again to be asked once more.")
-                : qsTr("Your desktop can't set shortcut keys for apps this way. You can still make your own in your desktop's keyboard settings: turn on the switch below, and use the command lantern-audio do mic toggle. (With the AppImage, put its own file name in place of lantern-audio.)")
+                : (page.noShortcutKeys ? qsTr("Your desktop can't set shortcut keys for apps this way, so this is off again.") : qsTr("Your desktop can't set shortcut keys for apps this way."))
+                + " " + qsTr("You can still make your own:") + "\n"
+                + qsTr("1. Turn on the switch below, \"Let other programs on this PC control Lantern Audio\".") + "\n"
+                + qsTr("2. Open your desktop's keyboard settings and add a custom shortcut. On Linux Mint: Keyboard, Shortcuts, Custom Shortcuts, Add custom shortcut.") + "\n"
+                + qsTr("3. As the command, use lantern-audio do mic toggle to mute and unmute your mic. (With the AppImage, put its own file name in place of lantern-audio.)") + "\n"
+                + qsTr("4. Click the new shortcut's key binding and press the key you want.")
         }
         Column {
             id: keyList

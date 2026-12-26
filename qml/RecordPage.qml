@@ -47,6 +47,9 @@ Flickable {
     Connections { target: SoundHub; function onBleepingChanged() { page.sendMutes() } }
     Connections { target: Recording; function onRecordingChanged() { page.sendMutes() } function onReplayingChanged() { page.sendMutes() } }
 
+    // (No name for a moment, while the sound system restarts, isn't a pick.)
+    Connections { target: SoundHub; function onMic_fromChanged() { if (Recording.recording && SoundHub.mic_from !== "") Recording.use_mic(SoundHub.mic_from) } }
+
     function start() {
         Recording.start(JSON.stringify(picked), SoundHub.mic_from, when(), mutes())
     }
@@ -149,6 +152,12 @@ Flickable {
             visible: Recording.folder !== ""; spacing: 14
             Txt { anchors.verticalCenter: parent.verticalCenter; width: Math.min(implicitWidth, 800); elide: Text.ElideMiddle; color: page.t.dim; text: (Recording.recording ? qsTr("Saving in %1") : qsTr("Saved in %1")).arg(Recording.folder) }
             PillButton { objectName: "record:open"; height: 30; text: qsTr("Open the folder"); onClicked: if (!diagnostics.selftest) Qt.openUrlExternally(Recording.folder_url) }
+        }
+        Row {
+            objectName: "replay:where"
+            visible: Recording.replay_folder !== ""; spacing: 14
+            Txt { anchors.verticalCenter: parent.verticalCenter; width: Math.min(implicitWidth, 800); elide: Text.ElideMiddle; color: page.t.dim; text: qsTr("Replay saved in %1").arg(Recording.replay_folder) }
+            PillButton { objectName: "replay:open"; height: 30; text: qsTr("Open the folder"); onClicked: if (!diagnostics.selftest) Qt.openUrlExternally(Recording.replay_url) }
         }
 
         // ---- Sound buttons and the bleep ---------------------------------

@@ -422,6 +422,8 @@ struct LiveState {
     /// The PC a pairing just failed with, for the "New code" button.
     retry: Option<LinkId>,
     note: String,
+    /// The PC whose sound got dangerously loud last, and what the note said.
+    loud_note: Option<(LinkId, String)>,
     report: String,
     lock_sound: bool,
     /// Blocks of each mix sent, for the page.
@@ -923,6 +925,7 @@ impl LiveState {
                 let was = loud.tripped();
                 if loud.through(&mut b.samples) && !was {
                     self.note = format!("The sound from {name} got dangerously loud, so Lantern stopped it to protect your ears. This can happen when a mic hears its own sound from the other PC's speakers. Turn those speakers down or mute the mic, then press Play again.");
+                    self.loud_note = Some((*id, self.note.clone()));
                 }
                 note_peaks(&mut self.peaks, *id, &b.samples);
                 self.hear(*id, name, &b.samples, soon);
@@ -949,6 +952,16 @@ impl LiveState {
                     o.push(&samples);
                 }
             }
+        }
+    }
+
+    /// The note about a PC's sound that got dangerously loud goes once that
+    /// sound is off or the PC is gone: there's no Play again to press then.
+    fn loud_note_over(&mut self, id: LinkId) {
+        if let Some((_, said)) = self.loud_note.take_if(|(of, _)| *of == id)
+            && self.note == said
+        {
+            self.note.clear();
         }
     }
 
@@ -1203,6 +1216,7 @@ impl LinkLive {
             typed: None,
             retry: None,
             note: String::new(),
+            loud_note: None,
             report: String::new(),
             lock_sound: true,
             sent: HashMap::new(),
@@ -1312,6 +1326,7 @@ impl LinkLive {
         self.with(|s| {
             let id = Self::id_of(s, id).ok_or(LinkError::UnknownPeer)?;
             let _ = s.link.forget(id);
+            s.loud_note_over(id);
             s.saved.retain(|p| p.id() != id);
             s.let_go(id);
             s.save();
@@ -1326,6 +1341,9 @@ impl LinkLive {
             let p = s.saved_mut(id).ok_or(LinkError::NotPaired)?;
             p.way = way;
             s.save();
+            if !way.receives() {
+                s.loud_note_over(id);
+            }
             s.link.set_wants_sound(id, way.receives());
             s.link.set_off(id, way == Way::Off);
             Ok(())

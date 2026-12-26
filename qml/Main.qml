@@ -146,8 +146,20 @@ ApplicationWindow {
     function setShortcutKeys(on) {
         settings.shortcut_keys = on
         settings.save()
+        noShortcutKeys = false; shortcutKeysAsked = on
         if (on) ShortcutKeys.turn_on(); else ShortcutKeys.turn_off()
     }
+    // Turned on by hand on a desktop that can't do it: the switch goes back
+    // off, and the page says what to do instead. (At a start the desktop may
+    // only be slow, so there it stays on.)
+    property bool shortcutKeysAsked: false
+    property bool noShortcutKeys: false
+    function shortcutKeysAnswer(state) {
+        if (state === "asking" || state === "off") return
+        if (state === "missing" && shortcutKeysAsked) { setShortcutKeys(false); noShortcutKeys = true }
+        shortcutKeysAsked = false
+    }
+    Connections { target: ShortcutKeys; function onStateChanged() { Qt.callLater(window.shortcutKeysAnswer, ShortcutKeys.state) } }
 
     Connections {
         target: Theme
@@ -585,6 +597,7 @@ ApplicationWindow {
                 devices: window.devices
                 onShowTour: window.tourAgain = true
                 shortcutKeys: settings.shortcut_keys
+                noShortcutKeys: window.noShortcutKeys
                 onShortcutKeysPicked: (on) => window.setShortcutKeys(on)
                 language: settings.language
                 languages: JSON.parse(settings.languages_json)

@@ -28,10 +28,14 @@ pub mod qobject {
         /// The replay is on, and how many seconds it holds by now.
         #[qproperty(bool, replaying)]
         #[qproperty(i32, held)]
-        /// The folder of the newest recording or replay, to show and as an
+        /// The folder of the newest recording, to show and as an
         /// address to open ("" when there's none yet).
         #[qproperty(QString, folder)]
         #[qproperty(QString, folder_url)]
+        /// The same for the newest saved replay: saving one during a
+        /// recording doesn't hide where the recording goes.
+        #[qproperty(QString, replay_folder)]
+        #[qproperty(QString, replay_url)]
         /// What's picked to record: one letter each for Your mix, Mic to
         /// Extra 2, and the Stream mix.
         #[qproperty(QString, picks)]
@@ -61,6 +65,11 @@ pub mod qobject {
 
         #[qinvokable]
         fn save_replay(self: Pin<&mut Recording>, when: &QString) -> bool;
+
+        /// Another mic was picked in the mixer: a recording goes on with it,
+        /// in the same file.
+        #[qinvokable]
+        fn use_mic(self: Pin<&mut Recording>, mic: &QString);
 
         /// The mixer's channels that are muted on the stream, one bit each:
         /// they're silent in their files too.
@@ -263,6 +272,8 @@ pub struct RecordingRust {
     held: i32,
     folder: QString,
     folder_url: QString,
+    replay_folder: QString,
+    replay_url: QString,
     picks: QString,
     pads_json: QString,
     playing: QString,
@@ -294,6 +305,8 @@ impl Default for RecordingRust {
             held: 0,
             folder: QString::default(),
             folder_url: QString::default(),
+            replay_folder: QString::default(),
+            replay_url: QString::default(),
             picks: QString::from(&saved.picks),
             pads_json: QString::from(&saved.shown()),
             playing: QString::from("00000000"),
@@ -361,7 +374,11 @@ impl qobject::Recording {
                 self.as_mut().set_held(h.unwrap_or(0) as i32);
                 self.set_replaying(h.is_some());
             }
-            News::SavedReplay(p) => self.show_folder(p.parent().unwrap_or(&p)),
+            News::SavedReplay(p) => {
+                let p = p.parent().unwrap_or(&p);
+                self.as_mut().set_replay_folder(QString::from(p.to_string_lossy().as_ref()));
+                self.set_replay_url(QString::from(&address(p)));
+            }
             News::Trouble(why) => {
                 self.fail(why);
             }
@@ -417,6 +434,13 @@ impl qobject::Recording {
         let (Some(base), Some(when)) = (base(), when_ok(&when)) else { return self.fail(recorder::NO_FOLDER) };
         let name = format!("Replay {when}");
         self.send(Job::Save(base.join("Replays"), name))
+    }
+
+    pub fn use_mic(self: Pin<&mut Self>, mic: &QString) {
+        let mic = mic.to_string();
+        if self.rust().jobs.is_some() && pw_config::usable_node_name(&mic) {
+            self.send(Job::Mic(mic));
+        }
     }
 
     pub fn set_mutes(self: Pin<&mut Self>, mutes: i32) {
