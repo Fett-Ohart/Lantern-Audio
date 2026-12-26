@@ -13,6 +13,7 @@ Rectangle {
     property bool demo: false
     property bool canHide: false       // the hide-to-the-tray button
     signal recordPicked()
+    property bool waits: false         // files wait for an answer on Other PCs
     Binding { target: Look; property: "size"; value: ({ large: 1.15, largest: 1.3 })[rail.textSize] || 1 }
     Binding { target: Look; property: "name"; value: Theme.name }
     width: Look.px(196); color: Look.c.side
@@ -42,7 +43,7 @@ Rectangle {
                 color: on ? Look.c.up : area.containsMouse ? Look.c.panel : "transparent"
                 activeFocusOnTab: true
                 Accessible.role: Accessible.PageTab
-                Accessible.name: modelData[1]
+                Accessible.name: modelData[1] + (dot.visible ? ", " + qsTr("a file is waiting") : "")
                 Accessible.selected: on
                 Accessible.onPressAction: rail.picked(index)
                 Keys.onSpacePressed: rail.picked(index)
@@ -50,6 +51,7 @@ Rectangle {
                 Keys.onEnterPressed: rail.picked(index)
                 EasyIcon { name: it.modelData[0]; color: it.on ? Look.c.accent : Look.c.dim; x: Look.px(12); anchors.verticalCenter: parent.verticalCenter }
                 EasyText { text: it.modelData[1]; strong: it.on; font.weight: it.on ? Font.Bold : Font.DemiBold; color: it.on ? Look.c.text : Look.c.dim; x: Look.px(43); anchors.verticalCenter: parent.verticalCenter }
+                Rectangle { id: dot; objectName: it.index === 2 ? "easynav:waits" : ""; visible: rail.waits && it.index === 2; width: Look.px(10); height: width; radius: width / 2; color: Look.c.accent; anchors.right: parent.right; anchors.rightMargin: Look.px(14); anchors.verticalCenter: parent.verticalCenter }
                 MouseArea { id: area; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: rail.picked(it.index) }
                 EasyRing { on: it.activeFocus }
             }

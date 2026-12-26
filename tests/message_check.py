@@ -19,7 +19,7 @@ import sys
 
 from dbus_next import BusType
 from dbus_next.aio import MessageBus
-from dbus_next.service import ServiceInterface, method
+from dbus_next.service import ServiceInterface, method, signal
 
 TITLE = 'Stream PC wants to send you "a photo & more.jpg"'
 TEXT = 'In &quot;Tom &amp; &lt;b&gt;Jerry&lt;/b&gt;&quot;.'
@@ -29,11 +29,26 @@ class Desktop(ServiceInterface):
     def __init__(self):
         super().__init__("org.freedesktop.Notifications")
         self.got = []
+        self.asked = []
+        self.closed = []
 
     @method()
     def Notify(self, app: "s", replaces: "u", icon: "s", title: "s", text: "s", actions: "as", hints: "a{sv}", timeout: "i") -> "u":
+        if "urgency" in hints:
+            self.asked.append((title, text, hints["urgency"].value, timeout, list(actions), replaces))
+            if len(self.asked) == 1:
+                asyncio.get_running_loop().call_later(0.3, lambda: (self.ActionInvoked(8, "default"), self.ActionInvoked(7, "default")))
+            return 7
         self.got.append((title, text))
         return 1
+
+    @method()
+    def CloseNotification(self, number: "u"):
+        self.closed.append(number)
+
+    @signal()
+    def ActionInvoked(self, number, what) -> "us":
+        return [number, what]
 
 
 async def main(binary):
@@ -42,10 +57,15 @@ async def main(binary):
     bus.export("/org/freedesktop/Notifications", desktop)
     await bus.request_name("org.freedesktop.Notifications")
     env = dict(os.environ, LANTERN_SELFTEST_VIEW="ending-quit", LANTERN_MESSAGE_CHECK="1", QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
-    app = await asyncio.create_subprocess_exec(binary, "selftest", env=env)
-    await asyncio.wait_for(app.wait(), 60)
+    app = await asyncio.create_subprocess_exec(binary, "selftest", env=env, stdout=asyncio.subprocess.PIPE)
+    said = (await asyncio.wait_for(app.communicate(), 60))[0].decode(errors="replace")
     print(desktop.got)
     ok = (TITLE, TEXT) in desktop.got
+    # A question stays until it's answered, and pressing it opens the page
+    # with the question. (Lantern opens in Simple.)
+    print(desktop.asked, desktop.closed, [l for l in said.splitlines() if "SELFTEST PAGE" in l])
+    ok = ok and desktop.asked[0] == ('Stream PC wants to send you "b.jpg"', "Yes or &lt;i&gt;no&lt;/i&gt;?", 2, 0, ["default", "Open"], 0)
+    ok = ok and ("SELFTEST PAGE simple 2" in said or "SELFTEST PAGE 7" in said)
     print("MESSAGE PASSED" if ok else "MESSAGE FAILED")
     return 0 if ok else 1
 

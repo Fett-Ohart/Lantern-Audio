@@ -192,7 +192,8 @@ void set_host(bool on)
 }
 
 // The lantern, or the grey one with a line through it while the mic is muted
-// ("muted-"), or with a red dot while Lantern Link shows video ("showing-").
+// ("muted-"), or with a red dot while Lantern Link shows video ("showing-"),
+// or an amber one while files wait for an answer ("waiting-").
 SniPixmaps icon_pixmaps(const char *kind)
 {
     SniPixmaps out;
@@ -282,7 +283,7 @@ public:
             { QStringLiteral("WindowId"), 0 },
             { QStringLiteral("IconName"), QString() },
             { QStringLiteral("IconThemePath"), QString() },
-            { QStringLiteral("IconPixmap"), QVariant::fromValue(window_is("trayShowing") ? m_showing : window_is("trayMicOff") ? m_muted : m_pixmaps) },
+            { QStringLiteral("IconPixmap"), QVariant::fromValue(window_is("trayShowing") ? m_showing : window_is("trayWaiting") ? (window_is("trayMicOff") ? m_mutedWaiting : m_waiting) : window_is("trayMicOff") ? m_muted : m_pixmaps) },
             { QStringLiteral("OverlayIconName"), QString() },
             { QStringLiteral("OverlayIconPixmap"), QVariant::fromValue(SniPixmaps()) },
             { QStringLiteral("AttentionIconName"), QString() },
@@ -344,7 +345,7 @@ public:
         return false;
     }
 
-    SniPixmaps m_pixmaps = icon_pixmaps(""), m_muted = icon_pixmaps("muted-"), m_showing = icon_pixmaps("showing-");
+    SniPixmaps m_pixmaps = icon_pixmaps(""), m_muted = icon_pixmaps("muted-"), m_showing = icon_pixmaps("showing-"), m_waiting = icon_pixmaps("waiting-"), m_mutedWaiting = icon_pixmaps("muted-waiting-");
 };
 
 // ---- The tray menu (drawn by the desktop) --------------------------------
@@ -684,7 +685,7 @@ void lantern_tray_attach()
         });
         const QMetaMethod start = mic->metaObject()->method(mic->metaObject()->indexOfSlot("start()"));
         const QMetaObject* about = win->metaObject();
-        for (const char* p : { "trayMicOff", "trayMicMuted", "trayMicText", "trayShowing", "trayTip" }) {
+        for (const char* p : { "trayMicOff", "trayMicMuted", "trayMicText", "trayShowing", "trayWaiting", "trayTip" }) {
             const int at = about->indexOfProperty(p);
             if (at >= 0 && about->property(at).hasNotifySignal())
                 QObject::connect(win, about->property(at).notifySignal(), mic, start);

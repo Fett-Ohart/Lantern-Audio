@@ -164,8 +164,32 @@ ApplicationWindow {
     }
     Connections { target: MixState.chans; function onDataChanged() { window.tellLinkWhere() } }
     // Lantern Link's video: its windows and messages, whatever page is open.
-    LinkFiles { objectName: "linkfiles"; pcs: linkVideo.pcs; inFront: window.visible && window.active; onLinkPage: window.openPage === 7 || window.simple && window.easyPage === 2; onTell: (title, text) => diagnostics.tell(title, text); onFolderPicked: (folder) => { settings.link_files_folder = folder; settings.save() } }
+    LinkFiles { id: linkFiles; objectName: "linkfiles"; onAsk: (title, text) => { diagnostics.ask(title, text); if (title !== "" && window.visible) window.alert(0) } pcs: linkVideo.pcs; inFront: window.visible && window.active; onLinkPage: window.openPage === 7 || window.simple && window.easyPage === 2; onTell: (title, text) => diagnostics.tell(title, text); onFolderPicked: (folder) => { settings.link_files_folder = folder; settings.save() } }
     LinkVideo { id: linkVideo; objectName: "linkvideo"; inFront: window.visible && window.active; onTell: (title, text) => diagnostics.tell(title, text) }
+    // Files that wait for an answer: said on every page, an amber dot on the
+    // tray icon, and a desktop message that stays (cpp/waiting_notice.cpp).
+    readonly property string waitingText: linkFiles.waitingText
+    readonly property bool trayWaiting: waitingText !== ""
+    function openWaiting() {
+        if (simple) easyPage = 2; else page = 7
+        if (!window.visible || !window.active) showFromTray()
+        Qt.callLater(showAsking)
+    }
+    // The question, into view, when several PCs make the page long.
+    function showAsking() {
+        const look = (it) => {
+            if (!it || !it.visible) return null
+            if (/^(easyfiles:in:title|files:.*:in:title)$/.test(it.objectName) && it.text !== "") return it
+            for (let i = 0; i < it.children.length; i++) { const f = look(it.children[i]); if (f) return f }
+            return null
+        }
+        const it = look(area)
+        let p = it
+        while (p && p.contentY === undefined) p = p.parent
+        if (!p) return
+        const y = it.mapToItem(p.contentItem, 0, 0).y
+        if (y < p.contentY || y + 160 > p.contentY + p.height) p.contentY = Math.max(0, Math.min(y - 60, p.contentHeight - p.height))
+    }
     readonly property bool trayShowing: linkBar.visible
     readonly property string trayStopText: trayShowing ? qsTr("Stop showing video") : ""
     function trayStopShowing() { linkBar.stopAll() }
@@ -240,7 +264,7 @@ ApplicationWindow {
     // Crossed out only when no program can hear the mic.
     readonly property bool trayMicOff: trayMicThere && trayMic.really
     readonly property string trayMicText: !trayMicThere ? "" : trayMic.muted ? qsTr("Unmute my mic") : qsTr("Mute my mic")
-    readonly property string trayTip: trayShowing ? linkBar.plain : trayMicMuted ? qsTr("Your mic: %1").arg(trayMic.says) : ""
+    readonly property string trayTip: trayShowing ? linkBar.plain : trayWaiting ? waitingText : trayMicMuted ? qsTr("Your mic: %1").arg(trayMic.says) : ""
     function trayMuteMic() { if (trayMicThere) trayMic.setMuted(!trayMic.muted) }
     // Muted by Lantern Audio, for friends or for everyone: that stays when it
     // closes, so closing asks (qml/easy/EasyMicClose.qml) and the next start
@@ -369,7 +393,7 @@ ApplicationWindow {
         active: window.trayKind === "qt"
         delegate: Platform.SystemTrayIcon {
             visible: true
-            icon.source: window.trayShowing ? "qrc:/qt/qml/LanternAudio/assets/lantern-showing-64.png" : window.trayMicOff ? "qrc:/qt/qml/LanternAudio/assets/lantern-muted-64.png" : "qrc:/qt/qml/LanternAudio/assets/lantern-64.png"
+            icon.source: window.trayShowing ? "qrc:/qt/qml/LanternAudio/assets/lantern-showing-64.png" : "qrc:/qt/qml/LanternAudio/assets/lantern-" + (window.trayMicOff ? "muted-" : "") + (window.trayWaiting ? "waiting-" : "") + "64.png"
             tooltip: window.trayTip !== "" ? qsTr("Lantern Audio") + ": " + window.trayTip : qsTr("Lantern Audio")
             onActivated: (reason) => {
                 if (reason === Platform.SystemTrayIcon.Trigger || reason === Platform.SystemTrayIcon.DoubleClick) window.toggleFromTray()
@@ -523,7 +547,7 @@ ApplicationWindow {
             visible: window.simple
             height: parent.height; page: window.easyPage
             textSize: settings.text_size
-            win: window; demo: settings.demo
+            win: window; demo: settings.demo; waits: window.trayWaiting
             canHide: window.trayWorks && !window.ownBar
             onPicked: (n) => window.easyPage = n
             onRecordPicked: window.openAdvanced(8)
@@ -535,7 +559,7 @@ ApplicationWindow {
             objectName: "rail"
             visible: !window.simple
             height: parent.height; page: window.page
-            wide: root.width >= 1400
+            wide: root.width >= 1400; waits: window.trayWaiting
             win: window; demo: settings.demo
             canHide: window.trayWorks && !window.ownBar
             onPicked: (n) => window.page = n
@@ -578,6 +602,8 @@ ApplicationWindow {
         // While this PC shows video to another one, on every page.
         LinkShowingBar { id: linkBar; objectName: "showing"; anchors.left: topBar.left; anchors.right: parent.right; anchors.top: topBar.bottom; pcs: linkVideo.pcs }
 
+        LinkWaitingBar { id: waitingBar; objectName: "waiting"; visible: window.trayWaiting && !linkFiles.onLinkPage; anchors.left: topBar.left; anchors.right: parent.right; anchors.top: linkBar.bottom; text: window.waitingText; onOpen: window.openWaiting() }
+
         // Still muted from an earlier time: on every page of Advanced, and on
         // the first one of Simple.
         MicStillMuted {
@@ -585,7 +611,7 @@ ApplicationWindow {
             objectName: "stillmuted"
             shown: window.micStillMuted && (!window.simple || window.easyPage === 0)
             really: trayMic.really; some: !trayMic.nobody
-            anchors.left: topBar.left; anchors.right: parent.right; anchors.top: linkBar.bottom
+            anchors.left: topBar.left; anchors.right: parent.right; anchors.top: waitingBar.bottom
             onTurnOn: window.micOnAgain()
         }
 

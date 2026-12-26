@@ -474,7 +474,8 @@ Item {
     // window.rs looks that the program is really gone. `how` is "close" (the
     // window's X) or "quit" (the tray's Quit).
     function endingSteps(how) {
-        step("", function () { win.setDemo(false); LinkHub.live_start(); LinkHub.live_test_partner(true) })
+        // (The question is pressed on the pretend desktop, tests/message_check.py.)
+        step("", function () { win.setDemo(false); diagnostics.ask("Stream PC wants to send you \"b.jpg\"", "Yes or <i>no</i>?"); LinkHub.live_start(); LinkHub.live_test_partner(true) })
         waitFor("the other PC is found", function () { LinkHub.live_refresh(); return pc() !== undefined })
         step("", function () { st.pairCode = LinkHub.live_test_partner_asks() })
         waitFor("it asks to pair", function () { LinkHub.live_refresh(); return pc().state === "waiting" })
@@ -486,6 +487,8 @@ Item {
         waitFor("its picture is open here", function () { LinkHub.live_refresh(); return videoWindow() !== null && videoWindow().visible && videoWindow().pictureW > 0 }, function () { return LinkHub.live_json }, 100)
         step("", function () {
             // How it arrives is looked at by tests/message_check.py.
+            say("SELFTEST PAGE " + (win.simple ? "simple " + win.easyPage : win.page))
+            diagnostics.ask("Stream PC wants to send you \"c.jpg\"", "Yes?")
             diagnostics.tell("Stream PC wants to send you \"a photo & more.jpg\"", "In \"Tom & <b>Jerry</b>\".")
             settings.close_action = "quit"
             say("SELFTEST ENDING " + how)
