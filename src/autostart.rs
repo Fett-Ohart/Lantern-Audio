@@ -63,7 +63,7 @@ fn program_from(exe: Option<PathBuf>, appimage: Option<OsString>, appdir: Option
 /// The running file's path without the " (deleted)" Linux adds once the
 /// file was replaced while running (a package upgrade, say). The new copy
 /// is at the plain path. A file really named that way is kept as it is.
-fn undeleted(exe: PathBuf) -> PathBuf {
+pub(crate) fn undeleted(exe: PathBuf) -> PathBuf {
     match exe.to_str().and_then(|s| s.strip_suffix(" (deleted)")) {
         Some(plain) if !exe.exists() => PathBuf::from(plain),
         _ => exe,

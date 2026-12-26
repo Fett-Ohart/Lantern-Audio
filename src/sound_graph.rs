@@ -135,6 +135,9 @@ pub struct RateHold {
     put_back: Option<std::time::Instant>,
     /// Left as it is until things start afresh.
     left_alone: bool,
+    /// Where the rate set is written down for a Lantern Audio opened later:
+    /// it stays set in PipeWire after this one closes.
+    memory: Option<PathBuf>,
 }
 
 impl RateHold {
@@ -143,7 +146,22 @@ impl RateHold {
     /// another rate.
     pub fn afresh(&mut self, pipewire_restarted: bool) {
         let ours = if pipewire_restarted { None } else { self.ours };
-        *self = RateHold { ours, ..RateHold::default() };
+        *self = RateHold { ours, memory: self.memory.take(), ..RateHold::default() };
+    }
+
+    /// Know the rate set by the Lantern Audio that ran before, if this is
+    /// still the same PipeWire (its cookie says so), and write down the ones
+    /// set from now on. The file is gone after logging out, as PipeWire is.
+    pub fn recall(&mut self, memory: Option<PathBuf>, cookie: Option<u64>) {
+        let text = memory.as_deref().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+        if let Some((c, r)) = text.trim().split_once(' ')
+            && let (Ok(c), Ok(r)) = (c.parse::<u64>(), r.parse::<u32>())
+            && Some(c) == cookie
+            && r != 0
+        {
+            self.ours = self.ours.or(Some(r));
+        }
+        self.memory = memory;
     }
 
     /// What to change now, if anything, and a note for the person if it
@@ -203,9 +221,15 @@ impl RateHold {
     }
 
     /// The change from [`RateHold::plan`] was made (or not).
-    pub fn done(&mut self, c: &Change, ok: bool) {
+    pub fn done(&mut self, c: &Change, ok: bool, cookie: Option<u64>) {
         if let (Change::ForceRate(r), true) = (c, ok) {
             self.ours = (*r != 0).then_some(*r);
+            if let Some(p) = &self.memory {
+                let _ = match (self.ours, cookie) {
+                    (Some(r), Some(c)) => crate::profiles::write_new(p, format!("{c} {r}\n").as_bytes(), Some(0o600)),
+                    _ => std::fs::remove_file(p),
+                };
+            }
         }
     }
 }
@@ -541,6 +565,11 @@ pub trait Tools: Send {
     /// There's room for Lantern's devices in PipeWire.
     fn room(&mut self) -> bool {
         true
+    }
+    /// Where to write down the sample rate Lantern set (see
+    /// [`RateHold::recall`]).
+    fn rate_memory(&self) -> Option<PathBuf> {
+        None
     }
     /// Take Lantern's devices away.
     fn take_away(&mut self) -> Result<(), String> {
@@ -1155,7 +1184,20 @@ pub fn load_or_new(path: &Path, devices: Option<&Path>) -> SoundSaved {
 }
 
 pub fn load(path: &Path) -> SoundSaved {
-    let v: Value = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let v: Value = serde_json::from_str(&text).unwrap_or_else(|_| {
+        // A damaged file is kept beside the new one, never saved over: the
+        // mixer in it took time to set up. (Not over one kept earlier.)
+        if !text.is_empty()
+            && let Some(aside) = (1..100)
+                .map(|n| path.with_extension(if n == 1 { "json.broken".to_string() } else { format!("json.broken-{n}") }))
+                .find(|p| std::fs::symlink_metadata(p).is_err())
+        {
+            log::warn!("the sound settings couldn't be read; starting with fresh ones and keeping the old file beside them");
+            let _ = std::fs::rename(path, aside);
+        }
+        Value::Null
+    });
     let name = |key: &str| v.get(key).and_then(|v| v.as_str()).filter(|s| pw_config::usable_node_name(s)).map(String::from);
     let mut apps = BTreeMap::new();
     if let Some(o) = v.get("apps").and_then(|v| v.as_object()) {
@@ -1991,6 +2033,9 @@ fn apply(c: &Change) -> Result<(), String> {
 }
 
 impl Tools for Real {
+    fn rate_memory(&self) -> Option<PathBuf> {
+        crate::app_instance::runtime_dir().map(|d| d.join("lantern-audio-rate"))
+    }
     fn dump(&mut self) -> Result<String, String> {
         // While WirePlumber links everything up after a restart, pw-dump
         // can take several seconds; give it time rather than say PipeWire
@@ -3800,7 +3845,7 @@ mod tests {
         let g = parse(&p.dump().unwrap());
         let (c, note) = h.plan(&g, want, now);
         if let Some(c) = &c {
-            h.done(c, p.apply(c).is_ok());
+            h.done(c, p.apply(c).is_ok(), p.graph.cookie);
         }
         (c, note)
     }
@@ -3828,6 +3873,46 @@ mod tests {
         // PipeWire restarts: a fresh start, set again quietly.
         h.afresh(true);
         assert_eq!(hold_look(&mut h, &mut p, 96000, s(202)), (Some(Change::ForceRate(96000)), None));
+    }
+
+    #[test]
+    fn a_rate_set_before_lantern_was_reopened_is_still_cleared_as_its_own() {
+        let dir = std::env::temp_dir().join(format!("lantern-rate-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let file = Some(dir.join("rate"));
+        let t = std::time::Instant::now();
+        let mut p = Pretend::new(None);
+        p.graph.cookie = Some(7);
+        let mut h = RateHold::default();
+        h.recall(file.clone(), Some(7));
+        hold_look(&mut h, &mut p, 96000, t);
+        assert_eq!(p.graph.forced_rate, Some(96000));
+        // Closed, opened again, and "Automatic" picked.
+        let mut h = RateHold::default();
+        h.recall(file.clone(), Some(7));
+        assert_eq!(hold_look(&mut h, &mut p, 0, t).0, Some(Change::ForceRate(0)));
+        assert_eq!(p.graph.forced_rate.unwrap_or(0), 0);
+        // Not after PipeWire restarted: a rate it has then is someone else's.
+        hold_look(&mut h, &mut p, 96000, t);
+        let mut h = RateHold::default();
+        h.recall(file, Some(8));
+        assert_eq!(hold_look(&mut h, &mut p, 0, t), (None, None));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_sound_file_is_kept_beside_the_new_one() {
+        let dir = std::env::temp_dir().join(format!("lantern-damaged-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("sound.json");
+        std::fs::write(&path, "{ half").unwrap();
+        assert_eq!(load(&path).mixer, Mixer::default());
+        store(&path, &SoundSaved::default()).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("sound.json.broken")).unwrap(), "{ half");
+        std::fs::write(&path, "again").unwrap();
+        load(&path);
+        assert_eq!(std::fs::read_to_string(dir.join("sound.json.broken-2")).unwrap(), "again");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -3863,7 +3948,7 @@ mod tests {
         for i in 0..10 {
             let (c, note) = h.plan(&g, 96000, s(i * 100));
             assert_eq!((c.clone(), note), (Some(Change::ForceRate(96000)), None), "look {i}");
-            h.done(&c.unwrap(), false);
+            h.done(&c.unwrap(), false, None);
         }
         // Still tried a little before the time is up...
         assert_eq!(h.plan(&g, 96000, s(RATE_TRY_FOR.as_millis() as u64 - 100)).1, None);

@@ -220,8 +220,13 @@ fn ask(
             && upnp::shared_address(ip)
         {
             // Nobody outside can reach this address, so nothing is opened.
+            // That can change (a router still connecting says 0.0.0.0, a
+            // provider gives out another address), so it's asked again.
             set(RouterInfo::new("shared"));
-            return None;
+            if !wait(ASK_AGAIN) {
+                return None;
+            }
+            continue;
         }
         let outside_text = outside.map(|ip| ip.to_string()).unwrap_or_default();
         let mut opened = false;

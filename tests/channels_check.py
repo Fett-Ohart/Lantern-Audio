@@ -292,7 +292,8 @@ def main():
         stop_all()
         time.sleep(0.5)
         do("mute" if first[1]["streamMuted"] else "unmute", "1", "stream")
-        do("unmute", "1", "chat")
+        for way in ("stream-only", "chat"):
+            do("mute" if way in first[1].get("onlyMuted", []) else "unmute", "1", way)
         for c, n in (("music", 3), ("game", 5), ("browser", 4), ("chat", 2)):
             for mix, key in (("you", "you"), ("stream", "stream")):
                 do("volume", NUM[c], str(first[n][key]), mix)

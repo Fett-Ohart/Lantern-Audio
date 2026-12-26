@@ -225,10 +225,29 @@ Flickable {
                         id: padName
                         objectName: "pads:name"
                         width: 180; height: 32; maximumLength: 24; anchors.verticalCenter: parent.verticalCenter
-                        text: page.changing >= 0 && page.pads[page.changing] ? page.pads[page.changing].name : ""
+                        // The button the name is typed for, as on the Channels
+                        // page: another one picked never gets it, and it isn't
+                        // lost. The text is set here, not bound, so typing
+                        // can't break it.
+                        property int editing: -1
+                        property bool loading: false
+                        function show() { loading = true; text = page.changing >= 0 && page.pads[page.changing] ? page.pads[page.changing].name : ""; loading = false; editing = -1 }
+                        function commit() {
+                            const i = editing
+                            editing = -1
+                            if (i >= 0) Recording.name_sound(i, text)
+                            show()
+                        }
+                        Component.onCompleted: show()
+                        onTextChanged: if (!loading) editing = page.changing
+                        Connections {
+                            target: page
+                            function onChangingChanged() { padName.commit() }
+                            function onPadsChanged() { if (padName.editing < 0) padName.show() }
+                        }
                         font.pixelSize: 13; font.family: Theme.font; color: page.t.text; selectByMouse: true
                         background: Rectangle { radius: 8; color: page.t.panel2; border.color: padName.activeFocus ? page.t.accent : page.t.border }
-                        onEditingFinished: if (page.changing >= 0) Recording.name_sound(page.changing, text)
+                        onEditingFinished: commit()
                     }
                     FxSlider {
                         objectName: "pads:db"; anchors.verticalCenter: parent.verticalCenter
@@ -237,7 +256,7 @@ Flickable {
                         onMoved: (v) => Recording.set_sound_db(page.changing, v)
                     }
                     PillButton { objectName: "pads:other"; height: 30; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Pick another sound"); onClicked: page.pickFor(page.changing) }
-                    PillButton { objectName: "pads:clear"; height: 30; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Take it off"); onClicked: { const i = page.changing; page.changing = -1; Recording.clear_sound(i) } }
+                    PillButton { objectName: "pads:clear"; height: 30; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Take it off"); onClicked: { const i = page.changing; padName.editing = -1; page.changing = -1; Recording.clear_sound(i) } }
                 }
                 Row {
                     spacing: 10
