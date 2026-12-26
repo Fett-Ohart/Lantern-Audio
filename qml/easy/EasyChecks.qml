@@ -435,6 +435,46 @@ Item {
         st.waitFor("Simple: one press puts the sound back", () => SoundHub.state === "off" && !SoundHub.enabled && SoundHub.default_output() === had, () => SoundHub.state + " " + SoundHub.default_output())
         // ---- The mic's level only counts on the pages that show it --------
         s(() => { win.easyPage = 0; ok("meters on Sound", win.metersHere); win.easyPage = 1; ok("meters on My mic", win.metersHere); win.easyPage = 3; ok("none on Settings", !win.metersHere) })
+        // ---- Closing with a muted mic, and the next start -----------------
+        const ask = () => win.closingAsk, inAsk = (n) => st.findIn(ask().contentItem, n); let ended = 0, wasDemo = true
+        s(() => {
+            wasDemo = win.saved.demo; win.setDemo(true); win.easyPage = 0; win.ending = () => ended++; win.trayTestMode = 1
+        })
+        wait()
+        s(() => {
+            ok("a pretend mic is on", win.trayMicThere && !win.trayMicMuted); win.trayMuteMic()
+            ok("pretend gear never asks", win.trayMicMuted && !win.micOff && !win.micAsks() && !ask().visible)
+            win.pretendGear = false; ok("still muted from before is said", win.micStillMuted && st.shown(find("stillmuted:on")) && find("stillmuted:text").text.indexOf("Nobody") > 0)
+        })
+        st.shot("easy-still-muted")
+        s(() => {
+            const area = find("area"), bar = find("stillmuted"); ok("above the page, not over it", area.y >= bar.y + bar.height && bar.height > 30, area.y)
+            win.easyPage = 1; ok("only on Simple's first page", !st.shown(bar)); win.showView(true); ok("and on every page of Advanced", st.shown(bar)); win.page = 6; ok("Settings too", st.shown(bar)); win.showView(false); win.easyPage = 0
+            click(find("stillmuted:on")); ok("one press turns it on", !win.micOff && !win.trayMicMuted && !st.shown(bar))
+        })
+        st.pause(1700)
+        s(() => {
+            ok("not muted, it doesn't ask", !win.micAsks()); win.trayMuteMic(); ok("whoever mutes it now isn't told", win.micOff && !win.micStillMuted)
+            win.saved.close_action = "quit"; win.close()
+            ok("the X asks first", win.visible && ask().visible && ask().step === "ask" && ended === 0 && !win.quitting)
+        })
+        wait()
+        st.shot("easy-close-muted", true)
+        s(() => { ok("its first button has the keyboard", inAsk("micclose:on").activeFocus); d.key(Qt.Key_Escape); ok("Escape stays open and changes nothing", !ask().visible && win.micOff && ended === 0); win.saved.close_action = "tray"; win.close(); ok("into the tray it doesn't ask", win.hiddenToTray && !ask().visible) })
+        wait()
+        s(() => { win.quitApp(); ok("the tray's Quit brings the window up and asks", win.visible && !win.hiddenToTray && ask().visible && ended === 0); ask().isOn = () => false; ask().patience = 600; inAsk("micclose:on").clicked(); ok("it waits for the mic", ask().step === "turning" && ended === 0) })
+        st.waitFor("Simple: a mic that doesn't turn on is said", () => ask().step === "failed" && ended === 0, () => ask().step)
+        s(() => { inAsk("micclose:no").clicked(); ok("and Lantern stays", !ask().visible && ended === 0 && !win.quitting)
+            // The button on a Mix mutes it in the mixer.
+            win.micOnAgain(); MixState.pressMute(1, 1); ok("muted with a Mix's button counts too", win.micOff, find("easymic:says").text); win.quitApp(); ok("and it asks", ask().visible && ask().step === "ask")
+            let looks = 0; ask().isOn = () => { looks++; return looks > 2 && !win.micOff && SoundHub.mic_open_now() }; ask().patience = 6000; inAsk("micclose:on").clicked() })
+        st.waitFor("Simple: once the mic is on, it closes", () => ended === 1 && win.quitting && !win.micOff, () => ended + " " + ask().step + " " + SoundHub.mic_open_now())
+        s(() => {
+            win.quitting = false; win.micAnswered = false; win.trayMuteMic(); win.quitApp(); inAsk("micclose:muted").clicked()
+            ok("or it closes and stays muted", ended === 2 && win.quitting && win.micOff)
+            win.quitting = false; win.micAnswered = false; win.trayMuteMic(); ok("and on again", !win.micOff)
+            win.ending = () => Qt.exit(0); win.pretendGear = Qt.binding(() => win.saved.demo); win.setDemo(wasDemo); win.trayTestMode = -1
+        })
     }
 
     function fixes(kind) {

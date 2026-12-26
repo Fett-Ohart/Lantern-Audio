@@ -425,8 +425,9 @@ Flickable {
                                     onActivated: (i) => {
                                         const other = openedFor !== "" && openedFor !== appRow.app.key
                                         openedFor = ""
-                                        if (!other && mixer_.places[i]) mixer_.moveApp(appRow.app, mixer_.places[i].i)
+                                        // (First: a move can end this row.)
                                         currentIndex = Qt.binding(at)
+                                        if (!other && mixer_.places[i]) mixer_.moveApp(appRow.app, mixer_.places[i].i)
                                     }
                                 }
                             }

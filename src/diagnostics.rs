@@ -99,6 +99,11 @@ pub mod qobject {
         /// Whether the desktop's tray service is there right now (own tray).
         #[qinvokable]
         fn tray_host(self: &Diagnostics) -> bool;
+
+        /// Whether the person is logging out or shutting down, as far as the
+        /// desktop has said so.
+        #[qinvokable]
+        fn session_ending(self: &Diagnostics) -> bool;
     }
 }
 
@@ -212,6 +217,10 @@ impl qobject::Diagnostics {
 
     pub fn tray_kind(&self) -> QString {
         QString::from(crate::tray_kind())
+    }
+
+    pub fn session_ending(&self) -> bool {
+        crate::session_ending()
     }
 
     pub fn tray_host(&self) -> bool {

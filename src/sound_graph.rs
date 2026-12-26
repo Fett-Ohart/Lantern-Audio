@@ -1838,6 +1838,16 @@ pub fn plan_mic_mute(g: &Graph, muted: bool, unmute: bool) -> Vec<Change> {
         .collect()
 }
 
+/// Whether no Beacn mic is muted (any more), nor its way into a mix other
+/// people hear where the mixer has it on. False for a graph that wasn't read.
+pub fn mic_open(g: &Graph, m: &Mixer) -> bool {
+    !g.nodes.is_empty()
+        && beacn_mics(g).all(|n| n.muted != Some(true))
+        && MIXES.iter().enumerate().skip(1).all(|(mix, name)| {
+            m.route_level(1, mix).1 || g.by_name(&format!("{PREFIX}route.mic.{name}.out")).is_none_or(|n| n.muted != Some(true))
+        })
+}
+
 /// At or under this a mic is turned all the way down.
 pub const SILENT: f32 = 0.01;
 
@@ -3684,6 +3694,20 @@ mod tests {
         let g = parse(&p.dump().unwrap());
         assert_eq!(g.beacn_mic().unwrap().muted, Some(true));
         assert!(plan_mic_mute(&g, true, false).is_empty(), "already muted");
+        assert!(!mic_open(&g, &Mixer::default()) && !mic_open(&Graph::default(), &Mixer::default()), "muted, and one that wasn't read");
+        let mut on = g.clone();
+        on.nodes.iter_mut().filter(|n| n.id == mic).for_each(|n| n.muted = Some(false));
+        assert!(mic_open(&on, &Mixer::default()));
+        // A second mic that's still muted, and one muted in the mixer only.
+        let mut two = on.clone();
+        two.nodes.push(Node { muted: Some(true), ..node("alsa_input.usb-Beacn_Mic_2-00.pro-input-0", "Audio/Source") });
+        assert!(!mic_open(&two, &Mixer::default()), "every mic has to be on");
+        let mut way = on.clone();
+        way.nodes.push(Node { muted: Some(true), ..node(&format!("{PREFIX}route.mic.{}.out", MIXES[2]), "Stream/Output/Audio") });
+        assert!(!mic_open(&way, &Mixer::default()));
+        let mut quiet = Mixer::default();
+        quiet.stream_muted[1] = true;
+        assert!(mic_open(&way, &quiet), "muted there on purpose");
         // Muted elsewhere while ours is off: left alone, unless ours was
         // just turned off.
         assert!(plan_mic_mute(&g, false, false).is_empty());

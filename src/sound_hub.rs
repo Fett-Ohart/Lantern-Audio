@@ -201,6 +201,11 @@ pub mod qobject {
         #[qinvokable]
         fn mic_heard_now(self: &SoundHub) -> i32;
 
+        /// Whether no mute of ours is left on the mic in the computer's
+        /// sound, as last read. False while that can't be read.
+        #[qinvokable]
+        fn mic_open_now(self: &SoundHub) -> bool;
+
         /// Turn the short fade on or off.
         #[qinvokable]
         fn set_fade_by_user(self: Pin<&mut SoundHub>, on: bool);
@@ -2319,6 +2324,11 @@ impl qobject::SoundHub {
         (1..pw_config::MIXES.len())
             .filter(|m| g.by_name(&format!("{}route.mic.{}.out", pw_config::PREFIX, pw_config::MIXES[*m])).is_some_and(|n| n.muted == Some(false) && n.sends_to.iter().any(|t| *t != pw_config::off_node())))
             .count() as i32
+    }
+
+    pub fn mic_open_now(&self) -> bool {
+        let me = self.rust();
+        !me.saved.mic_muted && sg::mic_open(&me.graph, &me.saved.mixer)
     }
 
     pub fn set_fade_by_user(mut self: Pin<&mut Self>, on: bool) {
