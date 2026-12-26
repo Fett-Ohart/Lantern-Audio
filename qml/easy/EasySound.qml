@@ -56,6 +56,7 @@ Flickable {
 
     // ---- One app's panel -------------------------------------------------
     property string openKey: ""
+    readonly property alias appPanel: panel
     EasyAppPanel {
         id: panel
         mixer: mixer_
@@ -198,13 +199,14 @@ Flickable {
             objectName: "easy:off"
             visible: !mixer_.working
             width: parent.width; height: offCol.height + Look.px(36)
-            border.width: 2; border.color: Look.c.accent
+            border.width: offCol.looking ? 0 : 2; border.color: Look.c.accent
             Column {
                 id: offCol
                 x: Look.px(20); y: Look.px(18); width: parent.width - 2 * x; spacing: Look.px(10)
-                readonly property bool busy: SoundHub.state === "restarting"
+                readonly property bool looking: SoundHub.state === "starting"      // not read yet
+                readonly property bool busy: SoundHub.state === "restarting" || looking
                 readonly property bool step: SoundHub.state === "restart" && SoundHub.enabled
-                EasyText { width: parent.width; wrapMode: Text.WordWrap; size: 17; strong: true; text: offCol.busy ? qsTr("Restarting your computer's sound…") : offCol.step ? qsTr("One step left") : qsTr("Lantern isn't looking after your sound yet") }
+                EasyText { width: parent.width; wrapMode: Text.WordWrap; size: 17; strong: true; text: offCol.looking ? qsTr("Looking at your sound…") : offCol.busy ? qsTr("Restarting your computer's sound…") : offCol.step ? qsTr("One step left") : qsTr("Lantern isn't looking after your sound yet") }
                 EasyText { width: parent.width; wrapMode: Text.WordWrap; visible: !offCol.busy; color: SoundHub.state === "missing" ? Look.c.bad : Look.c.dim
                     text: SoundHub.state === "missing" ? SoundHub.problem
                         : offCol.step ? qsTr("Your computer's sound needs a quick restart to light the lanterns. Everything goes quiet for a second or two.")
@@ -219,13 +221,14 @@ Flickable {
         // the sound. (A picked sound asks for it beside itself.)
         Card {
             objectName: "easy:updated"
-            visible: !page.demo && mixer_.working && SoundHub.state === "on" && SoundHub.update_pending && !SoundHub.channel_waits && !MixState.soundWaits
+            visible: !page.demo && mixer_.working && SoundHub.state === "on" && (SoundHub.update_pending || SoundHub.name_waits) && !SoundHub.channel_waits && !MixState.soundWaits
             width: parent.width; height: news.height + Look.px(28)
             Flow {
                 id: news
                 x: Look.px(20); y: Look.px(14); width: parent.width - 2 * x; spacing: Look.px(16)
                 EasyFit { height: Math.max(Look.px(40), implicitHeight); verticalAlignment: Text.AlignVCenter; most: parent.width; wrapMode: Text.WordWrap
-                    text: qsTr("Lantern has something new for your sound. It starts after a quick restart of the sound, or the next time you log in.") }
+                    text: !SoundHub.update_pending ? qsTr("Your lanterns already work. Other programs show their new names after a quick restart of the sound, or the next time you log in.")
+                        : qsTr("Lantern has something new for your sound. It starts after a quick restart of the sound, or the next time you log in.") }
                 EasyButton { objectName: "easy:updaterestart"; text: qsTr("Restart sound now"); onClicked: SoundHub.restart_sound() }
             }
         }

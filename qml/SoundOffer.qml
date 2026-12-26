@@ -64,7 +64,7 @@ Item {
                 id: words; objectName: "soundoffer:text"
                 width: parent.width; wrapMode: Text.WordWrap; lineHeight: 1.15
                 text: offer.stage === "ask" ? qsTr("Then every app gets its own volume here, and you decide what your friends or viewers hear. You keep listening on the same headphones, just as loud as before. Your sound stops for a second or two, and Lantern starts with your computer from then on.")
-                    : offer.stage === "adding" ? qsTr("Your sound stops for a second or two. Leave this open.")
+                    : offer.stage === "adding" ? qsTr("This can take up to half a minute, and your sound stops for a moment in between. Leave this open.")
                     : offer.stage === "done" ? qsTr("Then everything works, and your apps now play through Lantern. If you heard nothing, or it sounds wrong, put your sound back the way it was.")
                     : (SoundHub.problem !== "" ? SoundHub.problem : qsTr("The channels didn't show up in time.")) + " " + qsTr("You can put your sound back the way it was, and try again later in Settings.")
             }

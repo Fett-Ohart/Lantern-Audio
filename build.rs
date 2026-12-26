@@ -139,6 +139,7 @@ fn main() {
                 "qml/easy/EasyMixer.qml",
                 "qml/easy/EasyMute.qml",
                 "qml/easy/EasyPcs.qml",
+                "qml/easy/EasyPcVideo.qml",
                 "qml/easy/EasyPick.qml",
                 "qml/easy/EasyRail.qml",
                 "qml/easy/EasyRing.qml",

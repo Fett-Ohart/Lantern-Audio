@@ -3,7 +3,7 @@
 # SteamOS updates replace system packages). Not yet built on a real Arch
 # system; please report problems.
 pkgname=lantern-audio
-pkgver=0.9.0
+pkgver=1.0.0
 pkgrel=1
 pkgdesc="Unofficial Linux app for Beacn audio gear, with Lantern Link built in"
 arch=('x86_64')
