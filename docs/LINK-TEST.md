@@ -63,7 +63,7 @@ A note on safety and privacy:
 
 **The owner:**
 
-1. Start Lantern Audio (demo mode) and open the **Link** page (the chain
+1. Start Lantern Audio (demo mode) and open the **Lantern Link** page (the chain
    icon).
 2. Scroll down to **Test with a PC somewhere else** and turn on **Let the
    test app connect**. After a few seconds it says whether the router let

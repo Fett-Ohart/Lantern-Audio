@@ -114,6 +114,10 @@ impl NameWatch {
 /// PipeWire restarted), wait this long before trying again; the loop runs
 /// every millisecond.
 const REOPEN_AFTER: Duration = Duration::from_secs(2);
+/// How long a slider has to rest before where it is gets written down.
+const SLIDER_RESTS: Duration = Duration::from_millis(700);
+/// How long after its last sound a PC still counts as sending.
+const STILL_ARRIVING: Duration = Duration::from_secs(2);
 
 /// Which way sound goes between this PC and a paired PC.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -324,8 +328,16 @@ fn clean_name(n: &str) -> String {
 /// Read the saved list. A damaged or missing file is an empty list; a
 /// damaged entry is skipped.
 pub fn load_saved(path: &Path) -> Vec<SavedPc> {
-    let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
-    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(&text) else { return Vec::new() };
+    let items = match std::fs::read_to_string(path).map(|t| serde_json::from_str::<Value>(&t)) {
+        Ok(Ok(Value::Array(items))) => items,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        _ => {
+            // Kept beside the new list, which would replace it.
+            log::warn!("the list of paired PCs couldn't be read; keeping it beside a new one");
+            crate::profiles::set_aside(path);
+            return Vec::new();
+        }
+    };
     let mut out: Vec<SavedPc> = Vec::new();
     for it in items.iter().take(MAX_SAVED) {
         let Some(key) = it["key"].as_str().and_then(unhex::<KEY_LEN>) else { continue };
@@ -391,6 +403,8 @@ struct LiveState {
     /// Devices playing sound from paired PCs.
     playing: HashMap<LinkId, Box<dyn SoundOut>>,
     /// The same sound, where the person listens, and on which output that is.
+    /// How much sound came from each PC, and when it last grew.
+    arrived: HashMap<LinkId, (u64, Instant)>,
     hearing: HashMap<LinkId, (String, Box<dyn SoundOut>)>,
     hear_on: HearOn,
     /// The loudness it plays at now (it moves there without a jump).
@@ -408,6 +422,8 @@ struct LiveState {
     /// The PC a pairing just failed with, for the "New code" button.
     retry: Option<LinkId>,
     note: String,
+    /// The PC whose sound got dangerously loud last, and what the note said.
+    loud_note: Option<(LinkId, String)>,
     report: String,
     lock_sound: bool,
     /// Blocks of each mix sent, for the page.
@@ -437,6 +453,8 @@ struct LiveState {
     /// its way back from a mute (1 when it isn't muted).
     send_gain: HashMap<String, f32>,
     play_gain: HashMap<LinkId, f32>,
+    /// When to write the list down after a slider moved (see SLIDER_RESTS).
+    save_soon: Option<Instant>,
 }
 
 /// Link's two mutes: everything this PC sends, and everything it plays
@@ -519,6 +537,7 @@ impl LiveState {
     }
 
     fn save(&mut self) {
+        self.save_soon = None;
         if let Some(path) = &self.save_to
             && store_saved(path, &self.saved).is_err()
         {
@@ -661,6 +680,9 @@ impl LiveState {
         if ov != self.other_version.0 {
             self.other_version = (ov, Some(Instant::now()));
         }
+        if self.save_soon.is_some_and(|at| at <= Instant::now()) {
+            self.save();
+        }
         self.tell_wants();
         self.move_sound();
     }
@@ -758,7 +780,7 @@ impl LiveState {
             for p in self.saved.iter().filter(|p| p.away()) {
                 let _ = self.link.remember(p.id(), p.key, &p.name, &p.address);
                 self.link.set_wants_sound(p.id(), p.way.receives());
-            self.link.set_off(p.id(), p.way == Way::Off);
+                self.link.set_off(p.id(), p.way == Way::Off);
             }
             let port = self.link.address().parse::<SocketAddr>().map(|a| a.port()).unwrap_or(LIVE_PORT);
             self.router = Some(RouterRun::start(look, port));
@@ -885,14 +907,25 @@ impl LiveState {
             if !way.receives() || !self.paired_here(*id) {
                 self.playing.remove(id);
                 self.hearing.remove(id);
+                self.arrived.remove(id);
                 while self.link.play(*id, now).is_some() {}
                 continue;
             }
-            while let Some(mut b) = self.link.play(*id, now) {
+            let received = self.link.stats(*id).received;
+            match self.arrived.get_mut(id) {
+                Some(a) if a.0 != received => *a = (received, Instant::now()),
+                Some(_) => {}
+                None if received > 0 => {
+                    self.arrived.insert(*id, (received, Instant::now()));
+                }
+                None => {}
+            }
+            while let Some(mut b) = self.link.play_due(*id, now) {
                 let loud = self.loud.entry(*id).or_insert_with(Loud::new);
                 let was = loud.tripped();
                 if loud.through(&mut b.samples) && !was {
                     self.note = format!("The sound from {name} got dangerously loud, so Lantern stopped it to protect your ears. This can happen when a mic hears its own sound from the other PC's speakers. Turn those speakers down or mute the mic, then press Play again.");
+                    self.loud_note = Some((*id, self.note.clone()));
                 }
                 note_peaks(&mut self.peaks, *id, &b.samples);
                 self.hear(*id, name, &b.samples, soon);
@@ -922,6 +955,16 @@ impl LiveState {
         }
     }
 
+    /// The note about a PC's sound that got dangerously loud goes once that
+    /// sound is off or the PC is gone: there's no Play again to press then.
+    fn loud_note_over(&mut self, id: LinkId) {
+        if let Some((_, said)) = self.loud_note.take_if(|(of, _)| *of == id)
+            && self.note == said
+        {
+            self.note.clear();
+        }
+    }
+
     /// Pairing again lifts "Off" while it's tried. It came to nothing, so
     /// a PC that was off is off again.
     fn off_again(&mut self, id: LinkId) {
@@ -935,6 +978,7 @@ impl LiveState {
         self.out.remove(&id);
         self.playing.remove(&id);
         self.hearing.remove(&id);
+        self.arrived.remove(&id);
         self.hear_gain.remove(&id);
         self.loud.remove(&id);
         self.peaks.remove(&id);
@@ -1031,7 +1075,9 @@ impl LiveState {
                     "delayMs": if saved.is_some_and(|x| x.way.receives()) && s.delay_ms_avg > 0.0 { s.delay_ms_avg }
                         else { self.link.remote_stats(p.id).map_or(s.delay_ms_avg, |r| r.delay_ms_avg.max(s.delay_ms_avg)) },
                     "locked": self.link.sound_locked(p.id).unwrap_or(true),
-                    "playing": self.playing.contains_key(&p.id),
+                    // Its sound comes in right now. The Link device stays
+                    // open for a while when that PC stops sending.
+                    "playing": self.playing.contains_key(&p.id) && self.arrived.get(&p.id).is_some_and(|(_, at)| at.elapsed() < STILL_ARRIVING),
                     "hear": saved.is_none_or(|s| s.hear), "level": saved.map_or(1.0, |s| s.level),
                     // It plays where the person listens right now.
                     "heard": self.hearing.contains_key(&p.id),
@@ -1140,8 +1186,10 @@ impl LinkLive {
         // Privacy first: paired PCs send this PC nothing until it says it
         // plays their sound (before any PC pairs or comes back).
         link.only_wanted_sound();
-        // PCs in another home wait until that switch is on.
-        for p in saved.iter().filter(|p| !p.away()) {
+        // (One last seen in another home too, whatever that switch says:
+        // nothing goes to its address there while it's off, but it may be at
+        // home today.)
+        for p in &saved {
             let _ = link.remember(p.id(), p.key, &p.name, &p.address);
             link.set_wants_sound(p.id(), p.way.receives());
             // One that was switched off stays off after a restart.
@@ -1158,6 +1206,7 @@ impl LinkLive {
             out: HashMap::new(),
             playing: HashMap::new(),
             hearing: HashMap::new(),
+            arrived: HashMap::new(),
             hear_on: HearOn::default(),
             hear_gain: HashMap::new(),
             retry_hear: HashMap::new(),
@@ -1167,6 +1216,7 @@ impl LinkLive {
             typed: None,
             retry: None,
             note: String::new(),
+            loud_note: None,
             report: String::new(),
             lock_sound: true,
             sent: HashMap::new(),
@@ -1182,6 +1232,7 @@ impl LinkLive {
             mutes,
             send_gain: HashMap::new(),
             play_gain: HashMap::new(),
+            save_soon: None,
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let (st, sp) = (state.clone(), stop.clone());
@@ -1275,6 +1326,7 @@ impl LinkLive {
         self.with(|s| {
             let id = Self::id_of(s, id).ok_or(LinkError::UnknownPeer)?;
             let _ = s.link.forget(id);
+            s.loud_note_over(id);
             s.saved.retain(|p| p.id() != id);
             s.let_go(id);
             s.save();
@@ -1289,6 +1341,9 @@ impl LinkLive {
             let p = s.saved_mut(id).ok_or(LinkError::NotPaired)?;
             p.way = way;
             s.save();
+            if !way.receives() {
+                s.loud_note_over(id);
+            }
             s.link.set_wants_sound(id, way.receives());
             s.link.set_off(id, way == Way::Off);
             Ok(())
@@ -1340,9 +1395,16 @@ impl LinkLive {
         self.with(|s| {
             let id = Self::id_of(s, id).ok_or(LinkError::UnknownPeer)?;
             let p = s.saved_mut(id).ok_or(LinkError::NotPaired)?;
+            let sliding = p.hear == hear;
             p.hear = hear;
             p.level = if level.is_finite() { level.clamp(0.0, 1.0) } else { 1.0 };
-            s.save();
+            // A slider being moved asks many times a second: it's written
+            // down once it rests.
+            if sliding {
+                s.save_soon = Some(Instant::now() + SLIDER_RESTS);
+            } else {
+                s.save();
+            }
             Ok(())
         })
     }
@@ -1500,6 +1562,9 @@ impl Drop for LinkLive {
         // paired PCs (they stay paired), so they don't show this one as
         // connected until they notice.
         self.with(|s| {
+            if s.save_soon.is_some() {
+                s.save();
+            }
             for id in s.saved.iter().map(|p| p.id()).collect::<Vec<_>>() {
                 s.link.set_off(id, true);
             }
@@ -1905,6 +1970,20 @@ mod tests {
         assert!(quiet * 500 <= blocks && clicks * 100 <= blocks, "holes in the sound");
         assert!(loudest < full + full / 4, "louder than it was sent: something goes round");
         println!("LINK SOUND PASSED");
+    }
+
+    #[test]
+    fn the_page_sees_when_the_other_pc_stops_sending() {
+        let (a, b) = two(None);
+        let (a_id, b_id) = pair(&a, &b);
+        b.live.set_way(&a_id, Way::Both).unwrap();
+        let plays = |on: bool| wait(|| pc(&b.live.snapshot(), "Gaming PC").is_some_and(|p| p["playing"] == on));
+        assert!(plays(true), "its sound comes in");
+        // a only receives from now on; b stays on Both.
+        a.live.set_way(&b_id, Way::Receive).unwrap();
+        assert!(plays(false), "nothing comes from it any more, and the page says so");
+        a.live.set_way(&b_id, Way::Both).unwrap();
+        assert!(plays(true), "and it's back");
     }
 
     #[test]
@@ -2361,14 +2440,18 @@ mod tests {
         store_saved(&dir.join("a.json"), &[friend]).unwrap();
         let a = one("Gaming PC", Some(&dir), "a.json");
         let id = LinkId::from_key(&key);
-        assert!(a.live.with(|s| s.link.peer(id).is_none()), "not used while the switch is off");
+        // (Known, so it's recognized when it's at home; its address on the
+        // internet isn't used.)
+        let used = |a: &Pc| a.live.with(|s| s.link.accepts("81.2.69.160".parse().unwrap()));
+        assert!(a.live.with(|s| s.link.peer(id).is_some()) && !used(&a), "not used while the switch is off");
         let p = pc(&a.live.snapshot(), "Friend's PC").cloned().unwrap();
         assert_eq!((p["state"].as_str(), p["inAnotherHome"].as_bool(), p["saved"].as_bool()), (Some("away"), Some(true), Some(true)), "still listed, so it can be removed");
         a.live.set_away(true, RouterLook::Off);
-        assert!(a.live.with(|s| s.link.peer(id).is_some()), "used once it's on");
+        assert!(used(&a), "used once it's on");
         assert_eq!(pc(&a.live.snapshot(), "Friend's PC").unwrap()["inAnotherHome"], true);
         a.live.set_away(false, RouterLook::Off);
-        assert!(a.live.with(|s| s.link.peer(id).is_none()), "let go of again once it's off");
+        assert!(!used(&a), "let go of again once it's off");
+        assert_eq!(pc(&a.live.snapshot(), "Friend's PC").unwrap()["state"], "away");
         assert_eq!(load_saved(&dir.join("a.json")).len(), 1, "and still saved");
         let _ = std::fs::remove_dir_all(&dir);
     }

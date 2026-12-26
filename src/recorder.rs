@@ -262,6 +262,8 @@ pub enum Job {
     /// The mixer's channels that are muted on the stream, one bit each, and
     /// one for the stream as a whole.
     Mutes(u16),
+    /// Another mic (its node) takes the place of the one being recorded.
+    Mic(String),
     Quit,
 }
 
@@ -321,6 +323,14 @@ impl Recorder {
                     log::warn!("a recording's file couldn't be finished: {e}");
                 }
             }
+        }
+    }
+
+    /// The mic's file goes on with another mic, from where it is.
+    pub fn mic(&mut self, node: &str) {
+        for x in self.taking.iter_mut().flat_map(|t| &mut t.tracks).filter(|x| !x.feed.sink && x.feed.node != node) {
+            let frames = x.feed.frames;
+            x.feed = Feed { frames, ..Feed::new(node, false, RECORDING, &self.open) };
         }
     }
 
@@ -450,6 +460,10 @@ pub fn run(mut rec: Recorder, jobs: &mpsc::Receiver<Job>, tell: impl Fn(News)) {
             Ok(Job::Save(folder, name)) => rec.save_replay(&folder, &name).map(|p| tell(News::SavedReplay(p))),
             Ok(Job::Mutes(m)) => {
                 rec.mutes = m;
+                Ok(())
+            }
+            Ok(Job::Mic(node)) => {
+                rec.mic(&node);
                 Ok(())
             }
             Err(mpsc::RecvTimeoutError::Timeout) => Ok(()),
@@ -665,6 +679,35 @@ mod tests {
         worker.join().unwrap();
         let saved = read(&d.join("r.wav"));
         assert!(!saved.is_empty() && saved.iter().all(|s| *s == 0), "the muted stream isn't in the replay");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn another_mic_goes_on_in_the_same_file() {
+        let (d, nodes) = (dir("other"), Desk::default());
+        for n in ["one", "two", "mix"] {
+            nodes.lock().unwrap().insert(n.into(), Some(VecDeque::new()));
+        }
+        let mut r = Recorder::new(desk(&nodes), plenty);
+        let t0 = Instant::now();
+        r.start(&d, &[What { sink: false, ..what("Mic", "one", Some(1)) }, what("Mix", "mix", None)], t0).unwrap();
+        for i in 1..=200u64 {
+            // The first mic stays silent once the second is picked.
+            for (n, v, on) in [("one", 100, i <= 100), ("two", 200, i > 100), ("mix", 300, true)] {
+                if on {
+                    nodes.lock().unwrap().get_mut(n).unwrap().as_mut().unwrap().push_back(vec![v; 1920]);
+                }
+            }
+            if i == 101 {
+                r.mic("two");
+            }
+            r.tick(t0 + Duration::from_millis(i * 20)).unwrap();
+        }
+        r.stop();
+        let (mic, mix) = (read(&d.join("Mic.wav")), read(&d.join("Mix.wav")));
+        assert_eq!(mic.len(), mix.len());
+        assert!(mic[..96_000].iter().all(|s| *s == 100) && mic[192_000..].iter().all(|s| *s == 200), "both mics, each in its time");
+        assert!(mix.iter().all(|s| *s == 300), "the others stay as they are");
         let _ = std::fs::remove_dir_all(&d);
     }
 

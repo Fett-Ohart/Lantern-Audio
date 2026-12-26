@@ -85,8 +85,14 @@ pub fn socket_path() -> PathBuf {
     // The runtime folder only when it's really this user's own and closed
     // to others: set to a shared folder by mistake (sudo -E, a script),
     // another user could take the socket first.
-    let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_absolute() && is_private(p)).unwrap_or_else(fallback_dir);
+    let dir = runtime_dir().unwrap_or_else(fallback_dir);
     dir.join("lantern-audio.sock")
+}
+
+/// This user's runtime folder (`$XDG_RUNTIME_DIR`), empty again after
+/// logging out, when it's really theirs and closed to others.
+pub(crate) fn runtime_dir() -> Option<PathBuf> {
+    std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_absolute() && is_private(p))
 }
 
 /// A real folder (not a link), owned by this user, that nobody else can

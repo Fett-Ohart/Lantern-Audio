@@ -338,6 +338,32 @@ fn read_json(path: &Path) -> Result<Value, &'static str> {
     serde_json::from_str(&text).map_err(|_| msg::NOT_A_BACKUP)
 }
 
+/// Keep a settings file that can't be used beside the new one that will be
+/// saved: as `name.json.broken`, never over one kept from an earlier time.
+/// True when it's out of the way.
+pub(crate) fn set_aside(path: &Path) -> bool {
+    (1..100)
+        .map(|n| path.with_extension(if n == 1 { "json.broken".to_string() } else { format!("json.broken-{n}") }))
+        .find(|p| std::fs::symlink_metadata(p).is_err())
+        .is_some_and(|aside| std::fs::rename(path, aside).is_ok())
+}
+
+/// A settings file's contents; None when there's none yet. One that can't be
+/// read is kept beside the new one ([`set_aside`]), never saved over.
+pub(crate) fn read_kept(path: &Path) -> Option<Value> {
+    let read = match std::fs::read_to_string(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Ok(t) if t.is_empty() => return None,
+        Ok(t) => serde_json::from_str(&t).ok(),
+        Err(_) => None,
+    };
+    if read.is_none() {
+        log::warn!("a settings file couldn't be read; starting with a fresh one and keeping the old one beside it");
+        set_aside(path);
+    }
+    read
+}
+
 /// Write a file all at once: to a temporary file beside it, then renamed
 /// over the old one, so a crash never leaves half a file.
 fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
@@ -376,6 +402,14 @@ pub(crate) fn write_new(path: &Path, bytes: &[u8], mode: Option<u32>) -> std::io
     std::fs::rename(&tmp, path).inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);
     })
+}
+
+/// Where the first of the person's own profiles is, rather than a kept "On
+/// device" one nobody picked (which a device's own settings would replace).
+/// None with only kept ones: the first then stays the device's until it's
+/// changed by hand (see write_by_hand).
+fn first_own<'a>(mut list: impl Iterator<Item = &'a Profile>) -> Option<usize> {
+    list.position(|p| p.from_device.is_none())
 }
 
 impl ProfileStore {
@@ -426,13 +460,7 @@ impl ProfileStore {
             }
             _ => {
                 log::warn!("the profiles file couldn't be read; starting with a fresh one and keeping the old one beside it");
-                // Never over one kept from an earlier time.
-                let aside = (1..100)
-                    .map(|n| if n == 1 { path.with_extension("json.broken") } else { path.with_extension(format!("json.broken-{n}")) })
-                    .find(|p| std::fs::symlink_metadata(p).is_err());
-                if let Some(aside) = aside {
-                    let _ = std::fs::rename(&path, aside);
-                } else {
+                if !set_aside(&path) {
                     s.path = None;
                 }
             }
@@ -548,11 +576,7 @@ impl ProfileStore {
         self.profiles.remove(i);
         self.dirty = true;
         if i == self.active {
-            // The first of the person's own, rather than a kept "On device"
-            // one nobody picked (which a device's own settings would replace).
-            // With only kept ones left, the first stays the device's until
-            // it's changed by hand (see write_by_hand).
-            self.active = self.profiles.iter().position(|p| p.from_device.is_none()).unwrap_or(0);
+            self.active = first_own(self.profiles.iter()).unwrap_or(0);
             Ok(Some(&self.profiles[self.active]))
         } else {
             if i < self.active {
@@ -560,6 +584,13 @@ impl ProfileStore {
             }
             Ok(None)
         }
+    }
+
+    /// The profile that comes into use when the active one is deleted; empty
+    /// if there's no other.
+    pub fn after_delete(&self) -> &str {
+        let left = || self.profiles.iter().enumerate().filter(|(i, _)| *i != self.active).map(|(_, p)| p);
+        left().nth(first_own(left()).unwrap_or(0)).map_or("", |p| p.name.as_str())
     }
 
     /// Remember a setting in the active profile. Unknown settings and
@@ -1362,6 +1393,7 @@ mod tests {
         s.create("Streaming").unwrap();
         s.keep_from_device(DeviceKind::Mic, &[("mic.gain", 7.0)]).unwrap();
         // The person's own one goes first when there is one.
+        assert_eq!(s.after_delete(), FIRST_PROFILE);
         s.delete("Streaming").unwrap();
         assert_eq!(s.active_name(), FIRST_PROFILE);
         // The person's own one before a kept one that's earlier in the list.
@@ -1370,6 +1402,7 @@ mod tests {
         let kept = s.profiles.iter().position(|p| p.from_device.is_some()).unwrap();
         s.profiles.swap(0, kept);
         s.active = s.position("Games").unwrap();
+        assert_eq!(s.after_delete(), FIRST_PROFILE, "what the question before deleting says");
         s.delete("Games").unwrap();
         assert_eq!(s.active_name(), FIRST_PROFILE);
         let _ = std::fs::remove_dir_all(&d);

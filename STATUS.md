@@ -5,8 +5,9 @@ Written December 25, 2026. A short note for picking the work back up. The
 
 **The Beacn Mic is the only device tried for real so far** (December 25, 2026,
 one Mic on one Linux Mint PC, firmware 1.2.0.177 and 1.3.2.199, with the
-`mic-test-6` build). Everything else, and everything newer than that build,
-passes its tests on simulated devices and a test sound system only.
+`mic-test-6` build and the 0.9 test builds). Everything not listed under "On
+a real Mic" below passes its tests on simulated devices and a test sound
+system only.
 
 ## Which branch is what
 
@@ -28,6 +29,10 @@ On a real Mic:
 - Putting a whole setup back, and keeping it through unplugging
 - The light ring's rainbow and voice styles
 - Two setups compared blind by one person, with the loudness matched
+- "Hear yourself", "Start again" with Undo, and "Keep my mic's level"
+- The channels, moving apps between them (29 checks), mixer setups, recording
+  and the instant replay, on one Linux Mint PC
+- Lantern Link both ways at once with a Windows laptop, 15 to 28 ms
 
 On simulated devices:
 
@@ -36,10 +41,7 @@ On simulated devices:
 - The mixer, routing, sound devices and meters through PipeWire
 - Mix and Mix Create knobs, buttons, screens and lights
 - The Studio's second USB port and the 48/96 kHz setting
-- Mic extras: ear tuning, hearing warnings, profile snapshots, "Hear yourself"
-- Lantern Link sound. A Linux PC and a Windows laptop have also paired and
-  played music to each other for real; the repairs from that try are tested
-  here only.
+- Mic extras: ear tuning, hearing warnings, profile snapshots
 - Sound from another PC played where you listen, a guard against sudden very
   loud sound, live delay and level bars, and "Off" ending one PC's connection
 - The first-start question, and putting everything back, in the app and when a
@@ -54,7 +56,7 @@ On simulated devices:
 - Knobs that go by how far you drag, with minus and plus buttons and typing
 - A live graph of your voice, and an EQ that names where a voice sounds boomy,
   nasal or clear
-- "Start again" on the Mic page, with Undo, and "Keep the lights on"
+- "Keep the lights on"
 - Every device's settings saved before a firmware update and put back after it
 - Sound that comes back by itself: Lantern Audio gives the sound system the room
   its channels need, and takes them away if it still can't start with them

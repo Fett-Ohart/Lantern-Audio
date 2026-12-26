@@ -19,6 +19,8 @@ Flickable {
     signal minimizeActionPicked(string action)
     signal startInTrayPicked(bool on)
     property bool startAtLogin: false
+    property bool lightsOut: false
+    signal lightsOutPicked(bool on)
     property string loginError: ""
     signal startAtLoginPicked(bool on)
     property bool ownTitleBar: true
@@ -26,6 +28,8 @@ Flickable {
     property var devices: []
     signal showTour()
     property bool shortcutKeys: false
+    // The desktop was asked just now and can't.
+    property bool noShortcutKeys: false
     signal shortcutKeysPicked(bool on)
     property string language: ""
     property var languages: []
@@ -232,12 +236,17 @@ Flickable {
         }
         Txt {
             objectName: "shortcutkeysnote"
-            visible: page.shortcutKeys && ShortcutKeys.state !== "on"
+            visible: page.noShortcutKeys || (page.shortcutKeys && ShortcutKeys.state !== "on")
             width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12
             color: ShortcutKeys.state === "asking" ? page.t.dim : page.t.danger
             text: ShortcutKeys.state === "asking" ? qsTr("Your desktop is asking which keys to use. Look for its window.")
                 : ShortcutKeys.state === "refused" ? qsTr("No keys were picked. Turn this off and on again to be asked once more.")
-                : qsTr("Your desktop can't set shortcut keys for apps this way. You can still make your own in your desktop's keyboard settings: turn on the switch below, and use the command lantern-audio do mic toggle. (With the AppImage, put its own file name in place of lantern-audio.)")
+                : (page.noShortcutKeys ? qsTr("Your desktop can't set shortcut keys for apps this way, so this is off again.") : qsTr("Your desktop can't set shortcut keys for apps this way."))
+                + " " + qsTr("You can still make your own:") + "\n"
+                + qsTr("1. Turn on the switch below, \"Let other programs on this PC control Lantern Audio\".") + "\n"
+                + qsTr("2. Open your desktop's keyboard settings and add a custom shortcut. On Linux Mint: Keyboard, Shortcuts, Custom Shortcuts, Add custom shortcut.") + "\n"
+                + qsTr("3. As the command, use lantern-audio do mic toggle to mute and unmute your mic. (With the AppImage, put its own file name in place of lantern-audio.)") + "\n"
+                + qsTr("4. Click the new shortcut's key binding and press the key you want.")
         }
         Column {
             id: keyList
@@ -337,9 +346,9 @@ Flickable {
         Row {
             visible: SoundHub.enabled && SoundHub.state === "on"; spacing: 10
             PillButton { objectName: "testsound"; text: qsTr("Play a test sound"); onClicked: SoundHub.test_sound(6) }
-            PillButton { objectName: "putback"; text: qsTr("Put my sound back"); onClicked: SoundHub.put_back() }
+            PillButton { objectName: "putback"; text: qsTr("Put my sound back"); onClicked: { SoundHub.put_back(); if (page.startAtLogin) page.startAtLoginPicked(false) } }
             Info { name: "putback"; anchors.verticalCenter: parent.verticalCenter
-                text: qsTr("Takes Lantern Audio's channels away and gives your sound back to the output it had before. Your sound stops for a second or two. Your mixer settings stay, for if you switch the channels on again. Removing the installed package does this by itself. If you use the AppImage, press this before you delete it.") }
+                text: qsTr("Takes Lantern Audio's channels away and gives your sound back to the output it had before. Your sound stops for a second or two. Your mixer settings stay, for if you switch the channels on again. Lantern Audio also stops starting with your computer; you can switch that on again on this page. Removing the installed package does this by itself. If you use the AppImage, press this before you delete it.") }
         }
         Rectangle {
             objectName: "soundrestart"
@@ -403,6 +412,25 @@ Flickable {
                 text: qsTr("Automatic runs your computer's sound at 96 kHz while a Beacn Studio's second port is plugged in, because its sound stops at other rates. Otherwise your computer picks, usually 48 kHz. It changes at once, with no restart.")
             }
         }
+        Item { width: 1; height: 6 }
+        // Light rings off at closing (src/lights_out.rs).
+        Row {
+            spacing: 8
+            width: parent.width
+            Toggle {
+                objectName: "lightsout"
+                anchors.verticalCenter: parent.verticalCenter
+                label: qsTr("Turn the light ring off when Lantern Audio closes")
+                checked: page.lightsOut
+                onToggled: (on) => page.lightsOutPicked(on)
+            }
+            Info {
+                name: "lightsout"; anchors.verticalCenter: parent.verticalCenter
+                text: qsTr("For a Beacn Mic or Studio. When you quit Lantern Audio or log out, their light rings go dark. Your profile keeps their brightness, so the lights come back when Lantern Audio starts again.")
+            }
+        }
+        Item { width: 1; height: 6 }
+        SetupPanel { objectName: "setups"; width: Math.min(parent.width, 420) }
         Txt {
             objectName: "soundproblem"
             visible: SoundHub.problem !== ""

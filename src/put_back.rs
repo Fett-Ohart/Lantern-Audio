@@ -14,6 +14,9 @@ use std::time::{Duration, Instant};
 
 /// Lantern's device file, inside a home folder.
 const DEVICE_FILE: &str = ".config/pipewire/pipewire.conf.d/50-lantern-audio.conf";
+/// Its entry for starting at login: a program of its own accord, which would
+/// be left behind for someone who never turned the devices on.
+const LOGIN_FILE: &str = ".config/autostart/lantern-audio.desktop";
 /// The most one person's part may take.
 const PATIENCE: Duration = Duration::from_secs(45);
 
@@ -31,12 +34,13 @@ fn people(passwd: &str) -> Vec<(String, u32, PathBuf)> {
         .collect()
 }
 
-/// As root: everyone on this computer who has Lantern Audio's devices.
+/// As root: everyone on this computer who has Lantern Audio's devices, or
+/// has it start at login.
 fn everyone() {
     let Ok(me) = std::env::current_exe() else { return };
     let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
     for (name, uid, home) in people(&passwd) {
-        if !home.join(DEVICE_FILE).exists() {
+        if ![DEVICE_FILE, LOGIN_FILE].iter().any(|f| home.join(f).exists()) {
             continue;
         }
         // (That person's session, if there is one: the sound to restart.)
@@ -144,6 +148,10 @@ fn mine() -> Result<(), String> {
             (saved.default_outputs, saved.default_mic) = (false, false);
             let _ = sg::store(&path, &saved);
         }
+    }
+    // (Never unmuted by itself: that would put a mic live.)
+    if sg::sound_path().filter(|p| p.exists()).is_some_and(|p| sg::load(&p).mic_muted) {
+        println!("Your Beacn mic is still muted, the way you left it. You can unmute it in your computer's sound settings.");
     }
     crate::app_settings::ask_about_sound_again();
     crate::pw_config::remove_at(&file).map_err(|e| e.to_string())?;

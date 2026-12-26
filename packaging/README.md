@@ -33,5 +33,5 @@ Flathub also takes only stable releases, so an early test version is too soon.
 Some of the app can't work inside Flathub's sandbox either: the allow
 button for Beacn gear, restarting the sound system, and firmware updates.
 
-Nothing here is published yet. Downloads go up only with the project
+Downloads go up only with the project
 owner's yes.

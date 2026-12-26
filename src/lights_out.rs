@@ -27,8 +27,9 @@ impl qobject::DeviceHub {
     }
 
     pub fn lights_out_now(mut self: Pin<&mut Self>) -> i32 {
+        let back = self.as_mut().hub_mut().give_back(firmware_busy());
         let n = self.as_mut().hub_mut().lights_out(firmware_busy());
-        if n > 0 {
+        if n + back > 0 {
             log::info!("closing: light rings off on {n} devices");
             // Hands the changes to the USB thread.
             self.publish();

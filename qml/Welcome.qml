@@ -22,7 +22,7 @@ Rectangle {
         { page: 6, place: "sound", title: qsTr("Add the channels"),
           text: qsTr("Chat, Music, Game and the others can join your computer's sound settings, so each app gets its own fader. Turn on the first switch here when you're ready. Your sound stops for a second or two while they're added.") },
         { page: 5, place: "", title: qsTr("Choose who hears what"),
-          text: qsTr("Each mix has its own list of channels. You could hear your music while your voice chat doesn't. Apps can be moved to another channel here too.") },
+          text: qsTr("Each mix has its own list of channels. You could hear your music while your voice chat doesn't. To move an app to another channel, use the Apps tab on the Mixer page.") },
         { page: 3, place: "", title: qsTr("Your mic"),
           text: qsTr("Set how loud and how clear your voice is here. The page next to it does the same for your headphones. The small (?) signs say what each setting does.") },
         { page: 7, place: "", title: qsTr("Got a second PC?"),

@@ -90,7 +90,12 @@ QtObject {
     function inputOf(i) { const p = inputs.picked.find((x) => x.channel === i); return p ? p.name : "" }
     // It may be loud, so it comes up in the person's ears a little at a time.
     function pickInput(i, name) {
-        if (name !== "" && !mutedIn(i, "you")) {
+        // (Half-way to another setup, it still comes up to what that has.)
+        if (name !== "" && !mutedIn(i, "you") && fadeTo !== "") {
+            const goal = JSON.stringify(fadeGoal()[0])
+            chans.setProperty(i, "you", 0)
+            goToSetup(goal, JSON.stringify(snapshot()), fadeDone)
+        } else if (name !== "" && !mutedIn(i, "you")) {
             const g = Object.assign({}, goals), s = Object.assign({}, sets)
             if (g[i] === undefined) g[i] = chans.get(i).you
             s[i] = 0

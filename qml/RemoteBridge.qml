@@ -66,7 +66,8 @@ Item {
         for (const i of MixState.here) {
             const c = MixState.chans.get(i)
             chans.push({ number: i, name: c.name, you: Math.round(c.you * 100), stream: Math.round(c.stream * 100),
-                         youMuted: MixState.mutedIn(i, "you"), streamMuted: MixState.mutedIn(i, "stream") })
+                         youMuted: MixState.mutedIn(i, "you"), streamMuted: MixState.mutedIn(i, "stream"),
+                         onlyMuted: ["stream-only", "chat", "recordings"].filter((w, k) => MixState.isQuiet(i, k + 1)) })
         }
         const mic = DeviceHub.real_mic_mute
         const create = JSON.parse(DeviceHub.mixes_json || "[]").find((d) => d.kind === "mixcreate")
@@ -143,13 +144,13 @@ Item {
             return "ok"
         }
         if (a.do === "replay") {
-            if (!Recording.replaying) return "no The instant replay is off. Turn it on on the Recording page."
+            if (!Recording.replaying) return "no The instant replay is off. Turn it on on the Recording and sounds page."
             return Recording.save_replay(Qt.formatDateTime(new Date(), "yyyy-MM-dd HH-mm-ss")) ? "ok" : "no " + Recording.problem
         }
         if (a.do === "sound") {
             if (a.pad === 0) { Recording.stop_sounds(); return "ok" }
             if (bridge.demo || SoundHub.state !== "on") return "no Lantern Audio's sound devices aren't on."
-            if (MixState.gone[Recording.pads_channel]) return "no The channel the sounds play in was removed. Pick another one on the Recording page."
+            if (MixState.gone[Recording.pads_channel]) return "no The channel the sounds play in was removed. Pick another one on the Recording and sounds page."
             return Recording.press(a.pad - 1) ? "ok" : "no " + (Recording.problem || "There's nothing on that sound button yet.")
         }
         // Which mix every Mix Create's knobs turn (and its screen shows):

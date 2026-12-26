@@ -138,12 +138,7 @@ Item {
                         }
                         Info {
                             name: "miclevellock"; anchors.verticalCenter: parent.verticalCenter
-                            text: qsTr("Some voice chat apps turn your mic up and down by themselves. While this is on, Lantern Audio puts your Beacn mic back to the level it has now in your computer's sound settings, within a few seconds. A mic turned all the way down stays down. Experimental: it hasn't been tried on a real Beacn mic yet.")
-                        }
-                        Rectangle {
-                            objectName: "exp:miclevellock"
-                            width: lockTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18); anchors.verticalCenter: parent.verticalCenter
-                            Txt { id: lockTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: page.t.accent2 }
+                            text: qsTr("Some voice chat apps turn your mic up and down by themselves. While this is on, Lantern Audio puts your Beacn mic back to the level it has now in your computer's sound settings, within a few seconds. A mic turned all the way down stays down.")
                         }
                     }
                     Toggle { visible: page.studio; key: "studio.phantom"; label: qsTr("Phantom power (48 V)"); helpName: "phantom"
@@ -153,16 +148,16 @@ Item {
 
             Section {
                 id: hearSec
-                title: qsTr("Hear yourself"); experimental: true
+                title: qsTr("Hear yourself")
                 help: qsTr("Records up to 10 seconds of your mic, the way other people hear it, and plays it back where you choose: this computer's sound, or for example the headphones in your Beacn. Change a setting and record again to compare. Recordings are never saved or sent anywhere, and they're wiped when you leave this page.")
                 width: implicitWidth; height: Math.max(implicitHeight, voiceFlow.topHeight)
-                MicTestPanel { width: Math.min(410, voiceFlow.width - 28); active: page.onScreen && page.tab === 0 && picker.ready; mine: page.demo || guide.heard }
+                MicTestPanel { width: Math.min(410, voiceFlow.width - 28); active: page.onScreen && page.tab === 0 && picker.ready; mine: DeviceHub.current_id.indexOf("demo:") === 0 || guide.heard }
             }
 
             Section {
                 id: startSec
                 visible: startPanel.points.length > 0
-                title: qsTr("Start again"); experimental: true
+                title: qsTr("Start again")
                 help: qsTr("Lantern's suggestion sets the whole voice part of your mic in one press: gain, equaliser, noise gate, noise removal, compressor and effects. It leaves your lights, headphones and mute as they are. Not a factory reset: only Beacn knows what a brand-new mic holds.")
                 width: implicitWidth; height: Math.max(implicitHeight, voiceFlow.topHeight)
                 StartPanel { id: startPanel; width: 300 }
