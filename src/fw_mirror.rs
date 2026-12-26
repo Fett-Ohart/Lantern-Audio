@@ -66,6 +66,7 @@ api! {
         XPutImage(*mut Display, c_ulong, *mut c_void, *mut c_void, c_int, c_int, c_int, c_int, c_uint, c_uint) -> c_int;
         XDestroyImage(*mut c_void) -> c_int;
         XFlush(*mut Display) -> c_int;
+        XSetErrorHandler(Option<unsafe extern "C" fn(*mut Display, *mut c_void) -> c_int>) -> *mut c_void;
     }
     c"libXcomposite.so.1" {
         XCompositeRedirectSubwindows(*mut Display, c_ulong, c_int);
@@ -116,6 +117,12 @@ struct Message {
     data: [c_long; 5],
 }
 
+/// Xlib ends the whole program on any error, such as a window somebody else
+/// closed. Beacn's app may be writing then, so nothing here may end it.
+unsafe extern "C" fn carry_on(_: *mut Display, _: *mut c_void) -> c_int {
+    0
+}
+
 pub struct Mirror {
     api: Api,
     inside: *mut Display,
@@ -148,6 +155,7 @@ impl Mirror {
         // SAFETY: plain Xlib calls on displays opened here; the pointers
         // handed in live for the call.
         unsafe {
+            (api.XSetErrorHandler)(Some(carry_on));
             let inside = (api.XOpenDisplay)(hidden.as_ptr());
             if inside.is_null() {
                 return Err("the hidden screen didn't open".into());
