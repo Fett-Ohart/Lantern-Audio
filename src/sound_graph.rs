@@ -795,6 +795,11 @@ impl Mixer {
                 "surround": self.fx.surround, "surroundTo": self.surround_to, "order": self.order })
     }
 
+    /// Whether the stream hears this channel (Main Out counts as 0).
+    pub fn on_stream(&self, ch: usize) -> bool {
+        self.routed(1, ch) && !self.route_level(ch, 1).1
+    }
+
     /// The mixes other people hear the mic in now (places in `MIXES`).
     pub fn mic_heard_in(&self) -> Vec<usize> {
         (1..MIXES.len()).filter(|m| self.routed(*m, 1) && !self.route_level(1, *m).1).collect()

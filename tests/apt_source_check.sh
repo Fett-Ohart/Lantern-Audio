@@ -74,4 +74,9 @@ dpkg -r lantern-audio >/dev/null
 [ -f "$src" ] || fail "removing one program took the other one's source"
 dpkg -r lantern-link >/dev/null
 [ ! -e "$src" ] || fail "removing the last program left the source"
+dpkg -i "$w/new/lantern-audio_1.0.1_amd64.deb" >/dev/null
+[ -f "$src" ] || fail "installing it again after a removal didn't bring the source back"
+rm "$src"; dpkg -r lantern-audio >/dev/null
+dpkg -i "$w/new/lantern-audio_1.0.1_amd64.deb" >/dev/null
+[ ! -e "$src" ] || fail "a source somebody had deleted came back after a removal"
 echo "APT SOURCE PASSED"

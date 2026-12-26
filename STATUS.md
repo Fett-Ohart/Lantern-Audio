@@ -1,6 +1,6 @@
 # Where Lantern Audio stands
 
-Written December 25, 2026. A short note for picking the work back up. The
+Written December 26, 2026, for 1.0. A short note for picking the work back up. The
 [README](README.md) has the full picture.
 
 **The Beacn Mic is the only device tried for real so far** (December 25, 2026,
@@ -104,8 +104,8 @@ Still open everywhere:
 - Not built, because they need real gear to work out: the Studio's knob hold,
   Mic sleep, the Mix Create's monitor knob, and Beacn Headset support.
 - A muted word's bleep can run on for a moment in chat and recordings.
-- No package source with one-command installs yet (planned for 1.0), and no
-  SteamOS Gaming Mode helper. It's ready for
+- Lantern's own package source (packaging/apt) is new and has only been tried
+  with a throwaway key. No SteamOS Gaming Mode helper. It's ready for
   translations, but none are written yet.
 
 ## What's next
@@ -113,7 +113,7 @@ Still open everywhere:
 1. Try this build on the real Mic: unplugging while in use, and sleep.
 2. Test the knobs, buttons and screen on a real Mix.
 3. Find out whether Beacn's app sees a real device through the updater's helper.
-4. Put out 0.9, so the fixes above reach everyone.
+4. Sending files between two real PCs, and video on a real graphics card.
 5. Find someone with a Studio and someone with a Mix Create to test.
 
 ## How to build it
