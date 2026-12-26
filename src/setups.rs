@@ -153,6 +153,25 @@ impl Setups {
         }
     }
 
+    /// Taking the channels `going` away (Main Out counts as 0) moves their
+    /// apps to System, else to the first one left; `back` ones return then.
+    /// That channel, if the stream or voice chat hears it in one of the
+    /// other setups but not one that goes.
+    pub fn leaks(&self, now: &Mixer, going: &[usize], back: &[usize]) -> Option<usize> {
+        let here = |c: &usize| (!now.gone[*c] || back.contains(c)) && !going.contains(c);
+        let to = [6].into_iter().chain(2..now.gone.len()).find(here)?;
+        let hears = |m: &Mixer, mix: usize, ch: usize| {
+            let off = |i: usize| m.quiet[ch].as_bytes().get(i) == Some(&b'1');
+            m.routed(mix, ch) && !m.stream_muted[ch] && !off(0) && !off(mix)
+        };
+        let others = self.list.iter().filter(|(n, _)| *n != self.active());
+        let gone = |c: &&usize| (2..now.gone.len()).contains(*c) && !now.gone[**c];
+        others
+            .map(|(_, kept)| whole(now, kept))
+            .any(|m| going.iter().filter(gone).any(|c| [1, 2].iter().any(|x| hears(&m, *x, to) && !hears(&m, *x, *c))))
+            .then_some(to)
+    }
+
     fn free_name(&self, name: &str, but: Option<&str>) -> Result<String, &'static str> {
         let n = clean_name(name).ok_or("Give it a name of up to 24 letters.")?;
         let taken = self.names().iter().any(|x| x.to_lowercase() == n.to_lowercase() && Some(x.as_str()) != but);
@@ -162,6 +181,23 @@ impl Setups {
 
 #[cfg(test)]
 mod tests {
+    /// A channel that's private in another setup isn't taken away unasked.
+    #[test]
+    fn taking_away_a_channel_thats_private_elsewhere_is_noticed() {
+        let mut m = Mixer::default();
+        let mut s = Setups::default();
+        s.add("Just me", &m).unwrap();
+        assert_eq!(s.leaks(&m, &[3], &[]), None);
+        m.routes[1] = "11011111".into();
+        s.add("Streaming", &m).unwrap();
+        assert_eq!(s.leaks(&m, &[3], &[]), None, "the one in use is looked at in the window");
+        let now = s.switch("Just me", &m).unwrap();
+        assert!(now.on_stream(3) && s.leaks(&now, &[3], &[]) == Some(6) && s.leaks(&now, &[4], &[]).is_none());
+        let mut now = now;
+        (now.gone[5], now.gone[6]) = (true, true);
+        assert_eq!((s.leaks(&now, &[3], &[]), s.leaks(&now, &[3], &[0, 1, 5, 6])), (Some(2), Some(6)));
+    }
+
     /// A channel added for a private app stays private in every setup.
     #[test]
     fn an_added_channel_is_the_same_in_every_setup() {

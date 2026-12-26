@@ -199,7 +199,7 @@ Flickable {
                 Txt { visible: page.quiet !== "0000"; width: parent.width; wrapMode: Text.WordWrap; color: page.t.danger; text: MixState.quietText(page.sel) }
                 Row {
                     visible: page.sel > 1; spacing: 10
-                    PillButton { objectName: "removechannel"; visible: !leak.visible; text: qsTr("Remove this channel"); onClicked: { if (leak.into < 0) MixState.setGone(page.sel, true); else leak.askedFor = page.sel } }
+                    PillButton { objectName: "removechannel"; visible: !leak.visible; text: qsTr("Remove this channel"); onClicked: { leak.into = MixState.leaksInto([page.sel]); if (leak.into < 0) MixState.setGone(page.sel, true); else leak.askedFor = page.sel } }
                     Info { name: "removechannel"; anchors.verticalCenter: parent.verticalCenter
                         text: qsTr("Takes the channel off the mixer and out of your computer's sound settings. It goes silent at once, and its apps move to your System channel, coming up slowly. Its settings are kept: \"Add a channel\" on the Mixer page brings it back. Removing System also turns off using it as your default output. Experimental: only tried on a test sound system so far.") }
                     Exp { objectName: "exp:channels" }
@@ -209,9 +209,9 @@ Flickable {
                     id: leak
                     objectName: "removechannel:leak"
                     property int askedFor: -1
-                    readonly property int into: page.sel > 1 ? MixState.leaksInto([page.sel]) : -1
+                    property int into: -1
                     visible: askedFor === page.sel && into >= 0; width: parent.width; spacing: 8
-                    Txt { width: parent.width; wrapMode: Text.WordWrap; text: leak.visible ? qsTr("Your stream or voice chat can't hear this channel. Its apps go to %1, which they can hear. Remove it?").arg(MixState.chans.get(leak.into).name) : "" }
+                    Txt { width: parent.width; wrapMode: Text.WordWrap; text: leak.visible ? (MixState.leaksElsewhere ? qsTr("In another setup, your stream or voice chat can't hear this channel. Its apps go to %1, which they can hear there. Remove it?") : qsTr("Your stream or voice chat can't hear this channel. Its apps go to %1, which they can hear. Remove it?")).arg(MixState.chans.get(leak.into).name) : "" }
                     Row {
                         spacing: 10
                         PillButton { objectName: "removechannel:stay"; text: qsTr("Leave it"); onClicked: leak.askedFor = -1 }

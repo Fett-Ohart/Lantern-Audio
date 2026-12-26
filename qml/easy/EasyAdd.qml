@@ -122,21 +122,21 @@ Popup {
             Column {
                 id: fewer
                 property bool asks: false
-                readonly property int into: MixState.leaksInto(MixState.here.filter((i) => MixState.basics.indexOf(i) < 0))
+                property int into: -1
                 Connections { target: p; function onOpened() { fewer.asks = false } }
                 visible: MixState.more; width: parent.width; spacing: Look.px(8)
                 Rectangle { width: parent.width; height: 1; color: Look.c.line }
                 EasyText { width: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim
                     text: p.simple ? qsTr("Too many? Keep only %1 and %2. Apps in the others go to %1, and each one can be added again with its settings.").arg(mixer.nameOf(6)).arg(mixer.nameOf(5))
                         : qsTr("Too many? Keep only Main Out, System, Mic and Game. Apps in the others go to System, and each one can be added again with its settings.") }
-                EasyButton { objectName: "easyadd:basics"; visible: !leak.visible; text: qsTr("Keep only the basic ones"); onClicked: { if (fewer.into < 0) { MixState.keepBasics(); p.close() } else { fewer.asks = true; stay.forceActiveFocus(Qt.TabFocusReason) } } }
+                EasyButton { objectName: "easyadd:basics"; visible: !leak.visible; text: qsTr("Keep only the basic ones"); onClicked: { fewer.into = MixState.leaksInto(MixState.here.filter((i) => MixState.basics.indexOf(i) < 0), MixState.basics); if (fewer.into < 0) { MixState.keepBasics(); p.close() } else { fewer.asks = true; stay.forceActiveFocus(Qt.TabFocusReason) } } }
                 // Asked first when others would hear those apps then.
                 Column {
                     id: leak
                     objectName: "easyadd:leak"
                     visible: fewer.asks && fewer.into >= 0; width: parent.width; spacing: Look.px(8)
                     EasyText { width: parent.width; wrapMode: Text.WordWrap; strong: true
-                        text: leak.visible ? qsTr("Your stream or voice chat can't hear all of these. Their apps go to %1, which they can hear. Take them away?").arg(p.simple ? mixer.nameOf(fewer.into) : MixState.chans.get(fewer.into).name) : "" }
+                        text: leak.visible ? (MixState.leaksElsewhere ? qsTr("In another setup, your stream or voice chat can't hear all of these. Their apps go to %1, which they can hear there. Take them away?") : qsTr("Your stream or voice chat can't hear all of these. Their apps go to %1, which they can hear. Take them away?")).arg(p.simple ? mixer.nameOf(fewer.into) : MixState.chans.get(fewer.into).name) : "" }
                     Flow {
                         width: parent.width; spacing: Look.px(8)
                         EasyButton { id: stay; objectName: "easyadd:stay"; kind: "main"; text: qsTr("Leave them"); onClicked: fewer.asks = false }

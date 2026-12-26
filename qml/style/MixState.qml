@@ -182,13 +182,18 @@ QtObject {
     readonly property bool more: here.some((i) => basics.indexOf(i) < 0)
     // Would taking these channels away let others hear what they can't hear
     // now? Their apps go to System, or to the first one left (as
-    // src/sound_graph.rs, stand_in). That channel, or -1.
-    function leaksInto(list) {
-        const left = here.filter((i) => i > 1 && list.indexOf(i) < 0)
+    // src/sound_graph.rs, stand_in). That channel, or -1. `back`: those that
+    // return at the same time. Every setup counts, not only this one: asked
+    // when the button is pressed.
+    property bool leaksElsewhere: false
+    function leaksInto(list, back) {
+        const left = [2, 3, 4, 5, 6, 7, 8].filter((i) => (!gone[i] || (back || []).indexOf(i) >= 0) && list.indexOf(i) < 0)
         const to = left.indexOf(6) >= 0 ? 6 : left.length ? left[0] : -1
         if (to < 0) return -1
         const hears = (r, c) => routed(r, c) && !mutedIn(c, "stream") && !isQuiet(c, r)
-        return list.some((c) => c > 1 && !gone[c] && [1, 2].some((r) => hears(r, to) && !hears(r, c))) ? to : -1
+        const now = list.some((c) => c > 1 && !gone[c] && [1, 2].some((r) => hears(r, to) && !hears(r, c)))
+        leaksElsewhere = !now && SoundHub.leaks_elsewhere(list.join(), (back || []).join()) >= 0
+        return now || leaksElsewhere ? to : -1
     }
     function keepBasics() { gone = gone.map((g, i) => basics.indexOf(i) < 0) }
 

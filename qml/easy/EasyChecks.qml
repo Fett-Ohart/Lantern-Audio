@@ -125,6 +125,8 @@ Item {
             inOwn("easychan:stay").clicked(); ok("and can stay", !MixState.gone[4] && !inOwn("easychan:leak").visible)
             m.setHears(6, "stream", false); ok("no question when the others aren't heard either", MixState.leaksInto([4]) < 0); m.setHears(6, "stream", true)
             m.setHears(4, "stream", true)
+            const gone = MixState.gone.slice(); MixState.setRouted(1, 3, false); MixState.setGone(5, true); MixState.setGone(6, true)
+            ok("coming back counts too", MixState.leaksInto([3], MixState.basics) === 6, MixState.leaksInto([3], MixState.basics)); MixState.gone = gone; MixState.setRouted(1, 3, true)
             inOwn("easychan:remove").clicked()
             ok("taken away, its app goes to System", MixState.gone[4] && find("easysoundpage").mixer.apps.find((a) => a.name === "Web browser").channel === 6)
             MixState.gone = MixState.gone.map(() => false); MixState.order = [0, 6, 1, 2, 3, 4, 5, 7, 8]
@@ -260,6 +262,7 @@ Item {
             const says = find("easymic:says"), mute = find("easymic:mute")
             MixState.pressMute(1, 1); ok("a Mix's Stream button on the mic shows", says.text.indexOf("Muted in Lantern.") === 0 && !win.trayMicOff && win.trayMicMuted, says.text); click(mute); ok("and one press brings it back", !MixState.mutedIn(1, "stream") && says.text.indexOf("Muted") < 0, says.text)
             MixState.setQuiet(1, 2, true); ok("muted in voice chat shows", says.text.indexOf("friends") > 0, says.text); click(mute); ok("and is undone", !MixState.isQuiet(1, 2))
+            MixState.pressMute(1, 1); find("remotebridge").act(JSON.stringify({ do: "mic", how: "toggle" })); ok("the key undoes a Mix's mute", says.text.indexOf("Muted") < 0, says.text)
             click(mute); ok("its own mute is for everyone", says.text === "Muted. Nobody hears you." && win.trayMicOff, says.text); click(mute)
             MixState.setQuiet(0, 2, true); ok("Main Out muted for friends is said", says.text.indexOf("Main Out is muted") === 0, says.text); MixState.setQuiet(0, 2, false)
             click(find("easy:allmute")); all.forceActiveFocus(); const loud = ch(0, "you"); d.key(Qt.Key_Left); ok("turning muted sound down doesn't unmute it", m.allMuted && ch(0, "you") < loud); click(find("easy:allmute")); ok("its button does", !m.allMuted)

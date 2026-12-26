@@ -51,12 +51,13 @@ Item {
         : level < 0 ? (mics.length === 0 ? (troubled.length > 0 ? qsTr("Plugged in, but Lantern can't use it yet") : qsTr("No Beacn mic plugged in")) : qsTr("Plugged in"))
         : spoken ? qsTr("Working, and it hears you") : qsTr("Say something to test it")
 
+    // Heard again by everyone who's meant to hear it.
+    function clearMixer() {
+        for (let w = 0; w < 4; w++) if (MixState.isQuiet(1, w)) MixState.setQuiet(1, w, false)
+        if (MixState.mutedIn(1, "stream")) MixState.toggleMute(1, "stream")
+    }
     function setMuted(on) {
-        if (!on) {
-            // Heard again by everyone who's meant to hear it.
-            for (let w = 0; w < 4; w++) if (MixState.isQuiet(1, w)) MixState.setQuiet(1, w, false)
-            if (MixState.mutedIn(1, "stream")) MixState.toggleMute(1, "stream")
-        }
+        if (!on) clearMixer()
         if ((every || !own) && (DeviceHub.real_mic_mute >= 0 || troubled.length > 0)) DeviceHub.mute_mics(on ? 1 : 0)
         else if (own) { if (ownMuted !== on) DeviceHub.set_value("mic.mute", on ? 1 : 0) }
         else if (on && !MixState.isQuiet(1, 0)) MixState.setQuiet(1, 0, true)

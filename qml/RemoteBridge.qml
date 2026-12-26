@@ -13,6 +13,7 @@ Item {
     // The window's Mix bridge: what a press sets off (a hold that just
     // finished, say) is acted on, never dropped.
     property var mixBridge: null
+    property var micState: null        // the tray's EasyMicState
     signal showWindow()
     visible: false
 
@@ -131,7 +132,10 @@ Item {
         if (a.do === "show") { bridge.showWindow(); return "ok" }
         if (a.do === "status") return "ok " + status()
         if (a.do === "mic") {
-            const now = DeviceHub.mute_mics(a.how === "toggle" ? -1 : a.how === "mute" ? 1 : 0)
+            // As the window's button: a mute made on a Mix is undone too.
+            const m = bridge.micState, muted = m !== null && m.there && m.muted
+            const now = DeviceHub.mute_mics(a.how === "toggle" ? (muted ? 0 : -1) : a.how === "mute" ? 1 : 0)
+            if (now === 0 && muted) m.clearMixer()
             // The mute is made in PipeWire: while that doesn't answer, it's
             // remembered and done as soon as it does.
             if (now >= 0 && SoundHub.state === "missing" && bridge.devices.some((d) => !d.demo && (d.kind === "mic" || d.kind === "studio")))

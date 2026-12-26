@@ -265,6 +265,13 @@ pub mod qobject {
         #[qinvokable]
         fn channel_added(self: Pin<&mut SoundHub>, channel: i32, fresh: bool, from: &QString);
 
+        /// Taking these channels away (as the mixer counts them, with commas
+        /// between) while others come `back`: where their apps would be
+        /// heard by others in another setup but aren't now, or -1
+        /// (`Setups::leaks`).
+        #[qinvokable]
+        fn leaks_elsewhere(self: &SoundHub, going: &QString, back: &QString) -> i32;
+
         /// The channel an app like this usually goes to (as the mixer counts
         /// them), or -1 when it isn't one we know.
         #[qinvokable]
@@ -2127,6 +2134,12 @@ impl qobject::SoundHub {
     pub fn forget_apps_of(mut self: Pin<&mut Self>, channel: i32) {
         self.as_mut().rs().saved.apps.retain(|_, c| *c as i32 + 1 != channel);
         self.save();
+    }
+
+    pub fn leaks_elsewhere(&self, going: &QString, back: &QString) -> i32 {
+        let list = |t: &QString| -> Vec<usize> { t.to_string().split(',').filter_map(|c| c.parse().ok()).collect() };
+        let saved = &self.rust().saved;
+        saved.setups.leaks(&saved.mixer, &list(going), &list(back)).map_or(-1, |c| c as i32)
     }
 
     pub fn channel_added(mut self: Pin<&mut Self>, channel: i32, fresh: bool, from: &QString) {
