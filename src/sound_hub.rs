@@ -1243,7 +1243,8 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                 every = every.min(CLIMB_STEP);
             }
             port_before = port_now;
-            if sg::hold_raise(&graph, &mut mix_changes, listen.as_deref()) {
+            let held = sg::hold_raise(&graph, &mut mix_changes, listen.as_deref());
+            if held {
                 // Moving takes PipeWire a moment; look again soon.
                 every = Duration::from_millis(300);
             }
@@ -1282,6 +1283,10 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                     climbs = if levels.is_empty() || levels == last_step { climbs + 1 } else { 0 };
                     last_step = levels;
                     every = if climbs < 20 { CLIMB_STEP } else { every.min(Duration::from_secs(2)) };
+                } else if held {
+                    // Your mix's rise waits for its move, which can take a
+                    // busy PC longer than any climb: it's still to come, in
+                    // steps.
                 } else if since.elapsed() >= CLIMB_FOR {
                     returning.clear();
                     climbing = None;
@@ -3405,7 +3410,8 @@ mod tests {
         jobs.send(nothing_picked(PHONES, 0.8, &[])).unwrap();
         let out = main_out_id(&reports);
         assert!(wait_for(&reports, |r| level(r).is_some_and(|l| (l - 0.8).abs() < 0.01)));
-        state.lock().unwrap().slow_moves = 6;
+        // Longer than a climb is waited for (CLIMB_FOR), on a busy PC.
+        state.lock().unwrap().slow_moves = 12;
         state.lock().unwrap().gone = true;
         jobs.send(nothing_picked(PHONES, 0.8, &[])).unwrap();
         assert!(wait_for(&reports, |r| main_out(r) == Some(vec![SPEAKERS.into()])));
