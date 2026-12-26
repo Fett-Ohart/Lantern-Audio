@@ -139,7 +139,7 @@ Lantern Link app has its own page,
 - **Files as well:** press Send files, or drop them on a paired PC's card, any
   size, straight to that PC and always locked. Nothing is saved until someone
   there presses Save. They go into "Lantern Link" in Downloads or a folder you
-  pick, sound and video go first, and names stay hidden while the PC that gets
+  pick (on the Other PCs page, in Advanced), sound and video go first, and names stay hidden while the PC that gets
   them shows its screen. See [docs/FILES.md](docs/FILES.md).
 - **See how it's doing:** the delay right now and moving bars for each PC.
 - **Locked:** pairing uses SPAKE2, so the code itself never goes over the

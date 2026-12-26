@@ -11,7 +11,7 @@ Column {
     id: f
     property var peer: ({})
     property bool incoming: false
-    // Files dropped anywhere on this go to the PC.
+    // The card: files dropped anywhere on it go to the PC.
     property Item dropOn: null
     property int labelW: 80
     property real roomW: 600
@@ -21,6 +21,11 @@ Column {
     readonly property string pcName: peer.name || qsTr("the other PC")
     readonly property real inX: labelW + 8
     readonly property bool sendingNow: !!files.out && ["looking", "asking", "going"].indexOf(files.out.state) >= 0
+    // The card just moved, because files came, went or ended: a second press
+    // meant for a button that went would hit another one, so for a moment
+    // none on the card count.
+    readonly property bool settling: settle.running
+    Timer { id: settle; interval: 700 }
     // Files can go to it now.
     readonly property bool ready: files.can === true && !sendingNow
     readonly property bool there: incoming ? !!files.into : peer.saved === true && ((peer.here === true && peer.way !== "off") || !!files.out)
@@ -43,13 +48,14 @@ Column {
 
     Connections {
         target: LinkHub
-        function onLive_files_told(id, way, problem) { if (id === f.pid && (way === "in") === f.incoming) f.problem = problem }
+        function onLive_files_told(id, way, problem) { if (id === f.pid && way === (f.incoming ? "in" : "out")) f.problem = problem }
     }
+    MouseArea { objectName: "files:" + f.pid + ":settling" + (f.incoming ? ":in" : ""); parent: f.dropOn; anchors.fill: parent; z: 10; visible: f.dropOn !== null && f.settling }
     DropArea {
         id: drop
         objectName: "files:" + f.pid + ":droparea"
         parent: f.dropOn; anchors.fill: parent
-        enabled: f.dropOn !== null && f.visible && f.ready
+        enabled: f.dropOn !== null && !f.incoming && f.visible && f.files.can === true   // when some are on their way, it says so
         keys: ["text/uri-list"]
         onDropped: (d) => { if (d.hasUrls) { d.accept(Qt.CopyAction); f.send(d.urls) } }
         Rectangle {
@@ -75,7 +81,15 @@ Column {
         // A press meant for what was here a moment ago does nothing.
         property bool fresh: false
         readonly property string key: (s.batch || "") + ":" + (s.state || "") + (s.hidden === true ? ":hidden" : "")
-        onKeyChanged: { fresh = true; freshTimer.restart() }
+        property string was: ":"
+        onKeyChanged: {
+            if (key === was) return
+            was = key
+            fresh = true; freshTimer.restart()
+            settle.restart()
+            // They've arrived: "already on their way" is over too.
+            if (name === "out" && s.state && !runs) f.problem = ""
+        }
         Timer { id: freshTimer; interval: 400; onTriggered: way.fresh = false }
         visible: side !== null && side !== undefined
         width: f.roomW; spacing: 8
@@ -175,7 +189,7 @@ Column {
         Txt { width: f.labelW; height: 36; verticalAlignment: Text.AlignVCenter; text: f.files.out ? "" : qsTr("Files:"); color: f.t.dim; font.pixelSize: 12 }
         PillButton { id: sendBtn; objectName: "files:" + f.pid + (f.incoming ? ":in" : "") + ":send"; about: f.pcName; text: qsTr("Send files..."); onClicked: { f.problem = ""; LinkHub.live_files_pick(f.pid) } }
         Txt { objectName: "files:" + f.pid + (f.incoming ? ":in" : "") + ":drop"; height: 36; verticalAlignment: Text.AlignVCenter; font.pixelSize: 12; color: f.t.dim; text: qsTr("or drop them on this card") }
-        Info { name: "files"; height: 36; text: qsTr("Sends files of any size straight to %1, always locked. The names and sizes go first, for the question there. The files themselves are only sent once someone there presses Save. Sound and video go first, so a big file waits a little for them. To send a folder, pack it into a .zip file.").arg(f.pcName) }
+        Item { width: about.width; height: 36; Info { id: about; anchors.verticalCenter: parent.verticalCenter; name: "files"; text: qsTr("Sends files of any size straight to %1, always locked. The names and sizes go first, for the question there. The files themselves are only sent once someone there presses Save. Sound and video go first, so a big file waits a little for them. To send a folder, pack it into a .zip file.").arg(f.pcName) } }
     }
     Txt {
         objectName: "files:" + f.pid + (f.incoming ? ":in" : "") + ":cant"

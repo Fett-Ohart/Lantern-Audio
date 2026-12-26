@@ -48,7 +48,7 @@ mod video;
 pub use video::{Watched, picture};
 #[path = "link_files.rs"]
 mod files;
-pub use files::{files_folder_from, files_where};
+pub use files::{FilesKept, files_folder_from, files_where};
 
 /// Link between Lantern Audio copies at home. The test listener for the
 /// Lantern Link test app keeps `LINK_PORT` (47800), so both can be on.
@@ -476,6 +476,8 @@ struct LiveState {
     video: video::Video,
     /// Files to and from paired PCs.
     files: files::FilesHere,
+    /// This Link ends only for another one to start at once.
+    coming_back: bool,
     /// A PC paired at home that's looked for over the internet meanwhile
     /// (see look_home_again).
     looked: Option<LinkId>,
@@ -500,11 +502,13 @@ pub struct Start {
     /// folder: that one is `files_folder` ("" for none).
     pub files_to: Option<PathBuf>,
     pub files_folder: String,
+    /// Files that go on from the Link that ran just before.
+    pub files_kept: Option<FilesKept>,
 }
 
 impl Default for Start {
     fn default() -> Start {
-        Start { mutes: Mutes::default(), video: VideoSystem::none(), card_on: true, files_to: None, files_folder: String::new() }
+        Start { mutes: Mutes::default(), video: VideoSystem::none(), card_on: true, files_to: None, files_folder: String::new(), files_kept: None }
     }
 }
 
@@ -1278,6 +1282,10 @@ impl LinkLive {
         link.only_wanted_sound();
         link.set_video_codecs(lantern_video::live::readable());
         link.set_takes_files(true);
+        // This is the one copy with Link's port now.
+        let own = Some(&start.files_folder).filter(|f| !f.is_empty());
+        lantern_link::files::clear_left_over(start.files_to.iter().cloned().chain(own.map(PathBuf::from)).collect());
+        let files = files::FilesHere::new(start.files_to, start.files_folder, start.files_kept, &mut link);
         // (One last seen in another home too, whatever that switch says:
         // nothing goes to its address there while it's off, but it may be at
         // home today.)
@@ -1328,7 +1336,8 @@ impl LinkLive {
             save_soon: None,
             looked: None,
             video,
-            files: files::FilesHere::new(start.files_to, start.files_folder),
+            files,
+            coming_back: false,
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let (st, sp) = (state.clone(), stop.clone());
@@ -1716,8 +1725,12 @@ impl Drop for LinkLive {
             s.video.finish();
             // No half saved file is left behind.
             s.link.take_files().finish();
-            for id in s.saved.iter().map(|p| p.id()).collect::<Vec<_>>() {
-                s.link.set_off(id, true);
+            // One that starts again at once is only silent for a moment, so
+            // files go on.
+            if !s.coming_back {
+                for id in s.saved.iter().map(|p| p.id()).collect::<Vec<_>>() {
+                    s.link.set_off(id, true);
+                }
             }
             s.hearing.clear();
             s.mixes.clear();

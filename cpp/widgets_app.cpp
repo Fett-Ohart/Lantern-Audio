@@ -327,6 +327,8 @@ void lantern_link_pick_files(const char* what_utf8, const char* title_utf8, bool
     d->setFileMode(folder ? QFileDialog::Directory : QFileDialog::ExistingFiles);
     if (folder)
         d->setOption(QFileDialog::ShowDirsOnly);
+    // Only what's on this PC, not a phone or a server in the file manager.
+    d->setSupportedSchemes({ QStringLiteral("file") });
     d->setDirectoryUrl(last.isValid() ? last : QUrl::fromLocalFile(QDir::homePath()));
     const QByteArray what(what_utf8);
     // (Its own signals for picked files differ: Qt 6.4's own window only
