@@ -282,7 +282,7 @@ public:
             { QStringLiteral("WindowId"), 0 },
             { QStringLiteral("IconName"), QString() },
             { QStringLiteral("IconThemePath"), QString() },
-            { QStringLiteral("IconPixmap"), QVariant::fromValue(window_is("trayShowing") ? m_showing : window_is("trayMicMuted") ? m_muted : m_pixmaps) },
+            { QStringLiteral("IconPixmap"), QVariant::fromValue(window_is("trayShowing") ? m_showing : window_is("trayMicOff") ? m_muted : m_pixmaps) },
             { QStringLiteral("OverlayIconName"), QString() },
             { QStringLiteral("OverlayIconPixmap"), QVariant::fromValue(SniPixmaps()) },
             { QStringLiteral("AttentionIconName"), QString() },
@@ -684,7 +684,7 @@ void lantern_tray_attach()
         });
         const QMetaMethod start = mic->metaObject()->method(mic->metaObject()->indexOfSlot("start()"));
         const QMetaObject* about = win->metaObject();
-        for (const char* p : { "trayMicMuted", "trayMicText", "trayShowing", "trayTip" }) {
+        for (const char* p : { "trayMicOff", "trayMicMuted", "trayMicText", "trayShowing", "trayTip" }) {
             const int at = about->indexOfProperty(p);
             if (at >= 0 && about->property(at).hasNotifySignal())
                 QObject::connect(win, about->property(at).notifySignal(), mic, start);

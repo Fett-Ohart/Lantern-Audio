@@ -52,7 +52,7 @@ Flickable {
         if (p.state === "showing") return qsTr("Type this code on that PC")
         if (p.state === "waiting") return qsTr("It shows a code. Type it here.")
         if (p.way === "off") return qsTr("Linked, but both switches are off")
-        if (p.offThere) return qsTr("Switched off on that PC")
+        if (p.offThere) return qsTr("Lantern was closed there, or this PC is switched off there")
         if (p.state === "away" && p.inAnotherHome && l.awayOn !== true) return qsTr("This one is in another home. To reach it, turn on \"Link with a PC in another home\". The button at the bottom takes you there.")
         if (p.silent) return qsTr("Lost it for a moment. Looking for it…")
         if (p.forgot) return qsTr("It's on, but this PC may be switched off or unlinked there. Turn it on there, or link again.")

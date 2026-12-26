@@ -10,6 +10,7 @@ import LanternAudio
 
 Popup {
     id: p
+    property bool really: true         // or only in the mixer
     property string step: "ask"        // ask, turning or failed
     // Unmute it, and whether it's on in the computer's sound by now.
     property var turnOn: () => {}
@@ -56,7 +57,7 @@ Popup {
                 visible: text !== ""
                 width: parent.width; wrapMode: Text.WordWrap; size: 15; color: p.step === "failed" ? Look.c.bad : Look.c.dim
                 text: p.step === "failed" ? qsTr("Lantern couldn't turn it on, so it's still open. Look at the mic in your computer's own sound settings, or try again.")
-                    : p.step === "ask" ? qsTr("If it stays muted, nobody hears you while Lantern is closed.") : ""
+                    : p.step === "ask" ? (p.really ? qsTr("If it stays muted, nobody hears you while Lantern is closed.") : qsTr("If it stays muted, apps that use Lantern's mics don't hear you while Lantern is closed.")) : ""
             }
             Flow {
                 width: parent.width; spacing: Look.px(10)

@@ -235,13 +235,15 @@ ApplicationWindow {
     // (Also a mic that's there but can't be reached: its mute is ours.)
     readonly property bool trayMicThere: trayMic.there
     readonly property bool trayMicMuted: trayMicThere && trayMic.muted
+    // Crossed out only when no program can hear the mic.
+    readonly property bool trayMicOff: trayMicThere && trayMic.really
     readonly property string trayMicText: !trayMicThere ? "" : trayMic.muted ? qsTr("Unmute my mic") : qsTr("Mute my mic")
-    readonly property string trayTip: trayShowing ? linkBar.plain : trayMicMuted ? qsTr("Your mic is muted") : ""
+    readonly property string trayTip: trayShowing ? linkBar.plain : trayMicMuted ? qsTr("Your mic: %1").arg(trayMic.says) : ""
     function trayMuteMic() { if (trayMicThere) trayMic.setMuted(!trayMic.muted) }
     // Muted by Lantern Audio, for friends or for everyone: that stays when it
     // closes, so closing asks (qml/easy/EasyMicClose.qml) and the next start
     // says so (qml/MicStillMuted.qml). Not for pretend gear.
-    property bool pretendGear: settings.demo
+    property bool pretendGear: settings.demo && DeviceHub.real_mic_mute < 0
     readonly property bool micOff: !pretendGear && trayMicThere && (trayMic.nobody || trayMic.chatOnly)
     // Whoever mutes it now knows: only a mute from before is said.
     property bool micWasOn: false
@@ -258,7 +260,7 @@ ApplicationWindow {
         return true
     }
     readonly property alias closingAsk: micClose
-    EasyMicClose { id: micClose; turnOn: window.micOnAgain; onGoOn: { window.micAnswered = true; window.quitApp(); window.micAnswered = window.quitting } }
+    EasyMicClose { id: micClose; really: trayMic.really; turnOn: window.micOnAgain; onGoOn: { window.micAnswered = true; window.quitApp(); window.micAnswered = window.quitting } }
     function trayToggleDemo() { window.setDemo(!settings.demo) }
     property bool quitting: false
     // The welcome tour waits for a window someone can see.
@@ -352,7 +354,7 @@ ApplicationWindow {
         active: window.trayKind === "qt"
         delegate: Platform.SystemTrayIcon {
             visible: true
-            icon.source: window.trayShowing ? "qrc:/qt/qml/LanternAudio/assets/lantern-showing-64.png" : window.trayMicMuted ? "qrc:/qt/qml/LanternAudio/assets/lantern-muted-64.png" : "qrc:/qt/qml/LanternAudio/assets/lantern-64.png"
+            icon.source: window.trayShowing ? "qrc:/qt/qml/LanternAudio/assets/lantern-showing-64.png" : window.trayMicOff ? "qrc:/qt/qml/LanternAudio/assets/lantern-muted-64.png" : "qrc:/qt/qml/LanternAudio/assets/lantern-64.png"
             tooltip: window.trayTip !== "" ? qsTr("Lantern Audio") + ": " + window.trayTip : qsTr("Lantern Audio")
             onActivated: (reason) => {
                 if (reason === Platform.SystemTrayIcon.Trigger || reason === Platform.SystemTrayIcon.DoubleClick) window.toggleFromTray()
@@ -562,7 +564,7 @@ ApplicationWindow {
             id: stillMuted
             objectName: "stillmuted"
             shown: window.micStillMuted && (!window.simple || window.easyPage === 0)
-            friendsOnly: !trayMic.nobody
+            really: trayMic.really
             anchors.left: topBar.left; anchors.right: parent.right; anchors.top: linkBar.bottom
             onTurnOn: window.micOnAgain()
         }

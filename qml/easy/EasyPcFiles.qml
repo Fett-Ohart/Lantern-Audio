@@ -48,9 +48,10 @@ Column {
     Timer { id: settle; interval: 700 }
     MouseArea { objectName: "easyfiles:settling:" + f.way; parent: f.dropOn; anchors.fill: parent; z: 10; visible: f.dropOn !== null && settle.running }
 
+    readonly property string pretend: qsTr("This PC is only pretend, so nothing is sent.")
     function send(urls) {
         const list = Array.from(urls).map(String)
-        if (list.length > 0 && !demo) problem = LinkHub.live_files_send(pid, JSON.stringify(list))
+        if (list.length > 0) problem = demo ? pretend : LinkHub.live_files_send(pid, JSON.stringify(list))
     }
     Connections {
         target: LinkHub
@@ -127,7 +128,7 @@ Column {
     Flow {
         visible: f.ready
         width: parent.width; spacing: Look.px(12)
-        EasyButton { id: pick; objectName: f.incoming ? "" : "easyfiles:send"; text: qsTr("Send files…"); Accessible.description: f.peer.name || ""; onClicked: { f.problem = ""; if (!f.demo) LinkHub.live_files_pick(f.pid) } }
+        EasyButton { id: pick; objectName: f.incoming ? "" : "easyfiles:send"; text: qsTr("Send files…"); Accessible.description: f.peer.name || ""; onClicked: { f.problem = f.demo ? f.pretend : ""; if (!f.demo) LinkHub.live_files_pick(f.pid) } }
         EasyFit { height: Math.max(Look.px(40), implicitHeight); verticalAlignment: Text.AlignVCenter; most: parent.width; wrapMode: Text.WordWrap; size: 14; color: Look.c.dim; text: qsTr("or drop them here. They arrive only if someone there presses Save.") }
     }
     EasyText { objectName: "easyfiles:old"; visible: !f.incoming && f.peer.here === true && f.files.old === true; width: parent.width; wrapMode: Text.WordWrap; size: 14; color: Look.c.dim; text: qsTr("To send it files, update Lantern on that PC.") }

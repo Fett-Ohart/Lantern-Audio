@@ -258,8 +258,10 @@ Item {
             click(find("easymic:hear")); ok("Hear myself", MixState.routed(0, 1) && !MixState.mutedIn(1, "you")); click(find("easymic:hear")); ok("and off", MixState.mutedIn(1, "you") && !MixState.mutedIn(1, "stream"))
             click(find("easymic:mute")); ok("the mic says it's muted", find("easymic:says").text.indexOf("Muted") === 0); click(find("easymic:mute")); ok("and back", find("easymic:says").text.indexOf("Muted") < 0)
             const says = find("easymic:says"), mute = find("easymic:mute")
-            MixState.pressMute(1, 1); ok("a Mix's Stream button on the mic shows", says.text.indexOf("Muted. Nobody") === 0, says.text); click(mute); ok("and one press brings it back", !MixState.mutedIn(1, "stream") && says.text.indexOf("Muted") < 0, says.text)
+            MixState.pressMute(1, 1); ok("a Mix's Stream button on the mic shows", says.text.indexOf("Muted in Lantern.") === 0 && !win.trayMicOff && win.trayMicMuted, says.text); click(mute); ok("and one press brings it back", !MixState.mutedIn(1, "stream") && says.text.indexOf("Muted") < 0, says.text)
             MixState.setQuiet(1, 2, true); ok("muted in voice chat shows", says.text.indexOf("friends") > 0, says.text); click(mute); ok("and is undone", !MixState.isQuiet(1, 2))
+            click(mute); ok("its own mute is for everyone", says.text === "Muted. Nobody hears you." && win.trayMicOff, says.text); click(mute)
+            MixState.setQuiet(0, 2, true); ok("Main Out muted for friends is said", says.text.indexOf("Main Out is muted") === 0, says.text); MixState.setQuiet(0, 2, false)
             click(find("easy:allmute")); all.forceActiveFocus(); const loud = ch(0, "you"); d.key(Qt.Key_Left); ok("turning muted sound down doesn't unmute it", m.allMuted && ch(0, "you") < loud); click(find("easy:allmute")); ok("its button does", !m.allMuted)
             MixState.toggleMute(0, "stream"); ok("a muted stream is said", st.shown(find("easy:nostream"))); m.wakeStream(); ok("and woken", !MixState.mutedIn(0, "stream") && !st.shown(find("easy:nostream")))
             MixState.setQuiet(3, 1, true); ok("muted for the stream alone", !m.hears(3, "stream")); m.setHears(3, "stream", true); ok("and back", m.hears(3, "stream"))
@@ -486,7 +488,7 @@ Item {
             win.quitting = false; win.micAnswered = false; win.trayMuteMic(); win.quitApp(); inAsk("micclose:muted").clicked()
             ok("or it closes and stays muted", ended === 2 && win.quitting && win.micOff)
             win.quitting = false; win.micAnswered = false; win.trayMuteMic(); ok("and on again", !win.micOff)
-            win.ending = () => Qt.exit(0); win.pretendGear = Qt.binding(() => win.saved.demo); win.setDemo(wasDemo); win.trayTestMode = -1
+            win.ending = () => Qt.exit(0); win.pretendGear = Qt.binding(() => win.saved.demo && DeviceHub.real_mic_mute < 0); win.setDemo(wasDemo); win.trayTestMode = -1
         })
     }
 

@@ -8,7 +8,7 @@ import LanternAudio
 Rectangle {
     id: bar
     property bool shown: false
-    property bool friendsOnly: false
+    property bool really: true   // or only in the mixer
     signal turnOn()
     visible: shown
     height: visible ? Math.max(Look.px(52), words.height + Look.px(16)) : 0
@@ -20,7 +20,7 @@ Rectangle {
         objectName: "stillmuted:text"
         anchors.left: pic.right; anchors.leftMargin: 12; anchors.right: on.left; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter
         wrapMode: Text.WordWrap; strong: true
-        text: bar.friendsOnly ? qsTr("Your mic is muted. Your friends in voice chat can't hear you.") : qsTr("Your mic is muted. Nobody can hear you.")
+        text: bar.really ? qsTr("Your mic is muted. Nobody can hear you.") : qsTr("Your mic is muted in Lantern. Apps that use Lantern's mics can't hear you.")
     }
     EasyButton { id: on; objectName: "stillmuted:on"; anchors.right: parent.right; anchors.rightMargin: 18; anchors.verticalCenter: parent.verticalCenter; height: Look.px(38); kind: "main"; icon: "mic"; text: qsTr("Turn my mic on"); onClicked: bar.turnOn() }
 }
