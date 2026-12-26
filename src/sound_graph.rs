@@ -543,6 +543,23 @@ pub trait Tools: Send {
     fn apply(&mut self, c: &Change) -> Result<(), String>;
     /// Restart the user's PipeWire so a new config file is loaded.
     fn restart(&mut self) -> Result<(), String>;
+    /// The same with the mic muted here: it comes back open unless the sound
+    /// system had saved the mute, so it's looked for all the while and muted
+    /// as soon as it's there. Gives up looking `HUSH_FOR` after the restart.
+    fn restart_muted(&mut self) -> Result<(), String> {
+        let done = self.restart();
+        let from = Instant::now();
+        let mut calm = 0;
+        while calm < HUSH_CALM && from.elapsed() < HUSH_FOR {
+            let was = self.dump().map(|t| parse(&t)).unwrap_or_default();
+            for c in plan_mic_mute(&was, true, false) {
+                let _ = self.apply(&c);
+            }
+            calm = still_calm(&was, calm);
+            std::thread::sleep(HUSH_STEP);
+        }
+        done
+    }
     /// Tell the channel extras' helper what to do, starting or stopping it
     /// as needed (src/fx_engine.rs).
     fn extras(&mut self, orders: &crate::fx::Orders) -> Result<(), String>;
@@ -1871,6 +1888,18 @@ pub fn beacn_mics(g: &Graph) -> impl Iterator<Item = &Node> {
     })
 }
 
+/// How long and how often a muted mic is looked for after a restart of the
+/// sound, and the looks in a row that must find it there and muted. (The
+/// sound system sets a device up in a few steps, so one isn't enough.)
+const HUSH_FOR: Duration = Duration::from_secs(3);
+const HUSH_STEP: Duration = Duration::from_millis(30);
+const HUSH_CALM: u32 = 10;
+
+fn still_calm(g: &Graph, before: u32) -> u32 {
+    let there = beacn_mics(g).next().is_some();
+    if there && plan_mic_mute(g, true, false).is_empty() { before + 1 } else { 0 }
+}
+
 /// "Mute the mic": every Beacn mic is kept muted in PipeWire while it's on
 /// (a mic plugged in again is muted again), so nothing of the voice reaches
 /// the computer, Lantern's own mic routes included. Turning it off unmutes
@@ -2119,6 +2148,32 @@ impl Tools for Real {
         // pipewire-pulse isn't on every computer; restart it if it's there.
         let _ = run("systemctl", &["--user", "try-restart", "pipewire-pulse.service"], Duration::from_secs(20));
         Ok(())
+    }
+    fn restart_muted(&mut self) -> Result<(), String> {
+        // Beside the restart, not after it: the mic is back before the last
+        // service is.
+        let over = std::sync::Mutex::new(None::<Instant>);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let mut calm = 0;
+                loop {
+                    let g = run("pw-dump", &[], Duration::from_secs(2)).map(|t| parse(&t)).unwrap_or_default();
+                    for c in plan_mic_mute(&g, true, false) {
+                        let _ = apply(&c);
+                    }
+                    // (Before the restart is over, it may still be the old one.)
+                    let over = *over.lock().unwrap_or_else(|p| p.into_inner());
+                    calm = if over.is_some() { still_calm(&g, calm) } else { 0 };
+                    if calm >= HUSH_CALM || over.is_some_and(|t| t.elapsed() > HUSH_FOR) {
+                        return;
+                    }
+                    std::thread::sleep(HUSH_STEP);
+                }
+            });
+            let done = self.restart();
+            *over.lock().unwrap_or_else(|p| p.into_inner()) = Some(Instant::now());
+            done
+        })
     }
     fn fade(&mut self, fades: &[Fade]) -> Vec<u32> {
         std::thread::scope(|s| {
@@ -3227,7 +3282,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_person_starts_with_the_basics_and_everyone_else_keeps_theirs() {
+    fn a_new_person_starts_with_the_basics_and_so_does_an_unused_old_mixer() {
         let dir = std::env::temp_dir().join(format!("lantern-new-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (file, conf) = (dir.join("sound.json"), dir.join("devices.conf"));
@@ -3236,12 +3291,12 @@ mod tests {
         assert_eq!(here(&new), ["Main Out", "System", "Mic", "Game"]);
         assert_eq!(new.deck[..4], [0, 6, 1, 5], "the four knobs of a Mix");
         assert_eq!(Mixer::from_json(&new.to_json()), new);
-        // Sound devices of ours, or settings from before: nothing goes.
+        // Sound devices of ours but no settings: nobody knows what was used.
         std::fs::write(&conf, "").unwrap();
         assert_eq!(here(&load_or_new(&file, Some(&conf)).mixer).len(), 9);
         std::fs::remove_file(&conf).unwrap();
         std::fs::write(&file, r#"{"mixer":{"names":["Main Out"]}}"#).unwrap();
-        assert_eq!(here(&load_or_new(&file, Some(&conf)).mixer), ["Main Out", "System", "Mic", "Chat", "Music", "Browser", "Game", "Extra 1", "Extra 2"]);
+        assert_eq!(here(&load_or_new(&file, Some(&conf)).mixer), ["Main Out", "System", "Mic", "Game"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
