@@ -149,6 +149,10 @@ fn mine() -> Result<(), String> {
             let _ = sg::store(&path, &saved);
         }
     }
+    // (Never unmuted by itself: that would put a mic live.)
+    if sg::sound_path().filter(|p| p.exists()).is_some_and(|p| sg::load(&p).mic_muted) {
+        println!("Your Beacn mic is still muted, the way you left it. You can unmute it in your computer's sound settings.");
+    }
     crate::app_settings::ask_about_sound_again();
     crate::pw_config::remove_at(&file).map_err(|e| e.to_string())?;
     // (Everything is put back by now; without the restart it's heard at the

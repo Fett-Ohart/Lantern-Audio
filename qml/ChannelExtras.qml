@@ -111,6 +111,7 @@ Panel {
                 help: qsTr("Takes fans, hiss and keyboard noise out of a voice, like a friend's in a voice chat. Only for channels with just voices: it takes music and game sounds for noise. It plays this channel a little later than the other extras do. That extra bit stays after you turn it off, until Lantern Audio opens again."); helpName: "clean"
                 onToggled: (on) => MixState.setFx(box.chan, "clean", on)
             }
+            Txt { objectName: "fx:cleannote"; width: 300; wrapMode: Text.WordWrap; font.pixelSize: 11; color: box.t.dim; text: qsTr("Only for voices, like a call. Music and videos sound broken with it.") }
             Toggle {
                 objectName: "fx:gate"
                 label: qsTr("Noise gate"); checked: box.f.gate

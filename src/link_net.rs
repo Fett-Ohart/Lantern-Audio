@@ -507,7 +507,7 @@ impl LinkNet {
         if text.is_empty() {
             return Err(LinkError::Io("No address typed.".into()));
         }
-        self.with(|s| s.note = format!("Looking up \"{text}\"..."));
+        self.with(|s| s.note = format!("Looking up \"{text}\"…"));
         // Held weakly, so a slow lookup never keeps the port open after
         // "Let the test app connect" is turned off.
         let state = Arc::downgrade(&self.state);

@@ -19,6 +19,8 @@ Flickable {
     signal minimizeActionPicked(string action)
     signal startInTrayPicked(bool on)
     property bool startAtLogin: false
+    property bool lightsOut: false
+    signal lightsOutPicked(bool on)
     property string loginError: ""
     signal startAtLoginPicked(bool on)
     property bool ownTitleBar: true
@@ -337,9 +339,9 @@ Flickable {
         Row {
             visible: SoundHub.enabled && SoundHub.state === "on"; spacing: 10
             PillButton { objectName: "testsound"; text: qsTr("Play a test sound"); onClicked: SoundHub.test_sound(6) }
-            PillButton { objectName: "putback"; text: qsTr("Put my sound back"); onClicked: SoundHub.put_back() }
+            PillButton { objectName: "putback"; text: qsTr("Put my sound back"); onClicked: { SoundHub.put_back(); if (page.startAtLogin) page.startAtLoginPicked(false) } }
             Info { name: "putback"; anchors.verticalCenter: parent.verticalCenter
-                text: qsTr("Takes Lantern Audio's channels away and gives your sound back to the output it had before. Your sound stops for a second or two. Your mixer settings stay, for if you switch the channels on again. Removing the installed package does this by itself. If you use the AppImage, press this before you delete it.") }
+                text: qsTr("Takes Lantern Audio's channels away and gives your sound back to the output it had before. Your sound stops for a second or two. Your mixer settings stay, for if you switch the channels on again. Lantern Audio also stops starting with your computer; you can switch that on again on this page. Removing the installed package does this by itself. If you use the AppImage, press this before you delete it.") }
         }
         Rectangle {
             objectName: "soundrestart"
@@ -403,6 +405,25 @@ Flickable {
                 text: qsTr("Automatic runs your computer's sound at 96 kHz while a Beacn Studio's second port is plugged in, because its sound stops at other rates. Otherwise your computer picks, usually 48 kHz. It changes at once, with no restart.")
             }
         }
+        Item { width: 1; height: 6 }
+        // Light rings off at closing (src/lights_out.rs).
+        Row {
+            spacing: 8
+            width: parent.width
+            Toggle {
+                objectName: "lightsout"
+                anchors.verticalCenter: parent.verticalCenter
+                label: qsTr("Turn the light ring off when Lantern Audio closes")
+                checked: page.lightsOut
+                onToggled: (on) => page.lightsOutPicked(on)
+            }
+            Info {
+                name: "lightsout"; anchors.verticalCenter: parent.verticalCenter
+                text: qsTr("For a Beacn Mic or Studio. When you quit Lantern Audio or log out, their light rings go dark. Your profile keeps their brightness, so the lights come back when Lantern Audio starts again.")
+            }
+        }
+        Item { width: 1; height: 6 }
+        SetupPanel { objectName: "setups"; width: Math.min(parent.width, 420) }
         Txt {
             objectName: "soundproblem"
             visible: SoundHub.problem !== ""

@@ -157,7 +157,7 @@ Item {
             Section {
                 id: startSec
                 visible: startPanel.points.length > 0
-                title: qsTr("Start again"); experimental: true
+                title: qsTr("Start again")
                 help: qsTr("Lantern's suggestion sets the whole voice part of your mic in one press: gain, equaliser, noise gate, noise removal, compressor and effects. It leaves your lights, headphones and mute as they are. Not a factory reset: only Beacn knows what a brand-new mic holds.")
                 width: implicitWidth; height: Math.max(implicitHeight, voiceFlow.topHeight)
                 StartPanel { id: startPanel; width: 300 }

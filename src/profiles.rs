@@ -348,6 +348,22 @@ pub(crate) fn set_aside(path: &Path) -> bool {
         .is_some_and(|aside| std::fs::rename(path, aside).is_ok())
 }
 
+/// A settings file's contents; None when there's none yet. One that can't be
+/// read is kept beside the new one ([`set_aside`]), never saved over.
+pub(crate) fn read_kept(path: &Path) -> Option<Value> {
+    let read = match std::fs::read_to_string(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Ok(t) if t.is_empty() => return None,
+        Ok(t) => serde_json::from_str(&t).ok(),
+        Err(_) => None,
+    };
+    if read.is_none() {
+        log::warn!("a settings file couldn't be read; starting with a fresh one and keeping the old one beside it");
+        set_aside(path);
+    }
+    read
+}
+
 /// Write a file all at once: to a temporary file beside it, then renamed
 /// over the old one, so a crash never leaves half a file.
 fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {

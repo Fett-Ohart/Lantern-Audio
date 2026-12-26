@@ -50,14 +50,15 @@ const SHARED: &[(&str, f64)] = &[
     ("deesser.amount", 20.0),
     ("exciter.on", 0.0),
     ("bass.on", 0.0),
+    ("subwoofer.on", 0.0),
     ("suppressor.on", 1.0),
 ];
 
 /// For a Mic. A Studio takes any microphone, so no set of numbers suits it.
 static MIC: [StartPoint; 1] = [
     // Gain, threshold, make-up and noise removal were found by ear and by
-    // measuring on a real Mic, Dec 25 2026. The whole set together, with the
-    // shared part above, hasn't been on a real Mic yet.
+    // measuring on a real Mic, Dec 25 2026. The whole set and its Undo
+    // were tried on that Mic the same evening.
     StartPoint {
         code: "lantern",
         label: "Lantern's suggestion",

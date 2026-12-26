@@ -9,8 +9,6 @@ import LanternAudio
 Flickable {
     id: page
     property bool demo: false
-    property bool lightsOut: false
-    signal lightsOutPicked(bool on)
     signal openPage(int number)
     readonly property var t: Theme.c
     contentHeight: col.height + 40; clip: true
@@ -19,8 +17,8 @@ Flickable {
         [qsTr("Channel extras"), qsTr("An EQ, a noise gate, quieter while you talk, surround for headphones and a second input, for each channel. Works with any headphones."), 2, "channel"],
         [qsTr("Tuned to your ears"), qsTr("A short listening test for the headphones plugged into a Beacn Mic or Studio."), 4, "ears"],
         [qsTr("Second port"), qsTr("A second computer, console or phone on a Beacn Studio."), 4, "port"],
-        [qsTr("Record channels, instant replay and sound pads"), qsTr("Each channel in its own file, the last few minutes saved, and sounds on a button."), 8, "record"],
-        [qsTr("Start again, consoles and phones"), qsTr("A whole new setup for your voice in one press, and a mode for devices that can't install Beacn's driver."), 3, "mic"],
+        [qsTr("Sound buttons"), qsTr("Eight sounds of your own on buttons, and a bleep to cover a word."), 8, "record"],
+        [qsTr("Consoles and phones"), qsTr("A mode for devices that can't install Beacn's driver."), 3, "mic"],
         [qsTr("Mix and Mix Create"), qsTr("Their knobs, buttons and screen."), 1, "mix"]
     ]
 
@@ -32,10 +30,6 @@ Flickable {
             objectName: "experimentalabout"
             width: parent.width; wrapMode: Text.WordWrap; color: page.t.dim
             text: qsTr("These work in our tests, but nobody has tried them enough on real gear yet. They may act up. You can use them, leave them off, or tell us how they did with a bug report from Settings.")
-        }
-        Panel {
-            width: parent.width; height: setCol.height + 32
-            SetupPanel { id: setCol; objectName: "setups"; x: 16; y: 16; width: Math.min(parent.width - 32, 320) }
         }
         Panel {
             visible: SoundHub.enabled
@@ -136,27 +130,6 @@ Flickable {
                         name: "wake"; anchors.verticalCenter: parent.verticalCenter
                         text: qsTr("Some devices forget their settings while a computer sleeps. Lantern Audio puts your profile back on a device that forgot it. If the headphones come back quieter than your profile (you turned them down on the device, say), they stay that way. If they come back at the device's factory volume, or louder than your profile, your profile's volume goes back on. Headphones come back up a little at a time, phantom power asks first, and a Mix gets its screen and lights again. You only hear about it if something couldn't be put back.")
                     }
-                }
-                // Light rings off at closing (src/lights_out.rs).
-                Row {
-                    spacing: 8
-                    width: parent.width
-                    Toggle {
-                        objectName: "lightsout"
-                        anchors.verticalCenter: parent.verticalCenter
-                        label: qsTr("Turn the light ring off when Lantern Audio closes")
-                        checked: page.lightsOut
-                        onToggled: (on) => page.lightsOutPicked(on)
-                    }
-                    Info {
-                        name: "lightsout"; anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("For a Beacn Mic or Studio. When you quit Lantern Audio or log out, their light rings go dark. Your profile keeps their brightness, so the lights come back when Lantern Audio starts again. Nothing changes while firmware is being updated or backed up.")
-                    }
-                }
-                Txt {
-                    objectName: "lightsoutnote"
-                    width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.faint
-                    text: qsTr("Not tried on real gear yet. If the lights stay on or don't come back, a bug report helps.")
                 }
             }
         }

@@ -69,13 +69,15 @@ Linux.
 - **Your own channels and inputs:** take channels off the mixer and bring them
   back, and play a capture card or a second mic into one.
 - **Recording and sounds:** each channel into its own sound file, an instant
-  replay of the last seconds, eight sound buttons, and a bleep to cover a
+  replay of the last 30 seconds to 5 minutes, eight sound buttons, and a bleep to cover a
   word. Nothing records until you turn it on, it shows on every page while
   it's on, and recordings stay on your computer.
 - **A bug report you can read first:** it's only ever copied by you, never
   sent, and leaves out serial numbers, addresses and names.
 
-These extras are tested with simulated devices, not on real Beacn gear yet.
+Of these extras, "Keep my mic's level", mixer setups, recording and the instant
+replay have been tried on a real PC with a real Beacn Mic. The others are mostly
+tested with simulated devices and a test sound system.
 
 **Picking this up or building it?** [STATUS.md](STATUS.md) says what works,
 what's broken, what's next and how to build it.
@@ -173,7 +175,7 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   gate, compressor, de-esser and more) and lighting. "Hear yourself"
   records up to 10 seconds of your mic and plays it back on
   your computer's sound, or on the output you pick; the recording stays in memory, is never saved or
-  sent, and is wiped when you leave the page. "Start again" (experimental)
+  sent, and is wiped when you leave the page. "Start again"
   sets the whole voice part in one press, with an undo. "Keep the lights on"
   keeps listening to your mic so its lights don't go off; it's off until you
   turn it on, and nothing it hears is kept.
@@ -269,9 +271,9 @@ devices for all four models:
    (done).
 6. **Meters** from the real sound (done).
 7. **Lantern Link with real sound** and proper encrypted pairing (mostly
-   done: the lock, finding PCs at home, two-way sound, a clearer test screen
-   and a real home test; still to come: trying two-way sound between two
-   real PCs).
+   done: the lock, finding PCs at home, two-way sound, a clearer test screen,
+   a real home test, and two-way sound between a Linux PC and a Windows laptop;
+   still to come: a try between two real homes).
 8. **Packages** that set up device access for you, so nobody needs a
    terminal (mostly done: a .deb and a one-file AppImage with Qt inside both
    build and check out, Arch and Fedora files are written, and when your
@@ -281,9 +283,7 @@ devices for all four models:
    own updater). See
    [packaging/README.md](packaging/README.md).
 
-Also planned: an optional mic mute hotkey (off by default), a privacy-safe
-bug report button for the whole app (Lantern Link has one already), SteamOS Gaming Mode support, two of the
-same device at once and translations.
+Also planned: SteamOS Gaming Mode support and translations.
 
 The app doesn't back up or update firmware, and Beacn's firmware files are
 never shipped here.
@@ -296,7 +296,7 @@ never shipped here.
   and Mix Create have been tested as simulated devices only.
   Still to check on real gear: everything about the Mix and Mix Create's
   knobs, buttons, screen and lights, the headphone "fx" and "Deep bass" settings,
-  the headphone EQ on firmware 1.3.0.0, the listening test, "Hear yourself",
+  the headphone EQ on firmware 1.3.0.0, the listening test,
   and whether your desktop shows its
   "microphone in use" sign while the meters are on screen.
 - **The first time you turn on a channel extra or the stream limiter**, and
@@ -311,8 +311,8 @@ never shipped here.
   gains nothing from it and can come out a little quieter, so keep it for
   games with 5.1 or 7.1.
 - **"Also plays an input"** may not offer a virtual mic made by another app.
-- **Lantern Link's newest repairs aren't tried between two real PCs yet.**
-  They're tested between two copies of Lantern Audio on one PC.
+- **On a Mic or Studio with firmware older than 1.3.0,** moving "Low boost"
+  and "Deep bass" may change the sound only a little.
 - **"Your mix" sent over Link is taken before the Main Out fader and mute,**
   so turning down or muting Main Out doesn't change what the other PC hears.
   This is on purpose for now, but it may surprise you.
@@ -454,7 +454,9 @@ A few ground rules:
   (needs `dbus-run-session`, `xvfb-run` and the Python `dbus-next` package;
   skipped with a note if they're missing).
 
-One more check is run by hand, with `sh tests/pipewire_check.sh`. It starts
+Two more checks are run by hand. `sh tests/guard_check.sh` unplugs and
+replugs pretend headphones and checks that sound moves over quietly and comes
+back (needs WirePlumber 0.4). The other is `sh tests/pipewire_check.sh`. It starts
 a private PipeWire with pretend sound cards, loads Lantern's sound devices
 and checks what the desktop sees, that routing, faders, apps and the default
 output change live, and that the meters hear a test tone in the right

@@ -597,6 +597,8 @@ ApplicationWindow {
                 minimizeAction: settings.minimize_action
                 startInTray: settings.start_in_tray
                 startAtLogin: settings.start_at_login
+                lightsOut: settings.lights_out
+                onLightsOutPicked: (on) => { settings.lights_out = on; settings.save(); DeviceHub.set_lights_out(on) }
                 onStartAtLoginPicked: (on) => { loginError = settings.set_login_start(on) }
                 trayWorks: window.trayWorks
                 onCloseActionPicked: (a) => { settings.close_action = a; settings.save() }
@@ -627,8 +629,6 @@ ApplicationWindow {
                 objectName: "experimentalpage"
                 anchors.fill: parent; visible: window.page === 9
                 demo: settings.demo
-                lightsOut: settings.lights_out
-                onLightsOutPicked: (on) => { settings.lights_out = on; settings.save(); DeviceHub.set_lights_out(on) }
                 onOpenPage: (n) => { window.page = n }
             }
 

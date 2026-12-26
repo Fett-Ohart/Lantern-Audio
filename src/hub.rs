@@ -1770,6 +1770,8 @@ impl Hub {
         let mut keys = self.eq_keys(id, which);
         if which == For::Headphones {
             keys.extend(TUNING_KEYS);
+            // Whether both ears share it is part of what was there.
+            keys.push(hearing::LINKED);
         }
         let own = keys.into_iter().filter_map(|k| Some((k.to_string(), self.aim(id, k)?))).collect();
         self.eq_before.insert((id.to_string(), which), own);
@@ -1957,6 +1959,8 @@ impl Hub {
             let (low, high) = (get(TUNING_KEYS[1]), get(TUNING_KEYS[2]));
             self.use_tuning(&dev, 0, low, high);
         }
+        // Undo must not bring the deleted test's boosts back.
+        self.eq_before.retain(|_, own| !own.iter().any(|(k, v)| k == TUNING_KEYS[0] && *v == tuning as f64));
         self.tunings_mut(id).forget(tuning);
         Ok(())
     }
@@ -5599,6 +5603,32 @@ mod tests {
         let_rise(&mut h);
         assert_eq!(h.read(id, "headphones.eq.left.band4.freq"), Ok(700.0));
         assert_eq!(h.read(id, "headphones.tuning"), Ok(0.0), "and the tuning is off");
+    }
+
+    #[test]
+    fn undoing_an_eq_brings_the_shared_ears_back_and_never_a_deleted_test() {
+        let id = "usb:1-1";
+        let mut h = mic_hub();
+        let t = h.tunings_mut(id).add("Me", uneven_ears(), 1, 77).unwrap();
+        // The person's own EQ, not a ready-made one.
+        h.write(id, &hearing::ear_key(true, 1, "gain"), 2.0).unwrap();
+        assert!(h.link_ears(id, true));
+        let_rise(&mut h);
+        let own = all_gains(&h);
+        assert!(h.use_tuning(id, t, 100.0, 100.0));
+        let_rise(&mut h);
+        assert_eq!(h.read(id, hearing::LINKED), Ok(0.0));
+        assert!(h.undo_eq(id, For::Headphones));
+        let_rise(&mut h);
+        assert_eq!((h.read(id, hearing::LINKED), all_gains(&h)), (Ok(1.0), own), "one EQ for both ears again");
+        // Deleted: Undo has nothing of it to bring back.
+        assert!(h.use_tuning(id, t, 100.0, 100.0));
+        let_rise(&mut h);
+        h.delete_tuning(id, t).unwrap();
+        let_rise(&mut h);
+        h.undo_eq(id, For::Headphones);
+        let_rise(&mut h);
+        assert_eq!(h.read(id, "headphones.tuning"), Ok(0.0));
     }
 
     #[test]
