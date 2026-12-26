@@ -490,7 +490,7 @@ A few ground rules:
   (needs `dbus-run-session`, `xvfb-run` and the Python `dbus-next` package;
   skipped with a note if they're missing).
 
-Three more checks are run by hand. `sh tests/guard_check.sh` unplugs and
+Four more checks are run by hand. `sh tests/guard_check.sh` unplugs and
 replugs pretend headphones and checks that sound moves over quietly and comes
 back (needs WirePlumber 0.4). The second is `sh tests/pipewire_check.sh`. It starts
 a private PipeWire with pretend sound cards, loads Lantern's sound devices
@@ -500,7 +500,9 @@ channel (needs `pipewire`, `wireplumber`, `pipewire-pulse` and `pactl`; it
 never touches your own sound). The third,
 `sh tests/goes_first_check.sh`, checks
 that sound goes before other work even where the desktop's portal refuses it
-(needs root, in a container say).
+(needs root, in a container say). The fourth, `sh tests/apt_source_check.sh`,
+tries Lantern's own package source with stand-in packages (see
+[packaging/apt](packaging/apt/README.md)).
 
 ## License
 

@@ -107,6 +107,9 @@ if [ "$1" = remove ] && [ -x /usr/bin/lantern-audio ]; then
     /usr/bin/lantern-audio put-back everyone || true
 fi
 POST
+# Its updates come through the computer's own Update Manager.
+sh "$here/packaging/apt/apt-source.sh" add >> "$root/DEBIAN/postinst"
+sh "$here/packaging/apt/apt-source.sh" remove >> "$root/DEBIAN/postrm"
 chmod 755 "$root/DEBIAN/postinst" "$root/DEBIAN/postrm" "$root/DEBIAN/prerm"
 
 mkdir -p "$out"
