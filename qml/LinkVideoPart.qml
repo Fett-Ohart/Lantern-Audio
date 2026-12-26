@@ -117,7 +117,7 @@ Column {
         width: v.roomW; spacing: 8
         Flow {
             width: parent.width; spacing: 8
-            Txt { width: v.labelW; height: 36; verticalAlignment: Text.AlignVCenter; text: qsTr("Video"); color: v.t.dim }
+            Txt { width: v.labelW; height: 36; verticalAlignment: Text.AlignVCenter; text: qsTr("Video:"); color: v.t.dim }
             Txt {
                 objectName: "video:" + v.pid + ":offer"
                 height: 36; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight
@@ -146,7 +146,7 @@ Column {
     Flow {
         visible: v.video.can === true && v.out === ""
         width: v.roomW; spacing: 8
-        Txt { width: v.labelW; height: 36; verticalAlignment: Text.AlignVCenter; text: v.offered !== "" ? "" : qsTr("Video"); color: v.t.dim }
+        Txt { width: v.labelW; height: 36; verticalAlignment: Text.AlignVCenter; text: v.offered !== "" ? "" : qsTr("Video:"); color: v.t.dim }
         Choice {
             id: kinds
             name: "video:" + v.pid
@@ -226,7 +226,7 @@ Column {
         objectName: "video:" + v.pid + ":showing"
         visible: v.out !== ""
         width: v.roomW; spacing: 8
-        Txt { width: v.labelW; height: 36; verticalAlignment: Text.AlignVCenter; text: v.offered !== "" ? "" : qsTr("Video"); color: v.t.dim }
+        Txt { width: v.labelW; height: 36; verticalAlignment: Text.AlignVCenter; text: v.offered !== "" ? "" : qsTr("Video:"); color: v.t.dim }
         Item { width: 10; height: 36; Rectangle { width: 10; height: 10; radius: 5; color: v.t.danger; anchors.verticalCenter: parent.verticalCenter } }
         Txt {
             objectName: "video:" + v.pid + ":state"
@@ -259,7 +259,7 @@ Column {
         x: v.inX; width: v.roomW - x; spacing: 8
         Row {
             spacing: 8
-            Txt { width: 64; text: qsTr("Best for"); color: v.t.dim; anchors.verticalCenter: parent.verticalCenter }
+            Txt { width: 64; text: qsTr("Best for:"); color: v.t.dim; anchors.verticalCenter: parent.verticalCenter }
             Choice {
                 name: "videofor:" + v.pid
                 options: [["motion", qsTr("Games and video")], ["sharp", qsTr("Text and desktop")]]
@@ -270,7 +270,7 @@ Column {
         }
         Row {
             spacing: 8
-            Txt { width: 64; text: qsTr("Size"); color: v.t.dim; anchors.verticalCenter: parent.verticalCenter }
+            Txt { width: 64; text: qsTr("Size:"); color: v.t.dim; anchors.verticalCenter: parent.verticalCenter }
             Choice {
                 name: "videosize:" + v.pid
                 options: [["720", qsTr("720p")], ["1080", qsTr("1080p")], ["1440", qsTr("1440p")], ["2160", qsTr("4K")]]
@@ -287,7 +287,7 @@ Column {
         }
         Row {
             spacing: 8
-            Txt { width: 64; text: qsTr("Speed"); color: v.t.dim; anchors.verticalCenter: parent.verticalCenter }
+            Txt { width: 64; text: qsTr("Speed:"); color: v.t.dim; anchors.verticalCenter: parent.verticalCenter }
             Choice {
                 name: "videorate:" + v.pid
                 options: [["30", qsTr("30 a second")], ["60", qsTr("60 a second")]]

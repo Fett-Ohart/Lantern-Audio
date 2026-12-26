@@ -16,9 +16,9 @@ familiar.
 > many PCs. If that happened to you, the 0.1.1 page says how to get your sound
 > back.
 
-It comes with **Lantern Link**, our own product for sending sound privately
-between your PCs, built right into the app with nothing extra to install on
-Linux.
+It comes with **Lantern Link**, our own product for sending sound and video
+privately between your PCs, built right into the app with nothing extra to
+install on Linux.
 
 > **Unofficial.** Lantern Audio is an independent project. It is not made by,
 > approved by or affiliated with Beacn. "Beacn" is only used to say which
@@ -101,7 +101,7 @@ what's broken, what's next and how to build it.
 
 ## Lantern Link
 
-Lantern Link is its own product: a private, locked way to send sound between
+Lantern Link is its own product: a private, locked way to send sound and video between
 your PCs, for example from the PC with your Beacn gear to a streaming PC, and
 back the other way too. It's made for Lantern Audio and comes built into it.
 It's also designed to work on its own for other uses: the standalone
@@ -130,6 +130,11 @@ Lantern Link app is being built in its own repo,
 - **Careful with your ears:** if what arrives is suddenly much louder than
   before, it comes up over a second or so instead of all at once, and Lantern
   Link stops playing it if it stays far too loud. One press plays it again.
+- **Video too:** show a screen, one window or a camera to a paired PC. Nothing
+  is sent until you press Start showing and someone there presses Watch. A red
+  bar and a red dot on the tray icon show the whole time it's on, and video is
+  always locked. What another PC shows opens in a window of its own, and OBS
+  can use it like a camera. See [docs/VIDEO.md](docs/VIDEO.md).
 - **See how it's doing:** the delay right now and moving bars for each PC.
 - **Locked:** pairing uses SPAKE2, so the code itself never goes over the
   network, and Noise to swap and pin the two PCs' keys. The sound is
@@ -148,6 +153,10 @@ locked test sound over Wi-Fi to a Linux Mint laptop for 4.6 minutes. All
 Lantern Audio and a Windows laptop with the Lantern Link app found each other,
 paired, and sent music over Wi-Fi. That try also showed what needed repair,
 and those repairs are in this version, tested on one PC so far.
+On Dec 26 2026 the standalone Lantern Link app showed screens between that
+Linux PC and that Windows laptop, both ways, up to 1080p at 60 pictures a
+second, and also over the internet. Lantern Audio uses the same video parts.
+Not tried yet: packing video on a real graphics card.
 
 **Windows:** the standalone Lantern Link app has its own early test builds
 for Windows, on
@@ -223,7 +232,7 @@ All screenshots are taken in demo mode, with pretend apps and gear.
 - **Plain help:** settings most people won't know, like the noise gate or
   "Lock the sound", have a small (?) beside them. Point at it, click or tap
   it, or reach it with Tab to read a short explanation.
-- **Lantern Link:** send sound to your other PCs and back, as described
+- **Lantern Link:** send sound and video to your other PCs and back, as described
   above. It also has a demo with pretend PCs, and a test with the Lantern
   Link test app on a PC somewhere else.
 - **Devices:** connected gear shows up by itself when you plug it in, with
@@ -407,6 +416,11 @@ The meters also need PipeWire's development files when building
 `pipewire` on Arch). Without them it still builds and runs, with still
 meters. The app opens PipeWire when it runs, so it also starts on a computer
 without it.
+
+Lantern Link's video is built from the copies in `crates`, which also takes a
+C compiler, make, perl and nasm. With VA-API's development files, 2.20 or newer
+(`libva-dev`, `libva-devel` or `libva`), it can pack video on AMD and Intel
+graphics cards; without them the processor does it.
 
 If a device is found but can't be opened, see `packaging/udev/README.md`.
 
