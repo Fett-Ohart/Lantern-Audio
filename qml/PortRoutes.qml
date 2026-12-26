@@ -41,7 +41,7 @@ Column {
         color: box.routes.echo || box.routes.rate === 48000 ? box.t.danger : box.t.dim
         visible: text !== ""
         text: box.routes.found && box.routes.rate === 48000 ? qsTr("Sample rate is set to 48 kHz in Settings, so the second port's sound may stop. Automatic or 96 kHz there fixes it.")
-              : SoundHub.state !== "on" ? qsTr("Sending and playing the second port's sound works once Sound devices is on in Settings.")
+              : SoundHub.state !== "on" ? qsTr("Sending and playing the second port's sound works once Lantern Audio's channels are added to your sound settings. You can do that in Settings.")
               : !box.routes.found ? qsTr("Your computer's sound settings don't show the Studio's second port yet. Pick the Studio's \"Link\" profile in your sound settings (older Linux versions don't have it).")
               : box.routes.echo ? qsTr("The channel the second port plays in is ticked for the mix you send to it, so the second computer hears itself. Take it out under Who hears what, or pick another channel or mix.")
               : ""

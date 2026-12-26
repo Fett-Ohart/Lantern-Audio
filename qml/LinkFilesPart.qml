@@ -189,7 +189,7 @@ Column {
         Txt { width: f.labelW; height: 36; verticalAlignment: Text.AlignVCenter; text: f.files.out ? "" : qsTr("Files:"); color: f.t.dim; font.pixelSize: 12 }
         PillButton { id: sendBtn; objectName: "files:" + f.pid + (f.incoming ? ":in" : "") + ":send"; about: f.pcName; text: qsTr("Send files..."); onClicked: { f.problem = ""; LinkHub.live_files_pick(f.pid) } }
         Txt { objectName: "files:" + f.pid + (f.incoming ? ":in" : "") + ":drop"; height: 36; verticalAlignment: Text.AlignVCenter; font.pixelSize: 12; color: f.t.dim; text: qsTr("or drop them on this card") }
-        Item { width: about.width; height: 36; Info { id: about; anchors.verticalCenter: parent.verticalCenter; name: "files"; text: qsTr("Sends files of any size straight to %1, always locked. Nothing is sent until someone there presses Save. Sound and video go first, so a big file waits a little for them. To send a folder, pack it into a .zip file.").arg(f.pcName) } }
+        Item { width: about.width; height: 36; Info { id: about; anchors.verticalCenter: parent.verticalCenter; name: "files"; text: qsTr("Sends files of any size straight to %1, always locked. The names and sizes go first, for the question there. The files themselves are only sent once someone there presses Save. Sound and video go first, so a big file waits a little for them. To send a folder, pack it into a .zip file.").arg(f.pcName) } }
     }
     Txt {
         objectName: "files:" + f.pid + (f.incoming ? ":in" : "") + ":cant"

@@ -169,7 +169,7 @@ Flickable {
         EasyCard {
             width: parent.width; title: qsTr("Something not right?")
             EasyText { width: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim
-                text: SoundHub.enabled ? qsTr("“Put my sound back” makes your computer's sound the way it was before Lantern. Everything goes quiet for a second or two.") : qsTr("Lantern hasn't changed anything about your computer's sound.") }
+                text: SoundHub.enabled ? qsTr("“Put my sound back” makes your computer's sound the way it was before Lantern. Everything goes quiet for a second or two. Lantern also stops starting with your computer. You can turn that on again above.") : qsTr("Lantern hasn't changed anything about your computer's sound.") }
             Flow {
                 width: parent.width; spacing: Look.px(10)
                 EasyButton { objectName: "easyputback"; visible: SoundHub.enabled; kind: "bad"; text: qsTr("Put my sound back"); onClicked: { SoundHub.put_back(); if (page.settings && page.settings.start_at_login) page.startAtLoginPicked(false) } }

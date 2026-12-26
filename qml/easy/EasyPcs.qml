@@ -87,8 +87,8 @@ Flickable {
             width: parent.width
             title: page.on ? qsTr("Looking for your other PC…") : qsTr("How it works")
             Repeater {
-                model: [page.on ? qsTr("Open Lantern on the other PC.") : qsTr("Turn on “Link my PCs” here."),
-                        page.on ? qsTr("Turn on “Link my PCs” there too. Both PCs need to be on the same home network.") : qsTr("Do the same in Lantern on your other PC."),
+                model: [page.on ? qsTr("Open Lantern on the other PC. On Windows, that's the Lantern Link app.") : qsTr("Turn on “Link my PCs” here."),
+                        page.on ? qsTr("Turn on linking with your PCs at home there too. Both PCs need to be on the same home network.") : qsTr("Do the same on your other PC. On Windows, use the Lantern Link app."),
                         qsTr("Type the code one shows into the other. You only do that once.")]
                 Row {
                     id: how

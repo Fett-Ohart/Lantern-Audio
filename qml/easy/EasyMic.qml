@@ -48,7 +48,7 @@ Flickable {
     // switch of that part of the mic, off while the slider is at `offAt`.
     readonly property var fixes: [
         { code: "pops", says: qsTr("My P's and B's pop"), slider: qsTr("How much of the thump is taken out"), less: qsTr("Nothing"), more: qsTr("A lot, but a thinner voice"),
-          key: "eq.band1.freq", from: 20, to: 200, on: "eq.band1.on", offAt: 0, place: qsTr("Equaliser, the Low cut"),
+          key: "eq.band1.freq", from: 20, to: 200, on: "eq.band1.on", offAt: 0, place: qsTr("Equalizer, the Low cut"),
           tip: qsTr("Talk a little past the mic instead of straight into it. That stops most pops before they start.") },
         { code: "keyboard", says: qsTr("My keyboard is too loud"), slider: qsTr("How much keyboard gets through"), less: qsTr("Less, but words may get cut off"), more: qsTr("Everything"),
           key: "gate.threshold", from: -20, to: -80, on: "gate.on", offAt: 1, place: qsTr("Noise gate, Threshold"),
@@ -77,7 +77,7 @@ Flickable {
     property var kept: ({})            // solved, this time round
     property var before: ({})          // key: value, from when the fix was opened
 
-    // The low cut works on one of the equaliser's nine bands: the one that
+    // The low cut works on one of the equalizer's nine bands: the one that
     // is a low cut already, else one that does nothing now.
     readonly property int lowCut: 2
     property int band: 0
@@ -280,7 +280,7 @@ Flickable {
                         width: parent.width; spacing: 4
                         EasyText { width: parent.width; wrapMode: Text.WordWrap; size: 22; font.weight: Font.ExtraBold; text: page.fix.says }
                         EasyText { width: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim
-                            text: page.possible ? qsTr("Move this until you like what you hear.") : qsTr("Every part of your equaliser is in use already, so this one is best done in Advanced.") }
+                            text: page.possible ? qsTr("Move this until you like what you hear.") : qsTr("Every part of your equalizer is in use already, so this one is best done in Advanced.") }
                     }
                     Column {
                         visible: page.possible
