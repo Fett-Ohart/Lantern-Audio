@@ -4,7 +4,7 @@
 //! under names ("Streaming", "Just me") and switched apart from the device
 //! profiles. Like those they're live: a change goes into the setup in use.
 //!
-//! Which channels there are, their names and colours are the same in every
+//! Which channels there are, their names, colours and order are the same in every
 //! setup (changing them needs the sound restarted), and so are the surround
 //! output and the listening
 //! volume, which belongs to the listening device.
@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 pub const MAX: usize = 20;
 const FIRST: &str = "Main";
 /// What stays the same whichever setup is in use.
-const SHARED: [&str; 5] = ["names", "colors", "gone", "surround", "surroundTo"];
+const SHARED: [&str; 6] = ["names", "colors", "gone", "surround", "surroundTo", "order"];
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Setups {
@@ -129,6 +129,30 @@ impl Setups {
         Some(whole(now, &self.list[0].1))
     }
 
+    /// A channel was added (`ch` counts Main Out as 0): the kept setups get
+    /// it too. A new one (`fresh`) is there as it is now, whatever its place
+    /// had before. In a setup where the stream doesn't hear one of the
+    /// channels its apps come `from`, it doesn't hear this one either.
+    pub fn channel_added(&mut self, now: &Mixer, ch: usize, fresh: bool, from: &[usize]) {
+        for (_, kept) in &mut self.list {
+            let mut m = whole(now, kept);
+            if fresh {
+                (m.you[ch], m.stream[ch]) = (now.you[ch], now.stream[ch]);
+                (m.you_muted[ch], m.stream_muted[ch]) = (now.you_muted[ch], now.stream_muted[ch]);
+                (m.linked[ch], m.knob[ch], m.press[ch]) = (now.linked[ch], now.knob[ch], now.press[ch]);
+                m.quiet[ch] = now.quiet[ch].clone();
+                m.fx.ch[ch] = now.fx.ch[ch].clone();
+                for (to, r) in m.routes.iter_mut().zip(&now.routes) {
+                    to.replace_range(ch - 1..ch, &r[ch - 1..ch]);
+                }
+            }
+            if from.iter().any(|c| !m.on_stream(*c)) {
+                m.routes[1].replace_range(ch - 1..ch, "0");
+            }
+            *kept = part(&m);
+        }
+    }
+
     fn free_name(&self, name: &str, but: Option<&str>) -> Result<String, &'static str> {
         let n = clean_name(name).ok_or("Give it a name of up to 24 letters.")?;
         let taken = self.names().iter().any(|x| x.to_lowercase() == n.to_lowercase() && Some(x.as_str()) != but);
@@ -138,6 +162,39 @@ impl Setups {
 
 #[cfg(test)]
 mod tests {
+    /// A channel added for a private app stays private in every setup.
+    #[test]
+    fn an_added_channel_is_the_same_in_every_setup() {
+        let mut m = Mixer::default();
+        let mut s = Setups::default();
+        s.add("Streaming", &m).unwrap();
+        // The place had something of its own there, and System is private.
+        let mut old = m.clone();
+        (old.you[7], old.you_muted[7]) = (0.9, true);
+        old.routes[1] = "11111011".into();
+        s.keep(&old);
+        s.add("Loud", &m).unwrap();
+        m.names[7] = "Calls".into();
+        m.you[7] = 0.55;
+        m.order = vec![0, 7, 6, 1, 2, 3, 4, 5, 8];
+        s.channel_added(&m, 7, true, &[6]);
+        let there = s.switch("Streaming", &m).unwrap();
+        assert_eq!((there.you[7], there.you_muted[7], there.on_stream(7), there.on_stream(6)), (0.55, false, false, false));
+        assert_eq!(there.order, m.order, "one order for all of them");
+        let first = s.names()[0].clone();
+        assert!(s.switch(&first, &m).unwrap().on_stream(7), "where System is heard, it is too");
+        // One that comes back keeps what it has, apart from that.
+        m.routes[1] = "11111011".into();
+        let mut s = Setups::default();
+        s.add("Two", &m).unwrap();
+        let mut now = m.clone();
+        now.you[4] = 0.2;
+        s.channel_added(&now, 4, false, &[6]);
+        let first = s.names()[0].clone();
+        let there = s.switch(&first, &now).unwrap();
+        assert_eq!((there.you[4], there.on_stream(4)), (0.4, false));
+    }
+
     use super::*;
 
     #[test]
