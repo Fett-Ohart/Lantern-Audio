@@ -35,6 +35,9 @@ pub mod qobject {
         #[qproperty(bool, rename_pending)]
         /// A channel was added that only plays after a restart.
         #[qproperty(bool, channel_waits)]
+        /// A new or renamed channel works, but other programs still see its old
+        /// name (or "Unused channel") until a restart.
+        #[qproperty(bool, name_waits)]
         /// Lantern Audio updated its sound devices' files while they were
         /// loaded; the update is used after a restart.
         #[qproperty(bool, update_pending)]
@@ -621,6 +624,7 @@ pub struct SoundHubRust {
     enabled: bool,
     rename_pending: bool,
     channel_waits: bool,
+    name_waits: bool,
     update_pending: bool,
     default_outputs: bool,
     default_mic: bool,
@@ -701,6 +705,7 @@ impl Default for SoundHubRust {
             enabled: config.as_ref().is_some_and(|c| c.exists()),
             rename_pending: false,
             channel_waits: false,
+            name_waits: false,
             update_pending: false,
             default_outputs: saved.default_outputs,
             default_mic: saved.default_mic,
@@ -1677,6 +1682,13 @@ impl qobject::SoundHub {
                     None => !gone[i + 1],
                 }
             } || g.by_name(&pw_config::surround_node()).is_some() != self.rust().saved.mixer.layout(None, None).surround.is_some());
+        let names_wait = loaded
+            && enabled
+            && (1..pw_config::CHANNELS.len()).any(|i| {
+                !gone[i + 1]
+                    && g.by_name(&pw_config::channel_node(i))
+                        .is_some_and(|n| n.class == pw_config::MIX_CLASS || n.description != format!("{} (Lantern Audio)", names[i + 1]))
+            });
         // Added, but the running sound devices have none for it (from before
         // spare ones were made): it can't play until a restart.
         let waits = loaded && enabled && (1..pw_config::CHANNELS.len()).any(|i| !gone[i + 1] && g.by_name(&pw_config::channel_node(i)).is_none());
@@ -1718,6 +1730,7 @@ impl qobject::SoundHub {
         self.as_mut().set_state(QString::from(state));
         self.as_mut().set_rename_pending(renamed);
         self.as_mut().set_channel_waits(waits);
+        self.as_mut().set_name_waits(names_wait);
         self.as_mut().set_outputs_json(QString::from(&serde_json::Value::Array(outputs).to_string()));
         self.as_mut().set_listen_on(QString::from(listen.as_deref().unwrap_or("")));
         self.as_mut().set_mics_json(QString::from(&serde_json::Value::Array(mics).to_string()));
