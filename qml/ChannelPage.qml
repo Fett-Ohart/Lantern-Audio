@@ -33,7 +33,7 @@ Flickable {
         Column {
             x: 8; y: 8; spacing: 2
             Repeater {
-                model: [0, 6, 1, 2, 3, 4, 5, 7, 8]   // the mixer's order
+                model: MixState.shown
                 Rectangle {
                     id: row
                     required property int modelData
@@ -43,7 +43,6 @@ Flickable {
                     readonly property var playing: MixState.appsShown(page.demo)[modelData]
                     readonly property bool on: index === page.sel
                     objectName: "chanrow:" + index
-                    visible: !MixState.gone[index]
                     width: 204; height: 56; radius: 12
                     color: on ? page.t.accent : rowArea.containsMouse ? page.t.navOn : "transparent"
                     Rectangle { x: 10; anchors.verticalCenter: parent.verticalCenter; width: 5; height: 32; radius: 3; color: row.on ? page.t.onAccent : page.t.chan[row.ch.colorSlot % page.t.chan.length] }

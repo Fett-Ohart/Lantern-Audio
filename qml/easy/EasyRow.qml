@@ -15,6 +15,9 @@ Item {
     property real value: 0
     property real level: 0
     property bool muted: false
+    property real heard: -1            // an app's own sound now, 0 to 1
+    property int chan: -1              // a lantern's name opens its own panel
+    signal namePressed(var at)
     default property alias after: end.data
     signal moved(real v)
     signal muteFlipped()
@@ -24,7 +27,25 @@ Item {
     Column {
         id: names
         x: r.small ? Look.px(18) : 0; width: r.nameWidth - x - 8; y: r.roomy ? (r.tall - height) / 2 : Look.px(4)
-        EasyText { width: parent.width; elide: Text.ElideRight; text: r.name; strong: !r.small; font.weight: r.small ? Font.DemiBold : Font.Bold; size: r.small ? 15 : 16 }
+        Item {
+            id: nameBox
+            objectName: r.chan >= 0 ? "easyname:" + r.chan : ""
+            width: parent.width; height: nameText.height
+            activeFocusOnTab: r.chan >= 0
+            Accessible.role: r.chan >= 0 ? Accessible.Button : Accessible.StaticText
+            Accessible.name: r.name
+            Accessible.description: r.chan >= 0 ? qsTr("Its name, its place in the row, or take it away") : ""
+            Accessible.onPressAction: go()
+            function go() { if (r.chan >= 0) r.namePressed(nameBox) }
+            Keys.onSpacePressed: go()
+            Keys.onReturnPressed: go()
+            Keys.onEnterPressed: go()
+            EasyIcon { visible: r.chan >= 0; name: "dots"; size: 18; color: nameArea.containsMouse ? Look.c.accent : Look.c.dim; anchors.verticalCenter: parent.verticalCenter; x: Math.min(nameText.implicitWidth, nameText.width) + 6 }
+            MouseArea { id: nameArea; enabled: r.chan >= 0; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: nameBox.go() }
+            EasyRing { on: nameBox.activeFocus }
+            EasyText { id: nameText; width: parent.width - (r.chan >= 0 ? Look.px(26) : 0); elide: Text.ElideRight; text: r.name; strong: !r.small; font.weight: r.small ? Font.DemiBold : Font.Bold; size: r.small ? 15 : 16 }
+        }
+        LevelLine { visible: r.heard >= 0; width: Math.min(parent.width, Look.px(150)); height: Look.px(4); level: r.heard }
         EasyText { width: parent.width; elide: Text.ElideRight; visible: text !== ""; text: r.under; size: 13; color: Look.c.dim }
     }
     EasySlider {

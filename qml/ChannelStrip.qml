@@ -12,6 +12,12 @@ Panel {
     property int idx: 0
     property real level: 0
     signal open()              // the chevron: show this channel on the Channel page
+    // Dragged by its name to another place in the row (not Main Out): where
+    // its left edge would be now.
+    property bool held: false
+    property real pulled: 0
+    signal dragged(real to)
+    signal nudged(int by)              // the same with the arrow keys
     signal openMic()           // the Mic's own knobs, on the Mic page
     readonly property color cc: t.chan[(ch.colorSlot === undefined ? idx : ch.colorSlot) % t.chan.length]
     objectName: "strip:" + idx
@@ -19,6 +25,37 @@ Panel {
 
     Item {
         width: parent.width; height: 42
+        MouseArea {
+            enabled: s.idx > 0; width: chev.x - 8; height: parent.height; hoverEnabled: true; preventStealing: true
+            cursorShape: s.held ? Qt.ClosedHandCursor : enabled ? Qt.OpenHandCursor : Qt.ArrowCursor
+            property real grabbed: 0
+            onPressed: (e) => { grabbed = mapToItem(s, e.x, 0).x; s.pulled = s.x }
+            onPositionChanged: (e) => {
+                if (!pressed) return
+                const to = mapToItem(s.parent, e.x, 0).x - grabbed
+                if (!s.held && Math.abs(to - s.pulled) < 8) return
+                s.pulled = to; s.held = true; s.dragged(to)
+            }
+            onReleased: s.held = false
+            onCanceled: s.held = false
+        }
+        Item {
+            id: grip
+            objectName: "grip:" + s.idx
+            visible: s.idx > 0; x: 8; width: 16; height: 20; anchors.verticalCenter: parent.verticalCenter
+            EasyIcon { anchors.centerIn: parent; width: 16; height: 16; name: "grip"; color: grip.activeFocus || s.held ? s.t.accent : s.t.dim }
+            MouseArea { id: gripArea; anchors.fill: parent; acceptedButtons: Qt.NoButton; hoverEnabled: true; cursorShape: Qt.OpenHandCursor }
+            Tip { area: gripArea; text: qsTr("Drag to put this channel somewhere else in the row. With the keyboard: the left and right arrow keys.") }
+            activeFocusOnTab: true
+            Accessible.role: Accessible.Button
+            Accessible.name: qsTr("Move %1").arg(s.ch.name)
+            Accessible.description: qsTr("The left and right arrow keys move it along the row")
+            Accessible.onIncreaseAction: s.nudged(1)
+            Accessible.onDecreaseAction: s.nudged(-1)
+            Keys.onLeftPressed: s.nudged(-1)
+            Keys.onRightPressed: s.nudged(1)
+            Rectangle { visible: grip.activeFocus; anchors.fill: parent; anchors.margins: -3; radius: 6; color: "transparent"; border.color: s.t.accent }
+        }
                 // Beside the chevron; a long name ends in "…".
         Txt { text: s.ch.name; anchors.centerIn: parent; width: parent.width - 60; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
             font.pixelSize: 15; font.weight: Font.Bold }
@@ -92,7 +129,8 @@ Panel {
                 Column {
             x: 7; y: 6; spacing: 3
             Repeater {
-                model: s.idx === 1 ? s.ch.apps.slice(0, 1) : s.ch.apps
+                // Three fit; more are counted.
+                model: s.idx === 1 ? s.ch.apps.slice(0, 1) : s.ch.apps.length > 3 ? s.ch.apps.slice(0, 2).concat([qsTr("and %1 more").arg(s.ch.apps.length - 2)]) : s.ch.apps
                 Txt { required property var modelData; required property int index
                     text: modelData; font.pixelSize: 12; font.weight: Font.DemiBold; width: s.width - 30; elide: Text.ElideRight
                     color: index === 0 && s.idx <= 1 ? s.t.accent : s.t.dim }

@@ -19,7 +19,8 @@ unsafe extern "C" {
 /// What one meter listens to.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Target {
-    /// A PipeWire node name; empty for no meter.
+    /// A PipeWire node name, or a node's serial (only digits: an app's sound);
+    /// empty for no meter.
     pub node: String,
     /// The node is an output (listen to what plays into it), not a mic.
     pub sink: bool,

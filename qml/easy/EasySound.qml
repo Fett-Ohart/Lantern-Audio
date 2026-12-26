@@ -45,6 +45,7 @@ Flickable {
                 out.push(to > was ? to : was + (to - was) * Math.min(1, frameTime * 6))
             }
             page.demoLevels = out
+            MixState.pretendToHear(page.clock)
         }
     }
 
@@ -84,13 +85,63 @@ Flickable {
     }
     function drop() { const a = dragged, to = dropOn; dragged = null; dropOn = -1; if (a && to > 0) mixer_.moveApp(a, to) }
 
+    // ---- A lantern's own panel, and dragging it to another place ----------
+    readonly property alias ownPanel: own
+    EasyChannelPanel { id: own; mixer: mixer_; onClosed: if (parent) parent.forceActiveFocus(Qt.PopupFocusReason) }
+    function openOwn(i, button) { own.chan = i; own.parent = button; own.x = 0; own.y = button.height + 6; own.open() }
+    property int pulled: -1            // the lantern being dragged
+    function dropLantern() {
+        const from = pulled, to = dropOn
+        pulled = -1; dropOn = -1
+        if (from > 1 && to > 1 && from !== to) MixState.placeChannel(from, MixState.shown.indexOf(to))
+    }
+    readonly property alias adding: adder
+    EasyAdd { id: adder; simple: true; demo: page.demo }
+
+    // Its name: press it for its own panel, drag it to move the lantern.
+    component Name: Item {
+        id: nm
+        property int chan: -1
+        property string text: ""
+        property bool middle: false
+        property int size: 16
+        objectName: "easyname:" + chan
+        implicitHeight: Math.max(nmText.height, Look.px(28))
+        function go() { page.openOwn(chan, nm) }
+        activeFocusOnTab: true
+        Accessible.role: Accessible.Button
+        Accessible.name: text
+        Accessible.description: qsTr("Its name, its place in the row, or take it away")
+        Accessible.onPressAction: go()
+        Keys.onSpacePressed: go()
+        Keys.onReturnPressed: go()
+        Keys.onEnterPressed: go()
+        EasyText { id: nmText; text: nm.text; size: nm.size; font.weight: Font.ExtraBold; elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter
+            x: nm.middle ? Look.px(24) : 0; width: nm.width - x - Look.px(24); horizontalAlignment: nm.middle ? Text.AlignHCenter : Text.AlignLeft }
+        EasyIcon { name: "dots"; size: 18; color: nmArea.containsMouse ? Look.c.accent : Look.c.dim; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter }
+        MouseArea {
+            id: nmArea
+            anchors.fill: parent; hoverEnabled: true; preventStealing: true; cursorShape: page.pulled >= 0 ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+            property point from
+            onPressed: (e) => from = Qt.point(e.x, e.y)
+            onPositionChanged: (e) => {
+                if (!pressed || page.asList) return
+                if (page.pulled < 0 && Math.abs(e.x - from.x) + Math.abs(e.y - from.y) > 10) page.pulled = nm.chan
+                if (page.pulled >= 0) page.dragTo(nm, e.x, e.y)
+            }
+            onReleased: { if (page.pulled >= 0) page.dropLantern(); else nm.go() }
+            onCanceled: { page.pulled = -1; page.dropOn = -1 }
+        }
+        EasyRing { on: nm.activeFocus }
+    }
+
     component Card: Rectangle { radius: Look.px(18); color: Look.c.panel }
 
     component AppButton: Rectangle {
         id: ab
         property var app: null
         objectName: "easyapp:" + app.name
-        height: Look.px(34); radius: Look.px(10); color: Look.c.up
+        height: Look.px(38); radius: Look.px(10); color: Look.c.up
         border.width: 2; border.color: page.openKey === app.key ? Look.c.accent : abArea.containsMouse ? Look.c.dim : "transparent"
         opacity: page.dragged && page.dragged.key === app.key ? 0.4 : 1
         function go() { page.openApp(app, ab) }
@@ -102,7 +153,8 @@ Flickable {
         Keys.onSpacePressed: go()
         Keys.onReturnPressed: go()
         Keys.onEnterPressed: go()
-        EasyText { text: ab.app.name; size: 14; font.weight: Font.DemiBold; elide: Text.ElideRight; x: Look.px(10); width: arrow.x - x - 4; anchors.verticalCenter: parent.verticalCenter; color: ab.app.muted ? Look.c.bad : Look.c.text }
+        EasyText { text: ab.app.name; size: 14; font.weight: Font.DemiBold; elide: Text.ElideRight; x: Look.px(10); width: arrow.x - x - 4; anchors.verticalCenter: parent.verticalCenter; anchors.verticalCenterOffset: -Look.px(2); color: ab.app.muted ? Look.c.bad : Look.c.text }
+        LevelLine { x: Look.px(10); width: parent.width - 2 * x; height: Look.px(4); anchors.bottom: parent.bottom; anchors.bottomMargin: Look.px(3); level: ab.app.muted ? 0 : mixer_.heard(ab.app) }
         EasyIcon { id: arrow; name: ab.app.muted ? "mute" : "down"; size: 14; color: ab.app.muted ? Look.c.bad : Look.c.dim; x: parent.width - width - Look.px(10); anchors.verticalCenter: parent.verticalCenter }
         MouseArea {
             id: abArea
@@ -239,7 +291,7 @@ Flickable {
         Grid {
             id: grid
             visible: !page.asList
-            readonly property int count: mixer_.lanterns.length
+            readonly property int count: mixer_.lanterns.length + (adding.visible ? 1 : 0)
             columns: Math.max(1, Math.min(count, Math.floor((page.inner + page.gap) / (Look.px(176) + page.gap))))
             readonly property real each: (page.inner - (columns - 1) * page.gap) / columns
             spacing: page.gap
@@ -255,12 +307,12 @@ Flickable {
                     // As tall as the tallest in its row.
                     readonly property int most: { let n = 1; const r = Math.floor(index / grid.columns); mixer_.lanterns.forEach((c, k) => { if (Math.floor(k / grid.columns) === r) n = Math.max(n, mixer_.appsIn(c).length) }); return n }
                     objectName: "easycard:" + modelData
-                    width: grid.each; height: upper.height + Look.px(24) + Look.px(10) + most * Look.px(40)
+                    width: grid.each; height: upper.height + Look.px(24) + Look.px(10) + most * Look.px(44)
                     border.width: page.dropOn === modelData ? 2 : 0; border.color: Look.c.accent
                     Column {
                         id: upper
                         y: Look.px(14); x: Look.px(10); width: parent.width - 2 * x; spacing: Look.px(10)
-                        EasyText { width: parent.width; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; text: card.look.name; size: 16; font.weight: Font.ExtraBold }
+                        Name { width: parent.width; middle: true; chan: card.modelData; text: card.look.name }
                         EasyLantern { objectName: "easylantern:" + card.modelData; anchors.horizontalCenter: parent.horizontalCenter; says: qsTr("%1, volume").arg(card.look.name)
                             value: card.look.value; level: page.levels[card.modelData] || 0; off: card.look.muted; onMoved: (v) => mixer_.setVolume(card.modelData, v) }
                         EasyWho { objectName: "easywho:" + card.modelData; anchors.horizontalCenter: parent.horizontalCenter; name: card.look.name; you: card.look.you; stream: card.look.stream
@@ -273,6 +325,29 @@ Flickable {
                         EasyText { visible: card.apps.length === 0; width: parent.width; height: Look.px(34); horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; text: qsTr("No apps playing"); size: 13; color: Look.c.dim; elide: Text.ElideRight }
                     }
                 }
+            }
+            Card {
+                id: adding
+                objectName: "easyadd:open"
+                visible: !page.asList && MixState.spare > 0
+                width: grid.each; height: Math.max(Look.px(300), cards.count > 0 && cards.itemAt(0) ? cards.itemAt(0).height : 0)
+                color: "transparent"; border.width: 2; border.color: addArea.containsMouse ? Look.c.accent : Look.c.line
+                function go() { adder.begin() }
+                activeFocusOnTab: true
+                Accessible.role: Accessible.Button
+                Accessible.name: qsTr("Add a lantern")
+                Accessible.onPressAction: go()
+                Keys.onSpacePressed: go()
+                Keys.onReturnPressed: go()
+                Keys.onEnterPressed: go()
+                Column {
+                    anchors.centerIn: parent; width: parent.width - Look.px(24); spacing: Look.px(10)
+                    EasyIcon { name: "plus"; size: 34; color: Look.c.accent; anchors.horizontalCenter: parent.horizontalCenter }
+                    EasyText { width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; strong: true; text: qsTr("Add a lantern") }
+                    EasyText { width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; size: 13; color: Look.c.dim; text: qsTr("For music, a browser, friends or anything else") }
+                }
+                MouseArea { id: addArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: adding.go() }
+                EasyRing { on: adding.activeFocus }
             }
         }
 
@@ -296,7 +371,8 @@ Flickable {
                         Item { width: 1; height: Look.px(10) }
                         EasyRow {
                             objectName: "easyrow:" + line.modelData
-                            width: parent.width; name: line.look.name; roomy: page.roomy
+                            width: parent.width; name: line.look.name; roomy: page.roomy; chan: line.modelData
+                            onNamePressed: (at) => page.openOwn(line.modelData, at)
                             under: line.apps.length === 0 ? qsTr("No apps playing") : line.apps.length === 1 ? "" : qsTr("%1 apps").arg(line.apps.length)
                             value: line.look.value; level: page.levels[line.modelData] || 0; muted: line.look.muted
                             onMoved: (v) => mixer_.setVolume(line.modelData, v)
@@ -312,7 +388,7 @@ Flickable {
                                 readonly property var app: line.apps[index] || page.noApp
                                 objectName: "easyrow:" + app.name
                                 width: line.width; name: app.name; roomy: page.roomy; small: true
-                                value: app.level; muted: app.muted
+                                value: app.level; muted: app.muted; heard: app.muted ? 0 : mixer_.heard(app)
                                 onMoved: (v) => mixer_.setAppVolume(app, v)
                                 onMuteFlipped: mixer_.setAppMuted(app, !app.muted)
                                 EasyDrop {
@@ -331,14 +407,32 @@ Flickable {
             }
         }
 
+        Flow {
+            width: parent.width; spacing: Look.px(10)
+            EasyButton { objectName: "easyadd:line"; visible: page.asList && MixState.spare > 0; icon: "plus"; text: qsTr("Add a lantern"); onClicked: adder.begin() }
+            EasyButton { objectName: "easyadd:fewer"; visible: MixState.spare === 0; text: qsTr("Too many lanterns?"); onClicked: adder.begin() }
+        }
+        // (Only with sound devices from before there were spare ones.)
+        Card {
+            objectName: "easy:waits"
+            visible: !page.demo && SoundHub.state === "on" && SoundHub.channel_waits
+            width: parent.width; height: waits.height + Look.px(28)
+            Flow {
+                id: waits
+                x: Look.px(20); y: Look.px(14); width: parent.width - 2 * x; spacing: Look.px(16)
+                EasyFit { height: Math.max(Look.px(40), implicitHeight); verticalAlignment: Text.AlignVCenter; most: parent.width; wrapMode: Text.WordWrap; strong: true; text: qsTr("Your new lantern needs one quick restart of your computer's sound.") }
+                EasyButton { objectName: "easy:waits:restart"; kind: "main"; text: qsTr("Restart sound now"); onClicked: SoundHub.restart_sound() }
+            }
+        }
+
         EasyMicRow { width: parent.width; demo: page.demo; devices: page.devices; level: page.demo ? page.levels[1] || 0 : page.micHeard ? page.levels[1] || 0 : -1; roomy: page.roomy; onOpenMic: page.openMic() }
     }
 
     // The app being dragged, under the pointer.
     Rectangle {
-        visible: page.dragged !== null
+        visible: page.dragged !== null || page.pulled >= 0
         x: page.dragAt.x - width / 2; y: page.dragAt.y - height / 2; z: 9
         width: ghost.implicitWidth + Look.px(28); height: Look.px(34); radius: Look.px(10); color: Look.c.accent
-        EasyText { id: ghost; anchors.centerIn: parent; text: page.dragged ? page.dragged.name : ""; size: 14; strong: true; color: Look.c.onAccent }
+        EasyText { id: ghost; anchors.centerIn: parent; text: page.dragged ? page.dragged.name : page.pulled >= 0 ? mixer_.nameOf(page.pulled) : ""; size: 14; strong: true; color: Look.c.onAccent }
     }
 }

@@ -30,13 +30,40 @@ QtObject {
     }
 
     // Apps sending sound to each channel (pretend ones in demo mode).
-    property var demoApps: [[qsTr("Desk headset"), qsTr("Speakers")], [qsTr("Lantern mic"), qsTr("Webcam mic")], [qsTr("Voice chat")], [qsTr("Music player")], [qsTr("Web browser")], [qsTr("Steam game")], [qsTr("Notifications")], [], []]
+    // (The pretend ones move between channels too: {id, name, channel, level,
+    // muted}. One whose channel is away plays in System.)
+    property var pretendApps: [
+        { id: 1, name: qsTr("Music player"), channel: 3, level: 0.9, muted: false }, { id: 2, name: qsTr("Web browser"), channel: 4, level: 1, muted: false },
+        { id: 3, name: qsTr("Your game"), channel: 5, level: 1, muted: false }, { id: 4, name: "Steam", channel: 5, level: 0.6, muted: false },
+        { id: 5, name: qsTr("Voice chat"), channel: 2, level: 0.8, muted: false }, { id: 6, name: qsTr("Notifications"), channel: 6, level: 1, muted: false }]
+    readonly property var demoLive: pretendApps.map((a) => gone[a.channel] ? Object.assign({}, a, { channel: gone[6] ? here.find((i) => i > 1) || 0 : 6 }) : a)
+    function changePretend(id, what) { pretendApps = pretendApps.map((a) => a.id === id ? Object.assign({}, a, what) : a) }
+    readonly property var demoApps: [[qsTr("Desk headset"), qsTr("Speakers")], [qsTr("Lantern mic"), qsTr("Webcam mic")]]
+        .concat([2, 3, 4, 5, 6, 7, 8].map((i) => demoLive.filter((a) => a.channel === i).map((a) => a.name)))
     property var noApps: [[], [], [], [], [], [], [], [], []]
 
     // Real apps playing sound, from SoundHub: [{id, name, channel}].
     readonly property var liveApps: {
         try { var a = JSON.parse(SoundHub.apps_json); return Array.isArray(a) ? a : [] } catch (e) { return [] }
     }
+    // How loud each app is right now, {id: 0 to 1}: up at once, and gently
+    // down, like the other meters.
+    property var appLevels: ({})
+    function hearApps(text, still) {
+        let now
+        try { now = JSON.parse(text) } catch (e) { now = {} }
+        const out = {}
+        for (const id in now) out[id] = Math.min(1, Number(now[id]) || 0)
+        if (!still) for (const id in appLevels) { const l = appLevels[id] - 0.025; if (l > (out[id] || 0)) out[id] = l }
+        if (Object.keys(out).length > 0 || Object.keys(appLevels).length > 0) appLevels = out
+    }
+    // Demo mode's.
+    function pretendToHear(clock) {
+        const out = {}
+        for (const a of demoLive) if (!a.muted) out[a.id] = a.level * [0.7, 0.5, 0.8, 0.6, 0.45, 0.2][a.id - 1] * (0.75 + 0.15 * Math.sin(clock * (2.3 + a.id * 0.6)) + 0.1 * Math.sin(clock * (6.1 + a.id)))
+        appLevels = out
+    }
+    function appLevel(id) { return appLevels[id] || 0 }
     // The real apps' names, per channel (none when sound devices are off).
     readonly property var liveAppNames: {
         var out = [[], [], [], [], [], [], [], [], []]
@@ -80,10 +107,67 @@ QtObject {
         g[i] = on
         gone = g
     }
+    // The channels as the pages show them, Main Out first. Dragging one
+    // changes only this; its number and settings stay.
+    property var order: [0, 6, 1, 2, 3, 4, 5, 7, 8]
+    readonly property var shown: order.filter((i) => !gone[i])
+    onOrderChanged: changed()
+    // Put a channel at a place among the ones that show (1 is the first after
+    // Main Out). A Mix's knobs go along while they're in the same order.
+    function placeChannel(i, at) {
+        const from = shown.indexOf(i), to = Math.max(1, Math.min(shown.length - 1, at))
+        if (from < 1 || from === to) return false
+        const same = knobs.join() === shown.join()
+        const row = shown.filter((c) => c !== i)
+        row.splice(to, 0, i)
+        order = row.concat(order.filter((c) => gone[c]))
+        if (same) deck = order.filter((c) => deck.indexOf(c) >= 0)
+        return true
+    }
+    function nudge(i, by) { return placeChannel(i, shown.indexOf(i) + by) }
+
+    // ---- A channel more, or fewer ----------------------------------------
+    readonly property int spare: gone.filter((g) => g).length
+    readonly property var factory: ["Main Out", "Mic", "Chat", "Music", "Browser", "Game", "System", "Extra 1", "Extra 2"] // not text
+    // The ones there's a ready place for, by name (their old settings and
+    // name come back with them).
+    readonly property var waiting: ({ n: names, v: [2, 3, 4, 5, 6, 7, 8].filter((i) => gone[i] && (i < 7 || chans.get(i).name !== factory[i])).map((i) => ({ i: i, name: chans.get(i).name })) }).v
+    // Make one. `slot` is a ready one's number, or -1 for a new one, which
+    // starts plain in the place least likely to be missed. Gives its number,
+    // or -1 when all nine are there.
+    function addChannel(name, slot) {
+        const made = slot > 1 && gone[slot] ? slot : ([7, 8, 4, 3, 2, 5, 6].find((i) => gone[i]) ?? -1)
+        if (made < 0) return -1
+        const fresh = made !== slot
+        if (fresh) {
+            const plain = { you: 0.55, stream: 0.55, youMuted: false, streamMuted: false, linked: true, knob: 0, press: 0, colorSlot: made }
+            for (const k in plain) chans.setProperty(made, k, plain[k])
+            const q = quiet.slice(); q[made] = "0000"; quiet = q
+            const f = JSON.parse(JSON.stringify(fx)); f.ch[made] = plainFx().ch[made]; fx = f
+            for (let r = 0; r < routes.count; r++) setRouted(r, made, r < 2)
+            if (inputOf(made) !== "") SoundHub.pick_input(made, "")
+            SoundHub.forget_apps_of(made)
+            pretendApps = pretendApps.map((a) => a.channel === made ? Object.assign({}, a, { channel: 6 }) : a)
+        }
+        rename(made, name)
+        // Last in the row, on the screen and on the knobs.
+        order = order.filter((c) => c !== made).concat([made])
+        deck = deck.filter((c) => c !== made).concat([made])
+        setGone(made, false)
+        // At once, so an app can move there right after this.
+        sender.stop()
+        SoundHub.update_mixer(JSON.stringify(snapshot()))
+        return made
+    }
+    // Back to what a new person has; the rest can be added again.
+    readonly property var basics: [0, 6, 1, 5]
+    readonly property bool more: here.some((i) => basics.indexOf(i) < 0)
+    function keepBasics() { gone = gone.map((g, i) => basics.indexOf(i) < 0) }
+
     // The channels apps and inputs can play into: [{i, name}]. Read again
     // when a name changes (`names` counts those).
     property int names: 0
-    readonly property var places: ({ n: names, v: here.filter((i) => i > 1).map((i) => ({ i: i, name: chans.get(i).name })) }).v
+    readonly property var places: ({ n: names, v: shown.filter((i) => i > 1).map((i) => ({ i: i, name: chans.get(i).name })) }).v
 
     // Other inputs (a capture card, a second mic) played into channels.
     readonly property var inputs: { try { return JSON.parse(SoundHub.inputs_json) } catch (e) { return { list: [], picked: [] } } }
@@ -384,6 +468,7 @@ QtObject {
         o.surround = surround
         o.surroundTo = surroundTo
         o.gone = gone
+        o.order = order
         // Not kept: tells SoundHub to take what gets louder in small steps.
         o.gentle = helped || Object.keys(goals).length > 0
         return o
@@ -409,6 +494,7 @@ QtObject {
         if (Array.isArray(o.deckLock) && o.deckLock.length === 9) deckLock = o.deckLock
         if (o.fx && Array.isArray(o.fx.ch) && o.fx.ch.length === 9) fx = o.fx
         if (Array.isArray(o.gone) && o.gone.length === 9) gone = o.gone
+        if (Array.isArray(o.order) && o.order.length === 9) order = o.order
         if (typeof o.surroundTo === "number" && o.surroundTo > 1 && o.surroundTo < 9) surroundTo = o.surroundTo
         if (typeof o.surround === "boolean") surround = o.surround
         for (var r = 0; r < routes.count; r++)

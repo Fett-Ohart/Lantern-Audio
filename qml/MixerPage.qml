@@ -34,7 +34,8 @@ Flickable {
     // window wider than that, everything stands in the middle.
     readonly property real wide: Math.min(contentWidth - 48, 1500)
     readonly property real side: Math.floor((contentWidth - wide) / 2)
-    readonly property real step: (wide + 8) / 9
+    // (Few channels get wider strips, but not silly ones.)
+    readonly property real step: Math.min(212, (wide + 8) / Math.max(1, MixState.shown.length + (MixState.spare > 0 ? 1 : 0)))
 
     // Real levels from the window (Main Out, Mic, Chat..Extra 2, Stream).
     property var live: []
@@ -61,15 +62,11 @@ Flickable {
                 out.push(target > prev ? target : prev + (target - prev) * Math.min(1, frameTime * 6))
             }
             page.demoLevels = out
+            MixState.pretendToHear(page.clock)
         }
     }
     onDemoChanged: if (!demo) demoLevels = [0, 0, 0, 0, 0, 0, 0, 0, 0]
 
-    // The strips' order on screen: System beside Main Out, the rest as
-    // numbered. Only the drawing: names, settings and a Mix's knobs keep
-    // their channel numbers.
-    readonly property var order: [0, 6, 1, 2, 3, 4, 5, 7, 8]
-    function placeOf(i) { return order.slice(0, order.indexOf(i)).filter((k) => !MixState.gone[k]).length }
     Item {
         x: page.side; y: 78
         Repeater {
@@ -78,7 +75,13 @@ Flickable {
                 required property int index
                 required property var model
                 idx: index
-                x: page.placeOf(index) * page.step; width: page.step - 8
+                readonly property int place: MixState.shown.indexOf(index)
+                x: held ? Math.max(page.step * 0.5, Math.min((MixState.shown.length - 0.5) * page.step, pulled)) : place * page.step
+                z: held ? 2 : 0
+                Behavior on x { enabled: page.visible; NumberAnimation { duration: held ? 0 : 140; easing.type: Easing.OutCubic } }
+                width: page.step - 8
+                onDragged: (to) => MixState.placeChannel(index, Math.round(to / page.step))
+                onNudged: (by) => MixState.nudge(index, by)
                 visible: !MixState.gone[index]
                 ch: ({ name: model.name, you: model.you, stream: model.stream, youMuted: model.youMuted || MixState.isQuiet(index, 0), streamMuted: model.streamMuted || MixState.isQuiet(index, 0),
                        linked: model.linked, main: model.main, colorSlot: model.colorSlot, knob: model.knob, press: model.press, apps: page.apps[index] })
@@ -87,38 +90,37 @@ Flickable {
                 onOpenMic: page.openMic()
             }
         }
-        // Channels taken away, to add again.
+        // One more, while there's room.
         Panel {
+            id: more
             objectName: "addchannel"
-            visible: MixState.here.length < 9
-            x: MixState.gone.filter((g) => !g).length * page.step
-            width: page.step - 8; height: 380
+            function go() { adder.begin() }
+            visible: MixState.spare > 0
+            x: MixState.shown.length * page.step; width: page.step - 8; height: 380
+            color: moreArea.containsMouse ? page.t.navOn : "transparent"; border.width: 1; border.color: more.activeFocus || moreArea.containsMouse ? page.t.accent : page.t.border
             Column {
-                x: 12; y: 14; width: parent.width - 24; spacing: 8
-                Txt { width: parent.width; text: qsTr("Add a channel"); font.weight: Font.DemiBold; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight }
-                Rectangle {
-                    objectName: "exp:addchannel"
-                    width: addTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18); anchors.horizontalCenter: parent.horizontalCenter
-                    Txt { id: addTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 12; color: page.t.accent2 }
-                }
-                Repeater {
-                    model: [2, 3, 4, 5, 6, 7, 8]
-                    PillButton {
-                        required property int modelData
-                        objectName: "addchannel:" + modelData
-                        visible: MixState.gone[modelData]
-                        width: parent.width; height: 32; text: "+ " + ({ n: MixState.names, v: MixState.chans.get(modelData).name }).v
-                        onClicked: MixState.setGone(modelData, false)
-                    }
-                }
+                anchors.centerIn: parent; width: parent.width - 20; spacing: 10
+                EasyIcon { width: 30; height: 30; name: "plus"; color: page.t.accent; anchors.horizontalCenter: parent.horizontalCenter }
+                Txt { width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; text: qsTr("Add a channel"); font.pixelSize: 15; font.weight: Font.Bold }
             }
+            MouseArea { id: moreArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: adder.begin() }
+            activeFocusOnTab: true
+            Accessible.role: Accessible.Button
+            Accessible.name: qsTr("Add a channel")
+            Accessible.onPressAction: adder.begin()
+            Keys.onSpacePressed: adder.begin()
+            Keys.onReturnPressed: adder.begin()
+            Keys.onEnterPressed: adder.begin()
         }
     }
+    readonly property alias adding: adder
+    EasyAdd { id: adder; demo: page.demo }
 
     // Where you hear it, a try-out sound and the profile.
     Item {
         x: page.side; y: 10; width: page.wide; height: 60
-        Txt { text: qsTr("Mixer"); font.pixelSize: 26; font.weight: Font.Bold; anchors.verticalCenter: parent.verticalCenter; Accessible.role: Accessible.Heading; Accessible.name: text }
+        Txt { id: title; text: qsTr("Mixer"); font.pixelSize: 26; font.weight: Font.Bold; anchors.verticalCenter: parent.verticalCenter; Accessible.role: Accessible.Heading; Accessible.name: text }
+        PillButton { objectName: "fewerchannels"; visible: MixState.spare === 0; x: title.width + 14; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Too many?"); Accessible.name: qsTr("Too many channels?"); onClicked: adder.begin() }
         Row {
             anchors.right: parent.right; y: 4; spacing: 14
             Column {
@@ -181,11 +183,9 @@ Flickable {
             objectName: "mixerapps"
             width: Math.floor(parent.width * 0.44); height: parent.height
             // The apps playing now. In demo mode pretend ones, kept here.
-            property var pretend: [{ id: 1, name: qsTr("Music player"), channel: 3, level: 0.9, muted: false }, { id: 2, name: qsTr("Web browser"), channel: 4, level: 1, muted: false },
-                { id: 3, name: qsTr("Steam game"), channel: 5, level: 1, muted: false }, { id: 4, name: qsTr("Voice chat"), channel: 2, level: 0.8, muted: false }]
-            readonly property var apps: page.demo ? pretend : page.soundOn ? MixState.liveApps : []
+            readonly property var apps: page.demo ? MixState.demoLive : page.soundOn ? MixState.liveApps : []
             readonly property int count: apps.length
-            function pretendTo(id, what) { pretend = pretend.map((a) => a.id === id ? Object.assign({}, a, what) : a) }
+            function pretendTo(id, what) { MixState.changePretend(id, what) }
             Txt { visible: !offCol.visible; x: 20; y: 16; text: qsTr("Apps playing now"); font.pixelSize: 16; font.weight: Font.Bold }
             Txt { visible: appsCard.count === 0 && !offCol.visible && !changed.visible; anchors.centerIn: parent; width: parent.width - 60; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; color: page.t.dim
                 text: qsTr("No apps are playing sound right now. They show up here when they do.") }
@@ -193,10 +193,10 @@ Flickable {
             Column {
                 id: changed
                 objectName: "channelrestart"
-                visible: page.soundOn && SoundHub.rename_pending && !page.demo
+                visible: page.soundOn && SoundHub.channel_waits && !page.demo
                 x: 20; y: 46; width: parent.width - 40; spacing: 8
                 Txt { width: parent.width; wrapMode: Text.WordWrap; color: page.t.dim
-                    text: qsTr("Your channel changes need a quick restart of your computer's sound. Sound stops for a second or two.") }
+                    text: qsTr("Your new channel needs a quick restart of your computer's sound, just this once. Sound stops for a second or two.") }
                 PillButton { objectName: "channelrestart:now"; text: qsTr("Restart sound now"); onClicked: SoundHub.restart_sound() }
             }
             ListView {
@@ -213,7 +213,11 @@ Flickable {
                     required property int index
                     readonly property var modelData: appsCard.apps[index] || ({ id: 0, name: "", channel: 0, level: 1, muted: false })
                     spacing: 8
-                    Txt { width: Math.max(80, arow.ListView.view ? arow.ListView.view.width - 362 : 100); text: arow.modelData.name; elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter }
+                    Column {
+                        width: Math.max(80, arow.ListView.view ? arow.ListView.view.width - 362 : 100); spacing: 4; anchors.verticalCenter: parent.verticalCenter
+                        Txt { width: parent.width; text: arow.modelData.name; elide: Text.ElideRight }
+                        LevelLine { objectName: "apphears:" + arow.index; width: parent.width - 6; level: arow.modelData.muted ? 0 : MixState.appLevel(arow.modelData.id) }
+                    }
                     Drop {
                         id: appBox
                         objectName: "appchannel:" + arow.index
@@ -277,7 +281,7 @@ Flickable {
             id: routing
             objectName: "mixerrouting"
             x: appsCard.width + 12; width: parent.width - x; height: parent.height
-            readonly property var chansHere: page.order.filter((i) => i > 0 && !MixState.gone[i])
+            readonly property var chansHere: MixState.shown.filter((i) => i > 0)
             readonly property real cell: (width - 176) / Math.max(1, chansHere.length)
             Txt { x: 20; y: 16; width: 134; fontSizeMode: Text.HorizontalFit; minimumPixelSize: 11; text: qsTr("Who hears what"); font.pixelSize: 16; font.weight: Font.Bold }
             Row {

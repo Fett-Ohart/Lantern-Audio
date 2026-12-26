@@ -104,7 +104,7 @@ ApplicationWindow {
     onMeteringChanged: {
         SoundHub.set_metering(metering)
         micHeard = false
-        if (!metering) levels = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        if (!metering) { levels = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; MixState.hearApps("{}", true) }
     }
     Timer {
         id: meterTick
@@ -121,6 +121,7 @@ ApplicationWindow {
                 out.push(target >= prev ? target : Math.max(target, prev - 0.025))
             }
             window.levels = out
+            MixState.hearApps(SoundHub.app_levels())
             window.micHeard = got.length > 1 && Number(got[1]) >= 0
         }
     }

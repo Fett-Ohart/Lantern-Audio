@@ -92,6 +92,8 @@ Item {
                         // The same setting as on the Headphones page.
                         Knob { key: "headphones.monitor" }
                     }
+                    // (Nothing to hear on a pretend mic, so it makes some up.)
+                    PretendVoice { id: made; running: page.onScreen && DeviceHub.current_id.indexOf("demo:") === 0 }
                     VoiceGuide {
                         id: guide
                         objectName: "guide"
@@ -101,7 +103,7 @@ Item {
                         readonly property var mics: JSON.parse(SoundHub.mics_json || "[]")
                         readonly property string serial: { const d = page.devices.find((d) => d.id === DeviceHub.current_id); return d ? d.serial : "" }
                         readonly property bool heard: (mics.length < 2 && !SoundHub.mic_gone) || (serial !== "" && SoundHub.mic_from.indexOf(serial) >= 0)
-                        level: heard ? page.micLevel : -1
+                        level: made.running ? made.level : heard ? page.micLevel : -1
                         muted: ({ r: DeviceHub.revision, v: DeviceHub.value("mic.mute") === 1 }).v
                     }
                     Toggle { key: "mic.mute"; label: qsTr("Mute the mic"); helpName: "mute"

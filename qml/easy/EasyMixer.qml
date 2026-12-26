@@ -12,10 +12,10 @@ Item {
     property bool demo: false
 
     // ---- Lanterns --------------------------------------------------------
-    // The channels apps can play into, in the order people look for them.
-    // The two extra ones only show once they're in use.
-    readonly property var order: [3, 4, 5, 2, 6, 7, 8]
-    readonly property var factory: ({ 2: "Chat", 3: "Music", 4: "Browser", 5: "Game", 6: "System", 7: "Extra 1", 8: "Extra 2" }) // not text
+    // The channels apps can play into, in the person's own order. The two
+    // extra ones only show once they're in use.
+    readonly property var order: MixState.order.filter((i) => i > 1)
+    readonly property var factory: MixState.factory
     // Counts changes of the mixer, for bindings that read it.
     property int seen: 0
     Connections { target: MixState.chans; function onDataChanged() { m.seen++ } }
@@ -65,12 +65,8 @@ Item {
     // One entry for each app: a browser that plays from three tabs is still
     // one app to people. [{key, name, channel, ids, levels, mutes, level, muted}];
     // level is its loudest one's, and it's muted when all of them are.
-    property var pretend: [
-        { name: qsTr("Music player"), channel: 3, level: 1, muted: false }, { name: qsTr("Web browser"), channel: 4, level: 1, muted: false },
-        { name: qsTr("Your game"), channel: 5, level: 1, muted: false }, { name: "Steam", channel: 5, level: 0.6, muted: false },
-        { name: qsTr("Voice chat"), channel: 2, level: 1, muted: false }, { name: qsTr("Notifications"), channel: 6, level: 1, muted: false }]
     readonly property var heardApps: {
-        if (demo) return pretend.map((a, k) => ({ key: a.name, name: a.name, channel: a.channel, ids: [k], levels: [a.level], mutes: [a.muted], level: a.level, muted: a.muted }))
+        if (demo) return MixState.demoLive.map((a) => ({ key: a.name, name: a.name, channel: a.channel, ids: [a.id], levels: [a.level], mutes: [a.muted], level: a.level, muted: a.muted }))
         const out = []
         for (const a of MixState.liveApps) {
             const name = String(a.name), channel = a.channel >= 2 && a.channel <= 8 ? a.channel : 0
@@ -86,8 +82,10 @@ Item {
     Timer { id: letGo; interval: 1500; onTriggered: m.held = ({}) }
     readonly property var apps: heardApps.map((a) => held[a.key] === undefined ? a : Object.assign({}, a, { level: held[a.key].at }))
     readonly property var homeless: apps.filter((a) => a.channel === 0)
+    // How loud an app is right now: its loudest sound's.
+    function heard(app) { return app.ids.reduce((l, id) => Math.max(l, MixState.appLevel(id)), 0) }
     function appsIn(i) { return apps.filter((a) => a.channel === i) }
-    function change(app, what) { pretend = pretend.map((p, k) => k === app.ids[0] ? Object.assign({}, p, what) : p) }
+    function change(app, what) { MixState.changePretend(app.ids[0], what) }
 
     function setAppVolume(app, v) {
         const h = Object.assign({}, held)

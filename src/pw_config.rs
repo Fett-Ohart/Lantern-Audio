@@ -53,7 +53,7 @@ pub struct Layout {
     /// played into channels.
     pub port: PortRoutes,
     /// Channels the person took away, in `CHANNELS` order (never the mic):
-    /// they aren't made at all. Empty means none are.
+    /// they're made out of sight, for when one is added again. Empty means none are.
     pub gone: Vec<bool>,
     /// The surround output is wanted, and plays into this channel (a place in
     /// `CHANNELS`).
@@ -207,7 +207,9 @@ const STAND_IN_PRIORITY: &str = "priority.session = 5";
 
 /// Mixes are sinks that only Lantern Audio uses. "Internal" keeps them out of
 /// the desktop's list of outputs (it only lists plain "Audio/Sink").
-const MIX_CLASS: &str = "Audio/Sink/Internal";
+/// What a channel that isn't in use is called.
+const SPARE_NAME: &str = "Unused channel (Lantern Audio)";
+pub const MIX_CLASS: &str = "Audio/Sink/Internal";
 
 /// A quoted string for PipeWire's config format. Control characters become
 /// spaces, zero-width and text-direction characters are left out, quotes
@@ -320,8 +322,14 @@ pub fn render(l: &Layout) -> String {
     let listen = l.listen_on.as_deref().filter(|n| usable_node_name(n));
     let mut objects = String::new();
     let gone = |i: usize| i > 0 && l.gone.get(i).copied().unwrap_or(false);
-    for i in (1..CHANNELS.len()).filter(|i| !gone(*i)) {
-        objects += &null_sink(&channel_node(i), &channel_name(l, i), "Audio/Sink", &[]);
+    // One that was taken away is still made, out of sight of the desktop and
+    // silent: so it's there at once when it's added again, with no restart.
+    for i in 1..CHANNELS.len() {
+        if gone(i) {
+            objects += &null_sink(&channel_node(i), SPARE_NAME, MIX_CLASS, &[]);
+        } else {
+            objects += &null_sink(&channel_node(i), &channel_name(l, i), "Audio/Sink", &[]);
+        }
     }
     for (m, name) in MIX_NAMES.iter().enumerate() {
         objects += &null_sink(&mix_node(m), &format!("{name} (Lantern Audio mix)"), MIX_CLASS, &[]);
@@ -348,8 +356,8 @@ pub fn render(l: &Layout) -> String {
     // the "off" sink, which nothing listens to.
     let mut modules = String::new();
     for (m, mix_name) in MIX_NAMES.iter().enumerate() {
-        for (i, ch) in CHANNELS.iter().enumerate().filter(|(i, _)| !gone(*i)) {
-            let on = l.sends.get(m).and_then(|s| s.get(i)).copied().unwrap_or(false);
+        for (i, ch) in CHANNELS.iter().enumerate() {
+            let on = !gone(i) && l.sends.get(m).and_then(|s| s.get(i)).copied().unwrap_or(false);
             let to = if on { mix_node(m) } else { off_node() };
             let route = format!("{PREFIX}route.{ch}.{}", MIXES[m]);
             let desc = format!("{} to {mix_name}", channel_name(l, i));
@@ -1006,16 +1014,24 @@ mod tests {
     }
 
     #[test]
-    fn a_channel_taken_away_isnt_made() {
+    fn a_channel_taken_away_waits_out_of_sight() {
         let mut l = layout();
         l.gone = vec![true, false, true, false, false, false, true, true];
         let t = render(&l);
         for (i, ch) in CHANNELS.iter().enumerate().skip(1) {
-            assert_eq!(t.contains(&format!("\"{}\"", channel_node(i))), !l.gone[i], "{ch}");
-            assert_eq!(t.contains(&format!("route.{ch}.")), !l.gone[i], "{ch}");
+            let at = t.find(&format!("node.name = \"{}\"\n", channel_node(i))).expect(ch);
+            let node = &t[at..at + t[at..].find("}\n").unwrap()];
+            assert_eq!(node.contains("media.class = Audio/Sink\n"), !l.gone[i], "{ch}");
+            assert_eq!(node.contains(SPARE_NAME), l.gone[i], "{ch}");
+            // Its ways are there too, and lead nowhere.
+            for m in MIXES {
+                let way = &t[t.find(&format!("node.name = \"lantern_audio.route.{ch}.{m}.out\"")).expect(ch)..];
+                let to = way.split("target.object = ").nth(1).unwrap().lines().next().unwrap();
+                assert!(!l.gone[i] || to == format!("\"{}\"", off_node()), "{ch} {m}: {to}");
+            }
         }
         assert!(t.contains("lantern_audio.route.mic.stream.in"), "the mic is always there");
-        assert_eq!(count(&t, "libpipewire-module-loopback"), 5 * 5 + 4 + 1 + 2 + INPUTS);
+        assert_eq!(count(&t, "libpipewire-module-loopback"), 8 * 5 + 4 + 1 + 2 + INPUTS);
     }
 
     #[test]

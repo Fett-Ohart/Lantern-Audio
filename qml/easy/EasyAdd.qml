@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lantern Audio contributors
+// Add a channel (a lantern, in the Simple view) in one go: its name, and the
+// apps or the input that play in it. Both views open this one.
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.Basic
+import LanternAudio
+
+Popup {
+    id: p
+    property bool demo: false
+    property bool simple: false        // it says "lantern" there
+    property int slot: -1              // a ready one that was pressed
+    property var picked: ({})          // the apps' keys
+    property string input: ""
+    readonly property string name: field.text.trim()
+    readonly property bool room: MixState.spare > 0
+    signal added(int i)
+    EasyMixer { id: mixer; demo: p.demo }
+    parent: Overlay.overlay
+    anchors.centerIn: parent
+    modal: true; focus: true
+    width: Math.min(Look.px(560), parent ? parent.width - 24 : 560)
+    height: Math.min(col.height + 2 * padding, parent ? parent.height - 24 : 700)
+    padding: Look.px(20)
+    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    function begin() { slot = -1; picked = ({}); input = ""; field.text = ""; flick.contentY = 0; open() }
+    onOpened: (room ? field : close_).forceActiveFocus(Qt.PopupFocusReason)
+    function pick(app) { const k = Object.assign({}, picked); if (k[app.key]) delete k[app.key]; else k[app.key] = true; picked = k }
+    // "Browser" ticks the browsers that are playing, and so on: to change
+    // before anything moves.
+    function useReady(r) {
+        slot = r.i; field.text = r.name
+        const k = {}
+        if (r.name === MixState.factory[r.i]) mixer.apps.forEach((a) => { if (SoundHub.usual_channel(a.name) === r.i) k[a.key] = true })
+        picked = k
+    }
+    function go() {
+        if (name === "" || !room) return
+        const apps = mixer.apps.filter((a) => picked[a.key]), from = input
+        const same = MixState.waiting.find((r) => r.i === slot && r.name === name)
+        const made = MixState.addChannel(name, same ? slot : -1)
+        if (made < 0) return
+        apps.forEach((a) => mixer.moveApp(a, made))
+        if (from !== "") MixState.pickInput(made, from)
+        close(); added(made)
+    }
+    Overlay.modal: Rectangle { color: Qt.alpha("#000000", 0.5) }
+    background: Rectangle { objectName: "easyadd:box"; radius: Look.px(18); color: Look.c.panel; border.width: 2; border.color: Look.c.accent }
+    contentItem: Flickable {
+        id: flick
+        clip: true; contentWidth: width; contentHeight: col.height; boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar { policy: flick.contentHeight > flick.height + 1 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
+        Column {
+            id: col
+            width: flick.width - (flick.contentHeight > flick.height + 1 ? Look.px(14) : 0); spacing: Look.px(14)
+            Item {
+                width: parent.width; height: Math.max(title.height, close_.height)
+                EasyText { id: title; width: parent.width - close_.width - 8; wrapMode: Text.WordWrap; size: 20; font.weight: Font.ExtraBold; anchors.verticalCenter: parent.verticalCenter
+                    text: !p.room ? qsTr("All nine are in use") : p.simple ? qsTr("Add a lantern") : qsTr("Add a channel"); Accessible.role: Accessible.Heading; Accessible.name: text }
+                EasyButton { id: close_; objectName: "easyadd:close"; anchors.right: parent.right; height: Look.px(36); kind: "ghost"; icon: "x"; text: qsTr("Close"); onClicked: p.close() }
+            }
+            EasyText { visible: !p.room; width: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim
+                text: qsTr("That's as many as there can be. Take one away first, and its place is free for a new one.") }
+            Column {
+                visible: p.room; width: parent.width; spacing: Look.px(8)
+                EasyText { text: qsTr("What should it be called?"); strong: true }
+                EasyField { id: field; objectName: "easyadd:name"; width: parent.width; maximumLength: 24; placeholderText: qsTr("For example: Podcasts"); Accessible.name: qsTr("Its name"); onAccepted: p.go() }
+                Flow {
+                    visible: ready.count > 0; width: parent.width; spacing: Look.px(8)
+                    Repeater {
+                        id: ready
+                        model: MixState.waiting
+                        EasyButton { required property var modelData; objectName: "easyadd:ready:" + modelData.i; height: Look.px(36); text: modelData.name; says: qsTr("Call it %1").arg(modelData.name)
+                            border.color: p.name === modelData.name ? Look.c.accent : Look.c.line; onClicked: p.useReady(modelData) }
+                    }
+                }
+            }
+            Column {
+                visible: p.room && mixer.apps.length > 0; width: parent.width; spacing: Look.px(8)
+                EasyText { width: parent.width; wrapMode: Text.WordWrap; text: qsTr("Which apps play in it? (You can change this any time.)"); strong: true }
+                Flow {
+                    width: parent.width; spacing: Look.px(8)
+                    Repeater {
+                        model: mixer.apps.length
+                        EasyButton {
+                            required property int index
+                            readonly property var app: mixer.apps[index] || ({ key: "", name: "" })
+                            readonly property bool on: p.picked[app.key] === true
+                            objectName: "easyadd:app:" + app.name
+                            height: Look.px(38); kind: on ? "main" : "plain"; icon: on ? "check" : ""; text: app.name
+                            Accessible.role: Accessible.CheckBox; Accessible.checkable: true; Accessible.checked: on
+                            onClicked: p.pick(app)
+                        }
+                    }
+                }
+            }
+            Column {
+                visible: p.room && !p.demo && MixState.inputs.list.length > 0 && MixState.inputs.picked.filter((x) => !MixState.gone[x.channel]).length < 2
+                width: parent.width; spacing: Look.px(8)
+                EasyText { width: parent.width; wrapMode: Text.WordWrap; text: qsTr("Or something plugged in, like a capture card or a second mic"); strong: true }
+                EasyDrop {
+                    objectName: "easyadd:input"
+                    readonly property var list: MixState.inputs.list
+                    width: parent.width; Accessible.name: qsTr("Something plugged in")
+                    model: [qsTr("Nothing")].concat(list.map((x) => x.label))
+                    currentIndex: p.input === "" ? 0 : list.findIndex((x) => x.name === p.input) + 1
+                    onActivated: (i) => p.input = i === 0 ? "" : list[i - 1].name
+                }
+            }
+            EasyButton { objectName: "easyadd:go"; visible: p.room; enabled: p.name !== ""; kind: "main"; height: Look.px(46); icon: "plus"; text: p.simple ? qsTr("Add this lantern") : qsTr("Add this channel"); onClicked: p.go() }
+            // Fewer again: nothing is lost, each can be added again.
+            Column {
+                visible: MixState.more; width: parent.width; spacing: Look.px(8)
+                Rectangle { width: parent.width; height: 1; color: Look.c.line }
+                EasyText { width: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim
+                    text: qsTr("Too many? Keep only Main Out, System, Mic and Game. Apps in the others go to System, and each one can be added again with its settings.") }
+                EasyButton { objectName: "easyadd:basics"; text: qsTr("Keep only the basic ones"); onClicked: { MixState.keepBasics(); p.close() } }
+            }
+        }
+    }
+}

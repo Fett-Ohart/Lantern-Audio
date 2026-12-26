@@ -590,6 +590,9 @@ pub struct Mixer {
     /// The channel the surround output plays into (Main Out counts as 0).
     /// Whether it's on is `fx.surround`. Both are the same in every setup.
     pub surround_to: usize,
+    /// The channels as the pages show them, Main Out first. The person drags
+    /// them into the order they like; numbers and settings stay the same.
+    pub order: Vec<u8>,
 }
 
 /// How many colours a style has for the channels.
@@ -621,9 +624,14 @@ impl Default for Mixer {
             fx: crate::fx::Fx::default(),
             gone: vec![false; 9],
             surround_to: 5,
+            order: vec![0, 6, 1, 2, 3, 4, 5, 7, 8],
         }
     }
 }
+
+/// What a new person has besides Main Out: System, Mic and Game. The rest
+/// waits behind "Add a channel".
+const BASICS: [usize; 4] = [0, 6, 1, 5];
 
 /// A channel name as typed, with zero-width and text-direction characters
 /// (and the stand-in for half an emoji) taken out; None if it has a line
@@ -640,6 +648,14 @@ pub fn clean_name(s: &str) -> Option<String> {
 }
 
 impl Mixer {
+    /// The mixer of someone who has never had one: only the basic channels,
+    /// in the same order on a Mix's knobs. (`default` keeps all nine: that's
+    /// what anything missing in a saved one means.)
+    pub fn new_person() -> Self {
+        let order: Vec<u8> = vec![0, 6, 1, 5, 2, 3, 4, 7, 8];
+        Self { gone: (0..9).map(|i| !BASICS.contains(&i)).collect(), deck: order.clone(), order, ..Self::default() }
+    }
+
     /// From the JSON the pages send. Anything missing or odd keeps the
     /// default, so a bad file or message never breaks the mixer.
     pub fn from_json(v: &Value) -> Self {
@@ -729,6 +745,16 @@ impl Mixer {
         if let Some(c) = v.get("surroundTo").and_then(Value::as_u64).filter(|c| (2..9).contains(c)) {
             m.surround_to = c as usize;
         }
+        if let Some(a) = v.get("order").and_then(Value::as_array) {
+            // Every channel once, whatever the file says, and Main Out first.
+            let mut order = vec![0u8];
+            for n in a.iter().filter_map(Value::as_u64).filter(|n| *n < 9).map(|n| n as u8).chain(m.order.iter().copied()) {
+                if !order.contains(&n) {
+                    order.push(n);
+                }
+            }
+            m.order = order;
+        }
         m
     }
 
@@ -737,7 +763,7 @@ impl Mixer {
                 "youMuted": self.you_muted, "streamMuted": self.stream_muted,
                 "colors": self.colors, "linked": self.linked, "knob": self.knob, "press": self.press,
                 "quiet": self.quiet, "deck": self.deck, "deckLock": self.deck_lock, "fx": self.fx.to_json(), "gone": self.gone,
-                "surround": self.fx.surround, "surroundTo": self.surround_to })
+                "surround": self.fx.surround, "surroundTo": self.surround_to, "order": self.order })
     }
 
     /// The mixes other people hear the mic in now (places in `MIXES`).
@@ -1116,6 +1142,16 @@ pub const MAX_LEFT: usize = 200;
 
 pub fn sound_path() -> Option<PathBuf> {
     crate::app_settings::settings_path().and_then(|p| p.parent().map(|d| d.join("sound.json")))
+}
+
+/// The settings to start with: as saved, or a new person's when there's no
+/// trace of an earlier Lantern (no settings and no sound devices of ours).
+pub fn load_or_new(path: &Path, devices: Option<&Path>) -> SoundSaved {
+    let mut s = load(path);
+    if !path.exists() && !devices.is_some_and(Path::exists) {
+        s.mixer = Mixer::new_person();
+    }
+    s
 }
 
 pub fn load(path: &Path) -> SoundSaved {
@@ -3039,6 +3075,33 @@ mod tests {
             }
         }
         assert!(sync(&mut p, &m).is_empty());
+    }
+
+    #[test]
+    fn a_new_person_starts_with_the_basics_and_everyone_else_keeps_theirs() {
+        let dir = std::env::temp_dir().join(format!("lantern-new-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (file, conf) = (dir.join("sound.json"), dir.join("devices.conf"));
+        let here = |m: &Mixer| m.order.iter().filter(|c| !m.gone[usize::from(**c)]).map(|c| m.names[usize::from(*c)].clone()).collect::<Vec<_>>();
+        let new = load_or_new(&file, Some(&conf)).mixer;
+        assert_eq!(here(&new), ["Main Out", "System", "Mic", "Game"]);
+        assert_eq!(new.deck[..4], [0, 6, 1, 5], "the four knobs of a Mix");
+        assert_eq!(Mixer::from_json(&new.to_json()), new);
+        // Sound devices of ours, or settings from before: nothing goes.
+        std::fs::write(&conf, "").unwrap();
+        assert_eq!(here(&load_or_new(&file, Some(&conf)).mixer).len(), 9);
+        std::fs::remove_file(&conf).unwrap();
+        std::fs::write(&file, r#"{"mixer":{"names":["Main Out"]}}"#).unwrap();
+        assert_eq!(here(&load_or_new(&file, Some(&conf)).mixer), ["Main Out", "System", "Mic", "Chat", "Music", "Browser", "Game", "Extra 1", "Extra 2"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_order_always_has_every_channel_once() {
+        let o = |v: Value| Mixer::from_json(&json!({ "order": v })).order;
+        assert_eq!(o(json!([0, 5, 1, 6, 2, 3, 4, 7, 8])), [0, 5, 1, 6, 2, 3, 4, 7, 8]);
+        assert_eq!(o(json!([5, 5, 0, 99, "x", -1, 3])), [0, 5, 3, 6, 1, 2, 4, 7, 8]);
+        assert_eq!(o(json!("no")), Mixer::default().order);
     }
 
     #[test]

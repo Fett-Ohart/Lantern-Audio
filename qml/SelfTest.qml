@@ -139,6 +139,8 @@ Item {
     }
     function link() { return LinkHub.state_json ? JSON.parse(LinkHub.state_json) : ({ running: false }) }
     function wait() { step("", function () {}) }
+    // Something in the window for adding a channel.
+    function popped(name) { return findIn(pageItem(0).adding.contentItem, name) }
     // Press a device's Update firmware button, tick I understand in the
     // consent window and press Continue.
     function fwConsentAndGo(id) {
@@ -415,6 +417,7 @@ Item {
     }
     property real levelBefore: 0
     property var setupBefore: []
+    property string orderNow: ""
     property string recFolder: ""
 
     // ---- the checks -----------------------------------------------------
@@ -459,6 +462,15 @@ Item {
     }
 
     function start() {
+        // A new person has four channels. The rest of the checks need all nine.
+        step("a new person starts small", function () {
+            check("a new person's mixer has four channels", MixState.shown.join() === "0,6,1,5" && MixState.knobs.join() === "0,6,1,5", MixState.shown + " / " + MixState.knobs)
+            check("and room for more", MixState.spare === 5)
+            MixState.gone = MixState.gone.map(() => false)
+            MixState.order = [0, 6, 1, 2, 3, 4, 5, 7, 8]
+            MixState.deck = [0, 1, 2, 3, 4, 5, 6, 7, 8]
+        })
+        wait()
         if (diagnostics.simple_check) { easyChecks.add(); tick.start(); return }
         // Everything below is about the Advanced view.
         if (diagnostics.lang_check) { langSteps(); tick.start(); return }
@@ -1132,7 +1144,7 @@ Item {
         waitFor("to the setup left", function () { return !MixState.fader.running && SoundHub.setup === "Main" && near(MixState.chans.get(3).you, 0.3) },
                 function () { return SoundHub.setup + " " + MixState.chans.get(3).you })
         step("the sound extras are marked experimental", function () {
-            const tags = ["extras", "channels", "inputs", "addchannel", "record", "replay", "pads", "miclevellock"]
+            const tags = ["extras", "channels", "inputs", "record", "replay", "pads", "miclevellock"]
             const missing = tags.filter((n) => { const x = find("exp:" + n); return x === null || x.children[0].text !== "Experimental" })
             check("each sound extra has its Experimental tag", missing.length === 0, missing.join(" "))
             // Its sentence on a line of its own, wrapping inside the panel.
@@ -1156,30 +1168,71 @@ Item {
             check("an app is on Music", music.channel === 3)
             MixState.selected = 3
             find("removechannel").clicked()
-            check("a channel goes off the mixer", MixState.gone[3] && MixState.selected === 0 && !shown(find("strip:3")) && shown(find("addchannel")) && shown(find("addchannel:3")) && !shown(find("addchannel:4")))
+            check("a channel goes off the mixer", MixState.gone[3] && MixState.selected === 0 && !shown(find("strip:3")) && shown(find("addchannel")) && MixState.waiting.map((w) => w.i).join() === "3")
             check("off the knobs and the lists too", MixState.knobs.indexOf(3) < 0 && MixState.deck.indexOf(3) >= 0 && MixState.places.length === 6)
         })
-        waitFor("its app moves to System, and a restart is asked for", function () { return SoundHub.rename_pending && MixState.liveApps.find((a) => a.name === "Music player").channel === 6 },
+        waitFor("its app moves to System, and the mixer asks for nothing", function () { return !shown(find("channelrestart")) && MixState.liveApps.find((a) => a.name === "Music player").channel === 6 },
                 function () { return SoundHub.rename_pending + " " + SoundHub.apps_json })
         shot("midnight-mixer-channel-gone")
         step("", function () {
             var i = MixState.liveApps.findIndex((a) => a.name === "Voice chat")
-            find("appchannel:" + i).activated(1)
+            find("appchannel:" + i).activated(MixState.places.findIndex((p) => p.i === 4))
         })
         waitFor("the app list still moves apps to the right channel", function () { return MixState.liveAppNames[4].indexOf("Voice chat") >= 0 }, function () { return SoundHub.apps_json })
-        step("", function () {
+        step("adding a channel", function () {
             SoundHub.forget_app(MixState.liveApps.find((a) => a.name === "Voice chat").id)
-            check("the mixer offers the restart", shown(find("channelrestart")))
-            find("channelrestart:now").clicked()
+            const add = find("addchannel"), box = pageItem(0).adding
+            const q = add.mapToItem(null, add.width / 2, 40)
+            diagnostics.drag(q.x, q.y, q.x, q.y, 1)
+            check("Add a channel opens its window", box.visible)
+            check("it asks for a name first", !popped("easyadd:go").enabled && popped("easyadd:name").activeFocus)
         })
-        waitFor("after the restart nothing is left to do", function () { return SoundHub.state === "on" && !SoundHub.rename_pending }, function () { return SoundHub.state + " " + SoundHub.rename_pending })
+        wait(); wait()
+        shot("midnight-mixer-add", true)
         step("", function () {
-            find("addchannel:3").clicked()
+            popped("easyadd:ready:3").clicked()
+            check("a ready name fills itself in", pageItem(0).adding.name === "Music" && pageItem(0).adding.slot === 3)
+            popped("easyadd:go").clicked()
             check("adding it brings its settings back", !MixState.gone[3] && near(MixState.chans.get(3).you, st.levelBefore) && shown(find("strip:3")) && !shown(find("addchannel")))
+            check("last in the row and on the knobs", MixState.shown[8] === 3 && MixState.knobs[8] === 3, MixState.shown + " / " + MixState.knobs)
         })
-        waitFor("which asks for a restart too", function () { return SoundHub.rename_pending }, function () { return SoundHub.rename_pending })
-        step("", function () { SoundHub.restart_sound() })
-        waitFor("and then its app is back on it", function () { return SoundHub.state === "on" && !SoundHub.rename_pending && MixState.liveAppNames[3].indexOf("Music player") >= 0 }, function () { return SoundHub.state + " " + SoundHub.apps_json })
+        waitFor("its app is back on it, without a restart", function () { return !SoundHub.rename_pending && !SoundHub.channel_waits && MixState.liveAppNames[3].indexOf("Music player") >= 0 }, function () { return SoundHub.rename_pending + " " + SoundHub.channel_waits + " " + SoundHub.apps_json })
+        step("a channel of one's own", function () {
+            MixState.setGone(8, true)
+            const box = pageItem(0).adding; box.begin()
+            popped("easyadd:name").text = "Podcasts"
+            popped("easyadd:app:Voice chat").clicked()
+            popped("easyadd:go").clicked()
+            check("a new one, with its name", !box.visible && MixState.chans.get(8).name === "Podcasts" && MixState.shown[8] === 8, MixState.chans.get(8).name)
+        })
+        waitFor("and the app that was ticked", function () { return MixState.liveAppNames[8].indexOf("Voice chat") >= 0 }, function () { return SoundHub.apps_json })
+        step("another order", function () {
+            MixState.rename(8, "Extra 2")
+            SoundHub.forget_app(MixState.liveApps.find((a) => a.name === "Voice chat").id)
+            
+            const row = MixState.shown.slice(), g = find("grip:" + row[1]), p = g.mapToItem(null, g.width / 2, g.height / 2), step = find("strip:" + row[2]).mapToItem(null, 0, 0).x - find("strip:" + row[1]).mapToItem(null, 0, 0).x
+            diagnostics.drag(p.x, p.y, p.x + step * 1.6, p.y, 14)
+            check("dragging a channel moves it", MixState.shown.indexOf(row[1]) === 3 || MixState.shown.indexOf(row[1]) === 2, row + " -> " + MixState.shown)
+            check("the ones it passes move up", MixState.shown[1] === row[2] && MixState.shown.length === 9)
+            const at = MixState.shown.indexOf(row[1])
+            g.forceActiveFocus(); diagnostics.key(Qt.Key_Left)
+            check("the arrow keys move it too", MixState.shown.indexOf(row[1]) === at - 1, MixState.shown)
+            for (var i = 0; i < 9; i++) diagnostics.key(Qt.Key_Left)
+            check("never before Main Out", MixState.shown[0] === 0 && MixState.shown.indexOf(row[1]) === 1, MixState.shown)
+            check("the lists follow", MixState.places[0].i === row[1])
+            check("Main Out has no grip", !shown(find("grip:0")))
+            st.orderNow = MixState.shown.join()
+        })
+step("", function () { check("the order is part of what's saved", MixState.snapshot().order.join() === st.orderNow, MixState.snapshot().order) })
+        step("only the basic ones", function () {
+            check("with all nine there's a way back", shown(find("fewerchannels")))
+            find("fewerchannels").clicked(); popped("easyadd:basics").clicked()
+            check("the four basic ones stay", MixState.shown.slice().sort().join() === "0,1,5,6" && !shown(find("fewerchannels")) && shown(find("addchannel")), MixState.shown)
+            MixState.gone = MixState.gone.map(() => false)
+            MixState.order = [0, 6, 1, 2, 3, 4, 5, 7, 8]
+            MixState.deck = [0, 1, 2, 3, 4, 5, 6, 7, 8]
+        })
+        wait()
         step("surround sound", function () {
             win.page = 2
             MixState.selected = 5

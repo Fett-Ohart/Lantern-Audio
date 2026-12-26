@@ -58,6 +58,61 @@ Item {
             }
         s(() => { Theme.name = "lantern"; win.saved.text_size = "normal"; win.saved.easy_list = false; win.width = 1464; win.height = 840; win.easyPage = 0 })
         wait()
+        // ---- Fewer lanterns, and one more ---------------------------------
+        const inBox = (n) => st.findIn(find("easysoundpage").adding.contentItem, n), inOwn = (n) => st.findIn(find("easysoundpage").ownPanel.contentItem, n)
+        s(() => {
+            click(find("easyadd:fewer")); inBox("easyadd:basics").clicked()
+            ok("back to the basic lanterns", MixState.shown.join() === "0,6,1,5", MixState.shown); had = MixState.shown.join()
+        })
+        for (const how of [["lantern", "normal", 1464, 840], ["daylight", "largest", 900, 560]]) {
+            s(() => { Theme.name = how[0]; win.saved.text_size = how[1]; win.width = how[2]; win.height = how[3] })
+            wait()
+            s(() => { const w = wrong(); ok(how.join(" ") + ", few lanterns: every word whole", w.length === 0, w.join(" | ")); click(find("easyadd:open")) })
+            wait()
+            s(() => { const b = find("easysoundpage").adding; ok("the Add window fits", b.visible && b.y >= 0 && b.y + b.height <= win.height && inBox("easyadd:name").activeFocus, b.y + " " + b.height); for (const c of "Pods") d.key(Qt.Key_A + c.toUpperCase().charCodeAt(0) - 65) })
+            st.shot("easy-add-" + how[0], true)
+            s(() => { ok("a name can be typed", inBox("easyadd:name").text.length === 4, inBox("easyadd:name").text); d.key(Qt.Key_Escape); ok("Escape changes nothing", MixState.shown.join() === had && !find("easysoundpage").adding.visible) })
+        }
+        s(() => { Theme.name = "lantern"; win.saved.text_size = "normal"; win.width = 1464; win.height = 840 })
+        wait()
+        s(() => {
+            const page = find("easysoundpage"), m = page.mixer
+            click(find("easyadd:open")); inBox("easyadd:ready:4").clicked()
+            ok("Browser ticks the browser that plays", inBox("easyadd:go").enabled && m.apps.filter((a) => page.adding.picked[a.key]).map((a) => a.name).join() === "Web browser", JSON.stringify(page.adding.picked) + JSON.stringify(m.apps.map((a) => a.name)))
+            inBox("easyadd:go").clicked()
+            ok("a lantern more, with its app", MixState.shown.join() === "0,6,1,5,4" && m.apps.find((a) => a.name === "Web browser").channel === 4, MixState.shown)
+        })
+        wait()
+        s(() => {
+            const page = find("easysoundpage"), n = find("easyname:4"), c = find("easycard:6")
+            show(n); const a = n.mapToItem(null, n.width / 2, n.height / 2), z = c.mapToItem(null, 60, 60); d.drag(a.x, a.y, z.x, z.y, 10)
+            ok("a lantern can be dragged to another place", MixState.shown.join() === "0,4,6,1,5" && page.pulled === -1 && !page.ownPanel.visible, MixState.shown)
+        })
+        wait()
+        s(() => { click(find("easyname:4")); ok("its name opens its own panel", find("easysoundpage").ownPanel.visible) })
+        wait()
+        st.shot("easy-own-panel", true)
+        s(() => {
+            const own = find("easysoundpage").ownPanel
+            inOwn("easychan:later").clicked(); ok("moved with a button", MixState.shown.indexOf(4) > MixState.shown.indexOf(6), MixState.shown)
+            inOwn("easychan:name").text = "Web"; own.close(); ok("and renamed", ch(4, "name") === "Web", ch(4, "name")); MixState.rename(4, "Browser")
+        })
+        wait()
+        s(() => { click(find("easyname:4")) })
+        wait()
+        s(() => {
+            inOwn("easychan:remove").clicked()
+            ok("taken away, its app goes to System", MixState.gone[4] && find("easysoundpage").mixer.apps.find((a) => a.name === "Web browser").channel === 6)
+            MixState.gone = MixState.gone.map(() => false); MixState.order = [0, 6, 1, 2, 3, 4, 5, 7, 8]
+        })
+        wait(); wait()
+        // ---- Moving bars on the apps --------------------------------------
+        s(() => {
+            const m = find("easysoundpage").mixer, app = m.apps.find((a) => a.name === "Steam")
+            ok("an app that plays has a moving bar", m.heard(app) > 0.02, m.heard(app)); was = m.heard(app)
+        })
+        wait(); wait()
+        s(() => { const m = find("easysoundpage").mixer; ok("and it moves", m.heard(m.apps.find((a) => a.name === "Steam")) !== was) })
         // ---- Simple and Advanced -----------------------------------------
         s(() => {
             const v = find("viewpick"), mix = mixNow()

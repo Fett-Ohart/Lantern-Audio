@@ -28,7 +28,7 @@ Flickable {
         { name: MixState.whoNames[4], pic: "rec", ink: t.chan[7], about: qsTr("An extra track, the mic \"Recording 3\"") }]
     readonly property var apps: MixState.appsShown(demo)
     // The channels in the mixer's order, without the ones taken away.
-    readonly property var shownChans: [6, 1, 2, 3, 4, 5, 7, 8].filter((i) => !MixState.gone[i])
+    readonly property var shownChans: MixState.shown.filter((i) => i > 0)
     // The channel picked on the map; Mic when it has gone.
     property int picked: 5
     readonly property int chan: MixState.gone[picked] ? 1 : picked

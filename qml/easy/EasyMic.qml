@@ -283,6 +283,16 @@ Flickable {
                             EasyText { id: moreWords; width: parent.width / 2 - 8; anchors.right: parent.right; horizontalAlignment: Text.AlignRight; wrapMode: Text.WordWrap; size: 14; color: Look.c.dim; text: page.fix.more }
                         }
                     }
+                    // How loud others hear you is easier to see than to say.
+                    PretendVoice { id: made; running: page.onScreen && page.fix.code === "quiet" && DeviceHub.current_id.indexOf("demo:") === 0 }
+                    VoiceGuide {
+                        objectName: "fix:guide"
+                        visible: page.fix.code === "quiet" && level >= 0
+                        width: parent.width; size: Look.px(14); muted: mic.muted
+                        level: made.running ? made.level : page.heard ? page.micLevel : -1
+                        more: qsTr("A bit quiet. Move the slider up, or sit closer.")
+                        less: qsTr("Too loud. Move the slider down a little.")
+                    }
                     Column {
                         width: parent.width; spacing: Look.px(8)
                         EasyText { text: qsTr("Hear it back"); strong: true }
