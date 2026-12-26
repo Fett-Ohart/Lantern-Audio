@@ -19,6 +19,9 @@ Flickable {
     signal minimizeActionPicked(string action)
     signal startInTrayPicked(bool on)
     property bool startAtLogin: false
+    property bool lightsOut: false
+    signal lightsOutPicked(bool on)
+    signal openLight()
     property string loginError: ""
     signal startAtLoginPicked(bool on)
     property bool ownTitleBar: true
@@ -26,6 +29,8 @@ Flickable {
     property var devices: []
     signal showTour()
     property bool shortcutKeys: false
+    // The desktop was asked just now and can't.
+    property bool noShortcutKeys: false
     signal shortcutKeysPicked(bool on)
     property string language: ""
     property var languages: []
@@ -169,7 +174,7 @@ Flickable {
                         text: qsTr("Mute your mic or a mixer channel, change your listening volume, switch profiles and more while a game or another app is in front. You pick the keys, here or in your desktop's own window. Lantern Audio is only told when one of these is pressed, and never sees anything else you type.")
                     }
                 }
-                ShortcutList { objectName: "shortcutkeyslist"; width: parent.width }
+                ShortcutList { objectName: "shortcutkeyslist"; width: parent.width; cant: page.noShortcutKeys }
                 Row {
                     spacing: 10
                     Toggle {
@@ -264,9 +269,9 @@ Flickable {
                 Row {
                     visible: SoundHub.enabled && SoundHub.state === "on"; spacing: 10
                     PillButton { objectName: "testsound"; text: qsTr("Play a test sound"); onClicked: SoundHub.test_sound(6) }
-                    PillButton { objectName: "putback"; text: qsTr("Put my sound back"); onClicked: SoundHub.put_back() }
+                    PillButton { objectName: "putback"; text: qsTr("Put my sound back"); onClicked: { SoundHub.put_back(); if (page.startAtLogin) page.startAtLoginPicked(false) } }
                     Info { name: "putback"; anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("Takes Lantern Audio's channels away and gives your sound back to the output it had before. Your sound stops for a second or two. Your mixer settings stay, for if you switch the channels on again. Removing the installed package does this by itself. If you use the AppImage, press this before you delete it.") }
+                        text: qsTr("Takes Lantern Audio's channels away and gives your sound back to the output it had before. Your sound stops for a second or two. Your mixer settings stay, for if you switch the channels on again. Lantern Audio also stops starting with your computer; you can switch that on again on this page. Removing the installed package does this by itself. If you use the AppImage, press this before you delete it.") }
                 }
                 Rectangle {
                     objectName: "soundrestart"
@@ -336,6 +341,30 @@ Flickable {
                     width: parent.width; wrapMode: Text.WordWrap; color: page.t.danger; font.pixelSize: 12
                     text: SoundHub.problem
                 }
+            }
+            Card {
+                title: qsTr("Mixer setups"); span: 2
+                SetupPanel { objectName: "setups"; width: Math.min(parent.width, 420) }
+            }
+            // Light rings off at closing (src/lights_out.rs).
+            Card {
+                title: qsTr("Light ring"); span: 2
+                Row {
+                    spacing: 8
+                    width: parent.width
+                    Toggle {
+                        objectName: "lightsout"
+                        anchors.verticalCenter: parent.verticalCenter
+                        label: qsTr("Turn it off when Lantern Audio closes")
+                        checked: page.lightsOut
+                        onToggled: (on) => page.lightsOutPicked(on)
+                    }
+                    Info {
+                        name: "lightsout"; anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("For a Beacn Mic or Studio. When you quit Lantern Audio or log out, their light rings go dark. Your profile keeps their brightness, so the lights come back when Lantern Audio starts again.")
+                    }
+                }
+                PillButton { objectName: "settings:light"; text: qsTr("Pick the light's color"); onClicked: page.openLight() }
             }
             Card {
                 title: qsTr("Something not right?"); span: 2

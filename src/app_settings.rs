@@ -492,6 +492,10 @@ pub struct AppSettingsRust {
 
 impl Default for AppSettingsRust {
     fn default() -> Self {
+        // (Once, as the app opens: a damaged file is kept, not saved over.)
+        if let Some(p) = settings_path() {
+            let _ = crate::profiles::read_kept(&p);
+        }
         let saved = settings_path().map(|p| load(&p)).unwrap_or_default();
         // `lantern-audio demo` or LANTERN_DEMO=1 turns demo mode on for this run.
         let demo_env = std::env::var("LANTERN_DEMO").is_ok_and(|v| v == "1");

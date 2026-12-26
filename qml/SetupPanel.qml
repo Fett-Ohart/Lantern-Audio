@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Lantern Audio contributors
-// Mixer setups on the Mixer page: pick one, make a copy, rename or delete
+// Mixer setups, in Settings: pick one, make a copy, rename or delete
 // it. src/setups.rs keeps them.
 import QtQuick
 import QtQuick.Controls.Basic
@@ -30,7 +30,7 @@ Column {
         Txt { text: qsTr("Mixer setup"); font.pixelSize: 16; font.weight: Font.Bold }
         Info {
             name: "setups"; anchors.verticalCenter: parent.verticalCenter
-            text: qsTr("Keeps the mixer's faders, mutes, routing and channel extras under a name, like one for streaming and one for just you. Changes you make go into the one you're using. Switching changes mutes too, so check your Mic channel after. Your devices' own settings are in Profile, and channel names stay the same everywhere. Experimental: only tried on a test sound system so far.")
+            text: qsTr("Keeps the mixer's faders, mutes, routing and channel extras under a name, like one for streaming and one for just you. Changes you make go into the one you're using. Switching changes mutes too, so check your Mic channel after. Your devices' own settings are in Profile, and channel names stay the same everywhere.")
         }
     }
     Drop {

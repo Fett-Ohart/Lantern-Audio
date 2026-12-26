@@ -47,6 +47,9 @@ Flickable {
     Connections { target: SoundHub; function onBleepingChanged() { page.sendMutes() } }
     Connections { target: Recording; function onRecordingChanged() { page.sendMutes() } function onReplayingChanged() { page.sendMutes() } }
 
+    // (No name for a moment, while the sound system restarts, isn't a pick.)
+    Connections { target: SoundHub; function onMic_fromChanged() { if (Recording.recording && SoundHub.mic_from !== "") Recording.use_mic(SoundHub.mic_from) } }
+
     function start() {
         Recording.start(JSON.stringify(picked), SoundHub.mic_from, when(), mutes())
     }
@@ -73,11 +76,6 @@ Flickable {
                 Row {
                     spacing: 8
                     Txt { text: qsTr("Record channels"); font.pixelSize: 16; font.weight: Font.Bold; anchors.verticalCenter: parent.verticalCenter }
-                    Rectangle {
-                        objectName: "exp:record"
-                        width: recTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18); anchors.verticalCenter: parent.verticalCenter
-                        Txt { id: recTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 12; color: page.t.accent2 }
-                    }
                     Info { name: "record"; anchors.verticalCenter: parent.verticalCenter
                         text: qsTr("Makes a separate sound file for each thing you pick, all starting together, so you can edit them apart. Channels are recorded at full volume, whatever their faders say, but one that's muted on the stream is silent in its file too, and so is your mic while you bleep it. Each file takes about 700 MB an hour. If other people's voices are in it, let them know you're recording.") }
                 }
@@ -127,11 +125,6 @@ Flickable {
                 Row {
                     spacing: 8
                     Txt { text: qsTr("Instant replay"); font.pixelSize: 16; font.weight: Font.Bold; anchors.verticalCenter: parent.verticalCenter }
-                    Rectangle {
-                        objectName: "exp:replay"
-                        width: repTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18); anchors.verticalCenter: parent.verticalCenter
-                        Txt { id: repTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 12; color: page.t.accent2 }
-                    }
                     Info { name: "replay"; anchors.verticalCenter: parent.verticalCenter
                         text: qsTr("While it's on, Lantern Audio remembers the last bit of sound, and Save keeps it as a file. Until you save, it's only in this computer's memory, and turning it off forgets it. It's always off when Lantern Audio starts.") }
                 }
@@ -164,6 +157,12 @@ Flickable {
             visible: Recording.folder !== ""; spacing: 14
             Txt { anchors.verticalCenter: parent.verticalCenter; width: Math.min(implicitWidth, 800); elide: Text.ElideMiddle; color: page.t.dim; text: (Recording.recording ? qsTr("Saving in %1") : qsTr("Saved in %1")).arg(Recording.folder) }
             PillButton { objectName: "record:open"; height: 30; text: qsTr("Open the folder"); onClicked: if (!diagnostics.selftest) Qt.openUrlExternally(Recording.folder_url) }
+        }
+        Row {
+            objectName: "replay:where"
+            visible: Recording.replay_folder !== ""; spacing: 14
+            Txt { anchors.verticalCenter: parent.verticalCenter; width: Math.min(implicitWidth, 800); elide: Text.ElideMiddle; color: page.t.dim; text: qsTr("Replay saved in %1").arg(Recording.replay_folder) }
+            PillButton { objectName: "replay:open"; height: 30; text: qsTr("Open the folder"); onClicked: if (!diagnostics.selftest) Qt.openUrlExternally(Recording.replay_url) }
         }
 
         // ---- Sound buttons and the bleep ---------------------------------
@@ -279,6 +278,7 @@ Flickable {
                     }
                     Info { name: "bleep"; anchors.verticalCenter: parent.verticalCenter
                         text: qsTr("Covers your mic with a beep for everyone else for as long as you hold it, ten seconds at most. It takes a moment to start, so press it just before the word.") }
+                    Txt { objectName: "bleep:note"; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12; color: page.t.dim; text: qsTr("Only the others hear the beep, you don't.") }
                 }
             }
         }

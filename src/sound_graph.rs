@@ -1184,20 +1184,9 @@ pub fn load_or_new(path: &Path, devices: Option<&Path>) -> SoundSaved {
 }
 
 pub fn load(path: &Path) -> SoundSaved {
-    let text = std::fs::read_to_string(path).unwrap_or_default();
-    let v: Value = serde_json::from_str(&text).unwrap_or_else(|_| {
-        // A damaged file is kept beside the new one, never saved over: the
-        // mixer in it took time to set up. (Not over one kept earlier.)
-        if !text.is_empty()
-            && let Some(aside) = (1..100)
-                .map(|n| path.with_extension(if n == 1 { "json.broken".to_string() } else { format!("json.broken-{n}") }))
-                .find(|p| std::fs::symlink_metadata(p).is_err())
-        {
-            log::warn!("the sound settings couldn't be read; starting with fresh ones and keeping the old file beside them");
-            let _ = std::fs::rename(path, aside);
-        }
-        Value::Null
-    });
+    // (One that can't be read is kept beside the new one: the mixer in it
+    // took time to set up.)
+    let v = crate::profiles::read_kept(path).unwrap_or(Value::Null);
     let name = |key: &str| v.get(key).and_then(|v| v.as_str()).filter(|s| pw_config::usable_node_name(s)).map(String::from);
     let mut apps = BTreeMap::new();
     if let Some(o) = v.get("apps").and_then(|v| v.as_object()) {
@@ -1289,13 +1278,7 @@ pub fn store(path: &Path, s: &SoundSaved) -> std::io::Result<()> {
                     "mic_level_lock": s.mic_level_lock, "mic_levels": s.mic_levels, "sort_apps": s.sort_apps, "apps_left": s.apps_left,
                     "setups": s.setups.to_json(), "fx_kept": s.fx_kept, "hear": s.hear.to_json(), "fade": s.fade, "crossfade": s.crossfade });
     // Device names in it hold serial numbers, so only this user can read it.
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let tmp = path.with_extension("json.tmp");
-    let _ = std::fs::remove_file(&tmp);
-    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
-    f.write_all(serde_json::to_string_pretty(&v)?.as_bytes())?;
-    std::fs::rename(&tmp, path)
+    crate::profiles::write_new(path, serde_json::to_string_pretty(&v)?.as_bytes(), Some(0o600))
 }
 
 /// Where Your mix plays: the device the user picked, or with nothing picked
@@ -1966,6 +1949,8 @@ pub(crate) fn run(program: &str, args: &[&str], timeout: Duration) -> Result<Str
     use std::process::{Command, Stdio};
     let mut child = Command::new(program)
         .args(args)
+        // (Meant for the extras' helper alone, which starts these too.)
+        .env_remove("PIPEWIRE_CONFIG_NAME")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -3912,6 +3897,9 @@ mod tests {
         std::fs::write(&path, "again").unwrap();
         load(&path);
         assert_eq!(std::fs::read_to_string(dir.join("sound.json.broken-2")).unwrap(), "again");
+        std::fs::write(&path, [0xff, 0xfe, 1]).unwrap();
+        load(&path);
+        assert_eq!(std::fs::read(dir.join("sound.json.broken-3")).unwrap(), [0xff, 0xfe, 1]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

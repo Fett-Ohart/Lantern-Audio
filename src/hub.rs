@@ -962,6 +962,26 @@ impl Hub {
         (!self.kept.is_empty()).then(|| self.kept.remove(0))
     }
 
+    /// Lantern Audio is closing in the middle of a listening test: what the
+    /// test turned off goes straight back, as there's no time for steps.
+    /// (None of it is the headphone volume.) Never while a firmware job has
+    /// the devices. Returns how many devices it was.
+    pub fn give_back(&mut self, firmware_busy: bool) -> usize {
+        if firmware_busy {
+            return 0;
+        }
+        let lent = std::mem::take(&mut self.lent);
+        for (id, was) in &lent {
+            self.ramp.retain(|r| r.id != *id || !was.iter().any(|(k, _)| *k == r.key));
+            for (key, v) in was {
+                if let Err(e) = self.scan.write(id, key, *v) {
+                    log::warn!("closing: {key} couldn't be put back after the listening test: {e}");
+                }
+            }
+        }
+        lent.len()
+    }
+
     /// The person's choice about the light ring at closing (settings.json).
     pub fn set_lights_out(&mut self, on: bool) {
         self.lights_out = on;
@@ -1178,7 +1198,9 @@ impl Hub {
         if let Some(dev) = self.scan.device(id) {
             let rising: Vec<String> = self.ramp.iter().filter(|r| r.id == id).map(|r| r.key.clone()).collect();
             self.rose.retain(|(k, serial, _)| !(*k == dev.kind && *serial == dev.serial));
-            self.rose.extend(rising.into_iter().map(|key| (dev.kind, dev.serial.clone(), key)));
+            // What the listening test turned off isn't the person's either.
+            let lent = self.lent.get(id).into_iter().flatten().map(|(k, _)| k.clone());
+            self.rose.extend(rising.into_iter().chain(lent).map(|key| (dev.kind, dev.serial.clone(), key)));
         }
         if let Some((_, at)) = self.after_wake.iter().find(|(d, _)| d == id) {
             self.slept_gone.retain(|(d, _)| d != id);
@@ -1438,7 +1460,16 @@ impl Hub {
             _ => return Err(DeviceError::UnknownDevice(id.to_string())),
         };
         log::debug!("{}: {id} {key} = {value}", backend.name());
+        let was = backend.read(id, key).ok();
         let stored = backend.write(id, key, value)?;
+        // What Undo remembers belongs to the view it was made in: put back
+        // in the other one, it would replace what the person made there.
+        if ["eq.mode", "gate.mode", "compressor.mode"].contains(&key) && was != Some(stored) {
+            self.start_before.remove(id);
+            if key == "eq.mode" {
+                self.eq_before.remove(&(id.to_string(), For::Voice));
+            }
+        }
         // Changed again (by hand, a profile, a reset): what's sent now is
         // what counts.
         self.not_back.retain(|(d, k, _)| !(d == id && k == key));
@@ -1770,6 +1801,8 @@ impl Hub {
         let mut keys = self.eq_keys(id, which);
         if which == For::Headphones {
             keys.extend(TUNING_KEYS);
+            // Whether both ears share it is part of what was there.
+            keys.push(hearing::LINKED);
         }
         let own = keys.into_iter().filter_map(|k| Some((k.to_string(), self.aim(id, k)?))).collect();
         self.eq_before.insert((id.to_string(), which), own);
@@ -1957,6 +1990,8 @@ impl Hub {
             let (low, high) = (get(TUNING_KEYS[1]), get(TUNING_KEYS[2]));
             self.use_tuning(&dev, 0, low, high);
         }
+        // Undo must not bring the deleted test's boosts back.
+        self.eq_before.retain(|_, own| !own.iter().any(|(k, v)| k == TUNING_KEYS[0] && *v == tuning as f64));
         self.tunings_mut(id).forget(tuning);
         Ok(())
     }
@@ -2127,8 +2162,10 @@ impl Hub {
         if done {
             self.stop_rise(id, key);
             // The profile keeps what the device really holds, so the refused
-            // level isn't tried again at the next plug-in.
+            // level isn't tried again at the next plug-in. (Not for a step
+            // that never reached the device: that level is still wanted.)
             if let Some(cur) = stuck
+                && !self.not_back.iter().any(|(d, k, _)| d == id && k == key)
                 && !self.is_lent(id, key)
                 && let Some(dev) = self.backend_for(id).ok().and_then(|b| b.device(id))
             {
@@ -4712,6 +4749,30 @@ mod tests {
     }
 
     #[test]
+    fn a_level_that_rises_in_steps_stays_in_the_profile_when_a_step_never_got_there() {
+        for why in NOT_TRIED {
+            let mut h = Hub::default();
+            h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+            for (name, level) in [("B", -10.0), ("C", -40.0)] {
+                h.create_profile(name).unwrap();
+                h.write("usb:1-1", "headphones.level", level).unwrap();
+                take_all(&mut h, "usb:1-1");
+            }
+            h.switch_profile("B").unwrap();
+            assert!(h.ramping(), "it comes up in steps");
+            for _ in 0..40 {
+                for o in h.take_outbox() {
+                    h.usb_sent(&o.id, vec![Sent { seq: o.seq, path: o.change.path.clone(), result: Err(why.into()), held: None }]);
+                }
+                h.step_ramp();
+            }
+            assert!(!h.ramping());
+            let level = h_store(&h).active().values(DeviceKind::Mic).into_iter().find(|(k, _)| k == "headphones.level").map(|(_, v)| v);
+            assert_eq!(level, Some(-10.0), "{why}: B keeps its own volume");
+        }
+    }
+
+    #[test]
     fn mute_is_one_answer_for_every_mic() {
         let mut h = two_mics();
         let both = |h: &Hub| ["usb:1.4", "usb:1.5"].map(|i| h.read(i, "mic.mute").unwrap());
@@ -5354,6 +5415,23 @@ mod tests {
         settle(&mut h);
         assert_eq!(all(&h), [0.0, 0.0, -100.0]);
         assert_eq!(kept(&h), [1.0, 40.0, -20.0]);
+        // Closing in the middle of it: all of it goes back at once.
+        assert_eq!(h.give_back(true), 0, "never during a firmware job");
+        assert_eq!(h.give_back(false), 1);
+        settle(&mut h);
+        assert_eq!((all(&h), h.in_test(id)), ([1.0, 40.0, -20.0], false));
+        h.lend_for_test(id);
+        settle(&mut h);
+        // Unplugged in the middle of it: the device comes back as the test
+        // had it, and that isn't settings of its own.
+        let held = mic_with(&[("headphones.mono", 0.0), ("headphones.balance", 0.0), (MONITOR, -100.0)]);
+        h.usb_gone(id);
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(held));
+        assert_eq!(h.take_kept(), None, "no profile is made of it");
+        let_rise(&mut h);
+        assert_eq!(all(&h), [1.0, 40.0, -20.0]);
+        h.lend_for_test(id);
+        settle(&mut h);
         let_rise(&mut h);
         h.end_test(id);
         settle(&mut h);
@@ -5470,6 +5548,27 @@ mod tests {
         assert_eq!(h.eq_preset("usb:1-2", For::Voice), None);
     }
 
+    /// Undo in the other view would replace the EQ made there.
+    #[test]
+    fn switching_the_view_forgets_the_undo() {
+        let mut h = mic_hub();
+        let id = "usb:1-1";
+        h.write(id, "eq.mode", 1.0).unwrap();
+        h.write(id, "eq.band1.gain", 5.0).unwrap();
+        h.write(id, "eq.mode", 0.0).unwrap();
+        h.write(id, "eq.band1.gain", 2.0).unwrap();
+        settle(&mut h);
+        let name = For::Voice.presets()[1].name;
+        assert!(h.use_eq_preset(id, For::Voice, name) && h.can_undo_eq(id, For::Voice));
+        h.write(id, "eq.mode", 0.0).unwrap();
+        assert!(h.can_undo_eq(id, For::Voice), "the same view again changes nothing");
+        assert!(h.use_start_point(id, "lantern") && h.can_undo_start_point(id));
+        h.write(id, "eq.mode", 1.0).unwrap();
+        settle(&mut h);
+        assert!(!h.can_undo_eq(id, For::Voice) && !h.can_undo_start_point(id));
+        assert_eq!(h.read(id, "eq.band1.gain"), Ok(5.0), "the other view's own EQ is as it was");
+    }
+
     #[test]
     fn unplugging_or_switching_profile_forgets_the_undo() {
         let mut h = mic_hub();
@@ -5573,6 +5672,32 @@ mod tests {
         let_rise(&mut h);
         assert_eq!(h.read(id, "headphones.eq.left.band4.freq"), Ok(700.0));
         assert_eq!(h.read(id, "headphones.tuning"), Ok(0.0), "and the tuning is off");
+    }
+
+    #[test]
+    fn undoing_an_eq_brings_the_shared_ears_back_and_never_a_deleted_test() {
+        let id = "usb:1-1";
+        let mut h = mic_hub();
+        let t = h.tunings_mut(id).add("Me", uneven_ears(), 1, 77).unwrap();
+        // The person's own EQ, not a ready-made one.
+        h.write(id, &hearing::ear_key(true, 1, "gain"), 2.0).unwrap();
+        assert!(h.link_ears(id, true));
+        let_rise(&mut h);
+        let own = all_gains(&h);
+        assert!(h.use_tuning(id, t, 100.0, 100.0));
+        let_rise(&mut h);
+        assert_eq!(h.read(id, hearing::LINKED), Ok(0.0));
+        assert!(h.undo_eq(id, For::Headphones));
+        let_rise(&mut h);
+        assert_eq!((h.read(id, hearing::LINKED), all_gains(&h)), (Ok(1.0), own), "one EQ for both ears again");
+        // Deleted: Undo has nothing of it to bring back.
+        assert!(h.use_tuning(id, t, 100.0, 100.0));
+        let_rise(&mut h);
+        h.delete_tuning(id, t).unwrap();
+        let_rise(&mut h);
+        h.undo_eq(id, For::Headphones);
+        let_rise(&mut h);
+        assert_eq!(h.read(id, "headphones.tuning"), Ok(0.0));
     }
 
     #[test]

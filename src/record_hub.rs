@@ -28,10 +28,14 @@ pub mod qobject {
         /// The replay is on, and how many seconds it holds by now.
         #[qproperty(bool, replaying)]
         #[qproperty(i32, held)]
-        /// The folder of the newest recording or replay, to show and as an
+        /// The folder of the newest recording, to show and as an
         /// address to open ("" when there's none yet).
         #[qproperty(QString, folder)]
         #[qproperty(QString, folder_url)]
+        /// The same for the newest saved replay: saving one during a
+        /// recording doesn't hide where the recording goes.
+        #[qproperty(QString, replay_folder)]
+        #[qproperty(QString, replay_url)]
         /// What's picked to record: one letter each for Your mix, Mic to
         /// Extra 2, and the Stream mix.
         #[qproperty(QString, picks)]
@@ -61,6 +65,11 @@ pub mod qobject {
 
         #[qinvokable]
         fn save_replay(self: Pin<&mut Recording>, when: &QString) -> bool;
+
+        /// Another mic was picked in the mixer: a recording goes on with it,
+        /// in the same file.
+        #[qinvokable]
+        fn use_mic(self: Pin<&mut Recording>, mic: &QString);
 
         /// The mixer's channels that are muted on the stream, one bit each:
         /// they're silent in their files too.
@@ -183,6 +192,21 @@ impl Saved {
     }
 }
 
+const SILENT: &str = "There's no sound in that file, so its button stays quiet. Pick another one.";
+
+/// Whether a .wav holds nothing but silence, like the recording of a channel
+/// that had nothing playing. Only the first minutes are looked at.
+fn only_silence(p: &Path) -> bool {
+    use std::io::Read;
+    let Ok(f) = std::fs::File::open(p) else { return false };
+    let mut all = Vec::new();
+    if f.take(32 << 20).read_to_end(&mut all).is_err() || !all.starts_with(b"RIFF") {
+        return false;
+    }
+    let Some(at) = all.windows(4).position(|w| w == b"data") else { return false };
+    all.get(at + 8..).is_some_and(|d| d.iter().all(|b| *b == 0))
+}
+
 fn is_sound(p: &Path) -> bool {
     p.extension().and_then(|e| e.to_str()).is_some_and(|e| KINDS.contains(&e.to_lowercase().as_str()))
 }
@@ -197,6 +221,9 @@ fn name_for(p: &Path) -> String {
 fn player(p: &Pad, channel: usize) -> Command {
     let volume = 10f64.powf(p.db.clamp(DB_RANGE.0, DB_RANGE.1) / 20.0);
     let mut c = Command::new("pw-play");
+    // Where numbers have a decimal comma, older PipeWires (Mint 22's) read
+    // "0.25" as 0 and the sound would play silently.
+    c.env("LC_ALL", "C");
     c.arg("--target").arg(pw_config::channel_node(channel - 1)).arg("--volume").arg(format!("{volume:.4}"));
     // Its own name keeps it off the list of apps; no volume or place
     // remembered from before.
@@ -245,6 +272,8 @@ pub struct RecordingRust {
     held: i32,
     folder: QString,
     folder_url: QString,
+    replay_folder: QString,
+    replay_url: QString,
     picks: QString,
     pads_json: QString,
     playing: QString,
@@ -268,7 +297,7 @@ fn selftest() -> bool {
 impl Default for RecordingRust {
     fn default() -> Self {
         let path = crate::app_settings::settings_path().map(|p| p.with_file_name("sounds.json"));
-        let saved = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).map(|v: Value| Saved::from_json(&v)).unwrap_or_default();
+        let saved = path.as_deref().and_then(crate::profiles::read_kept).map(|v| Saved::from_json(&v)).unwrap_or_default();
         Self {
             recording: false,
             seconds: 0,
@@ -276,6 +305,8 @@ impl Default for RecordingRust {
             held: 0,
             folder: QString::default(),
             folder_url: QString::default(),
+            replay_folder: QString::default(),
+            replay_url: QString::default(),
             picks: QString::from(&saved.picks),
             pads_json: QString::from(&saved.shown()),
             playing: QString::from("00000000"),
@@ -343,7 +374,11 @@ impl qobject::Recording {
                 self.as_mut().set_held(h.unwrap_or(0) as i32);
                 self.set_replaying(h.is_some());
             }
-            News::SavedReplay(p) => self.show_folder(p.parent().unwrap_or(&p)),
+            News::SavedReplay(p) => {
+                let p = p.parent().unwrap_or(&p);
+                self.as_mut().set_replay_folder(QString::from(p.to_string_lossy().as_ref()));
+                self.set_replay_url(QString::from(&address(p)));
+            }
             News::Trouble(why) => {
                 self.fail(why);
             }
@@ -401,6 +436,13 @@ impl qobject::Recording {
         self.send(Job::Save(base.join("Replays"), name))
     }
 
+    pub fn use_mic(self: Pin<&mut Self>, mic: &QString) {
+        let mic = mic.to_string();
+        if self.rust().jobs.is_some() && pw_config::usable_node_name(&mic) {
+            self.send(Job::Mic(mic));
+        }
+    }
+
     pub fn set_mutes(self: Pin<&mut Self>, mutes: i32) {
         if self.rust().jobs.is_some() {
             self.send(Job::Mutes((mutes & 0x3ff) as u16));
@@ -442,7 +484,11 @@ impl qobject::Recording {
         let Some(file) = file else { return self.fail(NOT_A_SOUND) };
         self.as_mut().set_problem(QString::default());
         self.as_mut().rs().saved.pads[i] = Some(Pad { name: name_for(&file), file, db: DB });
-        self.save();
+        let quiet = self.rust().saved.pads[i].as_ref().is_some_and(|p| only_silence(&p.file));
+        self.as_mut().save();
+        if quiet {
+            self.set_problem(QString::from(&crate::lang::t(SILENT)));
+        }
         true
     }
 
@@ -573,6 +619,26 @@ impl Drop for RecordingRust {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_silent_recording_is_noticed() {
+        let p = std::env::temp_dir().join(format!("lantern-silent-{}.wav", std::process::id()));
+        let head = b"RIFF\x34\0\0\0WAVEfmt \x10\0\0\0\x01\0\x02\0\x80\xbb\0\0\0\xee\x02\0\x04\0\x10\0data\x10\0\0\0";
+        std::fs::write(&p, [&head[..], &[0; 16]].concat()).unwrap();
+        assert!(only_silence(&p));
+        std::fs::write(&p, [&head[..], &[0; 15], &[1]].concat()).unwrap();
+        assert!(!only_silence(&p));
+        std::fs::write(&p, "OggS").unwrap();
+        assert!(!only_silence(&p), "other kinds aren't looked into");
+        std::fs::remove_file(&p).unwrap();
+    }
+
+    #[test]
+    fn numbers_reach_the_player_in_every_language() {
+        let p = Pad { file: "/x/a.wav".into(), name: "a".into(), db: -12.0 };
+        let c = player(&p, 8);
+        assert!(c.get_envs().any(|(k, v)| k == "LC_ALL" && v == Some("C".as_ref())));
+    }
 
     #[test]
     fn buttons_are_saved_and_odd_ones_left_out() {

@@ -17,6 +17,9 @@ Column {
     property bool soon: false          // switched on just now, to pick a key
     property string wrong: ""
     property bool cant: false
+    // Asked from here, and the desktop has no way to do it.
+    property bool asked: false
+    readonly property bool noWay: asked && !!Window.window && Window.window.noShortcutKeys === true
     // As wide as its button, or as its words need.
     readonly property real natural: note.visible ? Look.px(320) : pick.implicitWidth + (forget.visible ? forget.implicitWidth + Look.px(8) : 0)
     width: natural; spacing: 0
@@ -25,7 +28,7 @@ Column {
         wrong = ""; cant = false
         if (how === "own") { ShortcutKeys.listen(false); catching = true; catcher.forceActiveFocus() }
         else if (how === "on") cant = !ShortcutKeys.change_keys()
-        else { soon = true; Window.window.setShortcutKeys(true) }   // (off until now)
+        else { soon = true; asked = true; Window.window.setShortcutKeys(true) }   // (off until now)
     }
     function end() { if (!catching) return; catching = false; ShortcutKeys.listen(true) }
     onHowChanged: if (soon && how !== "asking") { soon = false; if (how === "own") begin() }
@@ -75,6 +78,7 @@ Column {
         text: kp.wrong !== "" ? kp.wrong
             : kp.catching ? qsTr("An F key, or two of Ctrl, Alt and Shift with another key. Escape: never mind.")
             : kp.mine.busy ? qsTr("Another program has this key right now. Pick another one.")
+            : kp.noWay ? qsTr("Your desktop can't set shortcut keys for apps this way. Settings says how to make one yourself.")
             : kp.cant ? qsTr("You can change them in your desktop's own settings, under keyboard shortcuts. Look for Lantern Audio.") : ""
     }
 }

@@ -116,7 +116,7 @@ Item {
             find("easylight:light.color1:3").forceActiveFocus(); d.key(Qt.Key_Space); ok("with a key too", V("light.color1") === 0x4dffb5)
             const b = V("light.brightness"); find("easylight:bright").forceActiveFocus(); d.key(Qt.Key_Left); ok("and its brightness", V("light.brightness") < b, b + " " + V("light.brightness"))
             click(find("easylight:more")); ok("more about it is in Advanced, on the right tab", !win.simple && win.page === 3 && st.pageItem(3).tab === 1)
-            win.page = 9; st.findIn(find("experimentalpage"), "expopen:light").clicked(); ok("the Experimental page leads there too", win.page === 3 && st.pageItem(3).tab === 1)
+            win.page = 6; find("settings:light").clicked(); ok("Settings leads there too", win.page === 3 && st.pageItem(3).tab === 1)
             st.pageItem(3).tab = 0; win.showView(false)
         })
         wait()

@@ -21,7 +21,7 @@ for t in pipewire wireplumber pw-dump dbus-run-session python3; do
 done
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
-trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/meters.txt "$work"/ownmeter.txt "$work"/churn.txt "$work"/linkmic.txt "$work"/linksound.txt "$work"/linkhear.txt "$work"/pages.txt "$work"/bars.txt "$work"/notice.txt "$work"/voice.txt "$work"/capture.txt "$work"/player.txt "$work"/mictest.txt "$work"/extras.txt "$work"/surround.txt "$work"/record.txt "$work"/sounds.txt "$work"/dump.json "$work"/gone.json "$work"/nothing.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
+trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/meters.txt "$work"/ownmeter.txt "$work"/churn.txt "$work"/linkmic.txt "$work"/linksound.txt "$work"/linkhear.txt "$work"/pages.txt "$work"/bars.txt "$work"/notice.txt "$work"/voice.txt "$work"/capture.txt "$work"/player.txt "$work"/mictest.txt "$work"/extras.txt "$work"/busy.txt "$work"/surround.txt "$work"/record.txt "$work"/sounds.txt "$work"/dump.json "$work"/gone.json "$work"/nothing.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
 mkdir -p "$work/run" "$work/cfg/pipewire/pipewire.conf.d" "$work/cfg/wireplumber"
 chmod 700 "$work/run"
 # A PipeWire with nothing of Lantern's in it.
@@ -164,6 +164,7 @@ timeout 1200 dbus-run-session -- sh -c '
         sleep 1
         # (In small pieces: the steps and gaps are measured to 5 ms.)
         PIPEWIRE_LATENCY=240/48000 LANTERN_FX_PROGRAM="$APP" "$LIVE" --ignored --exact --nocapture fx_engine::tests::live_extras_on_a_real_pipewire > extras.txt 2>&1 || true
+        LANTERN_FX_PROGRAM="$APP" "$LIVE" --ignored --exact --nocapture fx_engine::tests::live_a_busy_computer_on_a_real_pipewire > busy.txt 2>&1 || true
         # (Too slow for the sound thread in a debug build.)
         # (Freed memory is spoiled here too: the helper opens and closes its
         # own streams many times in this one.)
@@ -336,6 +337,7 @@ for f, mark, what in [("churn.txt", "CHURN PASSED", "streams of every kind open 
                       ("capture.txt", "CAPTURE PASSED", "a capture keeps sound only from its own node, and ends if it's linked elsewhere"),
                       ("player.txt", "PLAYER PASSED", "a listening-test beep reaches the left ear only, and never moves to another output"),
                       ("extras.txt", "EXTRAS PASSED", "the channels' extras: an EQ, a limiter, and straight sound when their helper stops"),
+                      ("busy.txt", "BUSY PASSED", "sound without holes while every processor core is busy"),
                       ("surround.txt", "SURROUND PASSED", "surround sound for two ears, a plain mixdown without it, and noise removal"),
                       ("record.txt", "RECORD PASSED", "channels record into their own files, in step and without holes, and the replay keeps the last seconds"),
                       ("sounds.txt", "SOUNDS PASSED", "a sound button plays into its own channel only, and a bleep reaches the stream"),

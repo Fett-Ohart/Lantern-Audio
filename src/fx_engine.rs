@@ -17,6 +17,7 @@ use crate::surround::{self, Surround};
 use std::collections::BTreeMap;
 use std::ffi::{CString, c_char, c_void};
 use std::io::{BufRead, Write};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -398,6 +399,22 @@ impl Drop for Helper {
     }
 }
 
+/// The PipeWire settings the helper reads instead of a program's usual ones,
+/// so its sound threads go before everything else, as PipeWire's own do
+/// ([`crate::pw_config::helper_text`]). Without that a busy PC makes the
+/// helper late, and all the sound with it. Only for the helper: the system
+/// lets just a few threads a minute go first, and Lantern's meters and the
+/// small programs it starts would use them up.
+fn goes_first(run: Option<PathBuf>) -> PathBuf {
+    let file = run.filter(|r| r.is_absolute()).map(|r| r.join("lantern-audio-helper.conf"));
+    match file {
+        Some(f) if crate::pw_config::write_if_changed(&f, &crate::pw_config::helper_text()).is_ok() => f,
+        // PipeWire's own file for this (it reads its plain one where even
+        // that isn't there).
+        _ => "client-rt.conf".into(),
+    }
+}
+
 fn start() -> Result<std::process::Child, String> {
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
@@ -405,8 +422,11 @@ fn start() -> Result<std::process::Child, String> {
     // (The tests are a program of their own, so they say where the app is.)
     #[cfg(test)]
     let me = std::env::var_os("LANTERN_FX_PROGRAM").map_or(me, Into::into);
-    Command::new(me)
-        .arg("sound-extras")
+    let mut c = Command::new(me);
+    if std::env::var_os("PIPEWIRE_CONFIG_NAME").is_none() {
+        c.env("PIPEWIRE_CONFIG_NAME", goes_first(std::env::var_os("XDG_RUNTIME_DIR").map(Into::into)));
+    }
+    c.arg("sound-extras")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         // Ctrl+C in a terminal stops Lantern Audio; the helper then hears
@@ -869,6 +889,80 @@ mod tests {
             at += 8 + size + size % 2;
         }
         panic!("EXTRAS: the recording has no sound in it")
+    }
+
+    /// Every processor core busy with something else: a tone has no holes,
+    /// straight to the headphones, through the channels, and through an EQ in
+    /// the helper. (Needs a system that lets sound threads go first, as
+    /// desktops do; it says so and only shows the numbers where it doesn't.)
+    #[test]
+    #[ignore = "needs PipeWire; run by tests/pipewire_check.sh"]
+    fn live_a_busy_computer_on_a_real_pipewire() {
+        use std::process::{Command, Stdio};
+        /// The most urgent way a program's threads are run (0: none goes first).
+        fn first(pid: u32) -> u32 {
+            let tasks = std::fs::read_dir(format!("/proc/{pid}/task")).expect("BUSY: the program's threads");
+            tasks
+                .flatten()
+                .filter_map(|t| std::fs::read_to_string(t.path().join("stat")).ok())
+                .filter_map(|s| s.rsplit_once(')')?.1.split_whitespace().nth(37)?.parse::<u32>().ok())
+                .max()
+                .unwrap_or(0)
+        }
+        fn helper() -> Option<u32> {
+            let out = Command::new("pgrep").args(["-n", "-f", "lantern-audio sound-extras"]).output().ok()?;
+            String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+        }
+        // Holes of a millisecond and more in ten seconds of the tone.
+        let holes = |name: &str, node: &str| {
+            let e = Exact::start(name, node, 48000);
+            std::thread::sleep(Duration::from_secs(10));
+            let s = e.stop();
+            let left: Vec<f32> = s.chunks_exact(2).map(|c| c[0].abs()).collect();
+            let from = left.iter().position(|x| *x > 0.01).expect("BUSY: no sound at all");
+            let to = left.iter().rposition(|x| *x > 0.01).unwrap_or(0);
+            let (mut n, mut total, mut run) = (0, 0, 0);
+            for x in &left[from..=to] {
+                if *x < 1e-4 {
+                    run += 1;
+                } else {
+                    if run >= 48 {
+                        (n, total) = (n + 1, total + run / 48);
+                    }
+                    run = 0;
+                }
+            }
+            println!("BUSY {name}: {n} holes, {total} ms in all, in {} ms", (to - from) / 48);
+            total
+        };
+        let cores = std::thread::available_parallelism().map_or(4, usize::from);
+        let mut busy: Vec<_> = (0..cores * 3).map(|_| Command::new("sh").args(["-c", "while :; do :; done"]).spawn().expect("BUSY: sh")).collect();
+        let play = |to: &str| Command::new("pw-play").args(["--target", to, "longtone.wav"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("BUSY: pw-play");
+        let mut plain = play("pretend_headphones");
+        std::thread::sleep(Duration::from_secs(1));
+        let without = holes("without-lantern", "pretend_headphones");
+        let player_first = first(plain.id()) > 0;
+        let _ = plain.kill();
+        let _ = plain.wait();
+
+        let (mut t, mut r, mut m) = (sg::Real::default(), fx::Runner::default(), sg::Mixer::default());
+        m.you[2] = 1.0;
+        settle(&mut t, &mut r, &m, &[], "plain");
+        let channels = holes("through-the-channels", "pretend_headphones");
+        m.fx.ch[2].eq[5] = -12.0;
+        settle(&mut t, &mut r, &m, &[], "EQ");
+        let with = holes("through-the-helper", "pretend_headphones");
+        let helper_first = helper().is_some_and(|p| first(p) > 0);
+        for b in &mut busy {
+            let _ = b.kill();
+            let _ = b.wait();
+        }
+        println!("BUSY sound threads go first: PipeWire's own player {player_first}, the helper {helper_first}");
+        assert_eq!(helper_first, player_first, "BUSY: the helper is run like PipeWire's own programs");
+        if player_first {
+            assert!(channels <= without + 10 && with <= without + 10, "BUSY: holes: {without} without, {channels} with the channels, {with} with the helper");
+        }
+        println!("BUSY PASSED");
     }
 
     /// When there's sound in it (over -60 dB), as "from-to ms (loudest)".

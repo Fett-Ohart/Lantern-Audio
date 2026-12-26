@@ -1147,17 +1147,24 @@ Item {
             MixState.deleteSetup()
             check("deleting a setup crossfades too", MixState.fader.running && SoundHub.setup === "Main", SoundHub.setup)
         })
+        // An input picked half-way there starts from silence, and still comes
+        // up to where that setup has it.
+        step("", function () {
+            MixState.pickInput(3, "pretend_input")
+            check("an input picked half-way starts quiet", MixState.fader.running && MixState.chans.get(3).you <= 0.051, MixState.chans.get(3).you)
+            SoundHub.pick_input(3, "")
+        })
         waitFor("to the setup left", function () { return !MixState.fader.running && SoundHub.setup === "Main" && near(MixState.chans.get(3).you, 0.3) },
                 function () { return SoundHub.setup + " " + MixState.chans.get(3).you })
         step("the sound extras are marked experimental", function () {
-            const tags = ["extras", "channels", "inputs", "record", "replay", "pads", "miclevellock"]
+            const tags = ["extras", "channels", "inputs", "pads"]
             const missing = tags.filter((n) => { const x = find("exp:" + n); return x === null || x.children[0].text !== "Experimental" })
             check("each sound extra has its Experimental tag", missing.length === 0, missing.join(" "))
             // Its sentence on a line of its own, wrapping inside the panel.
             const spill = ["extras", "pads", "soundextras"].filter((n) => { const x = find("expnote:" + n)
                 return x === null || x.wrapMode !== Text.WordWrap || x.width <= 0 || x.width > x.parent.width + 0.5 || x.contentWidth > x.width + 0.5 })
             check("their notes wrap inside their panels", spill.length === 0, spill.join(" "))
-            check("the mixer setups are on the Experimental page", findIn(find("experimentalpage"), "setups") !== null)
+            check("the mixer setups are in Settings, not among the experiments", find("setups") !== null && findIn(find("experimentalpage"), "setups") === null)
         })
         step("", function () {
             find("crossfade").flip()
@@ -1346,7 +1353,7 @@ step("", function () { check("the order is part of what's saved", MixState.snaps
         })
         waitFor("the replay fills", function () { return Recording.held >= 1 && find("replay:save").enabled && shown(findIn(win.contentItem, "recbadge")) }, function () { return Recording.held + " " + Recording.problem })
         step("", function () { st.recFolder = Recording.folder; find("replay:save").clicked() })
-        waitFor("saving it says where", function () { return Recording.folder.indexOf("Replays") > 0 && Recording.problem === "" }, function () { return Recording.folder + " " + Recording.problem })
+        waitFor("saving it says where", function () { return Recording.replay_folder.indexOf("Replays") > 0 && shown(find("replay:where")) && Recording.folder === st.recFolder && Recording.problem === "" }, function () { return Recording.replay_folder + " " + Recording.problem })
         step("sound buttons", function () {
             find("replay:on").flip()
             check("only sound files go on a button", !Recording.use_sound(0, "/etc/passwd") && shown(find("record:problem")) && find("pad:0").empty)
@@ -3484,6 +3491,14 @@ step("", function () { check("the order is part of what's saved", MixState.snaps
             check("a program can't start a recording, only save a replay that's on", ask({ do: "record" }).indexOf("no ") === 0 && ask({ do: "replay" }).indexOf("no The instant replay is off") === 0 && !Recording.recording)
             check("an empty sound button says so", ask({ do: "sound", pad: 3 }).indexOf("no ") === 0 && ask({ do: "sound", pad: 0 }) === "ok")
             check("both switches start off", !settings.remote_control && !settings.shortcut_keys && ShortcutKeys.state === "off")
+            var pageBefore = win.page
+            win.shortcutKeysAsked = true
+            win.shortcutKeysAnswer("missing")
+            win.page = 6
+            check("a desktop that can't do shortcut keys: the switch goes back off and it says what to do", !settings.shortcut_keys && shown(find("shortcutkeysnote")) && find("shortcutkeysnote").text.indexOf("custom shortcut") > 0)
+            win.noShortcutKeys = false
+            check("and nothing is said until it's asked", !find("shortcutkeysnote").visible)
+            win.page = pageBefore
             var keyList = JSON.parse(ShortcutKeys.keys_json)
             check("nothing waits for a desktop when it's off", !shown(find("shortcutkeysnote")) && keyList.length >= 11 && keyList.every((k) => k.keys === ""))
             var groups = []
@@ -3958,10 +3973,10 @@ step("", function () { check("the order is part of what's saved", MixState.snaps
             check("the Settings page shows the choices", find("closeaction").currentIndex === 1 && find("minimizeaction").currentIndex === 1)
         })
         step("light rings at closing", function () {
-            win.page = 9
+            win.page = 6
             var lo = find("lightsout")
-            check("turning the light ring off at closing is offered, off by default, on the Experimental page",
-                  shown(lo) && !lo.checked && !settings.lights_out && shown(find("lightsoutnote")))
+            check("turning the light ring off at closing is offered, off by default, in Settings",
+                  shown(lo) && !lo.checked && !settings.lights_out)
             lo.flip()
             check("it can be turned on, and is saved", settings.lights_out && lo.checked && diagnostics.saved_settings().indexOf("\"lights_out\": true") >= 0)
             lo.flip()

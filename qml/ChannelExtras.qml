@@ -113,6 +113,7 @@ Panel {
                 // It takes music for noise: on any channel but Chat, ask first.
                 onToggled: (on) => { if (on && box.chan !== 2) askClean.open(); else MixState.setFx(box.chan, "clean", on) }
             }
+            Txt { objectName: "fx:cleannote"; width: 300; wrapMode: Text.WordWrap; font.pixelSize: 11; color: box.t.dim; text: qsTr("Only for voices, like a call. Music and videos sound broken with it.") }
             Toggle {
                 objectName: "fx:gate"
                 label: qsTr("Noise gate"); checked: box.f.gate

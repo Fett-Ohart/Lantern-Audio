@@ -17,6 +17,7 @@ Flickable {
     signal languagePicked(string code)
     signal closeActionPicked(string action)
     property string loginError: ""
+    property bool noShortcutKeys: false  // the desktop was asked just now and has no way
     signal startAtLoginPicked(bool on)
     signal demoToggled(bool on)
     signal reportAsked()
@@ -122,7 +123,7 @@ Flickable {
             objectName: "easykeys"
             width: parent.width; title: qsTr("Shortcut keys")
             EasyText { width: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim; text: qsTr("Pick a key that works while a game or another app is in front. Press the button, then the key.") }
-            ShortcutList { simple: true; width: parent.width }
+            ShortcutList { simple: true; width: parent.width; cant: page.noShortcutKeys }
         }
 
         Flow {
@@ -169,7 +170,7 @@ Flickable {
                 text: SoundHub.enabled ? qsTr("“Put my sound back” makes your computer's sound the way it was before Lantern. Everything goes quiet for a second or two.") : qsTr("Lantern hasn't changed anything about your computer's sound.") }
             Flow {
                 width: parent.width; spacing: Look.px(10)
-                EasyButton { objectName: "easyputback"; visible: SoundHub.enabled; kind: "bad"; text: qsTr("Put my sound back"); onClicked: SoundHub.put_back() }
+                EasyButton { objectName: "easyputback"; visible: SoundHub.enabled; kind: "bad"; text: qsTr("Put my sound back"); onClicked: { SoundHub.put_back(); if (page.settings && page.settings.start_at_login) page.startAtLoginPicked(false) } }
                 EasyButton { objectName: "easyreport"; text: qsTr("Report a problem"); onClicked: page.reportAsked() }
                 EasyButton { objectName: "easytour"; text: qsTr("Show me around"); onClicked: page.showTour() }
             }

@@ -34,7 +34,7 @@ Panel {
         if (st === "refused") return qsTr("Your router didn't let Lantern Link in by itself (UPnP is off, or it said no). You can still type the other home's address below if their router lets Lantern Link in. Or open port ") + home.l.port + qsTr(" (UDP) to this PC in your router's settings.")
         if (st === "taken") return qsTr("Another PC in this home already has Lantern Link's way in through the router. Turn \"Link with a PC in another home\" off on that PC, or link from that PC instead.")
         if (st === "shared") return qsTr("Your internet provider shares one internet address between many homes, so PCs outside can't reach this one. Type the other home's address below instead: their router has to let Lantern Link in.")
-        return qsTr("Asking your router to let Lantern Link in...")
+        return qsTr("Asking your router to let Lantern Link in…")
     }
     height: Math.max(260, body.y + body.height + 24)
 
@@ -70,7 +70,7 @@ Panel {
 
     Txt { x: 20; y: 16; text: qsTr("Your PCs at home"); font.pixelSize: 16; font.weight: Font.Bold }
     Txt { id: homeDesc; objectName: "linkhomedesc"; x: 20; y: 42; width: parent.width - 40; wrapMode: Text.WordWrap; color: home.t.dim; font.pixelSize: 12
-        text: qsTr("Link this PC with your other PCs that run Lantern Audio, on your home network. Pair once with a code and they find each other by themselves after that. ")
+        text: qsTr("Link this PC with your other PCs that run Lantern Audio or the Lantern Link app, on your home network. Pair once with a code and they find each other by themselves after that. ")
             + qsTr("For each PC you pick whether this PC sends its sound, plays the sound that PC sends, or both. Sound you receive plays where you listen, and apps like OBS can record it as \"Lantern Link: from\" that PC.") }
 
     Column {
@@ -83,7 +83,7 @@ Panel {
                 id: liveToggle
                 objectName: "livetoggle"
                 label: qsTr("Link with my PCs at home")
-                help: qsTr("Lets this PC find your other PCs with Lantern Audio on your home network, so you can pair them and send sound between them.")
+                help: qsTr("Lets this PC find your other PCs with Lantern Audio or the Lantern Link app on your home network, so you can pair them and send sound between them.")
                 helpName: "livetoggle"
                 checked: home.on
                 onToggled: (v) => { if (v) LinkHub.live_start(); else LinkHub.live_stop() }
@@ -196,7 +196,7 @@ Panel {
             objectName: "livenone"
             visible: home.on && home.pcs.length === 0
             width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 13
-            text: qsTr("Looking for your other PCs. Turn on \"Link with my PCs at home\" in Lantern Audio on the other PC too. Both PCs need to be on the same home network.")
+            text: qsTr("Looking for your other PCs. On the other PC, turn on \"Link with my PCs at home\" in Lantern Audio, or open the Lantern Link app. Both PCs need to be on the same home network.")
         }
 
         // A count, not the list itself: the cards stay put while the list
@@ -414,7 +414,7 @@ Panel {
             objectName: "liveotherversion"
             visible: home.on && home.l.otherVersion === true
             width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: home.t.danger
-            text: qsTr("Another PC at home runs a different version of Lantern Link, so this PC can't link with it. Update Lantern Audio on both PCs to the newest version.")
+            text: qsTr("Another PC at home runs a different version of Lantern Link, so this PC can't link with it. Update Lantern Audio or the Lantern Link app on both PCs to the newest version.")
         }
         Txt {
             objectName: "livemixtrouble"
@@ -488,7 +488,7 @@ Panel {
                 objectName: "liveawayreaching"
                 visible: home.awayOn && home.l.reaching === true
                 width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: home.t.dim
-                text: qsTr("Reaching that PC...")
+                text: qsTr("Reaching that PC…")
             }
             Txt {
                 objectName: "liveawayerror"

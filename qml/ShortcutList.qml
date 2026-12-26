@@ -9,6 +9,7 @@ Column {
     id: list_
     property bool all: false
     property bool simple: false
+    property bool cant: false   // the desktop was asked just now and has no way
     readonly property var usual: ["mic", "louder", "quieter", "stream", "replay", "swap"]
     readonly property var list: { try { return JSON.parse(ShortcutKeys.keys_json) } catch (e) { return [] } }
     readonly property int size: simple ? 15 : 13
@@ -24,7 +25,13 @@ Column {
         color: ShortcutKeys.state === "asking" ? Look.c.dim : Look.c.bad
         text: ShortcutKeys.state === "asking" ? qsTr("Your desktop is asking which keys to use. Look for its window.")
             : ShortcutKeys.state === "refused" ? qsTr("No keys were picked. Press a button below to be asked once more.")
-            : ShortcutKeys.state === "missing" ? qsTr("Your desktop can't set shortcut keys for apps this way. You can still make your own in your desktop's keyboard settings: in Advanced's Settings, let other programs control Lantern Audio, and use the command lantern-audio do mic toggle. (With the AppImage, put its own file name in place of lantern-audio.)") : ""
+            : list_.cant || ShortcutKeys.state === "missing"
+            ? (list_.cant ? qsTr("Your desktop can't set shortcut keys for apps this way, so this is off again.") : qsTr("Your desktop can't set shortcut keys for apps this way."))
+              + " " + qsTr("You can still make your own:") + "\n"
+              + (list_.simple ? qsTr("1. In Advanced's Settings, turn on \"Let other programs on this PC control Lantern Audio\".") : qsTr("1. Turn on the switch below, \"Let other programs on this PC control Lantern Audio\".")) + "\n"
+              + qsTr("2. Open your desktop's keyboard settings and add a custom shortcut.") + "\n"
+              + qsTr("3. As the command, use lantern-audio do mic toggle to mute and unmute your mic. (With the AppImage, put its own file name in place of lantern-audio.)") + "\n"
+              + qsTr("4. Click the new shortcut's key binding and press the key you want.") : ""
     }
     Repeater {
         model: list_.list.length
