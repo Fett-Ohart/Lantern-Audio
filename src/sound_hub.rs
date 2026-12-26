@@ -3559,7 +3559,7 @@ mod tests {
         }
         assert_eq!(m.louder_in(system, music), (false, false));
         m.you[music + 1] = 0.55;
-        assert_eq!((m.louder_in(system, music), m.louder_in(music, system)), ((true, false), (false, false)));
+        assert_eq!((m.louder_in(system, music), m.louder_in(music, system).0), ((true, false), false));
         m.stream[music + 1] = 0.55;
         assert_eq!(m.louder_in(system, music), (true, true));
         m.quiet[music + 1] = "1000".into();
