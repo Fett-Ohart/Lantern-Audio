@@ -17,7 +17,9 @@ Column {
     property bool soon: false          // switched on just now, to pick a key
     property string wrong: ""
     property bool cant: false
-    width: 300; spacing: 0
+    // As wide as its button, or as its words need.
+    readonly property real natural: note.visible ? Look.px(320) : pick.implicitWidth + (forget.visible ? forget.implicitWidth + Look.px(8) : 0)
+    width: natural; spacing: 0
 
     function begin() {
         wrong = ""; cant = false
@@ -58,6 +60,7 @@ Column {
             onClicked: kp.catching ? kp.end() : kp.begin()
         }
         EasyButton {
+            id: forget
             objectName: "keyforget:" + kp.action
             visible: kp.how === "own" && !kp.catching && !!kp.mine.keys
             height: Look.px(38); kind: "ghost"; icon: "x"; text: qsTr("Take it off"); says: qsTr("%1: take its key off").arg(kp.what)
@@ -65,6 +68,7 @@ Column {
         }
     }
     EasyText {
+        id: note
         objectName: "keywrong:" + kp.action
         visible: text !== ""; width: parent.width; wrapMode: Text.WordWrap; size: 14
         color: kp.catching && kp.wrong === "" || kp.cant ? Look.c.dim : Look.c.bad

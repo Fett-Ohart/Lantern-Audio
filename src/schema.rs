@@ -107,7 +107,7 @@ const MIC_LIGHT_MODES: &[&str] =
     &["Solid", "Spectrum", "Gradient", "Ring follows your voice", "Meter up", "Meter down", "Random sparkle", "Sparkle meter"];
 const STUDIO_LIGHT_MODES: &[&str] = &["Solid", "Peak meter", "Spectrum"];
 const METER_SOURCES: &[&str] = &["Your mic", "Headphones"];
-const MUTE_LIGHT: &[&str] = &["No change", "Mute colour", "Lights off"];
+const MUTE_LIGHT: &[&str] = &["No change", "Mute color", "Lights off"];
 const SLEEP_LIGHT: &[&str] = &["No change", "Lights off", "Dim"];
 const HEADPHONE_TYPES: &[&str] = &["Line level", "Normal", "High impedance", "In-ear monitors"];
 const SUPPRESS_STYLES: &[&str] = &["Instant", "Adaptive", "Snapshot"];
@@ -265,14 +265,14 @@ fn voice_specs(studio: bool) -> Vec<SettingSpec> {
         } else {
             c("light.mode", "Light style", "light", MIC_LIGHT_MODES, 3)
         },
-        col("light.color1", "Main colour", "light", 0x3fe0ff),
-        col("light.color2", "Second colour", "light", 0xff5fd2),
+        col("light.color1", "Main color", "light", 0x3fe0ff),
+        col("light.color2", "Second color", "light", 0xff5fd2),
         f("light.brightness", "Brightness", "light", 0.0, 100.0, 1.0, "%", 70.0),
         f("light.speed", "Speed", "light", -10.0, 10.0, 1.0, "", 0.0),
         c("light.meter_source", "Level from", "light", METER_SOURCES, 0),
         f("light.meter_sensitivity", "Level sensitivity", "light", 0.0, 10.0, 0.1, "", 8.0),
         c("light.mute_mode", "When muted", "light", MUTE_LIGHT, 1),
-        col("light.mute_color", "Mute colour", "light", 0xff3b30),
+        col("light.mute_color", "Mute color", "light", 0xff3b30),
         c("light.sleep_mode", "When the computer sleeps", "light", SLEEP_LIGHT, 1),
         f("light.sleep_brightness", "Sleep brightness", "light", 0.0, 100.0, 1.0, "%", 20.0),
     ]);
@@ -293,14 +293,14 @@ fn mix_specs(create: bool) -> Vec<SettingSpec> {
         return v;
     }
     v.extend([
-        col("buttons.color", "Button colour", "display", 0x3fe0ff),
+        col("buttons.color", "Button color", "display", 0x3fe0ff),
         f("buttons.brightness", "Button brightness", "display", 0.0, 100.0, 1.0, "%", 70.0),
-        b("buttons.follow", "Match the channels' colours", "knobs", true),
+        b("buttons.follow", "Match the channels' colors", "knobs", true),
     ]);
     for k in 1..=4 {
         v.push(SettingSpec {
             key: leak(format!("knob{k}.color")),
-            label: leak(format!("Button {k} colour")),
+            label: leak(format!("Button {k} color")),
             group: "knobs",
             kind: SpecKind::Color,
             default: [0x3fe0ff, 0xff5fd2, 0x8c7bff, 0x4dffb5][k - 1] as f64,

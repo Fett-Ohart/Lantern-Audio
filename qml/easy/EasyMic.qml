@@ -177,10 +177,9 @@ Flickable {
         Flow {
             visible: page.ready; width: parent.width; spacing: Look.px(10)
             EasyFit { height: Math.max(Look.px(38), implicitHeight); verticalAlignment: Text.AlignVCenter; most: parent.width; wrapMode: Text.WordWrap; text: qsTr("Mute it with a key, in any game or app") }
-            KeyPick { action: "mic"; what: qsTr("Mute my mic"); width: Math.min(parent.width, Look.px(300)) }
+            KeyPick { action: "mic"; what: qsTr("Mute my mic"); width: Math.min(parent.width, natural) }
             // The light's card is at the end of a long page.
-            EasyButton { objectName: "mymic:light"; height: Look.px(38); text: "     " + qsTr("Light color"); says: qsTr("Light color")
-                Rectangle { x: Look.px(14); width: Look.px(14); height: width; radius: width / 2; anchors.verticalCenter: parent.verticalCenter; border.color: Look.c.dim; color: light.now }
+            EasyButton { objectName: "mymic:light"; height: Look.px(38); text: qsTr("Light color"); dot: light.now
                 onClicked: { page.contentY = Math.max(0, Math.min(page.contentHeight - page.height, light.y)); light.first() } }
         }
 

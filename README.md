@@ -41,15 +41,27 @@ Linux.
   it is. If Lantern Audio met them the wrong way round, one press swaps them.
 - **Shortcut keys:** mute the mic or any mixer channel, change your listening
   volume, swap listening devices, load a profile, switch a Mix Create's knobs
-  between Your mix and the Stream mix, or mute what Lantern Link sends or
-  plays, from any app. Off until you turn them on in Settings; your desktop
-  asks first and lets you pick the keys.
+  between Your mix and the Stream mix, mute what Lantern Link sends or plays,
+  or save the instant replay, from any app. Press "Set a key" in
+  Settings (or beside "Mute my mic"), then the key. Desktops that look after
+  such keys themselves ask you in a window of their own; on others with X11,
+  such as Linux Mint, Lantern Audio listens for just the keys you picked.
 - **For scripts and button boxes:** turn on "Let other programs on this PC
   control Lantern Audio" in Settings, then `lantern-audio do mic toggle`.
   `lantern-audio do help` lists the rest. It works only for you, on this PC,
   and never over the network.
-- **Each app's own loudness and mute**, on the Mixer page. Your
-  computer remembers them for the app; the channel's fader comes on top.
+- **Mute from the tray:** right-click Lantern's icon for "Mute my mic". The
+  icon is crossed out while your mic is muted.
+- **A mixer that starts small:** Main Out, System, Mic and Game. Add a
+  channel when you want one (a name, then the apps or the input for it), up to
+  nine in all, drag them into any order, and take them away again. Updating
+  keeps every channel you have.
+- **See which app is making the sound:** every app in the list has a bar that
+  moves with it, next to its own loudness and mute. Your computer remembers
+  those for the app; the channel's fader comes on top.
+- **"Check my mic for me":** be quiet, type, talk. In about 30 seconds Lantern
+  says what it would change and why, you hear before and after, and nothing
+  stays unless you keep it.
 - **Sorting apps into channels** by what they are, if you turn it on. Moving
   one yourself always wins.
 - **Keep my mic's level**, for when other apps keep turning it down, and a
@@ -72,8 +84,7 @@ Linux.
 - **Mixer setups:** keep the whole mixer under a name, like one for streaming
   and one for just you, and switch in one pick. What gets louder in your ears
   comes up in small steps.
-- **Your own channels and inputs:** take channels off the mixer and bring them
-  back, and play a capture card or a second mic into one.
+- **Other inputs:** play a capture card or a second mic into a channel.
 - **Recording and sounds:** each channel into its own sound file, an instant
   replay of the last seconds, eight sound buttons, and a bleep to cover a
   word. Nothing records until you turn it on, it shows on every page while
@@ -158,11 +169,11 @@ Lantern Audio keeps a copy of it (see
 | --- | --- |
 | <img src="docs/images/screenshots/simple-mic.png" alt="Simple's mic page: pick what bothers you, move one slider, listen to yourself"> | <img src="docs/images/screenshots/mic.png" alt="Advanced's Mic page, with every part named for what it does"> |
 | **Mixer** | **Who hears what** |
-| <img src="docs/images/screenshots/mixer.png" alt="The Mixer page with nine channels, your mix and stream mix, and the apps playing now"> | <img src="docs/images/screenshots/who-hears-what.png" alt="A map with lines from every channel to who hears it"> |
+| <img src="docs/images/screenshots/mixer.png" alt="The Mixer page with four channels to start with, a place to add more, and every playing app with a moving bar"> | <img src="docs/images/screenshots/who-hears-what.png" alt="A map with lines from every channel to who hears it"> |
 | **Channels** | **Devices** |
-| <img src="docs/images/screenshots/channels.png" alt="The Channels page with one channel's name, colour, loudness and apps"> | <img src="docs/images/screenshots/devices.png" alt="The Devices page with a pretend Mic, Studio and Mix Create"> |
+| <img src="docs/images/screenshots/channels.png" alt="The Channels page with one channel's name, color, loudness and apps"> | <img src="docs/images/screenshots/devices.png" alt="The Devices page with a pretend Mic, Studio and Mix Create"> |
 | **Headphones** | **Mic lighting** |
-| <img src="docs/images/screenshots/headphones.png" alt="The Headphones page with loudness, ear tuning and an equaliser"> | <img src="docs/images/screenshots/mic-lighting.png" alt="Mic lighting page with colours and light styles for the Mic"> |
+| <img src="docs/images/screenshots/headphones.png" alt="The Headphones page with loudness, ear tuning and an equaliser"> | <img src="docs/images/screenshots/mic-lighting.png" alt="Mic lighting page with colors and light styles for the Mic"> |
 
 Five looks to pick from in Settings: Lantern (the default for new people),
 Midnight, Ember, Daylight and Console. If you picked one before, you keep it.
@@ -226,7 +237,7 @@ All screenshots are taken in demo mode, with pretend apps and gear.
   for half a second to swap between two listening devices, which each keep
   their own volume. On a Mix Create the buttons under the knobs mute too, the
   mix button picks which mix the knobs turn, the half-moon buttons show the
-  next four channels, and the lights follow the channels' colours. The
+  next four channels, and the lights follow the channels' colors. The
   Devices page picks which channels are on the knobs, in what order, and
   which stay put on every page. It works while the window is hidden in the
   tray. This has **only been tested on simulated devices**: if a real one's
