@@ -707,6 +707,9 @@ impl LiveState {
             }
             if let Some(a) = self.link.peer_addr(id).map(|a| a.to_string())
                 && self.saved[i].address != a
+                // One paired at home keeps its home address when it answers
+                // over the internet: only a new code makes it a PC there.
+                && (self.saved[i].away() || !in_another_home(&a))
             {
                 self.saved[i].address = a;
                 moved = true;

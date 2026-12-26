@@ -21,7 +21,16 @@ two copies are the same.
 
 ## Video and files outside the shared core
 
-What `docs/VIDEO.md` and `docs/FILES.md` say about `app/` in the Lantern-Link repo lives here
+`docs/VIDEO.md` is Lantern-Link's own copy, so it speaks of that app. Three
+things differ here: the switch for the graphics card is on the Other PCs page
+(Advanced), a new name for this PC ends what's shown or watched, and the tests
+run with `cargo test -p lantern-audio --lib link`.
+
+For files the folder is on that page too, and a new name for this PC ends
+them.
+
+What `docs/VIDEO.md` and `docs/FILES.md` say about `app/` in the
+Lantern-Link repo lives here
 under these names. A repair in one is made in the other too:
 
 | Lantern-Link | Here |

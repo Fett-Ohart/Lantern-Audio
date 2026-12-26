@@ -310,7 +310,7 @@ ApplicationWindow {
     onClosing: (close) => {
         if (closeDecision() === "hide") { close.accepted = false; hideToTray() }
         else if (blockedByUpdate()) close.accepted = false
-        else { quitting = true; letGo() }
+        else { quitting = true; letGo(); Qt.callLater(Qt.quit) }
     }
     onVisibilityChanged: (v) => {
         if (v === Window.Maximized) wasMaximized = true

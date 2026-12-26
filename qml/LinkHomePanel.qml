@@ -25,6 +25,19 @@ Panel {
     readonly property var l: LinkHub.live_json ? JSON.parse(LinkHub.live_json) : ({ on: false })
     readonly property bool on: LinkHub.live_running && l.on === true
     readonly property var pcs: on && l.pcs ? l.pcs : []
+    // Their ids, in the same order: what the cards are made from.
+    ListModel { id: ids }
+    onPcsChanged: syncIds()
+    Component.onCompleted: syncIds()
+    function syncIds() {
+        for (var i = ids.count - 1; i >= 0; i--) if (!pcs.some((p) => p.id === ids.get(i).pid)) ids.remove(i)
+        for (var j = 0; j < pcs.length; j++) {
+            var at = -1
+            for (var k = 0; k < ids.count; k++) if (ids.get(k).pid === pcs[j].id) { at = k; break }
+            if (at < 0) ids.insert(j, { pid: pcs[j].id })
+            else if (at !== j) ids.move(at, j, 1)
+        }
+    }
     // Which PC's address is showing (by id); hidden until Show.
     property string shownAddress: ""
     // This home's internet address shows only after Show.
@@ -201,20 +214,16 @@ Panel {
             text: qsTr("Looking for your other PCs. On the other PC, turn on \"Link with my PCs at home\" in Lantern Audio, or open the Lantern Link app. Both PCs need to be on the same home network.")
         }
 
-        // A count, not the list itself: the cards stay put while the list
-        // refreshes, so a half-typed code isn't lost.
+        // By id, not the list itself: each card stays its own PC's while the
+        // list refreshes, grows or changes its order, so a half-typed code or
+        // a screen being picked isn't lost and never ends up at another PC.
         Repeater {
-            model: home.pcs.length
+            model: ids
             Panel {
                 id: card
-                required property int index
-                readonly property var p: home.pcs[index] || ({ id: "", name: "", short: "", state: "found", code: "", here: false, saved: false, way: "send", mix: "stream", mixName: "", address: "", locked: true, playing: false, theyPlay: false })
+                required property string pid
+                readonly property var p: home.pcs.find((p) => p.id === pid) || ({ id: pid, name: "", short: "", state: "found", code: "", here: false, saved: false, way: "send", mix: "stream", mixName: "", address: "", locked: true, playing: false, theyPlay: false })
                 objectName: "livepc:" + p.name
-                // The cards go by place in the list, which is sorted by name,
-                // so another PC can move into this card: a half-typed code
-                // was for the PC that was here, so it goes.
-                readonly property string pid: p.id
-                onPidChanged: code.text = ""
                 inset: true
                 width: body.width
                 height: cardCol.y + cardCol.height + 14

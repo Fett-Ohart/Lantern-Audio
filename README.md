@@ -134,7 +134,8 @@ Lantern Link app is being built in its own repo,
   is sent until you press Start showing and someone there presses Watch. A red
   bar and a red dot on the tray icon show the whole time it's on, and video is
   always locked. What another PC shows opens in a window of its own, and OBS
-  can use it like a camera. See [docs/VIDEO.md](docs/VIDEO.md).
+  can use it like a camera. How it works and what it promises is in
+  [docs/VIDEO.md](docs/VIDEO.md).
 - **Files as well:** press Send files, or drop them on a paired PC's card, any
   size, straight to that PC and always locked. Nothing is saved until someone
   there presses Save. They go into "Lantern Link" in Downloads or a folder you

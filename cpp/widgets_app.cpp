@@ -68,6 +68,9 @@ const char *lantern_qt_version() { return qVersion(); }
 void* lantern_app_new(const char* name_utf8)
 {
     auto* app = new QApplication(g_argc, g_argv);
+    // The window decides when Lantern ends (Main.qml). By itself Qt would end
+    // it when a video window is closed while the main one is in the tray.
+    app->setQuitOnLastWindowClosed(false);
     app->setApplicationName(QString::fromUtf8(name_utf8));
     // The desktop file's name: Wayland desktops use it as the app id, to
     // find the app's icon and group its window (packaging/linux).
