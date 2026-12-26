@@ -1024,6 +1024,9 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                 // Lantern Audio's.
                 rate_hold.afresh(true);
             }
+            if cookie.is_none() {
+                rate_hold.recall(tools.rate_memory(), graph.cookie);
+            }
             cookie = graph.cookie;
         }
         // A muted mic is looked at often while it may come back unmuted (just
@@ -1056,7 +1059,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             if let Err(e) = &done {
                 log::warn!("sound change ({}): {e}", c.kind());
             }
-            rate_hold.done(&c, done.is_ok());
+            rate_hold.done(&c, done.is_ok(), graph.cookie);
         }
         if let Some(n) = rate_note {
             problem = Some(n.to_string());

@@ -400,7 +400,7 @@ impl Drop for Helper {
 fn start() -> Result<std::process::Child, String> {
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
-    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    let me = std::env::current_exe().map(crate::autostart::undeleted).map_err(|e| e.to_string())?;
     // (The tests are a program of their own, so they say where the app is.)
     #[cfg(test)]
     let me = std::env::var_os("LANTERN_FX_PROGRAM").map_or(me, Into::into);

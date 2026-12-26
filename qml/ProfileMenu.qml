@@ -171,13 +171,18 @@ Item {
         id: nameBox
         objectName: "profilename"
         property string mode: ""
+        // The profile it was opened for: another one can come on meanwhile
+        // (a key, a knob on the Mix), and that one isn't meant.
+        property string of: ""
         property string heading: ""
         property string hint: ""
         x: root.width - width; y: -height - 6; width: 320; padding: 14
         modal: true; focus: true
         background: Rectangle { radius: Math.min(root.t.radius, 10); color: root.t.light ? root.t.panel : root.t.bg2; border.color: root.t.border }
+        // A copy or a snapshot of another profile than the one it names.
+        Connections { target: root; function onActiveChanged() { if (nameBox.opened && nameBox.mode !== "rename") nameBox.close() } }
         function ask(m, h, tip, start) {
-            mode = m; heading = h; hint = tip; field.text = start; err.text = ""
+            mode = m; of = root.active; heading = h; hint = tip; field.text = start; err.text = ""
             open(); field.forceActiveFocus(); field.selectAll()
         }
         function done() {
@@ -185,7 +190,7 @@ Item {
             // one can be cut in two; drop a half left at the end.
             var s = field.text
             if (/[\uD800-\uDBFF]$/.test(s)) s = s.slice(0, -1)
-            const ok = mode === "new" ? DeviceHub.create_profile(s) : mode === "snap" ? DeviceHub.take_snapshot(s) : DeviceHub.rename_profile(root.active, s)
+            const ok = mode === "new" ? DeviceHub.create_profile(s) : mode === "snap" ? DeviceHub.take_snapshot(s) : DeviceHub.rename_profile(of, s)
             if (ok) { close(); if (mode === "snap") root.say(DeviceHub.profile_message) } else err.text = DeviceHub.profile_message
         }
         contentItem: Column {

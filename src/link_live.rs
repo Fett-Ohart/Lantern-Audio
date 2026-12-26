@@ -114,6 +114,8 @@ impl NameWatch {
 /// PipeWire restarted), wait this long before trying again; the loop runs
 /// every millisecond.
 const REOPEN_AFTER: Duration = Duration::from_secs(2);
+/// How long a slider has to rest before where it is gets written down.
+const SLIDER_RESTS: Duration = Duration::from_millis(700);
 /// How long after its last sound a PC still counts as sending.
 const STILL_ARRIVING: Duration = Duration::from_secs(2);
 
@@ -441,6 +443,8 @@ struct LiveState {
     /// its way back from a mute (1 when it isn't muted).
     send_gain: HashMap<String, f32>,
     play_gain: HashMap<LinkId, f32>,
+    /// When to write the list down after a slider moved (see SLIDER_RESTS).
+    save_soon: Option<Instant>,
 }
 
 /// Link's two mutes: everything this PC sends, and everything it plays
@@ -523,6 +527,7 @@ impl LiveState {
     }
 
     fn save(&mut self) {
+        self.save_soon = None;
         if let Some(path) = &self.save_to
             && store_saved(path, &self.saved).is_err()
         {
@@ -665,6 +670,9 @@ impl LiveState {
         if ov != self.other_version.0 {
             self.other_version = (ov, Some(Instant::now()));
         }
+        if self.save_soon.is_some_and(|at| at <= Instant::now()) {
+            self.save();
+        }
         self.tell_wants();
         self.move_sound();
     }
@@ -762,7 +770,7 @@ impl LiveState {
             for p in self.saved.iter().filter(|p| p.away()) {
                 let _ = self.link.remember(p.id(), p.key, &p.name, &p.address);
                 self.link.set_wants_sound(p.id(), p.way.receives());
-            self.link.set_off(p.id(), p.way == Way::Off);
+                self.link.set_off(p.id(), p.way == Way::Off);
             }
             let port = self.link.address().parse::<SocketAddr>().map(|a| a.port()).unwrap_or(LIVE_PORT);
             self.router = Some(RouterRun::start(look, port));
@@ -902,7 +910,7 @@ impl LiveState {
                 }
                 None => {}
             }
-            while let Some(mut b) = self.link.play(*id, now) {
+            while let Some(mut b) = self.link.play_due(*id, now) {
                 let loud = self.loud.entry(*id).or_insert_with(Loud::new);
                 let was = loud.tripped();
                 if loud.through(&mut b.samples) && !was {
@@ -1157,8 +1165,10 @@ impl LinkLive {
         // Privacy first: paired PCs send this PC nothing until it says it
         // plays their sound (before any PC pairs or comes back).
         link.only_wanted_sound();
-        // PCs in another home wait until that switch is on.
-        for p in saved.iter().filter(|p| !p.away()) {
+        // (One last seen in another home too, whatever that switch says:
+        // nothing goes to its address there while it's off, but it may be at
+        // home today.)
+        for p in &saved {
             let _ = link.remember(p.id(), p.key, &p.name, &p.address);
             link.set_wants_sound(p.id(), p.way.receives());
             // One that was switched off stays off after a restart.
@@ -1200,6 +1210,7 @@ impl LinkLive {
             mutes,
             send_gain: HashMap::new(),
             play_gain: HashMap::new(),
+            save_soon: None,
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let (st, sp) = (state.clone(), stop.clone());
@@ -1358,9 +1369,16 @@ impl LinkLive {
         self.with(|s| {
             let id = Self::id_of(s, id).ok_or(LinkError::UnknownPeer)?;
             let p = s.saved_mut(id).ok_or(LinkError::NotPaired)?;
+            let sliding = p.hear == hear;
             p.hear = hear;
             p.level = if level.is_finite() { level.clamp(0.0, 1.0) } else { 1.0 };
-            s.save();
+            // A slider being moved asks many times a second: it's written
+            // down once it rests.
+            if sliding {
+                s.save_soon = Some(Instant::now() + SLIDER_RESTS);
+            } else {
+                s.save();
+            }
             Ok(())
         })
     }
@@ -1518,6 +1536,9 @@ impl Drop for LinkLive {
         // paired PCs (they stay paired), so they don't show this one as
         // connected until they notice.
         self.with(|s| {
+            if s.save_soon.is_some() {
+                s.save();
+            }
             for id in s.saved.iter().map(|p| p.id()).collect::<Vec<_>>() {
                 s.link.set_off(id, true);
             }
@@ -2393,14 +2414,18 @@ mod tests {
         store_saved(&dir.join("a.json"), &[friend]).unwrap();
         let a = one("Gaming PC", Some(&dir), "a.json");
         let id = LinkId::from_key(&key);
-        assert!(a.live.with(|s| s.link.peer(id).is_none()), "not used while the switch is off");
+        // (Known, so it's recognized when it's at home; its address on the
+        // internet isn't used.)
+        let used = |a: &Pc| a.live.with(|s| s.link.accepts("81.2.69.160".parse().unwrap()));
+        assert!(a.live.with(|s| s.link.peer(id).is_some()) && !used(&a), "not used while the switch is off");
         let p = pc(&a.live.snapshot(), "Friend's PC").cloned().unwrap();
         assert_eq!((p["state"].as_str(), p["inAnotherHome"].as_bool(), p["saved"].as_bool()), (Some("away"), Some(true), Some(true)), "still listed, so it can be removed");
         a.live.set_away(true, RouterLook::Off);
-        assert!(a.live.with(|s| s.link.peer(id).is_some()), "used once it's on");
+        assert!(used(&a), "used once it's on");
         assert_eq!(pc(&a.live.snapshot(), "Friend's PC").unwrap()["inAnotherHome"], true);
         a.live.set_away(false, RouterLook::Off);
-        assert!(a.live.with(|s| s.link.peer(id).is_none()), "let go of again once it's off");
+        assert!(!used(&a), "let go of again once it's off");
+        assert_eq!(pc(&a.live.snapshot(), "Friend's PC").unwrap()["state"], "away");
         assert_eq!(load_saved(&dir.join("a.json")).len(), 1, "and still saved");
         let _ = std::fs::remove_dir_all(&dir);
     }

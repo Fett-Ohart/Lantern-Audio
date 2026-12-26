@@ -156,7 +156,7 @@ Item {
                 title: qsTr("Hear yourself"); experimental: true
                 help: qsTr("Records up to 10 seconds of your mic, the way other people hear it, and plays it back where you choose: this computer's sound, or for example the headphones in your Beacn. Change a setting and record again to compare. Recordings are never saved or sent anywhere, and they're wiped when you leave this page.")
                 width: implicitWidth; height: Math.max(implicitHeight, voiceFlow.topHeight)
-                MicTestPanel { width: Math.min(410, voiceFlow.width - 28); active: page.onScreen && page.tab === 0 && picker.ready; mine: page.demo || guide.heard }
+                MicTestPanel { width: Math.min(410, voiceFlow.width - 28); active: page.onScreen && page.tab === 0 && picker.ready; mine: DeviceHub.current_id.indexOf("demo:") === 0 || guide.heard }
             }
 
             Section {

@@ -66,7 +66,8 @@ Item {
         for (const i of MixState.here) {
             const c = MixState.chans.get(i)
             chans.push({ number: i, name: c.name, you: Math.round(c.you * 100), stream: Math.round(c.stream * 100),
-                         youMuted: MixState.mutedIn(i, "you"), streamMuted: MixState.mutedIn(i, "stream") })
+                         youMuted: MixState.mutedIn(i, "you"), streamMuted: MixState.mutedIn(i, "stream"),
+                         onlyMuted: ["stream-only", "chat", "recordings"].filter((w, k) => MixState.isQuiet(i, k + 1)) })
         }
         const mic = DeviceHub.real_mic_mute
         const create = JSON.parse(DeviceHub.mixes_json || "[]").find((d) => d.kind === "mixcreate")

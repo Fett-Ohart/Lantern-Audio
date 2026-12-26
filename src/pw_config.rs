@@ -499,18 +499,24 @@ local before = {}
 -- The same in a file: WirePlumber remembers the lowered volume, so after a
 -- restart or a login on the stand-in it still has to come up again.
 local memory = State("lantern-audio")
-local kept = nil
+-- It belongs to one device (kept_on): another one never gets it.
+local kept, kept_on = nil, nil
 for k, v in pairs(memory:load() or {}) do
   local at, x = tonumber((k:gsub("^loud%.", ""))), tonumber(v)
-  if at and x then
+  if k == "loud.on" then
+    kept_on = v
+  elseif at and x then
     kept = kept or {}
     kept[at] = x
   end
 end
+if not kept_on then
+  kept = nil
+end
 
-local function keep (volumes)
-  kept = volumes
-  local t = {}
+local function keep (volumes, on)
+  kept, kept_on = volumes, volumes and on
+  local t = { ["loud.on"] = kept_on }
   for i, x in ipairs(volumes or {}) do
     t["loud." .. i] = tostring(x)
   end
@@ -530,7 +536,7 @@ local function set_loud (id, volumes)
     "Spa:Pod:Object:Param:Props", "Props", channelVolumes = Pod.Array(v) })
 end
 
-local function hold_down (id)
+local function hold_down (id, own)
   local node = nodes_om:lookup { Constraint { "bound-id", "=", id, type = "gobject" } }
   if not node or before[id] then
     return
@@ -547,8 +553,8 @@ local function hold_down (id)
         end
       end
       if #was > 0 then
-        before[id] = kept or was
-        keep(before[id])
+        before[id] = kept_on == own and kept or was
+        keep(before[id], own)
         set_loud(id, less)
         return
       end
@@ -602,7 +608,7 @@ local function park (m, si, want)
   parked_on[id] = to
   Log.info(si, "lantern-audio: " .. want .. " is gone, parking on " .. to)
   if si.properties["node.name"] == LISTEN and to ~= SAFE_OUT then
-    hold_down(id)
+    hold_down(id, want)
   end
   m:set(id, "target.object", "Spa:String", to)
 end
@@ -610,12 +616,16 @@ end
 -- Back on its own device: as loud as before, once the sound has moved over.
 local function loud_again (id, want)
   local was = before[id] or kept
-  if not was then
+  if not was or kept_on ~= want then
     return
   end
   before[id] = was
   Core.timeout_add(500, function ()
-    if before[id] == was and not parked[id] and linkable(want) then
+    -- (Still its own device: another one may have been picked meanwhile.)
+    local m = metadata_om:lookup()
+    local si = linkables_om:lookup { Constraint { "node.id", "=", tostring(id) } }
+    local there = m and si and wanted(m, si.properties) == want
+    if before[id] == was and not parked[id] and linkable(want) and there then
       set_loud(id, was)
       before[id] = nil
       keep(nil)
@@ -635,8 +645,10 @@ local function check (si)
   if not want then
     return
   end
-  if parked[id] and not linkable(want) and missing(parked_on[id]) then
-    -- Where it was put meanwhile went away too.
+  if parked[id] and not linkable(want) and (missing(parked_on[id])
+      or (p["node.name"] == LISTEN and parked_on[id] == SAFE_OUT and other_output())) then
+    -- Where it was put meanwhile went away too, or there was nowhere to
+    -- hear it and now there is.
     park(m, si, want)
   elseif parked[id] then
     if linkable(want) and not returning[id] then
@@ -654,7 +666,7 @@ local function check (si)
     end
   elseif missing(want) then
     park(m, si, want)
-  elseif kept and not before[id] and p["node.name"] == LISTEN and linkable(want) then
+  elseif kept and kept_on == want and not before[id] and p["node.name"] == LISTEN and linkable(want) then
     loud_again(id, want)
   end
 end
@@ -689,6 +701,26 @@ local function check_all ()
   end
 end
 
+-- After logging in, the outputs come one by one, and Your mix may have been
+-- parked in silence before the first was there. Looked at once they've all
+-- had a moment, so it isn't the first one that happens to come.
+local looking = false
+local function look_again ()
+  if looking then
+    return
+  end
+  looking = true
+  Core.timeout_add(1500, function ()
+    looking = false
+    for si in streams() do
+      if si.properties["node.name"] == LISTEN and parked_on[tonumber(si.properties["node.id"])] == SAFE_OUT then
+        check(si)
+      end
+    end
+    return false
+  end)
+end
+
 local function mark (p, value)
   for _, key in ipairs { p["node.name"], p["object.serial"] } do
     gone_nodes[key] = value
@@ -712,6 +744,7 @@ linkables_om:connect("object-added", function (_, si)
     check(si)
   else
     check_for(p)
+    look_again()
   end
 end)
 
@@ -729,7 +762,16 @@ end)
 
 metadata_om:connect("object-added", function (_, m)
   m:connect("changed", function (_, subject, key, _, value)
-    if key ~= "target.object" or not parked[subject] then
+    if key ~= "target.object" then
+      return
+    end
+    if not parked[subject] then
+      -- Another device was picked just after it came back to its own: how
+      -- loud that one was isn't for this one.
+      if before[subject] and value ~= kept_on then
+        before[subject] = nil
+        keep(nil)
+      end
       return
     end
     -- Someone else (the app, or a sound settings page) picked a target:
@@ -738,6 +780,9 @@ metadata_om:connect("object-added", function (_, m)
     if si and value ~= parked_on[subject] then
       parked[subject] = nil
       -- (Whoever picked it says how loud, too.)
+      if before[subject] and value ~= kept_on then
+        keep(nil)
+      end
       before[subject] = nil
       check(si)
     end

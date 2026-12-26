@@ -425,9 +425,9 @@ pub struct Hub {
     /// Devices that went while being looked over after a wake (a USB reset
     /// across the sleep), and when the computer woke.
     slept_gone: Vec<(String, Instant)>,
-    /// What a device didn't take back after a wake: device, setting and the
-    /// person's value. The device still holds what it forgot to, so these
-    /// aren't copied from it into the profile (any other change or read of
+    /// What a device didn't take back after a wake, and changes that never
+    /// reached it (see [`NOT_TRIED`]): device, setting and the person's
+    /// value. The device still holds what it held before, so these aren't copied from it into the profile (any other change or read of
     /// that device would otherwise replace the person's value) until the
     /// profile goes on again, the device is plugged in again, the setting
     /// is changed, or the device holds the person's value after all.
@@ -481,8 +481,19 @@ const LIGHT: &str = "light.brightness";
 /// A profile picked while the listening test runs.
 pub const IN_TEST: &str = "Finish the listening test first, then pick a profile.";
 
-/// Answers for changes that never reached the device.
-pub const NOT_TRIED: [&str; 2] = [crate::usb_backend::NOT_SENT_UPDATING, NOT_WATCHING];
+/// Answers for changes that never reached the device: a firmware update runs,
+/// nothing watches for devices, it was unplugged, another app has it, it
+/// couldn't be opened, or its volume had to come down first and didn't.
+pub const NOT_TRIED: [&str; 8] = [
+    crate::usb_backend::NOT_SENT_UPDATING,
+    crate::usb_backend::NOT_SENT_GONE,
+    crate::usb_backend::NOT_SENT_LOUD,
+    crate::usb_backend::PROBLEM_PERMISSION,
+    crate::usb_backend::PROBLEM_BUSY,
+    crate::usb_backend::PROBLEM_GONE,
+    crate::usb_backend::PROBLEM_NO_ANSWER,
+    NOT_WATCHING,
+];
 /// Nothing is watching for devices (the USB thread isn't running).
 pub const NOT_WATCHING: &str = "Lantern Audio isn't watching for devices right now. Press Look again on the Devices page.";
 /// The headphone volume setting.
@@ -991,7 +1002,7 @@ impl Hub {
         // change, made by hand, say, isn't the wake's to explain.)
         let after_wake = answers.iter().any(|a| a.result.is_err() && wake(a.seq) && self.scan.is_newest(id, &a.path, a.seq));
         // What the wake meant to put back, while the profile still wants it.
-        let wanted: Vec<(String, f64)> = if after_wake {
+        let mut wanted: Vec<(String, f64)> = if after_wake {
             let place = self.scan.device(id).map(|d| self.place(&d));
             let now: HashMap<String, f64> = place.map(|p| self.profiles.active().values(p).into_iter().collect()).unwrap_or_default();
             self.wake_sent
@@ -1004,7 +1015,16 @@ impl Hub {
             Vec::new()
         };
         let last = answers.iter().map(|a| a.seq).max();
-        let answers_untried = answers.iter().any(|a| matches!(&a.result, Err(e) if NOT_TRIED.contains(&e.as_str())));
+        let untried: Vec<&str> =
+            answers.iter().filter(|a| matches!(&a.result, Err(e) if NOT_TRIED.contains(&e.as_str())) && self.scan.is_newest(id, &a.path, a.seq)).map(|a| a.path.as_str()).collect();
+        if !untried.is_empty()
+            && let (Some(dev), Some(st)) = (self.scan.device(id), self.scan.settings.get(id))
+        {
+            let paths: Vec<(&str, Option<String>)> = self.scan.keys(id).unwrap_or_default().into_iter().map(|k| (k, st.path_of(k))).collect();
+            let place = self.place(&dev);
+            let tried = |k: &str| !paths.iter().any(|(key, p)| *key == k && p.as_deref().is_some_and(|p| untried.contains(&p)));
+            wanted.extend(self.profiles.active().values(place).into_iter().filter(|(k, _)| k != MUTE && !tried(k) && !self.is_lent(id, k)));
+        }
         self.scan.sent(id, answers);
         if after_wake {
             // Said once, in words about the wake rather than about a change
@@ -1017,15 +1037,13 @@ impl Hub {
         }
         // A change the device didn't take was put back: keep the profile
         // matching what the device really holds, so it isn't tried again at
-        // the next plug-in. Not for changes that were never tried (a
-        // firmware update running, nothing watching the devices): the
-        // profile keeps what it wants, and gets it once the device is back.
-        let untried = answers_untried;
-        if let Some(dev) = self.scan.device(id).filter(|d| d.writable && d.problem.is_none() && !untried) {
+        // the next plug-in.
+        if let Some(dev) = self.scan.device(id).filter(|d| d.writable && d.problem.is_none()) {
             self.snapshot(&dev);
-            // But not for what a wake put back: the device forgot it, the
-            // person didn't change it. The profile keeps it, so picking the
-            // profile again (or a replug) tries again.
+            // But not for what a wake put back (the device forgot it, the
+            // person didn't change it), nor for what never reached the
+            // device. The profile keeps those, so picking the profile again
+            // (or a replug) tries again.
             let place = self.place(&dev);
             for (k, v) in wanted {
                 if self.read(id, &k).is_ok_and(|now| (now - v).abs() > 1e-9) {
@@ -4651,6 +4669,45 @@ mod tests {
             }
             let gain = h_store(&h).active().values(DeviceKind::Mic).into_iter().find(|(k, _)| k == "mic.gain").map(|(_, v)| v);
             assert_eq!(gain, Some(20.0), "{why}: B keeps its own gain");
+        }
+    }
+
+    #[test]
+    fn a_profile_keeps_what_never_reached_the_device_and_learns_what_it_refused() {
+        for why in NOT_TRIED {
+            let mut h = Hub::default();
+            h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+            for (name, gain, ratio, band) in [("B", 20.0, 5.0, 3.0), ("C", 9.0, 7.0, -3.0)] {
+                h.create_profile(name).unwrap();
+                h.write("usb:1-1", "mic.gain", gain).unwrap();
+                h.write("usb:1-1", "compressor.ratio", ratio).unwrap();
+                h.write("usb:1-1", "eq.band2.gain", band).unwrap();
+                take_all(&mut h, "usb:1-1");
+            }
+            // B is picked: one setting goes on, one the device turns down,
+            // and one never gets there.
+            h.switch_profile("B").unwrap();
+            let out = h.take_outbox();
+            let said = |o: &Outgoing| -> Sent {
+                match o.change.key.as_str() {
+                    "mic.gain" => Sent { seq: o.seq, path: o.change.path.clone(), result: Err(why.into()), held: None },
+                    "compressor.ratio" => Sent { seq: o.seq, path: o.change.path.clone(), result: Err("no".into()), held: None },
+                    _ => answer(o),
+                }
+            };
+            h.usb_sent("usb:1-1", out.iter().map(said).collect());
+            let of = |h: &Hub, key: &str| h_store(h).active().values(DeviceKind::Mic).into_iter().find(|(k, _)| k == key).map(|(_, v)| v);
+            assert_eq!(of(&h, "mic.gain"), Some(20.0), "{why}: B keeps its own gain");
+            assert_eq!(of(&h, "compressor.ratio"), Some(7.0), "{why}: refused, so B follows the device");
+            assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(9.0), "{why}: the device still holds C's");
+            // A later change doesn't lose it either, and a replug puts it on.
+            h.write("usb:1-1", "eq.band2.gain", 1.0).unwrap();
+            take_all(&mut h, "usb:1-1");
+            assert_eq!(of(&h, "mic.gain"), Some(20.0), "{why}: still there after another change");
+            h.usb_gone("usb:1-1");
+            h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+            take_all(&mut h, "usb:1-1");
+            assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(20.0), "{why}: on the device after a replug");
         }
     }
 
