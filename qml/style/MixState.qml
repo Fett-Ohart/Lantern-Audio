@@ -134,7 +134,8 @@ QtObject {
     readonly property var waiting: ({ n: names, v: [2, 3, 4, 5, 6, 7, 8].filter((i) => gone[i] && (i < 7 || chans.get(i).name !== factory[i])).map((i) => ({ i: i, name: chans.get(i).name })) }).v
     // Whether a channel holds something of the person's own.
     readonly property var firstLevels: [0.72, 0.82, 0.55, 0.66, 0.40, 0.55, 0.55, 0.55, 0.55]
-    function touched(i) { return Math.abs(chans.get(i).you - firstLevels[i]) > 0.005 || chans.get(i).name !== factory[i] || inputOf(i) !== "" || JSON.stringify(fx.ch[i]) !== JSON.stringify(plainFx().ch[i]) }
+    function touched(i) { return Math.abs(chans.get(i).you - firstLevels[i]) > 0.005 || chans.get(i).name !== factory[i] || inputOf(i) !== "" || ownFx(i) }
+    function ownFx(i) { const p = plainFx().ch[i]; return Object.keys(p).some((k) => String(fx.ch[i][k]) !== String(p[k])) }
     // Where a new one goes: a place nobody has used yet, if there is one.
     readonly property int freshPlace: ({ n: names, f: fx, v: ([7, 8, 4, 3, 2, 5, 6].find((i) => gone[i] && !touched(i)) ?? [7, 8, 4, 3, 2, 5, 6].find((i) => gone[i])) ?? -1 }).v
     // Make one. `slot` is a ready one's number, or -1 for a new one, which
