@@ -172,8 +172,7 @@ mod tests {
         let mut old = m.clone();
         (old.you[7], old.you_muted[7]) = (0.9, true);
         old.routes[1] = "11111011".into();
-        s.keep(&old);
-        s.add("Loud", &m).unwrap();
+        s.add("Loud", &old).unwrap();
         m.names[7] = "Calls".into();
         m.you[7] = 0.55;
         m.order = vec![0, 7, 6, 1, 2, 3, 4, 5, 8];
