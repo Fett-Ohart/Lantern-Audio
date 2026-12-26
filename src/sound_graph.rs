@@ -1138,18 +1138,18 @@ pub fn sound_path() -> Option<PathBuf> {
 }
 
 pub fn load(path: &Path) -> SoundSaved {
-    let text = std::fs::read_to_string(path).unwrap_or_default();
-    let v: Value = serde_json::from_str(&text).unwrap_or_else(|_| {
-        // A damaged file is kept beside the new one, never saved over: the
-        // mixer in it took time to set up. (Not over one kept earlier.)
-        if !text.is_empty()
-            && let Some(aside) = (1..100)
-                .map(|n| path.with_extension(if n == 1 { "json.broken".to_string() } else { format!("json.broken-{n}") }))
-                .find(|p| std::fs::symlink_metadata(p).is_err())
-        {
-            log::warn!("the sound settings couldn't be read; starting with fresh ones and keeping the old file beside them");
-            let _ = std::fs::rename(path, aside);
-        }
+    // (Missing or empty: nothing to keep.)
+    let read = match std::fs::read_to_string(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Value::Null),
+        Ok(t) if t.is_empty() => Ok(Value::Null),
+        Ok(t) => serde_json::from_str(&t).map_err(|_| ()),
+        Err(_) => Err(()),
+    };
+    // A file that can't be read is kept beside the new one, never saved
+    // over: the mixer in it took time to set up.
+    let v = read.unwrap_or_else(|()| {
+        log::warn!("the sound settings couldn't be read; starting with fresh ones and keeping the old file beside them");
+        crate::profiles::set_aside(path);
         Value::Null
     });
     let name = |key: &str| v.get(key).and_then(|v| v.as_str()).filter(|s| pw_config::usable_node_name(s)).map(String::from);
@@ -3825,6 +3825,9 @@ mod tests {
         std::fs::write(&path, "again").unwrap();
         load(&path);
         assert_eq!(std::fs::read_to_string(dir.join("sound.json.broken-2")).unwrap(), "again");
+        std::fs::write(&path, [0xff, 0xfe, 1]).unwrap();
+        load(&path);
+        assert_eq!(std::fs::read(dir.join("sound.json.broken-3")).unwrap(), [0xff, 0xfe, 1]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

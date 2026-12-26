@@ -171,7 +171,7 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   and two extras, with your mix, the stream mix and a routing grid.
 - **Mic:** voice settings (equaliser with ready-made starting points, noise
   gate, compressor, de-esser and more) and lighting. "Hear yourself"
-  (experimental) records up to 10 seconds of your mic and plays it back on
+  records up to 10 seconds of your mic and plays it back on
   your computer's sound, or on the output you pick; the recording stays in memory, is never saved or
   sent, and is wiped when you leave the page. "Start again" (experimental)
   sets the whole voice part in one press, with an undo. "Keep the lights on"

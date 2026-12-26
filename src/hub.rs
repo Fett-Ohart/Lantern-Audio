@@ -2127,8 +2127,10 @@ impl Hub {
         if done {
             self.stop_rise(id, key);
             // The profile keeps what the device really holds, so the refused
-            // level isn't tried again at the next plug-in.
+            // level isn't tried again at the next plug-in. (Not for a step
+            // that never reached the device: that level is still wanted.)
             if let Some(cur) = stuck
+                && !self.not_back.iter().any(|(d, k, _)| d == id && k == key)
                 && !self.is_lent(id, key)
                 && let Some(dev) = self.backend_for(id).ok().and_then(|b| b.device(id))
             {
@@ -4708,6 +4710,30 @@ mod tests {
             h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
             take_all(&mut h, "usb:1-1");
             assert_eq!(h.read("usb:1-1", "mic.gain"), Ok(20.0), "{why}: on the device after a replug");
+        }
+    }
+
+    #[test]
+    fn a_level_that_rises_in_steps_stays_in_the_profile_when_a_step_never_got_there() {
+        for why in NOT_TRIED {
+            let mut h = Hub::default();
+            h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_settings()));
+            for (name, level) in [("B", -10.0), ("C", -40.0)] {
+                h.create_profile(name).unwrap();
+                h.write("usb:1-1", "headphones.level", level).unwrap();
+                take_all(&mut h, "usb:1-1");
+            }
+            h.switch_profile("B").unwrap();
+            assert!(h.ramping(), "it comes up in steps");
+            for _ in 0..40 {
+                for o in h.take_outbox() {
+                    h.usb_sent(&o.id, vec![Sent { seq: o.seq, path: o.change.path.clone(), result: Err(why.into()), held: None }]);
+                }
+                h.step_ramp();
+            }
+            assert!(!h.ramping());
+            let level = h_store(&h).active().values(DeviceKind::Mic).into_iter().find(|(k, _)| k == "headphones.level").map(|(_, v)| v);
+            assert_eq!(level, Some(-10.0), "{why}: B keeps its own volume");
         }
     }
 

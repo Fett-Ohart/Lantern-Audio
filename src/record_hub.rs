@@ -197,6 +197,9 @@ fn name_for(p: &Path) -> String {
 fn player(p: &Pad, channel: usize) -> Command {
     let volume = 10f64.powf(p.db.clamp(DB_RANGE.0, DB_RANGE.1) / 20.0);
     let mut c = Command::new("pw-play");
+    // Where numbers have a decimal comma, older PipeWires (Mint 22's) read
+    // "0.25" as 0 and the sound would play silently.
+    c.env("LC_ALL", "C");
     c.arg("--target").arg(pw_config::channel_node(channel - 1)).arg("--volume").arg(format!("{volume:.4}"));
     // Its own name keeps it off the list of apps; no volume or place
     // remembered from before.

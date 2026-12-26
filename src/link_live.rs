@@ -328,8 +328,16 @@ fn clean_name(n: &str) -> String {
 /// Read the saved list. A damaged or missing file is an empty list; a
 /// damaged entry is skipped.
 pub fn load_saved(path: &Path) -> Vec<SavedPc> {
-    let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
-    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(&text) else { return Vec::new() };
+    let items = match std::fs::read_to_string(path).map(|t| serde_json::from_str::<Value>(&t)) {
+        Ok(Ok(Value::Array(items))) => items,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        _ => {
+            // Kept beside the new list, which would replace it.
+            log::warn!("the list of paired PCs couldn't be read; keeping it beside a new one");
+            crate::profiles::set_aside(path);
+            return Vec::new();
+        }
+    };
     let mut out: Vec<SavedPc> = Vec::new();
     for it in items.iter().take(MAX_SAVED) {
         let Some(key) = it["key"].as_str().and_then(unhex::<KEY_LEN>) else { continue };

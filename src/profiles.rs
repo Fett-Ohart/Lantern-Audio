@@ -338,6 +338,16 @@ fn read_json(path: &Path) -> Result<Value, &'static str> {
     serde_json::from_str(&text).map_err(|_| msg::NOT_A_BACKUP)
 }
 
+/// Keep a settings file that can't be used beside the new one that will be
+/// saved: as `name.json.broken`, never over one kept from an earlier time.
+/// True when it's out of the way.
+pub(crate) fn set_aside(path: &Path) -> bool {
+    (1..100)
+        .map(|n| path.with_extension(if n == 1 { "json.broken".to_string() } else { format!("json.broken-{n}") }))
+        .find(|p| std::fs::symlink_metadata(p).is_err())
+        .is_some_and(|aside| std::fs::rename(path, aside).is_ok())
+}
+
 /// Write a file all at once: to a temporary file beside it, then renamed
 /// over the old one, so a crash never leaves half a file.
 fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
@@ -426,13 +436,7 @@ impl ProfileStore {
             }
             _ => {
                 log::warn!("the profiles file couldn't be read; starting with a fresh one and keeping the old one beside it");
-                // Never over one kept from an earlier time.
-                let aside = (1..100)
-                    .map(|n| if n == 1 { path.with_extension("json.broken") } else { path.with_extension(format!("json.broken-{n}")) })
-                    .find(|p| std::fs::symlink_metadata(p).is_err());
-                if let Some(aside) = aside {
-                    let _ = std::fs::rename(&path, aside);
-                } else {
+                if !set_aside(&path) {
                     s.path = None;
                 }
             }

@@ -20,7 +20,7 @@ Flickable {
         [qsTr("Tuned to your ears"), qsTr("A short listening test for the headphones plugged into a Beacn Mic or Studio."), 4, "ears"],
         [qsTr("Second port"), qsTr("A second computer, console or phone on a Beacn Studio."), 4, "port"],
         [qsTr("Record channels, instant replay and sound pads"), qsTr("Each channel in its own file, the last few minutes saved, and sounds on a button."), 8, "record"],
-        [qsTr("Hear yourself and level lock"), qsTr("Listen to your own mic on any headphones, and stop other apps from changing its level."), 3, "mic"],
+        [qsTr("Start again, consoles and phones"), qsTr("A whole new setup for your voice in one press, and a mode for devices that can't install Beacn's driver."), 3, "mic"],
         [qsTr("Mix and Mix Create"), qsTr("Their knobs, buttons and screen."), 1, "mix"]
     ]
 
