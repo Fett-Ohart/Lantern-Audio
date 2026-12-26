@@ -13,6 +13,7 @@ Panel {
     objectName: "linkhome"
     property bool lockSound: true
     signal lockSoundPicked(bool on)
+    signal videoCardPicked(bool on)
     // The name other PCs at home see; empty means "Lantern PC". Never the
     // PC's own (host) name, since that can hold a person's name.
     property string pcName: ""
@@ -32,6 +33,7 @@ Panel {
     function routerText(st) {
         if (st === "open") return qsTr("Your router lets Lantern Link in while this is on. Give the other person this home's internet address, or type theirs below.")
         if (st === "refused") return qsTr("Your router didn't let Lantern Link in by itself (UPnP is off, or it said no). You can still type the other home's address below if their router lets Lantern Link in. Or open port ") + home.l.port + qsTr(" (UDP) to this PC in your router's settings.")
+        if (st === "silent") return qsTr("No router answered. A VPN on this PC often causes that, since this PC can't reach your own router through it. Without a VPN, turn on UPnP in your router's settings, or open port ") + home.l.port + qsTr(" (UDP) to this PC there. Only one of the two homes has to let Lantern Link in: if theirs does, type their address below.")
         if (st === "taken") return qsTr("Another PC in this home already has Lantern Link's way in through the router. Turn \"Link with a PC in another home\" off on that PC, or link from that PC instead.")
         if (st === "shared") return qsTr("Your internet provider shares one internet address between many homes, so PCs outside can't reach this one. Type the other home's address below instead: their router has to let Lantern Link in.")
         return qsTr("Asking your router to let Lantern Link in…")
@@ -371,6 +373,7 @@ Panel {
                         width: cardCol.width; wrapMode: Text.WordWrap; font.pixelSize: 12
                         text: home.soundText(card.p)
                     }
+                    LinkVideoPart { objectName: "livevideo:" + card.p.name; visible: card.p.saved && card.p.way !== "off" && (card.p.here || !!(card.p.video && card.p.video.out)); peer: card.p; roomW: cardCol.width }
                     Row {
                         spacing: 8
                         PillButton {
@@ -450,7 +453,7 @@ Panel {
                 objectName: "liverouter"
                 visible: home.awayOn
                 width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12
-                color: home.awayOn && (home.l.routerState === "refused" || home.l.routerState === "taken" || home.l.routerState === "shared") ? home.t.dim : home.t.text
+                color: home.awayOn && (home.l.routerState === "refused" || home.l.routerState === "silent" || home.l.routerState === "taken" || home.l.routerState === "shared") ? home.t.dim : home.t.text
                 text: home.awayOn ? home.routerText(home.l.routerState) : ""
             }
             Row {
@@ -513,6 +516,22 @@ Panel {
             text: home.lockSound
                 ? qsTr("Only the PCs you paired with can hear the sound. Pairing and the keys are always locked.")
                 : qsTr("Over the internet the sound is always locked. At home, locking the sound is an extra safety step we recommend, so we suggest leaving it on. With it off, the sound goes across unlocked only while both PCs are on your home network and both have this switch off. Pairing and the keys always stay locked.")
+        }
+        // Only where a card that can do it was found.
+        Toggle {
+            objectName: "livevideocard"
+            visible: home.on && home.l.videoCardThere === true
+            label: qsTr("Use the graphics card for video (Experimental)")
+            help: qsTr("Newer graphics cards can make AV1 video, which looks better at the same speed and leaves the processor free for games. Lantern Audio tests the card for a moment first and uses the processor when the test fails or the other PC can't show AV1. It's new and hasn't been tried on many cards, so turn it off if the video looks wrong.")
+            helpName: "livevideocard"
+            checked: home.on && home.l.videoCard === true
+            onToggled: (v) => home.videoCardPicked(v)
+        }
+        Txt {
+            objectName: "livevideocardnote"
+            visible: home.on && !!home.l.videoCardNote
+            width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: home.t.danger
+            text: home.on ? home.l.videoCardNote || "" : ""
         }
         Row {
             spacing: 12

@@ -10,6 +10,8 @@ Rectangle {
     property bool primary: false
     // A step that can't be taken back (putting firmware on a device).
     property bool danger: false
+    // Read out after the name, to say what the button is for (which PC).
+    property string about: ""
     signal clicked()
     readonly property var t: Theme.c
     width: label.width + 32; height: 36; radius: 12
@@ -22,6 +24,7 @@ Rectangle {
     activeFocusOnTab: true
     Accessible.role: Accessible.Button
     Accessible.name: b.text
+    Accessible.description: b.about
     Accessible.onPressAction: b.clicked()
     Keys.onSpacePressed: b.clicked()
     Keys.onReturnPressed: b.clicked()
