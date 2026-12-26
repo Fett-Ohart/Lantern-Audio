@@ -19,8 +19,12 @@ Item {
     property var saidOf: ({})
     property var toldAt: ({})
     onPcsChanged: follow()
+    // A question came too soon after the last one: looked at again until
+    // it's told, also when nothing else changes.
+    property bool held: false
+    Timer { interval: 1000; repeat: true; running: files.held; onTriggered: files.follow() }
     function follow() {
-        var said = {}
+        var said = {}, held = false
         for (var i = 0; i < pcs.length; i++) {
             var p = pcs[i], f = p.files || ({}), ways = ["into", "out"]
             for (var k = 0; k < 2; k++) {
@@ -33,7 +37,7 @@ Item {
                     // new question as soon as those are over.
                     var now = Date.now()
                     if (inFront && onLinkPage) continue
-                    if (toldAt[key] !== undefined && now - toldAt[key] < 20000) { said[key] = saidOf[key]; continue }
+                    if (toldAt[key] !== undefined && now - toldAt[key] < 20000) { said[key] = saidOf[key]; held = true; continue }
                     toldAt[key] = now
                     tell(s.title, qsTr("Open Other PCs in Lantern Audio to say yes or no."))
                 } else if (!inFront && (s.state === "done" || s.state === "no" || (s.state === "failed" && saidOf[key] !== undefined))) {
@@ -42,6 +46,7 @@ Item {
             }
         }
         saidOf = said
+        files.held = held
     }
     Connections { target: LinkHub; function onFiles_folderChanged() { files.folderPicked(LinkHub.files_folder) } }
 }
