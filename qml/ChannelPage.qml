@@ -293,7 +293,9 @@ Flickable {
                             id: only
                             required property string modelData
                             required property int index
-                            readonly property bool on: page.quiet.charAt(index + 1) === "1"
+                            // (Also when everything others hear is muted: a press
+                            // then opens just this one, see setOnly.)
+                            readonly property bool on: page.quiet.charAt(index + 1) === "1" || page.quiet.charAt(0) === "1" || page.c.streamMuted
                             objectName: "muteonly:" + index
                             width: onlyText.implicitWidth + 24; height: 34; radius: 12
                             color: on ? Qt.alpha(page.t.danger, 0.12) : page.t.navOn; border.color: on ? page.t.danger : page.t.border

@@ -136,9 +136,9 @@ Item {
             // Muted for some only (viewers, say), it mutes for everyone, and
             // the next press goes back to just that.
             const m = bridge.micState, there = m !== null && m.there
-            const really = there && m.really, off = there && m.nobody
+            const clear = there && (!m.really || m.mostPut), off = there && (m.nobody || (m.chatOnly && m.viewersOnly))
             const now = DeviceHub.mute_mics(a.how === "toggle" ? (off ? 0 : -1) : a.how === "mute" ? 1 : 0)
-            if (now === 0 && there && !really && m.muted) m.clearMixer()
+            if (now === 0 && clear) m.clearMixer()
             if (now === 0 && there && m.muted) return "ok " + (m.nobody ? "Still muted in Lantern" : m.says)
             // The mute is made in PipeWire: while that doesn't answer, it's
             // remembered and done as soon as it does.

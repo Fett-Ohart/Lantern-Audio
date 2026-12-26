@@ -11,6 +11,7 @@ import LanternAudio
 Popup {
     id: p
     property bool really: true         // or only in the mixer
+    property bool some: false          // only for voice chat
     property string step: "ask"        // ask, turning or failed
     // Unmute it, and whether it's on in the computer's sound by now.
     property var turnOn: () => {}
@@ -50,14 +51,14 @@ Popup {
             EasyText {
                 objectName: "micclose:title"
                 width: parent.width; wrapMode: Text.WordWrap; size: 20; font.weight: Font.ExtraBold; Accessible.role: Accessible.Heading; Accessible.name: text
-                text: p.step === "failed" ? qsTr("Your mic didn't turn on") : p.step === "turning" ? qsTr("Turning your mic on…") : qsTr("Your mic is muted. Turn it back on before Lantern closes?")
+                text: p.step === "failed" ? qsTr("Your mic didn't turn on") : p.step === "turning" ? qsTr("Turning your mic on…") : p.some ? qsTr("Your mic is muted in voice chat. Turn it back on before Lantern closes?") : qsTr("Your mic is muted. Turn it back on before Lantern closes?")
             }
             EasyText {
                 objectName: "micclose:says"
                 visible: text !== ""
                 width: parent.width; wrapMode: Text.WordWrap; size: 15; color: p.step === "failed" ? Look.c.bad : Look.c.dim
                 text: p.step === "failed" ? qsTr("Lantern couldn't turn it on, so it's still open. Look at the mic in your computer's own sound settings, or try again.")
-                    : p.step === "ask" ? (p.really ? qsTr("If it stays muted, nobody hears you while Lantern is closed.") : qsTr("If it stays muted, apps that use Lantern's mics don't hear you while Lantern is closed.")) : ""
+                    : p.step === "ask" ? (p.really ? qsTr("If it stays muted, nobody hears you while Lantern is closed.") : p.some ? qsTr("If it stays muted, your friends in voice chat don't hear you while Lantern is closed.") : qsTr("If it stays muted, apps that use Lantern's mics don't hear you while Lantern is closed.")) : ""
             }
             Flow {
                 width: parent.width; spacing: Look.px(10)

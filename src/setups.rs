@@ -193,8 +193,8 @@ mod tests {
         let mut s = Setups::default();
         s.add("Just me", &m).unwrap();
         assert_eq!(s.leaks(&m, &[3], &[]), None);
-        m.routes[1] = "11011111".into();
         s.add("Streaming", &m).unwrap();
+        m.routes[1] = "11011111".into();
         assert_eq!(s.leaks(&m, &[3], &[]), None, "the one in use is looked at in the window");
         let now = s.switch("Just me", &m).unwrap();
         assert!(now.on_stream(3) && s.leaks(&now, &[3], &[]) == Some(6) && s.leaks(&now, &[4], &[]).is_none());

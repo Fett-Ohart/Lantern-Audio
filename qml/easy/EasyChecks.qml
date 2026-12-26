@@ -267,6 +267,9 @@ Item {
             MixState.setQuiet(1, 1, true); key(); ok("muted for viewers only, the key mutes for everyone", win.trayMicOff, says.text)
             click(mute); ok("the button goes back to just that too", !win.trayMicOff && MixState.isQuiet(1, 1), says.text); key()
             key(); ok("and back to just that", !win.trayMicOff && MixState.isQuiet(1, 1), says.text); MixState.setQuiet(1, 1, false)
+            const tm = st.findIn(win.contentItem, "remotebridge").micState
+            MixState.pressMute(1, 1); DeviceHub.mute_mics(1); ok("both mutes", tm.really && tm.mostPut, says.text); key(); ok("one press of the key ends both", !win.trayMicMuted && !tm.anyPut, says.text)
+            MixState.setQuiet(1, 1, true); MixState.setQuiet(1, 2, true); ok("recordings still hear it, and that's said", !tm.nobody && says.text.indexOf("recordings") > 0, says.text); click(mute); ok("one press ends that too", !tm.anyPut, says.text)
             click(mute); ok("its own mute is for everyone", says.text === "Muted. Nobody hears you." && win.trayMicOff, says.text); click(mute)
             MixState.setQuiet(0, 2, true); ok("Main Out muted for friends is said", says.text.indexOf("Main Out is muted") === 0, says.text); MixState.setQuiet(0, 2, false)
             click(find("easy:allmute")); all.forceActiveFocus(); const loud = ch(0, "you"); d.key(Qt.Key_Left); ok("turning muted sound down doesn't unmute it", m.allMuted && ch(0, "you") < loud); click(find("easy:allmute")); ok("its button does", !m.allMuted)

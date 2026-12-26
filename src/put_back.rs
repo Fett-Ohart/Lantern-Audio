@@ -116,6 +116,13 @@ fn defaults(g: &sg::Graph, saved: &sg::SoundSaved) -> Vec<Change> {
     out
 }
 
+/// Whether the mic is muted in Lantern's mixer for anyone else (or Main Out,
+/// which takes it along). That mute goes away with Lantern's own mics.
+fn muted_in_mixer(m: &sg::Mixer) -> bool {
+    let quiet = |i: usize, which: usize| m.quiet.get(i).is_some_and(|q| q.as_bytes().get(which) == Some(&b'1'));
+    m.stream_muted.get(1) == Some(&true) || (0..3).any(|w| quiet(1, w)) || quiet(0, 0) || quiet(0, 2)
+}
+
 /// One person's own part.
 fn mine() -> Result<(), String> {
     close_running();
@@ -138,6 +145,18 @@ fn mine() -> Result<(), String> {
                     back = false;
                 }
             }
+            // Muted only in the mixer: the mic itself takes that over.
+            if !saved.mic_muted && muted_in_mixer(&saved.mixer) {
+                for c in sg::plan_mic_mute(&sg::parse(&text), true, false) {
+                    match tools.apply(&c) {
+                        Ok(_) => saved.mic_muted = true,
+                        Err(e) => log::warn!("{}: {e}", c.kind()),
+                    }
+                }
+                if saved.mic_muted {
+                    let _ = sg::store(&path, &saved);
+                }
+            }
             // (WirePlumber writes its choice down a moment later.)
             std::thread::sleep(Duration::from_millis(1500));
         } else {
@@ -150,8 +169,12 @@ fn mine() -> Result<(), String> {
         }
     }
     // (Never unmuted by itself: that would put a mic live.)
-    if sg::sound_path().filter(|p| p.exists()).is_some_and(|p| sg::load(&p).mic_muted) {
-        println!("Your Beacn mic is still muted, the way you left it. You can unmute it in your computer's sound settings.");
+    if let Some(saved) = sg::sound_path().filter(|p| p.exists()).map(|p| sg::load(&p)) {
+        if saved.mic_muted {
+            println!("Your Beacn mic is still muted, the way you left it. You can unmute it in your computer's sound settings.");
+        } else if muted_in_mixer(&saved.mixer) {
+            println!("Your mic was muted in Lantern's mixer. That mute ends now, so other programs can hear your mic.");
+        }
     }
     crate::app_settings::ask_about_sound_again();
     crate::pw_config::remove_at(&file).map_err(|e| e.to_string())?;
@@ -189,6 +212,19 @@ mod tests {
     fn only_people_with_a_home_are_visited() {
         let p = people("root:x:0:0:root:/root:/bin/bash\nann:x:1000:1000:Ann,,,:/home/ann:/bin/bash\n-x:x:1001:1001::/home/x:/bin/sh\nnobody:x:65534:65534::/nonexistent:/usr/sbin/nologin\nbob:x:1002:1002::/data/bob:/bin/zsh\nbroken\nslash:x:1003:1003::/:/bin/sh\n");
         assert_eq!(p, [("ann".into(), 1000, "/home/ann".into()), ("bob".into(), 1002, PathBuf::from("/data/bob"))]);
+    }
+
+    #[test]
+    fn a_mute_made_in_the_mixer_is_noticed() {
+        let mut m = sg::Mixer::default();
+        assert!(!muted_in_mixer(&m));
+        m.stream_muted[1] = true;
+        assert!(muted_in_mixer(&m));
+        for (i, q, yes) in [(1, "0010", true), (1, "0001", false), (0, "0010", true), (0, "0100", false), (2, "1000", false)] {
+            let mut m = sg::Mixer::default();
+            m.quiet[i] = q.into();
+            assert_eq!(muted_in_mixer(&m), yes, "{i} {q}");
+        }
     }
 
     #[test]

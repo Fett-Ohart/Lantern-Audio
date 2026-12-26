@@ -796,6 +796,7 @@ impl Mixer {
     }
 
     /// Whether the stream hears this channel (Main Out counts as 0).
+    #[cfg(test)]
     pub fn on_stream(&self, ch: usize) -> bool {
         self.routed(1, ch) && !self.route_level(ch, 1).1
     }

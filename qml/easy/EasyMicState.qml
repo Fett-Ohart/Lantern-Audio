@@ -12,7 +12,7 @@ Item {
     // Lantern only looks after Beacn mics. With none here it can't say that
     // nobody hears the person: another mic may be open.
     readonly property bool there: demo || mics.length > 0 || troubled.length > 0 || DeviceHub.real_mic_mute === 1
-    readonly property bool mixes: there && (demo || MixState.working)
+    readonly property bool mixes: there && (demo || MixState.working || SoundHub.state === "restart")
     property real level: -1
     readonly property var mics: devices.filter((d) => (d.kind === "mic" || d.kind === "studio") && d.error === "")
     // Plugged in, but it can't be used (locked by the computer, say).
@@ -30,15 +30,24 @@ Item {
     Connections { target: MixState; function onQuietChanged() { m.seen++ } }
     // Muted in the mixer for the stream, for voice chat, or for everyone. A
     // button on a Mix does the first by default, so it has to show here.
-    readonly property bool streamOff: mixes && ({ n: seen, v: MixState.mutedIn(1, "stream") }).v
-    readonly property bool chatOnly: mixes && ({ n: seen, v: MixState.isQuiet(1, 2) }).v
-    readonly property bool viewersOnly: mixes && ({ n: seen, v: MixState.isQuiet(1, 1) }).v
+    // (put: set in the mixer, also while the channels are off and nobody
+    // hears the mic through it.)
+    readonly property bool streamPut: ({ n: seen, v: MixState.mutedIn(1, "stream") }).v
+    readonly property bool chatPut: ({ n: seen, v: MixState.isQuiet(1, 2) }).v
+    readonly property bool viewersPut: ({ n: seen, v: MixState.isQuiet(1, 1) }).v
+    readonly property bool outPut: ({ n: seen, v: MixState.isQuiet(0, 0) || MixState.isQuiet(0, 2) }).v
+    readonly property bool mostPut: streamPut || (chatPut && viewersPut)
+    readonly property bool anyPut: streamPut || chatPut || viewersPut || outPut
+    readonly property bool streamOff: mixes && streamPut
+    readonly property bool chatOnly: mixes && chatPut
+    readonly property bool viewersOnly: mixes && viewersPut
     // The mic itself is muted, for every program. The mixer's mutes only
     // reach the ones that hear it through Lantern.
     readonly property bool really: there && ownMuted
     // Main Out muted for others takes the mic along.
-    readonly property bool outOff: mixes && ({ n: seen, v: MixState.isQuiet(0, 0) || MixState.isQuiet(0, 2) }).v
-    readonly property bool nobody: really || streamOff || (chatOnly && viewersOnly)
+    readonly property bool outOff: mixes && outPut
+    readonly property bool recordingsOff: ({ n: seen, v: MixState.isQuiet(1, 3) }).v
+    readonly property bool nobody: really || streamOff || (chatOnly && viewersOnly && recordingsOff)
     readonly property bool muted: nobody || chatOnly || viewersOnly
     readonly property bool hearing: ({ n: seen, v: MixState.routed(0, 1) && !MixState.mutedIn(1, "you") }).v
     readonly property bool listening: level >= 0 && !muted
@@ -46,7 +55,7 @@ Item {
     property bool spoken: false
     onLevelChanged: if (level > 0.4) { spoken = true; quiet.restart() }
     Timer { id: quiet; interval: 12000; onTriggered: m.spoken = false }
-    readonly property string says: muted ? (really ? qsTr("Muted. Nobody hears you.") : nobody ? qsTr("Muted in Lantern. Apps that use your Beacn mic itself still hear you.") : chatOnly ? qsTr("Muted for your friends in voice chat. Apps that use your Beacn mic itself still hear you.") : qsTr("Muted for your stream."))
+    readonly property string says: muted ? (really ? qsTr("Muted. Nobody hears you.") : nobody ? qsTr("Muted in Lantern. Apps that use your Beacn mic itself still hear you.") : chatOnly && viewersOnly ? qsTr("Muted for your stream and for your friends in voice chat. Your recordings still hear you.") : chatOnly ? qsTr("Muted for your friends in voice chat. Apps that use your Beacn mic itself still hear you.") : qsTr("Muted for your stream."))
         : outOff ? qsTr("Main Out is muted, so your friends don't hear you through Lantern.")
         : level < 0 ? (mics.length === 0 ? (troubled.length > 0 ? qsTr("Plugged in, but Lantern can't use it yet") : qsTr("No Beacn mic plugged in")) : qsTr("Plugged in"))
         : spoken ? qsTr("Working, and it hears you") : qsTr("Say something to test it")
@@ -58,7 +67,7 @@ Item {
     }
     function setMuted(on) {
         // Muted for some only below its own mute: that one stays, and is said.
-        if (!on && (!really || streamOff || (chatOnly && viewersOnly))) clearMixer()
+        if (!on && (!really || mostPut)) clearMixer()
         if ((every || !own) && (DeviceHub.real_mic_mute >= 0 || troubled.length > 0)) DeviceHub.mute_mics(on ? 1 : 0)
         else if (own) { if (ownMuted !== on) DeviceHub.set_value("mic.mute", on ? 1 : 0) }
         else if (on && !MixState.isQuiet(1, 0)) MixState.setQuiet(1, 0, true)

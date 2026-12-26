@@ -254,11 +254,16 @@ ApplicationWindow {
     // there would end unasked: the mic itself takes it over.
     readonly property bool channelsWanted: SoundHub.enabled
     onChannelsWantedChanged: {
-        if (channelsWanted || pretendGear || !trayMicThere || trayMic.really || !(trayMic.muted || trayMic.outOff)) return
+        muteWhenBack = false
+        if (channelsWanted || pretendGear || trayMic.really || !trayMic.anyPut) return
+        if (!trayMicThere) { muteWhenBack = true; return }
         // At once, before the sound restarts; then the bar says it.
         if (DeviceHub.mute_mics(1) === 1) Qt.callLater(() => { window.micStillMuted = window.micOff })
     }
-    function micOnAgain() { if (trayMic.chatOnly) trayMic.clearMixer(); trayMic.setMuted(false); MixState.settle() }
+    // (With the mic unplugged: as soon as it's back.)
+    property bool muteWhenBack: false
+    onTrayMicThereChanged: if (trayMicThere && muteWhenBack) { muteWhenBack = false; if (DeviceHub.mute_mics(1) === 1) Qt.callLater(() => { window.micStillMuted = window.micOff }) }
+    function micOnAgain() { if (trayMic.chatPut) trayMic.clearMixer(); trayMic.setMuted(false); MixState.settle() }
     // True: it asks first, and closes later or not at all.
     property bool micAnswered: false
     function micAsks() {
@@ -268,7 +273,7 @@ ApplicationWindow {
         return true
     }
     readonly property alias closingAsk: micClose
-    EasyMicClose { id: micClose; really: trayMic.really; turnOn: window.micOnAgain; onGoOn: { window.micAnswered = true; window.quitApp(); window.micAnswered = window.quitting } }
+    EasyMicClose { id: micClose; really: trayMic.really; some: !trayMic.nobody; turnOn: window.micOnAgain; onGoOn: { window.micAnswered = true; window.quitApp(); window.micAnswered = window.quitting } }
     function trayToggleDemo() { window.setDemo(!settings.demo) }
     property bool quitting: false
     // The welcome tour waits for a window someone can see.
@@ -572,7 +577,7 @@ ApplicationWindow {
             id: stillMuted
             objectName: "stillmuted"
             shown: window.micStillMuted && (!window.simple || window.easyPage === 0)
-            really: trayMic.really
+            really: trayMic.really; some: !trayMic.nobody
             anchors.left: topBar.left; anchors.right: parent.right; anchors.top: linkBar.bottom
             onTurnOn: window.micOnAgain()
         }
