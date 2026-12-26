@@ -392,6 +392,7 @@ unsafe extern "C" {
     fn lantern_tell(title_utf8: *const std::ffi::c_char, text_utf8: *const std::ffi::c_char);
     fn lantern_tray_kind() -> *const std::ffi::c_char;
     fn lantern_tray_host() -> bool;
+    fn lantern_session_ending() -> bool;
     fn lantern_pick_file(save: bool, title_utf8: *const std::ffi::c_char, suggested_utf8: *const std::ffi::c_char) -> *mut std::ffi::c_char;
     fn lantern_pick_folder(title_utf8: *const std::ffi::c_char) -> *mut std::ffi::c_char;
     fn lantern_free_text(text: *mut std::ffi::c_char);
@@ -444,6 +445,12 @@ pub(crate) fn tray_kind() -> &'static str {
     // SAFETY: returns a pointer to a static C string.
     let s = unsafe { std::ffi::CStr::from_ptr(lantern_tray_kind()) };
     if s.to_bytes() == b"own" { "own" } else { "qt" }
+}
+
+/// Whether the person is logging out or shutting down (cpp/widgets_app.cpp).
+pub(crate) fn session_ending() -> bool {
+    // SAFETY: reads one value. Main thread only.
+    unsafe { lantern_session_ending() }
 }
 
 /// Whether the desktop's tray service is there right now (own tray only).

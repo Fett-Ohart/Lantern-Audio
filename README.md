@@ -51,7 +51,9 @@ install on Linux.
   `lantern-audio do help` lists the rest. It works only for you, on this PC,
   and never over the network.
 - **Mute from the tray:** right-click Lantern's icon for "Mute my mic". The
-  icon is crossed out while your mic is muted.
+  icon is crossed out while your mic is muted. A muted mic stays muted when
+  Lantern closes, so closing it asks first whether to turn the mic back on
+  (not when you log out), and the next start tells you if it's still muted.
 - **A mixer that starts small:** Main Out, System, Mic and Game. Add a
   channel when you want one (a name, then the apps or the input for it), up to
   nine in all, drag them into any order, and take them away again. Updating

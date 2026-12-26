@@ -12,6 +12,8 @@
 #include <QtGui/QIcon>
 #include <QtCore/QString>
 #include <QtCore/QSocketNotifier>
+#include <QtCore/QDeadlineTimer>
+#include <QtGui/QSessionManager>
 #include <csignal>
 #include <fcntl.h>
 #include <unistd.h>
@@ -21,6 +23,10 @@ namespace {
 int g_argc = 1;
 char g_name[] = "lantern-audio";
 char* g_argv[] = { g_name, nullptr };
+
+// Some desktops (on X11) close a program's windows when the person logs out,
+// and say so just before. Only for a minute: someone can still call it off.
+QDeadlineTimer g_session_ending(0);
 
 // Logging out, shutting down or Ctrl+C asks a program to stop with a
 // signal. Stopping on the spot could cut off a picture on its way to a Mix's
@@ -79,8 +85,11 @@ void* lantern_app_new(const char* name_utf8)
     // installed desktop file gives one.
     app->setWindowIcon(QIcon(QStringLiteral(":/qt/qml/LanternAudio/assets/lantern-256.png")));
     stop_cleanly_on_signals(app);
+    QObject::connect(app, &QGuiApplication::commitDataRequest, app, [] { g_session_ending.setRemainingTime(60000); }, Qt::DirectConnection);
     return app;
 }
+
+bool lantern_session_ending() { return !g_session_ending.hasExpired(); }
 
 int lantern_app_exec(void* app)
 {

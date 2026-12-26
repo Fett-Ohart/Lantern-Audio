@@ -2718,6 +2718,11 @@ step("", function () { check("the order is part of what's saved", MixState.snaps
             check("the Studio's settings are read from it", near(v("mic.gain"), 30) && near(v("light.mode"), 0) && DeviceHub.has("eq.band9.freq"),
                   v("mic.gain"))
             check("a Studio that was read can be changed", DeviceHub.current_writable)
+            // One mute for both mics, the one that can't be reached included.
+            DeviceHub.mute_mics(1)
+            check("closing asks while real mics are muted", win.micOff && win.trayMicMuted && DeviceHub.real_mic_mute === 1)
+            DeviceHub.select(mic.id); check("also with the other mic picked", win.micOff); DeviceHub.select(studio.id)
+            win.micOnAgain(); check("both are on again", !win.micOff && DeviceHub.real_mic_mute === 0 && !win.trayMicMuted, DeviceHub.real_mic_mute)
             var sp = JSON.parse(DeviceHub.second_port_json)
             check("the Studio says which apps on its second computer are playing", sp.known && sp.connected && sp.apps.length === 3
                   && sp.apps[0].name === "Game" && sp.apps[0].channelName === "Link 1", DeviceHub.second_port_json)

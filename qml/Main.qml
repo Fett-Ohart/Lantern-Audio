@@ -232,10 +232,33 @@ ApplicationWindow {
     readonly property bool trayDemoOn: settings.demo
     // The same mute as "Mute my mic" on the Sound page.
     EasyMicState { id: trayMic; every: true; devices: window.devices }
-    readonly property bool trayMicMuted: trayMic.mics.length > 0 && trayMic.muted
-    readonly property string trayMicText: trayMic.mics.length === 0 ? "" : trayMic.muted ? qsTr("Unmute my mic") : qsTr("Mute my mic")
+    // (Also a mic that's there but can't be reached: its mute is ours.)
+    readonly property bool trayMicThere: trayMic.mics.length > 0 || DeviceHub.real_mic_mute === 1
+    readonly property bool trayMicMuted: trayMicThere && trayMic.muted
+    readonly property string trayMicText: !trayMicThere ? "" : trayMic.muted ? qsTr("Unmute my mic") : qsTr("Mute my mic")
     readonly property string trayTip: trayShowing ? linkBar.plain : trayMicMuted ? qsTr("Your mic is muted") : ""
-    function trayMuteMic() { if (trayMic.mics.length > 0) trayMic.setMuted(!trayMic.muted) }
+    function trayMuteMic() { if (trayMicThere) trayMic.setMuted(!trayMic.muted) }
+    // Muted by Lantern Audio, for friends or for everyone: that stays when it
+    // closes, so closing asks (qml/easy/EasyMicClose.qml) and the next start
+    // says so (qml/MicStillMuted.qml). Not for pretend gear.
+    property bool pretendGear: settings.demo
+    readonly property bool micOff: !pretendGear && trayMicThere && (trayMic.nobody || trayMic.chatOnly)
+    // Whoever mutes it now knows: only a mute from before is said.
+    property bool micWasOn: false
+    property bool micStillMuted: false
+    onMicOffChanged: micStillMuted = micOff && !micWasOn
+    Timer { interval: 1500; running: !window.pretendGear && window.trayMicThere && !window.micOff && !window.micWasOn; onTriggered: window.micWasOn = true }
+    function micOnAgain() { trayMic.setMuted(false); MixState.settle() }
+    // True: it asks first, and closes later or not at all.
+    property bool micAnswered: false
+    function micAsks() {
+        if (!micOff || micAnswered || diagnostics.session_ending()) return false
+        if (hiddenToTray || !window.visible || visibility === Window.Minimized) showFromTray()
+        micClose.begin()
+        return true
+    }
+    readonly property alias closingAsk: micClose
+    EasyMicClose { id: micClose; turnOn: window.micOnAgain; onGoOn: { window.micAnswered = true; window.quitApp(); window.micAnswered = window.quitting } }
     function trayToggleDemo() { window.setDemo(!settings.demo) }
     property bool quitting: false
     // The welcome tour waits for a window someone can see.
@@ -297,9 +320,10 @@ ApplicationWindow {
     }
     // Qt.exit, not Qt.quit: that may ask every window first, and one with
     // another PC's video says no to closing (it goes once watching ends).
-    function endNow() { Qt.exit(0) }
+    property var ending: () => Qt.exit(0)    // (the self-test only counts it)
+    function endNow() { ending() }
     function quitApp() {
-        if (blockedByUpdate()) return
+        if (blockedByUpdate() || micAsks()) return
         quitting = true
         letGo()
         settings.save()
@@ -312,7 +336,7 @@ ApplicationWindow {
 
     onClosing: (close) => {
         if (closeDecision() === "hide") { close.accepted = false; hideToTray() }
-        else if (blockedByUpdate()) close.accepted = false
+        else if (blockedByUpdate() || micAsks()) close.accepted = false
         else { quitting = true; letGo(); Qt.callLater(endNow) }
     }
     onVisibilityChanged: (v) => {
@@ -532,10 +556,21 @@ ApplicationWindow {
         // While this PC shows video to another one, on every page.
         LinkShowingBar { id: linkBar; objectName: "showing"; anchors.left: topBar.left; anchors.right: parent.right; anchors.top: topBar.bottom; pcs: linkVideo.pcs }
 
+        // Still muted from an earlier time: on every page of Advanced, and on
+        // the first one of Simple.
+        MicStillMuted {
+            id: stillMuted
+            objectName: "stillmuted"
+            shown: window.micStillMuted && (!window.simple || window.easyPage === 0)
+            friendsOnly: !trayMic.nobody
+            anchors.left: topBar.left; anchors.right: parent.right; anchors.top: linkBar.bottom
+            onTurnOn: window.micOnAgain()
+        }
+
         Item {
             id: area
             objectName: "area"
-            anchors.left: topBar.left; anchors.right: parent.right; anchors.top: linkBar.bottom; anchors.bottom: parent.bottom
+            anchors.left: topBar.left; anchors.right: parent.right; anchors.top: stillMuted.bottom; anchors.bottom: parent.bottom
             MixerPage {
                 anchors.fill: parent; visible: window.openPage === 0; demo: settings.demo; live: window.levels
                 onOpenChannel: (i) => { MixState.selected = i; window.page = 2 }

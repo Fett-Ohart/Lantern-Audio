@@ -17,7 +17,7 @@ Item {
     // (revision is passed in so the binding depends on it; see Knob.qml.)
     readonly property var s: ring.readLight(DeviceHub.revision)
     function readLight(rev) {
-        return { mode: ring.modes[Math.round(DeviceHub.value("light.mode"))] || "Solid",
+        return { mode: ring.modes[Math.round(DeviceHub.value("light.mode"))] || "Solid", // not text
                  c1: DeviceHub.value("light.color1"), c2: DeviceHub.value("light.color2"),
                  bright: DeviceHub.value("light.brightness") / 100, speed: DeviceHub.value("light.speed") / 10,
                  muted: DeviceHub.value("mic.mute") === 1, onMute: Math.round(DeviceHub.value("light.mute_mode")),
@@ -26,10 +26,10 @@ Item {
     readonly property bool moving: s.mode !== "Solid" && !(s.muted && s.onMute !== 0)
     // This style mixes both colours, but they're the same, so it can only look
     // like one plain colour (seen on a real Mic: it looked like a broken light).
-    readonly property bool sameColours: ["Solid", "Spectrum"].indexOf(s.mode) < 0 && s.c1 === s.c2
+    readonly property bool sameColours: ["Solid", "Spectrum"].indexOf(s.mode) < 0 && s.c1 === s.c2 // not text
     // What the chosen style does and which knobs mean something for it, so
     // the page doesn't offer ones that change nothing.
-    readonly property bool byVoice: ["Solid", "Spectrum", "Gradient"].indexOf(s.mode) < 0
+    readonly property bool byVoice: ["Solid", "Spectrum", "Gradient"].indexOf(s.mode) < 0 // not text
     readonly property bool usesColours: s.mode !== "Spectrum"
     readonly property bool usesSpeed: s.mode !== "Solid"
     readonly property string about: s.mode === "Solid" ? qsTr("One color that stays the same.")
