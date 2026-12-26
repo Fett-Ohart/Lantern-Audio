@@ -283,7 +283,8 @@ pub mod qobject {
         fn live_files_pick_always(self: Pin<&mut LinkHub>);
 
         /// How a pick in the desktop's window went: `way` is "out" (files to
-        /// send) or "in" (a folder to save in), `problem` is "" when all is
+        /// send), "in" (a folder to save in) or "always" (the folder for all,
+        /// with no `id`), `problem` is "" when all is
         /// well.
         #[qsignal]
         fn live_files_told(self: Pin<&mut LinkHub>, id: QString, way: QString, problem: QString);
@@ -917,7 +918,14 @@ impl qobject::LinkHub {
     }
 
     fn live_files_pick(self: Pin<&mut Self>, id: &QString) {
-        self.pick(&format!("send:{id}"), &crate::lang::t("Pick files to send"), false);
+        let pcs = self.rust().live.as_ref().map(|l| l.snapshot()["pcs"].take()).unwrap_or_default();
+        let id = id.to_string();
+        let name = pcs.as_array().and_then(|a| a.iter().find(|p| p["id"] == id.as_str())).and_then(|p| p["name"].as_str());
+        let title = match name {
+            Some(n) => format!("Send files to {n}"),
+            None => crate::lang::t("Pick files to send"),
+        };
+        self.pick(&format!("send:{id}"), &title, false);
     }
 
     fn live_files_send(self: Pin<&mut Self>, id: &QString, list_json: &QString) -> QString {
@@ -1000,7 +1008,7 @@ impl qobject::LinkHub {
     fn picked(mut self: Pin<&mut Self>, what: &str, list: Vec<String>) {
         let mut parts = what.splitn(3, ':');
         let (kind, id) = (parts.next().unwrap_or(""), QString::from(parts.next().unwrap_or("")));
-        let gone = || crate::lang::t("That question isn't there any more.");
+        let not_here = "That folder can't be used. Pick one on this PC.";
         match (kind, parts.next(), list.first()) {
             (_, _, None) => {}
             ("send", ..) => {
@@ -1009,11 +1017,18 @@ impl qobject::LinkHub {
                 self.live_files_told(id, QString::from("out"), why);
             }
             ("folder", Some(batch), Some(folder)) => {
-                let ok = self.as_mut().live_files_answer(&id, &QString::from(batch), true, &QString::from(folder));
-                self.live_files_told(id, QString::from("in"), if ok { QString::default() } else { QString::from(&gone()) });
+                let why = if files_folder_from(folder).is_none() {
+                    not_here
+                } else if self.as_mut().live_files_answer(&id, &QString::from(batch), true, &QString::from(folder)) {
+                    ""
+                } else {
+                    "That question isn't there any more."
+                };
+                self.live_files_told(id, QString::from("in"), QString::from(&crate::lang::t(why)));
             }
             ("always", _, Some(folder)) => {
-                self.live_files_folder(&QString::from(folder));
+                let ok = self.as_mut().live_files_folder(&QString::from(folder));
+                self.live_files_told(QString::default(), QString::from("always"), QString::from(&crate::lang::t(if ok { "" } else { not_here })));
             }
             _ => {}
         }
@@ -1139,9 +1154,11 @@ impl qobject::LinkHub {
     }
 }
 
-/// The self-test's own folders for files, never the person's.
+/// The self-test's own folders for files, never the person's: in its
+/// throwaway settings folder (lib.rs), which goes at the end.
 fn test_files(what: &str) -> std::path::PathBuf {
-    std::env::temp_dir().join(format!("lantern-selftest-files-{}", std::process::id())).join(what)
+    let own = std::env::var_os("XDG_CONFIG_HOME").map_or_else(std::env::temp_dir, std::path::PathBuf::from);
+    own.join("selftest-files").join(what)
 }
 
 fn make_test_file(name: &str) -> Option<String> {

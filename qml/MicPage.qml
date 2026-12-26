@@ -162,7 +162,7 @@ Item {
                 id: startSec
                 visible: startPanel.points.length > 0
                 title: qsTr("Start again")
-                help: qsTr("Lantern's suggestion sets the whole voice part of your mic in one press: gain, equaliser, noise gate, noise removal, compressor and effects. It leaves your lights, headphones and mute as they are. Not a factory reset: only Beacn knows what a brand-new mic holds.")
+                help: qsTr("Lantern's suggestion sets the whole voice part of your mic in one press: gain, equalizer, noise gate, noise removal, compressor and effects. It leaves your lights, headphones and mute as they are. Not a factory reset: only Beacn knows what a brand-new mic holds.")
                 span: 1
                 StartPanel { id: startPanel; width: startSec.width - 36 }
             }
@@ -170,7 +170,7 @@ Item {
             Section {
                 id: eqSec
                 help: qsTr("Turns parts of your voice up or down, from deep to bright.")
-                title: qsTr("How your voice sounds"); known: qsTr("Equaliser"); group: "eq"
+                title: qsTr("How your voice sounds"); known: qsTr("Equalizer"); group: "eq"
                 span: 4
                 Column {
                     spacing: 10

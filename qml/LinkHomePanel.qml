@@ -254,7 +254,7 @@ Panel {
                         Txt { objectName: "livedelay:" + card.p.name; visible: card.p.state === "paired" && card.p.here && card.p.delayMs > 0; text: qsTr("%1 ms delay").arg(Math.round(card.p.delayMs)); color: home.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
                         Txt { objectName: "livecode:" + card.p.name; visible: card.p.state === "showing"; text: card.p.code; font.pixelSize: 20; font.letterSpacing: 3; font.weight: Font.Bold; color: home.t.accent; anchors.verticalCenter: parent.verticalCenter }
                     }
-                    LinkFilesPart { objectName: "livefilesin:" + card.p.name; incoming: true; visible: some; peer: card.p; roomW: cardCol.width }
+                    LinkFilesPart { objectName: "livefilesin:" + card.p.name; incoming: true; visible: some; peer: card.p; roomW: cardCol.width; dropOn: card }
                     // Saved here, but its saved key doesn't connect: it's off,
                     // or it removed this PC while this one was off.
                     Txt {

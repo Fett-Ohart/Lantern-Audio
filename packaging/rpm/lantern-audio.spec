@@ -25,7 +25,7 @@ Suggests:       libva
 
 %description
 Lantern Audio is a free, unofficial native Linux app for Beacn Mic, Studio,
-Mix and Mix Create, with Lantern Link for sending sound and video between
+Mix and Mix Create, with Lantern Link for sending sound, video and files between
 your own PCs. It is not made by or affiliated with Beacn.
 
 %prep

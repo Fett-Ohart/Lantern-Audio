@@ -27,7 +27,7 @@ pub(super) struct FilesHere {
 
 impl FilesHere {
     pub(super) fn new(usual: Option<PathBuf>, folder: String) -> FilesHere {
-        FilesHere { usual, folder, ..Default::default() }
+        FilesHere { usual, folder, ..FilesHere::default() }
     }
 }
 
@@ -179,13 +179,18 @@ impl LiveState {
 
     /// Put files in the folder just picked from now on, or not after all.
     fn files_always(&mut self, id: LinkId, on: bool) -> bool {
-        let Some((_, folder, before)) = self.files.other.get(&id) else { return false };
+        let now = self.files.folder.clone();
+        let Some((_, folder, before)) = self.files.other.get_mut(&id) else { return false };
         // A folder whose name isn't text can't be kept.
         let Some(folder) = folder.to_str() else { return false };
+        // Another one may have been picked for all meanwhile.
+        if now != folder {
+            *before = now;
+        }
         self.files.folder = match on {
             true => folder,
             false if before == folder => "",
-            false => before,
+            false => before.as_str(),
         }
         .to_string();
         true
@@ -282,6 +287,13 @@ mod tests {
         p.live.snapshot()["pcs"][0]["files"][way].clone()
     }
 
+    fn start(name: &str, dir: &Path, key: &[u8; KEY_LEN], me: u16, other: u16) -> LinkLive {
+        let start = Start { video: crate::video::pretend(), files_to: Some(dir.join(name)), ..Start::default() };
+        let at = vec![SocketAddr::from(([127, 0, 0, 1], other))];
+        let list = Some(dir.join(format!("{name}.json")));
+        LinkLive::start_with(name, &format!("127.0.0.1:{me}"), NoiseLock::from_secret(key).unwrap(), at, list, fake(&Heard::default()), start).unwrap()
+    }
+
     /// Two paired PCs that can show a pretend camera, a folder for each, and
     /// a file of `size` bytes.
     fn with_file(tag: &str, size: u32) -> (Two, String) {
@@ -289,14 +301,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("own")).unwrap();
         let (pa, pb) = (free_port(), free_port());
-        let mk = |name: &str, me: u16, other: u16| {
-            let heard = Heard::default();
-            let start = Start { video: crate::video::pretend(), files_to: Some(dir.join(name)), ..Start::default() };
-            let at = vec![SocketAddr::from(([127, 0, 0, 1], other))];
-            let live = LinkLive::start_with(name, &format!("127.0.0.1:{me}"), NoiseLock::generate().unwrap(), at, None, fake(&heard), start).unwrap();
-            Pc { live, heard, port: me }
-        };
-        let (a, b) = (mk("Gaming PC", pa, pb), mk("Stream PC", pb, pa));
+        let key = || *NoiseLock::generate().unwrap().secret();
+        let a = Pc { live: start("Gaming PC", &dir, &key(), pa, pb), heard: Heard::default(), port: pa };
+        let b = Pc { live: start("Stream PC", &dir, &key(), pb, pa), heard: Heard::default(), port: pb };
         let (a_id, b_id) = pair(&a, &b);
         assert!(wait(|| a.live.snapshot()["pcs"][0]["files"]["can"] == true), "files are possible");
         let f = dir.join("a photo.jpg");
@@ -354,6 +361,18 @@ mod tests {
     }
 
     #[test]
+    fn a_new_name_halfway_doesnt_stop_it() {
+        let (t, f) = with_file("again", 20_000_000);
+        let q = t.ask(&f);
+        assert!(t.b.live.files_answer(&t.a_id, &q, true, ""));
+        assert!(wait(|| part(&t.b, "into")["part"].as_f64().is_some_and(|p| p > 0.05)), "it starts");
+        t.b.live.rename("Other name");
+        assert!(wait(|| t.a.live.snapshot()["pcs"][0]["name"] == "Other name"), "the new name is heard");
+        assert!(t.done(), "{} {}", part(&t.b, "into"), part(&t.a, "out"));
+        assert_eq!(std::fs::read(t.dir.join("Stream PC/a photo.jpg")).unwrap(), std::fs::read(&f).unwrap());
+    }
+
+    #[test]
     fn a_picked_folder_is_used_once_or_kept() {
         let (t, f) = with_file("where", 1000);
         let own = t.dir.join("own").to_str().unwrap().to_string();
@@ -370,6 +389,12 @@ mod tests {
             assert!(t.b.live.files_always(&t.a_id, on));
             assert_eq!(part(&t.b, "into")["always"], on);
             assert_eq!(t.b.live.files_folder(), if on { &own } else { "" });
+        }
+        // Off goes back to what was picked for all meanwhile.
+        t.b.live.set_files_folder("/meanwhile");
+        for (on, want) in [(true, own.as_str()), (false, "/meanwhile"), (true, &own)] {
+            assert!(t.b.live.files_always(&t.a_id, on));
+            assert_eq!(t.b.live.files_folder(), want);
         }
         // The next ones go there without asking where.
         let q = t.ask(&f);

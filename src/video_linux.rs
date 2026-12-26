@@ -162,7 +162,7 @@ fn says_yes(look: &mut Command) -> bool {
 impl Card for PcCard {
     fn there(&self) -> bool {
         *self.there.get_or_init(|| {
-            std::env::current_exe().is_ok_and(|me| says_yes(Command::new(me).arg(LOOK_FOR_CARD)))
+            std::env::current_exe().map(crate::autostart::undeleted).is_ok_and(|me| says_yes(Command::new(me).arg(LOOK_FOR_CARD)))
         })
     }
 

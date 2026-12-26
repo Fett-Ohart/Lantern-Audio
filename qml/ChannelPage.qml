@@ -88,7 +88,7 @@ Flickable {
         property string which: "you"
         property string words: ""
         readonly property bool yours: which === "you"
-        readonly property bool muted: page.c[which + qsTr("Muted")] || page.quiet.charAt(0) === "1"
+        readonly property bool muted: page.c[which + "Muted"] || page.quiet.charAt(0) === "1"
         signal moved(real v)
         signal muteToggled()
         onMoved: (v) => MixState.setLevel(page.sel, which, v)

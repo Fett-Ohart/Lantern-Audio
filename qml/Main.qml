@@ -354,7 +354,7 @@ ApplicationWindow {
 
     function startUp() {
         LinkHub.live_keep_video_card(settings.link_video_card)
-        LinkHub.live_files_folder(settings.link_files_folder)
+        if (!LinkHub.live_files_folder(settings.link_files_folder)) LinkHub.live_files_folder("")
         if (Theme.order.indexOf(settings.theme) >= 0) Theme.name = settings.theme
         DeviceHub.set_lights_out(settings.lights_out)
         DeviceHub.set_demo_mode(settings.demo)

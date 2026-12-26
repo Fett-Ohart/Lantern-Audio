@@ -72,7 +72,7 @@ install on Linux.
   it (streams, voice chat and recordings stay as they are), it never makes
   things louder, and it works while Lantern Audio is running. If your Beacn
   device's own headphone EQ is on as well, Lantern says so.
-- **Extras for each channel** (Channels page): a six-band equaliser, a noise
+- **Extras for each channel** (Channels page): a six-band equalizer, a noise
   gate, taking background noise out of a friend's voice, and turning a
   channel down while you talk. The Stream mix can have a limiter, so it never
   gets louder than you set.
@@ -101,11 +101,11 @@ what's broken, what's next and how to build it.
 
 ## Lantern Link
 
-Lantern Link is its own product: a private, locked way to send sound and video between
+Lantern Link is its own product: a private, locked way to send sound, video and files between
 your PCs, for example from the PC with your Beacn gear to a streaming PC, and
 back the other way too. It's made for Lantern Audio and comes built into it.
 It's also designed to work on its own for other uses: the standalone
-Lantern Link app is being built in its own repo,
+Lantern Link app has its own page,
 [Lantern-Link](https://github.com/Fett-Ohart/Lantern-Link).
 
 - **Built in:** it's part of Lantern Audio, on its own page. There is no
@@ -139,7 +139,7 @@ Lantern Link app is being built in its own repo,
 - **Files as well:** press Send files, or drop them on a paired PC's card, any
   size, straight to that PC and always locked. Nothing is saved until someone
   there presses Save. They go into "Lantern Link" in Downloads or a folder you
-  pick, sound and video go first, and names stay hidden while the PC that gets
+  pick (on the Other PCs page, in Advanced), sound and video go first, and names stay hidden while the PC that gets
   them shows its screen. See [docs/FILES.md](docs/FILES.md).
 - **See how it's doing:** the delay right now and moving bars for each PC.
 - **Locked:** pairing uses SPAKE2, so the code itself never goes over the
@@ -164,8 +164,7 @@ Linux PC and that Windows laptop, both ways, up to 1080p at 60 pictures a
 second, and also over the internet. Lantern Audio uses the same video parts.
 Not tried yet: packing video on a real graphics card.
 
-**Windows:** the standalone Lantern Link app has its own early test builds
-for Windows, on
+**Windows:** the standalone Lantern Link app for Windows is on
 [its own page](https://github.com/Fett-Ohart/Lantern-Link/releases).
 
 For Lantern Audio users, Lantern Link takes the place of Beacn's Link. It's
@@ -190,7 +189,7 @@ Lantern Audio keeps a copy of it (see
 | **Channels** | **Devices** |
 | <img src="docs/images/screenshots/channels.png" alt="The Channels page with one channel's name, color, loudness and apps"> | <img src="docs/images/screenshots/devices.png" alt="The Devices page with a pretend Mic, Studio and Mix Create"> |
 | **Headphones** | **Mic lighting** |
-| <img src="docs/images/screenshots/headphones.png" alt="The Headphones page with loudness, ear tuning and an equaliser"> | <img src="docs/images/screenshots/mic-lighting.png" alt="Mic lighting page with colors and light styles for the Mic"> |
+| <img src="docs/images/screenshots/headphones.png" alt="The Headphones page with loudness, ear tuning and an equalizer"> | <img src="docs/images/screenshots/mic-lighting.png" alt="Mic lighting page with colors and light styles for the Mic"> |
 
 Five looks to pick from in Settings: Lantern (the default for new people),
 Midnight, Ember, Daylight and Console. If you picked one before, you keep it.
@@ -218,7 +217,7 @@ All screenshots are taken in demo mode, with pretend apps and gear.
 - **Mic:** voice settings and lighting. Every part says what it's for, with
   its usual name under it: "Static and hum" (noise removal), "Keyboard
   between words" (noise gate), "Even out loud and quiet" (compressor),
-  "Sharp S sounds" (de-esser) and more, and an equaliser with ready-made
+  "Sharp S sounds" (de-esser) and more, and an equalizer with ready-made
   starting points. "Hear yourself"
   records up to 10 seconds of your mic and plays it back on
   your computer's sound, or on the output you pick; the recording stays in memory, is never saved or
@@ -276,8 +275,8 @@ All screenshots are taken in demo mode, with pretend apps and gear.
   plays three notes to check, and puts it all back if you heard nothing. Say
   "Not now" and nothing changes; it's in Settings for later. Lantern's
   channels show up as outputs in your desktop's sound settings, and its
-  mixes as microphones for voice chat and recording. Routing ticks, faders
-  and mutes on the mixer move the real sound straight away, apps can be
+  mixes as microphones for voice chat and recording. The ticks under Who hears
+  what, faders and mutes on the mixer move the real sound straight away, apps can be
   sent into a channel from the mixer's list of apps, and the System channel can
   be your default output. It's a few small files in your home folder, made
   for PipeWire, which most Linux desktops use; turning it off removes them.
@@ -370,7 +369,7 @@ never shipped here.
 - **An AppImage can't tidy up after itself.** Before you delete it, press
   "Put my sound back" in Settings.
 - **Windows:** Lantern Audio itself is for Linux only. For a Windows PC there
-  is the standalone Lantern Link app, still in early test builds.
+  is the standalone Lantern Link app.
 - Bug checks keep running in rounds, and anything new they find shows up
   here.
 
@@ -387,7 +386,7 @@ version, 0.9, has been tried with a real Beacn Mic (see
 - Checksums: [SHA256SUMS](https://github.com/Fett-Ohart/Lantern-Audio/releases/download/v0.1.1-early/SHA256SUMS)
 
 **The .deb** (Ubuntu 24.04, Linux Mint 22, Debian 13 or newer): double-click
-the file. Your software centre opens; press Install and type your password.
+the file. Your software center opens; press Install and type your password.
 It sets up access to your Beacn gear for you.
 
 **The AppImage** (SteamOS and most other desktops): download the file, then

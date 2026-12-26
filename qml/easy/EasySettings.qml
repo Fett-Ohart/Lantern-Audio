@@ -167,7 +167,7 @@ Flickable {
         EasyCard {
             width: parent.width; title: qsTr("Something not right?")
             EasyText { width: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim
-                text: SoundHub.enabled ? qsTr("“Put my sound back” makes your computer's sound the way it was before Lantern. Everything goes quiet for a second or two.") : qsTr("Lantern hasn't changed anything about your computer's sound.") }
+                text: SoundHub.enabled ? qsTr("“Put my sound back” makes your computer's sound the way it was before Lantern. Everything goes quiet for a second or two. Lantern also stops starting with your computer. You can turn that on again above.") : qsTr("Lantern hasn't changed anything about your computer's sound.") }
             Flow {
                 width: parent.width; spacing: Look.px(10)
                 EasyButton { objectName: "easyputback"; visible: SoundHub.enabled; kind: "bad"; text: qsTr("Put my sound back"); onClicked: { SoundHub.put_back(); if (page.settings && page.settings.start_at_login) page.startAtLoginPicked(false) } }
@@ -187,7 +187,7 @@ Flickable {
             EasySwitch { objectName: "easydemo"; width: parent.width; text: qsTr("Just try it out, with pretend sound and gear"); checked: page.demo; onToggled: (v) => page.demoToggled(v) }
             Flow {
                 width: parent.width; spacing: Look.px(12)
-                EasyFit { height: Math.max(Look.px(40), implicitHeight); verticalAlignment: Text.AlignVCenter; most: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim; text: qsTr("Looking for shortcut keys, the title bar or another setting?") }
+                EasyFit { height: Math.max(Look.px(40), implicitHeight); verticalAlignment: Text.AlignVCenter; most: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim; text: qsTr("Looking for the title bar or another setting?") }
                 EasyButton { objectName: "easysettings:more"; text: qsTr("Open it in Advanced"); onClicked: page.advanced() }
             }
         }

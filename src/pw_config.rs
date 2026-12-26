@@ -388,7 +388,8 @@ pub fn render(l: &Layout) -> String {
     }
     format!(
         "# Written by Lantern Audio. It makes Lantern Audio's channels and mixes\n\
-         # show up as sound devices. To take them away, turn \"Sound devices\" off in\n\
+         # show up as sound devices. To take them away, turn\n\
+         # \"Add Lantern Audio's channels to my sound settings\" off in\n\
          # Lantern Audio's Settings: that removes this file and the small\n\
          # WirePlumber files that go with it.\n\
          # Changes made here by hand are replaced the next time Lantern Audio saves.\n\
@@ -1159,7 +1160,7 @@ mod tests {
         assert!(t.contains("node.description = \"Game (Lantern Audio)\""));
         // Deleting the file by hand would leave the WirePlumber files: the
         // header points to the switch instead.
-        assert!(t.contains("turn \"Sound devices\" off") && !t.contains("delete this file"));
+        assert!(t.contains("to my sound settings\" off") && !t.contains("delete this file"));
         assert!(t.contains("node.name = \"lantern_audio.mic.stream\"\n        node.description = \"Stream mix (Lantern Audio)\""));
     }
 

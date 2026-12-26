@@ -953,7 +953,7 @@ Item {
             find("soundswitch").flip()
             var conf = SoundHub.saved_config()
             check("turning sound devices on writes the device file", SoundHub.enabled && conf.indexOf("lantern_audio.channel.chat") >= 0, conf.length)
-            check("the device file says how to remove it", conf.indexOf("turn \"Sound devices\" off") >= 0)
+            check("the device file says how to remove it", conf.indexOf("to my sound settings\" off") >= 0)
             check("the file uses the Beacn mic for the Mic channel", conf.indexOf("alsa_input.usb-Beacn_Studio_LA0001-00.mono-fallback") >= 0)
         })
         waitFor("a restart is offered before the channels appear", function () { return SoundHub.state === "restart" && shown(find("soundrestart")) },
@@ -2499,7 +2499,7 @@ step("", function () { check("the order is part of what's saved", MixState.snaps
             check("each ear on its own once unlinked", near(v("headphones.eq.left.band2.gain"), -6) && !near(v("headphones.eq.right.band2.gain"), -6))
             left.moveBand(2, 63, 99)
             check("EQ bands stop at their limits", near(v("headphones.eq.left.band2.gain"), 12), v("headphones.eq.left.band2.gain"))
-            check("balance shows as words", find("knob:headphones.balance").text(0) === "Centre" && find("knob:headphones.balance").text(-20) === "L 20")
+            check("balance shows as words", find("knob:headphones.balance").text(0) === "Center" && find("knob:headphones.balance").text(-20) === "L 20")
             var sw = find("toggle:headphones.eq.linked")
             var fl = sw; while (fl && fl.contentY === undefined) fl = fl.parent
             fl.contentY = Math.max(0, Math.min(fl.contentHeight - fl.height, sw.mapToItem(fl.contentItem, 0, 0).y - 60))

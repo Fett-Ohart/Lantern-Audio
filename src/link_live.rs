@@ -1282,6 +1282,10 @@ impl LinkLive {
         link.only_wanted_sound();
         link.set_video_codecs(lantern_video::live::readable());
         link.set_takes_files(true);
+        // This is the one copy with Link's port now.
+        let own = Some(&start.files_folder).filter(|f| !f.is_empty());
+        lantern_link::files::clear_left_over(start.files_to.iter().cloned().chain(own.map(PathBuf::from)).collect());
+        let files = files::FilesHere::new(start.files_to, start.files_folder);
         // (One last seen in another home too, whatever that switch says:
         // nothing goes to its address there while it's off, but it may be at
         // home today.)
@@ -1332,7 +1336,7 @@ impl LinkLive {
             save_soon: None,
             looked: None,
             video,
-            files: files::FilesHere::new(start.files_to, start.files_folder),
+            files,
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let (st, sp) = (state.clone(), stop.clone());

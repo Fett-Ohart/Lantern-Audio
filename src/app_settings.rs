@@ -387,7 +387,7 @@ pub fn load(path: &Path) -> Saved {
     let start_in_tray = saved.get("start_in_tray").and_then(|v| v.as_bool()).unwrap_or(false);
     let own_title_bar = saved.get("own_title_bar").and_then(|v| v.as_bool()).unwrap_or(true);
     let link_lock_sound = saved.get("link_lock_sound").and_then(|v| v.as_bool()).unwrap_or(true);
-    let link_video_card = saved.get("link_video_card").and_then(|v| v.as_bool()).unwrap_or(false);
+    let link_video_card = saved.get("link_use_video_card").and_then(|v| v.as_bool()).unwrap_or(false);
     let link_pc_name = clean_pc_name(saved.get("link_pc_name").and_then(|v| v.as_str()).unwrap_or(""));
     Saved {
         theme: theme.into(),
@@ -431,7 +431,7 @@ pub fn store(path: &Path, s: &Saved) -> std::io::Result<()> {
         "start_in_tray": s.start_in_tray,
         "own_title_bar": s.own_title_bar,
         "link_lock_sound": s.link_lock_sound,
-        "link_video_card": s.link_video_card,
+        "link_use_video_card": s.link_video_card,
         "link_files_folder": s.link_files_folder,
         "link_pc_name": s.link_pc_name,
         "welcome_done": s.welcome_done,
