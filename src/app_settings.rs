@@ -102,6 +102,8 @@ pub struct Saved {
     /// Lantern Link's home-network switch: lock the sound too. On unless
     /// the person turned it off.
     pub link_lock_sound: bool,
+    /// Lantern Link may pack video on a graphics card. On unless the person
+    /// turned it off, or a try on the card took Lantern down.
     pub link_video_card: bool,
     /// The name Lantern Link shows other PCs at home. Empty means the
     /// neutral default ("Lantern PC"): the PC's own name is never sent.

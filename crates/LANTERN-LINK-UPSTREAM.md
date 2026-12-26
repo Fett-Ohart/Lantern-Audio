@@ -8,11 +8,25 @@ Audio keeps this copy so it builds without fetching code.
 - `crates/lantern-lock`
 - `crates/snow`, `crates/spake2`
 - `crates/lantern-link-tester`
-- `docs/LINK.md`, `docs/LINK-TEST.md`
+- `crates/lantern-video`, with `crates/libvpx` and `crates/dav1d`
+- `docs/LINK.md`, `docs/LINK-TEST.md`, `docs/VIDEO.md`
 
-This copy matches Lantern-Link commit 625b49e.
+This copy matches Lantern-Link commit a11853e.
 
 Make changes to these folders in the Lantern-Link repo first, run its
 tests, then copy the folders here and update the commit above. Its
 `tools/check-same-core.sh`, given the path to this repo, checks that the
 two copies are the same.
+
+## Video outside the shared core
+
+What `docs/VIDEO.md` says about `app/` in the Lantern-Link repo lives here
+under these names. A repair in one is made in the other too:
+
+| Lantern-Link | Here |
+| --- | --- |
+| `app/src/engine/video.rs` | `src/link_video.rs` (part of `src/link_live.rs`) |
+| `app/src/video.rs`, `video_linux.rs`, `camera.rs`, `x11.rs` | the same names in `src/` |
+| `app/cpp/pw_video.cpp`, `portal.*`, `video_view.*` | the same names in `cpp/` |
+| `app/cpp/pw_watch.h` | `cpp/pw_video_watch.h` |
+| the video parts of `app/qml/` | `qml/LinkVideoPart.qml`, `LinkShowingBar.qml`, `LinkVideo.qml`, `LinkVideoWindow.qml` |

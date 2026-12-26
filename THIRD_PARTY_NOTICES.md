@@ -14,6 +14,9 @@ GPL-3.0-or-later program (checked 2026-12-15):
 | Manrope font (`assets/fonts/manrope`) | SIL OFL 1.1 | Yes (the font keeps its own license) |
 | Qt 6 (system library, not in this repo; bundled only in the AppImage) | LGPL-3.0 | Yes |
 | snow and spake2 (`crates/snow`, `crates/spake2`), Lantern Link's lock | MIT OR Apache-2.0 | Yes (either one) |
+| libvpx (`crates/libvpx`), Lantern Link's video | BSD-3-Clause, with a patent grant | Yes (its notice is kept) |
+| dav1d (`crates/dav1d`), Lantern Link's video | BSD-2-Clause | Yes (its notice is kept) |
+| VA-API (libva; not in this repo, opened if the PC has it) | MIT | Yes |
 | sha2 (`crates/sha2`), checksums for firmware backups (and used by the lock) | MIT OR Apache-2.0 | Yes (either one) |
 | nnnoiseless (`crates/nnnoiseless`), background noise removal | BSD-3-Clause | Yes (its notice is kept) |
 | SADIE II ear data (`assets/surround`), surround sound for headphones | Apache-2.0 | Yes (version 3) |
@@ -113,6 +116,21 @@ We don't write our own cryptography.
 The libraries they use are in the table below. curve25519-dalek and subtle
 are BSD-3-Clause: their copyright notice and license must ship with every
 build, like the others.
+
+## Lantern Link's video (libvpx and dav1d)
+
+Lantern Link packs and unpacks video with a copy of libvpx 1.17.0
+(`crates/libvpx`, VP9 only), Copyright (c) 2010 The WebM Project authors,
+BSD-3-Clause, with Google's patent grant. Texts: crates/libvpx/LICENSE and
+crates/libvpx/PATENTS. What was left out is in crates/libvpx/UPSTREAM.md.
+
+It unpacks AV1 video with a copy of dav1d 1.5.5 (`crates/dav1d`), Copyright
+(c) 2018-2025, VideoLAN and dav1d authors, BSD-2-Clause. Text:
+crates/dav1d/COPYING. What was left out is in crates/dav1d/UPSTREAM.md.
+The notices and licenses must ship with every build.
+
+To pack AV1 on a graphics card it uses VA-API's library (libva, MIT) if the
+PC has it. That one isn't copied in: it's opened while the app runs.
 
 ## The Lantern Link test app
 

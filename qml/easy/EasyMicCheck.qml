@@ -31,25 +31,25 @@ Popup {
     property real pace: 1              // faster, for the self-test
     property real gone: 0              // seconds into this step
     property var heard: ({ quiet: [], type: [], talk: [] })
-    property var before: ({})
     property string trouble: ""
     property var plan: ({ changes: [], hard: false, trouble: "" })
     property bool applied: false
     property string device: ""
 
-    function begin() { trouble = ""; before = ({}); applied = false; plan = { changes: [], hard: false, trouble: "" }; device = DeviceHub.current_id; step = "ready"; open(); next_.forceActiveFocus() }
+    function begin() { trouble = ""; applied = false; plan = { changes: [], hard: false, trouble: "" }; device = DeviceHub.current_id; step = "ready"; open(); next_.forceActiveFocus() }
     function val(k) { return DeviceHub.value(k) }
     function change(k, v) {
-        if (!DeviceHub.has(k)) return
-        if (before[k] === undefined) before[k] = val(k)
-        if (Math.abs(val(k) - v) > 1e-6) DeviceHub.set_value(k, v)
+        // (Only lent until Keep: the profile still has the person's own, so
+        // an unplugged mic gets those back.)
+        if (DeviceHub.has(k)) DeviceHub.lend(k, v)
     }
-    function putBack() { if (DeviceHub.current_id === device) for (const k in before) if (Math.abs(val(k) - before[k]) > 1e-6) DeviceHub.ease_back(k, before[k]); before = ({}); applied = false }
+    function putBack() { if (device !== "") DeviceHub.end_test(device); applied = false }
     function fail(why) { MicTest.forget(); putBack(); trouble = why; step = "problem" }
 
     function start() {
         if (state_.ownMuted) { fail(qsTr("Your mic is muted. Unmute it and try again.")); return }
         heard = { quiet: [], type: [], talk: [] }
+        device = DeviceHub.current_id
         change("gate.on", 0); change("suppressor.on", 0)
         go("quiet")
     }
@@ -81,7 +81,7 @@ Popup {
         }
     }
     function tryIt() { for (const c of plan.changes) change(c.key, c.to); applied = true; go("again") }
-    function keep() { before = ({}); applied = false; close(); kept() }
+    function keep() { DeviceHub.keep_lent(device); applied = false; close(); kept() }
 
     // ---- What was heard, and what that calls for --------------------------
     // Nothing but arithmetic, so it can be tested. `heard`: levels as the
@@ -151,7 +151,6 @@ Popup {
     Timer {
         interval: 50; repeat: true; running: p.visible && p.listening
         onTriggered: {
-            if (DeviceHub.current_id !== p.device) { p.before = ({}); p.fail(qsTr("The mic was unplugged or changed, so the check stopped.")); return }
             if (p.step === "talk" || p.step === "again") {
                 MicTest.tick()
                 if (MicTest.state !== "recording") { p.done(); return }
@@ -166,6 +165,13 @@ Popup {
             if (p.gone >= p.lasts[p.step]) p.done()
         }
     }
+    Connections {
+        target: DeviceHub
+        function onCurrent_idChanged() {
+            if (p.visible && p.step !== "ready" && p.step !== "problem" && DeviceHub.current_id !== p.device) p.fail(qsTr("The mic was unplugged or changed, so the check stopped."))
+        }
+    }
+    Connections { target: Qt.application; function onAboutToQuit() { p.close() } }
     // A recording being played.
     Timer { interval: 50; repeat: true; running: p.visible && p.step === "compare"; onTriggered: { MicTest.listening_level(SoundHub.level_on(SoundHub.heard_on())); MicTest.tick() } }
     function hear(which) {

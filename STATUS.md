@@ -44,6 +44,11 @@ On simulated devices:
 - Mic extras: ear tuning, hearing warnings, profile snapshots
 - Sound from another PC played where you listen, a guard against sudden very
   loud sound, live delay and level bars, and "Off" ending one PC's connection
+- Lantern Link's video, both ways, with made-up pictures: a screen, a window or
+  a camera, the red bar and the tray's red dot, and a window for what another
+  PC shows. The solo Lantern Link app showed real screens between two PCs with
+  the same video parts, on December 26, 2026. Packing video on a real graphics
+  card hasn't been tried.
 - The first-start question, and putting everything back, in the app and when a
   package is removed
 - Each app's own loudness and mute

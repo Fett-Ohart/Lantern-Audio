@@ -867,6 +867,18 @@ impl Mixer {
         (level, muted || main || self.gone[ch] || self.is_quiet(ch, 0) || (only > 0 && self.is_quiet(ch, only)))
     }
 
+    /// Whether an app is louder in the channel `to` than in `from` (the
+    /// device file's numbering): in the person's own ears, and in a mix
+    /// others hear.
+    pub fn louder_in(&self, from: usize, to: usize) -> (bool, bool) {
+        let heard = |mix: usize, c: usize| match self.route_level(c + 1, mix) {
+            (level, false) if self.routed(mix, c + 1) => level,
+            _ => 0.0,
+        };
+        let up = |mix: usize| heard(mix, to) > heard(mix, from) + RISE;
+        (up(0), (1..MIXES.len()).any(up))
+    }
+
     fn is_quiet(&self, ch: usize, which: usize) -> bool {
         self.quiet[ch].as_bytes().get(which) == Some(&b'1')
     }

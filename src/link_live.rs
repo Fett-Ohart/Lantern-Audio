@@ -1198,7 +1198,7 @@ impl LiveState {
             // A copy of another version of Lantern Link spoke lately.
             "otherVersion": self.other_version.1.is_some_and(|t| t.elapsed() < OTHER_VERSION_SHOWN),
             "awayOn": self.away_on,
-            // checking, open, refused, taken or shared (see link_router).
+            // checking, open, refused, silent, taken or shared (see link_router).
             "routerState": router.state,
             // This home's internet address with Link's port, once the router
             // said it and let Link in. Shown only when the person presses Show.
@@ -1714,6 +1714,8 @@ mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
     use std::time::Instant;
+
+    mod video;
 
     /// A pretend mix: a steady tone, one block every 5 ms, until the
     /// pretend PipeWire goes down.
@@ -2493,7 +2495,7 @@ mod tests {
         let heard = Heard::default();
         let port = free_port();
         let mutes = Mutes { send: true, receive: true };
-        let live = LinkLive::start_muted("Gaming PC", &format!("127.0.0.1:{port}"), NoiseLock::generate().unwrap(), vec![], None, fake(&heard), mutes).unwrap();
+        let live = LinkLive::start_with("Gaming PC", &format!("127.0.0.1:{port}"), NoiseLock::generate().unwrap(), vec![], None, fake(&heard), Start { mutes, ..Start::default() }).unwrap();
         // Before anything else is asked of it.
         let snap = live.snapshot();
         assert_eq!((snap["sendMuted"].as_bool(), snap["receiveMuted"].as_bool()), (Some(true), Some(true)));

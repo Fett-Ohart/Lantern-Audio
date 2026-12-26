@@ -26,7 +26,7 @@ pub fn path() -> Option<PathBuf> {
 /// Said when the settings couldn't be saved, so no update is started.
 pub const NOT_SAVED: &str = "Lantern Audio couldn't save your settings first, so it didn't start the update. Nothing was changed.";
 /// Said when a listening test has the headphones.
-pub const IN_TEST: &str = "Finish the listening test first, then update the firmware.";
+pub const IN_TEST: &str = "Finish the listening test or the mic check first, then update the firmware.";
 /// Said when a device didn't take all of its settings back.
 pub const NOT_ALL_BACK: &str = "After the firmware update, your device didn't take back all of its settings. Pick your profile again to try once more.";
 

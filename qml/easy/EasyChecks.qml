@@ -84,6 +84,23 @@ Item {
         })
         wait()
         s(() => {
+            // One that was taken away comes back as it was, also when its
+            // name is typed; a new one never lands on it.
+            const page = find("easysoundpage"), add = page.adding, row = MixState.order.slice(), knobs = MixState.deck.slice()
+            let i = MixState.addChannel("Discord", -1); MixState.chans.setProperty(i, "you", 0.3); MixState.setGone(i, true)
+            const j = MixState.addChannel("Podcasts", -1); ok("a new lantern takes an unused place", j !== i && MixState.chans.get(i).name === "Discord", i + " " + j)
+            click(find("easyadd:open")); inBox("easyadd:name").text = "discord"; ok("a name used before is known", add.back && add.back.i === i && add.forgets < 0)
+            inBox("easyadd:go").clicked(); ok("and has its settings", !MixState.gone[i] && near(MixState.chans.get(i).you, 0.3))
+            // The stream didn't hear the app before, so not in a new one.
+            const app = page.mixer.apps.find((a) => a.channel === 6); page.mixer.setHears(6, "stream", false)
+            click(find("easyadd:open")); inBox("easyadd:name").text = "Calls"; if (app) add.pick(app); inBox("easyadd:go").clicked()
+            const k = MixState.order[MixState.order.length - 1]; ok("a private app stays private in a new lantern", app && MixState.chans.get(k).name === "Calls" && !page.mixer.hears(k, "stream"), k)
+            page.mixer.setHears(6, "stream", true); if (app) page.mixer.moveApp(page.mixer.apps.find((a) => a.name === app.name), 6)
+            for (const c of [i, j, k]) { MixState.rename(c, MixState.factory[c]); MixState.chans.setProperty(c, "you", MixState.firstLevels[c]); MixState.setRouted(1, c, true); MixState.setGone(c, true) }
+            MixState.order = row; MixState.deck = knobs
+        })
+        wait()
+        s(() => {
             const page = find("easysoundpage"), n = find("easyname:4"), c = find("easycard:6")
             show(n); const a = n.mapToItem(null, n.width / 2, n.height / 2), z = c.mapToItem(null, 60, 60); d.drag(a.x, a.y, z.x, z.y, 10)
             ok("a lantern can be dragged to another place", MixState.shown.join() === "0,4,6,1,5" && page.pulled === -1 && !page.ownPanel.visible, MixState.shown)

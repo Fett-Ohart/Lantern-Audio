@@ -479,7 +479,7 @@ const MUTE: &str = "mic.mute";
 const LIGHT: &str = "light.brightness";
 
 /// A profile picked while the listening test runs.
-pub const IN_TEST: &str = "Finish the listening test first, then pick a profile.";
+pub const IN_TEST: &str = "Finish the listening test or the mic check first, then pick a profile.";
 
 /// Answers for changes that never reached the device: a firmware update runs,
 /// nothing watches for devices, it was unplugged, another app has it, it
@@ -1513,6 +1513,41 @@ impl Hub {
             values.push((key.to_string(), v));
         }
         self.put_values(&dev, values, "the listening test");
+    }
+
+    /// Change one setting for a while (the mic check): the profile keeps
+    /// what it was until [`Self::keep_lent`], so neither an unplug nor a
+    /// crash in the middle makes this the person's own.
+    pub fn lend(&mut self, id: &str, key: &str, value: f64) -> Result<(), DeviceError> {
+        let dev = self.backend_for(id)?.device(id).ok_or_else(|| DeviceError::UnknownDevice(id.into()))?;
+        let value = spec_for(dev.kind, key).ok_or_else(|| DeviceError::UnknownSetting(key.into()))?.validate(value)?;
+        let was = match self.aim(id, key) {
+            Some(v) => v,
+            None => self.read(id, key)?,
+        };
+        if was == value {
+            return Ok(());
+        }
+        if !self.is_lent(id, key) {
+            let place = self.place(&dev);
+            self.store_for(dev.pretend).record(place, key, was);
+            self.lent.entry(id.to_string()).or_default().push((key.to_string(), was));
+        }
+        self.put_values(&dev, vec![(key.to_string(), value)], "the mic check");
+        Ok(())
+    }
+
+    /// What was lent on this device stays, as if set by hand.
+    pub fn keep_lent(&mut self, id: &str) {
+        let Some(lent) = self.lent.remove(id) else { return };
+        let Some(dev) = self.backend_for(id).ok().and_then(|b| b.device(id)) else { return };
+        self.by_hand(id);
+        for (key, _) in lent {
+            if let Some(now) = self.aim(id, &key) {
+                let place = self.place(&dev);
+                self.store_for(dev.pretend).record(place, &key, now);
+            }
+        }
     }
 
     /// The listening test is over: everything back as it was, gently.
@@ -5454,6 +5489,41 @@ mod tests {
         let_rise(&mut h);
         assert_eq!(h.read("usb:1-2", MONITOR), Ok(-20.0));
         assert_eq!(h.read("usb:1-2", "headphones.balance"), Ok(40.0));
+    }
+
+    /// The mic check changes the mic for a while: the profile never hears
+    /// of it before Keep, whatever happens in between.
+    #[test]
+    fn the_mic_check_is_only_kept_when_asked() {
+        let mut h = mic_hub();
+        let id = "usb:1-1";
+        h.create_profile("Other").unwrap();
+        for (k, v) in [("gate.on", 1.0), ("mic.output_gain", 2.0)] {
+            h.write(id, k, v).unwrap();
+        }
+        settle(&mut h);
+        let kept = |h: &Hub, k: &str| h.shown_profiles().active().values(DeviceKind::Mic).iter().find(|(x, _)| x == k).unwrap().1;
+        h.lend(id, "gate.on", 0.0).unwrap();
+        h.lend(id, "mic.output_gain", 5.0).unwrap();
+        settle(&mut h);
+        assert_eq!((h.read(id, "gate.on"), kept(&h, "gate.on"), kept(&h, "mic.output_gain")), (Ok(0.0), 1.0, 2.0));
+        assert_eq!(h.switch_profile(crate::profiles::FIRST_PROFILE), Err(IN_TEST));
+        h.end_test(id);
+        settle(&mut h);
+        assert_eq!((h.read(id, "gate.on"), h.read(id, "mic.output_gain")), (Ok(1.0), Ok(2.0)));
+        // Unplugged in the middle: the person's own come back.
+        h.lend(id, "gate.on", 0.0).unwrap();
+        settle(&mut h);
+        h.usb_gone(id);
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("gate.on", 0.0)])));
+        settle(&mut h);
+        assert_eq!((h.read(id, "gate.on"), kept(&h, "gate.on")), (Ok(1.0), 1.0));
+        // Kept: now it's theirs.
+        h.lend(id, "mic.output_gain", 5.0).unwrap();
+        settle(&mut h);
+        h.keep_lent(id);
+        settle(&mut h);
+        assert_eq!((h.read(id, "mic.output_gain"), kept(&h, "mic.output_gain"), h.in_test(id)), (Ok(5.0), 5.0, false));
     }
 
     #[test]

@@ -329,6 +329,12 @@ impl Video {
     pub(super) fn reads(&self) -> bool {
         self.out.values().any(|o| o.sending.wanted())
     }
+
+    /// Something is being shown or watched.
+    #[cfg(test)]
+    pub(super) fn live(&self) -> bool {
+        !self.out.is_empty() || !self.into.is_empty()
+    }
 }
 
 /// How long this PC has slept since it was started (µs), told by two of the
