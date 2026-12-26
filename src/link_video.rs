@@ -321,20 +321,6 @@ impl Video {
         });
     }
 
-    /// Test helper: as if every PC was last there this much earlier.
-    #[cfg(test)]
-    pub(super) fn look_back(&mut self, us: u64) {
-        for o in self.out.values_mut() {
-            o.seen = o.seen.saturating_sub(us);
-        }
-    }
-
-    /// Test helper: whether anything is being read to show.
-    #[cfg(test)]
-    pub(super) fn reads(&self) -> bool {
-        self.out.values().any(|o| o.sending.wanted())
-    }
-
     /// Something is being shown or watched.
     #[cfg(test)]
     pub(super) fn live(&self) -> bool {
