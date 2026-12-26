@@ -20,6 +20,9 @@ Popup {
     // One that was taken away and is called this comes back as it was.
     readonly property var back: MixState.waiting.find((r) => r.name.toLowerCase() === name.toLowerCase()) || null
     readonly property int forgets: room && hidden < 0 && name !== "" && !back && MixState.touched(MixState.freshPlace) ? MixState.freshPlace : -1
+    // Every place may hold a channel that's only hidden: then one of those
+    // can be shown, but there's none for a new name.
+    readonly property bool fits: back !== null || hidden > 0 || MixState.freshPlace > 0
     signal added(int i)
     EasyMixer { id: mixer; demo: p.demo }
     parent: Overlay.overlay
@@ -41,7 +44,7 @@ Popup {
         picked = k
     }
     function go() {
-        if (name === "" || !room) return
+        if (name === "" || !room || !fits) return
         const apps = mixer.apps.filter((a) => picked[a.key]), from = input
         // Apps the stream didn't hear stay private in a new one.
         const places = apps.map((a) => a.channel).filter((c) => c > 0)
@@ -117,7 +120,8 @@ Popup {
             }
             EasyText { objectName: "easyadd:forgets"; visible: p.forgets > 0; width: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim
                 text: visible ? qsTr("Every place has been used, so this one takes the place of %1, and the settings %1 had are forgotten.").arg(MixState.chans.get(p.forgets).name) : "" }
-            EasyButton { objectName: "easyadd:go"; visible: p.room; enabled: p.name !== ""; kind: "main"; height: Look.px(46); icon: "plus"; text: p.simple ? qsTr("Add this lantern") : qsTr("Add this channel"); onClicked: p.go() }
+            EasyText { objectName: "easyadd:full"; visible: p.room && !p.fits && p.name !== ""; width: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim; text: qsTr("All nine places are in use. Pick one of the ready names above to show it.") }
+            EasyButton { objectName: "easyadd:go"; visible: p.room; enabled: p.name !== "" && p.fits; kind: "main"; height: Look.px(46); icon: "plus"; text: p.simple ? qsTr("Add this lantern") : qsTr("Add this channel"); onClicked: p.go() }
             // Fewer again: nothing is lost, each can be added again.
             Column {
                 id: fewer
@@ -129,7 +133,7 @@ Popup {
                 EasyText { width: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim
                     text: p.simple ? qsTr("Too many? Keep only %1 and %2. Apps in the others go to %1, and each one can be added again with its settings.").arg(mixer.nameOf(6)).arg(mixer.nameOf(5))
                         : qsTr("Too many? Keep only Main Out, System, Mic and Game. Apps in the others go to System, and each one can be added again with its settings.") }
-                EasyButton { objectName: "easyadd:basics"; visible: !leak.visible; text: qsTr("Keep only the basic ones"); onClicked: { fewer.into = MixState.leaksInto(MixState.here.filter((i) => MixState.basics.indexOf(i) < 0), MixState.basics); if (fewer.into < 0) { MixState.keepBasics(); p.close() } else { fewer.asks = true; stay.forceActiveFocus(Qt.TabFocusReason) } } }
+                EasyButton { objectName: "easyadd:basics"; visible: !leak.visible; text: qsTr("Keep only the basic ones"); onClicked: { fewer.into = MixState.leaksInto(MixState.shown.filter((i) => MixState.basics.indexOf(i) < 0), MixState.basics); if (fewer.into < 0) { MixState.keepBasics(); p.close() } else { fewer.asks = true; stay.forceActiveFocus(Qt.TabFocusReason) } } }
                 // Asked first when others would hear those apps then.
                 Column {
                     id: leak

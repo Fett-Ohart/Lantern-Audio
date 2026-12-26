@@ -100,6 +100,10 @@ QtObject {
     // Channels the person took away (never Main Out or Mic). Their settings
     // stay for when they're added again.
     property var gone: [false, false, false, false, false, false, false, false, false]
+    // Channels that work like the others but aren't in the row.
+    property var hidden: [false, false, false, false, false, false, false, false, false]
+    onHiddenChanged: changed()
+    function show(i) { hidden = hidden.map((h, k) => h && k !== i) }
     readonly property var here: [0, 1, 2, 3, 4, 5, 6, 7, 8].filter((i) => !gone[i])
     // The knobs' list without them.
     readonly property var knobs: deck.filter((i) => !gone[i])
@@ -109,11 +113,12 @@ QtObject {
         const g = gone.slice()
         g[i] = on
         gone = g
+        show(i)
     }
     // The channels as the pages show them, Main Out first. Dragging one
     // changes only this; its number and settings stay.
     property var order: [0, 6, 1, 2, 3, 4, 5, 7, 8]
-    readonly property var shown: order.filter((i) => !gone[i])
+    readonly property var shown: order.filter((i) => !gone[i] && !hidden[i])
     onOrderChanged: changed()
     // Put a channel at a place among the ones that show (1 is the first after
     // Main Out). A Mix's knobs go along while they're in the same order.
@@ -123,18 +128,18 @@ QtObject {
         const same = knobs.join() === shown.join()
         const row = shown.filter((c) => c !== i)
         row.splice(to, 0, i)
-        order = row.concat(order.filter((c) => gone[c]))
+        order = row.concat(order.filter((c) => gone[c] || hidden[c]))
         if (same) deck = order.filter((c) => deck.indexOf(c) >= 0)
         return true
     }
     function nudge(i, by) { return placeChannel(i, shown.indexOf(i) + by) }
 
     // ---- A channel more, or fewer ----------------------------------------
-    readonly property int spare: gone.filter((g) => g).length
+    readonly property int spare: 9 - shown.length
     readonly property var factory: ["Main Out", "Mic", "Chat", "Music", "Browser", "Game", "System", "Extra 1", "Extra 2"] // not text
     // The ones there's a ready place for, by name (their old settings and
     // name come back with them).
-    readonly property var waiting: ({ n: names, v: [2, 3, 4, 5, 6, 7, 8].filter((i) => gone[i] && (i < 7 || chans.get(i).name !== factory[i])).map((i) => ({ i: i, name: chans.get(i).name })) }).v
+    readonly property var waiting: ({ n: names, v: [2, 3, 4, 5, 6, 7, 8].filter((i) => hidden[i] || gone[i] && (i < 7 || chans.get(i).name !== factory[i])).map((i) => ({ i: i, name: chans.get(i).name })) }).v
     // Whether a channel holds something of the person's own.
     readonly property var firstLevels: [0.72, 0.82, 0.55, 0.66, 0.40, 0.55, 0.55, 0.55, 0.55]
     // (Lantern puts every channel at full when it starts looking after the
@@ -176,6 +181,7 @@ QtObject {
         order = order.filter((c) => c !== made).concat([made])
         deck = deck.filter((c) => c !== made).concat([made])
         setGone(made, false)
+        show(made)
         // At once, so an app can move there right after this.
         sender.stop()
         SoundHub.update_mixer(JSON.stringify(snapshot()))
@@ -184,7 +190,7 @@ QtObject {
     }
     // Back to what a new person has; the rest can be added again.
     readonly property var basics: [0, 6, 1, 5]
-    readonly property bool more: here.some((i) => basics.indexOf(i) < 0)
+    readonly property bool more: shown.some((i) => basics.indexOf(i) < 0)
     // Would taking these channels away let others hear what they can't hear
     // now? Their apps go to System, or to the first one left (as
     // src/sound_graph.rs, stand_in). That channel, or -1. `back`: those that
@@ -200,12 +206,12 @@ QtObject {
         leaksElsewhere = !now && SoundHub.leaks_elsewhere(list.join(), (back || []).join()) >= 0
         return now || leaksElsewhere ? to : -1
     }
-    function keepBasics() { gone = gone.map((g, i) => basics.indexOf(i) < 0) }
+    function keepBasics() { gone = gone.map((g, i) => basics.indexOf(i) < 0 && !hidden[i]) }
 
     // The channels apps and inputs can play into: [{i, name}]. Read again
     // when a name changes (`names` counts those).
     property int names: 0
-    readonly property var places: ({ n: names, v: shown.filter((i) => i > 1).map((i) => ({ i: i, name: chans.get(i).name })) }).v
+    readonly property var places: ({ n: names, v: order.filter((i) => i > 1 && !gone[i]).map((i) => ({ i: i, name: chans.get(i).name })) }).v
 
     // Other inputs (a capture card, a second mic) played into channels.
     readonly property var inputs: { try { return JSON.parse(SoundHub.inputs_json) } catch (e) { return { list: [], picked: [] } } }
@@ -514,6 +520,7 @@ QtObject {
         o.surround = surround
         o.surroundTo = surroundTo
         o.gone = gone
+        o.hidden = hidden
         o.order = order
         // Not kept: tells SoundHub to take what gets louder in small steps.
         o.gentle = helped || Object.keys(goals).length > 0
@@ -540,6 +547,7 @@ QtObject {
         if (Array.isArray(o.deckLock) && o.deckLock.length === 9) deckLock = o.deckLock
         if (o.fx && Array.isArray(o.fx.ch) && o.fx.ch.length === 9) fx = o.fx
         if (Array.isArray(o.gone) && o.gone.length === 9) gone = o.gone
+        if (Array.isArray(o.hidden) && o.hidden.length === 9) hidden = o.hidden
         if (Array.isArray(o.order) && o.order.length === 9) order = o.order
         if (typeof o.surroundTo === "number" && o.surroundTo > 1 && o.surroundTo < 9) surroundTo = o.surroundTo
         if (typeof o.surround === "boolean") surround = o.surround

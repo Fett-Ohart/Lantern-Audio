@@ -64,6 +64,29 @@ Item {
             click(find("easyadd:fewer")); inBox("easyadd:basics").clicked()
             ok("back to the basic lanterns", MixState.shown.join() === "0,6,1,5", MixState.shown); had = MixState.shown.join()
         })
+        // ---- Something plays in one that isn't in the row -------------------
+        for (const how of [["daylight", "largest", 900, 560], ["lantern", "normal", 1464, 840]]) {
+            s(() => { Theme.name = how[0]; win.saved.text_size = how[1]; win.width = how[2]; win.height = how[3]
+                MixState.gone = MixState.gone.map((g, i) => g && i !== 3); MixState.hidden = MixState.hidden.map((h, i) => i === 3) })
+            wait()
+            s(() => { const c = find("easy:hidden:3"), w = wrong()
+                ok(how.join(" ") + ": a hidden channel in use is said", c !== null && c.visible && MixState.shown.join() === had, c); ok("in whole words", w.length === 0, w.join(" | ")); if (c) show(c) })
+            st.shot("easy-hidden-" + how[0])
+        }
+        s(() => {
+            const c = find("easy:hidden:3"), was = MixState.pretendApps
+            st.findIn(c, "easy:hidden:move").activated(1)
+            ok("its app can be moved from there, and the line goes", MixState.pretendApps.find((a) => a.id === 1).channel === 6 && !find("easy:hidden:3"), JSON.stringify(MixState.demoLive))
+            MixState.pretendApps = was
+        })
+        wait()
+        s(() => { st.findIn(find("easy:hidden:3"), "easy:hidden:show").clicked(); ok("or the channel shown", MixState.shown.indexOf(3) > 0 && !MixState.hidden[3] && !find("easy:hidden:3"), MixState.shown)
+            MixState.hidden = MixState.hidden.map((h, i) => i === 3) })
+        wait()
+        s(() => { st.findIn(find("easy:hidden:3"), "easy:hidden:leave").clicked(); ok("or left there", MixState.hidden[3] && !find("easy:hidden:3"))
+            ok("and it's offered by name", MixState.waiting.some((r) => r.i === 3) && MixState.here.indexOf(3) > 0)
+            MixState.hidden = MixState.hidden.map(() => false); MixState.gone = MixState.gone.map((g, i) => g || i === 3); ok("back to the basic ones", MixState.shown.join() === had, MixState.shown) })
+        wait()
         for (const how of [["lantern", "normal", 1464, 840], ["daylight", "largest", 900, 560]]) {
             s(() => { Theme.name = how[0]; win.saved.text_size = how[1]; win.width = how[2]; win.height = how[3] })
             wait()
@@ -132,6 +155,43 @@ Item {
             MixState.gone = MixState.gone.map(() => false); MixState.order = [0, 6, 1, 2, 3, 4, 5, 7, 8]
         })
         wait(); wait()
+        // ---- What plays on a lantern, from its own panel -------------------
+        const own = () => find("easysoundpage").ownPanel, live = (n) => find("easysoundpage").mixer.apps.find((a) => a.name === n).channel
+        for (const how of [["daylight", "largest", 900, 560], ["lantern", "normal", 1464, 840]]) {
+            s(() => { Theme.name = how[0]; win.saved.text_size = how[1]; win.width = how[2]; win.height = how[3] })
+            wait()
+            s(() => { show(find("easyname:5")); find("easyname:5").forceActiveFocus(); d.key(Qt.Key_Menu) })
+            wait()
+            s(() => {
+                const b = own(), y = b.contentItem.mapToItem(null, 0, 0).y
+                ok(how.join(" ") + ": the menu key opens a lantern's panel, inside the window", b.visible && b.chan === 5 && y >= 0 && y + b.contentItem.height <= win.height, y + " " + b.contentItem.height)
+                ok("it lists what plays there", !!inOwn("easychan:out:Your game") && !!inOwn("easychan:add:Music player") && !inOwn("easychan:add:Your game"))
+            })
+            st.shot("easy-own-" + how[0], true)
+            s(() => { inOwn("easychan:add:Music player").forceActiveFocus(Qt.TabFocusReason); d.key(Qt.Key_Space) })
+            wait()
+            s(() => { ok("an app can be added with the keyboard", live("Music player") === 5 && own().visible && !!inOwn("easychan:out:Music player"), live("Music player"))
+                inOwn("easychan:out:Music player").clicked() })
+            wait()
+            s(() => { ok("and taken out again", live("Music player") === 6 && !!inOwn("easychan:add:Music player"), live("Music player"))
+                own().close(); MixState.pretendApps = MixState.pretendApps.map((a) => a.id === 1 ? Object.assign({}, a, { channel: 3 }) : a) })
+            wait()
+        }
+        // ---- A number typed on a lantern -----------------------------------
+        const lan = () => find("easylantern:5"), typeOn = () => lan().typing, yours = () => MixState.chans.get(5).you
+        s(() => { const l = lan(), y = l.handleAt; MixState.setLevel(5, "you", 0.5); show(l); drag(l, l.width / 2, l.handleAt, l.width / 2, l.handleAt) })
+        wait()
+        s(() => { ok("a click on the bar lets you type", typeOn().visible && Math.abs(yours() - 0.5) < 1e-6, yours()); d.key(Qt.Key_9); d.key(Qt.Key_Escape); ok("Escape leaves it as it was", !typeOn().visible && !lan().gliding && Math.abs(yours() - 0.5) < 1e-6) })
+        s(() => { lan().forceActiveFocus(); d.key(Qt.Key_Return); ok("Enter does too", typeOn().visible); d.key(Qt.Key_8); d.key(Qt.Key_0); d.key(Qt.Key_Return); ok("it starts where it was", yours() < 0.55 && lan().gliding && !typeOn().visible, yours()) })
+        st.wait()
+        s(() => ok("and goes up a little at a time", yours() > 0.5 && yours() < 0.8, yours()))
+        st.waitFor("to the number", () => Math.abs(yours() - 0.8) < 1e-3 && !lan().gliding, () => yours())
+        s(() => { lan().glideTo(0.1); MixState.setLevel(5, "you", 0.7) })
+        wait()
+        s(() => ok("a hand on it wins", Math.abs(yours() - 0.7) < 1e-3 && !lan().gliding, yours()))
+        s(() => { lan().type(); typeOn().contentItem.text = "400"; d.key(Qt.Key_Return) })
+        st.waitFor("never over full", () => yours() === 1 && !lan().gliding, () => yours())
+        s(() => { const l = lan(), y = l.handleAt; drag(l, l.width / 2, y, l.width / 2, y + l.tall / 2); ok("the bar still drags", Math.abs(yours() - 0.5) < 0.03 && !typeOn().visible, yours()); MixState.setLevel(5, "you", 0.55) })
         // ---- The light's color, and the mic check ---------------------------
         s(() => { win.easyPage = 1 })
         wait()

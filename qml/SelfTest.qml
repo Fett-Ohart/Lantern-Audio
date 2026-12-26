@@ -499,6 +499,11 @@ Item {
         step("a new person starts small", function () {
             check("a new person's mixer has four channels", MixState.shown.join() === "0,6,1,5" && MixState.knobs.join() === "0,6,1,5", MixState.shown + " / " + MixState.knobs)
             check("and room for more", MixState.spare === 5)
+            MixState.gone = MixState.gone.map((g, i) => g && i !== 3); MixState.hidden = MixState.hidden.map((h, i) => i === 3)
+            check("a hidden one isn't in the row but still there", MixState.shown.length === 4 && MixState.here.indexOf(3) > 0 && MixState.places.some((p) => p.i === 3) && !shown(find("strip:3")), MixState.shown)
+            check("what's saved says so", MixState.snapshot().hidden[3] === true)
+            MixState.keepBasics(); check("the basic ones leave it alone", MixState.hidden[3] && !MixState.gone[3])
+            MixState.show(3); check("and it can be shown", MixState.shown.indexOf(3) > 0 && find("strip:3").visible, MixState.shown)
             MixState.gone = MixState.gone.map(() => false)
             MixState.order = [0, 6, 1, 2, 3, 4, 5, 7, 8]
             MixState.deck = [0, 1, 2, 3, 4, 5, 6, 7, 8]

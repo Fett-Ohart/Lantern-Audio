@@ -33,7 +33,7 @@ Flickable {
         Column {
             x: 8; y: 8; spacing: 2
             Repeater {
-                model: MixState.shown
+                model: MixState.order.filter((i) => !MixState.gone[i])
                 Rectangle {
                     id: row
                     required property int modelData

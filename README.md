@@ -58,7 +58,9 @@ install on Linux.
   channel when you want one (a name, then the apps or the input for it), up to
   nine in all, drag them into any order, and take them away again.
   Lantern asks first if a channel's apps would then be heard by your stream or
-  voice chat. Updating keeps every channel you have.
+  voice chat. After an update only these four show too;
+  your other channels keep working, and Lantern says so when something plays
+  in one that isn't shown.
 - **See which app is making the sound:** every app in the list has a bar that
   moves with it, next to its own loudness and mute. Your computer remembers
   those for the app; the channel's fader comes on top.

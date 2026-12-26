@@ -24,6 +24,7 @@ Item {
     readonly property real nameWidth: roomy ? Look.px(190) : width
     readonly property real tall: Look.px(small ? 50 : 56)
     implicitHeight: roomy ? tall : names.height + slider.height + Look.px(40) + Look.px(24)
+    TapHandler { enabled: r.chan >= 0; acceptedButtons: Qt.RightButton; onTapped: r.namePressed(nameBox) }
     Column {
         id: names
         x: r.small ? Look.px(18) : 0; width: r.nameWidth - x - 8; y: r.roomy ? (r.tall - height) / 2 : Look.px(4)
@@ -34,12 +35,13 @@ Item {
             activeFocusOnTab: r.chan >= 0
             Accessible.role: r.chan >= 0 ? Accessible.Button : Accessible.StaticText
             Accessible.name: r.name
-            Accessible.description: r.chan >= 0 ? qsTr("Its name, its place in the row, or take it away") : ""
+            Accessible.description: r.chan >= 0 ? qsTr("What plays on it, add an app, its name and its place") : ""
             Accessible.onPressAction: go()
             function go() { if (r.chan >= 0) r.namePressed(nameBox) }
             Keys.onSpacePressed: go()
             Keys.onReturnPressed: go()
             Keys.onEnterPressed: go()
+            Keys.onMenuPressed: go()
             EasyIcon { visible: r.chan >= 0; name: "dots"; size: 18; color: nameArea.containsMouse ? Look.c.accent : Look.c.dim; anchors.verticalCenter: parent.verticalCenter; x: Math.min(nameText.implicitWidth, nameText.width) + 6 }
             MouseArea { id: nameArea; enabled: r.chan >= 0; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: nameBox.go() }
             EasyRing { on: nameBox.activeFocus }

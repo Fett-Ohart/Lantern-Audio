@@ -91,7 +91,7 @@ Flickable {
 
     // ---- A lantern's own panel, and dragging it to another place ----------
     readonly property alias ownPanel: own
-    EasyChannelPanel { id: own; mixer: mixer_; onClosed: if (parent) parent.forceActiveFocus(Qt.PopupFocusReason) }
+    EasyChannelPanel { id: own; mixer: mixer_; demo: page.demo; onClosed: if (parent) parent.forceActiveFocus(Qt.PopupFocusReason) }
     function openOwn(i, button) { own.chan = i; own.parent = button; own.x = 0; own.y = button.height + 6; own.open() }
     property int pulled: -1            // the lantern being dragged
     function dropLantern() {
@@ -115,11 +115,12 @@ Flickable {
         activeFocusOnTab: true
         Accessible.role: Accessible.Button
         Accessible.name: text
-        Accessible.description: qsTr("Its name, its place in the row, or take it away")
+        Accessible.description: qsTr("What plays on it, add an app, its name and its place")
         Accessible.onPressAction: go()
         Keys.onSpacePressed: go()
         Keys.onReturnPressed: go()
         Keys.onEnterPressed: go()
+        Keys.onMenuPressed: go()
         EasyText { id: nmText; text: nm.text; size: nm.size; font.weight: Font.ExtraBold; elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter
             x: nm.middle ? Look.px(24) : 0; width: nm.width - x - Look.px(24); horizontalAlignment: nm.middle ? Text.AlignHCenter : Text.AlignLeft }
         EasyIcon { name: "dots"; size: 18; color: nmArea.containsMouse ? Look.c.accent : Look.c.dim; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter }
@@ -308,6 +309,35 @@ Flickable {
             }
         }
 
+        // Something plays in a channel that isn't in the row.
+        Repeater {
+            model: mixer_.busyHidden === "[]" ? 0 : mixer_.hiddenOnes.length
+            Card {
+                id: tucked
+                required property int index
+                readonly property var one: mixer_.hiddenOnes[index] || ({ i: -1, name: "", what: "" })
+                readonly property var apps: mixer_.appsIn(one.i)
+                objectName: "easy:hidden:" + one.i
+                width: parent.width; height: tuck.height + Look.px(28)
+                Flow {
+                    id: tuck
+                    x: Look.px(20); y: Look.px(14); width: parent.width - 2 * x; spacing: Look.px(12)
+                    EasyFit { height: Math.max(Look.px(44), implicitHeight); verticalAlignment: Text.AlignVCenter; most: parent.width; wrapMode: Text.WordWrap
+                        text: qsTr("%1 plays through %2, which isn't shown here.").arg(tucked.one.what).arg(tucked.one.name) }
+                    EasyButton { objectName: "easy:hidden:show"; height: Look.px(44); text: qsTr("Show %1").arg(tucked.one.name); onClicked: MixState.show(tucked.one.i) }
+                    EasyDrop {
+                        objectName: "easy:hidden:move"
+                        visible: tucked.apps.length > 0
+                        width: Math.min(parent.width, Look.px(240)); Accessible.name: qsTr("Move it to another lantern")
+                        model: [qsTr("Move it to…")].concat(mixer_.lanterns.map((i) => mixer_.nameOf(i)))
+                        currentIndex: 0
+                        onActivated: (k) => { const to = mixer_.lanterns[k - 1]; currentIndex = 0; if (k > 0) tucked.apps.forEach((a) => mixer_.moveApp(a, to)) }
+                    }
+                    EasyButton { objectName: "easy:hidden:leave"; height: Look.px(44); kind: "ghost"; text: qsTr("It's fine there"); onClicked: { const l = Object.assign({}, mixer_.leftAlone); l[tucked.one.i] = true; mixer_.leftAlone = l } }
+                }
+            }
+        }
+
         // ---- The lanterns -----------------------------------------------
         Grid {
             id: grid
@@ -330,10 +360,11 @@ Flickable {
                     objectName: "easycard:" + modelData
                     width: grid.each; height: upper.height + Look.px(24) + Look.px(10) + most * Look.px(44)
                     border.width: page.dropOn === modelData ? 2 : 0; border.color: Look.c.accent
+                    TapHandler { acceptedButtons: Qt.RightButton; onTapped: called.go() }
                     Column {
                         id: upper
                         y: Look.px(14); x: Look.px(10); width: parent.width - 2 * x; spacing: Look.px(10)
-                        Name { width: parent.width; middle: true; chan: card.modelData; text: card.look.name }
+                        Name { id: called; width: parent.width; middle: true; chan: card.modelData; text: card.look.name }
                         EasyLantern { objectName: "easylantern:" + card.modelData; anchors.horizontalCenter: parent.horizontalCenter; says: qsTr("%1, volume").arg(card.look.name)
                             value: card.look.value; level: page.levels[card.modelData] || 0; off: card.look.muted; onMoved: (v) => mixer_.setVolume(card.modelData, v) }
                         EasyWho { objectName: "easywho:" + card.modelData; anchors.horizontalCenter: parent.horizontalCenter; name: card.look.name; you: card.look.you; stream: card.look.stream
