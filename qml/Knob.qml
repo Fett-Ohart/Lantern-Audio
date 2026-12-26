@@ -186,6 +186,12 @@ Item {
         goTo(v)
         return true
     }
+    // What the box starts with: the value as it is, where the knob shows a
+    // frequency rounded ("2.5 kHz" for 2540 Hz).
+    function exactText() {
+        if (spec.unit === "Hz") return Math.round(value * 10) / 10 + " Hz"
+        return text(value).replace(/^L /, "-").replace(/^R /, "")
+    }
     readonly property bool typingOpen: typing.item !== null && typing.item.opened
     readonly property string typingText: typing.item !== null ? typing.item.typedText : ""
     function openTyping() { if (enabledHere) { typing.active = true; typing.item.open() } }
@@ -202,9 +208,9 @@ Item {
             padding: 12
             focus: true
             margins: 8
-            onOpened: { field.text = k.text(k.value).replace(/^L /, "-").replace(/^R /, ""); field.selectAll(); field.forceActiveFocus() }
+            onOpened: { field.text = field.before = k.exactText(); field.bad = false; field.selectAll(); field.forceActiveFocus() }
             onClosed: k.forceActiveFocus()
-            background: Rectangle { color: k.t.panel; border.color: k.t.accent; radius: Math.min(k.t.radius, 10) }
+            background: Rectangle { color: k.t.popup; border.color: k.t.accent; radius: Math.min(k.t.radius, 10) }
             contentItem: Column {
                 spacing: 8
                 Txt { text: k.label || k.spec.label || ""; font.pixelSize: 12; font.weight: Font.DemiBold }
@@ -214,13 +220,15 @@ Item {
                         id: field
                         objectName: "knobfield"
                         property bool bad: false
+                        property string before: ""
                         anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10
                         verticalAlignment: TextInput.AlignVCenter; clip: true; selectByMouse: true; maximumLength: 16
                         color: k.t.text; selectionColor: k.t.accent; selectedTextColor: k.t.onAccent
                         font.family: Theme.font; font.pixelSize: 14
                         Accessible.name: k.label || k.spec.label || k.key
                         onTextEdited: bad = false
-                        onAccepted: { if (k.typeValue(text)) box.close(); else bad = true }
+                        // (Nothing typed: nothing changes.)
+                        onAccepted: { if (text === before || k.typeValue(text)) box.close(); else bad = true }
                     }
                 }
                 Txt { text: qsTr("From %1 to %2. Press Enter.").arg(k.text(k.spec.min)).arg(k.text(k.spec.max)); font.pixelSize: 11; color: k.t.dim }

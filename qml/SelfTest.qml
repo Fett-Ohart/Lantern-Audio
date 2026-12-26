@@ -56,6 +56,7 @@ Item {
     property real gainBefore: 0
     property real micLightBefore: 0
     property real studioLightBefore: 0
+    property int pageBeforeKeys: 0
     property real noteGainBefore: 0
     property real clockBefore: 0
     property real scrollBefore: 0
@@ -2052,6 +2053,9 @@ Item {
             check("a voice EQ goes on the mic", d.displayText === "Deeper voice" && near(v("eq.band3.gain"), -3) && near(v("eq.band1.freq"), 70), d.displayText)
             find("knob:eq.band" + find("eqgraph:eq").picked + ".freq").nudge(1)
             check("changing a band makes it your own again", d.displayText === "Your own")
+            var fk = find("knob:eq.band" + find("eqgraph:eq").picked + ".freq")
+            fk.setValue(2540)
+            check("typing a frequency starts from the exact one", fk.text(fk.value) === "2.5 kHz" && fk.exactText() === "2540 Hz" && near(fk.typed(fk.exactText()), 2540), fk.exactText())
             find("eqpreset:undo:voice").go()
         })
         wait()

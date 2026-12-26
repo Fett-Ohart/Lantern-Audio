@@ -915,7 +915,7 @@ fn remove_if_there(path: &Path) -> std::io::Result<bool> {
 pub struct Wrote {
     /// The device file.
     pub device: bool,
-    /// The WirePlumber 0.4 guard's files, or pipewire-pulse's.
+    /// The WirePlumber 0.4 guard's files.
     pub guard: bool,
 }
 
@@ -1012,7 +1012,8 @@ pub fn write_at(path: &Path, l: &Layout) -> std::io::Result<Wrote> {
     }
     if let Some(pulse) = pulse_file(path) {
         match pulse.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| write_if_changed(&pulse, &pulse_text())) {
-            Ok(changed) => guard |= changed,
+            // (Its text only changes together with the device file's.)
+            Ok(_) => {}
             Err(e) => log::warn!("couldn't write {}: {e}", pulse.display()),
         }
     }

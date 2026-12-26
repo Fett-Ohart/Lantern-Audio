@@ -231,9 +231,8 @@ Item {
             Txt { text: qsTr("Delete “") + confirmDelete.target + "”?"; font.weight: Font.DemiBold; font.pixelSize: 14; width: 290; elide: Text.ElideRight }
             Txt {
                 objectName: "profiledelete:text"
-                // Deleting the one in use goes to the first one left (src/profiles.rs).
                 text: confirmDelete.target === root.active
-                    ? qsTr("Its settings are gone for good, and your devices switch to “") + (root.names.find(n => n !== root.active) || "") + "”."
+                    ? qsTr("Its settings are gone for good, and your devices switch to “") + DeviceHub.profile_after_delete() + "”."
                     : qsTr("Its settings are gone for good. Nothing changes on your devices.")
                 color: root.t.dim; width: 290; wrapMode: Text.WordWrap; font.pixelSize: 12
             }

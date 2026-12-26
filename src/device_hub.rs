@@ -311,6 +311,9 @@ pub mod qobject {
 
         #[qinvokable]
         fn delete_profile(self: Pin<&mut DeviceHub>, name: &QString) -> bool;
+        /// The profile the devices get when the one in use is deleted.
+        #[qinvokable]
+        fn profile_after_delete(self: &DeviceHub) -> QString;
 
         /// The active profile's snapshots, newest first, as a JSON list of
         /// names and when each was made (seconds since 1970).
@@ -1277,6 +1280,10 @@ impl qobject::DeviceHub {
             self.as_mut().kept_note_follow(&name, None);
         }
         self.profile_done(r)
+    }
+
+    pub fn profile_after_delete(&self) -> QString {
+        QString::from(self.hub().shown_profiles().after_delete())
     }
 
     pub fn snapshots(&self) -> QString {
