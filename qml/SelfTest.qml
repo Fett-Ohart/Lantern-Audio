@@ -3409,12 +3409,14 @@ Item {
             check("a program can't start a recording, only save a replay that's on", ask({ do: "record" }).indexOf("no ") === 0 && ask({ do: "replay" }).indexOf("no The instant replay is off") === 0 && !Recording.recording)
             check("an empty sound button says so", ask({ do: "sound", pad: 3 }).indexOf("no ") === 0 && ask({ do: "sound", pad: 0 }) === "ok")
             check("both switches start off", !settings.remote_control && !settings.shortcut_keys && ShortcutKeys.state === "off")
+            st.pageBeforeKeys = win.page
             win.shortcutKeysAsked = true
             win.shortcutKeysAnswer("missing")
             win.page = 6
             check("a desktop that can't do shortcut keys: the switch goes back off and it says what to do", !settings.shortcut_keys && shown(find("shortcutkeysnote")) && find("shortcutkeysnote").text.indexOf("Custom Shortcuts") > 0)
             win.noShortcutKeys = false
             check("and nothing is said until it's asked", !find("shortcutkeysnote").visible)
+            win.page = st.pageBeforeKeys
             var keyList = JSON.parse(ShortcutKeys.keys_json)
             check("nothing waits for a desktop when it's off", !shown(find("shortcutkeyslist")) && keyList.length >= 11 && keyList.every((k) => k.keys === ""))
             var groups = []

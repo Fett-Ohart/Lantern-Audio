@@ -384,7 +384,47 @@ pub fn render(l: &Layout) -> String {
          # WirePlumber files that go with it.\n\
          # Changes made here by hand are replaced the next time Lantern Audio saves.\n\
          context.objects = [\n{objects}]\n\
-         context.modules = [\n{modules}]\n"
+         context.modules = [\n{}{modules}]\n",
+        goes_first("rt.prio = 88")
+    )
+}
+
+/// PipeWire's sound threads go before everything else, or a busy PC makes the
+/// sound stutter. It asks the desktop's portal for that first, and when the
+/// portal says no it doesn't ask the system's own service, rtkit, any more.
+/// Some portals always say no (1.20 with PipeWire 1.0, as on Linux Mint 22),
+/// but aren't running yet when the sound system starts at log-in: so sound
+/// lost its place with every restart of it. This asks rtkit straight away.
+/// PipeWire's own try comes before it, and counts where this one can't.
+fn goes_first(more: &str) -> String {
+    format!("  {{ name = libpipewire-module-rt args = {{ nice.level = -11 {more} rtportal.enabled = false }} flags = [ ifexists nofail ] }}\n")
+}
+
+/// The same for pipewire-pulse, which plays most apps' sound: its own small
+/// file, in `pipewire-pulse.conf.d` next to `pipewire.conf.d`.
+fn pulse_file(path: &Path) -> Option<PathBuf> {
+    wp_dir(path)?;
+    Some(path.parent()?.parent()?.join("pipewire-pulse.conf.d").join(FILE_NAME))
+}
+
+fn pulse_text() -> String {
+    format!("# Written by Lantern Audio with its sound devices, and removed with them.\n# It lets the sound go before other work, also after a restart of it.\ncontext.modules = [\n{}]\n", goes_first(""))
+}
+
+/// The helper's own PipeWire settings (see [`goes_first`]): PipeWire's plain
+/// ones for a program, and that.
+pub fn helper_text() -> String {
+    format!(
+        "context.properties = {{ log.level = 0 }}\n\
+         context.spa-libs = {{\n  audio.convert.* = audioconvert/libspa-audioconvert\n  support.* = support/libspa-support\n}}\n\
+         context.modules = [\n{}\
+         {{ name = libpipewire-module-protocol-native }}\n\
+         {{ name = libpipewire-module-client-node }}\n\
+         {{ name = libpipewire-module-client-device }}\n\
+         {{ name = libpipewire-module-adapter }}\n\
+         {{ name = libpipewire-module-metadata }}\n\
+         {{ name = libpipewire-module-session-manager }}\n]\n",
+        goes_first("")
     )
 }
 
@@ -875,7 +915,7 @@ fn remove_if_there(path: &Path) -> std::io::Result<bool> {
 pub struct Wrote {
     /// The device file.
     pub device: bool,
-    /// The WirePlumber 0.4 guard's files.
+    /// The WirePlumber 0.4 guard's files, or pipewire-pulse's.
     pub guard: bool,
 }
 
@@ -970,6 +1010,12 @@ pub fn write_at(path: &Path, l: &Layout) -> std::io::Result<Wrote> {
             Err(e) => log::warn!("couldn't write Lantern Audio's WirePlumber files in {}: {e}", wp.display()),
         }
     }
+    if let Some(pulse) = pulse_file(path) {
+        match pulse.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| write_if_changed(&pulse, &pulse_text())) {
+            Ok(changed) => guard |= changed,
+            Err(e) => log::warn!("couldn't write {}: {e}", pulse.display()),
+        }
+    }
     Ok(Wrote { device, guard })
 }
 
@@ -978,6 +1024,11 @@ pub fn remove_at(path: &Path) -> std::io::Result<bool> {
     let was = remove_if_there(path)?;
     if let Some(wp) = wp_dir(path) {
         remove_guard(&wp);
+    }
+    if let Some(pulse) = pulse_file(path)
+        && let Err(e) = remove_if_there(&pulse)
+    {
+        log::warn!("couldn't remove {}: {e}", pulse.display());
     }
     crate::sound_room::remove(path);
     Ok(was)
@@ -1257,6 +1308,8 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&script).unwrap(), GUARD_SCRIPT);
         assert_eq!(std::fs::read_to_string(&mic[0]).unwrap(), MIC_RULE);
         assert_eq!(std::fs::read_to_string(&mic[1]).unwrap(), MIC_RULE_05);
+        let pulse = dir.join("pipewire/pipewire-pulse.conf.d").join(FILE_NAME);
+        assert_eq!(std::fs::read_to_string(&pulse).unwrap(), pulse_text());
         assert_eq!(write_at(&p, &layout()).unwrap(), Wrote::default(), "nothing changed");
         // A guard deleted by hand comes back, and counts as a change of
         // the guard alone (an older Lantern Audio wrote no guard).
@@ -1264,7 +1317,7 @@ mod tests {
         assert_eq!(write_at(&p, &layout()).unwrap(), Wrote { device: false, guard: true });
         assert!(script.exists());
         assert!(remove_at(&p).unwrap());
-        assert!(!p.exists() && !loader.exists() && !script.exists() && !mic.iter().any(|m| m.exists()));
+        assert!(!p.exists() && !pulse.exists() && !loader.exists() && !script.exists() && !mic.iter().any(|m| m.exists()));
         // The folders it made go too, as nothing else is in them.
         assert!(!dir.join("wireplumber").exists());
         assert!(!remove_at(&p).unwrap());
@@ -1353,6 +1406,11 @@ mod tests {
     #[test]
     #[ignore]
     fn write_sample_for_pipewire() {
+        // (For tests/goes_first_check.sh.)
+        if let Some(dir) = std::env::var_os("LANTERN_PW_GOES_FIRST").map(PathBuf::from) {
+            std::fs::write(dir.join("helper.conf"), helper_text()).unwrap();
+            std::fs::write(dir.join("pulse.conf"), pulse_text()).unwrap();
+        }
         let path = std::env::var_os("LANTERN_PW_SAMPLE").expect("LANTERN_PW_SAMPLE");
         let mut l = layout();
         l.mic = Some("pretend_mic".into());

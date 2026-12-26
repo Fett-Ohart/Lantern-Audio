@@ -17,6 +17,7 @@ use crate::surround::{self, Surround};
 use std::collections::BTreeMap;
 use std::ffi::{CString, c_char, c_void};
 use std::io::{BufRead, Write};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -397,14 +398,21 @@ impl Drop for Helper {
     }
 }
 
-/// PipeWire's own programs ask the system to let their sound threads go
-/// before everything else; a program gets that by reading PipeWire's
-/// `client-rt.conf` instead of the plain `client.conf`. Without it, a busy PC
-/// makes the helper late, and all the sound with it. Only for the helper: the
-/// system lets just a few threads a minute go first, and Lantern's meters and
-/// the small programs it starts would use them up. (Where that file isn't
-/// there, PipeWire reads the plain one.)
-const GOES_FIRST: (&str, &str) = ("PIPEWIRE_CONFIG_NAME", "client-rt.conf");
+/// The PipeWire settings the helper reads instead of a program's usual ones,
+/// so its sound threads go before everything else, as PipeWire's own do
+/// ([`crate::pw_config::helper_text`]). Without that a busy PC makes the
+/// helper late, and all the sound with it. Only for the helper: the system
+/// lets just a few threads a minute go first, and Lantern's meters and the
+/// small programs it starts would use them up.
+fn goes_first(run: Option<PathBuf>) -> PathBuf {
+    let file = run.filter(|r| r.is_absolute()).map(|r| r.join("lantern-audio-helper.conf"));
+    match file {
+        Some(f) if crate::pw_config::write_if_changed(&f, &crate::pw_config::helper_text()).is_ok() => f,
+        // PipeWire's own file for this (it reads its plain one where even
+        // that isn't there).
+        _ => "client-rt.conf".into(),
+    }
+}
 
 fn start() -> Result<std::process::Child, String> {
     use std::os::unix::process::CommandExt;
@@ -414,8 +422,8 @@ fn start() -> Result<std::process::Child, String> {
     #[cfg(test)]
     let me = std::env::var_os("LANTERN_FX_PROGRAM").map_or(me, Into::into);
     let mut c = Command::new(me);
-    if std::env::var_os(GOES_FIRST.0).is_none() {
-        c.env(GOES_FIRST.0, GOES_FIRST.1);
+    if std::env::var_os("PIPEWIRE_CONFIG_NAME").is_none() {
+        c.env("PIPEWIRE_CONFIG_NAME", goes_first(std::env::var_os("XDG_RUNTIME_DIR").map(Into::into)));
     }
     c.arg("sound-extras")
         .stdin(Stdio::piped())

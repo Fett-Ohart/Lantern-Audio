@@ -230,9 +230,10 @@ Flickable {
                 onActivated: (i) => MixState.chans.setProperty(page.sel, "press", i)
             }
             // Mutes for just one of the mixes other people hear.
-            Row {
-                visible: !page.c.main; spacing: 8
-                Txt { text: qsTr("Mute only"); color: page.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+            // (On two lines where they don't fit on one: Console's capitals.)
+            Flow {
+                visible: !page.c.main; spacing: 8; width: parent.width
+                Txt { text: qsTr("Mute only"); color: page.t.dim; font.pixelSize: 12; height: 24; verticalAlignment: Text.AlignVCenter }
                 Repeater {
                     model: [qsTr("Stream"), qsTr("Chat"), qsTr("Recordings")]
                     Rectangle {
