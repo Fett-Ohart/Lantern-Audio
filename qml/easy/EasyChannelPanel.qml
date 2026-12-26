@@ -71,7 +71,8 @@ Popup {
             EasyText { text: qsTr("This lantern"); size: 17; strong: true; elide: Text.ElideRight; width: parent.width - shut.width - 8; anchors.verticalCenter: parent.verticalCenter }
             EasyButton { id: shut; objectName: "easychan:close"; anchors.right: parent.right; height: Look.px(36); kind: "ghost"; icon: "x"; text: qsTr("Close"); onClicked: p.close() }
         }
-        EasyField { id: field; objectName: "easychan:name"; width: parent.width; maximumLength: 24; Accessible.name: qsTr("Its name"); onAccepted: p.close() }
+        EasyField { id: field; objectName: "easychan:name"; width: parent.width; maximumLength: 24; Accessible.name: qsTr("Its name"); onAccepted: p.close()
+            Keys.onEscapePressed: { text = p.mixer.nameOf(p.chan); p.close() } }
         EasyText { width: parent.width; wrapMode: Text.WordWrap; size: 14; strong: true; text: qsTr("Plays here now") }
         EasyText { visible: p.onIt === "[]"; width: parent.width; wrapMode: Text.WordWrap; size: 13; color: Look.c.dim; text: p.opened && p.mixer.besides(p.chan).join(", ") || qsTr("No apps playing") }
         Repeater {

@@ -26,12 +26,12 @@ Flickable {
         id: i, name: i === 0 ? qsTr("Your mix") : i === 9 ? qsTr("Stream mix") : MixState.chans.get(i).name })) }).v
     readonly property var picked: things.filter((x) => Recording.picks.charAt(x.id) === "1" && (x.id !== 1 || SoundHub.mic_from !== ""))
 
-    // Channels muted on the stream are silent in their files too, whether
+    // Channels muted on the stream or for recordings are silent in their files too, whether
     // this page is showing or not.
     function mutes() {
         if (streamMuted()) return 0x3fe
         let m = SoundHub.bleeping ? 2 : 0
-        for (let i = 1; i < 9; i++) if (MixState.mutedIn(i, "stream") || MixState.isQuiet(i, 1)) m |= 1 << i
+        for (let i = 1; i < 9; i++) if (MixState.mutedIn(i, "stream") || MixState.isQuiet(i, 1) || MixState.isQuiet(i, 3)) m |= 1 << i
         return m
     }
     // Everything others hear, muted on Main Out.
@@ -77,7 +77,7 @@ Flickable {
                     spacing: 8
                     Txt { text: qsTr("Record channels"); font.pixelSize: 16; font.weight: Font.Bold; anchors.verticalCenter: parent.verticalCenter }
                     Info { name: "record"; anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("Makes a separate sound file for each thing you pick, all starting together, so you can edit them apart. Channels are recorded at full volume, whatever their faders say, but one that's muted on the stream is silent in its file too, and so is your mic while you bleep it. Each file takes about 700 MB an hour. If other people's voices are in it, let them know you're recording.") }
+                        text: qsTr("Makes a separate sound file for each thing you pick, all starting together, so you can edit them apart. Channels are recorded at full volume, whatever their faders say, but one that's muted on the stream or for recordings is silent in its file too, and so is your mic while you bleep it. Each file takes about 700 MB an hour. If other people's voices are in it, let them know you're recording.") }
                 }
                 Flow {
                     width: parent.width; spacing: 18

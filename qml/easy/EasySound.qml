@@ -494,6 +494,23 @@ Flickable {
             }
         }
 
+        // A Mix that's there, but can't be used: why, and the button for it.
+        Card {
+            objectName: "easymix:trouble"
+            readonly property var stuck: page.devices.filter((d) => d.kind.indexOf("mix") === 0 && d.error !== "")
+            visible: stuck.length > 0
+            width: parent.width; height: mixWhy.height + Look.px(40)
+            border.width: 2; border.color: Look.c.accent
+            Column {
+                id: mixWhy
+                x: Look.px(20); y: Look.px(20); width: parent.width - 2 * x; spacing: Look.px(12)
+                EasyText { width: parent.width; wrapMode: Text.WordWrap; size: 17; strong: true; text: qsTr("Your Beacn mixer is plugged in, but Lantern can't use it yet") }
+                EasyText { objectName: "easymix:why"; visible: !mixAccess.visible; width: parent.width; wrapMode: Text.WordWrap; text: parent.parent.stuck.length > 0 ? parent.parent.stuck[0].error : "" }
+                AccessPanel { id: mixAccess; objectName: "easymix:access"; width: parent.width; visible: parent.parent.stuck.some((d) => d.error === UsbAccess.permission_problem()); onLookAgain: DeviceHub.refresh() }
+                EasyButton { visible: !mixAccess.visible; text: qsTr("Look again"); onClicked: DeviceHub.refresh() }
+            }
+        }
+
         EasyMicRow { width: parent.width; demo: page.demo; devices: page.devices; level: page.demo ? page.levels[1] || 0 : page.micHeard ? page.levels[1] || 0 : -1; roomy: page.roomy; onOpenMic: page.openMic() }
     }
 

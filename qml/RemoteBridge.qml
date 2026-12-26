@@ -58,6 +58,13 @@ Item {
         if (!heard && !MixState.mutedIn(i, "you")) gently()
         return true
     }
+    // The mixer keeps a mute while Lantern's channels are off, but nobody
+    // hears a difference then. For the mic that matters most.
+    function channelsOff(i) {
+        if (i === 1 && MixState.mutedIn(1, "stream") && DeviceHub.real_mic_mute === 0)
+            tell(qsTr("Your mic can still be heard"), qsTr("It's muted in Lantern's mixer, but Lantern's channels aren't on right now. Use “Mute my mic” instead."))
+        return " Kept in the mixer, but Lantern Audio's channels aren't on right now, so nothing sounds different yet." + (i === 1 ? " To mute the mic itself: lantern-audio do mic mute" : "")
+    }
     function gently() {
         MixState.sender.stop()
         SoundHub.update_mixer(JSON.stringify(Object.assign(MixState.snapshot(), { gentle: true })))
@@ -210,9 +217,10 @@ Item {
             if (!mute(i, a.how, a.mix)) return "no Main Out mutes everywhere, in Your mix or on the stream only."
             // "Unmute" everywhere goes back to how it was before, so a mute
             // made by hand in one mix stays. Say so.
-            if (a.how !== "unmute" || a.mix !== "all") return "ok"
+            const off = !bridge.demo && SoundHub.state !== "on" ? channelsOff(i) : ""
+            if (a.how !== "unmute" || a.mix !== "all") return "ok" + off
             const you = MixState.mutedIn(i, "you"), stream = MixState.mutedIn(i, "stream")
-            return you ? "ok Still muted in Your mix. Add \"you\" to unmute it there." : stream ? "ok Still muted on the stream. Add \"stream\" to unmute it there." : "ok"
+            return (you ? "ok Still muted in Your mix. Add \"you\" to unmute it there." : stream ? "ok Still muted on the stream. Add \"stream\" to unmute it there." : "ok") + off
         }
         if (a.do === "volume") {
             const c = MixState.chans.get(i)

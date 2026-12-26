@@ -436,7 +436,7 @@ impl LinkNet {
     pub fn start_locked(port: u16, router: RouterLook, lock: NoiseLock, setup: impl FnOnce(&mut UdpLink)) -> Result<LinkNet, LinkError> {
         let link = UdpLink::with_lock(NET_NAME, &format!("0.0.0.0:{port}"), Box::new(lock)).map_err(|e| match e {
             LinkError::Io(m) if m.contains("in use") => {
-                LinkError::Io(format!("Port {port} is already in use. Is another copy of Lantern Audio already open on this PC?"))
+                LinkError::Io(format!("Port {port} is already in use. Is the Lantern Link app or another copy of Lantern Audio open on this PC?"))
             }
             other => other,
         })?;

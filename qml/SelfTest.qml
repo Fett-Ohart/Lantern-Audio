@@ -1191,6 +1191,9 @@ Item {
             check("a fader moved by hand while it glides stays put", !MixState.fader.running && near(MixState.chans.get(3).you, 0.6), MixState.chans.get(3).you)
             MixState.deleteSetup()
             check("deleting a setup keeps the mic as it was", !MixState.micCameOn)
+            const m = JSON.parse(JSON.stringify(MixState.snapshot())), q = (x) => { m.streamMuted[0] = x; return [MixState.micOn(m, 1), MixState.micOn(m, 2)].join() }
+            m.routes[1] = "1" + m.routes[1].substring(1); m.routes[2] = "1" + m.routes[2].substring(1); m.streamMuted[1] = false; m.quiet[0] = m.quiet[1] = "0000"
+            check("Main Out's Stream mute keeps the mic only off the stream", q(true) === "false,true" && q(false) === "true,true", q(true))
             check("deleting a setup crossfades too", MixState.fader.running && SoundHub.setup === "Main", SoundHub.setup)
         })
         // An input picked half-way there starts from silence, and still comes

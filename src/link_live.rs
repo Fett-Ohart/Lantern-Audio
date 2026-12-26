@@ -871,7 +871,19 @@ impl LiveState {
         self.away_on = on;
         // While PCs in other homes can still be reached.
         self.video_goodbye(false);
+        if !on {
+            // Told, so they don't wait for this PC (nor a file for them).
+            for p in self.saved.iter().filter(|p| p.away()) {
+                self.link.set_off(p.id(), true);
+            }
+        }
         self.link.set_allow_internet(on);
+        if !on {
+            // One of them may be at home another day.
+            for p in self.saved.iter().filter(|p| p.away()) {
+                self.link.set_off(p.id(), p.way == Way::Off);
+            }
+        }
         if on {
             for p in self.saved.iter().filter(|p| p.away()) {
                 let _ = self.link.remember(p.id(), p.key, &p.name, &p.address);
@@ -1286,7 +1298,7 @@ impl LinkLive {
     ) -> Result<LinkLive, LinkError> {
         let mut link = UdpLink::with_lock(&clean_name(name), bind, Box::new(lock)).map_err(|e| match e {
             LinkError::Io(m) if m.contains("in use") => LinkError::Io(format!(
-                "Link's port ({}) is already in use. Is another copy of Lantern Audio already open on this PC?",
+                "Link's port ({}) is already in use. Is the Lantern Link app or another copy of Lantern Audio open on this PC? Close it, and Link starts by itself.",
                 bind.rsplit(':').next().unwrap_or("")
             )),
             other => other,

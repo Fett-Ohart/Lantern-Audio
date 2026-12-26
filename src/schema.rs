@@ -293,7 +293,7 @@ fn mix_specs(create: bool) -> Vec<SettingSpec> {
         return v;
     }
     v.extend([
-        col("buttons.color", "Button color", "display", 0x3fe0ff),
+        col("buttons.color", "Button color", "knobs", 0x3fe0ff),
         f("buttons.brightness", "Button brightness", "display", 0.0, 100.0, 1.0, "%", 70.0),
         b("buttons.follow", "Match the channels' colors", "knobs", true),
     ]);

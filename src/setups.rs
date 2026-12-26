@@ -134,13 +134,15 @@ impl Setups {
         self.list.remove(self.at.min(self.list.len() - 1));
         self.at = 0;
         let mut m = whole(now, &self.list[0].1);
-        // Nobody picked that one, so a mic muted for others stays muted, by
-        // its own mutes and by Main Out's.
-        for ch in [0, 1] {
-            m.stream_muted[ch] |= now.stream_muted[ch];
-            let both = m.quiet[ch].bytes().zip(now.quiet[ch].bytes());
-            m.quiet[ch] = both.map(|(a, b)| if a == b'1' || b == b'1' { '1' } else { '0' }).collect();
-        }
+        // Nobody picked that one, so a mic muted for others stays muted. One
+        // that was only muted along with Main Out is muted by itself: Main
+        // Out is as this setup has it.
+        m.stream_muted[1] |= now.stream_muted[1];
+        let on = |ch: usize, i: usize| now.quiet[ch].as_bytes().get(i) == Some(&b'1');
+        m.quiet[1] = m.quiet[1]
+            .char_indices()
+            .map(|(i, c)| if on(1, i) || on(0, i) || (i == 1 && now.stream_muted[0]) { '1' } else { c })
+            .collect();
         self.list[0].1 = part(&m);
         Some(m)
     }
@@ -305,11 +307,12 @@ mod tests {
             now.quiet[0] = out.into();
             now.quiet[4] = "1000".into();
             let main = s.delete(&now).unwrap();
-            assert_eq!((main.stream_muted[1], main.quiet[1].as_str(), main.quiet[0].as_str()), (stream, quiet, out));
+            let mic = if out == "0010" { "0010" } else { quiet };
+            assert_eq!((main.stream_muted[1], main.quiet[1].as_str(), main.quiet[0].as_str()), (stream, mic, "0000"));
             assert_eq!(main.quiet[4], "0000", "the others are as that setup has them");
             s.add("Three", &main).unwrap();
             let again = s.switch("Main", &main).unwrap();
-            assert_eq!((again.stream_muted[1], again.quiet[1].as_str()), (stream, quiet), "and it's kept so");
+            assert_eq!((again.stream_muted[1], again.quiet[1].as_str()), (stream, mic), "and it's kept so");
             s = Setups::default();
         }
     }

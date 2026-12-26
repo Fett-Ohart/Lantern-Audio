@@ -25,16 +25,19 @@ Panel {
     objectName: "section:" + (group || title)
     implicitHeight: body.childrenRect.height + body.y + 18
 
+    // The title wraps before it, and what stands behind it, reach Reset.
+    readonly property real titleRoom: Math.max(60, width - 36 - (group !== "" ? resetText.width + 14 : 0) - (onKey !== "" ? sw.width + 10 : 0) - (experimental ? expBox.width + 10 : 0) - (help !== "" ? 28 : 0))
     Row {
         id: head
         x: 18; y: 14; spacing: 10
-        Toggle { visible: sec.onKey !== ""; key: sec.onKey; anchors.verticalCenter: parent.verticalCenter; Accessible.name: sec.title }
+        Toggle { id: sw; visible: sec.onKey !== ""; key: sec.onKey; anchors.verticalCenter: parent.verticalCenter; Accessible.name: sec.title }
         Column {
             anchors.verticalCenter: parent.verticalCenter
-            Txt { text: sec.title; font.pixelSize: 16; font.weight: Font.Bold; Accessible.role: Accessible.Heading; Accessible.name: text }
-            Txt { visible: sec.known !== ""; text: sec.known; font.pixelSize: 12; color: sec.t.dim }
+            Txt { width: Math.min(implicitWidth, sec.titleRoom); wrapMode: Text.WordWrap; text: sec.title; font.pixelSize: 16; font.weight: Font.Bold; Accessible.role: Accessible.Heading; Accessible.name: text }
+            Txt { width: Math.min(implicitWidth, sec.titleRoom); wrapMode: Text.WordWrap; visible: sec.known !== ""; text: sec.known; font.pixelSize: 12; color: sec.t.dim }
         }
         Rectangle {
+            id: expBox
             visible: sec.experimental
             width: expTag.implicitWidth + 18; height: 22; radius: 11; anchors.verticalCenter: parent.verticalCenter
             color: Qt.alpha(sec.t.accent2, 0.2)

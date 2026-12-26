@@ -417,6 +417,9 @@ ApplicationWindow {
         }
     }
 
+    // The port was taken (the Lantern Link app is open, say): tried again until
+    // it's free, as that app does.
+    Timer { interval: 5000; repeat: true; running: LinkHub.home_wanted && !LinkHub.live_running && LinkHub.live_port_taken && !settings.demo; onTriggered: window.linkAgain() }
     function linkAgain() { if (LinkHub.home_wanted && !settings.demo && !diagnostics.selftest) LinkHub.live_start() }
     function startUp() {
         LinkHub.live_keep_video_card(settings.link_video_card)
@@ -566,6 +569,7 @@ ApplicationWindow {
         }
 
         MicGone {
+            id: micGoneBar
             objectName: "micgone"
             demo: settings.demo; z: 50
             anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 20
@@ -633,8 +637,8 @@ ApplicationWindow {
                 onMixInput: (id, turn, index, value) => mixBridge.input(id, turn, index, value)
             }
             ChannelPage { anchors.fill: parent; visible: window.openPage === 2; demo: settings.demo }
-            MicPage { id: micPage; anchors.fill: parent; visible: window.openPage === 3; onScreen: visible && window.visible && window.drawn; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
-            HeadphonesPage { id: headphonesPage; demo: settings.demo; onOpenChannel: { if (MixState.selected < 2) MixState.selected = 6; window.page = 2 } anchors.fill: parent; visible: window.openPage === 4; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
+            MicPage { id: micPage; onOpenDevices: window.page = 1; anchors.fill: parent; visible: window.openPage === 3; onScreen: visible && window.visible && window.drawn; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
+            HeadphonesPage { id: headphonesPage; onOpenDevices: window.page = 1; demo: settings.demo; onOpenChannel: { if (MixState.selected < 2) MixState.selected = 6; window.page = 2 } anchors.fill: parent; visible: window.openPage === 4; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
             WhoHearsPage {
                 objectName: "whohears"
                 anchors.fill: parent; visible: window.openPage === 5; demo: settings.demo
@@ -763,11 +767,12 @@ ApplicationWindow {
             // since some microphones can be harmed by it.
             Rectangle {
                 id: phantomAsk
+                readonly property int under: micGoneBar.visible ? micGoneBar.height + 32 : 20
                 objectName: "phantomask"
                 visible: DeviceHub.phantom_question !== ""
                 z: 5
                 anchors.horizontalCenter: parent.horizontalCenter
-                anchors.bottom: parent.bottom; anchors.bottomMargin: 20
+                anchors.bottom: parent.bottom; anchors.bottomMargin: under
                 width: Math.min(parent.width - 48, 460)
                 height: askCol.height + 28
                 radius: 12
@@ -839,7 +844,7 @@ ApplicationWindow {
                 visible: DeviceHub.notice !== ""
                 anchors.horizontalCenter: parent.horizontalCenter
                 // Above the phantom power question when that's showing too.
-                anchors.bottom: parent.bottom; anchors.bottomMargin: phantomAsk.visible ? phantomAsk.height + 32 : 20
+                anchors.bottom: parent.bottom; anchors.bottomMargin: phantomAsk.visible ? phantomAsk.height + phantomAsk.under + 12 : phantomAsk.under
                 width: Math.min(parent.width - 48, noticeText.implicitWidth + 64)
                 height: noticeText.height + 24
                 radius: 12

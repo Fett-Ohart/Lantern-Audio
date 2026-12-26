@@ -17,6 +17,7 @@ Item {
     // The page is on screen; a mic test ends when it isn't.
     property bool onScreen: visible
     signal tryDemo()
+    signal openDevices()
     readonly property var t: Theme.c
     property int tab: 0
     // Keys mustn't reach a control on the tab just hidden.
@@ -33,7 +34,7 @@ Item {
 
     DevicePicker { id: picker; title: qsTr("Mic"); kinds: ["mic", "studio"]; devices: page.devices }
 
-    EmptyState { visible: !picker.ready; anchors.centerIn: parent; onTryDemo: page.tryDemo() }
+    EmptyState { visible: !picker.ready; devices: page.devices; anchors.centerIn: parent; onTryDemo: page.tryDemo(); onOpenDevices: page.openDevices() }
 
     Row {
         visible: picker.ready

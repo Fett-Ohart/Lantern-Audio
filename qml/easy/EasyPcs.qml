@@ -200,7 +200,7 @@ Flickable {
                     }
                 }
                 EasyText { objectName: "easypc:nohere"; visible: card.p.saved && page.receives(card.p) && !card.p.hear; width: parent.width; wrapMode: Text.WordWrap; size: 14; color: Look.c.dim; text: qsTr("Its sound comes in for apps like OBS only. That was picked in Advanced.") }
-                EasyText { objectName: "easypc:onlysend"; visible: card.p.state === "paired" && card.p.here && page.sends(card.p) && card.p.theyPlay === false; width: parent.width; wrapMode: Text.WordWrap; size: 14; color: Look.c.dim; text: qsTr("It doesn't play your sound yet. Turn on “Play its sound here” on that PC.") }
+                EasyText { objectName: "easypc:onlysend"; visible: card.p.state === "paired" && card.p.here && page.sends(card.p) && card.p.theyPlay === false; width: parent.width; wrapMode: Text.WordWrap; size: 14; color: Look.c.dim; text: qsTr("It doesn't play your sound yet. On that PC, turn on “Play its sound here”, or in the Lantern Link app pick “Receives from it” or “Both” and check it isn't paused.") }
                 Column {
                     visible: card.p.tooLoud === true; width: parent.width; spacing: Look.px(8)
                     EasyText { width: parent.width; wrapMode: Text.WordWrap; color: Look.c.bad; strong: true; text: qsTr("Its sound got much too loud, so Lantern stopped it to protect your ears.") }

@@ -747,13 +747,19 @@ QtObject {
     function switchSetup(name) { const now = JSON.stringify(snapshot()); return newSetup(SoundHub.switch_setup(name, meant()), now) }
     function deleteSetup() { const now = JSON.stringify(snapshot()); return newSetup(SoundHub.delete_setup(meant()), now) }
     // The setup picked last has the mic on for the stream or voice chat, and
-    // the one before had it off: the page says so.
+    // the one before had it off: the page says so, until it's muted.
     property bool micCameOn: false
+    // Whether the stream (1) or voice chat (2) hears the mic in a mixer. (Main
+    // Out's Stream button is only for the stream.)
+    function micOn(m, r) {
+        return m.routes[r].charAt(0) === "1" && !m.streamMuted[1] && !(r === 1 && m.streamMuted[0])
+            && [0, 1].every((i) => m.quiet[i].charAt(0) !== "1" && m.quiet[i].charAt(r) !== "1")
+    }
     function newSetup(text, before) {
-        const o = JSON.parse(before), on = (m, r) => m.routes[r].charAt(0) === "1" && [0, 1].every((i) => !m.streamMuted[i] && m.quiet[i].charAt(0) !== "1" && m.quiet[i].charAt(r) !== "1")
-        const to = text === "" ? o : JSON.parse(text)
-        micCameOn = DeviceHub.real_mic_mute !== 1 && [1, 2].some((r) => !on(o, r) && on(to, r))
-        return goToSetup(text, before)
+        const o = JSON.parse(before), to = text === "" ? o : JSON.parse(text)
+        const done = goToSetup(text, before)
+        micCameOn = DeviceHub.real_mic_mute !== 1 && [1, 2].some((r) => !micOn(o, r) && micOn(to, r))
+        return done
     }
     function addSetup(name) { return SoundHub.add_setup(name, meant()) }
 
@@ -762,7 +768,10 @@ QtObject {
     // still heard as it moves.
     property bool ready: false
     property Timer sender: Timer { interval: 150; onTriggered: SoundHub.update_mixer(JSON.stringify(mix.snapshot())) }
-    function changed() { if (ready && !sender.running) sender.start() }
+    function changed() {
+        if (micCameOn) { const m = snapshot(); if (![1, 2].some((r) => micOn(m, r))) micCameOn = false }
+        if (ready && !sender.running) sender.start()
+    }
     property Connections chanWatch: Connections { target: mix.chans; function onDataChanged() { mix.names++; mix.changed() } }
     property Connections routeWatch: Connections { target: mix.routes; function onDataChanged() { mix.changed() } }
     // "Mute the mic" on a real Mic or Studio: the device has no mute of its
@@ -775,6 +784,7 @@ QtObject {
     function pushMicMute() {
         var m = DeviceHub.real_mic_mute
         if (m < 0) return
+        if (m === 1) micCameOn = false
         SoundHub.set_mic_muted(m === 1)
     }
     property Connections muteWatch: Connections {

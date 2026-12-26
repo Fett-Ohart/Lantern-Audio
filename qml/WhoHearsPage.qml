@@ -47,8 +47,9 @@ Flickable {
         Item {
             width: parent.width; height: 58
             Txt { id: head; text: qsTr("Who hears what"); font.pixelSize: 26; font.weight: Font.Bold; Accessible.role: Accessible.Heading; Accessible.name: text }
-            Txt { anchors.top: head.bottom; anchors.topMargin: 3; width: parent.width - views.width - 20; elide: Text.ElideRight; font.pixelSize: 14; color: page.t.dim
-                text: page.asBoxes ? qsTr("Tick who should hear each channel.") : qsTr("Press a channel, then press who should hear it.") }
+            Txt { objectName: "whohears:about"; readonly property bool off: !page.demo && !SoundHub.enabled
+                anchors.top: head.bottom; anchors.topMargin: 3; width: parent.width - views.width - 20; elide: Text.ElideRight; font.pixelSize: 14; color: off ? page.t.danger : page.t.dim
+                text: off ? qsTr("Lantern's channels are off, so this does nothing yet. Turn them on, on the Mixer page.") : page.asBoxes ? qsTr("Tick who should hear each channel.") : qsTr("Press a channel, then press who should hear it.") }
             EasyPick {
                 id: views
                 objectName: "whoview"
