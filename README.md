@@ -134,7 +134,8 @@ Lantern Link app is being built in its own repo,
   is sent until you press Start showing and someone there presses Watch. A red
   bar and a red dot on the tray icon show the whole time it's on, and video is
   always locked. What another PC shows opens in a window of its own, and OBS
-  can use it like a camera. See [docs/VIDEO.md](docs/VIDEO.md).
+  can use it like a camera. How it works and what it promises is in
+  [docs/VIDEO.md](docs/VIDEO.md).
 - **See how it's doing:** the delay right now and moving bars for each PC.
 - **Locked:** pairing uses SPAKE2, so the code itself never goes over the
   network, and Noise to swap and pin the two PCs' keys. The sound is

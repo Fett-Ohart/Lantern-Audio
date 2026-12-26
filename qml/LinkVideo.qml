@@ -59,7 +59,7 @@ Item {
             said[p.id] = { offered: p.here && p.silent !== true ? v.offered || "" : was.offered, out: v.out || "" }
             if (v.offered && v.offered !== was.offered && v.watching !== true)
                 tellOnce(p.id + ":offer:" + v.offered, (v.offered === "window" ? qsTr("%1 wants to show you a window") : v.offered === "camera" ? qsTr("%1 wants to show you its camera") : qsTr("%1 wants to show you its screen")).arg(p.name),
-                    qsTr("Open Lantern Link in Lantern Audio and press Watch to see it."))
+                    qsTr("Open Other PCs in Lantern Audio and press Watch to see it."))
             if (v.out === "on" && was.out !== "on")
                 tellOnce(p.id + ":watch:" + v.what, (v.what === "window" ? qsTr("%1 is watching a window of yours") : v.what === "camera" ? qsTr("%1 is watching your camera") : qsTr("%1 is watching your screen")).arg(p.name),
                     qsTr("Press Stop showing in Lantern Audio to end it."))
