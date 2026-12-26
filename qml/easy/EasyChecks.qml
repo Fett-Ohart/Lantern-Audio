@@ -205,6 +205,39 @@ Item {
         st.waitFor("Simple: a locked mic says why, with the button that allows it", () => st.shown(find("mymic:trouble")) && st.shown(find("mymic:access")) && !st.shown(find("mymic:none")), () => JSON.stringify(win.devices))
         st.shot("easy-locked-mic")
         s(() => { win.easyPage = 0; ok("the Sound page points there", st.shown(find("easymic:trouble"))); DeviceHub.sim_unplug(lockedMic) })
+        // ---- How everything sounds ---------------------------------------
+        s(() => {
+            const d = find("easy:sound")
+            ok("how it sounds starts as Normal, with nothing else to set", d.displayText === "Normal" && !st.shown(find("easy:soundmuch")) && !st.shown(find("easy:soundon")))
+            click(d); ok("its list opens", d.popup.visible); d.popup.close()
+            d.currentIndex = 1; d.activated(1)
+        })
+        wait()
+        s(() => {
+            ok("More bass is picked, on, with how much", SoundHub.hear_sound === "bass" && SoundHub.hear_on && st.shown(find("easy:soundmuch")) && find("easy:sound").displayText === "More bass")
+            const m = find("easy:soundmuch"); drag(m, m.width * 0.6, m.height / 2, m.width - 2, m.height / 2)
+            ok("how much of it follows the slider", SoundHub.hear_strength > 0.95, SoundHub.hear_strength)
+            click(find("easy:soundon")); ok("switched off to compare, and the choice stays", !SoundHub.hear_on && SoundHub.hear_sound === "bass" && st.shown(find("easy:soundmuch")))
+            click(find("easy:soundon")); ok("and on again", SoundHub.hear_on && find("easy:soundon").checked)
+            ok("no word of a second EQ on other headphones", !st.shown(find("easy:onlythis")))
+            MixState.pretendBeacnOut = true
+        })
+        wait()
+        st.shot("easy-how-it-sounds")
+        s(() => {
+            const own = MixState.deviceEq
+            ok("in the Beacn's own socket, its EQ is said when it's on", st.shown(find("easy:onlythis")) === own, own)
+            if (own) { click(find("easy:onlythis")); ok("one press leaves only this one", !MixState.deviceEq && !st.shown(find("easy:onlythis"))); DeviceHub.undo_eq("headphones"); ok("and it can be undone", MixState.deviceEq) }
+            MixState.pretendBeacnOut = false
+            win.saved.advanced = true; win.page = 4
+        })
+        wait()
+        s(() => {
+            ok("the same choice in Advanced", find("hear:sound").displayText === "More bass" && st.shown(find("hear:strength")) && find("hear:on").checked)
+            find("hear:sound").activated(2); ok("picked there, it is the same one", SoundHub.hear_sound === "voices")
+            win.saved.advanced = false; win.easyPage = 0; MixState.pickSound(0)
+            ok("back to Normal", SoundHub.hear_sound === "normal" && !st.shown(find("easy:soundmuch"))); SoundHub.set_hear("normal", 0.6, true)
+        })
         // ---- The first start, on the pretend sound system ----------------
         st.waitFor("Simple: the channels are off, and the page says so", () => SoundHub.state === "off" && st.shown(find("easy:off")) && !st.shown(find("easy:test")), () => SoundHub.state)
         s(() => { had = SoundHub.default_output(); win.saved.text_size = "largest"; win.width = 900; win.height = 560; find("soundoffer").testing = true })

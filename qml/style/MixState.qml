@@ -210,6 +210,38 @@ QtObject {
     // Which ready-made EQ a channel has, or -1 for its own.
     function eqPresetOf(i) { return eqPresets.findIndex((p) => p.eq.join() === fx.ch[i].eq.join()) }
 
+    // How everything sounds where you listen: one choice for any headphones,
+    // the same in every setup (its curves are SOUNDS in src/fx.rs).
+    readonly property var sounds: [
+        { id: "normal", name: qsTr("Normal"), about: qsTr("Just as it is. Pick another to change how everything sounds to you.") },
+        { id: "bass", name: qsTr("More bass"), about: qsTr("Deeper music and bigger booms.") },
+        { id: "voices", name: qsTr("Clearer voices"), about: qsTr("Easier to follow what people say.") },
+        { id: "bright", name: qsTr("Brighter"), about: qsTr("More sparkle and small details.") },
+        { id: "soft", name: qsTr("Softer"), about: qsTr("Takes the sharp edge off, for long evenings.") },
+        { id: "less-boom", name: qsTr("Less boom"), about: qsTr("For headphones or rooms with too much bass.") }
+    ]
+    readonly property int soundAt: Math.max(0, sounds.findIndex((s) => s.id === SoundHub.hear_sound))
+    readonly property string soundNote: soundAt === 0 ? sounds[0].about
+        : qsTr("%1 Only you hear it, on whatever you listen on, while Lantern Audio is running.").arg(sounds[soundAt].about)
+    // Sound devices from before it came: they need one restart.
+    readonly property bool soundWaits: soundAt > 0 && SoundHub.hear_on && SoundHub.update_pending && SoundHub.state === "on"
+    function pickSound(i) { SoundHub.set_hear(sounds[i].id, SoundHub.hear_strength, true) }
+    function setSound(strength, on) { SoundHub.set_hear(SoundHub.hear_sound, strength, on) }
+    // Headphones plugged into a Beacn device get that device's own EQ too:
+    // never both without saying so.
+    readonly property string beacnOut: ({ r: DeviceHub.revision, o: SoundHub.outputs_json, v: SoundHub.beacn_output(DeviceHub.current_serial()) }).v
+    property bool pretendBeacnOut: false        // the self-test's
+    readonly property bool deviceEq: ({ r: DeviceHub.revision, v: deviceEqNow() }).v
+    function deviceEqNow() {
+        const v = (k) => DeviceHub.has("headphones.eq." + k) ? DeviceHub.value("headphones.eq." + k) : 0
+        const works = (on, by) => v(on) === 1 && Math.abs(v(by)) >= 0.5
+        for (let b = 1; b <= 9; b++) if (["left", "right"].some((e) => works(e + ".band" + b + ".on", e + ".band" + b + ".gain"))) return true
+        return ["bass", "mids", "treble"].some((k) => works(k + ".on", k + ".amount"))
+    }
+    readonly property bool twoEqs: soundAt > 0 && SoundHub.hear_on && deviceEq && (pretendBeacnOut || beacnOut !== "" && beacnOut === SoundHub.listen_on)
+    // (Undo on Advanced's Headphones page brings it back.)
+    function deviceEqOff() { DeviceHub.use_eq_preset("headphones", "Flat") }    // not text
+
     // Listen on the other device (each keeps its own volume).
     property int demoListen: 0         // demo mode's pretend pair
     function swapListening(demo) {

@@ -49,6 +49,11 @@ pub mod qobject {
         #[qproperty(bool, mic_level_lock)]
         /// The channels' extras at work now, by name, with commas between.
         #[qproperty(QString, extras)]
+        /// How everything sounds where the person listens: one of `SOUNDS` in
+        /// src/fx.rs, how strong (0 to 1), and its switch to compare.
+        #[qproperty(QString, hear_sound)]
+        #[qproperty(f32, hear_strength)]
+        #[qproperty(bool, hear_on)]
         /// The mixer's mic is unplugged and another Beacn mic is there: the
         /// mixer hears neither until the person picks it.
         #[qproperty(bool, mic_gone)]
@@ -194,6 +199,12 @@ pub mod qobject {
         /// Turn the short fade on or off.
         #[qinvokable]
         fn set_fade_by_user(self: Pin<&mut SoundHub>, on: bool);
+
+        /// Pick how everything sounds where the person listens. It works while
+        /// Lantern Audio runs, on whatever they listen on, and never makes
+        /// anything louder. Recordings and other people don't get it.
+        #[qinvokable]
+        fn set_hear(self: Pin<&mut SoundHub>, sound: &QString, strength: f32, on: bool);
 
         /// Turn the crossfade between mixer setups on or off.
         #[qinvokable]
@@ -577,6 +588,9 @@ pub struct SoundHubRust {
     sort_apps: bool,
     mic_level_lock: bool,
     extras: QString,
+    hear_sound: QString,
+    hear_strength: f32,
+    hear_on: bool,
     mic_gone: bool,
     listen_gone: bool,
     listen_instead: bool,
@@ -648,6 +662,9 @@ impl Default for SoundHubRust {
             sort_apps: saved.sort_apps,
             mic_level_lock: saved.mic_level_lock,
             extras: QString::default(),
+            hear_sound: QString::from(&saved.hear.sound),
+            hear_strength: saved.hear.strength,
+            hear_on: saved.hear.on,
             mic_gone: false,
             listen_gone: false,
             listen_instead: false,
@@ -1422,7 +1439,7 @@ impl qobject::SoundHub {
         Job::Sync {
             gentle: Gentle::default(),
             ways: s.ways(),
-            mixer: Box::new(s.mixer.in_use()),
+            mixer: Box::new(s.in_use()),
             listen: s.listen(),
             apps: s.apps.iter().filter(|(_, c)| s.has_channel(**c)).map(|(a, c)| (a.clone(), *c)).collect(),
             mic_muted: s.mic_muted,
@@ -1621,7 +1638,8 @@ impl qobject::SoundHub {
             self.as_mut().set_update_pending(false);
         } else if (g.by_name(&format!("{}.out", pw_config::port_out_name())).is_none()
             || !self.rust().saved.inputs.is_empty() && g.by_name(&format!("{}.out", pw_config::input_name(0))).is_none()
-            || self.rust().saved.mixer.in_use().fx.any() && g.by_name(&crate::fx::sink(crate::fx::STREAM)).is_none())
+            || self.rust().saved.in_use().fx.any() && g.by_name(&crate::fx::sink(crate::fx::STREAM)).is_none()
+            || self.rust().saved.in_use().fx.lanes().contains_key(crate::fx::HEAR) && g.by_name(&crate::fx::sink(crate::fx::HEAR)).is_none())
             && !*self.update_pending()
         {
             // Loaded from a file older than the Studio's second port, other
@@ -1630,7 +1648,7 @@ impl qobject::SoundHub {
             self.as_mut().set_update_pending(true);
         }
         // (A way that's only kept in place isn't at work.)
-        let at_work = self.rust().saved.mixer.in_use().fx.lanes();
+        let at_work = self.rust().saved.in_use().fx.lanes();
         let extras = QString::from(&self.rust().graph.through.iter().filter(|t| at_work.contains_key(*t)).cloned().collect::<Vec<_>>().join(","));
         self.as_mut().set_extras(extras);
         self.as_mut().set_state(QString::from(state));
@@ -1648,7 +1666,7 @@ impl qobject::SoundHub {
         if state != "missing" && self.problem().to_string() == crate::lang::t(NOT_FOUND) {
             self.as_mut().set_problem(QString::default());
         }
-        let extras_back = !self.rust().saved.mixer.in_use().fx.any() || self.rust().graph.nodes.iter().any(|n| n.name.starts_with(&format!("{}fxrun.", pw_config::PREFIX)));
+        let extras_back = !self.rust().saved.in_use().fx.any() || self.rust().graph.nodes.iter().any(|n| n.name.starts_with(&format!("{}fxrun.", pw_config::PREFIX)));
         if extras_back && self.problem().to_string() == crate::lang::t(EXTRAS_FAILED) {
             self.as_mut().set_problem(QString::default());
         }
@@ -2184,6 +2202,22 @@ impl qobject::SoundHub {
     pub fn set_fade_by_user(mut self: Pin<&mut Self>, on: bool) {
         self.as_mut().rs().saved.fade = on;
         self.as_mut().set_fade(on);
+        self.save();
+        let job = self.sync_job();
+        self.send(job);
+    }
+
+    pub fn set_hear(mut self: Pin<&mut Self>, sound: &QString, strength: f32, on: bool) {
+        // (Read like the settings file: anything odd keeps its default.)
+        let h = crate::fx::Hear::from_json(&json!({ "sound": sound.to_string(), "strength": strength, "on": on }));
+        self.as_mut().set_hear_sound(QString::from(&h.sound));
+        self.as_mut().set_hear_strength(h.strength);
+        self.as_mut().set_hear_on(h.on);
+        if h == self.rust().saved.hear {
+            return;
+        }
+        self.as_mut().rs().saved.hear = h;
+        self.as_mut().rs().saved.keep_ways();
         self.save();
         let job = self.sync_job();
         self.send(job);

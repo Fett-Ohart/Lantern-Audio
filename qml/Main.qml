@@ -511,7 +511,7 @@ ApplicationWindow {
             }
             ChannelPage { anchors.fill: parent; visible: window.openPage === 2; demo: settings.demo }
             MicPage { id: micPage; anchors.fill: parent; visible: window.openPage === 3; onScreen: visible && window.visible && window.drawn; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
-            HeadphonesPage { id: headphonesPage; onOpenChannel: { if (MixState.selected < 2) MixState.selected = 6; window.page = 2 } anchors.fill: parent; visible: window.openPage === 4; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
+            HeadphonesPage { id: headphonesPage; demo: settings.demo; onOpenChannel: { if (MixState.selected < 2) MixState.selected = 6; window.page = 2 } anchors.fill: parent; visible: window.openPage === 4; devices: window.devices; micLevel: window.metering && window.micHeard ? window.levels[1] : -1; onTryDemo: window.setDemo(true) }
             WhoHearsPage {
                 objectName: "whohears"
                 anchors.fill: parent; visible: window.openPage === 5; demo: settings.demo

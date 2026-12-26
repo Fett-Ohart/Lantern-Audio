@@ -162,7 +162,8 @@ Flickable {
 
         // What you listen on, and how loud everything is.
         Card {
-            width: parent.width; height: listen.height + Look.px(36)
+            width: parent.width; height: hear.y + hear.height + Look.px(18)
+            EasyHear { id: hear; x: listen.x; y: listen.y + listen.height + Look.px(16); width: listen.width; roomy: page.roomy }
             Flow {
                 id: listen
                 x: Look.px(20); y: Look.px(18); width: parent.width - 2 * x; spacing: Look.px(24)

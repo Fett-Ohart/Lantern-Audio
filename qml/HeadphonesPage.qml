@@ -12,6 +12,7 @@ import LanternAudio
 Item {
     id: page
     property var devices: []
+    property bool demo: false
     // The real mic level from 0 to 1, or -1 when none is being read.
     property real micLevel: -1
     // The ear tuning window is checking how quiet the room is.
@@ -61,8 +62,11 @@ Item {
         function onCurrent_idChanged() { page.freshVisit(); page.askDriverless = -1 }
     }
 
+    // Works without any Beacn gear, so it's there before the rest.
+    Loader { id: alone; active: !picker.ready; x: 24; y: 70; width: parent.width - 48; sourceComponent: HearPanel { demo: page.demo } }
+
     DevicePicker { id: picker; title: qsTr("Headphones"); kinds: ["mic", "studio"]; devices: page.devices }
-    EmptyState { visible: !picker.ready; anchors.centerIn: parent; onTryDemo: page.tryDemo() }
+    EmptyState { visible: !picker.ready; anchors.centerIn: parent; anchors.verticalCenterOffset: 35 + alone.height / 2; onTryDemo: page.tryDemo() }
 
     EarTestBox { id: earTest; parent: page; micLevel: page.micLevel; pretend: DeviceHub.current_id.indexOf("demo:") === 0 }
 
@@ -78,6 +82,8 @@ Item {
             id: col
             x: 24; width: body.width - 48
 
+            HearPanel { readonly property int span: 4; demo: page.demo }
+
             // The device does the headphone EQ itself, for its own socket.
             Panel {
                 objectName: "socketnote"
@@ -88,7 +94,7 @@ Item {
                     id: sock
                     x: 14; y: 12; spacing: 14
                     Txt { width: col.width - 28 - 14 - toChannel.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim; anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("Everything on this page is for headphones plugged into the Beacn device itself. For any other headphones or speakers, use the EQ on the Channels page.") }
+                        text: qsTr("Everything below is for headphones plugged into the Beacn device itself. The choice above works on anything you listen on, and each channel has an EQ of its own on the Channels page.") }
                     PillButton { id: toChannel; objectName: "socketnote:open"; text: qsTr("Open Channels"); anchors.verticalCenter: parent.verticalCenter; onClicked: page.openChannel() }
                 }
             }
@@ -230,8 +236,8 @@ Item {
             Section {
                 id: eqSec
                 visible: page.earEq
-                title: qsTr("How they sound"); known: qsTr("Headphone EQ"); group: "headphones.eq"
-                help: qsTr("Changes how things sound in your headphones only. It doesn't change what others hear.")
+                title: qsTr("Headphones in your Beacn"); known: qsTr("Its own headphone EQ"); group: "headphones.eq"
+                help: qsTr("The Beacn device does this one itself, only for headphones plugged into it. If you listen there and also picked a sound at the top of this page, you hear both together. It doesn't change what others hear.")
                 span: 4
                 Column {
                     id: eqParts
@@ -264,8 +270,8 @@ Item {
 
             Section {
                 visible: page.oldEq
-                title: qsTr("How they sound"); known: qsTr("Headphone EQ"); group: "headphones.eq"
-                help: qsTr("Changes how things sound in your headphones only. It doesn't change what others hear.")
+                title: qsTr("Headphones in your Beacn"); known: qsTr("Its own headphone EQ"); group: "headphones.eq"
+                help: qsTr("The Beacn device does this one itself, only for headphones plugged into it. If you listen there and also picked a sound at the top of this page, you hear both together. It doesn't change what others hear.")
                 span: 4
                 Column {
                     spacing: 12

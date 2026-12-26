@@ -54,6 +54,12 @@ Linux.
   one yourself always wins.
 - **Keep my mic's level**, for when other apps keep turning it down, and a
   guide that says whether your voice is loud enough.
+- **How everything sounds to you,** with one choice for any headphones or
+  speakers: Normal, More bass, Clearer voices, Brighter, Softer or Less boom.
+  A slider sets how much of it, and a switch lets you compare. Only you hear
+  it (streams, voice chat and recordings stay as they are), it never makes
+  things louder, and it works while Lantern Audio is running. If your Beacn
+  device's own headphone EQ is on as well, Lantern says so.
 - **Extras for each channel** (Channels page): a six-band equaliser, a noise
   gate, taking background noise out of a friend's voice, and turning a
   channel down while you talk. The Stream mix can have a limiter, so it never
@@ -192,8 +198,9 @@ All screenshots are taken in demo mode, with pretend apps and gear.
   sets the whole voice part in one press, with an undo. "Keep the lights on"
   keeps listening to your mic so its lights don't go off; it's off until you
   turn it on, and nothing it hears is kept.
-- **Headphones:** volume, hearing your own mic, balance and a headphone EQ
-  with ready-made starting points. "Tuned to your ears" (experimental) is a
+- **Headphones:** volume, hearing your own mic, balance and the device's
+  own headphone EQ (for headphones plugged into it) with ready-made starting
+  points. "Tuned to your ears" (experimental) is a
   listening test with quiet beeps that adjusts the EQ to how well each ear
   hears; its results stay on your computer. A note shows when a boost gets
   big, and the two ears are kept close to each other in loudness.

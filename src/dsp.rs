@@ -69,6 +69,9 @@ pub struct Params {
     pub duck_on: AtomicBool,
     /// How far it dips while someone talks (dB, above 0).
     pub duck_by: Num,
+    /// The whole of it quieter by this much (dB, 0 or below), to make up
+    /// for an EQ that would sound louder.
+    pub trim: Num,
     pub limit_on: AtomicBool,
     /// Nothing gets louder than this (dB, below 0).
     pub limit_at: Num,
@@ -230,6 +233,13 @@ impl Biquad {
         }
         (self.b0, self.b1, self.b2, self.a1, self.a2) = (b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0);
     }
+    /// What it does to the power of a tone.
+    fn power_at(&self, f: f32, rate: f32) -> f32 {
+        let (s1, c1) = (std::f32::consts::TAU * f / rate).sin_cos();
+        let (s2, c2) = (2.0 * std::f32::consts::TAU * f / rate).sin_cos();
+        let size = |a: f32, b: f32, c: f32| (a + b * c1 + c * c2).powi(2) + (b * s1 + c * s2).powi(2);
+        size(self.b0, self.b1, self.b2) / size(1.0, self.a1, self.a2)
+    }
     fn run(&mut self, ear: usize, x: f32) -> f32 {
         let z = &mut self.z[ear];
         let y = self.b0 * x + z[0];
@@ -243,6 +253,32 @@ impl Biquad {
         }
         y
     }
+}
+
+/// How much louder music or talk sounds with this EQ (dB, below 0 when it's
+/// quieter): the same share of sound in every octave, weighed the way
+/// broadcasters measure loudness (less for the lowest bass, a little more
+/// from about 1.5 kHz up).
+pub fn louder_by(eq: &[f32; BANDS]) -> f32 {
+    const RATE: f32 = 48_000.0;
+    let filters: Vec<Biquad> = (0..BANDS)
+        .map(|b| {
+            let mut q = Biquad::default();
+            q.set(b, eq[b], RATE);
+            q
+        })
+        .collect();
+    let (mut with, mut without) = (0.0f32, 0.0f32);
+    // Tenths of an octave from 30 Hz to about 16 kHz.
+    for i in 0..=91 {
+        let f = 30.0 * 2f32.powf(i as f32 / 10.0);
+        let bass = f * f / (f * f + 38.0 * 38.0);
+        let high = f * f / (f * f + 1500.0 * 1500.0);
+        let weight = bass * bass * (1.0 + 1.5 * high * high);
+        without += weight;
+        with += weight * filters.iter().map(|q| q.power_at(f, RATE)).product::<f32>();
+    }
+    10.0 * (with / without).log10()
 }
 
 /// Nothing leaves louder than the limit. It looks a few milliseconds ahead,
@@ -301,6 +337,7 @@ pub struct Lane {
     /// How far it's dipped (dB, 0 or below).
     duck: f32,
     was_ducking: bool,
+    trim: f32,
     total: f32,
     limiter: Limiter,
     limiting: bool,
@@ -324,6 +361,7 @@ impl Lane {
         (l.bands, l.gate, l.duck, l.open, l.heard) = (self.bands, self.gate, self.duck, self.open, self.heard);
         (l.quiet_for, l.was_ducking, l.total) = (self.quiet_for, self.was_ducking, self.total);
         (l.limiting, l.ceiling) = (self.limiting, self.ceiling);
+        l.trim = self.trim;
         for b in 0..BANDS {
             l.filters[b].set(b, l.bands[b], l.rate);
         }
@@ -342,6 +380,7 @@ impl Lane {
             gate: 0.0,
             duck: 0.0,
             was_ducking: false,
+            trim: 0.0,
             total: 1.0,
             limiter: Limiter::new(rate),
             limiting: false,
@@ -377,7 +416,9 @@ impl Lane {
             }
             self.gate_step(block, p, secs, up);
             self.duck_step(p, talking, secs, up);
-            let to = if self.gate <= SHUT + 0.1 { 0.0 } else { gain(self.gate + self.duck) };
+            let trim = p.trim.get();
+            self.trim = ease(self.trim, if trim.is_finite() { trim.clamp(EQ_MIN, 0.0) } else { 0.0 }, up, down);
+            let to = if self.gate <= SHUT + 0.1 { 0.0 } else { gain(self.gate + self.duck + self.trim) };
             let limit = p.limit_on.load(Relaxed);
             if limit || self.limiting {
                 let at = p.limit_at.get();
@@ -470,6 +511,73 @@ mod tests {
         let before = s.clone();
         l.run(&mut s, &Params::default(), true);
         assert_eq!(s, before);
+    }
+
+    /// Sound with the same share in every octave, a bit like music.
+    fn pink(secs: f32) -> Vec<f32> {
+        let mut seed = 1u32;
+        let mut held = [0.0f32; 14];
+        (0..(RATE * secs) as usize)
+            .flat_map(|i| {
+                let k = (i as u32 + 1).trailing_zeros().min(13) as usize;
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                held[k] = seed as f32 / u32::MAX as f32 - 0.5;
+                [held.iter().sum::<f32>() * 0.1; 2]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_picked_sound_is_never_louder_than_none() {
+        assert!(louder_by(&[0.0; BANDS]).abs() < 0.001);
+        assert!(louder_by(&[6.0; BANDS]) > 5.0 && louder_by(&[-6.0; BANDS]) < -5.0);
+        // Weighed as an ear does, roughly: without the lowest bass and with
+        // a little more of the top.
+        let heard = |s: &[f32]| {
+            let (mut low, mut low2, mut mid, mut sum) = (0.0f32, 0.0f32, 0.0f32, 0.0f64);
+            let a = |f: f32| 1.0 - (-std::f32::consts::TAU * f / RATE).exp();
+            for x in s.iter().step_by(2) {
+                low += a(38.0) * (x - low);
+                let x = x - low;
+                low2 += a(38.0) * (x - low2);
+                let x = x - low2;
+                mid += a(1500.0) * (x - mid);
+                let y = x + 0.58 * (x - mid);
+                sum += f64::from(y * y);
+            }
+            10.0 * (sum / (s.len() / 2) as f64).log10() as f32
+        };
+        for (name, full) in &crate::fx::SOUNDS[1..] {
+            for strength in [0.3, 0.6, 1.0] {
+                let fx = crate::fx::Fx { hear: crate::fx::Hear { sound: (*name).into(), strength, on: true }, ..Default::default() };
+                let set = fx.lanes().remove(crate::fx::HEAR).expect("a lane");
+                assert!(set.trim <= 0.0 && set.eq.iter().zip(full).all(|(a, b)| (a - b * strength).abs() < 0.001));
+                let p = Params::default();
+                for (b, g) in p.bands.iter().zip(set.eq) {
+                    b.set(g);
+                }
+                p.trim.set(set.trim);
+                let mut s = pink(4.0);
+                let before = heard(&s[s.len() / 2..]);
+                Lane::new(RATE).run(&mut s, &p, false);
+                let after = heard(&s[s.len() / 2..]);
+                assert!(after - before < 0.5, "{name} at {strength}: {:.1} dB louder", after - before);
+            }
+        }
+    }
+
+    #[test]
+    fn a_trim_only_ever_turns_down_and_comes_back_in_steps() {
+        let p = Params::default();
+        let mut l = Lane::new(RATE);
+        p.trim.set(-6.0);
+        let mut s = tone(440.0, 0.25, 1.0);
+        l.run(&mut s, &p, false);
+        assert!((end_level(&s) - db(0.25) + 6.0).abs() < 0.2);
+        p.trim.set(9.0);
+        let mut s = tone(440.0, 0.25, 1.0);
+        l.run(&mut s, &p, false);
+        assert!((end_level(&s) - db(0.25)).abs() < 0.1 && worst_rise(&s) < 3.6, "{}", worst_rise(&s));
     }
 
     #[test]

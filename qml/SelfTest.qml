@@ -2120,6 +2120,17 @@ Item {
         waitFor("Undo brings your own EQ back", function () { return near(v("headphones.eq.left.band4.gain"), st.gainBefore) && find("eqpreset:headphones").displayText === "Your own" && !shown(find("eqpreset:undo:headphones")) },
                 function () { return v("headphones.eq.left.band4.gain") + " " + st.gainBefore })
 
+        // The one choice for any headphones, beside the device's own EQ.
+        step("how everything sounds", function () {
+            check("nothing is said about two EQs without a pick", !MixState.twoEqs && MixState.deviceEq)
+            find("hear:sound").activated(1); MixState.pretendBeacnOut = true
+            check("the device's own EQ on top of it is said", MixState.twoEqs && shown(find("hear:onlythis")))
+            find("hear:onlythis").clicked()
+        })
+        waitFor("one press leaves only this one", function () { return !MixState.deviceEq && !shown(find("hear:onlythis")) && find("eqpreset:headphones").displayText === "Flat" })
+        step("", function () { DeviceHub.undo_eq("headphones"); MixState.pretendBeacnOut = false; MixState.pickSound(0) })
+        waitFor("and Undo brings the device's own back", function () { return MixState.deviceEq && near(v("headphones.eq.left.band4.gain"), st.gainBefore) })
+
         // Looking after the listener's ears (hearing.rs).
         step("hearing notes", function () {
             var hp = st.pageItem(4)

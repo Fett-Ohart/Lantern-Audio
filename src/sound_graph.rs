@@ -765,6 +765,7 @@ impl Mixer {
         Some(self.surround_to - 1).filter(|c| self.has_channel(*c)).or_else(|| self.stand_in())
     }
 
+    /// Whether the person has this channel (the device file's numbering).
     pub fn has_channel(&self, c: usize) -> bool {
         (1..CHANNELS.len()).contains(&c) && !self.gone[c + 1]
     }
@@ -844,6 +845,8 @@ pub struct SoundSaved {
     /// The ways through the extras' helper that were used once and so stay in
     /// place (names as in src/fx.rs), whichever setup is in use.
     pub fx_kept: Vec<String>,
+    /// How everything sounds where the person listens ("More bass").
+    pub hear: crate::fx::Hear,
     /// A short fade when a channel is muted or unmuted.
     pub fade: bool,
     /// Faders glide from one mixer setup to the next (`crossfade`).
@@ -896,10 +899,17 @@ impl SoundSaved {
         }
     }
 
-    /// Whether the person has this channel (the device file's numbering).
+    /// What the sound should follow: the mixer, with the sound picked for
+    /// listening.
+    pub fn in_use(&self) -> Mixer {
+        let mut m = self.mixer.in_use();
+        m.fx.hear = self.hear.clone();
+        m
+    }
+
     /// Remember the ways the extras in use need. True when that's news.
     pub fn keep_ways(&mut self) -> bool {
-        let new: Vec<String> = self.mixer.in_use().fx.lanes().into_keys().filter(|id| !self.fx_kept.contains(id)).collect();
+        let new: Vec<String> = self.in_use().fx.lanes().into_keys().filter(|id| !self.fx_kept.contains(id)).collect();
         self.fx_kept.extend_from_slice(&new);
         !new.is_empty()
     }
@@ -1161,6 +1171,7 @@ pub fn load(path: &Path) -> SoundSaved {
         sort_apps: v.get("sort_apps").and_then(|v| v.as_bool()).unwrap_or(false),
         apps_left: v.get("apps_left").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|a| a.as_str()).map(String::from).take(MAX_LEFT).collect(),
         fx_kept: v.get("fx_kept").and_then(|v| v.as_array()).map(|a| crate::fx::all_ids().filter(|id| a.iter().any(|x| x == id)).map(String::from).collect()).unwrap_or_default(),
+        hear: crate::fx::Hear::from_json(v.get("hear").unwrap_or(&Value::Null)),
         setups: crate::setups::Setups::from_json(v.get("setups").unwrap_or(&Value::Null)),
         fade: v.get("fade").and_then(|v| v.as_bool()).unwrap_or(false),
         crossfade: v.get("crossfade").and_then(|v| v.as_bool()).unwrap_or(false),
@@ -1198,7 +1209,7 @@ pub fn store(path: &Path, s: &SoundSaved) -> std::io::Result<()> {
                     "mic_muted": s.mic_muted, "port_out_mix": s.port_out_mix, "port_in_channel": s.port_in_channel, "inputs": s.inputs,
                     "rate": s.rate.code(), "mic_from": s.mic_from,
                     "mic_level_lock": s.mic_level_lock, "mic_levels": s.mic_levels, "sort_apps": s.sort_apps, "apps_left": s.apps_left,
-                    "setups": s.setups.to_json(), "fx_kept": s.fx_kept, "fade": s.fade, "crossfade": s.crossfade });
+                    "setups": s.setups.to_json(), "fx_kept": s.fx_kept, "hear": s.hear.to_json(), "fade": s.fade, "crossfade": s.crossfade });
     // Device names in it hold serial numbers, so only this user can read it.
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
@@ -1317,6 +1328,16 @@ pub fn plan(g: &Graph, m: &Mixer, mic: Option<&str>, listen: Option<&str>) -> Ve
         let from = if g.through.iter().any(|t| t == crate::fx::SURROUND) { after } else { pw_config::surround_node() };
         if !g.by_name(&from).is_some_and(|s| s.sends_to.contains(&n.name)) {
             out.push(Change::Target { id: n.id, to: from });
+        }
+    }
+    // Your mix to where the person listens, after the sound picked for that,
+    // or straight.
+    if let Some(n) = g.by_name(&crate::fx::listen_in()) {
+        let after = crate::fx::sink(crate::fx::HEAR);
+        let now = g.by_name(&after).is_some_and(|s| s.sends_to.contains(&n.name));
+        let want = g.through.iter().any(|t| t == crate::fx::HEAR);
+        if now != want {
+            out.push(Change::Target { id: n.id, to: if want { after } else { pw_config::mix_node(0) } });
         }
     }
     // Main Out: "you" is how loud Your mix plays, "stream" how loud the
@@ -1477,13 +1498,16 @@ pub fn climb(g: &Graph, changes: &mut Vec<Change>, silent: &[String], waiting: &
         if mute.unwrap_or(n.muted == Some(true)) || !to.unwrap_or(plays) {
             continue;
         }
-        let back = route.is_some_and(|(ch, mix)| waiting.iter().any(|w| w == ch || w == crate::fx::STREAM && mix == MIXES[1]));
-        let unfed = route.is_some_and(|(ch, mix)| {
-            let end = format!("{PREFIX}route.{ch}.{mix}.in");
+        // The lane this way takes: its channel's, the Stream mix's, or (Main
+        // Out) the one for the sound picked for listening.
+        let on_lane = |lanes: &[String]| lanes.iter().any(|l| route.map_or(l == crate::fx::HEAR, |(ch, mix)| l == ch || l == crate::fx::STREAM && mix == MIXES[1]));
+        let back = on_lane(waiting);
+        let unfed = {
+            let end = route.map_or_else(crate::fx::listen_in, |(ch, mix)| format!("{PREFIX}route.{ch}.{mix}.in"));
             let moving = g.by_name(&end).is_some_and(|e| changes.iter().any(|c| matches!(c, Change::Target { id, .. } if *id == e.id)));
             back && (moving || !g.nodes.iter().any(|s| s.sends_to.contains(&end)))
-        });
-        let hushed = unfed || route.is_some_and(|(ch, mix)| silent.iter().any(|s| s == ch || s == crate::fx::STREAM && mix == MIXES[1]));
+        };
+        let hushed = unfed || on_lane(silent);
         let between = n.sends_to.is_empty() && !back && route.is_some_and(|(_, mix)| mix != MIXES[0]);
         let now = if n.muted == Some(true) || !plays && !between || hushed { 0.0 } else { n.level.unwrap_or(0.0) };
         let at = changes.iter().position(|c| matches!(c, Change::Level { id, .. } if *id == n.id));
