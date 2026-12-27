@@ -478,6 +478,12 @@ QtObject {
 
     function clamp(v) { return Math.max(0, Math.min(1, v)) }
 
+    // The Mic channel's fader for other people, and its mute there.
+    readonly property real micOut: ({ n: names, v: chans.count > 1 ? chans.get(1).stream : 1 }).v
+    readonly property bool micOutMuted: ({ n: names, q: quiet, v: chans.count > 1 && mutedIn(1, "stream") }).v
+    // Whether this mic (a PipeWire node name) goes through the Mixer.
+    function micThrough(node) { return SoundHub.state === "on" && node !== "" && node === SoundHub.mic_from }
+
     // Move one of a channel's two faders. When linked, the other one moves by
     // the same amount, as on the hardware.
     function setLevel(i, which, v) {

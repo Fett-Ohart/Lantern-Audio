@@ -138,22 +138,25 @@ Flickable {
     Timer {
         interval: 50; repeat: true; running: page.mine && !check.visible && (page.recording || page.playing)
         onTriggered: {
-            MicTest.listening_level(SoundHub.level_on(SoundHub.heard_on()))
+            page.level(SoundHub.heard_on())
             MicTest.tick()
             // It could record ten seconds; five are enough here.
             if (page.recording && MicTest.filled >= 0.5) MicTest.stop()
         }
     }
+    // As loud as other people get it: the Mixer's Mic slider is in it.
+    readonly property bool through: DeviceHub.current_id.indexOf("demo:") === 0 || ({ o: SoundHub.mic_from, m: SoundHub.mics_json, v: MixState.micThrough(SoundHub.beacn_mic(DeviceHub.current_serial())) }).v
+    function level(out) { MicTest.listening_level(SoundHub.level_on(out)); MicTest.mixer_level(through ? MixState.micOut : 1) }
     function record() {
         mine = true
         const out = SoundHub.heard_on()
-        MicTest.listening_level(SoundHub.level_on(out))
+        page.level(out)
         MicTest.record(SoundHub.beacn_mic(DeviceHub.current_serial()), out, DeviceHub.current_id.indexOf("demo:") === 0)
     }
     function play(which) {
         if (playing && MicTest.playing === which) { MicTest.stop(); return }
         const out = SoundHub.heard_on()
-        MicTest.listening_level(SoundHub.level_on(out))
+        page.level(out)
         MicTest.play_on(out)
         MicTest.play(which)
     }
@@ -320,13 +323,21 @@ Flickable {
                         }
                         Rectangle { width: parent.width; height: Look.px(4); radius: 2; color: Look.c.well
                             Rectangle { width: parent.width * Math.min(1, MicTest.filled * (page.recording ? 2 : 1)); height: parent.height; radius: 2; color: Look.c.accent } }
+                        Column {
+                            visible: page.through && MicTest.takes > 0
+                            width: parent.width; spacing: Look.px(4)
+                            EasyText { width: parent.width; wrapMode: Text.WordWrap; size: 14; text: qsTr("Your mic's volume for other people. Move it while you listen.") }
+                            EasySlider { objectName: "fix:volume"; width: parent.width; says: qsTr("Your mic's volume for other people"); off: MixState.micOutMuted; value: MixState.micOut; onMoved: (v) => MixState.setLevel(1, "stream", v) }
+                        }
                         EasyText { objectName: "fix:note"; width: parent.width; wrapMode: Text.WordWrap; size: 14; color: MicTest.problem !== "" ? Look.c.bad : Look.c.dim
                             text: MicTest.problem !== "" ? MicTest.problem
                                 : page.recording && MicTest.filled === 0 ? qsTr("Waiting for your mic. Talk once the line starts to fill.")
                                 : page.recording ? qsTr("Recording. Talk the way you normally do.")
                                 : mic.ownMuted ? qsTr("Your mic is muted. Unmute it to record.")
-                                : MicTest.takes === 0 ? qsTr("Record once, move the slider, then record again. That way you can compare.")
-                                : MicTest.takes === 1 ? qsTr("Now move the slider and record again to compare.")
+                                : page.playing && page.through && MixState.micOut < 0.15 ? qsTr("Your mic's volume is almost all the way down, so there's hardly anything to hear. Move it up.")
+                                : page.playing && page.through && MixState.micOutMuted ? qsTr("Your mic is muted for other people now. You still hear your recording here.")
+                                : MicTest.takes === 0 ? qsTr("Record once, move the slider at the top, then record again. That way you can compare.")
+                                : MicTest.takes === 1 ? qsTr("Now move the slider at the top and record again to compare.")
                                 : qsTr("Press Before and Now to hear what changed.") }
                         EasySwitch { objectName: "fix:live"; width: parent.width; text: qsTr("Or hear myself live while I move it"); checked: mic.hearing; onToggled: (on) => mic.setHearing(on) }
                     }

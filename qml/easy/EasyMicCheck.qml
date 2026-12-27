@@ -61,6 +61,9 @@ Popup {
         if (s === "talk") putBack()
         if (s === "talk" || s === "again") {
             const out = SoundHub.heard_on()
+            // Before and after are compared at the same loudness, whatever the
+            // Mixer's slider is at.
+            MicTest.mixer_level(1)
             MicTest.listening_level(SoundHub.level_on(out))
             if (!MicTest.record(SoundHub.beacn_mic(DeviceHub.current_serial()), out, demo)) { fail(MicTest.problem); return }
         }
@@ -176,11 +179,11 @@ Popup {
     }
     Connections { target: Qt.application; function onAboutToQuit() { p.close() } }
     // A recording being played.
-    Timer { interval: 50; repeat: true; running: p.visible && p.step === "compare"; onTriggered: { MicTest.listening_level(SoundHub.level_on(SoundHub.heard_on())); MicTest.tick() } }
+    Timer { interval: 50; repeat: true; running: p.visible && p.step === "compare"; onTriggered: { MicTest.mixer_level(1); MicTest.listening_level(SoundHub.level_on(SoundHub.heard_on())); MicTest.tick() } }
     function hear(which) {
         if (MicTest.state === "playing" && MicTest.playing === which) { MicTest.stop(); return }
         const out = SoundHub.heard_on()
-        MicTest.listening_level(SoundHub.level_on(out)); MicTest.play_on(out); MicTest.play(which)
+        MicTest.mixer_level(1); MicTest.listening_level(SoundHub.level_on(out)); MicTest.play_on(out); MicTest.play(which)
     }
     // However it ends, nothing stays behind that wasn't kept.
     onClosed: { MicTest.forget(); putBack(); step = "ready" }

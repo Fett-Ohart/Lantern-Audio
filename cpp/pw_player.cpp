@@ -24,6 +24,8 @@ extern "C" {
 void *lantern_player_new(const char *target, const char *description);
 void lantern_player_play(void *handle, const float *samples, std::size_t frames, int loop);
 void lantern_player_stop(void *handle);
+// How loud from now on, 0 to 1. While something plays it glides there.
+void lantern_player_volume(void *handle, float volume);
 int lantern_player_busy(void *handle);
 int lantern_player_alive(void *handle);
 void lantern_player_feed(void *handle, const float *samples, std::size_t frames);
@@ -43,6 +45,7 @@ int lantern_player_tell(void *handle, char what, std::uint32_t id, std::uint32_t
 void *lantern_player_new(const char *, const char *) { return nullptr; }
 void lantern_player_play(void *, const float *, std::size_t, int) {}
 void lantern_player_stop(void *) {}
+void lantern_player_volume(void *, float) {}
 int lantern_player_busy(void *) { return 0; }
 int lantern_player_alive(void *) { return 0; }
 void lantern_player_feed(void *, const float *, std::size_t) {}
@@ -137,6 +140,8 @@ struct Player {
     bool leaving = false; // `now` is fading out
     std::size_t at = 0;
     float gain = 1.0f;
+    // How loud it plays, and where that is going.
+    float volume = 1.0f, volume_goal = 1.0f;
     // Sound that keeps coming (from another PC), once `feed` was used.
     bool fed = false, flowing = false;
     std::deque<float> feed;
@@ -212,11 +217,13 @@ struct Player {
                 leaving = false;
             }
             if (now.empty()) {
+                volume = volume_goal;
                 out[i * 2] = out[i * 2 + 1] = 0.0f;
                 continue;
             }
-            out[i * 2] = now[at * 2] * gain;
-            out[i * 2 + 1] = now[at * 2 + 1] * gain;
+            volume += std::clamp(volume_goal - volume, -kFadeStep, kFadeStep);
+            out[i * 2] = now[at * 2] * gain * volume;
+            out[i * 2 + 1] = now[at * 2 + 1] * gain * volume;
             at++;
             if (leaving) gain -= kFadeStep;
             bool over = at * 2 >= now.size();
@@ -425,6 +432,13 @@ void lantern_player_play(void *handle, const float *samples, std::size_t frames,
     }
     // (What was waiting before.)
     wipe(fresh);
+}
+
+void lantern_player_volume(void *handle, float volume) {
+    auto *p = static_cast<Player *>(handle);
+    if (!p || !std::isfinite(volume)) return;
+    std::lock_guard<std::mutex> g(p->m);
+    p->volume_goal = std::clamp(volume, 0.0f, 1.0f);
 }
 
 void lantern_player_feed(void *handle, const float *samples, std::size_t frames) {

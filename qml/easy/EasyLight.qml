@@ -41,8 +41,9 @@ Rectangle {
                 onMoved: (v) => DeviceHub.set_value("light.brightness", Math.round(card.bright.min + v * span))
             }
         }
-        Flow {
-            width: parent.width; spacing: Look.px(10)
+        Column {
+            width: parent.width; spacing: Look.px(4)
+            EasyText { text: qsTr("Light style") }
             EasyDrop {
                 id: style
                 objectName: "easylight:style"
@@ -53,8 +54,22 @@ Rectangle {
                 currentIndex: shownIndex()
                 onActivated: (i) => { DeviceHub.set_value("light.mode", i); currentIndex = Qt.binding(shownIndex) }
             }
-            EasyButton { objectName: "easylight:more"; height: Look.px(44); text: qsTr("More about the light"); onClicked: card.more() }
         }
+        Column {
+            width: parent.width; spacing: Look.px(8)
+            EasyText { text: qsTr("When your mic is muted") }
+            EasyDrop {
+                objectName: "easylight:muted"
+                width: Math.min(side.width, Look.px(300)); Accessible.name: qsTr("The light when your mic is muted")
+                readonly property int now: ({ r: DeviceHub.revision, v: Math.round(DeviceHub.value("light.mute_mode")) }).v
+                model: [qsTr("The light stays as it is"), qsTr("It gets its own color"), qsTr("The light goes off")]
+                function shownIndex() { return now }
+                currentIndex: shownIndex()
+                onActivated: (i) => { DeviceHub.set_value("light.mute_mode", i); currentIndex = Qt.binding(shownIndex) }
+            }
+            Swatch { visible: ring.s.onMute === 1; key: "light.mute_color" }
+        }
+        EasyButton { objectName: "easylight:more"; height: Look.px(44); text: qsTr("More about the light"); onClicked: card.more() }
     }
 
     component Swatch: Flow {

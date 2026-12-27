@@ -18,6 +18,7 @@ unsafe extern "C" {
     fn lantern_player_play(handle: *mut c_void, samples: *const f32, frames: usize, again: i32);
     fn lantern_player_feed(handle: *mut c_void, samples: *const f32, frames: usize);
     fn lantern_player_stop(handle: *mut c_void);
+    fn lantern_player_volume(handle: *mut c_void, volume: f32);
     #[cfg(test)]
     fn lantern_player_busy(handle: *mut c_void) -> i32;
     fn lantern_player_alive(handle: *mut c_void) -> i32;
@@ -66,6 +67,13 @@ impl Player {
     pub fn stop(&mut self) {
         // SAFETY: our own live handle.
         unsafe { lantern_player_stop(self.handle) }
+    }
+
+    /// How loud from now on, 0 to 1. It glides there while something plays.
+    /// (Not for sound that keeps coming.)
+    pub fn volume(&mut self, volume: f32) {
+        // SAFETY: our own live handle.
+        unsafe { lantern_player_volume(self.handle, volume) }
     }
 
     /// True while something plays or waits to.
@@ -218,6 +226,24 @@ mod tests {
         // SAFETY: `out` holds `frames` pairs.
         unsafe { lantern_player_render(p.handle, out.as_mut_ptr(), frames) };
         out
+    }
+
+    #[test]
+    fn the_volume_glides_while_it_plays() {
+        // SAFETY: a player with no stream, freed by Drop.
+        let mut p = Player { handle: unsafe { lantern_player_offline() } };
+        p.volume(0.5);
+        render(&p, 10);
+        p.play(&vec![0.8; RATE * 2], true);
+        assert!(render(&p, 100).iter().all(|x| (x - 0.4).abs() < 1e-6), "set before it starts, it starts there");
+        p.volume(0.0);
+        let down = render(&p, RATE / 50);
+        assert!(down.windows(3).all(|w| (w[0] - w[2]).abs() < 0.003), "no click");
+        assert!(down[RATE / 25 - 2].abs() < 1e-6);
+        p.volume(7.0);
+        assert!((render(&p, RATE / 50)[RATE / 25 - 2] - 0.8).abs() < 1e-5, "never above how it was recorded");
+        p.volume(f32::NAN);
+        assert!((render(&p, 10)[0] - 0.8).abs() < 1e-5);
     }
 
     #[test]

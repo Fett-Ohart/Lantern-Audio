@@ -319,6 +319,19 @@ Flickable {
                         : qsTr("Apps that don't pick an output play through the System channel, so you can control them on the mixer. Turning this off puts back the output you had before.")
                 }
                 Row {
+                    visible: SoundHub.enabled; spacing: 10
+                    Toggle {
+                        objectName: "sortapps"
+                        label: qsTr("Sort new apps into channels for me")
+                        checked: SoundHub.sort_apps
+                        onToggled: (on) => SoundHub.set_sort_apps_by_user(on)
+                    }
+                    Info {
+                        name: "sortapps"; anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("Voice chat apps go to Chat, music players to Music, browsers to Browser and Windows games to Game, the first time each one plays sound. Only into channels you have: add Chat, Music or Browser on the Mixer first. Apps you move yourself stay where you put them, and a channel you renamed is left alone. Lantern goes by the app's name, so it won't know every app.")
+                    }
+                }
+                Row {
                     spacing: 16
                     Txt { text: qsTr("Sample rate"); height: 30; verticalAlignment: Text.AlignVCenter }
                     Drop {

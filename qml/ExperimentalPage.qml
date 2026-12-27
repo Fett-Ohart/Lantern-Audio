@@ -93,19 +93,6 @@ Flickable {
                         text: qsTr("Your faders glide from one mixer setup to the next in about a second, instead of jumping. What gets quieter goes down first, then what gets louder comes up a little at a time, so nothing is suddenly loud: not in your ears, your stream, voice chat or the recordings. Your mic doesn't glide: it goes on or off for the new setup at once. Anything you change while it glides (a fader, a mute or a tick, by hand, a knob or a shortcut key) stays as you set it. Switching a device profile already brings your headphones up gently.")
                     }
                 }
-                Row {
-                    visible: SoundHub.enabled; spacing: 10
-                    Toggle {
-                        objectName: "sortapps"
-                        label: qsTr("Sort new apps into channels for me")
-                        checked: SoundHub.sort_apps
-                        onToggled: (on) => SoundHub.set_sort_apps_by_user(on)
-                    }
-                    Info {
-                        name: "sortapps"; anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("Voice chat apps go to Chat, music players to Music, browsers to Browser and Windows games to Game, the first time each one plays sound. Only into channels you have: add Chat, Music or Browser on the Mixer first. Apps you move yourself stay where you put them, and a channel you renamed is left alone. Lantern goes by the app's name, so it won't know every app.")
-                    }
-                }
             }
         }
         Panel {

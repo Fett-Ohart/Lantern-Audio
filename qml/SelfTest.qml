@@ -2635,6 +2635,14 @@ step("", function () { check("the order is part of what's saved", MixState.snaps
             MicTest.suggest = 4
             find("mictest:old").clicked()
             check("the one before can be played", MicTest.playing === 1 && find("mictest:old").text === "Stop")
+            const was = MixState.micOut, bar = find("mictest:slider")
+            check("the Mixer's Mic slider stands under it", shown(bar) && near(bar.value, was) && bar.shows === Math.round(was * 100) + "%", bar.shows)
+            bar.moved(0)
+            check("moving it moves the Mixer's", MixState.micOut === 0 && MixState.chans.get(1).stream === 0)
+            check("all the way down says why there's nothing to hear", find("mictest:note").text.indexOf("the way down") > 0, find("mictest:note").text)
+            check("the slider fits its card", bar.trackWidth + bar.labelWidth + 50 <= bar.parent.width, bar.trackWidth + " " + bar.parent.width)
+            bar.moved(was)
+            check("and back", near(MixState.micOut, was) && find("mictest:note").text.indexOf("the way down") < 0)
         })
         shot("midnight-mic-test")
         step("", function () {

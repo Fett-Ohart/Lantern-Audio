@@ -243,7 +243,8 @@ All screenshots are taken in demo mode, with pretend apps and gear.
   "Sharp S sounds" (de-esser) and more, and an equalizer with ready-made
   starting points. "Hear yourself"
   records up to 10 seconds of your mic and plays it back on
-  your computer's sound, or on the output you pick; the recording stays in memory, is never saved or
+  your computer's sound, or on the output you pick, as loud as the Mixer's Mic
+  slider sends it to other people; the recording stays in memory, is never saved or
   sent, and is wiped when you leave the page. "Start again"
   sets the whole voice part in one press, with an undo. "Keep the lights on"
   keeps listening to your mic so its lights don't go off; it's off until you
