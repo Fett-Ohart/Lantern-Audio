@@ -670,7 +670,7 @@ impl Default for Mixer {
             knob: vec![0, 0, 0, 1, 0, 0, 0, 0, 0],
             press: vec![0, 0, 0, 0, 0, 1, 0, 0, 0],
             quiet: vec!["0000".into(); 9],
-            deck: (0..9).collect(),
+            deck: vec![0, 6, 1, 2, 3, 4, 5, 7, 8],
             deck_lock: vec![false; 9],
             fx: crate::fx::Fx::default(),
             gone: vec![false; 9],
