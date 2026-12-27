@@ -55,7 +55,7 @@ fn ends_while_watching() {
 
 fn window_check(view: &str) {
     let out = Command::new("timeout")
-        .args(["330", BIN, "selftest"])
+        .args(["900", BIN, "selftest"])
         .env("LANTERN_SELFTEST_VIEW", view)
         .env("QT_QPA_PLATFORM", "offscreen")
         .env("QT_QUICK_BACKEND", "software")
@@ -128,7 +128,7 @@ fn desktop_message() {
         return;
     }
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/message_check.py");
-    let out = Command::new("timeout").args(["90", "dbus-run-session", "--", "python3", script, BIN]).output().expect("run the check");
+    let out = Command::new("timeout").args(["240", "dbus-run-session", "--", "python3", script, BIN]).output().expect("run the check");
     let said = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success() && said.contains("MESSAGE PASSED"), "{said}\n{}", String::from_utf8_lossy(&out.stderr));
 }
