@@ -383,10 +383,10 @@ pub(crate) trait BeacnControlDeviceRunner: Sealed {
                                             let _ = tx.send(());
                                         }
                                         Message::DisplayBrightness(percent) => {
-                                            if is_dimmed {
-                                                is_dimmed = false;
-                                                restart_dim(&mut dim_timeout, dim_duration);
-                                            }
+                                            // Lantern Audio change: the wait starts again on a
+                                            // screen that's still bright too.
+                                            is_dimmed = false;
+                                            restart_dim(&mut dim_timeout, dim_duration);
                                             brightness = percent;
                                             if let Err(e) =
                                                 messenger.set_brightness(brightness).await

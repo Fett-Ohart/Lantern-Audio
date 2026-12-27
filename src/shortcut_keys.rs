@@ -48,6 +48,11 @@ pub mod qobject {
         #[qinvokable]
         fn pick_key(self: Pin<&mut ShortcutKeys>, id: &QString, key: i32, code: i32, held: i32) -> QString;
 
+        /// Suggest Ctrl+Alt+1, 2 and 3 for a Mix's pages to a desktop that
+        /// asks by itself. Before the keys are switched on.
+        #[qinvokable]
+        fn suggest_pages(self: &ShortcutKeys);
+
         #[qinvokable]
         fn forget_key(self: Pin<&mut ShortcutKeys>, id: &QString);
 
@@ -220,6 +225,7 @@ fn takeable(key: i32, held: u32) -> bool {
 unsafe extern "C" {
     fn lantern_keys_start(ids: *const *const c_char, about: *const *const c_char, count: c_int, state: extern "C" fn(*const c_char, *const c_char), pressed: extern "C" fn(*const c_char));
     fn lantern_keys_stop();
+    fn lantern_keys_suggest_pages();
     fn lantern_keys_configure() -> bool;
     fn lantern_own_keys_possible() -> bool;
     fn lantern_own_keys_clear();
@@ -346,6 +352,11 @@ impl qobject::ShortcutKeys {
             return QString::from(crate::lang::t("Your desktop or another program uses that key already. Try another one."));
         }
         QString::from("")
+    }
+
+    pub fn suggest_pages(&self) {
+        // SAFETY: main thread; it only sets a flag.
+        unsafe { lantern_keys_suggest_pages() };
     }
 
     pub fn forget_key(mut self: Pin<&mut Self>, id: &QString) {

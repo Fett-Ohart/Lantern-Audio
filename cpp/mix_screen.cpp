@@ -170,10 +170,6 @@ void drawFoot(QPainter& g, const QJsonObject& o, const Palette& p)
     const QString right = o.value(QLatin1String("right")).toString();
     const int pages = qBound(1, o.value(QLatin1String("pages")).toInt(1), 9);
     const int page = o.value(QLatin1String("page")).toInt();
-    if (!note.isEmpty()) {
-        line(g, font(p, 18, QFont::DemiBold), p.accent2, QRectF(20, 10, 760, 44), Qt::AlignHCenter, note);
-        return;
-    }
     // The page just turned to, for a moment.
     const QString say = o.value(QLatin1String("say")).toString();
     if (!say.isEmpty()) {
@@ -181,6 +177,10 @@ void drawFoot(QPainter& g, const QJsonObject& o, const Palette& p)
         const double w = qMin(760.0, QFontMetricsF(f).horizontalAdvance(say) + 60);
         pill(g, QRectF(400 - w / 2, 10, w, 44), p.accent, QColor());
         line(g, f, ink(p.accent), QRectF(420 - w / 2, 10, w - 40, 44), Qt::AlignHCenter, say);
+        return;
+    }
+    if (!note.isEmpty()) {
+        line(g, font(p, 18, QFont::DemiBold), p.accent2, QRectF(20, 10, 760, 44), Qt::AlignHCenter, note);
         return;
     }
     line(g, font(p, 18, QFont::Medium), p.dim, QRectF(20, 10, 300, 44), Qt::AlignLeft, left);
