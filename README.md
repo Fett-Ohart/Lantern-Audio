@@ -40,15 +40,18 @@ install on Linux.
 > Beacn's own apps are in this project, and the screenshots below are of
 > Lantern Audio itself.
 
-> **Early version.** The **Beacn Mic is tested on real hardware**: finding
-> it, reading all its settings, changing them, and the Mic keeping them. It
-> matched what we expected from the simulated one almost exactly. So did the
-> **Beacn Mix**: its screen, knobs and mutes work on a real one.
-> **The Studio and Mix Create are tested with simulated devices** so
-> far. We expect the same of them, but surprises are possible. Every screen
-> works in demo mode too. Lantern Audio doesn't back up or update firmware.
-> See [Known issues](#known-issues) for what's still open, and
-> [How to help](#how-to-help) if you'd like to pitch in.
+> **Tried on the real thing:** Beacn Mic and Beacn Mix.
+> **Only simulated so far:** Beacn Studio and Mix Create. They should work.
+> If something doesn't, [open an issue](https://github.com/Fett-Ohart/Lantern-Audio/issues)
+> or [write to us](https://runepaw.games/contact/) and we'll fix it.
+> **Not tried yet:** the new Beacn Headset. Lantern doesn't know its special
+> settings. It should still play and pick up sound like any other headset, but
+> we haven't tried that.
+> Got $1,000 lying around? We'll happily buy the rest and test them ourselves.
+
+Every screen works in demo mode too, without any gear. Lantern Audio doesn't
+back up or update firmware. See [Known issues](#known-issues) for what's still
+open, and [How to help](#how-to-help) if you'd like to pitch in.
 
 ## Handy extras
 
