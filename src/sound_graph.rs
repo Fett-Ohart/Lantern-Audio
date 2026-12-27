@@ -362,6 +362,16 @@ fn props_str(p: &Value, key: &str) -> String {
     p.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string()
 }
 
+/// An app's name without the number of its run: TeamSpeak 6 calls itself
+/// "TeamSpeak [264249]", with another number at every start. Apps are shown
+/// and remembered by this name.
+fn app_name(name: String) -> String {
+    match name.strip_suffix(']').and_then(|n| n.rsplit_once(" [")) {
+        Some((n, run)) if !n.trim().is_empty() && !run.is_empty() && run.bytes().all(|b| b.is_ascii_digit()) => n.trim_end().to_string(),
+        _ => name,
+    }
+}
+
 /// The objects pw-dump lists, or None if they don't read. When something
 /// changes while it looks (an app starts to play, say), it prints another
 /// list with what changed after the first one, sometimes several: what comes
@@ -435,7 +445,7 @@ pub fn parse(dump: &str) -> Graph {
                 name: props_str(p, "node.name"),
                 description: props_str(p, "node.description"),
                 class: props_str(p, "media.class"),
-                app: props_str(p, "application.name"),
+                app: app_name(props_str(p, "application.name")),
                 binary: props_str(p, "application.process.binary"),
                 resting: info.get("state").and_then(|s| s.as_str()).is_some_and(|s| s != "running"),
                 ..Node::default()
@@ -937,7 +947,8 @@ pub struct SoundSaved {
     /// The level each mic is put back to, by `mic_code`: what it was when
     /// that was turned on, or when the mic was first seen after that.
     pub mic_levels: BTreeMap<String, f32>,
-    /// Sort apps not moved yet into channels by what they are.
+    /// Sort apps not moved yet into channels by what they are. On from the
+    /// start for new people; an older setup keeps what it had.
     pub sort_apps: bool,
     /// Apps the person took out of the channels: never sorted again.
     pub apps_left: Vec<String>,
@@ -1241,6 +1252,7 @@ pub fn load_or_new(path: &Path, devices: Option<&Path>) -> SoundSaved {
     let mut s = load(path);
     if !path.exists() && !devices.is_some_and(Path::exists) {
         s.mixer = Mixer::new_person();
+        s.sort_apps = true;
     }
     s
 }
@@ -3004,6 +3016,19 @@ mod tests {
     }
 
     #[test]
+    fn an_app_is_the_same_one_at_every_start() {
+        for (says, name) in [("TeamSpeak [264249]", "TeamSpeak"), ("TeamSpeak", "TeamSpeak"), ("Game [demo]", "Game [demo]"), ("Game []", "Game []"), ("[42]", "[42]"), (" [42]", " [42]"), ("Doom [2016] HD", "Doom [2016] HD"), ("", "")] {
+            assert_eq!(app_name(says.into()), name);
+        }
+        // Two running at once: moved together, like any app with two sounds.
+        let one = |id: u32, run: u32| format!(r#"{{"id":{id},"type":"PipeWire:Interface:Node","info":{{"props":{{"node.name":"x","media.class":"Stream/Output/Audio","application.name":"TeamSpeak [{run}]","object.serial":{id}}}}}}}"#);
+        let g = parse(&format!("[{},{}]", one(7, 100), one(8, 200)));
+        assert_eq!(g.apps().iter().map(|a| (a.id, a.app.as_str())).collect::<Vec<_>>(), [(7, "TeamSpeak"), (8, "TeamSpeak")]);
+        let moved = plan_apps(&g, &[("TeamSpeak".to_string(), 2)].into(), None, &mut Default::default());
+        assert_eq!(moved, [7, 8].map(|id| Change::Target { id, to: pw_config::channel_node(2) }));
+    }
+
+    #[test]
     fn sound_settings_save_and_odd_files_are_safe() {
         let d = tmpdir("store");
         let path = d.join("sound.json");
@@ -3282,7 +3307,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let (file, conf) = (dir.join("sound.json"), dir.join("devices.conf"));
         let here = |m: &Mixer| m.order.iter().filter(|c| !m.gone[usize::from(**c)] && !m.hidden[usize::from(**c)]).map(|c| m.names[usize::from(*c)].clone()).collect::<Vec<_>>();
-        let new = load_or_new(&file, Some(&conf)).mixer;
+        let new = load_or_new(&file, Some(&conf));
+        assert!(new.sort_apps, "a new person's apps are sorted");
+        let new = new.mixer;
         assert_eq!(here(&new), ["Main Out", "System", "Mic", "Game"]);
         assert_eq!(new.deck[..4], [0, 6, 1, 5], "the four knobs of a Mix");
         // A mixer from before: knobs never sorted go along with the row, in
@@ -3292,6 +3319,7 @@ mod tests {
         std::fs::write(&file, old.to_string()).unwrap();
         let mut now = load(&file);
         assert_eq!(now.mixer.deck, [0, 6, 1, 5, 2, 3, 4, 7, 8], "the ones that show come first");
+        assert!(!now.sort_apps, "an older setup stays as it was");
         let whole = now.mixer.clone();
         assert_eq!(now.setups.switch("B", &whole).unwrap().deck, [3, 0], "sorted by hand stays");
         assert_eq!(now.setups.switch("A", &whole).unwrap().deck, whole.deck);

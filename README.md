@@ -86,8 +86,11 @@ open, and [How to help](#how-to-help) if you'd like to pitch in.
 - **"Check my mic for me":** be quiet, type, talk. In about 30 seconds Lantern
   says what it would change and why, you hear before and after, and nothing
   stays unless you keep it.
-- **Sorting apps into channels** by what they are, if you turn it on. Moving
-  one yourself always wins.
+- **Sorting new apps into channels** by what they are: Windows games to Game, and
+  voice chat, music and browsers to Chat, Music and Browser once you add those.
+  On from the start if you're new; if you come from an older version, turn it on
+  in Settings. Moving one yourself always wins, and Lantern doesn't know every
+  app: many games made for Linux you still move once yourself.
 - **Keep my mic's level**, for when other apps keep turning it down, and a
   guide that says whether your voice is loud enough.
 - **How everything sounds to you,** with one choice for any headphones or
@@ -435,6 +438,14 @@ hasn't is under [Known issues](#known-issues).
 the file. Your software center opens; press Install and type your password.
 It sets up access to your Beacn gear for you. New versions then show up in
 your Update Manager.
+
+**With apt** (the same systems, also in one go in a terminal):
+
+```
+sudo wget -qO /etc/apt/sources.list.d/lantern.sources https://fett-ohart.github.io/Lantern-Audio/apt/lantern.sources
+sudo apt-get update
+sudo apt-get install lantern-audio
+```
 
 **The AppImage** (SteamOS and most other desktops): download the file, then
 right-click it and choose Properties. Under Permissions, tick "Allow

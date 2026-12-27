@@ -581,6 +581,7 @@ Item {
             ok("no update waits", !st.shown(find("easy:updated"))); SoundHub.update_pending = true; ok("after an update, the restart is offered here", st.shown(find("easy:updaterestart"))); SoundHub.update_pending = false; win.easyPage = 3 })
         wait()
         s(() => { ok("Settings says so too", find("easysound:on").checked && find("easysound:out").checked && st.shown(find("easyputback")))
+            { const b = find("easysound:sort"), was = SoundHub.sort_apps; click(b); ok("sorting new apps is a switch here", st.shown(b) && SoundHub.sort_apps !== was && b.checked !== was); click(b); ok("and back", SoundHub.sort_apps === was) }
             // A mute made on a Mix goes to the mic itself when the channels go.
             win.setDemo(true); win.pretendGear = false; MixState.pressMute(1, 1); ok("muted in Lantern only", win.micOff && !win.trayMicOff, find("easymic:says").text); click(find("easyputback")) })
         st.waitFor("Simple: one press puts the sound back", () => SoundHub.state === "off" && !SoundHub.enabled && SoundHub.default_output() === had, () => SoundHub.state + " " + SoundHub.default_output())

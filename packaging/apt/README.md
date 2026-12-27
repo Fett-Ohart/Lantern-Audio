@@ -13,6 +13,9 @@ every other program.
   adds `/etc/apt/sources.list.d/lantern.sources`, once, and takes it away with
   the last of the two programs. Somebody who deletes that file isn't given it
   again by an update.
+- `apt-source.sh source` prints that file. It's put online next to the source,
+  as `lantern.sources`, for people who begin with apt (the main README has the
+  three lines).
 - `lantern.asc` is the public half of the key the source is signed with. The
   .deb files only mention the source once this file is here.
 

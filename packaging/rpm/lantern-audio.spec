@@ -69,7 +69,7 @@ fi
 %{_udevrulesdir}/70-lantern-audio-beacn.rules
 
 %changelog
-* Sat Dec 26 2026 Joshua C <107557387+Fett-Ohart@users.noreply.github.com> - 1.0.0-1
+* Sun Dec 27 2026 Joshua C <107557387+Fett-Ohart@users.noreply.github.com> - 1.0.0-1
 - A new look: Simple for turning things up and down, Advanced for all of it.
 - One choice for how everything sounds to you, and a 30-second mic check.
 - Lantern Link shows a screen, a window or a camera, and sends files.
