@@ -18,7 +18,7 @@ URL:            https://github.com/Fett-Ohart/Lantern-Audio
 Source0:        %{url}/archive/refs/heads/main.tar.gz#/Lantern-Audio-main.tar.gz
 BuildRequires:  cargo, rust, clang, gcc, gcc-c++, make, perl-interpreter, nasm, pkgconfig(libpipewire-0.3), pkgconfig(libva), qt6-qtbase-devel, qt6-qtdeclarative-devel, systemd-rpm-macros
 # pw-dump and pw-metadata: pipewire-utils on Fedora, pipewire-tools on openSUSE.
-Requires:       qt6-qtbase, qt6-qtdeclarative, pipewire, wireplumber, (pipewire-utils or pipewire-tools)
+Requires:       curl, qt6-qtbase, qt6-qtdeclarative, pipewire, wireplumber, (pipewire-utils or pipewire-tools)
 Recommends:     qt6-qtwayland, polkit, xdg-desktop-portal
 # Packs video on AMD and Intel graphics cards; it works without.
 Suggests:       libva

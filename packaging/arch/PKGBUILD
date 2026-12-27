@@ -9,7 +9,7 @@ pkgdesc="Unofficial Linux app for Beacn audio gear, with Lantern Link built in"
 arch=('x86_64')
 url="https://github.com/Fett-Ohart/Lantern-Audio"
 license=('GPL-3.0-or-later')
-depends=('qt6-base' 'qt6-declarative' 'pipewire' 'wireplumber' 'gcc-libs' 'glibc')
+depends=('curl' 'qt6-base' 'qt6-declarative' 'pipewire' 'wireplumber' 'gcc-libs' 'glibc')
 optdepends=('qt6-wayland: Wayland desktops' 'polkit: the in-app allow button'
             'xdg-desktop-portal: showing a screen or window on Wayland'
             'libva: packing video on AMD and Intel graphics cards')
