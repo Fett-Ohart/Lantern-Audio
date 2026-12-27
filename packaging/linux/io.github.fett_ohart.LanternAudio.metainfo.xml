@@ -56,7 +56,7 @@
     <modalias>usb:v33AEp*</modalias>
   </provides>
   <releases>
-    <release version="1.0.0" date="2026-12-26">
+    <release version="1.0.0" date="2026-12-27">
       <description>
         <p>
           A whole new look: Simple for turning things up and down, and
