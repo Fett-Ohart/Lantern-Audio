@@ -19,7 +19,7 @@ Flickable {
         [qsTr("Second port"), qsTr("A second computer, console or phone on a Beacn Studio."), 4, "port"],
         [qsTr("Sound buttons"), qsTr("Eight sounds of your own on buttons, and a bleep to cover a word."), 8, "record"],
         [qsTr("Consoles and phones"), qsTr("A mode for devices that can't install Beacn's driver."), 3, "mic"],
-        [qsTr("Mix and Mix Create"), qsTr("Their knobs, buttons and screen."), 1, "mix"]
+        [qsTr("Mix Create"), qsTr("Its knobs, buttons, lights and screen. (The Mix works on real gear.)"), 1, "mix"]
     ]
 
     Column {

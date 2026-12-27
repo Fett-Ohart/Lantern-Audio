@@ -283,8 +283,9 @@ Item {
             check("the swap button swaps them back", MixState.demoListen === 0)
         })
         step("which channels are on the knobs", function () {
-            find("deckdown:0").clicked()
-            check("a channel can be moved down", MixState.deck[0] === 6 && MixState.deck[1] === 0, JSON.stringify(MixState.deck))
+            const first = MixState.deck.slice(0, 2)
+            find("deckdown:" + first[0]).clicked()
+            check("a channel can be moved down", MixState.deck[0] === first[1] && MixState.deck[1] === first[0], JSON.stringify(MixState.deck))
             find("deckon:0").toggled(false)
             check("a channel can be taken off the knobs", MixState.deck.indexOf(0) < 0, JSON.stringify(MixState.deck))
             const was = MixState.deck, locks = MixState.deckLock
@@ -407,6 +408,8 @@ Item {
             wait()
             step("page " + p + " with only a Mix", function () {
                 check("page " + p + " opens with only a Mix", win.page === p && shown(pageItem(p)) && DeviceHub.current_kind === "mix")
+                if (p === 1)
+                    check("a real Mix isn't called experimental", shown(find("mixpanel")) && !shown(find("mixexperimental")))
             })
             shot("only-mix-page" + p)
             step("", function () { DeviceHub.sim_unplug(st.simMix) })

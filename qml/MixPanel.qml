@@ -44,7 +44,8 @@ Column {
 
     // ---- What it is -----------------------------------------------------
     Panel {
-        visible: !panel.pretend
+        // The Mix is tried on a real one; the Mix Create isn't yet.
+        visible: !panel.pretend && panel.create
         width: Math.min(panel.width, 760); height: exp.height + 24; inset: true
         Column {
             id: exp
@@ -56,10 +57,10 @@ Column {
                     width: expTag.width + 16; height: 22; radius: 11; color: Qt.alpha(panel.t.accent2, 0.18)
                     Txt { id: expTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 12; color: panel.t.accent2 }
                 }
-                Txt { text: qsTr("Nobody has tried this on a real ") + (panel.create ? qsTr("Mix Create") : qsTr("Mix")) + qsTr(" yet"); font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+                Txt { text: qsTr("Nobody has tried this on a real Mix Create yet"); font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
             }
             Txt { width: parent.width; wrapMode: Text.WordWrap; color: panel.t.dim; font.pixelSize: 12
-                text: qsTr("It was built and tested on a simulated one. If its screen freezes or looks wrong, close Lantern Audio, unplug the device, plug it back in, and send a bug report from Settings. Other apps for it, like Beacn's own, can't use it while Lantern Audio is open.") }
+                text: qsTr("It was built and tested on a simulated one, and its little sister, the Mix, works on real gear. If its screen freezes or looks wrong, close Lantern Audio, unplug the device, plug it back in, and send a bug report from Settings. Other apps for it, like Beacn's own, can't use it while Lantern Audio is open.") }
         }
     }
 

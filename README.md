@@ -28,8 +28,9 @@ install on Linux.
 
 > **Early version.** The **Beacn Mic is tested on real hardware**: finding
 > it, reading all its settings, changing them, and the Mic keeping them. It
-> matched what we expected from the simulated one almost exactly.
-> **The Studio, Mix and Mix Create are tested with simulated devices** so
+> matched what we expected from the simulated one almost exactly. So did the
+> **Beacn Mix**: its screen, knobs and mutes work on a real one.
+> **The Studio and Mix Create are tested with simulated devices** so
 > far. We expect the same of them, but surprises are possible. Every screen
 > works in demo mode too. Lantern Audio doesn't back up or update firmware.
 > See [Known issues](#known-issues) for what's still open, and
@@ -252,7 +253,7 @@ All screenshots are taken in demo mode, with pretend apps and gear.
   a device doesn't take a change, its old value is put back with a note.
   If a device can't be opened or read, it says why in plain words. This is
   tested on a real Mic, and on a simulated Studio.
-- **Beacn Mix and Mix Create** (experimental): the device's own screen shows
+- **Beacn Mix and Mix Create** (the Mix Create is experimental): the device's own screen shows
   Lantern Audio's mixer, four channels at a time, with their names, levels,
   mutes and meters. Turn a knob for the level, press it to mute, and hold it
   for half a second to swap between two listening devices, which each keep
@@ -262,8 +263,8 @@ All screenshots are taken in demo mode, with pretend apps and gear.
   Devices page picks which channels are on the knobs, in what order, and
   which stay put on every page; "Same as the Mixer page" puts them back in
   that page's order. It works while the window is hidden in the
-  tray. This has **only been tested on simulated devices**: if a real one's
-  screen freezes, close Lantern Audio, unplug the device, plug it back in,
+  tray. The Mix is **tried on a real one**, the Mix Create only on a
+  simulated one. If a screen freezes, close Lantern Audio, unplug the device, plug it back in,
   and please send a bug report. Other apps for it can't use it while Lantern
   Audio is open.
 - **Profiles:** your devices' settings are kept in profiles you can name,
@@ -319,7 +320,7 @@ devices for all four models:
    the app, since the Mix keeps few of its own).
 3. **Changing settings**, with safe limits on every value (done for the Mic
    and Studio), and the Mix and Mix Create's knobs, buttons, screen and lights
-   (done on simulated ones).
+   (done; the Mix on a real one, the Mix Create on a simulated one).
 4. **Saving and restoring** profiles, backup to one file, and start at login
    in the tray to keep your settings applied after a reboot or replug (done).
 5. **Sound through PipeWire:** Lantern's channels show up as ordinary sound
@@ -347,9 +348,10 @@ never shipped here.
 
 - **Only partly checked on real Beacn gear.** On a real Mic (firmware
   1.2.0.177 and 1.3.2.199) reading, changing and keeping the settings works,
-  and so do two of the light styles. The Studio, Mix
-  and Mix Create have been tested as simulated devices only.
-  Still to check on real gear: everything about the Mix and Mix Create's
+  and so do two of the light styles. On a real
+  Mix (firmware 1.2.0.83) the screen, the knobs and their mutes work. The
+  Studio and Mix Create have been tested as simulated devices only.
+  Still to check on real gear: everything about the Mix Create's
   knobs, buttons, screen and lights, the headphone "fx" and "Deep bass" settings,
   the headphone EQ on firmware 1.3.0.0, the listening test,
   and whether your desktop shows its
