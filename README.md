@@ -16,6 +16,20 @@ to turn things up and down, with everything else one press away.
 > many PCs. If that happened to you, the 0.1.1 page says how to get your sound
 > back.
 
+**New in 1.0:**
+
+- **A whole new look.** Slide a lantern to make a sound louder or quieter.
+  Every page from before is one press away under "Advanced", except firmware
+  backup.
+- **Help with your mic in plain words**, and a 30-second check that suggests
+  settings you can keep or undo.
+- **Video and files between your PCs**, next to the sound.
+- **The Beacn Mix is confirmed on a real one**, after the Beacn Mic.
+
+<p align="center">
+  <img src="docs/images/screenshots/simple-sound.png" alt="The Simple view: a lantern for every kind of sound, with the apps playing under it" width="85%">
+</p>
+
 It comes with **Lantern Link**, our own product for sending sound, video and
 files privately between your PCs, built right into the app with nothing extra to
 install on Linux.
@@ -182,10 +196,6 @@ Lantern Audio keeps a copy of it (see
 [crates/LANTERN-LINK-UPSTREAM.md](crates/LANTERN-LINK-UPSTREAM.md)).
 
 ## Screenshots
-
-<p align="center">
-  <img src="docs/images/screenshots/simple-sound.png" alt="The Simple view: a lantern for every kind of sound, with the apps playing under it and buttons for You and Stream" width="100%">
-</p>
 
 | My mic (Simple) | Mic (Advanced) |
 | --- | --- |
