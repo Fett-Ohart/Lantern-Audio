@@ -420,7 +420,7 @@ impl Seamless {
                 && trouble.is_none()
                 && complete.is_none()
                 && (gone.is_some_and(|g| g.elapsed() > self.pace.gone)
-                    || from.elapsed() > ask && (!updating || gone.is_some() || from.elapsed() > self.pace.very_slow)
+                    || from.elapsed() > ask && (!updating || from.elapsed() > self.pace.very_slow)
                     || !updating && back.is_some_and(|b| b.elapsed() > self.pace.back))
             {
                 // Beacn's app may stay open when it's done, and only the
@@ -1023,7 +1023,7 @@ mod tests {
     fn it_ends_by_itself_when_the_device_restarted_and_the_window_is_gone() {
         let press = [(D, M), (M, F), (F, UPDATING)];
         LOOKED.set(0);
-        let e = play_told(D, &[(UPDATING, 3500, "main window")], &press, OLD, false, Told { on_usb: Some(restarts), ..Told::default() });
+        let e = play_told(D, &[(UPDATING, 2000, "main window")], &press, OLD, false, Told { on_usb: Some(restarts), ..Told::default() });
         assert_eq!((e.end, e.pressed, e.asked), (Ok(DriverEnd::Updated), vec![D, M, F], false));
     }
 
