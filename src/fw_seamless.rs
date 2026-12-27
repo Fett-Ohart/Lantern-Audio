@@ -76,7 +76,7 @@ pub const PACE: Pace = Pace {
     sure: Duration::from_secs(5),
     first: Duration::from_secs(120),
     next: Duration::from_secs(45),
-    again: Duration::from_secs(20),
+    again: Duration::from_secs(4),
     stuck: Duration::from_secs(20),
     back: Duration::from_secs(45),
     slow: Duration::from_secs(180),
@@ -446,7 +446,7 @@ impl Seamless {
                         Some((Window::Updating, _)) => Some(None),
                         Some((Window::Failed, _)) => Some(Some(Trouble::Failed)),
                         // Right after pressing it's still there for a moment.
-                        Some((Window::Retry(k), _)) if k == kind && retried.is_none_or(|r| r.elapsed() > self.pace.again) => Some(Some(Trouble::Ready)),
+                        Some((Window::Retry(k), _)) if k == kind && retried.is_none_or(|r| r.elapsed() > self.pace.stuck) => Some(Some(Trouble::Ready)),
                         _ => None,
                     };
                     match says {
@@ -473,7 +473,7 @@ impl Seamless {
                     // Beacn's app waits, so ending it here stops nothing.
                     if trouble.is_some() && ui.says_stop() {
                         self.note("the person stops after it failed");
-                        return Ok(DriverEnd::Updated);
+                        return Ok(DriverEnd::Stopped);
                     }
                     if trouble == Some(Trouble::Ready)
                         && still
@@ -911,7 +911,7 @@ mod tests {
         assert_eq!((e.end, e.pressed, e.troubles, e.asked), (Ok(DriverEnd::Updated), vec![D, M, F], vec![failed, ready], false));
         // They stop there.
         let e = play_told(D, &[(UPDATING, 200, FAILED)], &first, OLD, false, Told { stops: true, ..Told::default() });
-        assert_eq!((e.end, e.pressed, e.troubles), (Ok(DriverEnd::Updated), vec![D, M, F], vec![failed]));
+        assert_eq!((e.end, e.pressed, e.troubles), (Ok(DriverEnd::Stopped), vec![D, M, F], vec![failed]));
         // They want it again, and this time it works.
         let again = Told { again: 1.into(), ..Told::default() };
         let press = [first[0], first[1], first[2], (RETRY, UPDATING)];

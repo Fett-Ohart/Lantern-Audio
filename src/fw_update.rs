@@ -647,6 +647,8 @@ pub enum DriverEnd {
     Updated,
     /// Beacn's app had nothing newer.
     UpToDate,
+    /// It said the update failed, and the person left it at that.
+    Stopped,
 }
 
 /// What Beacn's app says went wrong while it was updating.
@@ -1443,6 +1445,8 @@ fn run_in(job: Job, work: &Path, ui: &dyn Progress, serials: &mut Vec<String>) -
         return Outcome::UpToDate;
     }
     drop(_holding);
+    // Nothing new is expected then, only a look at what it has now.
+    let back_within = if end == DriverEnd::Stopped { back_within.min(Duration::from_secs(20)) } else { back_within };
 
     ui.step(Step::Check);
     ui.progress(None);
