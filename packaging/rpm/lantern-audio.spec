@@ -10,7 +10,7 @@
 # and the build run with --offline. As written, this spec only builds on a
 # machine with network access (for example a plain `rpmbuild`).
 Name:           lantern-audio
-Version:        1.0.0
+Version:        1.0.1
 Release:        1%{?dist}
 Summary:        Unofficial Linux app for Beacn audio gear
 License:        GPL-3.0-or-later
@@ -69,6 +69,11 @@ fi
 %{_udevrulesdir}/70-lantern-audio-beacn.rules
 
 %changelog
+* Sun Dec 27 2026 Joshua C <107557387+Fett-Ohart@users.noreply.github.com> - 1.0.1-1
+- Devices with the newest firmware say so, and it's never written again.
+- Other Beacn gear is noticed before the updater downloads anything.
+- The copy of the Mix's screen in the window fits at every screen scale.
+
 * Sun Dec 27 2026 Joshua C <107557387+Fett-Ohart@users.noreply.github.com> - 1.0.0-1
 - A new look: Simple for turning things up and down, Advanced for all of it.
 - One choice for how everything sounds to you, and a 30-second mic check.

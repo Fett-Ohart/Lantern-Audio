@@ -542,6 +542,14 @@ impl Seamless {
                     if k != Some(kind) && (k.is_some() || kind == DeviceKind::Mix) {
                         return Err(Some(Fail::Changed));
                     }
+                    // Beacn's app decides what it offers, and Lantern can't
+                    // read which version that is. So it only presses for
+                    // firmware that is known to be older than the newest;
+                    // anything else is the person's to press, by hand.
+                    if crate::firmware_news::newer_than(kind, &env.target.firmware).is_none() {
+                        self.note("firmware is offered, but none newer than the device's is known: not pressing Continue");
+                        return Err(Some(Fail::NotNewer));
+                    }
                     self.alone(kind).map_err(Some)?;
                     if ui.cancelled() {
                         return Err(None);
@@ -911,6 +919,17 @@ mod tests {
         }
         let e = play(D, &[], &[(D, M), (M, "main window")], "99.0.0.0", false);
         assert_eq!(e.end, Ok(DriverEnd::UpToDate));
+    }
+
+    #[test]
+    fn firmware_that_isnt_newer_is_never_written() {
+        let newest = crate::firmware_news::newest(DeviceKind::Mix).to_string();
+        // The newest already, a newer one than Lantern knows, or unreadable.
+        for has in [newest.as_str(), "99.0.0.0", "unknown", ""] {
+            let e = play(D, &[], &[(D, M), (M, F), (F, BUSY)], has, false);
+            assert_eq!(e.end, Err(Some(Fail::NotNewer)), "{has}");
+            assert_eq!((e.pressed, e.stray), (vec![D, M], 0), "{has}");
+        }
     }
 
     #[test]

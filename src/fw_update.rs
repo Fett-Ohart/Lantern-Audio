@@ -249,6 +249,9 @@ pub enum Fail {
     BusyPc,
     /// Other Beacn devices are plugged in too.
     OthersIn,
+    /// Beacn's app offered firmware to a device that isn't known to have an
+    /// older one, so Lantern didn't press Continue.
+    NotNewer,
 }
 
 impl Fail {
@@ -272,6 +275,7 @@ impl Fail {
             Fail::Changed => format!("Lantern Audio stopped, because it can't go on safely: Beacn's app didn't show what it expected. Maybe Beacn has changed its update. Nothing was changed on your {device}."),
             Fail::BusyPc => format!("Your PC was very busy, so Beacn's app didn't show what Lantern Audio expected in time, and Lantern Audio stopped to be safe. Nothing was changed on your {device}. Close other programs, then start the update again."),
             Fail::OthersIn => format!("Unplug your other Beacn gear first, so that only your {device} is plugged in. Beacn's app changes the settings of everything it finds. Then try again. Nothing was changed."),
+            Fail::NotNewer => format!("Beacn's app offers firmware for your {device}, but Lantern Audio knows of none newer than what's on it. It could be the same one again, so Lantern Audio didn't press Continue. Nothing was changed on your {device}."),
             Fail::Unplugged => format!("Your {device} was unplugged, so the update stopped. Nothing was changed. Plug it back in and try again."),
             Fail::WrongModel => "Lantern Audio can't update this device, so it didn't start. Nothing was changed.".into(),
             Fail::TooOld => "Firmware updates need a newer version of Linux, from 2024 or later, such as Linux Mint 22 or Ubuntu 24.04. Nothing was changed.".into(),
