@@ -167,7 +167,8 @@ Column {
             Txt {
                 objectName: "fwconsent:sound"
                 width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12
-                text: qsTr("Take your headphones off until it's done: Beacn's app may play your mic in them loudly. Your own settings are saved first and put back at the end.")
+                text: fw.device.model.indexOf("Mix") >= 0 ? qsTr("Your own settings are saved first and put back at the end.")
+                                                           : qsTr("Take your headphones off until it's done: Beacn's app may play your mic in them loudly. Your own settings are saved first and put back at the end.")
             }
             Toggle {
                 objectName: "fwconsent:understand"

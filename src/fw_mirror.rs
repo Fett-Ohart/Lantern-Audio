@@ -384,6 +384,10 @@ impl Mirror {
             (self.api.XSync)(self.inside, 0);
             std::thread::sleep(Duration::from_millis(80));
             (self.api.XTestFakeButtonEvent)(self.inside, 1, 0, 0);
+            (self.api.XSync)(self.inside, 0);
+            // A button counts only if the mouse is still on it when the app
+            // gets around to the release.
+            std::thread::sleep(Duration::from_millis(700));
             // Away from every button, so none is lit up in the next picture.
             (self.api.XTestFakeMotionEvent)(self.inside, 0, self.size.0 as c_int - 1, self.size.1 as c_int - 1, 0);
             (self.api.XSync)(self.inside, 0);

@@ -46,6 +46,12 @@ pub struct Pace {
     pub first: Duration,
     /// And this long for each one after an answer.
     pub next: Duration,
+    /// A press that did nothing: the same harmless question is still there
+    /// after this long and is answered again.
+    pub again: Duration,
+    /// Beacn's app still asks to go on this long after Continue: the person
+    /// gets to press it.
+    pub stuck: Duration,
     /// After this long of writing, the window is shown by itself.
     pub slow: Duration,
 }
@@ -56,6 +62,8 @@ pub const PACE: Pace = Pace {
     sure: Duration::from_secs(5),
     first: Duration::from_secs(120),
     next: Duration::from_secs(45),
+    again: Duration::from_secs(4),
+    stuck: Duration::from_secs(20),
     slow: Duration::from_secs(600),
 };
 
@@ -214,6 +222,8 @@ impl Seamless {
         let mut answered = 0;
         let mut wrote: Option<Instant> = None;
         let mut told_slow = false;
+        let mut stuck = false;
+        let mut tries = 0;
         // Since the last question was answered (or the start), and since the
         // picture last changed.
         let mut since = Instant::now();
@@ -260,7 +270,7 @@ impl Seamless {
                 } else if !want && eye.is_shown() {
                     eye.hide();
                 }
-                if eye.turn(false, &mut || {}).closing || eye.window_lost() {
+                if eye.turn(stuck, &mut || {}).closing || eye.window_lost() {
                     eye.hide();
                     ui.showing(false);
                 }
@@ -320,6 +330,17 @@ impl Seamless {
                     self.note("Beacn's app says it's done");
                     return Ok(DriverEnd::Updated);
                 }
+                // Lantern doesn't press Continue twice: by the time the press
+                // arrives there could be something else in that place.
+                if !self.by_hand && !stuck && still && from.elapsed() > self.pace.stuck && matches!(recognize(&p), Some((Window::Firmware(_), _))) {
+                    stuck = true;
+                    self.note("still waiting for Continue, so the person presses it");
+                    eye.hide();
+                    if let Err(e) = eye.show("Beacn's app is waiting: press Continue here") {
+                        self.note(&format!("the window can't be shown: {e}"));
+                    }
+                    ui.showing(true);
+                }
                 if !told_slow && from.elapsed() > self.pace.slow {
                     told_slow = true;
                     self.note("it's taking long, so the window is shown");
@@ -355,9 +376,17 @@ impl Seamless {
                     self.note(&format!("answering {w:?}"));
                     eye.press(at.0, at.1);
                     answered += 1;
+                    tries = 1;
                     since = Instant::now();
                     changed = Instant::now();
                     continue;
+                }
+                Some((w, at)) if answered > 0 && w == ORDER[answered - 1] && tries < 3 && since.elapsed() >= self.pace.again => {
+                    self.note(&format!("{w:?} is still there: answering it again"));
+                    eye.press(at.0, at.1);
+                    tries += 1;
+                    since = Instant::now();
+                    changed = Instant::now();
                 }
                 // Not its turn yet, just answered, or unknown.
                 _ => {}
