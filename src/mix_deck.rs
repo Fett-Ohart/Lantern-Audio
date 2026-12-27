@@ -28,6 +28,8 @@ pub mod qobject {
         /// A screen says something for a moment: call `tick` now and then
         /// until it's gone.
         #[qproperty(bool, saying)]
+        /// A device shows its little scene: call `tick` 20 times a second.
+        #[qproperty(bool, greeting)]
         /// A plugged-in device shows level meters.
         #[qproperty(bool, wants_levels)]
         type MixDeck = super::MixDeckRust;
@@ -56,7 +58,7 @@ pub mod qobject {
         #[qinvokable]
         fn show_page(self: Pin<&mut MixDeck>, id: &QString, page: i32) -> i32;
 
-        /// Time passed while `holding` or `saying`. Answers like `input`.
+        /// Time passed while `holding`, `saying` or `greeting`. Answers like `input`.
         #[qinvokable]
         fn tick(self: Pin<&mut MixDeck>) -> QString;
 
@@ -69,13 +71,14 @@ pub mod qobject {
 }
 
 use crate::device_api::DeviceKind;
+use crate::mix_greeting::{Greeting, SHORT_BREAK};
 use crate::mix_link::{self, Look, MixInput, Picture};
 use crate::mix_surface::{Act, Mixer, PARTS, Settings, Surface, Turn, part_at, part_size};
 use core::pin::Pin;
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::QString;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -95,6 +98,8 @@ struct Deck {
     link: u64,
     /// Drawn since it was last sent.
     waiting: [bool; PARTS],
+    /// The little scene (see `mix_greeting`), while it shows.
+    greeting: Option<Greeting>,
 }
 
 #[derive(Default)]
@@ -102,10 +107,16 @@ pub struct MixDeckRust {
     revision: i32,
     holding: bool,
     saying: bool,
+    greeting: bool,
     wants_levels: bool,
     mixer: Mixer,
     levels: Vec<f64>,
     decks: BTreeMap<String, Deck>,
+    /// Every device seen so far. One plugged in again has a new id, but one
+    /// Lantern Audio itself lost for a while and got back keeps its own.
+    met: BTreeSet<String>,
+    /// When a device last went away.
+    left: Option<Instant>,
 }
 
 /// A device id as part of a picture's address.
@@ -128,14 +139,17 @@ impl Deck {
             link: 0,
             pictures: Default::default(),
             waiting: [false; PARTS],
+            greeting: None,
         }
     }
 
-    fn draw(&mut self, name: &str, part: usize, want: Value) {
+    /// False if there's no picture of it.
+    fn draw(&mut self, name: &str, part: usize, want: Value) -> bool {
         self.pictures[part] = crate::mix_draw::draw(&format!("{name}/{part}"), &want.to_string()).map(Arc::new);
         self.drawn[part] = self.drawn[part].wrapping_add(1);
         self.shown[part] = want;
         self.waiting[part] = true;
+        self.pictures[part].is_some()
     }
 
     /// Draw what changed and send it to the device, if there's a real one.
@@ -143,9 +157,31 @@ impl Deck {
     fn refresh(&mut self, id: &str, mixer: &Mixer, levels: &[f64]) -> bool {
         let mut changed = false;
         let name = picture_name(id);
-        for (i, want) in self.surface.screen(mixer).into_iter().enumerate() {
+        let out = mix_link::out(id);
+        let busy = out.as_ref().is_some_and(|o| o.busy());
+        self.greeting = self.greeting.take().and_then(|mut g| g.go_on(Instant::now(), busy).then_some(g));
+        let parts = self.surface.screen(mixer);
+        let parts = match &self.greeting {
+            Some(g) => g.over(parts),
+            None => parts.map(Some),
+        };
+        for (i, want) in parts.into_iter().enumerate() {
+            let Some(want) = want else {
+                // The scene's wide picture covers this one.
+                self.shown[i] = Value::Null;
+                self.pictures[i] = None;
+                self.waiting[i] = false;
+                if let Some(out) = &out {
+                    out.forget(i as u8);
+                }
+                continue;
+            };
             if self.shown[i] != want {
-                self.draw(&name, i, want);
+                if !self.draw(&name, i, want) && self.greeting.take().is_some() {
+                    // The mixer matters more: straight to it, every part.
+                    self.refresh(id, mixer, levels);
+                    return true;
+                }
                 if i < 4 {
                     // The new column covers its meter.
                     self.shown[i + 5] = Value::Null;
@@ -154,7 +190,8 @@ impl Deck {
             }
         }
         for k in 0..4 {
-            match self.surface.meter(mixer, k, levels) {
+            // The meters would cover the little scene.
+            match self.surface.meter(mixer, k, levels).filter(|_| self.greeting.is_none()) {
                 Some(want) if self.shown[k + 5] != want => {
                     self.draw(&name, k + 5, want);
                     changed = true;
@@ -165,7 +202,7 @@ impl Deck {
                     self.pictures[k + 5] = None;
                     self.waiting[k + 5] = false;
                     // One still waiting to be sent would cover the column.
-                    if let Some(out) = mix_link::out(id) {
+                    if let Some(out) = &out {
                         out.forget(k as u8 + 5);
                     }
                 }
@@ -174,7 +211,7 @@ impl Deck {
         let look = self.surface.look(mixer);
         changed |= look != self.look;
         self.look = look;
-        if let Some(out) = mix_link::out(id) {
+        if let Some(out) = out {
             if out.round() != self.generation {
                 // Plugged in again, or it forgot (the computer slept): it
                 // knows nothing yet.
@@ -210,8 +247,10 @@ impl qobject::MixDeck {
         }
         let holding = me.decks.values().any(|d| d.surface.holding());
         let saying = me.decks.values().any(|d| d.surface.saying());
+        let greeting = me.decks.values().any(|d| d.greeting.is_some());
         self.as_mut().set_holding(holding);
         self.as_mut().set_saying(saying);
+        self.as_mut().set_greeting(greeting);
         if changed {
             let r = *self.revision();
             self.as_mut().set_revision(r.wrapping_add(1));
@@ -241,9 +280,20 @@ impl qobject::MixDeck {
             keep.push(id.to_string());
             let settings = Settings::from_json(kind, &d["settings"]);
             if me.decks.get(id).is_none_or(|d| d.surface.create != (kind == DeviceKind::MixCreate)) {
-                me.decks.insert(id.to_string(), Deck::new(kind, Settings::from_json(kind, &d["settings"])));
+                let mut deck = Deck::new(kind, settings.clone());
+                let new = me.met.insert(id.to_string());
+                if settings.greeting && new && me.left.is_none_or(|t| t.elapsed() >= SHORT_BREAK) {
+                    deck.greeting = Some(Greeting::default());
+                }
+                me.decks.insert(id.to_string(), deck);
             }
             let Some(deck) = me.decks.get_mut(id) else { continue };
+            if settings.greeting && !deck.surface.settings.greeting {
+                // Just switched on: show what it looks like.
+                deck.greeting = Some(Greeting::default());
+            } else if !settings.greeting {
+                deck.greeting = None;
+            }
             deck.surface.settings = settings;
             let link = d["link"].as_u64().unwrap_or(0);
             if link != deck.link {
@@ -251,6 +301,7 @@ impl qobject::MixDeck {
                 deck.surface.let_go();
             }
         }
+        let had = me.decks.len();
         me.decks.retain(|id, _| {
             let here = keep.contains(id);
             if !here {
@@ -258,6 +309,9 @@ impl qobject::MixDeck {
             }
             here
         });
+        if me.decks.len() < had {
+            me.left = Some(Instant::now());
+        }
         let meters = me.decks.values().any(|d| d.surface.settings.meters);
         self.as_mut().set_wants_levels(meters);
         self.refresh();
@@ -278,6 +332,8 @@ impl qobject::MixDeck {
         };
         let me = self.as_mut().rs();
         let Some(deck) = me.decks.get_mut(&id.to_string()) else { return acts_json(&[]) };
+        // Somebody is using it: show the mixer at once.
+        deck.greeting = None;
         let acts = deck.surface.input(i, Instant::now(), &me.mixer);
         self.refresh();
         acts_json(&acts)
@@ -292,6 +348,8 @@ impl qobject::MixDeck {
         let id = id.to_string();
         let me = self.as_mut().rs();
         let Some(deck) = me.decks.get_mut(&id) else { return 0 };
+        // Somebody is using it: show the mixer at once.
+        deck.greeting = None;
         let now = deck.surface.turn_to(turn, Instant::now(), &me.mixer);
         if let Some(out) = mix_link::out(&id) {
             out.wake_screen();
@@ -318,7 +376,9 @@ impl qobject::MixDeck {
                 if deck.pictures[i].is_none() {
                     return Value::Null;
                 }
-                let ((x, y), (w, h)) = (part_at(i), part_size(i));
+                // (The scene's picture covers both middle columns.)
+                let wide = i == 1 && deck.greeting.is_some();
+                let ((x, y), (w, h)) = (part_at(i), if wide { (400, 416) } else { part_size(i) });
                 json!({ "x": x, "y": y, "w": w, "h": h, "url": format!("image://mixscreen/{name}/{i}?{}", deck.drawn[i]) })
             })
             .collect();

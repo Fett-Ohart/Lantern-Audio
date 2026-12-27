@@ -8,6 +8,7 @@
 // 416), a strip along the bottom (800 by 64), and a small level meter inside
 // each column, sent on its own so moving levels stay cheap.
 #include <QtCore/QHash>
+#include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QMutex>
@@ -17,6 +18,7 @@
 #include <QtGui/QPainterPath>
 #include <QtQml/QQmlEngine>
 #include <QtQuick/QQuickImageProvider>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 
@@ -220,10 +222,206 @@ void drawMeter(QPainter& g, const QJsonObject& o, const Palette& p)
     }
 }
 
+// ---- The greeting (src/mix_greeting.rs) --------------------------------
+// A small flame flickers, our lantern (assets/lantern.svg, without its tile)
+// drops in beside it, gulps it down, lights up and hops to the middle. Drawn
+// on the two middle columns, 400 by 416, from the time alone.
+
+QColor faded(QColor c, double a)
+{
+    c.setAlphaF(float(c.alphaF() * qBound(0.0, a, 1.0)));
+    return c;
+}
+
+// 0 before `from`, 1 after `to`, and evenly or softly in between.
+double part(double t, double from, double to) { return qBound(0.0, (t - from) / (to - from), 1.0); }
+double soft(double x) { return x * x * (3 - 2 * x); }
+double mix(double a, double b, double x) { return a + (b - a) * x; }
+
+void glowAt(QPainter& g, const QPointF& c, double r, const QColor& tint, double strength)
+{
+    if (strength <= 0)
+        return;
+    QRadialGradient light(c, r);
+    light.setColorAt(0, faded(tint, 0.75 * strength));
+    light.setColorAt(0.35, faded(tint, 0.36 * strength));
+    light.setColorAt(0.7, faded(tint, 0.10 * strength));
+    light.setColorAt(1, faded(tint, 0));
+    g.setPen(Qt::NoPen);
+    g.setBrush(light);
+    g.drawEllipse(c, r, r);
+}
+
+// The icon's flame, standing on (0, 0), 13 high at scale 1. `lean` bends its tip.
+void drawFlame(QPainter& g, const Palette& p, double lean)
+{
+    QPainterPath flame(QPointF(lean, -13));
+    flame.cubicTo(4 + lean * 0.4, -8, 4, -4, 0, 0);
+    flame.cubicTo(-4, -4, -4 + lean * 0.4, -8, lean, -13);
+    g.setPen(Qt::NoPen);
+    g.setBrush(p.accent2);
+    g.drawPath(flame);
+    QPainterPath heart(QPointF(lean * 0.6, -9));
+    heart.cubicTo(2 + lean * 0.3, -6, 2, -4, 0, -2);
+    heart.cubicTo(-2, -4, -2 + lean * 0.3, -6, lean * 0.6, -9);
+    g.setBrush(QColor(0xff, 0xe3, 0xf6));
+    g.drawPath(heart);
+}
+
+void drawScene(QPainter& g, const Palette& p, double t)
+{
+    constexpr double kFloor = 322, kSize = 5; // the icon's measures times this
+    const double flicker = std::sin(t * 0.021) * 0.6 + std::sin(t * 0.047) * 0.4;
+
+    // The lantern: where it stands, how squashed and how tilted it is.
+    double x = 284, up = 0, tall = 1, tilt = 0;
+    if (t < 760) {
+        const double fall = part(t, 500, 760);
+        up = 360 * (1 - fall * fall);
+        tall = 1 + 0.14 * fall;
+    } else if (t < 1140) {
+        // Plop: flat at once, then it wobbles out.
+        const double w = t - 760;
+        tall = 1 - 0.36 * std::exp(-w / 130) * std::cos(w * 0.021);
+        tilt = 5 * std::exp(-w / 180) * std::sin(w * 0.021);
+    }
+    const double back = soft(part(t, 1120, 1240)), over = soft(part(t, 1240, 1370)), upright = soft(part(t, 1450, 1580));
+    tilt += (8 * back - 30 * over) * (1 - upright);
+    const double lid = soft(part(t, 1140, 1260)) * (1 - soft(part(t, 1440, 1490)));
+    // The gulp goes down, and it lights up.
+    if (t >= 1450 && t < 1800)
+        tall = 1 - 0.20 * std::sin(part(t, 1450, 1620) * M_PI) + 0.09 * std::sin(part(t, 1600, 1800) * M_PI);
+    const double hop = part(t, 1580, 1800);
+    x = mix(x, 200, soft(hop));
+    up += 34 * std::sin(hop * M_PI);
+    if (t >= 1800)
+        tall = 1 - 0.10 * std::exp(-(t - 1800) / 70) * std::cos((t - 1800) * 0.03);
+    double lit = soft(part(t, 1540, 1840));
+    if (t > 1840)
+        lit = 0.95 + 0.05 * flicker;
+
+    QTransform body;
+    body.translate(x, kFloor - up);
+    body.scale(kSize / std::sqrt(tall), kSize * tall);
+    // Tilting, it stands on the edge of its foot on that side.
+    const double edge = tilt < 0 ? -13 : 13;
+    body.translate(edge, 0);
+    body.rotate(tilt);
+    body.translate(-edge, 0);
+    // From here on in the icon's measures, standing on (0, 0).
+    const QPointF wick(0, -9), inside = body.map(wick), mouth = body.map(QPointF(-5, -36));
+
+    glowAt(g, body.map(QPointF(0, -15)), 100 + 62 * lit, p.accent, lit);
+
+    // The flame, free until it's gulped. It ducks when the lantern lands.
+    const double swallow = part(t, 1330, 1470);
+    const double grown = soft(part(t, 0, 200));
+    if (swallow < 1) {
+        const double duck = t > 740 ? 0.45 * std::exp(-std::pow((t - 800) / 90, 2)) : 0;
+        const QPointF start(142, kFloor);
+        // Up in a curve to the open lid, then down inside.
+        const double a = part(swallow, 0, 0.7), b = part(swallow, 0.7, 1);
+        const QPointF bend(143, mouth.y() - 30);
+        QPointF at = start * ((1 - a) * (1 - a)) + bend * (2 * a * (1 - a)) + mouth * (a * a);
+        at = at * (1 - b) + inside * b;
+        const double size = kSize * grown * mix(1, 0.8, swallow);
+        const double high = (1 + 0.07 * flicker) * (1 - duck) * (1 + 0.35 * std::sin(swallow * M_PI));
+        glowAt(g, at - QPointF(0, 30), 95, p.accent2, grown * (0.42 + 0.06 * flicker) * (1 - swallow));
+        g.save();
+        g.translate(at);
+        g.scale(size * (2 - high), size * high);
+        // Uneasy about what's coming down, and then about what's looking.
+        drawFlame(g, p, 1.3 * flicker - 2.2 * part(t, 700, 800) * (1 - part(t, 1240, 1330)) + 3 * part(t, 1240, 1330));
+        g.restore();
+    }
+    if (t < 500)
+        return;
+
+    g.save();
+    g.setTransform(body, true);
+    // Solid, so its pieces don't show through each other.
+    const double seen = 0.60 + 0.40 * lit;
+    const QColor frame = QColor::fromRgbF(float(mix(p.bg.redF(), p.text.redF(), seen)), float(mix(p.bg.greenF(), p.text.greenF(), seen)), float(mix(p.bg.blueF(), p.text.blueF(), seen)));
+    // The lid with its handle, hinged on the side away from the flame.
+    g.save();
+    g.translate(10, -27);
+    g.rotate(58 * lid);
+    g.translate(-10, 27);
+    QPen handle(frame, 3);
+    handle.setCapStyle(Qt::RoundCap);
+    g.setPen(handle);
+    g.setBrush(Qt::NoBrush);
+    g.drawArc(QRectF(-8, -40, 16, 14), 0, 180 * 16);
+    g.setPen(Qt::NoPen);
+    g.setBrush(frame);
+    g.drawRoundedRect(QRectF(-10, -32, 20, 5), 2, 2);
+    g.restore();
+    // The glass, open at the top, and the flame once it's in there.
+    QPainterPath glass;
+    glass.moveTo(-9, -27);
+    glass.lineTo(-12, -5);
+    glass.lineTo(12, -5);
+    glass.lineTo(9, -27);
+    QPen rim(frame, 2.5);
+    rim.setJoinStyle(Qt::RoundJoin);
+    rim.setCapStyle(Qt::RoundCap);
+    g.setPen(rim);
+    g.setBrush(faded(p.accent, 0.06 + 0.20 * lit));
+    g.drawPath(glass);
+    if (swallow >= 1) {
+        const double size = mix(0.8, 1, lit), high = 1 + 0.06 * flicker;
+        g.save();
+        g.translate(wick);
+        g.scale(size * (2 - high), size * high);
+        drawFlame(g, p, 0.7 * flicker);
+        g.restore();
+    }
+    g.setPen(Qt::NoPen);
+    g.setBrush(frame);
+    g.drawRoundedRect(QRectF(-13, -5, 26, 5), 2, 2);
+    g.restore();
+}
+
+// `img` see-through by `much` (0 to 1) on the background.
+QImage through(const QImage& img, double much, const Palette& p)
+{
+    QImage all(img.size(), QImage::Format_RGB32);
+    all.fill(p.bg);
+    QPainter g(&all);
+    g.setOpacity(much);
+    g.drawImage(0, 0, img);
+    return all;
+}
+
+QImage draw(const QJsonObject& o);
+
+QImage drawGreeting(const QJsonObject& o, const Palette& p, double mixer)
+{
+    QImage scene(400, 416, QImage::Format_RGB32);
+    scene.fill(p.bg);
+    {
+        QPainter g(&scene);
+        g.setRenderHint(QPainter::Antialiasing);
+        drawScene(g, p, qBound(0, o.value(QLatin1String("at")).toInt(), 10000));
+    }
+    const QJsonArray under = o.value(QLatin1String("under")).toArray();
+    if (mixer > 0 && under.size() == 2) {
+        QPainter g(&scene);
+        g.setOpacity(mixer);
+        g.drawImage(0, 0, draw(under.at(0).toObject()));
+        g.drawImage(200, 0, draw(under.at(1).toObject()));
+    }
+    return scene;
+}
+
 QImage draw(const QJsonObject& o)
 {
     const QString kind = o.value(QLatin1String("kind")).toString();
     const Palette p = palette(o.value(QLatin1String("pal")).toObject());
+    // During the greeting: how far the mixer has come through.
+    const double mixer = qBound(0, o.value(QLatin1String("mixer")).toInt(), 100) / 100.0;
+    if (kind == QLatin1String("greeting"))
+        return drawGreeting(o, p, mixer);
     const QSize size = kind == QLatin1String("column") ? QSize(200, 416) : kind == QLatin1String("foot") ? QSize(800, 64) : kind == QLatin1String("meter") ? kMeter.size().toSize() : QSize();
     if (size.isEmpty())
         return {};
@@ -238,6 +436,8 @@ QImage draw(const QJsonObject& o)
     else
         drawMeter(g, o, p);
     g.end();
+    if (o.contains(QLatin1String("mixer")))
+        return through(img, mixer, p);
     return img;
 }
 
