@@ -19,7 +19,7 @@
 
 use crate::device_api::DeviceKind;
 use crate::fw_darling::HiddenSession;
-use crate::fw_mirror::{Mirror, Picture};
+use crate::fw_mirror::{Did, Mirror, Picture};
 use crate::fw_update::{Driver, DriverEnd, DriverEnv, Fail, Progress, Step};
 use crate::fw_windows::{Window, recognize};
 use std::path::{Path, PathBuf};
@@ -77,6 +77,41 @@ pub const PACE: Pace = Pace {
     slow: Duration::from_secs(180),
 };
 
+/// The hidden screen and the person's window, as `follow` uses them.
+trait Eyes {
+    fn picture(&mut self) -> Option<Picture>;
+    fn press(&mut self, x: i32, y: i32);
+    fn show(&mut self, title: &str) -> Result<(), String>;
+    fn hide(&mut self);
+    fn is_shown(&self) -> bool;
+    fn window_lost(&self) -> bool;
+    fn turn(&mut self, pass: bool, before_press: &mut dyn FnMut()) -> Did;
+}
+
+impl Eyes for Mirror {
+    fn picture(&mut self) -> Option<Picture> {
+        Mirror::picture(self)
+    }
+    fn press(&mut self, x: i32, y: i32) {
+        Mirror::press(self, x, y)
+    }
+    fn show(&mut self, title: &str) -> Result<(), String> {
+        Mirror::show(self, title)
+    }
+    fn hide(&mut self) {
+        Mirror::hide(self)
+    }
+    fn is_shown(&self) -> bool {
+        Mirror::is_shown(self)
+    }
+    fn window_lost(&self) -> bool {
+        Mirror::window_lost(self)
+    }
+    fn turn(&mut self, pass: bool, before_press: &mut dyn FnMut()) -> Did {
+        Mirror::turn(self, pass, before_press)
+    }
+}
+
 /// For a try on real gear before the updater is public: a folder with a kit
 /// and a record of everything seen. `finished` in it ends a try by hand.
 pub struct Record {
@@ -87,9 +122,9 @@ pub struct Record {
 
 const LOOKING: &str = "Beacn's app, working for Lantern Audio (only for looking)";
 
-/// The questions before the update, in the one order Lantern knows. Beacn's
-/// app puts its windows on top of each other, and pressing Continue while
-/// another question is still to come isn't a way anybody has tried.
+/// The questions before the update, in their order. Sometimes the update
+/// covers the second one before anybody could answer it. That one is only a
+/// note, so the update goes on then, after a longer look.
 const ORDER: [Window; 2] = [Window::Diagnostics, Window::Microphone];
 
 /// More pictures than this aren't kept.
@@ -215,7 +250,7 @@ impl Driver for Seamless {
             .map_err(|e| Some(Fail::Helper(format!("{e:?}"))))?;
         let mut last = None;
         let end = match Mirror::look(session.display(), screen()) {
-            Ok(mut eye) => self.follow(&mut session, &mut eye, env, ui, &mut last),
+            Ok(mut eye) => self.follow(&mut || session.running() || app_alive(env.app), &mut eye, env, ui, &mut last),
             Err(e) => Err(Some(Fail::Helper(e))),
         };
         ui.showing(false);
@@ -234,16 +269,16 @@ impl Driver for Seamless {
 }
 
 impl Seamless {
-    fn follow(&mut self, session: &mut HiddenSession, eye: &mut Mirror, env: &DriverEnv, ui: &dyn Progress, last: &mut Option<Picture>) -> Result<DriverEnd, Option<Fail>> {
+    fn follow(&mut self, running: &mut dyn FnMut() -> bool, eye: &mut dyn Eyes, env: &DriverEnv, ui: &dyn Progress, last: &mut Option<Picture>) -> Result<DriverEnd, Option<Fail>> {
         let kind = env.target.kind;
-        let mut answered = 0;
+        // How often each question was answered, and when last.
+        let mut pressed = [0u32; ORDER.len()];
         let mut wrote: Option<Instant> = None;
         // When the person is asked next whether the update is done.
         let mut ask = self.pace.slow;
         // The device went away while writing, and came back.
         let (mut left, mut back) = (false, None);
         let mut stuck = false;
-        let mut tries = 0;
         // Since the last question was answered (or the start), and since the
         // picture last changed.
         let mut since = Instant::now();
@@ -298,7 +333,7 @@ impl Seamless {
                     self.note("the person pressed Continue");
                     stuck = false;
                     wrote = Some(Instant::now());
-                    eye.title(LOOKING);
+                    let _ = eye.show(LOOKING);
                 }
                 if did.closing || eye.window_lost() {
                     eye.hide();
@@ -320,7 +355,7 @@ impl Seamless {
                 }
                 usb = now;
             }
-            let alive = session.running() || app_alive(env.app);
+            let alive = running();
             if wrote.is_none() {
                 if ui.cancelled() {
                     return Err(None);
@@ -399,7 +434,7 @@ impl Seamless {
             }
 
             match known {
-                Some((Window::Firmware(k), at)) if answered == ORDER.len() && changed.elapsed() >= self.pace.sure => {
+                Some((Window::Firmware(k), at)) if pressed[0] > 0 && changed.elapsed() >= self.pace.sure * if pressed[1] > 0 { 1 } else { 2 } => {
                     // A Mix has to be offered by name. For the others Lantern
                     // hasn't seen the window: the one device plugged in counts.
                     if k != Some(kind) && (k.is_some() || kind == DeviceKind::Mix) {
@@ -419,27 +454,24 @@ impl Seamless {
                     wrote = Some(Instant::now());
                     continue;
                 }
-                Some((w, at)) if ORDER.get(answered) == Some(&w) => {
-                    self.note(&format!("answering {w:?}"));
-                    eye.press(at.0, at.1);
-                    answered += 1;
-                    tries = 1;
-                    since = Instant::now();
-                    changed = Instant::now();
-                    continue;
-                }
-                Some((w, at)) if answered > 0 && w == ORDER[answered - 1] && tries < 3 && since.elapsed() >= self.pace.again => {
-                    self.note(&format!("{w:?} is still there: answering it again"));
-                    eye.press(at.0, at.1);
-                    tries += 1;
-                    since = Instant::now();
-                    changed = Instant::now();
+                Some((w, at)) if ORDER.contains(&w) => {
+                    let n = if w == ORDER[0] { 0 } else { 1 };
+                    // The first one comes first. Any of them may come back, or
+                    // a press may have done nothing.
+                    if pressed[0] + 1 > n && (pressed[n as usize] == 0 || (pressed[n as usize] < 3 && since.elapsed() >= self.pace.again)) {
+                        self.note(&format!("answering {w:?}{}", if pressed[n as usize] > 0 { " again" } else { "" }));
+                        eye.press(at.0, at.1);
+                        pressed[n as usize] += 1;
+                        since = Instant::now();
+                        changed = Instant::now();
+                        continue;
+                    }
                 }
                 // Not its turn yet, just answered, or unknown.
                 _ => {}
             }
-            if since.elapsed() > if answered == 0 { self.pace.first } else { self.pace.next } {
-                if answered == ORDER.len() && crate::firmware_news::newer_than(kind, &env.target.firmware).is_none() {
+            if since.elapsed() > if pressed[0] == 0 { self.pace.first } else { self.pace.next } {
+                if pressed[0] > 0 && crate::firmware_news::newer_than(kind, &env.target.firmware).is_none() {
                     self.note("no new firmware was offered, and this is the newest Lantern knows");
                     return Ok(DriverEnd::UpToDate);
                 }
@@ -478,6 +510,272 @@ pub fn app_alive(app: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fw_windows::drawn;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+
+    const D: &str = "diagnostics";
+    const M: &str = "microphone";
+    const F: &str = "firmware";
+    /// Firmware with the small X, as it flashes by at the start.
+    const EARLY: &str = "early firmware";
+    /// Firmware for a device whose name Lantern doesn't know.
+    const OTHER: &str = "other firmware";
+    /// The microphone question with Continue sticking out below it.
+    const M_OVER_F: &str = "microphone over firmware";
+    const NEW: &str = "something new";
+    const BUSY: &str = "updating";
+
+    fn shows(what: &str) -> Picture {
+        match what {
+            D => drawn(&[Window::Diagnostics], (0, 0)),
+            M => drawn(&[Window::Microphone], (0, 22)),
+            M_OVER_F => {
+                let mut p = drawn(&[Window::Firmware(Some(DeviceKind::Mix))], (0, 0));
+                // Everything of it but the lowest line of words.
+                p.rgb[..490 * p.width * 3].fill(38);
+                let m = drawn(&[Window::Microphone], (0, 0));
+                for (to, from) in p.rgb.iter_mut().zip(&m.rgb) {
+                    *to = (*to).max(*from);
+                }
+                p
+            }
+            F => drawn(&[Window::Firmware(Some(DeviceKind::Mix))], (0, 0)),
+            EARLY => {
+                let mut p = drawn(&[Window::Firmware(Some(DeviceKind::Mix))], (0, 0));
+                for i in 0..10 {
+                    let at = ((286 + i) * p.width + 405 + i) * 3;
+                    p.rgb[at..at + 3].fill(120);
+                }
+                p
+            }
+            OTHER => drawn(&[Window::Firmware(None)], (0, 0)),
+            other => {
+                let mut p = drawn(&[], (0, 0));
+                p.rgb[(400 * p.width + 300) * 3..][..other.len() * 30].fill(200);
+                p
+            }
+        }
+    }
+
+    /// Beacn's app as a play: what it shows for how long, and what a press
+    /// in the right place does.
+    struct Play {
+        now: &'static str,
+        at: Instant,
+        /// From this picture, after so many ms, to that one.
+        later: Vec<(&'static str, u64, &'static str)>,
+        /// From this picture, by a press, to that one.
+        press: Vec<(&'static str, &'static str)>,
+        pressed: Vec<&'static str>,
+        stray: usize,
+        shown: Option<String>,
+        /// The person presses in their window once it takes presses.
+        helpful: bool,
+    }
+    impl Play {
+        fn go(&mut self) {
+            if let Some(i) = self.later.iter().position(|(from, ms, _)| *from == self.now && self.at.elapsed() >= Duration::from_millis(*ms)) {
+                let (_, _, to) = self.later.remove(i);
+                (self.now, self.at) = (to, Instant::now());
+            }
+        }
+    }
+    struct Stage(Arc<std::sync::Mutex<Play>>);
+    impl Eyes for Stage {
+        fn picture(&mut self) -> Option<Picture> {
+            let mut p = self.0.lock().unwrap();
+            p.go();
+            Some(shows(p.now))
+        }
+        fn press(&mut self, x: i32, y: i32) {
+            let mut p = self.0.lock().unwrap();
+            p.go();
+            let now = p.now;
+            if recognize(&shows(now)).is_some_and(|(_, at)| at == (x, y)) {
+                p.pressed.push(now);
+                if let Some(i) = p.press.iter().position(|(from, _)| *from == now) {
+                    let (_, to) = p.press.remove(i);
+                    (p.now, p.at) = (to, Instant::now());
+                }
+            } else {
+                p.stray += 1;
+            }
+        }
+        fn show(&mut self, title: &str) -> Result<(), String> {
+            self.0.lock().unwrap().shown = Some(title.into());
+            Ok(())
+        }
+        fn hide(&mut self) {
+            self.0.lock().unwrap().shown = None;
+        }
+        fn is_shown(&self) -> bool {
+            self.0.lock().unwrap().shown.is_some()
+        }
+        fn window_lost(&self) -> bool {
+            false
+        }
+        fn turn(&mut self, pass: bool, _: &mut dyn FnMut()) -> Did {
+            let mut p = self.0.lock().unwrap();
+            let press = pass && p.helpful;
+            if press {
+                p.now = BUSY;
+                p.pressed.push("the person");
+            }
+            Did { closing: false, pressed: press }
+        }
+    }
+
+    #[derive(Default)]
+    struct Told {
+        writing: Arc<AtomicBool>,
+        asked: AtomicBool,
+        look: AtomicBool,
+        /// Says "yes, it's done" when asked.
+        says_done: bool,
+    }
+    impl Progress for Told {
+        fn step(&self, s: Step) {
+            if s == Step::Update {
+                self.writing.store(true, Ordering::SeqCst);
+            }
+        }
+        fn progress(&self, _: Option<f64>) {}
+        fn cancelled(&self) -> bool {
+            false
+        }
+        fn wants_look(&self) -> bool {
+            self.look.load(Ordering::SeqCst)
+        }
+        fn showing(&self, on: bool) {
+            self.look.store(on, Ordering::SeqCst);
+        }
+        fn asks_done(&self) {
+            self.asked.store(true, Ordering::SeqCst);
+        }
+        fn says_done(&self) -> bool {
+            self.says_done && self.asked.load(Ordering::SeqCst)
+        }
+    }
+    struct There;
+    impl crate::fw_update::SeenAfter for There {
+        fn wait_for(&self, _: &str, _: &str, _: Duration, _: &dyn Fn() -> bool) -> Option<String> {
+            None
+        }
+    }
+
+    struct End {
+        end: Result<DriverEnd, Option<Fail>>,
+        pressed: Vec<&'static str>,
+        stray: usize,
+        asked: bool,
+    }
+
+    const QUICK: Pace = Pace {
+        look: Duration::from_millis(5),
+        still: Duration::from_millis(60),
+        sure: Duration::from_millis(300),
+        first: Duration::from_millis(3000),
+        next: Duration::from_millis(2000),
+        again: Duration::from_millis(500),
+        stuck: Duration::from_millis(900),
+        back: Duration::from_millis(600),
+        slow: Duration::from_millis(1500),
+    };
+
+    /// Beacn's app ends when the play shows "end".
+    fn play(start: &'static str, later: &[(&'static str, u64, &'static str)], press: &[(&'static str, &'static str)], firmware: &str, helpful: bool) -> End {
+        let stage = Arc::new(std::sync::Mutex::new(Play {
+            now: start,
+            at: Instant::now(),
+            later: later.to_vec(),
+            press: press.to_vec(),
+            pressed: Vec::new(),
+            stray: 0,
+            shown: None,
+            helpful,
+        }));
+        let told = Told { says_done: true, ..Told::default() };
+        let target = crate::fw_update::Target { device_id: "mix".into(), kind: DeviceKind::Mix, serial: "S".into(), firmware: firmware.into() };
+        let env = DriverEnv { work: Path::new("/nowhere"), kit: Path::new("/nowhere"), app: Path::new("/nowhere"), target: &target, seen: &There, writing: told.writing.clone() };
+        let mut s = Seamless { pace: QUICK, on_usb: || vec![4], record: None, by_hand: false };
+        let watched = stage.clone();
+        let mut running = move || {
+            let mut p = watched.lock().unwrap();
+            p.go();
+            p.now != "end"
+        };
+        let end = s.follow(&mut running, &mut Stage(stage.clone()), &env, &told, &mut None);
+        let p = stage.lock().unwrap();
+        End { end, pressed: p.pressed.clone(), stray: p.stray, asked: told.asked.load(Ordering::SeqCst) }
+    }
+    const OLD: &str = "1.2.0.83";
+
+    #[test]
+    fn every_order_of_the_questions_gets_to_the_update() {
+        let to_end = (BUSY, 300, "end");
+        let all: &[(&str, &'static str, &[(&'static str, u64, &'static str)], &[(&'static str, &'static str)], &[&str])] = &[
+            ("as it usually goes", D, &[to_end], &[(D, M), (M, F), (F, BUSY)], &[D, M, F]),
+            ("the note first, for long", M, &[(M, 900, D), to_end], &[(D, M_OVER_F), (M_OVER_F, F), (F, BUSY)], &[D, M_OVER_F, F]),
+            ("the update flashes by first", EARLY, &[(EARLY, 250, M), (M, 700, D), to_end], &[(D, M_OVER_F), (M_OVER_F, F), (F, BUSY)], &[D, M_OVER_F, F]),
+            ("the update covers the note", M, &[(M, 30, D), to_end], &[(D, F), (F, BUSY)], &[D, F]),
+            ("the note comes on top of the update", D, &[(F, 400, M_OVER_F), to_end], &[(D, F), (M_OVER_F, F), (F, BUSY)], &[D, M_OVER_F, F]),
+            ("no note at all", D, &[to_end], &[(D, F), (F, BUSY)], &[D, F]),
+            ("the first question twice", D, &[to_end], &[(D, "gap"), (D, M), (M, F), (F, BUSY)], &[D, M, F]),
+            ("the first question late", "empty", &[("empty", 2000, D), to_end], &[(D, M), (M, F), (F, BUSY)], &[D, M, F]),
+            ("a press that did nothing", M, &[(M, 40, D), to_end], &[(D, D), (D, M), (M, M), (M, F), (F, BUSY)], &[D, D, M, M, F]),
+        ];
+        for (name, start, later, press, pressed) in all {
+            let mut later = later.to_vec();
+            later.push(("gap", 200, D));
+            let e = play(start, &later, press, OLD, false);
+            assert_eq!(e.end, Ok(DriverEnd::Updated), "{name}");
+            let mut want = pressed.to_vec();
+            if *name == "the first question twice" {
+                want.insert(0, D);
+            }
+            assert_eq!((e.pressed, e.stray), (want, 0), "{name}");
+        }
+    }
+
+    #[test]
+    fn anything_else_stops_before_the_update() {
+        let all: &[(&str, &'static str, &[(&'static str, u64, &'static str)], &[(&'static str, &'static str)])] = &[
+            ("something new at once", NEW, &[], &[]),
+            ("something new after the first", D, &[], &[(D, NEW)]),
+            ("something new over the update", D, &[(F, 100, NEW)], &[(D, M), (M, F)]),
+            ("the update flashes by only", D, &[(F, 80, NEW)], &[(D, F)]),
+            ("the update without the first question", F, &[], &[]),
+            ("only the early one, which keeps its X", D, &[], &[(D, EARLY)]),
+            ("another device's", D, &[], &[(D, M), (M, OTHER)]),
+            ("the first question over and over", D, &[], &[]),
+        ];
+        for (name, start, later, press) in all {
+            let e = play(start, later, press, OLD, false);
+            assert_eq!(e.end, Err(Some(Fail::Changed)), "{name}");
+            assert!(!e.pressed.iter().any(|p| [F, OTHER, EARLY].contains(p)) && e.stray == 0, "{name}: {:?}", e.pressed);
+        }
+        let e = play(D, &[], &[(D, M), (M, "main window")], "99.0.0.0", false);
+        assert_eq!(e.end, Ok(DriverEnd::UpToDate));
+    }
+
+    #[test]
+    fn after_continue_lantern_presses_nothing_more() {
+        let before = [(D, M), (M, F)];
+        // Whatever comes then, known or not, is left to the person.
+        for then in [NEW, M, D, BUSY] {
+            let e = play(D, &[], &[before[0], before[1], (F, then)], OLD, false);
+            assert_eq!(e.end, Ok(DriverEnd::Updated), "{then}: once the person says so");
+            assert!(e.asked, "{then}");
+            assert_eq!((e.pressed, e.stray), (vec![D, M, F], 0), "{then}");
+        }
+        // Continue did nothing: Lantern doesn't press it again.
+        let e = play(D, &[], &before, OLD, false);
+        assert_eq!((e.pressed, e.asked), (vec![D, M, F], true));
+        // The person may, once.
+        let e = play(D, &[(BUSY, 5000, "end")], &before, OLD, true);
+        assert_eq!(e.pressed, vec![D, M, F, "the person"]);
+    }
 
     #[test]
     fn only_the_one_device_alone_will_do() {

@@ -226,6 +226,22 @@ fn places(p: &Picture, bright: &[i32], title: &Area) -> Vec<(i32, i32)> {
     found.into_iter().map(|(x, y, _)| (x, y)).collect()
 }
 
+/// A picture with these windows' words on it and nothing else.
+#[cfg(test)]
+pub(crate) fn drawn(windows: &[Window], moved: (usize, usize)) -> Picture {
+    let (width, height) = (crate::fw_seamless::SCREEN.0 as usize, crate::fw_seamless::SCREEN.1 as usize);
+    let mut p = Picture { width, height, rgb: vec![38; width * height * 3] };
+    for a in crate::fw_windows_known::KNOWN.iter().filter(|k| windows.contains(&k.window)).flat_map(|k| k.areas) {
+        for (y, row) in a.ink.iter().enumerate() {
+            for (x, _) in row.chars().flat_map(|c| (0..4).map(move |b| c.to_digit(16).unwrap() & (8 >> b) != 0)).enumerate().filter(|(_, ink)| *ink) {
+                let at = ((a.y + y + moved.1) * width + a.x + x + moved.0) * 3;
+                p.rgb[at..at + 3].fill(230);
+            }
+        }
+    }
+    p
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

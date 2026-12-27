@@ -310,9 +310,11 @@ impl Mixes {
             problem,
         };
         if crate::firmware_switch::device_in_firmware_mode() {
-            // Only look: a backup may want it. It's opened for good after.
-            self.later.insert(loc.clone(), (Instant::now(), 0));
-            return identify(loc, t).0;
+            // Only look: a backup may want it. It's opened for good after,
+            // once the system has let go of it again.
+            let info = identify(loc, t).0;
+            self.later.insert(loc.clone(), (Instant::now() + Duration::from_secs(1), 0));
+            return info;
         }
         if self.links.get(loc).is_some_and(|l| l.ended()) {
             self.links.remove(loc);
@@ -335,6 +337,10 @@ impl Mixes {
             }
             Err(e) => {
                 log::warn!("couldn't open the {} at {loc}: {e}", kind_of(t).label());
+                if matches!(e, BeacnError::Usb(UsbError::Busy)) {
+                    // Perhaps only for a moment, right after an update.
+                    self.later.insert(loc.clone(), (Instant::now() + Duration::from_secs(1), 1));
+                }
                 info("", "", Some(plain_problem(&e).to_string()))
             }
         }
