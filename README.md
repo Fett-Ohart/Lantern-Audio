@@ -413,19 +413,16 @@ you can look through and send if you like.
 
 ## Installing
 
-There is an **early test build**, not a finished release:
-[Lantern Audio 0.1.1 (early test build)](https://github.com/Fett-Ohart/Lantern-Audio/releases/tag/v0.1.1-early).
-Its Beacn features have only been tested on simulated devices; the next
-version, 0.9, has been tried with a real Beacn Mic (see
-[Known issues](#known-issues)).
-
-- .deb: [lantern-audio_0.1.1_amd64.deb](https://github.com/Fett-Ohart/Lantern-Audio/releases/download/v0.1.1-early/lantern-audio_0.1.1_amd64.deb)
-- AppImage: [Lantern_Audio-0.1.1-x86_64.AppImage](https://github.com/Fett-Ohart/Lantern-Audio/releases/download/v0.1.1-early/Lantern_Audio-0.1.1-x86_64.AppImage)
-- Checksums: [SHA256SUMS](https://github.com/Fett-Ohart/Lantern-Audio/releases/download/v0.1.1-early/SHA256SUMS)
+Download it from the
+[Releases page](https://github.com/Fett-Ohart/Lantern-Audio/releases/latest):
+the .deb for Linux Mint, Ubuntu and Debian, or the AppImage for most others.
+SHA256SUMS there has the checksums. What has been tried on real gear and what
+hasn't is under [Known issues](#known-issues).
 
 **The .deb** (Ubuntu 24.04, Linux Mint 22, Debian 13 or newer): double-click
 the file. Your software center opens; press Install and type your password.
-It sets up access to your Beacn gear for you.
+It sets up access to your Beacn gear for you. New versions then show up in
+your Update Manager.
 
 **The AppImage** (SteamOS and most other desktops): download the file, then
 right-click it and choose Properties. Under Permissions, tick "Allow
