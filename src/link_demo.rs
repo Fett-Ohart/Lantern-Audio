@@ -473,7 +473,7 @@ mod tests {
         let code = demo.other_asks_to_pair().unwrap();
         let s = wait_for(&demo, "the code to show", |s| s["other"]["state"] == "waiting");
         assert_eq!(s["other"]["code"], code.as_str());
-        assert_eq!(demo.enter_code("12"), Err(LinkError::WrongCode));
+        assert_eq!(demo.enter_code("12"), Err(LinkError::NotSixDigits));
         demo.enter_code(if code == "000000" { "111111" } else { "000000" }).unwrap();
         wait_for(&demo, "the wrong code note", |s| s["note"].as_str().unwrap().contains("doesn't match"));
         let code = demo.other_asks_to_pair().unwrap();

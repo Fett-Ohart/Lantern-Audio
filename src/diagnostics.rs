@@ -92,6 +92,11 @@ pub mod qobject {
         #[qinvokable]
         fn tell(self: &Diagnostics, title: &QString, text: &QString);
 
+        /// The same for a question: it stays until it's pressed or put
+        /// away. An empty title takes it away (cpp/waiting_notice.cpp).
+        #[qinvokable]
+        fn ask(self: &Diagnostics, title: &QString, text: &QString);
+
         /// Which tray icon the app uses: "own" (cpp/tray.cpp) or "qt".
         #[qinvokable]
         fn tray_kind(self: &Diagnostics) -> QString;
@@ -212,6 +217,12 @@ impl qobject::Diagnostics {
         // (tests/message_check.py).
         if std::env::var("LANTERN_SELFTEST").is_err() || std::env::var("LANTERN_MESSAGE_CHECK").is_ok() {
             crate::tell(&title.to_string(), &text.to_string());
+        }
+    }
+
+    pub fn ask(&self, title: &QString, text: &QString) {
+        if std::env::var("LANTERN_SELFTEST").is_err() || std::env::var("LANTERN_MESSAGE_CHECK").is_ok() {
+            crate::ask(&title.to_string(), &text.to_string());
         }
     }
 

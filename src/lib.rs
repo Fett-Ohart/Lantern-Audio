@@ -376,6 +376,12 @@ fn open_window() -> i32 {
     // nothing left to save by then.
     // The app object itself is never deleted, for the same reason.
     drop(engine);
+    if !selftest {
+        // Opened again from here on, it starts anew.
+        app_instance::let_go(&app_instance::socket_path());
+    }
+    // The way in through the home router goes with the app.
+    link_router::close_all();
     code
 }
 
@@ -394,6 +400,8 @@ unsafe extern "C" {
     fn lantern_tray_prepare() -> bool;
     fn lantern_tray_attach();
     fn lantern_tell(title_utf8: *const std::ffi::c_char, text_utf8: *const std::ffi::c_char);
+    /// cpp/waiting_notice.cpp
+    fn lantern_ask(title_utf8: *const std::ffi::c_char, text_utf8: *const std::ffi::c_char);
     fn lantern_tray_kind() -> *const std::ffi::c_char;
     fn lantern_tray_host() -> bool;
     fn lantern_session_ending() -> bool;
@@ -442,6 +450,14 @@ pub(crate) fn tell(title: &str, text: &str) {
     let (title, text) = (c(title), c(text));
     // SAFETY: both strings live past the call.
     unsafe { lantern_tell(title.as_ptr(), text.as_ptr()) }
+}
+
+/// The same for a question, which stays until it's answered or put away.
+pub(crate) fn ask(title: &str, text: &str) {
+    let c = |s: &str| std::ffi::CString::new(s.replace('\0', "")).unwrap_or_default();
+    let (title, text) = (c(title), c(text));
+    // SAFETY: both strings live past the call.
+    unsafe { lantern_ask(title.as_ptr(), text.as_ptr()) }
 }
 
 /// "own" when the app draws its tray icon itself (cpp/tray.cpp), else "qt".

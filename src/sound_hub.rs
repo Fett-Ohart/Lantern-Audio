@@ -254,8 +254,11 @@ pub mod qobject {
         #[qinvokable]
         fn move_app(self: Pin<&mut SoundHub>, id: i32, channel: i32) -> bool;
 
-        /// A channel that was away becomes a new one: the apps remembered
-        /// for the old one no longer go to it.
+        /// Whether an app is remembered for this channel.
+        #[qinvokable]
+        fn remembers(self: &SoundHub, channel: i32) -> bool;
+        /// A channel that was away or hidden becomes a new one: the apps
+        /// remembered for the old one no longer go to it.
         #[qinvokable]
         fn forget_apps_of(self: Pin<&mut SoundHub>, channel: i32);
 
@@ -554,6 +557,8 @@ fn inputs_json(g: &Graph, s: &SoundSaved) -> String {
     json!({ "list": list, "picked": picked }).to_string()
 }
 
+/// How long the sound system may take to write down that a mic was muted.
+const MUTE_SAVED: Duration = Duration::from_millis(1500);
 /// How long after a restart PipeWire is given to come back.
 const SETTLE: Duration = Duration::from_secs(15);
 
@@ -885,9 +890,11 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
     // The person's own default output, not put back yet (WirePlumber keeps
     // it, and it may still be starting), and the tries left.
     let mut defaults_later: Vec<(Change, u8)> = vec![];
-    // "Mute the mic", and whether it was just turned off (unmute once).
+    // "Mute the mic", and whether it was turned off and the mic still has to
+    // be unmuted (once).
     let mut mic_muted = false;
     let mut unmute = false;
+    let mut muted_at: Option<Instant> = None;
     // "Keep my mic's level".
     let mut mic_lock = None;
     let mut fade = false;
@@ -988,7 +995,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                 }
                 rate = r;
                 mic_pick = mic_from;
-                unmute |= mic_muted && !m;
+                unmute = !m && (unmute || mic_muted);
                 mic_muted = m;
                 want = Some((*mixer, listen, apps, port));
             }
@@ -1010,7 +1017,12 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                     undone = true;
                     problem = Some(NO_ROOM.to_string());
                 }
-                match tools.restart() {
+                // The sound system writes a mute down about a second after it
+                // was set, and what isn't written comes back open.
+                if let Some(t) = muted_at.filter(|_| mic_muted && !selftest()) {
+                    std::thread::sleep(MUTE_SAVED.saturating_sub(t.elapsed()));
+                }
+                match if mic_muted { tools.restart_muted() } else { tools.restart() } {
                     Ok(()) => {
                         restarted = true;
                         restarted_at = Some(Instant::now());
@@ -1025,7 +1037,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                 }
                 // (Looked at sooner while the mic is muted: it comes back
                 // live after a restart until it's muted again.)
-                std::thread::sleep(Duration::from_millis(if selftest() { 50 } else if mic_muted { 300 } else { 1500 }));
+                std::thread::sleep(Duration::from_millis(if selftest() { 50 } else if mic_muted { 100 } else { 1500 }));
                 moved.clear();
                 timed_out.clear();
             }
@@ -1054,7 +1066,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                 every = every.max(Duration::from_secs(1));
                 if settling || rescue.trying() {
                     // Still coming back from the restart: look again soon.
-                    every = Duration::from_secs(1);
+                    every = if mic_muted { Duration::from_millis(200) } else { Duration::from_secs(1) };
                 }
                 report(Report { graph: None, problem: problem.take(), restarted: std::mem::take(&mut restarted), settling: settling || rescue.trying(), rate_given_up: rate_hold.given_up(), undone: std::mem::take(&mut undone) });
                 continue;
@@ -1139,7 +1151,13 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             10
         }) };
         // The mic's mute holds whether or not Lantern's devices are on.
-        let mut changes = sg::plan_mic_mute(&graph, mic_muted, std::mem::take(&mut unmute));
+        let mut changes = sg::plan_mic_mute(&graph, mic_muted, unmute);
+        // (Kept until there's a mic: one that's away now may come back as it
+        // was, muted.)
+        unmute &= mic_away;
+        if mic_muted && !changes.is_empty() {
+            muted_at = Some(Instant::now());
+        }
         changes.extend(level_lock.plan(&graph, mic_lock.as_ref()));
         // The sample rate holds whether or not Lantern's devices are on: a
         // Studio's second port needs 96 kHz either way.
@@ -1813,6 +1831,7 @@ impl qobject::SoundHub {
             return;
         }
         let went: Vec<usize> = (1..pw_config::CHANNELS.len()).filter(|i| m.gone[i + 1] && !self.rust().saved.mixer.gone[i + 1]).collect();
+        let back = !m.gone[SYSTEM + 1] && self.rust().saved.mixer.gone[SYSTEM + 1] && self.rust().saved.outputs_wait && *self.enabled();
         let surround_went = self.rust().saved.mixer.fx.surround && !m.fx.surround && self.rust().graph.by_name(&pw_config::surround_node()).is_some();
         self.as_mut().rs().saved.mixer = m;
         self.as_mut().rs().saved.keep_ways();
@@ -1832,6 +1851,9 @@ impl qobject::SoundHub {
         }
         self.as_mut().send(job);
         self.as_mut().let_go(&went, to);
+        if back {
+            self.as_mut().set_default_outputs_by_user(true);
+        }
         if surround_went {
             self.let_go_of_surround(surround_to);
         }
@@ -1866,6 +1888,8 @@ impl qobject::SoundHub {
         let ours = went.contains(&SYSTEM) && self.rust().saved.default_outputs;
         if ours {
             self.as_mut().set_default_outputs_by_user(false);
+            self.as_mut().rs().saved.outputs_wait = true;
+            self.save();
         }
         let g = &self.rust().graph;
         let mut changes = Vec::new();
@@ -1897,6 +1921,7 @@ impl qobject::SoundHub {
             let saved = &mut self.as_mut().rs().saved;
             saved.fx_kept.clear();
             saved.keep_ways();
+            saved.outputs_wait = false;
             self.save();
         }
         if on && !*self.enabled() && !self.rust().graph.has_lantern() {
@@ -2130,6 +2155,10 @@ impl qobject::SoundHub {
         let g = &self.rust().graph;
         let binary = g.apps().iter().find(|a| a.app == name).map(|a| a.binary.clone()).unwrap_or_default();
         crate::app_sort::channel_for(&name, &binary).map_or(-1, |c| c as i32 + 1)
+    }
+
+    pub fn remembers(&self, channel: i32) -> bool {
+        self.rust().saved.apps.values().any(|c| *c as i32 + 1 == channel)
     }
 
     pub fn forget_apps_of(mut self: Pin<&mut Self>, channel: i32) {
@@ -2470,6 +2499,7 @@ impl qobject::SoundHub {
     }
 
     pub fn set_default_outputs_by_user(mut self: Pin<&mut Self>, on: bool) {
+        self.as_mut().rs().saved.outputs_wait = false;
         if on == self.rust().saved.default_outputs {
             self.as_mut().set_default_outputs(on);
             return;
@@ -2829,6 +2859,62 @@ mod tests {
         assert!(wait_for(&reports, |r| mic(r) == Some(true)), "muted even with Lantern's devices off");
         jobs.send(sync(false)).unwrap();
         assert!(wait_for(&reports, |r| mic(r) == Some(false)), "unmuted when turned off");
+    }
+
+    /// A PipeWire whose mic comes back open after a restart, and once more a
+    /// little later, as when the sound system sets it up in steps.
+    struct ComesBackOpen {
+        p: Pretend,
+        open_at: Vec<std::time::Instant>,
+        heard: std::sync::Arc<std::sync::Mutex<std::time::Duration>>,
+        since: Option<std::time::Instant>,
+    }
+    impl ComesBackOpen {
+        fn mic(&mut self) -> Option<sg::Node> {
+            sg::beacn_mics(&sg::parse(&self.p.dump().ok()?)).next().cloned()
+        }
+        fn open(&mut self) {
+            let id = self.mic().unwrap().id;
+            self.p.apply(&sg::Change::SourceMute { id, on: false }).unwrap();
+            self.since = Some(std::time::Instant::now());
+        }
+    }
+    impl Tools for ComesBackOpen {
+        fn extras(&mut self, _: &crate::fx::Orders) -> Result<(), String> {
+            Ok(())
+        }
+        fn dump(&mut self) -> Result<String, String> {
+            if self.open_at.first().is_some_and(|t| *t <= std::time::Instant::now()) {
+                self.open_at.remove(0);
+                self.open();
+            }
+            self.p.dump()
+        }
+        fn apply(&mut self, c: &crate::sound_graph::Change) -> Result<(), String> {
+            if let (sg::Change::SourceMute { on: true, .. }, Some(t)) = (c, self.since.take()) {
+                *self.heard.lock().unwrap() += t.elapsed();
+            }
+            self.p.apply(c)
+        }
+        fn restart(&mut self) -> Result<(), String> {
+            self.p.restart()?;
+            self.open();
+            self.open_at = vec![std::time::Instant::now() + std::time::Duration::from_millis(150)];
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_muted_mic_that_comes_back_open_after_a_restart_is_muted_at_once() {
+        let heard = std::sync::Arc::new(std::sync::Mutex::new(std::time::Duration::ZERO));
+        let (jobs, reports) = run_worker(Box::new(ComesBackOpen { p: Pretend::new(None), open_at: vec![], heard: heard.clone(), since: None }));
+        let mic = |r: &super::Report| r.graph.as_ref().and_then(|g| g.beacn_mic()).and_then(|n| n.muted);
+        jobs.send(sync(true)).unwrap();
+        assert!(wait_for(&reports, |r| mic(r) == Some(true)));
+        jobs.send(super::Job::Restart).unwrap();
+        assert!(wait_for(&reports, |r| r.restarted && mic(r) == Some(true)), "muted by the first look");
+        let open = *heard.lock().unwrap();
+        assert!(open > std::time::Duration::ZERO && open < std::time::Duration::from_millis(150), "open for {open:?} in all");
     }
 
     #[test]

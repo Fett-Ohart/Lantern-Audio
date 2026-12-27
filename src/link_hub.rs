@@ -31,6 +31,7 @@ pub mod qobject {
         /// A privacy-safe bug report when Link couldn't start (empty if it did).
         #[qproperty(QString, net_report)]
         #[qproperty(bool, live_running)]
+        #[qproperty(bool, live_port_taken)]
         // The folder picked for files from other PCs ("" for the usual one),
         // and the place they go to in words.
         #[qproperty(QString, files_folder)]
@@ -378,6 +379,8 @@ pub struct LinkHubRust {
     /// Self-test only: a pretend home router.
     test_router: Option<fake::FakeRouter>,
     live_running: bool,
+    /// Link couldn't start because another program has its port.
+    live_port_taken: bool,
     files_folder: QString,
     files_where: QString,
     live_json: QString,
@@ -652,6 +655,7 @@ impl qobject::LinkHub {
         if self.rust().live.is_some() {
             return true;
         }
+        self.as_mut().set_live_port_taken(false);
         // A report left from an earlier try (or the test listener) isn't
         // about this start.
         self.as_mut().set_net_report(QString::default());
@@ -699,6 +703,7 @@ impl qobject::LinkHub {
                 // Only fixed words go in the report: no addresses or names.
                 let kind = if e.plain().contains("in use") { "Link's network port was already in use" } else { "Link couldn't open its network port" };
                 self.as_mut().set_net_report(QString::from(&crate::link_net::failure_report("starting Link at home", kind, None)));
+                self.as_mut().set_live_port_taken(e.plain().contains("in use"));
                 self.set_live_error(QString::from(&crate::lang::t(&e.plain())));
                 false
             }

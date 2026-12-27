@@ -12,15 +12,14 @@ Item {
     property bool demo: false
 
     // ---- Lanterns --------------------------------------------------------
-    // The channels apps can play into, in the person's own order. The two
-    // extra ones only show once they're in use.
+    // The channels apps can play into, in the person's own order.
     readonly property var order: MixState.order.filter((i) => i > 1)
     readonly property var factory: MixState.factory
     // Counts changes of the mixer, for bindings that read it.
     property int seen: 0
     Connections { target: MixState.chans; function onDataChanged() { m.seen++ } }
     Connections { target: MixState.routes; function onDataChanged() { m.seen++ } }
-    Connections { target: MixState; function onQuietChanged() { m.seen++ } function onGoneChanged() { m.seen++ } }
+    Connections { target: MixState; function onQuietChanged() { m.seen++ } function onGoneChanged() { m.seen++ } function onHiddenChanged() { m.seen++ } function onFineChanged() { m.seen++ } }
 
     // "System" says little to most people. The others keep the name they
     // have, which is also the one other programs show.
@@ -32,18 +31,20 @@ Item {
     // Kept as text first: the list of apps comes in anew several times a
     // second, and a new array each time would build every lantern again,
     // under the hand that is moving it.
-    readonly property string lanternList: ({ n: seen, v: order.filter((i) => !MixState.gone[i] && (i < 7 || MixState.inputOf(i) !== "" || (MixState.surround && MixState.surroundAt === i) || apps.some((a) => a.channel === i) || MixState.chans.get(i).name !== factory[i])).join() }).v
+    readonly property string lanternList: ({ n: seen, v: order.filter((i) => !MixState.gone[i] && !MixState.hidden[i]).join() }).v
     readonly property var lanterns: lanternList === "" ? [] : lanternList.split(",").map(Number)
     readonly property string placeList: ({ n: seen, v: JSON.stringify(order.filter((i) => !MixState.gone[i]).map((i) => ({ i: i, name: nameOf(i) }))) }).v
     readonly property var places: JSON.parse(placeList)
 
     // (Advanced can also mute a channel for the Stream mix alone.)
     function hears(i, who) { return MixState.routed(who === "you" ? 0 : 1, i) && !MixState.mutedIn(i, who) && (who === "you" || !MixState.isQuiet(i, 1)) }
+    // Or only in voice chat or a recording (ticked so in Advanced).
+    function elsewhere(i) { return [2, 3, 4].some((r) => MixState.routed(r, i) && !MixState.mutedIn(i, "stream") && !MixState.isQuiet(i, Math.min(r, 3))) }
     function look(i) {
         const c = MixState.chans.get(i), you = hears(i, "you"), stream = hears(i, "stream")
-        return { name: nameOf(i), value: c.you, you: you, stream: stream, muted: !you && !stream, alone: !c.linked }
+        return { name: nameOf(i), value: c.you, you: you, stream: stream, muted: !you && !stream && !elsewhere(i), alone: !c.linked }
     }
-    function setVolume(i, v) { MixState.setLevel(i, "you", v) }
+    function setVolume(i, v) { MixState.stopGlide(i); MixState.setLevel(i, "you", v) }
     function setHears(i, who, on) {
         if (hears(i, who) === on) return
         if (on) MixState.setRouted(who === "you" ? 0 : 1, i, true)
@@ -56,9 +57,9 @@ Item {
     // "Mute" is for everyone, and pressing it again puts back just what was
     // heard before.
     function flipMute(i) {
-        if (hears(i, "you") || hears(i, "stream")) { if (!MixState.isQuiet(i, 0)) MixState.setQuiet(i, 0, true); return }
+        if (hears(i, "you") || hears(i, "stream") || elsewhere(i)) { if (!MixState.isQuiet(i, 0)) MixState.setQuiet(i, 0, true); return }
         if (MixState.isQuiet(i, 0)) MixState.setQuiet(i, 0, false)
-        if (!hears(i, "you") && !hears(i, "stream")) setHears(i, "you", true)
+        if (!hears(i, "you") && !hears(i, "stream") && !elsewhere(i)) setHears(i, "you", true)
     }
 
     // ---- Apps ------------------------------------------------------------
@@ -81,6 +82,17 @@ Item {
     property var held: ({})
     Timer { id: letGo; interval: 1500; onTriggered: m.held = ({}) }
     readonly property var apps: heardApps.map((a) => held[a.key] === undefined ? a : Object.assign({}, a, { level: held[a.key].at }))
+    // Hidden channels something plays in, for the line that says so. As text
+    // first, for the same reason as above: [{i, name, what}].
+    readonly property string busyHidden: ({ n: seen, v: JSON.stringify(order.filter((i) => MixState.hidden[i] && !MixState.gone[i] && !MixState.fine[i]).map((i) => {
+        return { i: i, name: nameOf(i), what: apps.filter((a) => a.channel === i).map((a) => a.name).concat(besides(i)).join(", ") }
+    }).filter((h) => h.what !== "")) }).v
+    // What plays in a channel besides apps: an input, the second port.
+    function besides(i) {
+        const input = MixState.inputOf(i), from = input === "" ? null : MixState.inputs.list.find((x) => x.name === input)
+        return (from ? [from.label] : []).concat(MixState.portHere && MixState.portIn === i ? [qsTr("The PC on the second USB port")] : [])
+    }
+    readonly property var hiddenOnes: JSON.parse(busyHidden)
     readonly property var homeless: apps.filter((a) => a.channel === 0)
     // How loud an app is right now: its loudest sound's.
     function heard(app) { return app.ids.reduce((l, id) => Math.max(l, MixState.appLevel(id)), 0) }
@@ -97,20 +109,23 @@ Item {
         if (demo) change(app, { level: v })
         else app.ids.forEach((id, k) => SoundHub.set_app_level(id, from.top > 0 && k < from.levels.length ? Math.min(1, from.levels[k] * v / from.top) : v))
     }
-    // Which of an app's sounds were muted here: only those come back.
-    property var hushed: ({})
+    // Which of an app's sounds were muted already when it was muted here:
+    // those stay so. (Ones that started meanwhile come back: the sound
+    // system starts them muted, as the app was.)
+    property var kept: ({})
     function setAppMuted(app, on) {
         if (demo) { change(app, { muted: on }); return }
-        const mine = hushed[app.name] || []
-        if (on) hushed[app.name] = app.ids.filter((id, k) => !app.mutes[k])
-        else delete hushed[app.name]
-        const some = !on && app.ids.some((id) => mine.indexOf(id) >= 0)
-        app.ids.forEach((id) => { if (on || !some || mine.indexOf(id) >= 0) SoundHub.set_app_mute(id, on) })
+        const were = on ? [] : kept[app.name] || []
+        if (on) kept[app.name] = app.ids.filter((id, k) => app.mutes[k])
+        else delete kept[app.name]
+        const all = app.ids.every((id) => were.indexOf(id) >= 0)
+        app.ids.forEach((id) => { if (on || all || were.indexOf(id) < 0) SoundHub.set_app_mute(id, on) })
     }
     function moveApp(app, i) {
         if (i === app.channel) return
         if (demo) change(app, { channel: i })
         else app.ids.forEach((id) => SoundHub.move_app(id, i))
+        MixState.show(i)
     }
 
     // ---- What you listen on ----------------------------------------------

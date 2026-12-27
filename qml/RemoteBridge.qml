@@ -15,6 +15,7 @@ Item {
     property var mixBridge: null
     property var micState: null        // the tray's EasyMicState
     signal showWindow()
+    signal tell(string title, string text)   // as a message on the desktop
     visible: false
 
     // A channel by its name on the mixer (any capitals), or by number. The
@@ -56,6 +57,17 @@ Item {
         // a little at a time, as a profile's levels do.
         if (!heard && !MixState.mutedIn(i, "you")) gently()
         return true
+    }
+    // The mixer keeps a mute while Lantern's channels are off, but nobody
+    // hears a difference then. For the mic that matters most.
+    function channelsOff(i) {
+        if (i === 1 && MixState.mutedIn(1, "stream") && DeviceHub.real_mic_mute === 0)
+            tell(qsTr("Your mic can still be heard"), qsTr("It's muted in Lantern's mixer, but Lantern's channels aren't on right now. Use “Mute my mic” instead."))
+        return " Kept in the mixer, but Lantern Audio's channels aren't on right now, so nothing sounds different yet." + (i === 1 ? " To mute the mic itself: lantern-audio do mic mute" : "")
+    }
+    function micStillMuted() {
+        tell(qsTr("Your mic is still muted"), qsTr("“Mute my mic” is on, so nobody hears you."))
+        return " Your mic itself is still muted. To unmute it: lantern-audio do mic unmute"
     }
     function gently() {
         MixState.sender.stop()
@@ -122,7 +134,16 @@ Item {
     // phantom power asks first (DeviceHub sees to both). The one that's on
     // already is put on again too, as the menu does: after a wake that's
     // how the person gets back what a device forgot.
-    function loadProfile(name) { return DeviceHub.switch_profile(name) }
+    // One that opens a muted mic says so on the desktop: the window's own
+    // note isn't seen while it's closed or behind a game. Gives the answer
+    // for whoever asked.
+    function loadProfile(name, said) {
+        const muted = DeviceHub.real_mic_mute === 1
+        if (!DeviceHub.switch_profile(name)) return "no That profile couldn't be switched to right now."
+        if (!muted || DeviceHub.real_mic_mute !== 0) return said
+        tell(qsTr("Your mic is on now"), qsTr("It was muted, but the profile %1 has it on.").arg(name))
+        return said + (said === "ok" ? " " : ". ") + "Your mic is on now. It was muted, but this profile has it on."
+    }
 
     Timer { id: unbleep; interval: 1000; onTriggered: SoundHub.bleep(2, false) }
     // Gives "ok", "ok <text>" or "no <why>".
@@ -181,7 +202,7 @@ Item {
         if (a.do === "swap") return MixState.swapListening(bridge.demo) ? "ok" : "no There's no second listening device to swap to."
         if (a.do === "profile") {
             if (JSON.parse(DeviceHub.profiles_json || "[]").indexOf(a.name) < 0) return "no There's no profile called " + a.name + "."
-            return loadProfile(a.name) ? "ok" : "no That profile couldn't be switched to right now."
+            return loadProfile(a.name, "ok")
         }
         // By its place in the list of profiles, or the one after this one
         // (passing over "On device" ones kept from a device: going round
@@ -192,7 +213,7 @@ Item {
                 return "no There's no profile " + a.place + ": your list has " + names.length + "."
             const name = a.do === "profileat" ? names[a.place - 1] : DeviceHub.next_profile()
             if (name === "") return "no There's no other profile to go to."
-            return loadProfile(name) ? "ok " + name : "no That profile couldn't be switched to right now."
+            return loadProfile(name, "ok " + name)
         }
         const i = channel(a.channel)
         if (i < 0) return noChannel(a.channel)
@@ -200,9 +221,12 @@ Item {
             if (!mute(i, a.how, a.mix)) return "no Main Out mutes everywhere, in Your mix or on the stream only."
             // "Unmute" everywhere goes back to how it was before, so a mute
             // made by hand in one mix stays. Say so.
-            if (a.how !== "unmute" || a.mix !== "all") return "ok"
+            const off = (!bridge.demo && SoundHub.state !== "on" ? channelsOff(i) : "")
+                // Its own mute is another one, and stays.
+                + (i === 1 && a.how !== "mute" && DeviceHub.real_mic_mute === 1 && !bridge.demo ? micStillMuted() : "")
+            if (a.how !== "unmute" || a.mix !== "all") return "ok" + off
             const you = MixState.mutedIn(i, "you"), stream = MixState.mutedIn(i, "stream")
-            return you ? "ok Still muted in Your mix. Add \"you\" to unmute it there." : stream ? "ok Still muted on the stream. Add \"stream\" to unmute it there." : "ok"
+            return (you ? "ok Still muted in Your mix. Add \"you\" to unmute it there." : stream ? "ok Still muted on the stream. Add \"stream\" to unmute it there." : "ok") + off
         }
         if (a.do === "volume") {
             const c = MixState.chans.get(i)

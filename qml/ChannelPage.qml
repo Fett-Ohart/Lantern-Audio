@@ -33,7 +33,7 @@ Flickable {
         Column {
             x: 8; y: 8; spacing: 2
             Repeater {
-                model: MixState.shown
+                model: MixState.order.filter((i) => !MixState.gone[i])
                 Rectangle {
                     id: row
                     required property int modelData
@@ -201,7 +201,7 @@ Flickable {
                     visible: page.sel > 1; spacing: 10
                     PillButton { objectName: "removechannel"; visible: !leak.visible; text: qsTr("Remove this channel"); onClicked: { leak.into = MixState.leaksInto([page.sel]); if (leak.into < 0) MixState.setGone(page.sel, true); else leak.askedFor = page.sel } }
                     Info { name: "removechannel"; anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("Takes the channel off the mixer and out of your computer's sound settings. It goes silent at once, and its apps move to your System channel, coming up slowly. Its settings are kept: \"Add a channel\" on the Mixer page brings it back. Removing System also turns off using it as your default output. Experimental: only tried on a test sound system so far.") }
+                        text: qsTr("Takes the channel off the mixer and out of your computer's sound settings. It goes silent at once, and its apps move to your System channel (or another one, if System is gone), coming up slowly. Its settings are kept: \"Add a channel\" on the Mixer page brings it back. Removing System also turns off using it as your default output. Experimental: only tried on a test sound system so far.") }
                     Exp { objectName: "exp:channels" }
                 }
                 // Asked first when others would hear its apps then.

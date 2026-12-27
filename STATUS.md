@@ -3,10 +3,11 @@
 Written December 26, 2026, for 1.0. A short note for picking the work back up. The
 [README](README.md) has the full picture.
 
-**The Beacn Mic is the only device tried for real so far** (December 25, 2026,
-one Mic on one Linux Mint PC, firmware 1.2.0.177 and 1.3.2.199, with the
-`mic-test-6` build and the 0.9 test builds). Everything not listed under "On
-a real Mic" below passes its tests on simulated devices and a test sound
+**The Beacn Mic and the Beacn Mix are the only devices tried for real so far**
+(December 25 and 26, 2026, one Mic and one Mix on one Linux Mint PC, Mic
+firmware 1.2.0.177 and 1.3.2.199, Mix firmware 1.2.0.83, with the
+`mic-test-6`, 0.9 and 1.0 test builds). Everything not listed under "On
+a real Mic" or "On a real Mix" below passes its tests on simulated devices and a test sound
 system only.
 
 ## Which branch is what
@@ -34,12 +35,18 @@ On a real Mic:
   and the instant replay, on one Linux Mint PC
 - Lantern Link both ways at once with a Windows laptop, 15 to 28 ms
 
+On a real Mix:
+
+- The screen with four channels, their levels, mutes and meters
+- Turning and pressing the knobs, seen in the window at once, and the other way
+  round
+
 On simulated devices:
 
 - Finding devices, reading and changing Mic and Studio settings, profiles and
   backups
 - The mixer, who hears what, sound devices and meters through PipeWire
-- Mix and Mix Create knobs, buttons, screens and lights
+- Mix Create knobs, buttons, screen and lights
 - The Studio's second USB port and the 48/96 kHz setting
 - Mic extras: ear tuning, hearing warnings, profile snapshots
 - Sound from another PC played where you listen, a guard against sudden very
@@ -111,7 +118,7 @@ Still open everywhere:
 ## What's next
 
 1. Try this build on the real Mic: unplugging while in use, and sleep.
-2. Test the knobs, buttons and screen on a real Mix.
+2. A longer try of a real Mix: sleep, unplugging in use, holding a knob.
 3. Find out whether Beacn's app sees a real device through the updater's helper.
 4. Sending files between two real PCs, and video on a real graphics card.
 5. Find someone with a Studio and someone with a Mix Create to test.

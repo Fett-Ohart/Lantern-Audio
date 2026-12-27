@@ -68,9 +68,9 @@ Flickable {
             Column {
                 width: page.roomy ? parent.width - link.width - parent.spacing : parent.width
                 EasyText { text: qsTr("Other PCs"); size: 26; font.weight: Font.ExtraBold; Accessible.role: Accessible.Heading; Accessible.name: text }
-                EasyText { width: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim; text: qsTr("Share sound with another PC of yours, like the one you stream from. No extra cables.") }
+                EasyText { width: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim; text: qsTr("Share sound, your screen and files with another PC of yours. No extra cables.") }
             }
-            EasySwitch { id: link; objectName: "easypcs:on"; width: implicitWidth; text: qsTr("Link my PCs"); checked: page.on; onToggled: (v) => page.turn(v) }
+            EasySwitch { id: link; objectName: "easypcs:on"; width: implicitWidth; text: qsTr("Link my PCs"); checked: page.on || (!page.demo && LinkHub.home_wanted && LinkHub.live_port_taken); onToggled: (v) => page.turn(v) }
         }
 
         EasyCard {
@@ -100,7 +100,7 @@ Flickable {
                     EasyText { width: parent.width - Look.px(42); wrapMode: Text.WordWrap; text: how.modelData; anchors.verticalCenter: parent.verticalCenter }
                 }
             }
-            EasyButton { objectName: "easypcs:turnon"; visible: !page.on; kind: "main"; text: qsTr("Link my PCs"); onClicked: page.turn(true) }
+            EasyButton { objectName: "easypcs:turnon"; visible: !link.checked; kind: "main"; text: qsTr("Link my PCs"); onClicked: page.turn(true) }
             EasyButton { objectName: "easypcs:again"; visible: page.on; text: qsTr("Look again"); onClicked: LinkHub.live_find_now() }
         }
 
@@ -152,12 +152,13 @@ Flickable {
                             EasyText { anchors.centerIn: parent; text: digit.modelData; size: 26; strong: true } }
                     }
                 }
+                EasyButton { objectName: "easypc:stopcode"; visible: card.p.state === "showing"; text: qsTr("Not now"); onClicked: LinkHub.live_turn_down(card.p.id) }
                 Flow {
                     visible: card.p.state === "waiting"; width: parent.width; spacing: Look.px(10)
                     EasyField { id: code; objectName: "easypc:typed"; width: Look.px(170); size: 20; maximumLength: 7; placeholderText: "123 456"; Accessible.name: qsTr("The code from the other PC")
                         inputMethodHints: Qt.ImhDigitsOnly; validator: RegularExpressionValidator { regularExpression: /[0-9 -]{0,7}/ }
                         onAccepted: go.clicked() }
-                    EasyButton { id: go; objectName: "easypc:go"; height: code.height; kind: "main"; text: qsTr("Link them"); onClicked: { LinkHub.live_enter_code(card.p.id, code.text); code.text = "" } }
+                    EasyButton { id: go; objectName: "easypc:go"; height: code.height; kind: "main"; text: qsTr("Link them"); onClicked: { const six = code.text.replace(/[^0-9]/g, "").length === 6; LinkHub.live_enter_code(card.p.id, code.text); if (six) code.text = "" } }
                     EasyButton { objectName: "easypc:notnow"; height: code.height; text: qsTr("Not now"); onClicked: { LinkHub.live_turn_down(card.p.id); code.text = "" } }
                 }
                 EasyButton {
@@ -199,7 +200,7 @@ Flickable {
                     }
                 }
                 EasyText { objectName: "easypc:nohere"; visible: card.p.saved && page.receives(card.p) && !card.p.hear; width: parent.width; wrapMode: Text.WordWrap; size: 14; color: Look.c.dim; text: qsTr("Its sound comes in for apps like OBS only. That was picked in Advanced.") }
-                EasyText { objectName: "easypc:onlysend"; visible: card.p.state === "paired" && card.p.here && page.sends(card.p) && card.p.theyPlay === false; width: parent.width; wrapMode: Text.WordWrap; size: 14; color: Look.c.dim; text: qsTr("It doesn't play your sound yet. Turn on “Play its sound here” on that PC.") }
+                EasyText { objectName: "easypc:onlysend"; visible: card.p.state === "paired" && card.p.here && page.sends(card.p) && card.p.theyPlay === false; width: parent.width; wrapMode: Text.WordWrap; size: 14; color: Look.c.dim; text: qsTr("It doesn't play your sound yet. On that PC, turn on “Play its sound here”, or in the Lantern Link app pick “Receives from it” or “Both” and check it isn't paused.") }
                 Column {
                     visible: card.p.tooLoud === true; width: parent.width; spacing: Look.px(8)
                     EasyText { width: parent.width; wrapMode: Text.WordWrap; color: Look.c.bad; strong: true; text: qsTr("Its sound got much too loud, so Lantern stopped it to protect your ears.") }
@@ -229,7 +230,7 @@ Flickable {
             EasyText { visible: (page.l.note || "") !== ""; width: parent.width; wrapMode: Text.WordWrap; text: page.l.note || "" }
             EasyButton { objectName: "easypcs:newcode"; visible: !!page.l.retry; kind: "main"; text: qsTr("New code"); onClicked: LinkHub.live_pair(page.l.retry) }
             EasyText { visible: page.l.otherVersion === true; width: parent.width; wrapMode: Text.WordWrap; text: qsTr("Another PC here has a different version of Lantern. Update Lantern on both PCs, then they can link.") }
-            EasyText { visible: (page.l.mixTrouble || "") !== ""; width: parent.width; wrapMode: Text.WordWrap; text: SoundHub.enabled ? qsTr("Your sound can't be sent just yet. Lantern tries again in a moment.") : qsTr("To send your sound, Lantern has to look after it first: turn that on on the Sound page.") }
+            EasyText { visible: (page.l.mixTrouble || "") !== ""; width: parent.width; wrapMode: Text.WordWrap; text: SoundHub.enabled ? qsTr("Your sound can't be sent just yet. Lantern tries again in a moment.") : qsTr("To send your sound, Lantern has to look after it first. You can turn that on from the Sound page.") }
         }
 
         EasyCard {

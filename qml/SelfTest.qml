@@ -283,10 +283,15 @@ Item {
             check("the swap button swaps them back", MixState.demoListen === 0)
         })
         step("which channels are on the knobs", function () {
-            find("deckdown:0").clicked()
-            check("a channel can be moved down", MixState.deck[0] === 1 && MixState.deck[1] === 0, JSON.stringify(MixState.deck))
+            const first = MixState.deck.slice(0, 2)
+            find("deckdown:" + first[0]).clicked()
+            check("a channel can be moved down", MixState.deck[0] === first[1] && MixState.deck[1] === first[0], JSON.stringify(MixState.deck))
             find("deckon:0").toggled(false)
             check("a channel can be taken off the knobs", MixState.deck.indexOf(0) < 0, JSON.stringify(MixState.deck))
+            const was = MixState.deck, locks = MixState.deckLock
+            find("deckrow").clicked()
+            check("and all go back to the Mixer page's order", MixState.deckAsRow && MixState.knobs.slice(0, MixState.shown.length).join() === MixState.shown.join() && !find("deckrow").enabled, MixState.knobs)
+            MixState.deck = was; MixState.deckLock = locks
         })
         // The deck hears about it at the end of the turn, all changes at once.
         step("locked channels", function () {
@@ -403,6 +408,8 @@ Item {
             wait()
             step("page " + p + " with only a Mix", function () {
                 check("page " + p + " opens with only a Mix", win.page === p && shown(pageItem(p)) && DeviceHub.current_kind === "mix")
+                if (p === 1)
+                    check("a real Mix isn't called experimental", shown(find("mixpanel")) && !shown(find("mixexperimental")))
             })
             shot("only-mix-page" + p)
             step("", function () { DeviceHub.sim_unplug(st.simMix) })
@@ -474,7 +481,8 @@ Item {
     // window.rs looks that the program is really gone. `how` is "close" (the
     // window's X) or "quit" (the tray's Quit).
     function endingSteps(how) {
-        step("", function () { win.setDemo(false); LinkHub.live_start(); LinkHub.live_test_partner(true) })
+        // (The question is pressed on the pretend desktop, tests/message_check.py.)
+        step("", function () { win.setDemo(false); diagnostics.ask("Stream PC wants to send you \"b.jpg\"", "Yes or <i>no</i>?"); LinkHub.live_start(); LinkHub.live_test_partner(true) })
         waitFor("the other PC is found", function () { LinkHub.live_refresh(); return pc() !== undefined })
         step("", function () { st.pairCode = LinkHub.live_test_partner_asks() })
         waitFor("it asks to pair", function () { LinkHub.live_refresh(); return pc().state === "waiting" })
@@ -486,6 +494,8 @@ Item {
         waitFor("its picture is open here", function () { LinkHub.live_refresh(); return videoWindow() !== null && videoWindow().visible && videoWindow().pictureW > 0 }, function () { return LinkHub.live_json }, 100)
         step("", function () {
             // How it arrives is looked at by tests/message_check.py.
+            say("SELFTEST PAGE " + (win.simple ? "simple " + win.easyPage : win.page))
+            diagnostics.ask("Stream PC wants to send you \"c.jpg\"", "Yes?")
             diagnostics.tell("Stream PC wants to send you \"a photo & more.jpg\"", "In \"Tom & <b>Jerry</b>\".")
             settings.close_action = "quit"
             say("SELFTEST ENDING " + how)
@@ -499,6 +509,14 @@ Item {
         step("a new person starts small", function () {
             check("a new person's mixer has four channels", MixState.shown.join() === "0,6,1,5" && MixState.knobs.join() === "0,6,1,5", MixState.shown + " / " + MixState.knobs)
             check("and room for more", MixState.spare === 5)
+            MixState.gone = MixState.gone.map((g, i) => g && i !== 3); MixState.hidden = MixState.hidden.map((h, i) => i === 3)
+            check("a hidden one isn't in the row but still there", MixState.shown.length === 4 && MixState.here.indexOf(3) > 0 && MixState.places.some((p) => p.i === 3) && !shown(find("strip:3")), MixState.shown)
+            check("what's saved says so", MixState.snapshot().hidden[3] === true)
+            { const was = MixState.deck.slice(), row = MixState.order.slice()
+              MixState.deck = MixState.shown.concat([3]); MixState.placeChannel(5, 1); check("the knobs go along with one hidden", MixState.knobs.filter((c) => c !== 3).join() === MixState.shown.join(), MixState.knobs + " " + MixState.shown)
+              MixState.order = row; MixState.deck = was }
+            MixState.keepBasics(); check("the basic ones leave it alone", MixState.hidden[3] && !MixState.gone[3])
+            MixState.show(3); check("and it can be shown", MixState.shown.indexOf(3) > 0, MixState.shown)
             MixState.gone = MixState.gone.map(() => false)
             MixState.order = [0, 6, 1, 2, 3, 4, 5, 7, 8]
             MixState.deck = [0, 1, 2, 3, 4, 5, 6, 7, 8]
@@ -1179,6 +1197,10 @@ Item {
         step("", function () {
             check("a fader moved by hand while it glides stays put", !MixState.fader.running && near(MixState.chans.get(3).you, 0.6), MixState.chans.get(3).you)
             MixState.deleteSetup()
+            check("deleting a setup keeps the mic as it was", !MixState.micCameOn)
+            const m = JSON.parse(JSON.stringify(MixState.snapshot())), q = (x) => { m.streamMuted[0] = x; return [MixState.micOn(m, 1), MixState.micOn(m, 2)].join() }
+            m.routes[1] = "1" + m.routes[1].substring(1); m.routes[2] = "1" + m.routes[2].substring(1); m.streamMuted[1] = false; m.quiet[0] = m.quiet[1] = "0000"
+            check("Main Out's Stream mute keeps the mic only off the stream", q(true) === "false,true" && q(false) === "true,true", q(true))
             check("deleting a setup crossfades too", MixState.fader.running && SoundHub.setup === "Main", SoundHub.setup)
         })
         // An input picked half-way there starts from silence, and still comes
@@ -1248,6 +1270,8 @@ Item {
             check("a ready name fills itself in", pageItem(0).adding.name === "Music" && pageItem(0).adding.back.i === 3)
             popped("easyadd:go").clicked()
             check("adding it brings its settings back", !MixState.gone[3] && near(MixState.chans.get(3).you, st.levelBefore) && shown(find("strip:3")) && !shown(find("addchannel")))
+            MixState.hidden = MixState.hidden.map((h, i) => i === 3); check("a hidden one leaves the row", !shown(find("strip:3")))
+            MixState.show(3); check("and comes back into it", shown(find("strip:3")))
             check("last in the row and on the knobs", MixState.shown[8] === 3 && MixState.knobs[8] === 3, MixState.shown + " / " + MixState.knobs)
         })
         waitFor("its app is back on it, without a restart", function () { return !SoundHub.rename_pending && !SoundHub.channel_waits && MixState.liveAppNames[3].indexOf("Music player") >= 0 }, function () { return SoundHub.rename_pending + " " + SoundHub.channel_waits + " " + SoundHub.apps_json })

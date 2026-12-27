@@ -19,8 +19,11 @@ APP, OUT = sys.argv[1], sys.argv[2]
 os.makedirs(OUT, exist_ok=True)
 RATE, W = 48000, 480                       # 10 ms windows
 PILOT = {"mozart": 15000, "circus": 16200}
+NUM = {"chat": "2", "music": "3", "browser": "4", "game": "5", "system": "6", "extra1": "7", "extra2": "8"}
+# Where the tunes play, and the channels one of them is moved through: picked
+# in main() from the ones that are there.
 HOME = {"mozart": "music", "circus": "game"}
-NUM = {"chat": "2", "music": "3", "browser": "4", "game": "5"}
+ROUND = ["browser", "game", "chat", "music"]
 CH = lambda c: "lantern_audio.channel." + c
 MIX = lambda m: "lantern_audio.mix." + m
 results, running = [], []
@@ -193,6 +196,20 @@ def level(samples, name):
 POINTS = {"music": CH("music"), "game": CH("game"), "you": MIX("you"), "stream": MIX("stream")}
 
 
+def choose(there):
+    """Two channels for the tunes, and the way round for the quick moves."""
+    want = [c for c in ("music", "game", "browser", "chat", "extra1", "extra2", "system") if c in there]
+    if len(want) < 2:
+        sys.exit("There have to be two channels that apps can play in.")
+    a, b = ("music", "game") if "music" in want and "game" in want else (next(c for c in want if c != "game"), "game") if "game" in want else want[:2]
+    HOME.update(mozart=a, circus=b)
+    ROUND[:] = [c for c in ("browser", "chat") if c in want and c not in (a, b)]
+    ROUND.insert(1, b)
+    ROUND.append(a)
+    POINTS.clear()
+    POINTS.update({"music": CH(a), "game": CH(b), "you": MIX("you"), "stream": MIX("stream")})
+
+
 def measure(points=POINTS, seconds=1.6):
     recs = {k: record_start(k, n) for k, n in points.items()}
     time.sleep(seconds + 0.7)
@@ -262,8 +279,13 @@ def move(stream, channel):
 
 
 def main():
+    # (The reports say Music and Game for the tunes' two channels, whichever
+    # those are.)
+    numbers = {str(c["number"]) for c in status()["channels"]}
+    choose([c for c, n in NUM.items() if n in numbers])
+    note(f"Mozart plays in {HOME['mozart']}, the circus tune in {HOME['circus']}")
     have = {p.get("node.name") for p in nodes().values()}
-    missing = [n for n in [*POINTS.values(), CH("browser"), MIX("voicechat")] if n not in have]
+    missing = [n for n in [*POINTS.values(), *map(CH, ROUND), MIX("voicechat")] if n not in have]
     if missing:
         sys.exit("Lantern's channels aren't there yet: " + ", ".join(missing))
     # Does any app listen to a Lantern mix right now (Discord, OBS)?
@@ -294,7 +316,8 @@ def main():
         do("mute" if first[1]["streamMuted"] else "unmute", "1", "stream")
         for way in ("stream-only", "chat"):
             do("mute" if way in first[1].get("onlyMuted", []) else "unmute", "1", way)
-        for c, n in (("music", 3), ("game", 5), ("browser", 4), ("chat", 2)):
+        for c in ROUND:
+            n = int(NUM[c])
             for mix, key in (("you", "you"), ("stream", "stream")):
                 do("volume", NUM[c], str(first[n][key]), mix)
                 do("mute" if first[n][key + "Muted"] else "unmute", NUM[c], mix)
@@ -316,15 +339,15 @@ def main():
 
 
 def test(mozart, circus, onoff):
-    for c in ("music", "game", "browser", "chat"):
+    for c in ROUND:
         for mix in ("you", "stream"):
             do("unmute", NUM[c], mix)
             do("volume", NUM[c], "100", mix)
     settle()
     print("\n1. Each tune stays in its own channel", flush=True)
-    _, m_id = play(mozart, "channel-test-mozart", "music")
-    p, _ = play(onoff, "channel-test-onoff", "game")
-    rec = {k: record_start(k, n) for k, n in (("music", CH("music")), ("game", CH("game")))}
+    _, m_id = play(mozart, "channel-test-mozart", HOME["mozart"])
+    p, _ = play(onoff, "channel-test-onoff", HOME["circus"])
+    rec = {k: record_start(k, n) for k, n in (("music", POINTS["music"]), ("game", POINTS["game"]))}
     time.sleep(16)
     got = {k: record_stop(*r) for k, r in rec.items()}
     p.terminate(); p.wait()
@@ -336,7 +359,7 @@ def test(mozart, circus, onoff):
     say(not gaps and not skips, "Mozart plays on in Music without a gap", f"{secs:.0f} seconds, {len(gaps)} gaps, {skips} skips")
     say(level(got["music"], "circus") < -30 and level(got["game"], "mozart") < -30, "neither tune leaks into the other channel")
 
-    _, c_id = play(circus, "channel-test-circus", "game")
+    _, c_id = play(circus, "channel-test-circus", HOME["circus"])
     time.sleep(1)
     full = measure()
     note(show(full))
@@ -345,14 +368,14 @@ def test(mozart, circus, onoff):
     print("\n2. Volumes", flush=True)
     last = full["you"]["mozart"]
     for v in ("60", "30", "0"):
-        do("volume", NUM["music"], v, "you")
+        do("volume", NUM[HOME["mozart"]], v, "you")
         time.sleep(1.2)
         m = measure()
         note(f"Music at {v}%: {show(m)}")
         say(m["you"]["mozart"] < last - 3 or (v == "0" and m["you"]["mozart"] < -60), f"Music at {v}% is quieter in Your mix", f"{m['you']['mozart']:+.1f} dB")
         say(abs(m["you"]["circus"] - full["you"]["circus"]) < 0.5, "the circus tune doesn't change")
         last = m["you"]["mozart"]
-    do("volume", NUM["music"], "100", "you"); do("volume", NUM["music"], "100", "stream")
+    do("volume", NUM[HOME["mozart"]], "100", "you"); do("volume", NUM[HOME["mozart"]], "100", "stream")
     note(f"back up to 100%, in small steps to spare the ears: {settle():.1f} seconds")
     m = measure()
     say(all(abs(m[x][t] - full[x][t]) < 0.5 for x in full for t in PILOT), "back at 100% both are as loud as before", show(m))
@@ -366,14 +389,14 @@ def test(mozart, circus, onoff):
     base = measure(more)
     for channel, mine, other in (("music", "mozart", "circus"), ("game", "circus", "mozart")):
         for way, silent in (("you", ["you"]), ("stream-only", ["stream"]), ("chat", ["voicechat"]), ("all", ["you", "stream", "voicechat"])):
-            do("mute", NUM[channel], way)
+            do("mute", NUM[HOME[mine]], way)
             time.sleep(1.2)
             m = measure(more)
             gone = all(m[x][mine] < -60 for x in silent)
             kept = all(abs(m[x][mine] - base[x][mine]) < 0.5 for x in ("you", "stream", "voicechat") if x not in silent)
             rest = all(abs(m[x][other] - base[x][other]) < 0.5 for x in ("you", "stream", "voicechat"))
             say(gone and kept and rest, f"mute {channel} ({way}): silent only there, the other tune unchanged", "" if gone and kept and rest else show(m))
-            do("unmute", NUM[channel], way)
+            do("unmute", NUM[HOME[mine]], way)
             settle()
     m = measure(more)
     say(all(abs(m[x][t] - base[x][t]) < 0.5 for x in base for t in PILOT), "after unmuting everything is as before", "" if m == base else show(m))
@@ -381,7 +404,7 @@ def test(mozart, circus, onoff):
     print("\n4. Moving a playing tune to another channel", flush=True)
     r = record_start("you", MIX("you"))
     time.sleep(2)
-    move(m_id, "game")
+    move(m_id, HOME["circus"])
     time.sleep(3)
     s = record_stop(*r)
     m = measure()
@@ -390,16 +413,17 @@ def test(mozart, circus, onoff):
     say(sum(gaps) <= 100 and skips <= 2, "one move is close to seamless", f"gaps {gaps or 'none'} ms, {skips} skips")
     gaps, skips, _ = breaks(s, "circus")
     say(not gaps and not skips, "the circus tune in that channel doesn't notice")
-    move(m_id, "music")
+    move(m_id, HOME["mozart"])
     settle()
 
     print("\n5. 200 quick moves", flush=True)
-    r, g = record_start("you", MIX("you")), record_start("game", CH("game"))
+    r, g = record_start("you", MIX("you")), record_start("game", POINTS["game"])
     time.sleep(1.5)
     begin = time.time()
     for i in range(200):
-        move(m_id, ("browser", "game", "chat", "music")[i % 4])
+        move(m_id, ROUND[i % len(ROUND)])
         time.sleep(max(0, begin + (i + 1) * 0.12 - time.time()))
+    move(m_id, HOME["mozart"])
     took = time.time() - begin
     time.sleep(1.5)
     s, gs = record_stop(*r), record_stop(*g)

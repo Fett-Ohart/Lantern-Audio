@@ -259,7 +259,7 @@ Flickable {
             Card {
                 id: soundPart; title: qsTr("Sound"); span: 2
                 Txt { width: parent.width; wrapMode: Text.WordWrap; color: page.t.dim
-                    text: qsTr("Lantern Audio can add its channels to your computer's sound settings, so any app can play into Chat, Music, Game and the others, and its mixes show up as microphones for voice chat and recording. It adds its own small files to your sound settings folders and changes nothing else. Turning it off removes them.") }
+                    text: qsTr("Lantern Audio can add its channels to your computer's sound settings, so any app can play into System, Game and the ones you add, and its mixes show up as microphones for voice chat and recording. It adds its own small files to your sound settings folders and changes nothing else. Turning it off removes them.") }
                 Toggle {
                     objectName: "soundswitch"
                     label: qsTr("Add Lantern Audio's channels to my sound settings")

@@ -13,6 +13,7 @@ Rectangle {
     property var win: null
     property bool demo: false
     property bool canHide: false       // the hide-to-the-tray button
+    property bool waits: false         // files wait for an answer on Other PCs
     signal picked(int page)
     readonly property var t: Theme.c
     width: wide ? 196 : 76; color: t.rail
@@ -99,6 +100,7 @@ Rectangle {
                         font.pixelSize: rail.wide ? 15 : 11; font.weight: entry.on ? Font.Bold : Font.DemiBold
                         color: entry.on ? rail.t.text : rail.t.dim
                     }
+                    Rectangle { id: dot; objectName: entry.pageNo === 7 ? "nav:waits" : ""; visible: rail.waits && entry.pageNo === 7; width: 10; height: 10; radius: 5; color: rail.t.accent; x: rail.wide ? box.width - 22 : box.width / 2 + 10; y: rail.wide ? (box.height - height) / 2 : 5 }
                     MouseArea { id: hover; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: rail.picked(entry.pageNo) }
                     Tip { area: hover; text: rail.wide || entry.under || entry.heading ? "" : entry.modelData[1]; x: box.width + 10; y: (box.height - height) / 2 }
                     Ring { visible: entry.activeFocus }
@@ -106,7 +108,7 @@ Rectangle {
                 // Tab reaches each page button, Space or Enter opens it.
                 activeFocusOnTab: !heading
                 Accessible.role: heading ? Accessible.Heading : Accessible.PageTab
-                Accessible.name: modelData[1]
+                Accessible.name: modelData[1] + (dot.visible ? ", " + qsTr("a file is waiting") : "")
                 Accessible.selected: on
                 Accessible.onPressAction: if (!heading) rail.picked(pageNo)
                 Keys.onSpacePressed: rail.picked(pageNo)

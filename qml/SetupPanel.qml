@@ -40,6 +40,11 @@ Column {
         currentIndex: sp.names.indexOf(SoundHub.setup)
         onActivated: (i) => { if (sp.names[i] !== SoundHub.setup) { sp.ask = ""; MixState.switchSetup(sp.names[i]) } }
     }
+    Txt {
+        objectName: "setup:micon"
+        visible: MixState.micCameOn && sp.ask === ""; width: sp.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: sp.t.danger
+        text: qsTr("Your mic is on now for your stream or voice chat. It was off in the setup before.")
+    }
     Row {
         visible: sp.ask === ""; spacing: 6
         PillButton { objectName: "setup:new"; text: qsTr("New"); height: 28; onClicked: sp.start("new") }

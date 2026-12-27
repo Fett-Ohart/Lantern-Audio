@@ -62,7 +62,7 @@ Flickable {
 
     Txt { x: 24; y: 14; text: qsTr("Other PCs"); font.pixelSize: 26; font.weight: Font.Bold; Accessible.role: Accessible.Heading; Accessible.name: text }
     Txt { x: 24; y: 50; font.pixelSize: 14; width: page.contentWidth - 48; wrapMode: Text.WordWrap; color: page.t.dim
-        text: qsTr("Send sound to another of your PCs, or hear it here. This is Lantern Link: only PCs you pair with a code can send or receive.") }
+        text: qsTr("Share sound, your screen and files with your other PCs. This is Lantern Link: only PCs you pair with a code can send or receive.") }
 
     // ---- This PC and the other PC -----------------------------------------
     Panel {
@@ -508,7 +508,7 @@ Flickable {
         x: 24; y: page.demo ? netPanel.y + netPanel.height + 14 : homePanel.y + homePanel.height + 14; width: page.contentWidth - 48; spacing: 10
         Txt {
             width: parent.width; wrapMode: Text.WordWrap; color: page.t.faint; font.pixelSize: 12
-            text: qsTr("Lantern Link is our own product for sending sound privately between your PCs, made for Lantern Audio and built into it. It's original code, unofficial and not affiliated with Beacn. ")
+            text: qsTr("Lantern Link is our own product for sharing sound, video and files privately between your PCs, made for Lantern Audio and built into it. It's original code, unofficial and not affiliated with Beacn. ")
                 + (page.demo ? qsTr("In demo mode it runs between pretend copies on this PC, or sends test sounds to the Lantern Link test app on another PC.")
                              : qsTr("It links PCs that run Lantern Audio or the Lantern Link app, which Windows PCs can use too."))
         }

@@ -15,6 +15,7 @@ Item {
     property real was: 0
     property string code: ""
     property string lockedMic: ""
+    property int listWas: 0
 
     function find(n) { return st.find(n) }
     function ok(name, is, more) { st.check("Simple: " + name, is, more) }
@@ -64,6 +65,35 @@ Item {
             click(find("easyadd:fewer")); inBox("easyadd:basics").clicked()
             ok("back to the basic lanterns", MixState.shown.join() === "0,6,1,5", MixState.shown); had = MixState.shown.join()
         })
+        // ---- Something plays in one that isn't in the row -------------------
+        for (const how of [["daylight", "largest", 900, 560], ["lantern", "normal", 1464, 840]]) {
+            s(() => { Theme.name = how[0]; win.saved.text_size = how[1]; win.width = how[2]; win.height = how[3]
+                MixState.gone = MixState.gone.map((g, i) => g && i !== 3); MixState.hidden = MixState.hidden.map((h, i) => i === 3) })
+            wait()
+            s(() => { const c = find("easy:hidden:3"), w = wrong()
+                ok(how.join(" ") + ": a hidden channel in use is said", c !== null && c.visible && MixState.shown.join() === had, c); ok("in whole words", w.length === 0, w.join(" | ")); if (c) show(c) })
+            st.shot("easy-hidden-" + how[0])
+        }
+        s(() => {
+            const c = find("easy:hidden:3"), was = MixState.pretendApps
+            st.findIn(c, "easy:hidden:move").activated(1)
+            ok("its app can be moved from there, and the line goes", MixState.pretendApps.find((a) => a.id === 1).channel === 6 && !find("easy:hidden:3"), JSON.stringify(MixState.demoLive))
+            MixState.pretendApps = was
+        })
+        wait()
+        s(() => { st.findIn(find("easy:hidden:3"), "easy:hidden:show").clicked(); ok("or the channel shown", MixState.shown.indexOf(3) > 0 && !MixState.hidden[3] && !find("easy:hidden:3"), MixState.shown)
+            MixState.hidden = MixState.hidden.map((h, i) => i === 3) })
+        wait()
+        s(() => { st.findIn(find("easy:hidden:3"), "easy:hidden:leave").clicked(); ok("or left there, which is kept", MixState.snapshot().fine[3] && MixState.hidden[3] && !find("easy:hidden:3"))
+            const g = MixState.gone, h = MixState.hidden
+            MixState.gone = MixState.gone.map(() => false); MixState.hidden = MixState.hidden.map((x, i) => MixState.basics.indexOf(i) < 0)
+            ok("with everything hidden, a new one takes a place nobody uses", MixState.freshPlace === 7, MixState.freshPlace)
+            MixState.setRouted(1, 7, false); ok("nor one kept from the stream", MixState.freshPlace !== 7, MixState.freshPlace); MixState.setRouted(1, 7, true)
+            MixState.rename(7, "Mine"); ok("never one of the person's own", MixState.freshPlace === (Recording.pads_channel === 8 ? 4 : 8), MixState.freshPlace); MixState.rename(7, "Extra 1")
+            MixState.gone = g; MixState.hidden = h
+            ok("and it's offered by name", MixState.waiting.some((r) => r.i === 3) && MixState.here.indexOf(3) > 0)
+            MixState.show(3); MixState.gone = MixState.gone.map((g, i) => g || i === 3); ok("back to the basic ones", MixState.shown.join() === had, MixState.shown) })
+        wait()
         for (const how of [["lantern", "normal", 1464, 840], ["daylight", "largest", 900, 560]]) {
             s(() => { Theme.name = how[0]; win.saved.text_size = how[1]; win.width = how[2]; win.height = how[3] })
             wait()
@@ -81,6 +111,14 @@ Item {
             ok("Browser ticks the browser that plays", inBox("easyadd:go").enabled && m.apps.filter((a) => page.adding.picked[a.key]).map((a) => a.name).join() === "Web browser", JSON.stringify(page.adding.picked) + JSON.stringify(m.apps.map((a) => a.name)))
             inBox("easyadd:go").clicked()
             ok("a lantern more, with its app", MixState.shown.join() === "0,6,1,5,4" && m.apps.find((a) => a.name === "Web browser").channel === 4, MixState.shown)
+        })
+        wait()
+        s(() => {
+            const add = find("easysoundpage").adding; MixState.setGone(6, true)
+            click(find("easyadd:open")); inBox("easyadd:name").text = "everything ELSE"
+            ok("System is called the same here", add.back && add.back.i === 6 && inBox("easyadd:ready:6").text === "Everything else", inBox("easyadd:ready:6").text)
+            inBox("easyadd:ready:6").clicked(); inBox("easyadd:go").clicked()
+            ok("and comes back with its own name", !MixState.gone[6] && ch(6, "name") === "System", ch(6, "name")); MixState.order = [0, 6].concat(MixState.order.filter((c) => c !== 0 && c !== 6))
         })
         wait()
         s(() => {
@@ -111,11 +149,31 @@ Item {
         st.shot("easy-own-panel", true)
         s(() => {
             const own = find("easysoundpage").ownPanel
-            inOwn("easychan:later").clicked(); ok("moved with a button", MixState.shown.indexOf(4) > MixState.shown.indexOf(6), MixState.shown)
+            inOwn("easychan:name").text = "Films"
+            inOwn("easychan:later").clicked(); ok("a name typed before moving is kept", ch(4, "name") === "Films", ch(4, "name")); ok("moved with a button", MixState.shown.indexOf(4) > MixState.shown.indexOf(6), MixState.shown)
+        })
+        wait()
+        s(() => {
+            const own = find("easysoundpage").ownPanel
+            ok("its panel is open again there", own.visible && own.chan === 4 && inOwn("easychan:later").activeFocus, own.visible + " " + own.chan)
             inOwn("easychan:name").text = "Web"; own.close(); ok("and renamed", ch(4, "name") === "Web", ch(4, "name")); MixState.rename(4, "Browser")
         })
         wait()
         s(() => { click(find("easyname:4")) })
+        wait()
+        s(() => {
+            // An app put on a hidden one brings it back; hidden ones come
+            // last for the apps of one that goes.
+            const m = find("easysoundpage").mixer, app = () => m.apps.find((a) => a.name === "Web browser")
+            const gone = MixState.gone.slice(), hid = MixState.hidden.slice()
+            MixState.gone = gone.map(() => false); MixState.hidden = hid.map((h, i) => i === 2); MixState.leaveHidden(2, true)
+            MixState.setRouted(1, 3, false); MixState.setGone(6, true)
+            ok("apps of one that goes play where it shows", MixState.leaksInto([3]) === 4, MixState.leaksInto([3])); MixState.setRouted(1, 3, true); MixState.setGone(6, false)
+            m.moveApp(app(), 2); ok("an app's new lantern shows", !MixState.hidden[2] && !MixState.fine[2]); m.moveApp(app(), 4)
+            MixState.hidden = hid; MixState.gone = gone
+        })
+        wait()
+        s(() => { if (!find("easysoundpage").ownPanel.visible) click(find("easyname:4")) })
         wait()
         s(() => {
             // Its app would be on the stream then: asked first.
@@ -132,6 +190,48 @@ Item {
             MixState.gone = MixState.gone.map(() => false); MixState.order = [0, 6, 1, 2, 3, 4, 5, 7, 8]
         })
         wait(); wait()
+        // ---- What plays on a lantern, from its own panel -------------------
+        const own = () => find("easysoundpage").ownPanel, live = (n) => find("easysoundpage").mixer.apps.find((a) => a.name === n).channel
+        for (const how of [["daylight", "largest", 900, 560], ["lantern", "normal", 1464, 840]]) {
+            s(() => { Theme.name = how[0]; win.saved.text_size = how[1]; win.width = how[2]; win.height = how[3] })
+            wait()
+            s(() => { show(find("easyname:5")); find("easyname:5").forceActiveFocus(); d.key(Qt.Key_Menu) })
+            wait()
+            s(() => {
+                const b = own(), y = b.contentItem.mapToItem(null, 0, 0).y
+                ok(how.join(" ") + ": the menu key opens a lantern's panel, inside the window", b.visible && b.chan === 5 && y >= 0 && y + b.contentItem.height <= win.height, y + " " + b.contentItem.height)
+                ok("it lists what plays there", !!inOwn("easychan:out:Your game") && !!inOwn("easychan:add:Music player") && !inOwn("easychan:add:Your game"))
+            })
+            st.shot("easy-own-" + how[0], true)
+            s(() => { inOwn("easychan:add:Music player").forceActiveFocus(Qt.TabFocusReason); d.key(Qt.Key_Space) })
+            wait()
+            s(() => { ok("an app can be added with the keyboard", live("Music player") === 5 && own().visible && !!inOwn("easychan:out:Music player"), live("Music player"))
+                inOwn("easychan:out:Music player").clicked() })
+            wait()
+            s(() => { ok("and taken out again", live("Music player") === 6 && !!inOwn("easychan:add:Music player"), live("Music player"))
+                own().close(); MixState.pretendApps = MixState.pretendApps.map((a) => a.id === 1 ? Object.assign({}, a, { channel: 3 }) : a) })
+            wait()
+        }
+        // ---- A number typed on a lantern -----------------------------------
+        const lan = () => find("easylantern:5"), typeOn = () => lan().typing, yours = () => MixState.chans.get(5).you
+        s(() => { const l = lan(), y = l.handleAt; MixState.setLevel(5, "you", 0.5); show(l); drag(l, l.width / 2, l.handleAt, l.width / 2, l.handleAt) })
+        wait()
+        s(() => { ok("a click on the bar lets you type", typeOn().visible && Math.abs(yours() - 0.5) < 1e-6, yours()); d.key(Qt.Key_9); d.key(Qt.Key_Escape); ok("Escape leaves it as it was", !typeOn().visible && !lan().gliding && Math.abs(yours() - 0.5) < 1e-6) })
+        s(() => { lan().forceActiveFocus(); d.key(Qt.Key_Return); ok("Enter does too", typeOn().visible); d.key(Qt.Key_8); d.key(Qt.Key_0); d.key(Qt.Key_Return); ok("it starts where it was", yours() < 0.55 && lan().gliding && !typeOn().visible, yours()) })
+        st.wait()
+        s(() => ok("and goes up a little at a time", yours() > 0.5 && yours() < 0.8, yours()))
+        st.waitFor("to the number", () => Math.abs(yours() - 0.8) < 1e-3 && !lan().gliding, () => yours())
+        // It goes on when the lanterns are made anew.
+        s(() => { lan().glideTo(0.3); find("easyview").picked(1) })
+        st.waitFor("also in the list", () => Math.abs(yours() - 0.3) < 1e-3 && MixState.glides[5] === undefined, () => yours())
+        s(() => find("easyview").picked(0))
+        wait()
+        s(() => { lan().glideTo(0.1); MixState.setLevel(5, "you", 0.7) })
+        wait()
+        s(() => ok("a hand on it wins", Math.abs(yours() - 0.7) < 1e-3 && !lan().gliding, yours()))
+        s(() => { lan().type(); typeOn().contentItem.text = "400"; d.key(Qt.Key_Return) })
+        st.waitFor("never over full", () => yours() === 1 && !lan().gliding, () => yours())
+        s(() => { const l = lan(), y = l.handleAt; drag(l, l.width / 2, y, l.width / 2, y + l.tall / 2); ok("the bar still drags", Math.abs(yours() - 0.5) < 0.03 && !typeOn().visible, yours()); MixState.setLevel(5, "you", 0.55) })
         // ---- The light's color, and the mic check ---------------------------
         s(() => { win.easyPage = 1 })
         wait()
@@ -284,6 +384,23 @@ Item {
         s(() => {
             const m = find("easysoundpage").mixer, v = ch(4, "you"); find("easyrow:4:volume").forceActiveFocus(); d.key(Qt.Key_Left); ok("the list moves the same sound", near(ch(4, "you"), v - 0.02, 1e-3))
             click(find("easyrow:4:mute")); ok("the list mutes", m.look(4).muted); click(find("easyrow:4:mute"))
+            // Heard only in voice chat: not muted, and Mute mutes it there.
+            const on = [0, 1, 2, 3, 4].map((r) => MixState.routed(r, 4)); on.forEach((x, r) => MixState.setRouted(r, 4, r === 2))
+            ok("only in voice chat isn't muted", !m.look(4).muted && !m.look(4).you && !m.look(4).stream)
+            m.flipMute(4); ok("and can be muted", m.look(4).muted && MixState.mutedIn(4, "stream")); m.flipMute(4)
+            ok("and back, for voice chat only", !m.look(4).muted && !m.look(4).you); on.forEach((x, r) => MixState.setRouted(r, 4, x))
+            find("easyrow:4").pressName(); const own = find("easysoundpage").ownPanel, was0 = MixState.shown.indexOf(4)
+            inOwn(was0 > 1 ? "easychan:earlier" : "easychan:later").clicked(); t.listWas = was0; ok("moved in the list", MixState.shown.indexOf(4) !== was0, MixState.shown)
+        })
+        wait()
+        s(() => {
+            const own = find("easysoundpage").ownPanel
+            ok("its panel is open again in the list", own.visible && own.chan === 4, own.visible + " " + own.chan)
+            inOwn(t.listWas > 1 ? "easychan:later" : "easychan:earlier").clicked(); ok("and moved back", MixState.shown.indexOf(4) === t.listWas); own.close()
+        })
+        wait()
+        s(() => {
+            const m = find("easysoundpage").mixer
             const a = find("easyrow:Steam:volume"); a.forceActiveFocus(); d.key(Qt.Key_Left); ok("an app keeps the keyboard while it changes", win.activeFocusItem === a)
             const box = find("easyrow:Steam:place"), on = () => m.apps.find((x) => x.name === "Steam").channel, was = on(), to = m.places.findIndex((q) => q.i !== was)
             box.openedFor = "another app"; box.activated(to); ok("another app in the row by then isn't moved", on() === was && box.currentIndex === m.places.findIndex((q) => q.i === was), on())
@@ -388,6 +505,15 @@ Item {
         s(() => { ok("a file comes", LinkHub.live_test_partner_sends("Holiday plans.txt") === "") })
         st.waitFor("Simple: files from it are asked about", () => { LinkHub.live_refresh(); return st.shown(find("easyfiles:in:yes")) && st.shown(find("easyfiles:in:elsewhere")) && st.shown(find("easyfiles:where")) }, () => LinkHub.live_json)
         st.shot("easy-files-ask")
+        s(() => { ok("a waiting file marks Other PCs", st.shown(find("easynav:waits")) && win.trayWaiting && win.trayTip === win.waitingText && !st.shown(find("waiting"))); win.easyPage = 0 })
+        wait()
+        s(() => ok("every other page says it", st.shown(find("waiting")) && find("waiting:text").text.indexOf("Holiday plans.txt") > 0, find("waiting:text").text))
+        st.shot("easy-files-waiting")
+        s(() => { win.showView(true); win.page = 3 })
+        wait()
+        s(() => { ok("Advanced too", st.shown(find("waiting")) && st.shown(find("nav:waits"))); find("waiting:open").clicked(); ok("Answer goes there", win.page === 7); win.showView(false); win.easyPage = 3 })
+        wait()
+        s(() => { find("waiting:open").clicked(); ok("in Simple too", win.easyPage === 2) })
         st.pause(500)
         s(() => { find("easyfiles:in:yes").forceActiveFocus(); d.key(Qt.Key_Space) })
         st.waitFor("Simple: Save saves them", () => { LinkHub.live_refresh(); return pc().files.into && pc().files.into.state === "done" && find("easyfiles:in:yes").text === "Show in folder" }, () => LinkHub.live_json)

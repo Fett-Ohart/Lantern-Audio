@@ -12,6 +12,19 @@ Item {
     property bool inFront: false
     property bool onLinkPage: false
     signal tell(string title, string text)
+    // A question: a message that stays until it's seen ("" takes it away).
+    signal ask(string title, string text)
+    // What waits for a yes or no, in words, or "".
+    readonly property var asking: pcs.filter((p) => p.files && p.files.into && p.files.into.state === "asking")
+    readonly property string waitingText: asking.length === 0 ? "" : asking.length > 1 ? qsTr("Files from %1 PCs are waiting for your answer").arg(asking.length) : String(asking[0].files.into.title || qsTr("A file is waiting for your answer"))
+    readonly property bool seen: waitingText === "" || (inFront && onLinkPage)
+    onSeenChanged: if (seen) { up = ""; ask("", "") }
+    // What the message that stays says now: when one of two questions goes,
+    // it names the other. (A little later, so it isn't said again and again.)
+    property string up: ""
+    onWaitingTextChanged: if (up !== "") reword.start()
+    Timer { id: reword; interval: 1500; onTriggered: if (!files.seen && files.up !== "" && files.up !== files.waitingText) files.put(files.waitingText) }
+    function put(title) { up = title; ask(title, qsTr("Open Other PCs in Lantern Audio to say yes or no.")); reword.start() }
     signal folderPicked(string folder)
     visible: false
 
@@ -39,7 +52,7 @@ Item {
                     if (inFront && onLinkPage) continue
                     if (toldAt[key] !== undefined && now - toldAt[key] < 20000) { said[key] = saidOf[key]; held = true; continue }
                     toldAt[key] = now
-                    tell(s.title, qsTr("Open Other PCs in Lantern Audio to say yes or no."))
+                    put(s.title)
                 } else if (!inFront && (s.state === "done" || s.state === "no" || (s.state === "failed" && saidOf[key] !== undefined))) {
                     tell(s.title, s.state === "done" && ways[k] === "into" && s.where ? qsTr("In %1.").arg(s.where) : "")
                 }

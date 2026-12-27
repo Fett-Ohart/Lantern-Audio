@@ -82,7 +82,7 @@ Flickable {
                 width: page.step - 8
                 onDragged: (to) => MixState.placeChannel(index, Math.round(to / page.step))
                 onNudged: (by) => MixState.nudge(index, by)
-                visible: !MixState.gone[index]
+                visible: MixState.shown.indexOf(index) >= 0
                 ch: ({ name: model.name, you: model.you, stream: model.stream, youMuted: model.youMuted || MixState.isQuiet(index, 0), streamMuted: model.streamMuted || MixState.isQuiet(index, 0),
                        linked: model.linked, main: model.main, colorSlot: model.colorSlot, knob: model.knob, press: model.press, apps: page.apps[index] })
                 level: page.levels[index] || 0
@@ -121,6 +121,16 @@ Flickable {
         x: page.side; y: 10; width: page.wide; height: 60
         Txt { id: title; text: qsTr("Mixer"); font.pixelSize: 26; font.weight: Font.Bold; anchors.verticalCenter: parent.verticalCenter; Accessible.role: Accessible.Heading; Accessible.name: text }
         PillButton { objectName: "fewerchannels"; visible: MixState.spare === 0; x: title.width + 14; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Too many?"); Accessible.name: qsTr("Too many channels?"); onClicked: adder.begin() }
+        PillButton {
+            objectName: "hiddenbusy"
+            // The first hidden channel something plays in.
+            readonly property int at: MixState.hidden.findIndex((h, i) => h && !MixState.gone[i] && !MixState.fine[i] && (page.apps[i] !== undefined && page.apps[i].length > 0 || MixState.portHere && MixState.portIn === i || MixState.inputs.picked.some((x) => x.channel === i && MixState.inputs.list.some((l) => l.name === x.name))))
+            readonly property string called: ({ n: MixState.names, v: at < 0 ? "" : MixState.chans.get(at).name }).v
+            visible: at > 0; x: title.width + 14; anchors.verticalCenter: parent.verticalCenter
+            text: qsTr("Show %1, it's in use").arg(called)
+            Accessible.name: at < 0 ? "" : qsTr("%1 isn't shown, but something plays in it. Show it").arg(called)
+            onClicked: MixState.show(at)
+        }
         Row {
             anchors.right: parent.right; y: 4; spacing: 14
             Column {
@@ -250,6 +260,7 @@ Flickable {
                             var ok = other ? false
                                    : i < MixState.places.length ? SoundHub.move_app(arow.modelData.id, MixState.places[i].i)
                                    : (arow.modelData.channel >= 2 && SoundHub.forget_app(arow.modelData.id))
+                            if (ok && i < MixState.places.length) MixState.show(MixState.places[i].i)
                             if (!ok) appBox.currentIndex = Qt.binding(appBox.shownIndex)
                         }
                     }

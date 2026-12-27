@@ -59,6 +59,8 @@ use std::time::Duration;
 
 /// The socket this copy took before Qt started, waiting for the window's
 /// `listen`.
+/// This copy answers for Lantern Audio (its socket is the one there).
+static SERVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static CLAIMED: Mutex<Option<UnixListener>> = Mutex::new(None);
 
 /// The folder used when there's no runtime folder (rare). It's named by
@@ -220,6 +222,14 @@ pub fn claim_early(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// On the way out: the next copy is the one to answer. Only this copy's own
+/// socket goes, never one that was there before it.
+pub fn let_go(path: &Path) {
+    if SERVING.load(std::sync::atomic::Ordering::SeqCst) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 /// A desktop's activation token: plain printable text of a sensible length.
 fn usable_token(t: &str) -> bool {
     !t.is_empty() && t.len() <= 256 && t.bytes().all(|b| b.is_ascii_graphic())
@@ -249,6 +259,7 @@ fn gone(conn: &UnixStream) -> bool {
 /// `on_do` for each checked `lantern-audio do` request, which gives the
 /// answer; anything else is ignored.
 pub fn serve(listener: UnixListener, on_show: impl Fn(Option<String>) + Send + 'static, on_do: impl Fn(String, Option<UnixStream>) -> String + Send + 'static) {
+    SERVING.store(true, std::sync::atomic::Ordering::SeqCst);
     std::thread::spawn(move || {
         for conn in listener.incoming() {
             let Ok(mut conn) = conn else { continue };

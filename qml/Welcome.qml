@@ -26,7 +26,7 @@ Rectangle {
         { page: 1, place: "", title: qsTr("Your mic"),
           text: qsTr("Does something about your voice bother you? Press what it is, move the one slider that helps, and listen to yourself.") },
         { page: 2, place: "", title: qsTr("Got a second PC?"),
-          text: qsTr("Your PCs can share their sound here, with no extra cables.") },
+          text: qsTr("Your PCs can share sound, their screens and files here, with no extra cables.") },
         { page: 0, place: "", title: qsTr("Want every knob?"),
           text: qsTr("Press Advanced at the top to see everything, and Simple to come back here. Your settings stay the same. That's all! You'll find this tour again in Settings.") }
     ]
@@ -36,13 +36,13 @@ Rectangle {
         { page: 1, place: "", title: qsTr("Your Beacn gear"),
           text: qsTr("Plug in your Beacn gear and it shows up here by itself. If your computer keeps it locked, a button here asks to allow it. No gear yet? Demo mode in Settings lets you try everything with pretend devices.") },
         { page: 6, place: "sound", title: qsTr("Add the channels"),
-          text: qsTr("Chat, Music, Game and the others can join your computer's sound settings, so each app gets its own fader. Turn on the switch under Sound here when you're ready. Your sound stops for a second or two while they're added.") },
+          text: qsTr("System, Game and any channel you add can join your computer's sound settings, so each app gets its own fader. Turn on the switch under Sound here when you're ready. Your sound stops for a second or two while they're added.") },
         { page: 5, place: "", title: qsTr("Choose who hears what"),
           text: qsTr("Each mix has its own list of channels. You could hear your music while your voice chat doesn't. To move an app to another channel, use the list of apps on the Mixer page.") },
         { page: 3, place: "", title: qsTr("Your mic"),
           text: qsTr("Set how loud and how clear your voice is here. The page next to it does the same for your headphones. The small (?) signs say what each setting does.") },
         { page: 7, place: "", title: qsTr("Got a second PC?"),
-          text: qsTr("Lantern Link sends sound between your own PCs, with no extra cables. That's the whole tour. You'll find it again in Settings.") }
+          text: qsTr("Lantern Link shares sound, your screen and files between your own PCs, with no extra cables. That's the whole tour. You'll find it again in Settings.") }
     ]
     readonly property var now: steps[step]
     onStepChanged: if (visible) turnTo(steps[step].page, steps[step].place)

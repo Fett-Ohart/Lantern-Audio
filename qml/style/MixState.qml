@@ -94,12 +94,20 @@ QtObject {
     property var quiet: ["0000", "0000", "0000", "0000", "0000", "0000", "0000", "0000", "0000"]
     // The channels on a Mix's or Mix Create's knobs, in order, and which of
     // them keep their knob on every page.
-    property var deck: [0, 1, 2, 3, 4, 5, 6, 7, 8]
+    property var deck: [0, 6, 1, 2, 3, 4, 5, 7, 8]
     property var deckLock: [false, false, false, false, false, false, false, false, false]
     readonly property int maxLocked: 3
     // Channels the person took away (never Main Out or Mic). Their settings
     // stay for when they're added again.
     property var gone: [false, false, false, false, false, false, false, false, false]
+    // Channels that work like the others but aren't in the row.
+    property var hidden: [false, false, false, false, false, false, false, false, false]
+    onHiddenChanged: changed()
+    // Those the person said it's fine to have something playing in.
+    property var fine: [false, false, false, false, false, false, false, false, false]
+    onFineChanged: changed()
+    function show(i) { if (fine[i]) leaveHidden(i, false); if (hidden[i]) hidden = hidden.map((h, k) => h && k !== i) }
+    function leaveHidden(i, on) { fine = fine.map((f, k) => k === i ? on : f) }
     readonly property var here: [0, 1, 2, 3, 4, 5, 6, 7, 8].filter((i) => !gone[i])
     // The knobs' list without them.
     readonly property var knobs: deck.filter((i) => !gone[i])
@@ -109,32 +117,33 @@ QtObject {
         const g = gone.slice()
         g[i] = on
         gone = g
+        show(i)
     }
     // The channels as the pages show them, Main Out first. Dragging one
     // changes only this; its number and settings stay.
     property var order: [0, 6, 1, 2, 3, 4, 5, 7, 8]
-    readonly property var shown: order.filter((i) => !gone[i])
+    readonly property var shown: order.filter((i) => !gone[i] && !hidden[i])
     onOrderChanged: changed()
     // Put a channel at a place among the ones that show (1 is the first after
     // Main Out). A Mix's knobs go along while they're in the same order.
     function placeChannel(i, at) {
         const from = shown.indexOf(i), to = Math.max(1, Math.min(shown.length - 1, at))
         if (from < 1 || from === to) return false
-        const same = knobs.join() === shown.join()
+        const same = knobs.filter((c) => !hidden[c]).join() === shown.join()
         const row = shown.filter((c) => c !== i)
         row.splice(to, 0, i)
-        order = row.concat(order.filter((c) => gone[c]))
-        if (same) deck = order.filter((c) => deck.indexOf(c) >= 0)
+        order = row.concat(order.filter((c) => gone[c] || hidden[c]))
+        if (same) deck = rowDeck.filter((c) => deck.indexOf(c) >= 0)
         return true
     }
     function nudge(i, by) { return placeChannel(i, shown.indexOf(i) + by) }
 
     // ---- A channel more, or fewer ----------------------------------------
-    readonly property int spare: gone.filter((g) => g).length
+    readonly property int spare: 9 - shown.length
     readonly property var factory: ["Main Out", "Mic", "Chat", "Music", "Browser", "Game", "System", "Extra 1", "Extra 2"] // not text
     // The ones there's a ready place for, by name (their old settings and
     // name come back with them).
-    readonly property var waiting: ({ n: names, v: [2, 3, 4, 5, 6, 7, 8].filter((i) => gone[i] && (i < 7 || chans.get(i).name !== factory[i])).map((i) => ({ i: i, name: chans.get(i).name })) }).v
+    readonly property var waiting: ({ n: names, v: [2, 3, 4, 5, 6, 7, 8].filter((i) => hidden[i] || gone[i] && (i < 7 || chans.get(i).name !== factory[i])).map((i) => ({ i: i, name: chans.get(i).name })) }).v
     // Whether a channel holds something of the person's own.
     readonly property var firstLevels: [0.72, 0.82, 0.55, 0.66, 0.40, 0.55, 0.55, 0.55, 0.55]
     // (Lantern puts every channel at full when it starts looking after the
@@ -144,7 +153,15 @@ QtObject {
     function plainExtras(i) { const p = plainFx().ch[i], f = fx.ch[i]; return !p || !f || Object.keys(p).every((k) => JSON.stringify(f[k]) === JSON.stringify(p[k])) }
     function touched(i) { return i > 1 && (!untouchedLevel(i) || chans.get(i).name !== factory[i] || inputOf(i) !== "" || !plainExtras(i)) }
     // Where a new one goes: a place nobody has used yet, if there is one.
-    readonly property int freshPlace: ({ n: names, f: fx, v: ([7, 8, 4, 3, 2, 5, 6].find((i) => gone[i] && !touched(i)) ?? [7, 8, 4, 3, 2, 5, 6].find((i) => gone[i])) ?? -1 }).v
+    // Else a hidden one that nothing plays in or belongs to.
+    // (One with a mute or a tick changed was meant for something, and what
+    // plays in it may be private.)
+    readonly property int portIn: { try { const p = JSON.parse(SoundHub.port_json).inChannel; return p > 1 ? p : -1 } catch (e) { return -1 } }
+    readonly property bool portHere: { try { return JSON.parse(SoundHub.port_json).found === true } catch (e) { return false } }
+    function plainWays(i) { const c = chans.get(i); return quiet[i] === "0000" && !c.youMuted && !c.streamMuted && routed(0, i) && routed(1, i) }
+    function idle(i) { return hidden[i] && !touched(i) && plainWays(i) && portIn !== i && !liveApps.some((a) => a.channel === i) && !SoundHub.remembers(i) && Recording.pads_channel !== i && !(surround && surroundTo === i) }
+    readonly property var places9: [7, 8, 4, 3, 2, 5, 6]
+    readonly property int freshPlace: ({ n: names, f: fx, v: (places9.find((i) => gone[i] && !touched(i)) ?? places9.find((i) => idle(i)) ?? places9.find((i) => gone[i])) ?? -1 }).v
     // Make one. `slot` is a ready one's number, or -1 for a new one, which
     // starts plain in the place least likely to be missed. Gives its number,
     // or -1 when all nine are there.
@@ -176,6 +193,7 @@ QtObject {
         order = order.filter((c) => c !== made).concat([made])
         deck = deck.filter((c) => c !== made).concat([made])
         setGone(made, false)
+        show(made)
         // At once, so an app can move there right after this.
         sender.stop()
         SoundHub.update_mixer(JSON.stringify(snapshot()))
@@ -184,7 +202,7 @@ QtObject {
     }
     // Back to what a new person has; the rest can be added again.
     readonly property var basics: [0, 6, 1, 5]
-    readonly property bool more: here.some((i) => basics.indexOf(i) < 0)
+    readonly property bool more: shown.some((i) => basics.indexOf(i) < 0)
     // Would taking these channels away let others hear what they can't hear
     // now? Their apps go to System, or to the first one left (as
     // src/sound_graph.rs, stand_in). That channel, or -1. `back`: those that
@@ -193,19 +211,37 @@ QtObject {
     property bool leaksElsewhere: false
     function leaksInto(list, back) {
         const left = [2, 3, 4, 5, 6, 7, 8].filter((i) => (!gone[i] || (back || []).indexOf(i) >= 0) && list.indexOf(i) < 0)
-        const to = left.indexOf(6) >= 0 ? 6 : left.length ? left[0] : -1
+        const to = left.indexOf(6) >= 0 ? 6 : left.find((i) => !hidden[i] || (back || []).indexOf(i) >= 0) ?? left[0] ?? -1
         if (to < 0) return -1
         const hears = (r, c) => routed(r, c) && !mutedIn(c, "stream") && !isQuiet(c, r)
         const now = list.some((c) => c > 1 && !gone[c] && [1, 2].some((r) => hears(r, to) && !hears(r, c)))
         leaksElsewhere = !now && SoundHub.leaks_elsewhere(list.join(), (back || []).join()) >= 0
         return now || leaksElsewhere ? to : -1
     }
-    function keepBasics() { gone = gone.map((g, i) => basics.indexOf(i) < 0) }
+    function keepBasics() { gone = gone.map((g, i) => basics.indexOf(i) < 0 && !hidden[i]) }
+
+    // To a typed level a little at a time, so it never jumps at anybody.
+    // (Here, so it goes on whichever page shows.)
+    property var glides: ({})
+    function glideTo(i, v) { const g = Object.assign({}, glides); g[i] = { goal: Math.max(0, Math.min(1, v)), was: chans.get(i).you }; glides = g }
+    function stopGlide(i) { if (glides[i] === undefined) return; const g = Object.assign({}, glides); delete g[i]; glides = g }
+    property Timer glider: Timer {
+        interval: 40; repeat: true; running: Object.keys(mix.glides).length > 0
+        onTriggered: Object.keys(mix.glides).forEach((k) => {
+            const i = Number(k), g = mix.glides[k], at = mix.chans.get(i).you
+            // Moved from somewhere else meanwhile: that wins.
+            if (mix.gone[i] || Math.abs(at - g.was) > 0.001) { mix.stopGlide(i); return }
+            const next = at < g.goal ? Math.min(g.goal, at + 0.02) : Math.max(g.goal, at - 0.02)
+            mix.setLevel(i, "you", next)
+            g.was = mix.chans.get(i).you
+            if (next === g.goal) mix.stopGlide(i)
+        })
+    }
 
     // The channels apps and inputs can play into: [{i, name}]. Read again
     // when a name changes (`names` counts those).
     property int names: 0
-    readonly property var places: ({ n: names, v: shown.filter((i) => i > 1).map((i) => ({ i: i, name: chans.get(i).name })) }).v
+    readonly property var places: ({ n: names, v: order.filter((i) => i > 1 && !gone[i]).map((i) => ({ i: i, name: chans.get(i).name })) }).v
 
     // Other inputs (a capture card, a second mic) played into channels.
     readonly property var inputs: { try { return JSON.parse(SoundHub.inputs_json) } catch (e) { return { list: [], picked: [] } } }
@@ -320,7 +356,7 @@ QtObject {
     onSurroundToChanged: changed()
     // Where it's heard: System or the first there is, once that one is gone
     // (as src/sound_graph.rs has it).
-    readonly property int surroundAt: !gone[surroundTo] ? surroundTo : !gone[6] ? 6 : here.find((i) => i > 1) ?? 0
+    readonly property int surroundAt: !gone[surroundTo] ? surroundTo : !gone[6] ? 6 : here.find((i) => i > 1 && !hidden[i]) ?? here.find((i) => i > 1) ?? 0
     function setSurround(i, on) { if (on) surroundTo = i; surround = on }
     onFxChanged: changed()
     // Change one of a channel's extras (i from 1), or the limiter's (i 0).
@@ -392,6 +428,10 @@ QtObject {
 
     // The knobs' list: add or take out a channel, move it, lock it.
     function onDeck(i) { return deck.indexOf(i) >= 0 }
+    // Back to what the window shows: its channels, in its order.
+    readonly property var rowDeck: shown.concat(order.filter((i) => shown.indexOf(i) < 0))
+    readonly property bool deckAsRow: knobs.join() === rowDeck.filter((i) => !gone[i]).join() && lockedCount === 0
+    function followRow() { deck = rowDeck; deckLock = deckLock.map(() => false) }
     function setOnDeck(i, on) {
         if (on === onDeck(i)) return
         deck = on ? deck.concat([i]) : deck.filter((c) => c !== i)
@@ -514,6 +554,8 @@ QtObject {
         o.surround = surround
         o.surroundTo = surroundTo
         o.gone = gone
+        o.hidden = hidden
+        o.fine = fine
         o.order = order
         // Not kept: tells SoundHub to take what gets louder in small steps.
         o.gentle = helped || Object.keys(goals).length > 0
@@ -540,6 +582,8 @@ QtObject {
         if (Array.isArray(o.deckLock) && o.deckLock.length === 9) deckLock = o.deckLock
         if (o.fx && Array.isArray(o.fx.ch) && o.fx.ch.length === 9) fx = o.fx
         if (Array.isArray(o.gone) && o.gone.length === 9) gone = o.gone
+        if (Array.isArray(o.hidden) && o.hidden.length === 9) hidden = o.hidden
+        if (Array.isArray(o.fine) && o.fine.length === 9) fine = o.fine
         if (Array.isArray(o.order) && o.order.length === 9) order = o.order
         if (typeof o.surroundTo === "number" && o.surroundTo > 1 && o.surroundTo < 9) surroundTo = o.surroundTo
         if (typeof o.surround === "boolean") surround = o.surround
@@ -556,6 +600,7 @@ QtObject {
     function showSetup(text) {
         if (text === "") return false
         endFade()
+        glides = ({})
         const o = JSON.parse(text), up = {}, from = {}
         for (let i = 1; i < chans.count; i++) {
             const c = chans.get(i)
@@ -609,7 +654,7 @@ QtObject {
         let plan
         try { plan = JSON.parse(SoundHub.crossfade_steps(before, text, done || 0)) } catch (e) { plan = null }
         if (!plan || !plan.steps || plan.steps.length < 2) { endFade(); return showSetup(text) }
-        goals = ({}); glide.stop(); sender.stop()
+        goals = ({}); glides = ({}); glide.stop(); sender.stop()
         fadeTo = text; fadeShown = null; fadeSteps = plan.steps
         fadeDown = plan.down || 0; fadeDone = done || 0
         fader.interval = plan.every
@@ -617,7 +662,7 @@ QtObject {
         fader.start()
         return true
     }
-    function endFade() { fader.stop(); fadeSteps = []; fadeTo = ""; fadeShown = null; fadeDown = 0; fadeDone = 0 }
+    function endFade() { fader.stop(); fadeSteps = []; fadeTo = ""; fadeShown = null; fadeDown = 0; fadeDone = 0; stillOn() }
     // Copy into `goal` whatever is different now from `mark`: a fader to
     // where it was put, one letter of a tick or mute at a time. True if
     // anything was.
@@ -676,6 +721,13 @@ QtObject {
         if (fadeTo !== "") return JSON.stringify(fadeGoal()[0])
         const o = snapshot()
         for (const i in goals) if (Math.abs(o.you[i] - sets[i]) <= 0.001) o.you[i] = goals[i]
+        // A typed level on its way, with its stream fader if they're linked.
+        for (const i in glides) {
+            const by = glides[i].goal - o.you[i]
+            if (Math.abs(o.you[i] - glides[i].was) > 0.001) continue
+            o.you[i] = glides[i].goal
+            if (chans.get(Number(i)).linked) o.stream[i] = clamp(o.stream[i] + by)
+        }
         return JSON.stringify(o)
     }
     // Lantern Audio is closing: a fader still on its way up is saved where
@@ -687,17 +739,34 @@ QtObject {
             SoundHub.update_mixer(JSON.stringify(goal))
             return JSON.stringify(goal)
         }
-        if (Object.keys(goals).length === 0 && !sender.running) return ""
+        if (Object.keys(goals).length === 0 && Object.keys(glides).length === 0 && !sender.running) return ""
         const text = meant()
-        goals = ({})
+        goals = ({}); glides = ({})
         glide.stop()
         sender.stop()
         SoundHub.update_mixer(text)
         return text
     }
     // (The crossfade starts from what's heard now, which may be on its way.)
-    function switchSetup(name) { const now = JSON.stringify(snapshot()); return goToSetup(SoundHub.switch_setup(name, meant()), now) }
-    function deleteSetup() { const now = JSON.stringify(snapshot()); return goToSetup(SoundHub.delete_setup(meant()), now) }
+    function switchSetup(name) { const now = JSON.stringify(snapshot()); return newSetup(SoundHub.switch_setup(name, meant()), now) }
+    function deleteSetup() { const now = JSON.stringify(snapshot()); return newSetup(SoundHub.delete_setup(meant()), now) }
+    // The setup picked last has the mic on for the stream or voice chat, and
+    // the one before had it off: the page says so, until it's muted.
+    property bool micCameOn: false
+    // Whether the stream (1) or voice chat (2) hears the mic in a mixer. (Main
+    // Out's Stream button is only for the stream.)
+    function micOn(m, r) {
+        return m.routes[r].charAt(0) === "1" && !m.streamMuted[1] && !(r === 1 && m.streamMuted[0])
+            && [0, 1].every((i) => m.quiet[i].charAt(0) !== "1" && m.quiet[i].charAt(r) !== "1")
+    }
+    // (Not half-way through a crossfade, where the old setup's mutes last.)
+    function stillOn() { if (micCameOn && fadeTo === "") { const m = snapshot(); if (![1, 2].some((r) => micOn(m, r))) micCameOn = false } }
+    function newSetup(text, before) {
+        const o = JSON.parse(before), to = text === "" ? o : JSON.parse(text)
+        const done = goToSetup(text, before)
+        micCameOn = DeviceHub.real_mic_mute !== 1 && [1, 2].some((r) => !micOn(o, r) && micOn(to, r))
+        return done
+    }
     function addSetup(name) { return SoundHub.add_setup(name, meant()) }
 
     // Send changes to SoundHub a few times a second while they keep coming,
@@ -705,7 +774,10 @@ QtObject {
     // still heard as it moves.
     property bool ready: false
     property Timer sender: Timer { interval: 150; onTriggered: SoundHub.update_mixer(JSON.stringify(mix.snapshot())) }
-    function changed() { if (ready && !sender.running) sender.start() }
+    function changed() {
+        stillOn()
+        if (ready && !sender.running) sender.start()
+    }
     property Connections chanWatch: Connections { target: mix.chans; function onDataChanged() { mix.names++; mix.changed() } }
     property Connections routeWatch: Connections { target: mix.routes; function onDataChanged() { mix.changed() } }
     // "Mute the mic" on a real Mic or Studio: the device has no mute of its
@@ -718,6 +790,7 @@ QtObject {
     function pushMicMute() {
         var m = DeviceHub.real_mic_mute
         if (m < 0) return
+        if (m === 1) micCameOn = false
         SoundHub.set_mic_muted(m === 1)
     }
     property Connections muteWatch: Connections {

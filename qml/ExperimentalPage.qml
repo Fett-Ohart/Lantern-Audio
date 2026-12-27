@@ -19,7 +19,7 @@ Flickable {
         [qsTr("Second port"), qsTr("A second computer, console or phone on a Beacn Studio."), 4, "port"],
         [qsTr("Sound buttons"), qsTr("Eight sounds of your own on buttons, and a bleep to cover a word."), 8, "record"],
         [qsTr("Consoles and phones"), qsTr("A mode for devices that can't install Beacn's driver."), 3, "mic"],
-        [qsTr("Mix and Mix Create"), qsTr("Their knobs, buttons and screen."), 1, "mix"]
+        [qsTr("Mix Create"), qsTr("Its knobs, buttons, lights and screen. (The Mix works on real gear.)"), 1, "mix"]
     ]
 
     Column {
@@ -103,7 +103,7 @@ Flickable {
                     }
                     Info {
                         name: "sortapps"; anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("Voice chat apps go to Chat, music players to Music, browsers to Browser and Windows games to Game, the first time each one plays sound. Apps you move yourself stay where you put them, and a channel you renamed is left alone. Lantern goes by the app's name, so it won't know every app.")
+                        text: qsTr("Voice chat apps go to Chat, music players to Music, browsers to Browser and Windows games to Game, the first time each one plays sound. Only into channels you have: add Chat, Music or Browser on the Mixer first. Apps you move yourself stay where you put them, and a channel you renamed is left alone. Lantern goes by the app's name, so it won't know every app.")
                     }
                 }
             }

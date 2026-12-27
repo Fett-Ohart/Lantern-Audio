@@ -199,13 +199,13 @@ Flickable {
         // It's there, but can't be used: why, and the button that allows it.
         Card {
             objectName: "mymic:trouble"
-            visible: mic.troubled.length > 0 && !page.ready
+            visible: mic.troubled.length > 0
             width: parent.width; height: why.height + Look.px(40)
             border.width: 2; border.color: Look.c.accent
             Column {
                 id: why
                 x: Look.px(20); y: Look.px(20); width: parent.width - 2 * x; spacing: Look.px(12)
-                EasyText { width: parent.width; wrapMode: Text.WordWrap; size: 17; strong: true; text: qsTr("Your mic is plugged in, but Lantern can't use it yet") }
+                EasyText { width: parent.width; wrapMode: Text.WordWrap; size: 17; strong: true; text: page.ready ? qsTr("Another mic is plugged in, but Lantern can't use it yet") : qsTr("Your mic is plugged in, but Lantern can't use it yet") }
                 EasyText { objectName: "mymic:why"; visible: !access.visible; width: parent.width; wrapMode: Text.WordWrap; text: mic.troubled.length > 0 ? mic.troubled[0].error : "" }
                 AccessPanel { id: access; objectName: "mymic:access"; width: parent.width; visible: mic.troubled.some((d) => d.error === UsbAccess.permission_problem()); onLookAgain: page.lookAgain() }
                 EasyButton { visible: !access.visible; text: qsTr("Look again"); onClicked: page.lookAgain() }

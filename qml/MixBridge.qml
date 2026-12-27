@@ -28,13 +28,18 @@ Item {
         : SoundHub.state === "starting" || SoundHub.state === "restarting" ? qsTr("Starting the sound…")
         : qsTr("Turn on sound devices in Lantern Audio's Settings")
 
+    // The mic's own mute shows on its column too. A button that mutes it for
+    // everyone or for the stream takes it off; one for a single part (my own
+    // ears, chat, recordings) never opens the mic for the others.
+    readonly property bool micMuted: !demo && DeviceHub.real_mic_mute === 1
+    onMicMutedChanged: later()
     // The mixer as the device shows it (src/mix_surface.rs reads this).
     function mixer() {
         var chans = []
         for (var i = 0; i < MixState.chans.count; i++) {
             var c = MixState.chans.get(i)
             chans.push({ name: c.name, color: String(t.chan[c.colorSlot % t.chan.length]), you: c.you, stream: c.stream,
-                         youMuted: c.youMuted, streamMuted: c.streamMuted, quiet: MixState.quiet[i], knob: c.knob, press: c.press, locked: MixState.deckLock[i] })
+                         youMuted: c.youMuted, streamMuted: c.streamMuted, quiet: i === 1 && micMuted ? "1" + MixState.quiet[i].substring(1) : MixState.quiet[i], knob: c.knob, press: c.press, locked: MixState.deckLock[i] })
         }
         return { chans: chans, deck: MixState.knobs, listening: listening, note: note,
                  pal: { bg: t.bg, panel: t.panel, border: t.border, text: t.text, dim: t.dim, faint: t.faint, accent: t.accent, accent2: t.accent2,
@@ -67,7 +72,10 @@ Item {
                 var which = a.stream ? "stream" : "you"
                 MixState.setLevel(a.chan, which, Math.round(MixState.chans.get(a.chan)[which] * 100 + a.by) / 100)
             }
-            else if (a.do === "mute") MixState.pressMute(a.chan, a.what)
+            else if (a.do === "mute") {
+                if (a.chan === 1 && micMuted && a.what < 2) { if (DeviceHub.mute_mics(0) !== 0 || !MixState.mutedIn(1, "stream")) continue }
+                MixState.pressMute(a.chan, a.what)
+            }
             else if (a.do === "swap") MixState.swapListening(bridge.demo)
         }
         if (acts.length > 0) push()

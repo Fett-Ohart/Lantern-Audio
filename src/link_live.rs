@@ -58,6 +58,7 @@ pub const LIVE_PORT: u16 = lantern_link::net::HOME_PORT;
 const FIND_EVERY_US: u64 = 3_000_000;
 
 /// Said when another PC asks to pair and this one has the box to type in.
+const TELL_THE_CODE: &str = "Found it. Tell the person at the other PC the code shown on its card, by phone or message. They type it on their PC.";
 const TYPE_THE_CODE: &str = "A PC wants to pair: type the code it shows. Only do this if you asked it to pair.";
 
 /// A paired PC that hasn't been heard from for this long has gone (turned
@@ -814,7 +815,7 @@ impl LiveState {
             self.reach_error.clear();
             match self.link.start_pairing(p.id) {
                 Ok(_) => {
-                    self.note = "Found it. Tell the person at the other PC the code shown on its card, by phone or message. They type it on their PC.".into();
+                    self.note = TELL_THE_CODE.into();
                 }
                 Err(_) => self.reach_error = "Lantern Audio couldn't start pairing with that PC. Try again.".into(),
             }
@@ -852,6 +853,17 @@ impl LiveState {
     }
 
     /// Turn "Link with a PC in another home" on or off.
+    /// What the notes about a code say is over once no PC is pairing that
+    /// way (another one may still be).
+    fn drop_code_notes(&mut self) {
+        let any = |showing: bool| {
+            self.link.peers().iter().any(|p| if showing { matches!(p.state, PeerState::ShowingCode { .. }) } else { p.state == PeerState::WaitingForCode })
+        };
+        if (self.note == TYPE_THE_CODE && !any(false)) || (self.note == TELL_THE_CODE && !any(true)) {
+            self.note.clear();
+        }
+    }
+
     fn set_away(&mut self, on: bool, look: RouterLook) {
         if on == self.away_on {
             return;
@@ -859,7 +871,19 @@ impl LiveState {
         self.away_on = on;
         // While PCs in other homes can still be reached.
         self.video_goodbye(false);
+        if !on {
+            // Told, so they don't wait for this PC (nor a file for them).
+            for p in self.saved.iter().filter(|p| p.away()) {
+                self.link.set_off(p.id(), true);
+            }
+        }
         self.link.set_allow_internet(on);
+        if !on {
+            // One of them may be at home another day.
+            for p in self.saved.iter().filter(|p| p.away()) {
+                self.link.set_off(p.id(), p.way == Way::Off);
+            }
+        }
         if on {
             for p in self.saved.iter().filter(|p| p.away()) {
                 let _ = self.link.remember(p.id(), p.key, &p.name, &p.address);
@@ -881,6 +905,7 @@ impl LiveState {
             if self.asked.is_some_and(|a| self.link.peer(a).is_none()) {
                 self.asked = None;
             }
+            self.drop_code_notes();
             // Closes the way in through the router by itself.
             self.router = None;
         }
@@ -1273,7 +1298,7 @@ impl LinkLive {
     ) -> Result<LinkLive, LinkError> {
         let mut link = UdpLink::with_lock(&clean_name(name), bind, Box::new(lock)).map_err(|e| match e {
             LinkError::Io(m) if m.contains("in use") => LinkError::Io(format!(
-                "Link's port ({}) is already in use. Is another copy of Lantern Audio already open on this PC?",
+                "Link's port ({}) is already in use. Is the Lantern Link app or another copy of Lantern Audio open on this PC? Close it, and Link starts by itself.",
                 bind.rsplit(':').next().unwrap_or("")
             )),
             other => other,
@@ -1415,10 +1440,7 @@ impl LinkLive {
             if s.asked == Some(id) {
                 s.asked = None;
             }
-            // Another PC may still be asking.
-            if s.note == TYPE_THE_CODE && !s.link.peers().iter().any(|p| p.state == PeerState::WaitingForCode) {
-                s.note.clear();
-            }
+            s.drop_code_notes();
             Ok(())
         })
     }

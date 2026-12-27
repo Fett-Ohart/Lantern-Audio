@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 pub const MAX: usize = 20;
 const FIRST: &str = "Main";
 /// What stays the same whichever setup is in use.
-const SHARED: [&str; 6] = ["names", "colors", "gone", "surround", "surroundTo", "order"];
+const SHARED: [&str; 8] = ["names", "colors", "gone", "hidden", "fine", "surround", "surroundTo", "order"];
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Setups {
@@ -57,6 +57,15 @@ fn heard_in(m: &Mixer, mix: usize, ch: usize) -> bool {
 }
 
 impl Setups {
+    /// Setups whose knobs nobody ever sorted get this order.
+    pub fn knobs_follow(&mut self, row: &[u8]) {
+        for (_, m) in &mut self.list {
+            if m["deck"] == json!([0, 1, 2, 3, 4, 5, 6, 7, 8]) && m["deckLock"].as_array().is_none_or(|l| l.iter().all(|x| x == false)) {
+                m["deck"] = json!(row);
+            }
+        }
+    }
+
     pub fn from_json(v: &Value) -> Self {
         let mut s = Setups::default();
         for x in v.get("list").and_then(Value::as_array).into_iter().flatten() {
@@ -133,7 +142,18 @@ impl Setups {
         }
         self.list.remove(self.at.min(self.list.len() - 1));
         self.at = 0;
-        Some(whole(now, &self.list[0].1))
+        let mut m = whole(now, &self.list[0].1);
+        // Nobody picked that one, so a mic muted for others stays muted. One
+        // that was only muted along with Main Out is muted by itself: Main
+        // Out is as this setup has it.
+        m.stream_muted[1] |= now.stream_muted[1];
+        let on = |ch: usize, i: usize| now.quiet[ch].as_bytes().get(i) == Some(&b'1');
+        m.quiet[1] = m.quiet[1]
+            .char_indices()
+            .map(|(i, c)| if on(1, i) || on(0, i) || (i == 1 && now.stream_muted[0]) { '1' } else { c })
+            .collect();
+        self.list[0].1 = part(&m);
+        Some(m)
     }
 
     /// A channel was added (`ch` counts Main Out as 0): the kept setups get
@@ -168,7 +188,8 @@ impl Setups {
     /// other setups but not one that goes.
     pub fn leaks(&self, now: &Mixer, going: &[usize], back: &[usize]) -> Option<usize> {
         let here = |c: &usize| (!now.gone[*c] || back.contains(c)) && !going.contains(c);
-        let to = [6].into_iter().chain(2..now.gone.len()).find(here)?;
+        let shows = |c: &usize| !now.hidden[*c] || back.contains(c);
+        let to = [6].into_iter().chain((2..now.gone.len()).filter(shows)).chain(2..now.gone.len()).find(here)?;
         let others = self.list.iter().filter(|(n, _)| *n != self.active());
         let gone = |c: &&usize| (2..now.gone.len()).contains(*c) && !now.gone[**c];
         others
@@ -280,6 +301,29 @@ mod tests {
             s.add(&format!("S{i}"), &m).unwrap();
         }
         assert!(s.add("one more", &m).is_err() && s.names().len() == MAX);
+    }
+
+    /// Deleting a setup never opens a mic that was muted in it.
+    #[test]
+    fn a_muted_mic_stays_muted_when_its_setup_is_deleted() {
+        let mut s = Setups::default();
+        let m = Mixer::default();
+        for (stream, quiet, out) in [(true, "0000", "0000"), (false, "1000", "0000"), (false, "0110", "0000"), (false, "0000", "0010")] {
+            s.add("Two", &m).unwrap();
+            let mut now = m.clone();
+            now.stream_muted[1] = stream;
+            now.quiet[1] = quiet.into();
+            now.quiet[0] = out.into();
+            now.quiet[4] = "1000".into();
+            let main = s.delete(&now).unwrap();
+            let mic = if out == "0010" { "0010" } else { quiet };
+            assert_eq!((main.stream_muted[1], main.quiet[1].as_str(), main.quiet[0].as_str()), (stream, mic, "0000"));
+            assert_eq!(main.quiet[4], "0000", "the others are as that setup has them");
+            s.add("Three", &main).unwrap();
+            let again = s.switch("Main", &main).unwrap();
+            assert_eq!((again.stream_muted[1], again.quiet[1].as_str()), (stream, mic), "and it's kept so");
+            s = Setups::default();
+        }
     }
 
     #[test]

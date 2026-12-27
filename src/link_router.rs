@@ -121,10 +121,12 @@ impl RouterRun {
         let info = Arc::new(Mutex::new(RouterInfo::new("checking")));
         let stop = Arc::new(AtomicBool::new(false));
         let (i, s) = (info.clone(), stop.clone());
+        RUNNING.fetch_add(1, Ordering::SeqCst);
         let started = std::thread::Builder::new()
             .name("lantern-live-router".into())
             .spawn(move || run(look, port, i, s));
         if started.is_err() {
+            RUNNING.fetch_sub(1, Ordering::SeqCst);
             *info.lock().unwrap_or_else(|e| e.into_inner()) = RouterInfo::new("refused");
         }
         RouterRun {
@@ -166,6 +168,20 @@ impl Drop for RouterRun {
     }
 }
 
+/// How many of the threads below are still at work.
+static RUNNING: AtomicU64 = AtomicU64::new(0);
+
+/// Quitting: every run ends, and the router gets a moment to close the port.
+/// One that stopped answering doesn't hold it up for long: the opening ends
+/// by itself later.
+pub fn close_all() {
+    LIVE.lock().unwrap_or_else(|e| e.into_inner()).iter().for_each(|l| l.stop.store(true, Ordering::Relaxed));
+    let until = Instant::now() + Duration::from_secs(3);
+    while RUNNING.load(Ordering::SeqCst) > 0 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 fn run(look: RouterLook, port: u16, info: Arc<Mutex<RouterInfo>>, stop: Arc<AtomicBool>) {
     let turn = NEXT_TURN.fetch_add(1, Ordering::Relaxed);
     LIVE.lock().unwrap_or_else(|e| e.into_inner()).push(Live {
@@ -175,6 +191,7 @@ fn run(look: RouterLook, port: u16, info: Arc<Mutex<RouterInfo>>, stop: Arc<Atom
     });
     let open = ask(look, port, turn, info, stop);
     release(port, turn, open, true);
+    RUNNING.fetch_sub(1, Ordering::SeqCst);
 }
 
 /// Asks the router until turned off; returns the router if the port is

@@ -19,6 +19,7 @@ Item {
     readonly property bool listening: earTest.listening
     readonly property alias earTestBox: earTest      // for the self-test
     signal tryDemo()
+    signal openDevices()
     signal openChannel()
     readonly property var t: Theme.c
     readonly property bool linked: ({ r: DeviceHub.revision, v: DeviceHub.value("headphones.eq.linked") === 1 }).v
@@ -66,7 +67,7 @@ Item {
     Loader { id: alone; active: !picker.ready; x: 24; y: 70; width: parent.width - 48; sourceComponent: HearPanel { demo: page.demo } }
 
     DevicePicker { id: picker; title: qsTr("Headphones"); kinds: ["mic", "studio"]; devices: page.devices }
-    EmptyState { visible: !picker.ready; anchors.centerIn: parent; anchors.verticalCenterOffset: 35 + alone.height / 2; onTryDemo: page.tryDemo() }
+    EmptyState { visible: !picker.ready; anchors.centerIn: parent; anchors.verticalCenterOffset: 35 + alone.height / 2; onTryDemo: page.tryDemo(); devices: page.devices; onOpenDevices: page.openDevices() }
 
     EarTestBox { id: earTest; parent: page; micLevel: page.micLevel; pretend: DeviceHub.current_id.indexOf("demo:") === 0 }
 
@@ -102,14 +103,17 @@ Item {
             Section {
                 title: qsTr("Loudness"); group: "headphones"
                 span: 2
-                Row {
-                    spacing: 6
-                    Knob { key: "headphones.level"; label: qsTr("Volume") }
-                    Knob { key: "headphones.monitor" }
-                    Knob { key: "headphones.balance" }
-                    Item { width: 8; height: 1 }
+                // (Wraps in a narrow window.)
+                Flow {
+                    width: parent.width; spacing: 14
+                    Row {
+                        spacing: 6
+                        Knob { key: "headphones.level"; label: qsTr("Volume") }
+                        Knob { key: "headphones.monitor" }
+                        Knob { key: "headphones.balance" }
+                    }
                     Column {
-                        spacing: 12; anchors.verticalCenter: parent.verticalCenter
+                        spacing: 12
                         Column { spacing: 6
                             Txt { text: qsTr("Headphone type"); font.pixelSize: 12; color: page.t.dim }
                             KeyDrop { key: "headphones.type"; width: 180 } }

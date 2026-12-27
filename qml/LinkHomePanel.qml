@@ -77,7 +77,7 @@ Panel {
         if (p.state !== "paired" || !p.here) return ""
         var parts = []
         // That PC only gets sound while it's set to Receive or Both there.
-        if (p.way === "send" || p.way === "both") parts.push(qsTr("Sending ") + p.mixName + (p.theyPlay ? "" : qsTr(" once that PC picks Receive or Both")))
+        if (p.way === "send" || p.way === "both") parts.push(qsTr("Sending ") + p.mixName + (p.theyPlay ? "" : qsTr(" once that PC is set to receive it and isn't paused")))
         if (p.way === "receive" || p.way === "both") parts.push(p.tooLoud ? qsTr("Its sound is stopped") : !p.playing ? qsTr("Ready to play its sound: nothing comes from it right now")
             : p.heard ? qsTr("You hear its sound where you listen to everything else") : p.hear ? qsTr("Its sound arrives, but there's nothing to play it on") : qsTr("Its sound arrives, only for apps like OBS"))
         return parts.join(". ") + (p.locked ? qsTr(". Locked.") : qsTr(". Not locked (both PCs at home with the switch off)."))
@@ -98,9 +98,10 @@ Panel {
                 id: liveToggle
                 objectName: "livetoggle"
                 label: qsTr("Link with my PCs at home")
-                help: qsTr("Lets this PC find your other PCs with Lantern Audio or the Lantern Link app on your home network, so you can pair them and send sound between them.")
+                help: qsTr("Lets this PC find your other PCs with Lantern Audio or the Lantern Link app on your home network, so you can pair them and share sound, your screen and files.")
                 helpName: "livetoggle"
-                checked: home.on
+                // (Also on while it waits for its port, so it can be put off.)
+                checked: home.on || LinkHub.home_wanted && LinkHub.live_port_taken
                 onToggled: (v) => { LinkHub.home_wanted = v; if (v) LinkHub.live_start(); else LinkHub.live_stop() }
             }
             PillButton { objectName: "livefind"; visible: home.on; text: qsTr("Look again"); onClicked: LinkHub.live_find_now() }
@@ -224,13 +225,14 @@ Panel {
                 required property string pid
                 readonly property var p: home.pcs.find((p) => p.id === pid) || ({ id: pid, name: "", short: "", state: "found", code: "", here: false, saved: false, way: "send", mix: "stream", mixName: "", address: "", locked: true, playing: false, theyPlay: false })
                 objectName: "livepc:" + p.name
+                readonly property bool barsShown: p.state === "paired" && p.here && p.way !== "off"
                 inset: true
                 width: body.width
                 height: cardCol.y + cardCol.height + 14
                 Icon { x: 16; y: 16; name: "stream"; width: 24; height: 24; color: card.p.state === "paired" && card.p.here ? home.t.accent : home.t.dim }
                 Column {
                     objectName: "livebars:" + card.p.name
-                    visible: card.p.state === "paired" && card.p.here && card.p.way !== "off"
+                    visible: card.barsShown
                     x: card.width - width - 18; y: 22; spacing: 5
                     readonly property var now: home.bars[card.p.id] || [0, 0]
                     Repeater {
@@ -248,10 +250,10 @@ Panel {
                     x: 52; y: 14; width: card.width - 68; spacing: 8
                     Row {
                         spacing: 10
-                        Txt { text: card.p.name; font.weight: Font.DemiBold; elide: Text.ElideRight; width: Math.min(implicitWidth, 360) }
-                        Txt { text: card.p.short; color: home.t.faint; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
-                        Txt { objectName: "livestate:" + card.p.name; text: home.stateText(card.p); color: home.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
-                        Txt { objectName: "livedelay:" + card.p.name; visible: card.p.state === "paired" && card.p.here && card.p.delayMs > 0; text: qsTr("%1 ms delay").arg(Math.round(card.p.delayMs)); color: home.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+                        Txt { text: card.p.name; font.weight: Font.DemiBold; elide: Text.ElideRight; width: Math.min(implicitWidth, 360, card.barsShown ? Math.max(80, cardCol.width - 236 - shortId.width - stateLine.width - (delayLine.visible ? delayLine.width + 10 : 0)) : 360) }
+                        Txt { id: shortId; text: card.p.short; color: home.t.faint; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+                        Txt { id: stateLine; objectName: "livestate:" + card.p.name; text: home.stateText(card.p); color: home.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+                        Txt { id: delayLine; objectName: "livedelay:" + card.p.name; visible: card.p.state === "paired" && card.p.here && card.p.delayMs > 0; text: qsTr("%1 ms delay").arg(Math.round(card.p.delayMs)); color: home.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
                         Txt { objectName: "livecode:" + card.p.name; visible: card.p.state === "showing"; text: card.p.code; font.pixelSize: 20; font.letterSpacing: 3; font.weight: Font.Bold; color: home.t.accent; anchors.verticalCenter: parent.verticalCenter }
                     }
                     LinkFilesPart { objectName: "livefilesin:" + card.p.name; incoming: true; visible: some; peer: card.p; roomW: cardCol.width; dropOn: card }
@@ -274,6 +276,8 @@ Panel {
                         text: qsTr("Pair"); primary: true
                         onClicked: LinkHub.live_pair(card.p.id)
                     }
+                    PillButton { objectName: "livestopcode:" + card.p.name; visible: card.p.state === "showing"; text: qsTr("Not now")
+                        onClicked: LinkHub.live_turn_down(card.p.id) }
                     Row {
                         visible: card.p.state === "waiting"
                         spacing: 8
@@ -294,7 +298,7 @@ Panel {
                             onAccepted: typed.clicked()
                         }
                         PillButton { id: typed; objectName: "livetyped:" + card.p.name; text: qsTr("Pair"); primary: true
-                            onClicked: { LinkHub.live_enter_code(card.p.id, code.text); code.text = "" } }
+                            onClicked: { const six = code.text.replace(/[^0-9]/g, "").length === 6; LinkHub.live_enter_code(card.p.id, code.text); if (six) code.text = "" } }
                         PillButton { objectName: "livenotnow:" + card.p.name; text: qsTr("Not now")
                             onClicked: { LinkHub.live_turn_down(card.p.id); code.text = "" } }
                     }

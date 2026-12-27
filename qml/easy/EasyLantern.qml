@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Lantern Audio contributors
 // A lantern you slide: the bar across it is the volume, and its light is how
-// loud the sound is right now, up to the bar.
+// loud the sound is right now, up to the bar. A click on the bar, or Enter,
+// lets you type the number.
 import QtQuick
+import QtQuick.Controls.Basic
 import LanternAudio
 
 Item {
@@ -17,7 +19,34 @@ Item {
     readonly property real handleAt: glassTop + tall * (1 - value)
     signal moved(real v)
     implicitWidth: 150 * k; implicitHeight: glassTop + tall + 22 * k
+    // A typed number: it goes there a little at a time (MixState.glideTo).
+    signal glideTo(real v)
+    property bool gliding: false
     function to(v) { l.moved(Math.max(0, Math.min(1, v))) }
+    readonly property alias typing: typed
+    function type(first) { number.text = first === undefined ? Math.round(value * 100) : first; typed.open(); if (first === undefined) number.selectAll() }
+    Popup {
+        id: typed
+        x: handle.x; y: handle.y; width: handle.width; height: handle.height; padding: 0; focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        onOpened: number.forceActiveFocus(Qt.PopupFocusReason)
+        onClosed: if (number.took) { number.took = false; l.forceActiveFocus(Qt.PopupFocusReason) }
+        background: Rectangle { radius: height / 2; color: Look.c.cap; border.width: 2; border.color: Look.c.accent }
+        contentItem: TextInput {
+            id: number
+            objectName: l.objectName + ":number"
+            property bool took: false
+            function take() { const n = parseInt(text, 10); took = true; typed.close(); if (!isNaN(n)) l.glideTo(n / 100) }
+            horizontalAlignment: TextInput.AlignHCenter; verticalAlignment: TextInput.AlignVCenter
+            font.family: Theme.font; font.pixelSize: Look.px(14); font.weight: Font.Bold
+            color: "#1b2230"; selectionColor: "#1b2230"; selectedTextColor: "#ffffff"
+            maximumLength: 3; inputMethodHints: Qt.ImhDigitsOnly
+            validator: RegularExpressionValidator { regularExpression: /[0-9]{0,3}/ }
+            Accessible.name: qsTr("%1, type 0 to 100 and press Enter").arg(l.says)
+            Keys.onReturnPressed: take()
+            Keys.onEnterPressed: take()
+        }
+    }
     activeFocusOnTab: true
     Accessible.role: Accessible.Slider
     Accessible.name: says
@@ -28,8 +57,11 @@ Item {
     Keys.onRightPressed: to(value + 0.02)
     Keys.onDownPressed: to(value - 0.02)
     Keys.onLeftPressed: to(value - 0.02)
+    Keys.onReturnPressed: type()
+    Keys.onEnterPressed: type()
     Keys.onPressed: (e) => {
-        if (e.key === Qt.Key_PageUp) { to(value + 0.1); e.accepted = true }
+        if (/^[0-9]$/.test(e.text)) { type(e.text); e.accepted = true }
+        else if (e.key === Qt.Key_PageUp) { to(value + 0.1); e.accepted = true }
         else if (e.key === Qt.Key_PageDown) { to(value - 0.1); e.accepted = true }
     }
     // The glass is one drawing, laid over the light: only a plain box
@@ -78,10 +110,15 @@ Item {
         preventStealing: true; cursorShape: Qt.SizeVerCursor
         property real wheelRest: 0
         property real grip: 0
+        // Pressed on the bar and not moved since: a click on it.
+        property bool still: false
+        property real from: 0
         function go(y) { l.to(1 - (y + area.y - grip - l.glassTop) / l.tall) }
         // Taking hold of the bar doesn't move it; a click beside it does.
-        onPressed: (e) => { l.forceActiveFocus(Qt.MouseFocusReason); const off = e.y + area.y - l.handleAt; const held = Math.abs(off) <= handle.height / 2; grip = held ? off : 0; if (!held) go(e.y) }
-        onPositionChanged: (e) => { if (pressed) go(e.y) }
+        onPressed: (e) => { l.forceActiveFocus(Qt.MouseFocusReason); const off = e.y + area.y - l.handleAt; const held = Math.abs(off) <= handle.height / 2; grip = held ? off : 0; still = held; from = e.y; if (!held) go(e.y) }
+        onPositionChanged: (e) => { if (still && Math.abs(e.y - from) < 4) return; still = false; if (pressed) go(e.y) }
+        onReleased: if (still) { still = false; l.type() }
+        onCanceled: still = false
         onWheel: (e) => { if (!Look.wheelIsFor(l)) { e.accepted = false; return } const n = Theme.wheelSteps(this, e); if (n !== 0) l.to(l.value + n * 0.02) }
     }
 }

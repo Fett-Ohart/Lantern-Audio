@@ -66,7 +66,7 @@ fn main() {
                 "qml/LinkFilesFolder.qml",
                 "qml/LinkVideoPart.qml",
                 "qml/LinkVideoWindow.qml",
-                "qml/LinkShowingBar.qml",
+                "qml/LinkShowingBar.qml", "qml/LinkWaitingBar.qml",
                 "qml/MicStillMuted.qml",
                 "qml/ChannelExtras.qml",
                 "qml/ChannelPage.qml",
@@ -159,7 +159,7 @@ fn main() {
         // The tray icon (PNG, so it shows even where Qt's SVG support isn't
         // installed) and the app's font.
         .qrc_resources([
-            "assets/lantern-32.png", "assets/lantern-64.png", "assets/lantern-muted-32.png", "assets/lantern-muted-64.png", "assets/lantern-showing-32.png", "assets/lantern-showing-64.png", "assets/lantern-256.png",
+            "assets/lantern-32.png", "assets/lantern-64.png", "assets/lantern-muted-32.png", "assets/lantern-muted-64.png", "assets/lantern-showing-32.png", "assets/lantern-showing-64.png", "assets/lantern-waiting-32.png", "assets/lantern-waiting-64.png", "assets/lantern-muted-waiting-32.png", "assets/lantern-muted-waiting-64.png", "assets/lantern-256.png",
             "assets/fonts/manrope/Manrope-Bold.ttf",
             "assets/fonts/manrope/Manrope-Medium.ttf",
             "assets/fonts/manrope/Manrope-Regular.ttf",
@@ -196,6 +196,9 @@ fn main() {
         // Lantern Link's video: the desktop's own dialog for picking a
         // screen or window, pictures through PipeWire, and showing them.
         .cpp_file("cpp/pw_video.cpp")
+        // A desktop message that stays, about files that wait.
+        .cpp_file("cpp/waiting_notice.h")
+        .cpp_file("cpp/waiting_notice.cpp")
         .cpp_file("cpp/portal.h")
         .cpp_file("cpp/portal.cpp")
         .cpp_file("cpp/video_view.h")

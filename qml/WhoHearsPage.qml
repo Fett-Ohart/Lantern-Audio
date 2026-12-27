@@ -28,7 +28,7 @@ Flickable {
         { name: MixState.whoNames[4], pic: "rec", ink: t.chan[7], about: qsTr("An extra track, the mic \"Recording 3\"") }]
     readonly property var apps: MixState.appsShown(demo)
     // The channels in the mixer's order, without the ones taken away.
-    readonly property var shownChans: MixState.shown.filter((i) => i > 0)
+    readonly property var shownChans: MixState.order.filter((i) => i > 0 && !MixState.gone[i])
     // The channel picked on the map; Mic when it has gone.
     property int picked: 5
     readonly property int chan: MixState.gone[picked] ? 1 : picked
@@ -47,8 +47,9 @@ Flickable {
         Item {
             width: parent.width; height: 58
             Txt { id: head; text: qsTr("Who hears what"); font.pixelSize: 26; font.weight: Font.Bold; Accessible.role: Accessible.Heading; Accessible.name: text }
-            Txt { anchors.top: head.bottom; anchors.topMargin: 3; width: parent.width - views.width - 20; elide: Text.ElideRight; font.pixelSize: 14; color: page.t.dim
-                text: page.asBoxes ? qsTr("Tick who should hear each channel.") : qsTr("Press a channel, then press who should hear it.") }
+            Txt { objectName: "whohears:about"; readonly property bool off: !page.demo && !SoundHub.enabled
+                anchors.top: head.bottom; anchors.topMargin: 3; width: parent.width - views.width - 20; elide: Text.ElideRight; font.pixelSize: 14; color: off ? page.t.danger : page.t.dim
+                text: off ? qsTr("Lantern's channels are off, so this does nothing yet. Turn them on, on the Mixer page.") : page.asBoxes ? qsTr("Tick who should hear each channel.") : qsTr("Press a channel, then press who should hear it.") }
             EasyPick {
                 id: views
                 objectName: "whoview"
