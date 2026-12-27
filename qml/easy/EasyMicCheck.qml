@@ -61,6 +61,9 @@ Popup {
         if (s === "talk") putBack()
         if (s === "talk" || s === "again") {
             const out = SoundHub.heard_on()
+            // Before and after are compared at the same loudness, whatever the
+            // Mixer's slider is at.
+            MicTest.mixer_level(1)
             MicTest.listening_level(SoundHub.level_on(out))
             if (!MicTest.record(SoundHub.beacn_mic(DeviceHub.current_serial()), out, demo)) { fail(MicTest.problem); return }
         }

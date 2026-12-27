@@ -56,6 +56,15 @@
     <modalias>usb:v33AEp*</modalias>
   </provides>
   <releases>
+    <release version="1.0.2" date="2026-12-27">
+      <description>
+        <p>
+          Shortcut keys turn a Mix's knobs to more channels, a little lantern
+          greets you on its screen, and "Hear yourself" follows the Mixer's
+          Mic slider while you listen.
+        </p>
+      </description>
+    </release>
     <release version="1.0.1" date="2026-12-27">
       <description>
         <p>

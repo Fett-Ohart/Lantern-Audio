@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Lantern Audio contributors
-//! "Hear yourself": records a few seconds of the mic, before the
-//! mixer's own level, and plays it back on this computer's sound or another output.
+//! "Hear yourself": records a few seconds of the mic, before the mixer's own
+//! level, and plays it back on this computer's sound or another output, as
+//! loud as the mixer's Mic slider makes it.
 //!
 //! `MicTest` is one shared Qt object (a QML singleton). The window calls
 //! `tick` on a short timer while it's busy. The sound is read from the Beacn
@@ -71,6 +72,11 @@ pub mod qobject {
         /// would be at that volume.
         #[qinvokable]
         fn listening_level(self: Pin<&mut MicTest>, level: f64);
+
+        /// The mixer's Mic slider now (0 to 1). A recording that's playing
+        /// follows it at once.
+        #[qinvokable]
+        fn mixer_level(self: Pin<&mut MicTest>, level: f64);
     }
 }
 
@@ -249,6 +255,8 @@ pub struct MicTestRust {
     ceiling: f32,
     /// The limit the take playing now was made with.
     played_with: f32,
+    /// How much of the voice the mixer lets through, 1 for all of it.
+    through: f32,
 }
 
 impl Default for MicTestRust {
@@ -272,6 +280,7 @@ impl Default for MicTestRust {
             began: Instant::now(),
             ceiling: FIRST_CEILING,
             played_with: FIRST_CEILING,
+            through: 1.0,
         }
     }
 }
@@ -432,6 +441,19 @@ impl qobject::MicTest {
         }
     }
 
+    pub fn mixer_level(mut self: Pin<&mut Self>, level: f64) {
+        if !level.is_finite() {
+            return;
+        }
+        let r = self.as_mut().rs();
+        // The same curve as the slider itself has.
+        r.through = ceiling_for(level);
+        let through = r.through;
+        if let Some(p) = r.player.as_mut() {
+            p.volume(through);
+        }
+    }
+
     pub fn play(mut self: Pin<&mut Self>, which: i32) -> bool {
         if self.is("recording") {
             return false;
@@ -446,10 +468,12 @@ impl qobject::MicTest {
                 let p = Player::new(&self.rust().output, "Lantern Audio mic test");
                 self.as_mut().rs().player = p;
             }
+            let through = self.rust().through;
             let Some(p) = self.as_mut().rs().player.as_mut() else {
                 self.fail(NO_OUTPUT);
                 return false;
             };
+            p.volume(through);
             p.play(&sound, true);
         }
         // The player keeps its own copy: this one is wiped before it goes.

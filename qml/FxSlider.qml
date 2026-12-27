@@ -19,7 +19,7 @@ Item {
     signal moved(real v)
     readonly property var t: Theme.c
     readonly property real pos: Math.max(0, Math.min(1, (value - from) / (to - from)))
-    readonly property string shows: (plus && value > 0 ? "+" : "") + value.toFixed(step < 1 ? 1 : 0) + qsTr(" dB")
+    property string shows: (plus && value > 0 ? "+" : "") + value.toFixed(step < 1 ? 1 : 0) + qsTr(" dB")
     width: labelWidth + 250; height: 20
     opacity: dim ? 0.5 : 1
 

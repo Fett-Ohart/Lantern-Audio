@@ -242,6 +242,8 @@ Item {
             click(find("easylight:light.color1:4")); ok("the light's color changes", V("light.color1") === 0xffb547 && c !== 0xffb547, V("light.color1"))
             find("easylight:light.color1:3").forceActiveFocus(); d.key(Qt.Key_Space); ok("with a key too", V("light.color1") === 0x4dffb5)
             const b = V("light.brightness"); find("easylight:bright").forceActiveFocus(); d.key(Qt.Key_Left); ok("and its brightness", V("light.brightness") < b, b + " " + V("light.brightness"))
+            { const m = V("light.mute_color"), k = V("light.mute_mode"); DeviceHub.set_value("light.mute_mode", 1); ok("the color when muted is offered", st.shown(find("easylight:light.mute_color:3"))); click(find("easylight:light.mute_color:3")); ok("and can be picked", V("light.mute_color") === 0x4dffb5, V("light.mute_color"))
+                find("easylight:muted").activated(2); ok("or the light goes off", V("light.mute_mode") === 2 && !st.shown(find("easylight:light.mute_color:3"))); DeviceHub.set_value("light.mute_mode", k); DeviceHub.set_value("light.mute_color", m) }
             click(find("easylight:more")); ok("more about it is in Advanced, on the right tab", !win.simple && win.page === 3 && st.pageItem(3).tab === 1)
             win.page = 6; find("settings:light").clicked(); ok("Settings leads there too", win.page === 3 && st.pageItem(3).tab === 1)
             st.pageItem(3).tab = 0; win.showView(false)
@@ -679,6 +681,7 @@ Item {
             mc.undo(); for (let z = 0; z < 80; z++) DeviceHub.step_ramp()
             ok(n + "Undo puts it all back", !mc.dirty && now() === all)
         }
+        { const v = find("fix:volume"), was = MixState.micOut, had = MicTest.takes; ok(kind + ": with no recording there's one slider", had > 0 || !st.shown(v)); MicTest.takes = 1; ok(kind + ": the mic's volume for others is here", st.shown(v) && Math.abs(v.value - was) < 1e-6); v.moved(0.5); ok(kind + ": and it is the Mixer's", Math.abs(MixState.chans.get(1).stream - 0.5) < 1e-6); v.moved(was); MicTest.takes = had }
         mc.start(1); mc.move(0.4); click(find("fix:keep")); ok(kind + ": Keep it", mc.kept.keyboard === true && !mc.dirty)
     }
 }
