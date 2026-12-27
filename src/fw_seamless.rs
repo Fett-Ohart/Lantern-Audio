@@ -30,6 +30,12 @@ use std::time::{Duration, Instant};
 /// the middle of the screen. The known places belong to this size.
 pub const SCREEN: (u32, u32) = (1440, 830);
 
+/// Another size only for tests with a simulated device.
+fn screen() -> (u32, u32) {
+    let asked = std::env::var("LANTERN_UPDATER_SCREEN").ok().filter(|_| std::env::var_os("LANTERN_SIM").is_some());
+    asked.and_then(|s| s.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))).unwrap_or(SCREEN)
+}
+
 const BY_HAND: &str = "Beacn's app: you press the buttons yourself";
 
 /// Times the driver goes by (short ones in the tests).
@@ -68,7 +74,7 @@ pub const PACE: Pace = Pace {
     again: Duration::from_secs(4),
     stuck: Duration::from_secs(20),
     back: Duration::from_secs(45),
-    slow: Duration::from_secs(300),
+    slow: Duration::from_secs(180),
 };
 
 /// For a try on real gear before the updater is public: a folder with a kit
@@ -205,10 +211,10 @@ impl Driver for Seamless {
         let exe = crate::fw_unpack::plist_string(&plist, "CFBundleExecutable").ok_or_else(|| Some(Fail::Helper("the app has no program name".into())))?;
         ui.step(Step::Start);
         ui.progress(None);
-        let mut session = HiddenSession::start_sized(env.kit, env.work, &env.app.join("Contents/MacOS").join(exe), env.writing.clone(), SCREEN)
+        let mut session = HiddenSession::start_sized(env.kit, env.work, &env.app.join("Contents/MacOS").join(exe), env.writing.clone(), screen())
             .map_err(|e| Some(Fail::Helper(format!("{e:?}"))))?;
         let mut last = None;
-        let end = match Mirror::look(session.display(), SCREEN) {
+        let end = match Mirror::look(session.display(), screen()) {
             Ok(mut eye) => self.follow(&mut session, &mut eye, env, ui, &mut last),
             Err(e) => Err(Some(Fail::Helper(e))),
         };
@@ -244,6 +250,8 @@ impl Seamless {
         let mut changed = Instant::now();
         let mut looked: Option<Instant> = None;
         let mut usb = Vec::new();
+        // What the last picture shows, once it stood still.
+        let mut read: Option<Option<(Window, (i32, i32))>> = None;
         if self.by_hand {
             self.alone(kind).map_err(Some)?;
             eye.show(BY_HAND).map_err(|e| Some(Fail::Helper(e)))?;
@@ -360,21 +368,23 @@ impl Seamless {
             };
             if last.as_ref() != Some(&p) {
                 changed = Instant::now();
+                read = None;
                 if let Some(r) = &mut self.record {
                     r.picture(&p);
                 }
                 *last = Some(p.clone());
             }
             let still = changed.elapsed() >= self.pace.still;
+            let known = if still { *read.get_or_insert_with(|| recognize(&p)) } else { None };
 
             if let Some(from) = wrote {
-                if !self.by_hand && still && let Some((Window::Done, _)) = recognize(&p) {
+                if !self.by_hand && let Some((Window::Done, _)) = known {
                     self.note("Beacn's app says it's done");
                     return Ok(DriverEnd::Updated);
                 }
                 // Lantern doesn't press Continue twice: by the time the press
                 // arrives there could be something else in that place.
-                if !self.by_hand && !stuck && still && from.elapsed() > self.pace.stuck && matches!(recognize(&p), Some((Window::Firmware(_), _))) {
+                if !self.by_hand && !stuck && from.elapsed() > self.pace.stuck && matches!(known, Some((Window::Firmware(_), _))) {
                     stuck = true;
                     self.note("still waiting for Continue, so the person presses it");
                     if let Err(e) = eye.show("Beacn's app is waiting: press Continue here") {
@@ -388,7 +398,6 @@ impl Seamless {
                 continue;
             }
 
-            let known = if still { recognize(&p) } else { None };
             match known {
                 Some((Window::Firmware(k), at)) if answered == ORDER.len() && changed.elapsed() >= self.pace.sure => {
                     // A Mix has to be offered by name. For the others Lantern
@@ -437,6 +446,23 @@ impl Seamless {
                 self.note("nothing Lantern knows came up");
                 return Err(Some(Fail::Changed));
             }
+        }
+    }
+}
+
+/// `lantern-audio updater-windows a.ppm b.ppm`: what the updater sees in
+/// pictures of the hidden screen. Opens no device.
+pub fn name_windows() {
+    for f in std::env::args().skip(2) {
+        let read = std::fs::read(&f).ok().and_then(|b| {
+            let head = b.iter().enumerate().filter(|(_, c)| **c == b'\n').nth(2)?.0 + 1;
+            let words: Vec<String> = String::from_utf8_lossy(&b[..head]).split_whitespace().map(String::from).collect();
+            let (width, height) = (words.get(1)?.parse().ok()?, words.get(2)?.parse().ok()?);
+            (words[0] == "P6" && b.len() - head == width * height * 3).then(|| Picture { width, height, rgb: b[head..].to_vec() })
+        });
+        match read {
+            Some(p) => println!("{f}: {:?}", recognize(&p)),
+            None => println!("{f}: not a plain P6 picture"),
         }
     }
 }

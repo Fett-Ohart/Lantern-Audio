@@ -45,6 +45,8 @@ Column {
     }
     LinkText {
         objectName: "firmwarenews:how"
+        // Not where Lantern Audio does it itself (FirmwareUpdatePanel).
+        visible: !(FirmwareUpdate.offered() && news.device.model === "Beacn Mix")
         text: news.open ? qsTr("Hide the steps") : qsTr("How to update on Windows")
         onOpened: news.open = !news.open
     }

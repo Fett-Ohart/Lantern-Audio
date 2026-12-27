@@ -236,7 +236,7 @@ impl Fail {
             Fail::WrongFile(_) => format!("{WRONG_FILE} Nothing was changed."),
             Fail::TwoAtOnce => format!("You have two of the {device} plugged in. Unplug the one you don't want to update, then try again. Nothing was changed."),
             Fail::Busy => "Another firmware job is running. Wait for it to finish, then try again. Nothing was changed.".into(),
-            Fail::Changed => "Lantern Audio stopped, because it can't go on safely: Beacn's app showed a window it doesn't know. Beacn has probably changed its update. Nothing was changed.".into(),
+            Fail::Changed => "Lantern Audio stopped, because it can't go on safely: Beacn's app didn't show what it expected. Maybe Beacn has changed its update. Nothing was changed.".into(),
             Fail::OthersIn => format!("Unplug your other Beacn gear first, so that only your {device} is plugged in. Beacn's app changes the settings of everything it finds. Then try again. Nothing was changed."),
             Fail::Unplugged => format!("Your {device} was unplugged, so the update stopped. Nothing was changed. Plug it back in and try again."),
             Fail::WrongModel => "Lantern Audio can't update this device, so it didn't start. Nothing was changed.".into(),

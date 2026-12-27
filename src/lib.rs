@@ -269,6 +269,10 @@ pub fn run() -> Result<()> {
         "updater-look" => updater_look::run(),
         // The first real update, pressed by a person (see updater_by_hand.rs).
         "updater-by-hand" => updater_by_hand::run(),
+        "updater-windows" => {
+            fw_seamless::name_windows();
+            Ok(())
+        }
         "watch" => devices::watch(),
         "version" | "-V" | "--version" => {
             println!("Lantern Audio {}", version_text());

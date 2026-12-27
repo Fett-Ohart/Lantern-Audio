@@ -25,7 +25,8 @@ pub enum Window {
 }
 
 /// A place with words in it, a row of hex digits for each line of pixels
-/// (one bit a pixel, padded at the end).
+/// (one bit a pixel, padded at the end). The first of a window is its title,
+/// and the others stand where it says.
 pub(crate) struct Area {
     pub x: usize,
     pub y: usize,
@@ -135,15 +136,94 @@ pub fn recognize(p: &Picture) -> Option<(Window, (i32, i32))> {
 }
 
 fn recognize_in(p: &Picture, known: &[Known]) -> Option<(Window, (i32, i32))> {
-    let mut found: Vec<&Known> = known.iter().filter(|k| !k.areas.is_empty() && k.areas.iter().all(|a| alike(p, a) >= ALIKE) && k.empty.iter().all(|e| blank(p, *e))).collect();
+    if p.rgb.len() < p.width * p.height * 3 {
+        return None;
+    }
+    let bright: Vec<i32> = p.rgb.chunks_exact(3).take(p.width * p.height).map(light).collect();
+    let mut found: Vec<(Window, (i32, i32))> = Vec::new();
+    for k in known {
+        for (dx, dy) in places(p, &bright, &k.areas[0]) {
+            if k.areas.iter().skip(1).all(|a| near(p, a, dx, dy)) && k.empty.iter().all(|&(x, y, w, h)| moved(x, y, dx, dy).is_some_and(|(x, y)| blank(p, (x, y, w, h)))) {
+                found.push((k.window, (k.press.0 + dx, k.press.1 + dy)));
+            }
+        }
+    }
     // With a name on it, it's the one with that name.
-    if found.iter().any(|k| matches!(k.window, Window::Firmware(Some(_)))) {
-        found.retain(|k| k.window != Window::Firmware(None));
+    if found.iter().any(|(w, _)| matches!(w, Window::Firmware(Some(_)))) {
+        found.retain(|(w, _)| *w != Window::Firmware(None));
     }
     match found[..] {
-        [one] => Some((one.window, one.press)),
+        [one] => Some(one),
         _ => None,
     }
+}
+
+fn moved(x: usize, y: usize, dx: i32, dy: i32) -> Option<(usize, usize)> {
+    Some((usize::try_from(x as i32 + dx).ok()?, usize::try_from(y as i32 + dy).ok()?))
+}
+
+/// `a`, moved that far, is what it should be.
+fn at(p: &Picture, a: &Area, dx: i32, dy: i32) -> f64 {
+    let Some((x, y)) = moved(a.x, a.y, dx, dy) else { return 0.0 };
+    alike(p, &Area { x, y, ..*a })
+}
+
+/// The rest of a window belongs where its title says, a pixel or two off at
+/// most.
+fn near(p: &Picture, a: &Area, dx: i32, dy: i32) -> bool {
+    (-2..=2).any(|ox| (-2..=2).any(|oy| at(p, a, dx + ox, dy + oy) >= ALIKE))
+}
+
+/// How far from its place this title stands, wherever it is on the picture.
+/// The hidden screen always has the same size and the app brings its own
+/// letters, so they never get bigger or smaller, but where a window stands
+/// depends on what else the app shows.
+fn places(p: &Picture, bright: &[i32], title: &Area) -> Vec<(i32, i32)> {
+    if title.w > p.width || title.h > p.height {
+        return Vec::new();
+    }
+    // A few spots deep inside letters and in the ground, to pass over nearly
+    // every place at once.
+    let set = |x: i32, y: i32| {
+        x >= 0 && y >= 0 && (x as usize) < title.w && (y as usize) < title.h
+            && title.ink[y as usize].as_bytes().get(x as usize / 4).and_then(|c| (*c as char).to_digit(16)).is_some_and(|v| v & (8 >> (x % 4)) != 0)
+    };
+    let (mut inside, mut outside) = (Vec::new(), Vec::new());
+    for y in 1..title.h as i32 - 1 {
+        for x in 1..title.w as i32 - 1 {
+            let around = (-1..=1).flat_map(|b| (-1..=1).map(move |a| (a, b))).filter(|(a, b)| set(x + a, y + b)).count();
+            if set(x, y) && set(x - 1, y) && set(x + 1, y) {
+                inside.push((x as usize, y as usize));
+            } else if around == 0 {
+                outside.push((x as usize, y as usize));
+            }
+        }
+    }
+    let some = |v: Vec<(usize, usize)>| -> Vec<(usize, usize)> { let step = (v.len() / 16).max(1); v.into_iter().step_by(step).collect() };
+    let (inside, outside) = (some(inside), some(outside));
+    let mut found: Vec<(i32, i32, f64)> = Vec::new();
+    for y in 0..=p.height - title.h {
+        for x in 0..=p.width - title.w {
+            let spot = |&(a, b): &(usize, usize)| bright[(y + b) * p.width + x + a];
+            let ground = spot(&outside[0]);
+            // Half of it is enough here: `alike` decides.
+            if !inside.iter().all(|s| (spot(s) - ground).abs() * 2 > title.strong) || !outside.iter().all(|s| (spot(s) - ground).abs() * 2 < title.strong) {
+                continue;
+            }
+            let (dx, dy) = (x as i32 - title.x as i32, y as i32 - title.y as i32);
+            let how = at(p, title, dx, dy);
+            if how < ALIKE {
+                continue;
+            }
+            // Soft edges match a pixel beside too: the best of them counts.
+            match found.iter_mut().find(|f| (f.0 - dx).abs() <= 3 && (f.1 - dy).abs() <= 3) {
+                Some(f) if f.2 < how => *f = (dx, dy, how),
+                Some(_) => {}
+                None => found.push((dx, dy, how)),
+            }
+        }
+    }
+    found.into_iter().map(|(x, y, _)| (x, y)).collect()
 }
 
 #[cfg(test)]
@@ -208,6 +288,34 @@ mod tests {
                 let mut p = drawn(k);
                 p.rgb[((e.1 + 5) * 1440 + e.0 + 8) * 3..][..15].fill(200);
                 assert_eq!(recognize(&p), None);
+            }
+        }
+    }
+
+    #[test]
+    fn a_known_window_is_found_wherever_it_stands() {
+        for k in KNOWN {
+            let p = drawn(k);
+            for (dx, dy) in [(1, -22), (-150, 37), (200, 150), (-380, -270)] {
+                let mut q = Picture { width: p.width, height: p.height, rgb: vec![38; p.rgb.len()] };
+                for y in 0..p.height as i32 {
+                    for x in 0..p.width as i32 {
+                        let (a, b) = (x + dx, y + dy);
+                        if a >= 0 && b >= 0 && a < p.width as i32 && b < p.height as i32 {
+                            let (from, to) = ((y as usize * p.width + x as usize) * 3, (b as usize * p.width + a as usize) * 3);
+                            q.rgb[to..to + 3].copy_from_slice(&p.rgb[from..from + 3]);
+                        }
+                    }
+                }
+                assert_eq!(recognize(&q), Some((k.window, (k.press.0 + dx, k.press.1 + dy))), "{:?} by {dx}, {dy}", k.window);
+                // The button of a window that isn't there as a whole doesn't count.
+                let a = &k.areas[k.areas.len() - 1];
+                let (x, y) = ((a.x as i32 + dx) as usize, (a.y as i32 + dy) as usize);
+                for row in y..y + a.h {
+                    q.rgb[(row * 1440 + x) * 3..(row * 1440 + x + a.w) * 3].fill(38);
+                }
+                put(&mut q, &Area { x: x + 40, y, ..*a }, 0, 230);
+                assert_ne!(recognize(&q).map(|r| r.0), Some(k.window));
             }
         }
     }
