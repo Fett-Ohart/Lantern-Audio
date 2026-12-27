@@ -77,11 +77,20 @@ jobs:
       - name: Is the package source ready?
         if: github.ref_name == 'release'
         env:
-          HAVE_KEY: ${{ secrets.APT_SIGNING_KEY != '' }}
+          # (Either name: it was saved as API_SIGNING_KEY.)
+          KEY: ${{ secrets.APT_SIGNING_KEY || secrets.API_SIGNING_KEY }}
           GH_TOKEN: ${{ github.token }}
         run: |
           [ -f packaging/apt/lantern.asc ] || exit 0
-          [ "$HAVE_KEY" = true ] || { echo "::error::Add the secret APT_SIGNING_KEY first"; exit 1; }
+          [ -n "$KEY" ] || { echo "::error::Add the secret APT_SIGNING_KEY first"; exit 1; }
+          # It belongs to the key the packages know, and it can sign. (Nothing
+          # of it is shown, and it's gone after this step.)
+          GNUPGHOME=$(mktemp -d); export GNUPGHOME
+          trap 'rm -rf "$GNUPGHOME"' EXIT
+          printf '%s\n' "$KEY" | gpg --batch --quiet --import >/dev/null 2>&1 || { echo "::error::The secret isn't a whole key"; exit 1; }
+          known=$(gpg --batch --show-keys --with-colons packaging/apt/lantern.asc | sed -n 's/^fpr:*\([0-9A-F]*\):$/\1/p' | head -n 1)
+          [ -n "$known" ] && gpg --batch --list-secret-keys "$known" >/dev/null 2>&1 || { echo "::error::The secret doesn't belong to packaging/apt/lantern.asc"; exit 1; }
+          echo test | gpg --batch --pinentry-mode error --local-user "$known" --clearsign >/dev/null 2>&1 || { echo "::error::The key can't sign by itself (does it have a password?)"; exit 1; }
           how=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type 2>/dev/null || true)
           [ "$how" = workflow ] || { echo "::error::Set Settings, Pages, Source to GitHub Actions first"; exit 1; }
 

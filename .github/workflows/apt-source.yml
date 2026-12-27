@@ -45,7 +45,8 @@ jobs:
     environment:
       name: github-pages
     env:
-      KEY: ${{ secrets.APT_SIGNING_KEY }}
+      # (Either name: it was saved as API_SIGNING_KEY.)
+      KEY: ${{ secrets.APT_SIGNING_KEY || secrets.API_SIGNING_KEY }}
     steps:
       - name: Is there a key?
         id: key
