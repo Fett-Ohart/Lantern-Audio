@@ -26,7 +26,7 @@ Flickable {
     // The device being updated keeps its card while it's off USB for a moment,
     // or unplugged because Beacn's app asked for it: what to do stands there.
     property var updated: null
-    readonly property var cards: updated !== null && (FirmwareUpdate.busy || FirmwareUpdate.outcome !== "") && !devices.some((d) => d.serial === updated.serial) ? devices.concat([updated]) : devices
+    readonly property var cards: updated !== null && updated.serial === FirmwareUpdate.device_serial && (FirmwareUpdate.busy || FirmwareUpdate.outcome !== "") && !devices.some((d) => d.serial === updated.serial) ? devices.concat([updated]) : devices
     Connections {
         target: FirmwareUpdate
         function onBusyChanged() { if (FirmwareUpdate.busy) page.updated = page.devices.find((d) => d.serial !== "" && d.serial === FirmwareUpdate.device_serial) || page.updated }

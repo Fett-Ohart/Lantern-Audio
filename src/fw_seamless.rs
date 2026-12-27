@@ -546,7 +546,10 @@ impl Seamless {
                     // read which version that is. So it only presses for
                     // firmware that is known to be older than the newest;
                     // anything else is the person's to press, by hand.
-                    if crate::firmware_news::newer_than(kind, &env.target.firmware).is_none() {
+                    // What the device said last counts too: it may have been
+                    // updated since this was started.
+                    let older = |v: &str| crate::firmware_news::newer_than(kind, v).is_some();
+                    if !older(&env.target.firmware) || env.seen.latest(&env.target.serial).is_some_and(|v| !older(&v)) {
                         self.note("firmware is offered, but none newer than the device's is known: not pressing Continue");
                         return Err(Some(Fail::NotNewer));
                     }
@@ -775,6 +778,8 @@ mod tests {
         stops: bool,
         /// What's on USB; one Mix all along if not said.
         on_usb: Option<fn() -> Vec<u16>>,
+        /// The firmware the device said it has when it was last seen.
+        latest: Option<&'static str>,
     }
     impl Progress for Told {
         fn step(&self, s: Step) {
@@ -808,10 +813,14 @@ mod tests {
             self.again.load(Ordering::SeqCst) > 0 && self.again.fetch_sub(1, Ordering::SeqCst) > 0
         }
     }
-    struct There;
+    /// What the device said last, if not said otherwise nothing.
+    struct There(Option<&'static str>);
     impl crate::fw_update::SeenAfter for There {
         fn wait_for(&self, _: &str, _: &str, _: Duration, _: &dyn Fn() -> bool) -> Option<String> {
             None
+        }
+        fn latest(&self, _: &str) -> Option<String> {
+            self.0.map(Into::into)
         }
     }
 
@@ -855,7 +864,7 @@ mod tests {
         }));
         let began = Instant::now();
         let target = crate::fw_update::Target { device_id: "mix".into(), kind: DeviceKind::Mix, serial: "S".into(), firmware: firmware.into() };
-        let env = DriverEnv { work: Path::new("/nowhere"), kit: Path::new("/nowhere"), app: Path::new("/nowhere"), target: &target, seen: &There, writing: told.writing.clone() };
+        let env = DriverEnv { work: Path::new("/nowhere"), kit: Path::new("/nowhere"), app: Path::new("/nowhere"), target: &target, seen: &There(told.latest), writing: told.writing.clone() };
         let mut s = Seamless { pace: QUICK, on_usb: told.on_usb.unwrap_or(|| vec![4]), record: None, by_hand: false };
         let watched = stage.clone();
         let mut running = move || {
@@ -929,6 +938,11 @@ mod tests {
             let e = play(D, &[], &[(D, M), (M, F), (F, BUSY)], has, false);
             assert_eq!(e.end, Err(Some(Fail::NotNewer)), "{has}");
             assert_eq!((e.pressed, e.stray), (vec![D, M], 0), "{has}");
+        }
+        // Started from an old card, but the device was updated since.
+        for (latest, end) in [("1.2.1.84", Err(Some(Fail::NotNewer))), (OLD, Ok(DriverEnd::Updated))] {
+            let e = play_told(D, &[(BUSY, 300, "end")], &[(D, M), (M, F), (F, BUSY)], OLD, false, Told { says_done: true, latest: Some(latest), ..Told::default() });
+            assert_eq!(e.end, end, "{latest}");
         }
     }
 

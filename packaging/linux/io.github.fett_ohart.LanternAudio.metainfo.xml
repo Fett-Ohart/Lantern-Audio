@@ -60,7 +60,8 @@
       <description>
         <p>
           Devices that have the newest firmware say so, and Lantern Audio
-          never writes firmware that isn't newer. It tells you to unplug other
+          only presses Continue in Beacn's app when your device's firmware is
+          older than the newest it knows. It tells you to unplug other
           Beacn gear before it downloads anything.
         </p>
       </description>

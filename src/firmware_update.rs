@@ -464,6 +464,10 @@ impl SeenAfter for FromWindow {
         }
     }
 
+    fn latest(&self, serial: &str) -> Option<String> {
+        self.seen.lock().unwrap().reports.iter().rev().find(|(s, v, _)| s == serial && !v.is_empty()).map(|(_, v, _)| v.clone())
+    }
+
     fn serials(&self) -> Vec<String> {
         let seen = self.seen.lock().unwrap();
         let mut all: Vec<String> = seen.reports.iter().map(|(s, _, _)| s.clone()).chain(seen.now.iter().flatten().cloned()).collect();
@@ -719,7 +723,7 @@ impl qobject::FirmwareUpdate {
             let msg = ui.words(&outcome);
             let offer = matches!(outcome, Outcome::Failed(Fail::Changed | Fail::BusyPc | Fail::NotNewer));
             // Only when there's something in it to send.
-            let report = if let (Some(t), None) = (trial(), &pretend) { t.to_string_lossy().into_owned() } else if offer || ui.recorded || ui.kept.lock().unwrap().is_some() { fw_update::log_dir().to_string_lossy().into_owned() } else { String::new() };
+            let report = if let (Some(t), None) = (trial(), &pretend) { t.to_string_lossy().into_owned() } else if (offer && outcome != Outcome::Failed(Fail::NotNewer)) || ui.recorded || ui.kept.lock().unwrap().is_some() { fw_update::log_dir().to_string_lossy().into_owned() } else { String::new() };
             let _ = qt.queue(move |mut me| {
                 me.as_mut().set_showing(false);
                 me.as_mut().set_asking_done(false);

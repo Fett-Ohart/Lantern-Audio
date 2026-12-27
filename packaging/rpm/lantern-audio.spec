@@ -70,7 +70,7 @@ fi
 
 %changelog
 * Sun Dec 27 2026 Joshua C <107557387+Fett-Ohart@users.noreply.github.com> - 1.0.1-1
-- Devices with the newest firmware say so, and it's never written again.
+- Devices with the newest firmware say so instead of offering an update.
 - Other Beacn gear is noticed before the updater downloads anything.
 - The copy of the Mix's screen in the window fits at every screen scale.
 

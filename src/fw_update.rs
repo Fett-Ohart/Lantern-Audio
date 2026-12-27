@@ -313,6 +313,9 @@ pub enum Outcome {
     Updated(String),
     /// Beacn's app had nothing newer to offer.
     UpToDate,
+    /// The person pressed the buttons on a device that wasn't known to need
+    /// an update, and it has the same firmware as before.
+    Same(String),
     Cancelled,
     Failed(Fail),
 }
@@ -321,8 +324,10 @@ impl Outcome {
     pub fn key(&self) -> &'static str {
         match self {
             Outcome::Updated(_) => "updated",
-            Outcome::UpToDate => "uptodate",
+            Outcome::UpToDate | Outcome::Same(_) => "uptodate",
             Outcome::Cancelled => "cancelled",
+            // Nothing went wrong then, so it isn't shown as a failure.
+            Outcome::Failed(Fail::NotNewer) => "notnewer",
             Outcome::Failed(_) => "failed",
         }
     }
@@ -331,6 +336,7 @@ impl Outcome {
         match self {
             Outcome::Updated(v) => format!("Done. Your {device} now has firmware {v}."),
             Outcome::UpToDate => format!("Your {device} already has the newest firmware."),
+            Outcome::Same(v) => format!("Your {device} has firmware {v}, the same as before."),
             Outcome::Cancelled => "Stopped. Nothing was changed.".into(),
             Outcome::Failed(f) => f.message(device),
         }
@@ -792,6 +798,11 @@ pub trait SeenAfter {
         true
     }
 
+    /// The firmware this device said it has when it was last seen.
+    fn latest(&self, _serial: &str) -> Option<String> {
+        None
+    }
+
     /// More than one of this model is plugged in right now.
     fn two_of(&self, _model: &str) -> bool {
         false
@@ -877,6 +888,9 @@ impl SeenAfter for Steady<'_> {
     }
     fn present(&self, serial: &str) -> bool {
         self.writing.load(Ordering::SeqCst) || self.seen.present(serial)
+    }
+    fn latest(&self, serial: &str) -> Option<String> {
+        self.seen.latest(serial)
     }
     fn two_of(&self, model: &str) -> bool {
         self.seen.two_of(model)
@@ -1459,13 +1473,15 @@ fn run_in(job: Job, work: &Path, ui: &dyn Progress, serials: &mut Vec<String>) -
     }
     drop(_holding);
     // Nothing new is expected then, only a look at what it has now.
-    let back_within = if end == DriverEnd::Stopped { back_within.min(Duration::from_secs(20)) } else { back_within };
+    let needed = crate::firmware_news::newer_than(target.kind, &target.firmware).is_some();
+    let back_within = if end == DriverEnd::Stopped || !needed { back_within.min(Duration::from_secs(20)) } else { back_within };
 
     ui.step(Step::Check);
     ui.progress(None);
     // Past the point of stopping: the check always runs to the end.
     match seen.wait_for(&target.serial, &target.firmware, back_within, &|| false) {
         None => Outcome::Failed(Fail::NotBack),
+        Some(v) if v == target.firmware && !needed => Outcome::Same(v),
         Some(v) if v == target.firmware => Outcome::Failed(Fail::Unchanged(v)),
         Some(v) => Outcome::Updated(v),
     }
@@ -1803,6 +1819,11 @@ mod tests {
         let cache = tmp("unchanged");
         let out = run(job(&cache, Some("1.2.0.0"), None), &Recorder::default());
         assert_eq!(out, Outcome::Failed(Fail::Unchanged("1.2.0.0".into())));
+        // One that had the newest already: nothing went wrong.
+        let mut j = job(&cache, Some("9.0.0.0"), None);
+        j.target.firmware = "9.0.0.0".into();
+        let out = run(j, &Recorder::default());
+        assert_eq!((out.key(), out.message("Mic").as_str()), ("uptodate", "Your Mic has firmware 9.0.0.0, the same as before."));
         fs::remove_dir_all(&cache).unwrap();
     }
 

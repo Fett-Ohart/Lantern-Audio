@@ -3616,7 +3616,7 @@ step("", function () { check("the order is part of what's saved", MixState.snaps
             panel.consent.understood = true
             findIn(panel.consent.contentItem, "fwconsent:continue").clicked()
         })
-        waitFor("firmware that isn't newer isn't written", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome === "failed" && FirmwareUpdate.message.indexOf("didn't press Continue") > 0 },
+        waitFor("firmware that isn't newer isn't written", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome === "notnewer" && FirmwareUpdate.message.indexOf("didn't press Continue") > 0 },
                 function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
         step("", function () {
             check("doing it yourself is offered", shown(find("fwtrymyself:" + st.fwDev.id)))
