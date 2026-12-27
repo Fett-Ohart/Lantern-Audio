@@ -3625,9 +3625,18 @@ step("", function () { check("the order is part of what's saved", MixState.snaps
             check("older firmware gets the button, not the words", shown(find("fwupdate:" + st.fwDev.id)) && !shown(find("fwuptodate:" + st.fwDev.id)))
             panel.device = Object.assign({}, st.fwDev, { upToDate: true, newer: "" })
             check("the newest firmware says so and shows no button", shown(find("fwuptodate:" + st.fwDev.id)) && !shown(find("fwupdate:" + st.fwDev.id)))
+        })
+        shot("midnight-firmware-up-to-date")
+        step("", function () {
+            var panel = find("firmware:" + st.fwDev.id)
             FirmwareUpdate.pretend("9.9.9.9", "notnewer")
             panel.ask()
             check("checking anyway explains itself first", panel.consent.opened && shown(findIn(panel.consent.contentItem, "fwconsent:uptodate")))
+        })
+        wait()
+        shot("midnight-firmware-check-consent", true)
+        step("", function () {
+            var panel = find("firmware:" + st.fwDev.id)
             panel.consent.understood = true
             findIn(panel.consent.contentItem, "fwconsent:continue").clicked()
         })
@@ -3635,6 +3644,9 @@ step("", function () { check("the order is part of what's saved", MixState.snaps
                 function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
         step("", function () {
             check("doing it yourself is offered", shown(find("fwtrymyself:" + st.fwDev.id)))
+        })
+        shot("midnight-firmware-not-newer")
+        step("", function () {
             FirmwareUpdate.dismiss()
             var panel = find("firmware:" + st.fwDev.id)
             panel.device = Qt.binding(function () { return win.devices.find((d) => d.serial === st.simFw) || st.fwDev })
