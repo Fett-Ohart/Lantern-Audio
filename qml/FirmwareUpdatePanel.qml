@@ -29,6 +29,18 @@ Column {
         fw.openedLink = fw.beacnPage
         if (!diagnostics.selftest) Qt.openUrlExternally(fw.beacnPage)
     }
+    function openPage(url) {
+        fw.openedLink = url
+        if (!diagnostics.selftest) Qt.openUrlExternally(url)
+    }
+    // After a hard stop: Beacn's app in a window, the person presses.
+    property bool record: false
+    function byHand() {
+        const why = DeviceHub.save_before_update()
+        if (why !== "") { FirmwareUpdate.refuse(fw.device.id, why); return }
+        FirmwareUpdate.start_by_hand(fw.device.id, fw.device.model, fw.device.serial, fw.device.firmware, fw.record)
+        if (!FirmwareUpdate.busy) DeviceHub.after_update()
+    }
     function begin() {
         // Beacn's app puts settings of its own on the device, so the
         // person's are saved first (Main.qml has them put back at the end).
@@ -140,12 +152,17 @@ Column {
             }
             Txt {
                 width: parent.width; wrapMode: Text.WordWrap; color: fw.t.dim; font.pixelSize: 12
-                text: qsTr("This is experimental and hasn't been tried on real gear yet. Keep your ") + fw.device.model + qsTr(" plugged in until it's done.")
+                text: qsTr("This is experimental. Unplug your other Beacn gear first, and keep your ") + fw.device.model + qsTr(" plugged in until it's done.")
             }
             Txt {
                 objectName: "fwconsent:oneway"
                 width: parent.width; wrapMode: Text.WordWrap; color: fw.t.dim; font.pixelSize: 12
                 text: qsTr("There's no way back to your %1's old firmware afterwards. Lantern Audio stays open and keeps the computer awake until the update is done.").arg(fw.device.model)
+            }
+            Txt {
+                objectName: "fwconsent:answers"
+                width: parent.width; wrapMode: Text.WordWrap; color: fw.t.dim; font.pixelSize: 12
+                text: qsTr("Beacn's app asks a few things on the way. Lantern Audio answers for you: no to sending reports to Beacn, no to the microphone, and yes to the update. If anything looks different than expected, it stops before the update.")
             }
             Txt {
                 objectName: "fwconsent:sound"
@@ -200,8 +217,29 @@ Column {
     Txt {
         objectName: "fwtext:" + fw.device.id
         visible: fw.running
-        text: FirmwareUpdate.text
+        text: FirmwareUpdate.by_hand && FirmwareUpdate.step === "start" ? qsTr("Beacn's app opens in its own window. Use the mouse there: No Thanks, then the X, then Continue. From your first press on, keep everything plugged in.") : FirmwareUpdate.text
         color: fw.t.dim; font.pixelSize: 12; width: parent.width; wrapMode: Text.WordWrap
+    }
+    PillButton {
+        objectName: "fwshow:" + fw.device.id
+        height: 28
+        visible: fw.running && !FirmwareUpdate.by_hand && (FirmwareUpdate.step === "start" || FirmwareUpdate.step === "update")
+        text: FirmwareUpdate.showing ? qsTr("Hide it again") : qsTr("Show what's happening")
+        Accessible.description: qsTr("Shows Beacn's app at work, only for looking")
+        onClicked: FirmwareUpdate.show(!FirmwareUpdate.showing)
+    }
+    // By hand only the person can tell that it's over.
+    Column {
+        objectName: "fwasksdone:" + fw.device.id
+        visible: fw.running && FirmwareUpdate.asking_done
+        width: parent.width; spacing: 6
+        Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12
+            text: qsTr("Does Beacn's app say that the update is done? If it's still working, leave it alone: stopping now could leave your device without working firmware.") }
+        Row {
+            spacing: 8
+            PillButton { objectName: "fwitsdone:" + fw.device.id; height: 28; text: qsTr("Yes, it says it's done"); onClicked: FirmwareUpdate.its_done() }
+            PillButton { objectName: "fwnotyet:" + fw.device.id; height: 28; primary: true; text: qsTr("Not yet"); onClicked: FirmwareUpdate.not_yet() }
+        }
     }
     Txt {
         id: stop
@@ -223,6 +261,28 @@ Column {
         text: FirmwareUpdate.message
         color: FirmwareUpdate.outcome === "failed" ? fw.t.danger : fw.t.dim
         font.pixelSize: 12; width: parent.width; wrapMode: Text.WordWrap
+    }
+    Column {
+        objectName: "fwreport:" + fw.device.id
+        visible: fw.done && FirmwareUpdate.report_folder !== ""
+        width: parent.width; spacing: 6
+        Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: fw.t.dim
+            text: qsTr("There's a report with a log and pictures of Beacn's window. Nothing was sent. Look through it first, as a picture can show your device's serial number. Then send it to us, on GitHub or with the contact form.") }
+        Flow {
+            width: parent.width; spacing: 8
+            PillButton { objectName: "fwopenreport:" + fw.device.id; height: 28; text: qsTr("Open the report"); onClicked: FirmwareUpdate.open_report() }
+            PillButton { objectName: "fwgithub:" + fw.device.id; height: 28; text: "GitHub"; onClicked: fw.openPage("https://github.com/Fett-Ohart/Lantern-Audio/issues/new/choose") }
+            PillButton { objectName: "fwcontact:" + fw.device.id; height: 28; text: qsTr("Contact form"); onClicked: fw.openPage("https://runepaw.games/contact/") }
+        }
+    }
+    Column {
+        objectName: "fwbyhand:" + fw.device.id
+        visible: fw.done && FirmwareUpdate.offer_by_hand
+        width: parent.width; spacing: 6
+        Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: fw.t.dim
+            text: qsTr("You can also do it yourself: Lantern Audio shows you Beacn's app and you press the buttons. Do that only if you're sure what they mean. An update that goes wrong can leave your device without working firmware.") }
+        Toggle { objectName: "fwrecord:" + fw.device.id; label: qsTr("Record Beacn's window for the report"); checked: fw.record; onToggled: (on) => fw.record = on }
+        PillButton { objectName: "fwtrymyself:" + fw.device.id; height: 28; text: qsTr("Let me try it myself"); onClicked: fw.byHand() }
     }
     Txt {
         id: close

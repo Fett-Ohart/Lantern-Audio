@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Lantern Audio contributors
-//! Shows the updater's hidden screen in a window of the person's own desktop
-//! and passes their mouse on to it, so that they can press the buttons of
-//! Beacn's app themselves. The app can't sit on their desktop directly: with
+//! The updater's hidden screen: takes pictures of it, presses a button there,
+//! and shows it in a window of the person's own desktop. That window can pass
+//! their mouse on, so that they can press the buttons of Beacn's app
+//! themselves. The app can't sit on their desktop directly: with
 //! a desktop's window manager its question windows don't take clicks inside
 //! Darling.
 //!
@@ -10,7 +11,7 @@
 //! means Continue.
 
 use std::ffi::{CString, c_char, c_int, c_long, c_uint, c_ulong, c_void};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::time::{Duration, Instant};
 
 type Display = c_void;
@@ -64,6 +65,7 @@ api! {
         XPending(*mut Display) -> c_int;
         XNextEvent(*mut Display, *mut c_long) -> c_int;
         XGetImage(*mut Display, c_ulong, c_int, c_int, c_uint, c_uint, c_ulong, c_int) -> *mut c_void;
+        XSync(*mut Display, c_int) -> c_int;
         XPutImage(*mut Display, c_ulong, *mut c_void, *mut c_void, c_int, c_int, c_int, c_int, c_uint, c_uint) -> c_int;
         XDestroyImage(*mut c_void) -> c_int;
         XFlush(*mut Display) -> c_int;
@@ -123,6 +125,20 @@ struct Message {
 /// Set when the window or a screen is gone, so that `Mirror` stops there and
 /// can be opened again. One mirror at a time is all there is.
 static LOST: AtomicBool = AtomicBool::new(false);
+/// The person's window alone was closed by force; the hidden screen is fine.
+static WINDOW_LOST: AtomicBool = AtomicBool::new(false);
+/// The two connections made here. Lantern's own window lives in the same
+/// program, and what goes wrong there is none of this one's business.
+static INSIDE: AtomicPtr<Display> = AtomicPtr::new(std::ptr::null_mut());
+static OUTSIDE: AtomicPtr<Display> = AtomicPtr::new(std::ptr::null_mut());
+
+fn gone(d: *mut Display) {
+    if d == INSIDE.load(Ordering::SeqCst) {
+        LOST.store(true, Ordering::SeqCst);
+    } else if d == OUTSIDE.load(Ordering::SeqCst) {
+        WINDOW_LOST.store(true, Ordering::SeqCst);
+    }
+}
 
 /// XErrorEvent up to its error code.
 #[repr(C)]
@@ -137,33 +153,77 @@ struct Mistake {
 // Xlib ends the whole program on any error, such as a window somebody else
 // closed or a screen that went away. Beacn's app may be writing then, and
 // this program has to stay to look after it.
-unsafe extern "C" fn carry_on(_: *mut Display, e: *mut c_void) -> c_int {
+unsafe extern "C" fn carry_on(d: *mut Display, e: *mut c_void) -> c_int {
     // SAFETY: Xlib hands over an XErrorEvent. 3 is BadWindow, 9 BadDrawable.
     if !e.is_null() && matches!(unsafe { (*(e as *const Mistake)).code }, 3 | 9) {
-        LOST.store(true, Ordering::SeqCst);
+        gone(d);
     }
     0
 }
-unsafe extern "C" fn screen_gone(_: *mut Display) -> c_int {
-    LOST.store(true, Ordering::SeqCst);
+unsafe extern "C" fn screen_gone(d: *mut Display) -> c_int {
+    gone(d);
     0
 }
-unsafe extern "C" fn stay(_: *mut Display, _: *mut c_void) {
-    LOST.store(true, Ordering::SeqCst);
+unsafe extern "C" fn stay(d: *mut Display, _: *mut c_void) {
+    gone(d);
+}
+
+/// XImage up to its line length, as Xlib documents it.
+#[repr(C)]
+struct Image {
+    width: c_int,
+    height: c_int,
+    xoffset: c_int,
+    format: c_int,
+    data: *const u8,
+    byte_order: c_int,
+    bitmap_unit: c_int,
+    bitmap_bit_order: c_int,
+    bitmap_pad: c_int,
+    depth: c_int,
+    bytes_per_line: c_int,
+    bits_per_pixel: c_int,
+}
+
+/// A picture of the hidden screen, three bytes (red, green, blue) a pixel.
+#[derive(Clone, PartialEq)]
+pub struct Picture {
+    pub width: usize,
+    pub height: usize,
+    pub rgb: Vec<u8>,
+}
+
+/// The person's window, and what they did in it since the last look.
+struct Shown {
+    display: *mut Display,
+    window: c_ulong,
+    close: c_ulong,
+    drawn: Option<Instant>,
+}
+
+/// What `turn` found.
+#[derive(Default, Debug, PartialEq, Clone, Copy)]
+pub struct Did {
+    /// They asked to close the window; it stays open until `hide`.
+    pub closing: bool,
+    /// They pressed a mouse button in it, and it was passed on.
+    pub pressed: bool,
 }
 
 pub struct Mirror {
     api: Api,
     inside: *mut Display,
-    outside: *mut Display,
-    window: c_ulong,
-    close: c_ulong,
     size: (c_uint, c_uint),
-    drawn: Option<Instant>,
+    shown: Option<Shown>,
 }
 
 impl Mirror {
-    /// Checks that everything a mirror needs is here, before anything starts.
+    /// Checks that the hidden screen can be looked at, before anything starts.
+    pub fn can_look() -> Result<(), String> {
+        Api::load().map(drop)
+    }
+
+    /// Checks that everything a window needs is here too.
     pub fn possible() -> Result<(), String> {
         let api = Api::load()?;
         // SAFETY: a null name means the person's own DISPLAY.
@@ -176,82 +236,184 @@ impl Mirror {
         Ok(())
     }
 
-    /// Opens the window. `hidden` is the hidden screen's name (":5"), `size`
-    /// its size.
-    pub fn open(hidden: &str, size: (u32, u32), title: &str) -> Result<Mirror, String> {
+    /// Looks at the hidden screen `hidden` (":5") of this size. Shows
+    /// nothing yet.
+    pub fn look(hidden: &str, size: (u32, u32)) -> Result<Mirror, String> {
         let api = Api::load()?;
         let hidden = CString::new(hidden).map_err(|e| e.to_string())?;
-        // SAFETY: plain Xlib calls on displays opened here; the pointers
+        // SAFETY: plain Xlib calls on a display opened here; the pointers
         // handed in live for the call.
         unsafe {
-            LOST.store(false, Ordering::SeqCst);
             (api.XSetErrorHandler)(Some(carry_on));
             (api.XSetIOErrorHandler)(Some(screen_gone));
             let inside = (api.XOpenDisplay)(hidden.as_ptr());
             if inside.is_null() {
                 return Err("the hidden screen didn't open".into());
             }
-            let outside = (api.XOpenDisplay)(std::ptr::null());
-            if outside.is_null() {
-                (api.XCloseDisplay)(inside);
-                return Err("the desktop's screen didn't open".into());
-            }
-            for d in [inside, outside] {
-                (api.XSetIOErrorExitHandler)(d, Some(stay), std::ptr::null_mut());
-            }
+            INSIDE.store(inside, Ordering::SeqCst);
+            LOST.store(false, Ordering::SeqCst);
+            (api.XSetIOErrorExitHandler)(inside, Some(stay), std::ptr::null_mut());
             // Every window there keeps its whole picture (0: the screen still
             // draws them by itself). Beacn's app doesn't always paint again
             // what another of its windows uncovers, and a question that was
             // answered would seem to stay.
             (api.XCompositeRedirectSubwindows)(inside, (api.XDefaultRootWindow)(inside), 0);
             (api.XFlush)(inside);
-            let window = (api.XCreateSimpleWindow)(outside, (api.XDefaultRootWindow)(outside), 0, 0, size.0, size.1, 0, 0, 0);
+            Ok(Mirror { api, inside, size, shown: None })
+        }
+    }
+
+    /// The same with the window open.
+    pub fn open(hidden: &str, size: (u32, u32), title: &str) -> Result<Mirror, String> {
+        let mut m = Mirror::look(hidden, size)?;
+        m.show(title)?;
+        Ok(m)
+    }
+
+    /// Opens the person's window, if it isn't open.
+    pub fn show(&mut self, title: &str) -> Result<(), String> {
+        if self.shown.is_some() {
+            self.title(title);
+            return Ok(());
+        }
+        let api = &self.api;
+        // SAFETY: as in `look`.
+        unsafe {
+            let outside = (api.XOpenDisplay)(std::ptr::null());
+            if outside.is_null() {
+                return Err("the desktop's screen didn't open".into());
+            }
+            // Both must hold a pixel in the same way.
+            if (api.XDefaultDepth)(outside, (api.XDefaultScreen)(outside)) != 24 {
+                (api.XCloseDisplay)(outside);
+                return Err("the desktop's screen doesn't have 24-bit colors".into());
+            }
+            OUTSIDE.store(outside, Ordering::SeqCst);
+            WINDOW_LOST.store(false, Ordering::SeqCst);
+            (api.XSetIOErrorExitHandler)(outside, Some(stay), std::ptr::null_mut());
+            let (w, h) = self.size;
+            let window = (api.XCreateSimpleWindow)(outside, (api.XDefaultRootWindow)(outside), 0, 0, w, h, 0, 0, 0);
             let close = (api.XInternAtom)(outside, c"WM_DELETE_WINDOW".as_ptr(), 0);
             (api.XSetWMProtocols)(outside, window, &mut { close }, 1);
             (api.XSelectInput)(outside, window, WANTED);
-            let m = Mirror { api, inside, outside, window, close, size, drawn: None };
-            m.title(title);
-            (m.api.XMapWindow)(outside, window);
-            // Both must hold a pixel in the same way.
-            if (m.api.XDefaultDepth)(outside, (m.api.XDefaultScreen)(outside)) != 24 {
-                return Err("the desktop's screen doesn't have 24-bit colors".into());
-            }
-            Ok(m)
+            self.shown = Some(Shown { display: outside, window, close, drawn: None });
+            self.title(title);
+            (self.api.XMapWindow)(outside, window);
+            (self.api.XFlush)(outside);
+        }
+        Ok(())
+    }
+
+    /// Closes the person's window; the hidden screen goes on.
+    pub fn hide(&mut self) {
+        if let Some(s) = self.shown.take() {
+            // SAFETY: opened by `show` and used by nothing else.
+            unsafe { (self.api.XCloseDisplay)(s.display) };
+            OUTSIDE.store(std::ptr::null_mut(), Ordering::SeqCst);
         }
     }
 
-    /// The window was closed by force, or one of the screens is gone. This
-    /// mirror is of no more use then; another may be opened.
+    pub fn is_shown(&self) -> bool {
+        self.shown.is_some()
+    }
+
+    /// The hidden screen is gone, or the person's window was closed by
+    /// force.
     pub fn lost(&self) -> bool {
+        self.screen_lost() || self.window_lost()
+    }
+
+    pub fn screen_lost(&self) -> bool {
         LOST.load(Ordering::SeqCst)
     }
 
+    pub fn window_lost(&self) -> bool {
+        self.shown.is_some() && WINDOW_LOST.load(Ordering::SeqCst)
+    }
+
     pub fn title(&self, title: &str) {
+        let Some(s) = &self.shown else { return };
         let t = CString::new(title).unwrap_or_default();
         // SAFETY: our own window; the text lives for the call.
         unsafe {
-            (self.api.XStoreName)(self.outside, self.window, t.as_ptr());
-            (self.api.XFlush)(self.outside);
+            (self.api.XStoreName)(s.display, s.window, t.as_ptr());
+            (self.api.XFlush)(s.display);
         }
     }
 
-    /// Passes the mouse on and draws a new picture when one is due. Says
-    /// true when the person asked to close the window; it stays open.
-    pub fn turn(&mut self) -> bool {
-        let mut closing = false;
-        if self.lost() {
-            return false;
+    /// The hidden screen as it is now.
+    pub fn picture(&self) -> Option<Picture> {
+        if self.screen_lost() {
+            return None;
         }
+        let (w, h) = self.size;
+        // SAFETY: the image is ours until it's destroyed, and its data holds
+        // `height` lines of `bytes_per_line`.
+        unsafe {
+            let raw = (self.api.XGetImage)(self.inside, (self.api.XDefaultRootWindow)(self.inside), 0, 0, w, h, c_ulong::MAX, 2);
+            if raw.is_null() {
+                return None;
+            }
+            let i = &*(raw as *const Image);
+            // Blue, green, red and one unused byte, as every PC has it.
+            let ok = i.bits_per_pixel == 32 && i.byte_order == 0 && !i.data.is_null() && i.bytes_per_line >= i.width * 4;
+            let p = ok.then(|| {
+                let (width, height, line) = (i.width as usize, i.height as usize, i.bytes_per_line as usize);
+                let all = std::slice::from_raw_parts(i.data, line * height);
+                let mut rgb = Vec::with_capacity(width * height * 3);
+                for row in all.chunks_exact(line) {
+                    for px in row[..width * 4].chunks_exact(4) {
+                        rgb.extend_from_slice(&[px[2], px[1], px[0]]);
+                    }
+                }
+                Picture { width, height, rgb }
+            });
+            (self.api.XDestroyImage)(raw);
+            p
+        }
+    }
+
+    /// One press of the left mouse button at a place on the hidden screen.
+    pub fn press(&self, x: i32, y: i32) {
+        // SAFETY: plain calls on our own connection.
+        unsafe {
+            (self.api.XTestFakeMotionEvent)(self.inside, 0, x, y, 0);
+            (self.api.XSync)(self.inside, 0);
+            std::thread::sleep(Duration::from_millis(250));
+            (self.api.XTestFakeButtonEvent)(self.inside, 1, 1, 0);
+            (self.api.XSync)(self.inside, 0);
+            std::thread::sleep(Duration::from_millis(80));
+            (self.api.XTestFakeButtonEvent)(self.inside, 1, 0, 0);
+            // Away from every button, so none is lit up in the next picture.
+            (self.api.XTestFakeMotionEvent)(self.inside, 0, self.size.0 as c_int - 1, self.size.1 as c_int - 1, 0);
+            (self.api.XSync)(self.inside, 0);
+        }
+    }
+
+    /// Draws a new picture in the person's window when one is due, and
+    /// passes their mouse on if `pass` says so. `before_press` runs right
+    /// before a press of theirs reaches Beacn's app.
+    pub fn turn(&mut self, pass: bool, before_press: &mut dyn FnMut()) -> Did {
+        let mut did = Did::default();
+        if self.lost() {
+            return did;
+        }
+        let (w, h) = self.size;
+        let Some(s) = &mut self.shown else { return did };
         // SAFETY: events are read into room for a whole XEvent and looked at
         // as the kind they say they are; pictures are freed after drawing.
         unsafe {
-            while (self.api.XPending)(self.outside) > 0 {
+            while (self.api.XPending)(s.display) > 0 {
                 let mut e: [c_long; 24] = [0; 24];
-                (self.api.XNextEvent)(self.outside, e.as_mut_ptr());
+                (self.api.XNextEvent)(s.display, e.as_mut_ptr());
                 let kind = *(e.as_ptr() as *const c_int);
                 match kind {
-                    MOTION | BUTTON_PRESS | BUTTON_RELEASE => {
+                    MOTION | BUTTON_PRESS | BUTTON_RELEASE if pass => {
                         let m = &*(e.as_ptr() as *const Mouse);
+                        if kind == BUTTON_PRESS {
+                            before_press();
+                            did.pressed = true;
+                        }
                         (self.api.XTestFakeMotionEvent)(self.inside, 0, m.x, m.y, 0);
                         if kind != MOTION && (1..=5).contains(&m.button) {
                             (self.api.XTestFakeButtonEvent)(self.inside, m.button, (kind == BUTTON_PRESS) as c_int, 0);
@@ -259,35 +421,33 @@ impl Mirror {
                     }
                     CLIENT_MESSAGE => {
                         let m = &*(e.as_ptr() as *const Message);
-                        closing |= m.data[0] as c_ulong == self.close;
+                        did.closing |= m.data[0] as c_ulong == s.close;
                     }
                     _ => {}
                 }
             }
             (self.api.XFlush)(self.inside);
-            if self.drawn.is_none_or(|d| d.elapsed() >= EVERY) {
-                self.drawn = Some(Instant::now());
-                let (w, h) = self.size;
+            if s.drawn.is_none_or(|d| d.elapsed() >= EVERY) {
+                s.drawn = Some(Instant::now());
                 // 2: ZPixmap.
                 let image = (self.api.XGetImage)(self.inside, (self.api.XDefaultRootWindow)(self.inside), 0, 0, w, h, c_ulong::MAX, 2);
                 if !image.is_null() {
-                    let gc = (self.api.XDefaultGC)(self.outside, (self.api.XDefaultScreen)(self.outside));
-                    (self.api.XPutImage)(self.outside, self.window, gc, image, 0, 0, 0, 0, w, h);
+                    let gc = (self.api.XDefaultGC)(s.display, (self.api.XDefaultScreen)(s.display));
+                    (self.api.XPutImage)(s.display, s.window, gc, image, 0, 0, 0, 0, w, h);
                     (self.api.XDestroyImage)(image);
-                    (self.api.XFlush)(self.outside);
+                    (self.api.XFlush)(s.display);
                 }
             }
         }
-        closing
+        did
     }
 }
 
 impl Drop for Mirror {
     fn drop(&mut self) {
-        // SAFETY: both were opened by `open` and are used by nothing else.
-        unsafe {
-            (self.api.XCloseDisplay)(self.outside);
-            (self.api.XCloseDisplay)(self.inside);
-        }
+        self.hide();
+        // SAFETY: opened by `look` and used by nothing else.
+        unsafe { (self.api.XCloseDisplay)(self.inside) };
+        INSIDE.store(std::ptr::null_mut(), Ordering::SeqCst);
     }
 }

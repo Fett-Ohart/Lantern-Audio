@@ -1,0 +1,402 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lantern Audio contributors
+//! The hidden part of a firmware update: Beacn's app runs on a screen nobody
+//! sees, and Lantern answers the few questions it always asks, in the way the
+//! person agreed to in Lantern's own window.
+//!
+//! The rules (the project owner's, Dec 26 2026):
+//! - Lantern presses only in a window it knows for certain (`fw_windows.rs`),
+//!   once it has stood still, in the one order it knows, and each only once;
+//! - anything else before Continue is a hard stop: Beacn seems to have
+//!   changed its app. Nothing was written, and the log and pictures of the
+//!   hidden screen are kept for a report;
+//! - right before Continue there must be exactly one Beacn device on USB, of
+//!   the model being updated;
+//! - after Continue Lantern presses nothing and ends nothing. Beacn's app may
+//!   be writing, so it goes on until it ends or says that it is done;
+//! - "Show what's happening" shows the hidden screen at any time. It's only
+//!   for looking: a click there goes nowhere.
+
+use crate::device_api::DeviceKind;
+use crate::fw_darling::HiddenSession;
+use crate::fw_mirror::{Mirror, Picture};
+use crate::fw_update::{Driver, DriverEnd, DriverEnv, Fail, Progress, Step};
+use crate::fw_windows::{Window, recognize};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+/// A little more than Beacn's window (1402 by 822), as its questions open in
+/// the middle of the screen. The known places belong to this size.
+pub const SCREEN: (u32, u32) = (1440, 830);
+
+const BY_HAND: &str = "Beacn's app: you press the buttons yourself";
+
+/// Times the driver goes by (short ones in the tests).
+#[derive(Clone, Copy)]
+pub struct Pace {
+    /// Between two looks at the hidden screen.
+    pub look: Duration,
+    /// A window has to stand still this long before anything is pressed.
+    pub still: Duration,
+    /// And this long before Continue, which can't be taken back: Beacn's app
+    /// may still be about to put a question on top.
+    pub sure: Duration,
+    /// Beacn's app gets this long to start and ask its first question.
+    pub first: Duration,
+    /// And this long for each one after an answer.
+    pub next: Duration,
+    /// After this long of writing, the window is shown by itself.
+    pub slow: Duration,
+}
+
+pub const PACE: Pace = Pace {
+    look: Duration::from_millis(300),
+    still: Duration::from_millis(1200),
+    sure: Duration::from_secs(5),
+    first: Duration::from_secs(120),
+    next: Duration::from_secs(45),
+    slow: Duration::from_secs(600),
+};
+
+/// For a try on real gear before the updater is public: a folder with a kit
+/// and a record of everything seen. `finished` in it ends a try by hand.
+pub struct Record {
+    folder: PathBuf,
+    from: Instant,
+    pictures: usize,
+}
+
+/// The questions before the update, in the one order Lantern knows. Beacn's
+/// app puts its windows on top of each other, and pressing Continue while
+/// another question is still to come isn't a way anybody has tried.
+const ORDER: [Window; 2] = [Window::Diagnostics, Window::Microphone];
+
+/// More pictures than this aren't kept.
+const MOST_PICTURES: usize = 400;
+
+impl Record {
+    pub fn new(folder: &Path) -> Record {
+        let _ = std::fs::create_dir_all(folder.join("pictures"));
+        Record { folder: folder.to_path_buf(), from: Instant::now(), pictures: 0 }
+    }
+    fn note(&self, what: &str) {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(self.folder.join("steps.txt")) {
+            let _ = writeln!(f, "{:8.1} s  {what}", self.from.elapsed().as_secs_f64());
+        }
+    }
+    fn picture(&mut self, p: &Picture) {
+        if self.pictures < MOST_PICTURES {
+            self.pictures += 1;
+            let ms = self.from.elapsed().as_millis();
+            let _ = std::fs::write(self.folder.join(format!("pictures/{:04}-{ms:07}.png", self.pictures)), png(p));
+        }
+    }
+    fn finished(&self) -> bool {
+        self.folder.join("finished").exists()
+    }
+}
+
+/// A plain PNG file.
+pub fn png(p: &Picture) -> Vec<u8> {
+    use std::io::Write;
+    fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+        out.extend((data.len() as u32).to_be_bytes());
+        let mut crc = flate2::Crc::new();
+        crc.update(kind);
+        crc.update(data);
+        out.extend(kind);
+        out.extend(data);
+        out.extend(crc.sum().to_be_bytes());
+    }
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    for row in p.rgb.chunks_exact(p.width * 3) {
+        let _ = z.write_all(&[0]);
+        let _ = z.write_all(row);
+    }
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut head = Vec::new();
+    head.extend((p.width as u32).to_be_bytes());
+    head.extend((p.height as u32).to_be_bytes());
+    head.extend([8, 2, 0, 0, 0]);
+    chunk(&mut out, b"IHDR", &head);
+    chunk(&mut out, b"IDAT", &z.finish().unwrap_or_default());
+    chunk(&mut out, b"IEND", &[]);
+    out
+}
+
+/// The product numbers of the Beacn devices on USB, from the system's own
+/// list; none of them is opened.
+pub fn beacn_on_usb() -> Vec<u16> {
+    let Ok(dir) = std::fs::read_dir("/sys/bus/usb/devices") else { return Vec::new() };
+    let hex = |p: PathBuf| std::fs::read_to_string(p).ok().and_then(|t| u16::from_str_radix(t.trim(), 16).ok());
+    dir.flatten()
+        .filter(|d| hex(d.path().join("idVendor")) == Some(0x33ae))
+        .filter_map(|d| hex(d.path().join("idProduct")))
+        .collect()
+}
+
+/// This model's numbers on USB.
+fn products(kind: DeviceKind) -> &'static [u16] {
+    match kind {
+        DeviceKind::Mic => &[0x0001, 0x8001],
+        DeviceKind::Studio => &[0x0003],
+        DeviceKind::Mix => &[0x0004],
+        DeviceKind::MixCreate => &[0x0007],
+    }
+}
+
+pub struct Seamless {
+    pub pace: Pace,
+    /// What is on USB right now.
+    pub on_usb: fn() -> Vec<u16>,
+    pub record: Option<Record>,
+    /// "Let me try it myself": the window is open, the person's clicks go
+    /// through and Lantern presses nothing. From their first click on Beacn's
+    /// app may be writing, so from then on nothing here ends it.
+    pub by_hand: bool,
+}
+
+impl Seamless {
+    fn note(&self, what: &str) {
+        log::info!("hidden update: {what}");
+        if let Some(r) = &self.record {
+            r.note(what);
+        }
+    }
+
+    /// Exactly the one device this is for.
+    fn alone(&self, kind: DeviceKind) -> Result<(), Fail> {
+        match (self.on_usb)()[..] {
+            [one] if products(kind).contains(&one) => Ok(()),
+            [] => Err(Fail::Unplugged),
+            [_] => Err(Fail::DeviceNotFound),
+            _ => Err(Fail::OthersIn),
+        }
+    }
+}
+
+impl Driver for Seamless {
+    fn run(&mut self, env: &DriverEnv, ui: &dyn Progress) -> Result<DriverEnd, Option<Fail>> {
+        self.alone(env.target.kind).map_err(Some)?;
+        Mirror::can_look().map_err(|e| Some(Fail::Helper(e)))?;
+        crate::fw_unpack::check_beacn_app(env.app).map_err(Fail::from_unpack)?;
+        let plist = std::fs::read_to_string(env.app.join("Contents/Info.plist")).map_err(|e| Some(Fail::from_io(&e)))?;
+        let exe = crate::fw_unpack::plist_string(&plist, "CFBundleExecutable").ok_or_else(|| Some(Fail::Helper("the app has no program name".into())))?;
+        ui.step(Step::Start);
+        ui.progress(None);
+        let mut session = HiddenSession::start_sized(env.kit, env.work, &env.app.join("Contents/MacOS").join(exe), env.writing.clone(), SCREEN)
+            .map_err(|e| Some(Fail::Helper(format!("{e:?}"))))?;
+        let mut last = None;
+        let end = match Mirror::look(session.display(), SCREEN) {
+            Ok(mut eye) => self.follow(&mut session, &mut eye, env, ui, &mut last),
+            Err(e) => Err(Some(Fail::Helper(e))),
+        };
+        ui.showing(false);
+        self.note(&format!("ended: {end:?}"));
+        if let (Err(Some(Fail::Changed)), Some(p)) = (&end, &last) {
+            ui.last_picture(&png(p));
+        }
+        if end.is_ok() {
+            // It has ended, or it said that it's done.
+            env.writing.store(false, Ordering::SeqCst);
+        }
+        // Waits for Beacn's app by itself if it may still be writing.
+        session.stop();
+        end
+    }
+}
+
+impl Seamless {
+    fn follow(&mut self, session: &mut HiddenSession, eye: &mut Mirror, env: &DriverEnv, ui: &dyn Progress, last: &mut Option<Picture>) -> Result<DriverEnd, Option<Fail>> {
+        let kind = env.target.kind;
+        let mut answered = 0;
+        let mut wrote: Option<Instant> = None;
+        let mut told_slow = false;
+        // Since the last question was answered (or the start), and since the
+        // picture last changed.
+        let mut since = Instant::now();
+        let mut changed = Instant::now();
+        let mut looked: Option<Instant> = None;
+        let mut usb = Vec::new();
+        if self.by_hand {
+            self.alone(kind).map_err(Some)?;
+            eye.show(BY_HAND).map_err(|e| Some(Fail::Helper(e)))?;
+        }
+        loop {
+            // The person's window.
+            if self.by_hand {
+                if eye.window_lost() {
+                    eye.hide();
+                }
+                // Closed by force while the app goes on: show it again as
+                // soon as that works.
+                if !eye.is_shown() {
+                    let _ = eye.show(BY_HAND);
+                }
+                let did = eye.turn(true, &mut || {
+                    if !env.writing.load(Ordering::SeqCst) {
+                        ui.step(Step::Update);
+                    }
+                });
+                if did.pressed && wrote.is_none() {
+                    self.note("the person pressed something");
+                    wrote = Some(Instant::now());
+                }
+                if did.closing {
+                    if wrote.is_none() {
+                        return Err(None);
+                    }
+                    ui.asks_done();
+                }
+            } else {
+                let want = ui.wants_look();
+                if want && !eye.is_shown() {
+                    if let Err(e) = eye.show("Beacn's app, working for Lantern Audio (only for looking)") {
+                        self.note(&format!("the window can't be shown: {e}"));
+                        ui.showing(false);
+                    }
+                } else if !want && eye.is_shown() {
+                    eye.hide();
+                }
+                if eye.turn(false, &mut || {}).closing || eye.window_lost() {
+                    eye.hide();
+                    ui.showing(false);
+                }
+            }
+            if looked.is_some_and(|l| l.elapsed() < self.pace.look) {
+                std::thread::sleep(Duration::from_millis(if eye.is_shown() { 15 } else { 50 }));
+                continue;
+            }
+            looked = Some(Instant::now());
+
+            let now = (self.on_usb)();
+            if now != usb {
+                self.note(&format!("Beacn devices on USB: {now:04x?}"));
+                usb = now;
+            }
+            let alive = session.running() || app_alive(env.app);
+            if wrote.is_none() {
+                if ui.cancelled() {
+                    return Err(None);
+                }
+                if !alive {
+                    return Err(Some(Fail::Helper("Beacn's app closed while starting".into())));
+                }
+                if !env.seen.present(&env.target.serial) {
+                    return Err(Some(Fail::Unplugged));
+                }
+            } else if !alive {
+                self.note("Beacn's app ended by itself");
+                return Ok(DriverEnd::Updated);
+            }
+
+            let Some(p) = eye.picture() else {
+                if wrote.is_none() {
+                    return Err(Some(Fail::Helper("the hidden screen is gone".into())));
+                }
+                continue;
+            };
+            if last.as_ref() != Some(&p) {
+                changed = Instant::now();
+                if let Some(r) = &mut self.record {
+                    r.picture(&p);
+                }
+                *last = Some(p.clone());
+            }
+            let still = changed.elapsed() >= self.pace.still;
+
+            if let Some(from) = wrote {
+                if self.by_hand && ui.says_done() {
+                    self.note("the person says it's done");
+                    return Ok(DriverEnd::Updated);
+                }
+                if self.record.as_ref().is_some_and(Record::finished) {
+                    self.note("ended by hand");
+                    return Ok(DriverEnd::Updated);
+                }
+                if !self.by_hand && still && let Some((Window::Done, _)) = recognize(&p) {
+                    self.note("Beacn's app says it's done");
+                    return Ok(DriverEnd::Updated);
+                }
+                if !told_slow && from.elapsed() > self.pace.slow {
+                    told_slow = true;
+                    self.note("it's taking long, so the window is shown");
+                    if self.by_hand { ui.asks_done() } else { ui.showing(true) }
+                }
+                continue;
+            }
+            if self.by_hand {
+                continue;
+            }
+
+            let known = if still { recognize(&p) } else { None };
+            match known {
+                Some((Window::Firmware(k), at)) if answered == ORDER.len() && changed.elapsed() >= self.pace.sure => {
+                    if k != kind {
+                        return Err(Some(Fail::Changed));
+                    }
+                    self.alone(kind).map_err(Some)?;
+                    if ui.cancelled() {
+                        return Err(None);
+                    }
+                    // From here on nothing is stopped any more.
+                    ui.step(Step::Update);
+                    if !env.writing.load(Ordering::SeqCst) {
+                        return Err(None);
+                    }
+                    self.note(&format!("the {} is offered new firmware: pressing Continue", kind.label()));
+                    eye.press(at.0, at.1);
+                    wrote = Some(Instant::now());
+                    continue;
+                }
+                Some((w, at)) if ORDER.get(answered) == Some(&w) => {
+                    self.note(&format!("answering {w:?}"));
+                    eye.press(at.0, at.1);
+                    answered += 1;
+                    since = Instant::now();
+                    changed = Instant::now();
+                    continue;
+                }
+                // Not its turn yet, just answered, or unknown.
+                _ => {}
+            }
+            if since.elapsed() > if answered == 0 { self.pace.first } else { self.pace.next } {
+                self.note("nothing Lantern knows came up");
+                return Err(Some(Fail::Changed));
+            }
+        }
+    }
+}
+
+/// Whether a program from inside `app` runs, whoever started it: the app may
+/// start itself anew.
+pub fn app_alive(app: &Path) -> bool {
+    let want = format!("{}/Contents/", app.display());
+    let Ok(dir) = std::fs::read_dir("/proc") else { return false };
+    dir.flatten().any(|p| std::fs::read(p.path().join("cmdline")).is_ok_and(|c| String::from_utf8_lossy(&c).contains(&want)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_one_device_alone_will_do() {
+        let with = |on_usb| Seamless { pace: PACE, on_usb, record: None, by_hand: false }.alone(DeviceKind::Mix);
+        assert_eq!(with(|| vec![4]), Ok(()));
+        assert_eq!(with(|| vec![]), Err(Fail::Unplugged));
+        assert_eq!(with(|| vec![7]), Err(Fail::DeviceNotFound));
+        assert_eq!(with(|| vec![4, 1]), Err(Fail::OthersIn));
+        assert_eq!(with(|| vec![4, 4]), Err(Fail::OthersIn));
+    }
+
+    #[test]
+    fn a_picture_becomes_a_png_other_programs_read() {
+        let p = Picture { width: 3, height: 2, rgb: (0..18).collect() };
+        let f = png(&p);
+        assert!(f.starts_with(b"\x89PNG\r\n\x1a\n") && f.ends_with(b"IEND\xaeB`\x82"));
+        assert_eq!(&f[16..24], [0, 0, 0, 3, 0, 0, 0, 2]);
+    }
+}

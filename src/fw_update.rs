@@ -176,6 +176,11 @@ pub enum Fail {
     BackupNotBack,
     /// Something went wrong after Beacn's app had started writing.
     Interrupted(String),
+    /// Beacn's app showed something Lantern doesn't know, before anything
+    /// was written.
+    Changed,
+    /// Other Beacn devices are plugged in too.
+    OthersIn,
 }
 
 impl Fail {
@@ -196,6 +201,8 @@ impl Fail {
             Fail::WrongFile(_) => format!("{WRONG_FILE} Nothing was changed."),
             Fail::TwoAtOnce => format!("You have two of the {device} plugged in. Unplug the one you don't want to update, then try again. Nothing was changed."),
             Fail::Busy => "Another firmware job is running. Wait for it to finish, then try again. Nothing was changed.".into(),
+            Fail::Changed => "Lantern Audio stopped, because it can't go on safely: Beacn's app showed a window it doesn't know. Beacn has probably changed its update. Nothing was changed.".into(),
+            Fail::OthersIn => format!("Unplug your other Beacn gear first, so that only your {device} is plugged in. Beacn's app changes the settings of everything it finds. Then try again. Nothing was changed."),
             Fail::Unplugged => format!("Your {device} was unplugged, so the update stopped. Nothing was changed. Plug it back in and try again."),
             Fail::WrongModel => "Lantern Audio can't update this device, so it didn't start. Nothing was changed.".into(),
             Fail::TooOld => "Firmware updates need a newer version of Linux, from 2024 or later, such as Linux Mint 22 or Ubuntu 24.04. Nothing was changed.".into(),
@@ -587,6 +594,20 @@ pub trait Progress {
     fn kept_log(&self, _at: &Path) {}
     /// Where the backup made first was saved.
     fn backed_up(&self, _at: &Path) {}
+    /// Whether the person wants to look at Beacn's app right now.
+    fn wants_look(&self) -> bool {
+        false
+    }
+    /// Lantern opened (true) or closed that window by itself.
+    fn showing(&self, _on: bool) {}
+    /// By hand: time to ask whether Beacn's app says that it's done, and
+    /// whether the person said so.
+    fn asks_done(&self) {}
+    fn says_done(&self) -> bool {
+        false
+    }
+    /// The hidden screen (a PNG) when Lantern had to stop.
+    fn last_picture(&self, _png: &[u8]) {}
 }
 
 /// Runs Beacn's app in the helper and has it update the device.
@@ -686,6 +707,21 @@ impl Progress for Watch<'_> {
             return true;
         }
         !self.writing.load(Ordering::SeqCst) && self.ui.cancelled()
+    }
+    fn wants_look(&self) -> bool {
+        self.ui.wants_look()
+    }
+    fn showing(&self, on: bool) {
+        self.ui.showing(on);
+    }
+    fn asks_done(&self) {
+        self.ui.asks_done();
+    }
+    fn says_done(&self) -> bool {
+        self.ui.says_done()
+    }
+    fn last_picture(&self, png: &[u8]) {
+        self.ui.last_picture(png);
     }
 }
 

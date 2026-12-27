@@ -189,7 +189,7 @@ impl Driver for ByHand {
         };
         let mut looked = Instant::now();
         let how = loop {
-            let closing = mirror.as_mut().is_some_and(Mirror::turn);
+            let closing = mirror.as_mut().is_some_and(|m| m.turn(true, &mut || {}).closing);
             // Neither in an update: `Watch` refuses to cancel there.
             if closing && self.way == Way::Look {
                 break "The window was closed";
