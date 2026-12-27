@@ -139,6 +139,11 @@ pub mod qobject {
         #[qinvokable]
         fn system_ok(self: &FirmwareUpdate) -> bool;
 
+        /// Whether more than one Beacn device is plugged in. Then an update
+        /// can't start, which is said before anything else is asked.
+        #[qinvokable]
+        fn others_in(self: &FirmwareUpdate) -> bool;
+
         /// The settings couldn't be saved first, so nothing starts: say why
         /// under this device.
         #[qinvokable]
@@ -150,8 +155,8 @@ pub mod qobject {
 
         /// Self-test only: what the pretend helper does next. `firmware` is
         /// what the device comes back with ("" for nothing newer); `fail` is
-        /// a failure to act out ("", "offline", "notfound" or
-        /// "tooold").
+        /// a failure to act out ("", "offline", "notfound",
+        /// "others", "notnewer" or "tooold").
         #[qinvokable]
         fn pretend(self: Pin<&mut FirmwareUpdate>, firmware: &QString, fail: &QString);
     }
@@ -459,6 +464,10 @@ impl SeenAfter for FromWindow {
         }
     }
 
+    fn latest(&self, serial: &str) -> Option<String> {
+        self.seen.lock().unwrap().reports.iter().rev().find(|(s, v, _)| s == serial && !v.is_empty()).map(|(_, v, _)| v.clone())
+    }
+
     fn serials(&self) -> Vec<String> {
         let seen = self.seen.lock().unwrap();
         let mut all: Vec<String> = seen.reports.iter().map(|(s, _, _)| s.clone()).chain(seen.now.iter().flatten().cloned()).collect();
@@ -542,6 +551,7 @@ fn pretend_job(target: fw_update::Target, new: &str, fail: &str) -> Job {
             fail: match fail {
                 "notfound" => Some(Fail::DeviceNotFound),
                 "changed" => Some(Fail::Changed),
+                "notnewer" => Some(Fail::NotNewer),
                 "busypc" => Some(Fail::BusyPc),
                 _ => None,
             },
@@ -634,6 +644,13 @@ impl qobject::FirmwareUpdate {
             self.as_mut().set_message(QString::from(&crate::lang::t(&Fail::TwoAtOnce.message(&device))));
             return;
         }
+        // Before the downloads; the driver looks again before it presses.
+        if self.others_in() {
+            self.as_mut().set_device_id(device_id.clone());
+            self.as_mut().set_outcome(QString::from("failed"));
+            self.as_mut().set_message(QString::from(&crate::lang::t(&Fail::OthersIn.message(&device))));
+            return;
+        }
         // A firmware backup or restore may have a device in firmware mode.
         // Hold the same flag for the whole update, so neither starts while
         // Beacn's app is working either.
@@ -704,9 +721,9 @@ impl qobject::FirmwareUpdate {
                 other => log::info!("firmware update ended: {}", other.key()),
             }
             let msg = ui.words(&outcome);
-            let offer = matches!(outcome, Outcome::Failed(Fail::Changed | Fail::BusyPc));
+            let offer = matches!(outcome, Outcome::Failed(Fail::Changed | Fail::BusyPc | Fail::NotNewer));
             // Only when there's something in it to send.
-            let report = if let (Some(t), None) = (trial(), &pretend) { t.to_string_lossy().into_owned() } else if offer || ui.recorded || ui.kept.lock().unwrap().is_some() { fw_update::log_dir().to_string_lossy().into_owned() } else { String::new() };
+            let report = if let (Some(t), None) = (trial(), &pretend) { t.to_string_lossy().into_owned() } else if (offer && outcome != Outcome::Failed(Fail::NotNewer)) || ui.recorded || ui.kept.lock().unwrap().is_some() { fw_update::log_dir().to_string_lossy().into_owned() } else { String::new() };
             let _ = qt.queue(move |mut me| {
                 me.as_mut().set_showing(false);
                 me.as_mut().set_asking_done(false);
@@ -830,6 +847,13 @@ impl qobject::FirmwareUpdate {
             return false;
         }
         fw_update::system_new_enough(fw_update::system_libc())
+    }
+
+    pub fn others_in(&self) -> bool {
+        match &self.rust().pretend {
+            Some((_, fail)) => fail == "others",
+            None => crate::fw_seamless::beacn_on_usb().len() > 1,
+        }
     }
 
     pub fn pretend(mut self: Pin<&mut Self>, firmware: &QString, fail: &QString) {

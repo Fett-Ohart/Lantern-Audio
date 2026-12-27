@@ -365,7 +365,9 @@ Also planned: SteamOS Gaming Mode support and translations.
 
 ## Firmware updates
 
-On the Devices page, "Update firmware" updates a device with Beacn's own app.
+On the Devices page each device says "Up to date" or has an "Update firmware"
+button, going by a list of Beacn's versions that comes with Lantern Audio.
+"Update firmware" updates a device with Beacn's own app.
 Lantern Audio downloads that app from Beacn, runs it out of sight, answers its
 questions (no to sending reports), presses Continue, and deletes it afterwards.
 If anything looks different than it should, it stops before the update, and you
@@ -381,7 +383,11 @@ you can look through and send if you like.
 - **There's no way back to the old firmware,** and an update that goes wrong can
   leave a device without working firmware. Beacn's own app on Windows is the
   way to repair that.
-- Only one Beacn device may be plugged in. Your settings are saved first and
+- Lantern Audio only presses Continue when your device's firmware is older than
+  the newest it knows. If Beacn's app offers something else, it stops and you
+  decide.
+- Only one Beacn device may be plugged in, which it checks before downloading
+  anything. Your settings are saved first and
   put back.
 - Beacn's app and its firmware files are never shipped here. The part that runs
   a Mac program on Linux is [Darling](https://www.darlinghq.org), free software,

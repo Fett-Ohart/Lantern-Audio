@@ -36,7 +36,7 @@ Column {
     // After a hard stop: Beacn's app in a window, the person presses.
     property bool record: false
     // Models nobody has updated through Lantern Audio yet.
-    readonly property bool untried: fw.device.model !== "Beacn Mix"
+    readonly property bool untried: fw.device.model !== "Beacn Mix" && fw.device.upToDate !== true
     function byHand() {
         const why = DeviceHub.save_before_update()
         if (why !== "") { FirmwareUpdate.refuse(fw.device.id, why); return }
@@ -56,15 +56,51 @@ Column {
         consent.close()
     }
 
+    // Nothing newer is known for this device: no button that invites pressing.
+    readonly property bool upToDate: fw.device.upToDate === true
+    readonly property bool idle: !fw.running && !fw.done && !FirmwareUpdate.busy && !DeviceHub.checking
+    // What makes an update impossible is said straight away, before asking
+    // for consent and before any download: a Linux that's too old for the
+    // updater, or other Beacn gear plugged in.
+    function ask() {
+        if (FirmwareUpdate.system_ok() && !FirmwareUpdate.others_in()) consent.open()
+        else FirmwareUpdate.start(fw.device.id, fw.device.model, fw.device.serial, fw.device.firmware)
+    }
+
+    Column {
+        objectName: "fwuptodate:" + fw.device.id
+        visible: fw.idle && fw.upToDate
+        width: parent.width; spacing: 4
+        Row {
+            spacing: 6
+            Txt { text: qsTr("Up to date"); font.pixelSize: 12; color: fw.t.dim; anchors.verticalCenter: parent.verticalCenter }
+            Info { name: "fwuptodate"; anchors.verticalCenter: parent.verticalCenter
+                text: qsTr("This is the newest firmware Lantern Audio knows of for your %1, or newer, going by Beacn's release notes in %2. Lantern Audio doesn't go online to check. New versions of Lantern Audio bring a newer list.").arg(fw.device.model).arg(fw.device.newerAsOf || "") }
+        }
+        Txt {
+            id: anyway
+            objectName: "fwanyway:" + fw.device.id
+            text: qsTr("Check with Beacn's app")
+            font.pixelSize: 12; font.underline: true
+            color: anywayArea.containsMouse || anyway.activeFocus ? fw.t.text : fw.t.faint
+            MouseArea { id: anywayArea; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: fw.ask() }
+            activeFocusOnTab: true
+            Accessible.role: Accessible.Button
+            Accessible.name: anyway.text
+            Accessible.description: qsTr("Runs Beacn's app to see whether it has newer firmware")
+            Accessible.onPressAction: fw.ask()
+            Keys.onSpacePressed: fw.ask()
+            Keys.onReturnPressed: fw.ask()
+            Keys.onEnterPressed: fw.ask()
+        }
+    }
     PillButton {
         objectName: "fwupdate:" + fw.device.id
-        visible: !fw.running && !fw.done && !FirmwareUpdate.busy && !DeviceHub.checking
+        visible: fw.idle && !fw.upToDate
         text: qsTr("Update firmware")
         height: 28
         Accessible.description: qsTr("Checks for newer firmware for this ") + fw.device.model + qsTr(" and installs it")
-        // On a Linux too old for the updater, say so straight away rather
-        // than asking for consent first.
-        onClicked: FirmwareUpdate.system_ok() ? consent.open() : FirmwareUpdate.start(fw.device.id, fw.device.model, fw.device.serial, fw.device.firmware)
+        onClicked: fw.ask()
     }
 
     Popup {
@@ -85,7 +121,7 @@ Column {
         contentItem: Column {
             spacing: 12
             Txt {
-                text: qsTr("Update your ") + fw.device.model + qsTr("'s firmware")
+                text: fw.upToDate ? qsTr("Check your %1's firmware").arg(fw.device.model) : qsTr("Update your ") + fw.device.model + qsTr("'s firmware")
                 font.weight: Font.DemiBold; font.pixelSize: 15; width: parent.width; wrapMode: Text.WordWrap
             }
             Txt {
@@ -93,6 +129,12 @@ Column {
                 width: parent.width; wrapMode: Text.WordWrap; color: fw.t.dim; font.pixelSize: 12
                 text: consent.ownWay ? qsTr("Lantern Audio updates firmware with Beacn's own app. It uses the installer you give it, runs the app out of sight for this one update, then deletes both.")
                                      : qsTr("Lantern Audio updates firmware with Beacn's own app. It downloads the app from Beacn's public download link, runs it out of sight for this one update, then deletes it.")
+            }
+            Txt {
+                objectName: "fwconsent:uptodate"
+                visible: fw.upToDate
+                width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12
+                text: qsTr("Your %1 already has the newest firmware Lantern Audio knows of, or newer. If Beacn's app offers one anyway, Lantern Audio stops there, and you decide.").arg(fw.device.model)
             }
             Txt {
                 id: link
@@ -164,13 +206,15 @@ Column {
             }
             Txt {
                 objectName: "fwconsent:oneway"
+                visible: !fw.upToDate
                 width: parent.width; wrapMode: Text.WordWrap; color: fw.t.dim; font.pixelSize: 12
                 text: qsTr("There's no way back to your %1's old firmware afterwards. Lantern Audio stays open and keeps the computer awake until the update is done.").arg(fw.device.model)
             }
             Txt {
                 objectName: "fwconsent:answers"
                 width: parent.width; wrapMode: Text.WordWrap; color: fw.t.dim; font.pixelSize: 12
-                text: qsTr("Beacn's app asks a few things on the way. Lantern Audio answers for you: no to sending reports to Beacn, no to the microphone, and yes to the update. If anything looks different than expected, it stops before the update.")
+                text: fw.upToDate ? qsTr("Beacn's app asks a few things on the way. Lantern Audio answers for you: no to sending reports to Beacn, and no to the microphone. It doesn't press yes to an update here.")
+                    : qsTr("Beacn's app asks a few things on the way. Lantern Audio answers for you: no to sending reports to Beacn, no to the microphone, and yes to the update. If anything looks different than expected, it stops before the update.")
             }
             Txt {
                 objectName: "fwconsent:time"
@@ -194,7 +238,7 @@ Column {
                 PillButton { objectName: "fwconsent:cancel"; text: qsTr("Not now"); primary: fw.untried; onClicked: consent.close() }
                 PillButton {
                     objectName: "fwconsent:continue"
-                    text: fw.untried ? qsTr("Update anyway") : qsTr("Continue"); primary: !fw.untried
+                    text: fw.upToDate ? qsTr("Check") : fw.untried ? qsTr("Update anyway") : qsTr("Continue"); primary: !fw.untried
                     enabled: consent.understood && (!consent.ownWay || FirmwareUpdate.own_file !== "")
                     onClicked: if (enabled) fw.begin()
                 }

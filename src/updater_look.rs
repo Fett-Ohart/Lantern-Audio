@@ -245,7 +245,7 @@ pub fn run() -> Result<()> {
         Outcome::UpToDate => "Beacn's app ran for the whole minute.".to_string(),
         Outcome::Cancelled => "Stopped early.".to_string(),
         Outcome::Failed(f) => format!("Ended early: {f:?}"),
-        Outcome::Updated(_) => unreachable!("this driver never updates"),
+        Outcome::Updated(_) | Outcome::Same(_) => unreachable!("this driver never updates"),
     };
     // Beacn's app has let go of the device by now; give Linux a moment.
     std::thread::sleep(Duration::from_secs(2));

@@ -70,7 +70,7 @@ pub mod qobject {
 
 use crate::device_api::DeviceKind;
 use crate::mix_link::{self, Look, MixInput, Picture};
-use crate::mix_surface::{Act, Mixer, PARTS, Settings, Surface, Turn, part_at};
+use crate::mix_surface::{Act, Mixer, PARTS, Settings, Surface, Turn, part_at, part_size};
 use core::pin::Pin;
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::QString;
@@ -318,8 +318,8 @@ impl qobject::MixDeck {
                 if deck.pictures[i].is_none() {
                     return Value::Null;
                 }
-                let (x, y) = part_at(i);
-                json!({ "x": x, "y": y, "url": format!("image://mixscreen/{name}/{i}?{}", deck.drawn[i]) })
+                let ((x, y), (w, h)) = (part_at(i), part_size(i));
+                json!({ "x": x, "y": y, "w": w, "h": h, "url": format!("image://mixscreen/{name}/{i}?{}", deck.drawn[i]) })
             })
             .collect();
         let lights: Vec<Value> = deck.look.lights.iter().map(|l| l.map_or(Value::Null, |[r, g, b]| json!(format!("#{r:02x}{g:02x}{b:02x}")))).collect();

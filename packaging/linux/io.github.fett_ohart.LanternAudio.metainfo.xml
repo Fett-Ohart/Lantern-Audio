@@ -56,6 +56,16 @@
     <modalias>usb:v33AEp*</modalias>
   </provides>
   <releases>
+    <release version="1.0.1" date="2026-12-27">
+      <description>
+        <p>
+          Devices that have the newest firmware say so, and Lantern Audio
+          only presses Continue in Beacn's app when your device's firmware is
+          older than the newest it knows. It tells you to unplug other
+          Beacn gear before it downloads anything.
+        </p>
+      </description>
+    </release>
     <release version="1.0.0" date="2026-12-27">
       <description>
         <p>

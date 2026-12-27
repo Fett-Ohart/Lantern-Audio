@@ -2562,6 +2562,7 @@ impl Hub {
                 let newer = if d.pretend { None } else { crate::firmware_news::newer_than(d.kind, &d.firmware) };
                 serde_json::json!({
                     "newer": newer.unwrap_or_default(), "newerAsOf": crate::firmware_news::AS_OF,
+                    "upToDate": !d.pretend && crate::firmware_news::up_to_date(d.kind, &d.firmware),
                     "id": d.id, "kind": d.kind.code(), "model": d.kind.label(), "name": name, "title": title, "swap": swap, "twin": twin,
                     "serial": d.serial, "firmware": d.firmware, "demo": d.pretend,
                     "writable": d.writable, "error": crate::lang::t(&d.problem.unwrap_or_default()),
