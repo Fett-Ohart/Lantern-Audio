@@ -154,7 +154,7 @@ Item {
             Section {
                 id: hearSec
                 title: qsTr("Hear yourself")
-                help: qsTr("Records up to 10 seconds of your mic, the way other people hear it, and plays it back where you choose: this computer's sound, or for example the headphones in your Beacn. Change a setting and record again to compare. Recordings are never saved or sent anywhere, and they're wiped when you leave this page.")
+                help: qsTr("Records up to 10 seconds of your mic with its own settings in it (EQ, noise gate and the rest), and plays it back where you choose: this computer's sound, or for example the headphones in your Beacn. Change a setting and record again to compare. The Mic slider on the Mixer comes later and isn't in it, so this sounds just as loud at any slider level. Recordings are never saved or sent anywhere, and they're wiped when you leave this page.")
                 span: 1
                 MicTestPanel { width: hearSec.width - 36; active: page.onScreen && page.tab === 0 && picker.ready; mine: DeviceHub.current_id.indexOf("demo:") === 0 || guide.heard }
             }

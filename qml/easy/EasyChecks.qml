@@ -23,7 +23,7 @@ Item {
     function ch(i, k) { return MixState.chans.get(i)[k] }
     function mixNow() { return JSON.stringify(MixState.snapshot()) }
     // The page that's showing, and a control brought into sight on it.
-    function pageNow() { return find(["easysoundpage", "easymicpage", "easypcspage", "easysettingspage"][win.easyPage]) }
+    function pageNow() { return find(["easysoundpage", "easymicpage", "easypcspage", "easysettingspage", "easymixerpage"][win.easyPage]) }
     function show(it) {
         const f = pageNow()
         for (let q = it; q; q = q.parent) if (q === f.contentItem) {
@@ -51,11 +51,11 @@ Item {
         const s = (f) => st.step("Simple", f), wait = () => { st.wait(); st.wait(); st.wait() }
         // ---- Every page in every style, and with large words -------------
         for (const how of [["lantern", "normal", 1464, 840], ["midnight", "normal", 900, 560], ["ember", "large", 1280, 720], ["daylight", "largest", 1280, 720], ["console", "largest", 900, 560], ["lantern", "largest", 900, 560]])
-            for (let p = 0; p < 4; p++) {
+            for (let p = 0; p < 5; p++) {
                 s(() => { Theme.name = how[0]; win.saved.text_size = how[1]; win.width = how[2]; win.height = how[3]; win.easyPage = p; win.saved.easy_list = how[0] === "ember" })
                 wait()
                 s(() => { const w = wrong(); ok(how.join(" ") + " page " + p + ": every word whole, everything inside", w.length === 0, w.join(" | ")); pageNow().contentY = 0 })
-                st.shot("easy-" + how[0] + "-" + how[1] + "-" + how[2] + "-" + ["sound", "mic", "pcs", "settings"][p])
+                st.shot("easy-" + how[0] + "-" + how[1] + "-" + how[2] + "-" + ["sound", "mic", "pcs", "settings", "mixer"][p])
             }
         s(() => { Theme.name = "lantern"; win.saved.text_size = "normal"; win.saved.easy_list = false; win.width = 1464; win.height = 840; win.easyPage = 0 })
         wait()
@@ -417,6 +417,26 @@ Item {
             const p = find("easymicpage"); p.start(1); win.showView(true); DeviceHub.set_value("gate.threshold", -40); win.showView(false); win.easyPage = 1
             ok("a change made in Advanced isn't undone here", !p.dirty)
         })
+        // ---- My mixer ----------------------------------------------------
+        s(() => { win.easyPage = 1; ok("a mixer has its own page", st.shown(find("easynav:4"))); click(find("easynav:4")) })
+        wait()
+        s(() => {
+            const p = find("easymixerpage"), kept = MixState.deck.slice(), first = MixState.knobs[0], second = MixState.knobs[1], bright = DeviceHub.value("display.brightness")
+            ok("it shows the mixer, not the mic", win.easyPage === 4 && p.picked !== null && DeviceHub.current_kind.indexOf("mix") === 0, DeviceHub.current_kind)
+            ok("with a live copy of its screen", find("easymix:part:0").source.toString() !== "" && find("easymix:part:0").width > 0)
+            click(find("easymix:up:" + second)); ok("a knob's lantern moves", MixState.knobs[0] === second && MixState.knobs[1] === first, MixState.knobs)
+            click(find("easymix:down:" + second)); ok("and back", MixState.knobs[0] === first, MixState.knobs)
+            click(find("easymix:on:" + second)); ok("one comes off the knobs", MixState.knobs.indexOf(second) < 0); click(find("easymix:on:" + second)); ok("and on again, as the last", MixState.knobs[MixState.knobs.length - 1] === second)
+            MixState.deck = kept
+            const b = find("easymix:display.brightness"); show(b); const y = b.height / 2; drag(b, b.width * 0.8, y, b.width * 0.3, y); ok("how bright its screen is", DeviceHub.value("display.brightness") < 60 && Math.abs(b.value - 0.3) < 0.06, DeviceHub.value("display.brightness"))
+            DeviceHub.set_value("display.brightness", bright)
+            const dim = find("easymix:display.dim_after"), was = dim.currentIndex; dim.activated(0); ok("when it dims", DeviceHub.value("display.dim_after") === 0 && dim.currentIndex === 0); dim.activated(was)
+            const bars = find("easymix:meters"), had = bars.checked; click(bars); ok("its moving bars can go", bars.checked !== had && (DeviceHub.value("display.meters") > 0.5) === bars.checked); click(bars); ok("and come back", bars.checked === had)
+            click(find("easymix:more")); ok("the rest is on Devices, with the mixer picked", !win.simple && win.page === 1 && DeviceHub.current_kind.indexOf("mix") === 0); win.showView(false); ok("and back to it", win.easyPage === 4)
+            win.easyPage = 1
+        })
+        wait()
+        s(() => ok("My mic is about the mic again", DeviceHub.current_kind.indexOf("mix") < 0, DeviceHub.current_kind))
         // ---- Settings ----------------------------------------------------
         s(() => { win.easyPage = 3 })
         wait()

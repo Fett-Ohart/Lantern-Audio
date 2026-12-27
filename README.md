@@ -225,7 +225,7 @@ All screenshots are taken in demo mode, with pretend apps and gear.
 
 ## What it does today
 
-- **Simple and Advanced:** Lantern opens in Simple, with four pages in plain
+- **Simple and Advanced:** Lantern opens in Simple, with a few pages in plain
   words. Every kind of sound is a lantern you slide up or down (or a line in
   a list), with buttons for who hears it and the apps playing in it. "My mic"
   starts from what bothers you, such as "My P's and B's pop", and brings up
@@ -314,8 +314,10 @@ All screenshots are taken in demo mode, with pretend apps and gear.
   Stream mix, and the Mic page's light ring preview follows your voice. They
   only listen while a page that shows them is on screen (Sound and My mic in
   Simple; Mixer, Mic and the listening test in Advanced) and for a few seconds
-  after, or while a Mix or Mix Create shows them on its own screen (then without the mic, and you can turn
-  that off on the Devices page). They only measure how loud the sound is, and
+  after, or while a Mix or Mix Create shows them on its own screen. For the
+  mic's bar there Lantern listens to the mic all the time, so your desktop may
+  show it as in use; you can turn that off on the Devices page or on "My
+  mixer". They only measure how loud the sound is, and
   keep or send nothing. Your desktop may show its "microphone in use" sign while
   they're on screen.
 - **Tray icon** like on Windows: closing or minimizing hides the window to the
