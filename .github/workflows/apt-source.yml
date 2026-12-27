@@ -84,6 +84,7 @@ jobs:
           gpg --batch --list-secret-keys "$known" >/dev/null || { echo "::error::APT_SIGNING_KEY doesn't belong to packaging/apt/lantern.asc"; exit 1; }
           sh packaging/apt/build-source.sh "$RUNNER_TEMP/debs" "$RUNNER_TEMP/site/apt"
           cp packaging/apt/lantern.asc "$RUNNER_TEMP/site/apt/"
+          sh packaging/apt/apt-source.sh source > "$RUNNER_TEMP/site/apt/lantern.sources"
           gpg --batch --dearmor < packaging/apt/lantern.asc > "$RUNNER_TEMP/known.gpg"
           gpgv --keyring "$RUNNER_TEMP/known.gpg" "$RUNNER_TEMP/site/apt/dists/stable/InRelease"
           rm -rf "$GNUPGHOME"

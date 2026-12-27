@@ -432,6 +432,14 @@ the file. Your software center opens; press Install and type your password.
 It sets up access to your Beacn gear for you. New versions then show up in
 your Update Manager.
 
+**With apt** (the same systems, also in one go in a terminal):
+
+```
+sudo wget -qO /etc/apt/sources.list.d/lantern.sources https://fett-ohart.github.io/Lantern-Audio/apt/lantern.sources
+sudo apt-get update
+sudo apt-get install lantern-audio
+```
+
 **The AppImage** (SteamOS and most other desktops): download the file, then
 right-click it and choose Properties. Under Permissions, tick "Allow
 executing file as program" (in KDE and on SteamOS it's called "Is
