@@ -345,7 +345,9 @@ impl qobject::MixDeck {
                 if deck.pictures[i].is_none() {
                     return Value::Null;
                 }
-                let ((x, y), (w, h)) = (part_at(i), part_size(i));
+                // (The scene's picture covers both middle columns.)
+                let wide = i == 1 && deck.greeting.is_some();
+                let ((x, y), (w, h)) = (part_at(i), if wide { (400, 416) } else { part_size(i) });
                 json!({ "x": x, "y": y, "w": w, "h": h, "url": format!("image://mixscreen/{name}/{i}?{}", deck.drawn[i]) })
             })
             .collect();
