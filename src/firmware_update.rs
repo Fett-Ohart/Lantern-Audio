@@ -542,6 +542,7 @@ fn pretend_job(target: fw_update::Target, new: &str, fail: &str) -> Job {
             fail: match fail {
                 "notfound" => Some(Fail::DeviceNotFound),
                 "changed" => Some(Fail::Changed),
+                "busypc" => Some(Fail::BusyPc),
                 _ => None,
             },
             trouble: fail == "trouble",
@@ -703,7 +704,7 @@ impl qobject::FirmwareUpdate {
                 other => log::info!("firmware update ended: {}", other.key()),
             }
             let msg = ui.words(&outcome);
-            let offer = matches!(outcome, Outcome::Failed(Fail::Changed));
+            let offer = matches!(outcome, Outcome::Failed(Fail::Changed | Fail::BusyPc));
             // Only when there's something in it to send.
             let report = if let (Some(t), None) = (trial(), &pretend) { t.to_string_lossy().into_owned() } else if offer || ui.recorded || ui.kept.lock().unwrap().is_some() { fw_update::log_dir().to_string_lossy().into_owned() } else { String::new() };
             let _ = qt.queue(move |mut me| {

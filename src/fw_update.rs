@@ -245,6 +245,8 @@ pub enum Fail {
     /// Beacn's app showed something Lantern doesn't know, before anything
     /// was written.
     Changed,
+    /// The same, while the PC was so busy that this may be why.
+    BusyPc,
     /// Other Beacn devices are plugged in too.
     OthersIn,
 }
@@ -267,7 +269,8 @@ impl Fail {
             Fail::WrongFile(_) => format!("{WRONG_FILE} Nothing was changed."),
             Fail::TwoAtOnce => format!("You have two of the {device} plugged in. Unplug the one you don't want to update, then try again. Nothing was changed."),
             Fail::Busy => "Another firmware job is running. Wait for it to finish, then try again. Nothing was changed.".into(),
-            Fail::Changed => "Lantern Audio stopped, because it can't go on safely: Beacn's app didn't show what it expected. Maybe Beacn has changed its update. Nothing was changed.".into(),
+            Fail::Changed => format!("Lantern Audio stopped, because it can't go on safely: Beacn's app didn't show what it expected. Maybe Beacn has changed its update. Nothing was changed on your {device}."),
+            Fail::BusyPc => format!("Your PC was very busy, so Beacn's app didn't show what Lantern Audio expected in time, and Lantern Audio stopped to be safe. Nothing was changed on your {device}. Close other programs, then start the update again."),
             Fail::OthersIn => format!("Unplug your other Beacn gear first, so that only your {device} is plugged in. Beacn's app changes the settings of everything it finds. Then try again. Nothing was changed."),
             Fail::Unplugged => format!("Your {device} was unplugged, so the update stopped. Nothing was changed. Plug it back in and try again."),
             Fail::WrongModel => "Lantern Audio can't update this device, so it didn't start. Nothing was changed.".into(),

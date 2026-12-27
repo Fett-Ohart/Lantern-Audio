@@ -3589,6 +3589,13 @@ step("", function () { check("the order is part of what's saved", MixState.snaps
             FirmwareUpdate.dismiss()
             check("after OK both are gone", !shown(find("fwreport:" + id)) && !shown(find("fwbyhand:" + id)))
         })
+        step("firmware update: the PC was too busy", function () {
+            FirmwareUpdate.pretend("9.9.9.9", "busypc")
+            st.fwConsentAndGo(st.fwDev.id)
+        })
+        waitFor("it says that the PC was too busy", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome === "failed" && FirmwareUpdate.message.indexOf("very busy") > 0 },
+                function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
+        step("", function () { check("doing it yourself is offered then too", shown(find("fwtrymyself:" + st.fwDev.id))); FirmwareUpdate.dismiss() })
         step("firmware update: the person's own download", function () {
             FirmwareUpdate.pretend("9.9.9.9", "")
             st.fwOwn = FirmwareUpdate.pretend_installer()

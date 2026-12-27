@@ -560,7 +560,7 @@ impl Seamless {
                     return Ok(DriverEnd::UpToDate);
                 }
                 self.note("nothing Lantern knows came up");
-                return Err(Some(Fail::Changed));
+                return Err(Some(if busy_pc() { Fail::BusyPc } else { Fail::Changed }));
             }
         }
     }
@@ -581,6 +581,18 @@ pub fn name_windows() {
             None => println!("{f}: not a plain P6 picture"),
         }
     }
+}
+
+/// Whether more programs want to work than this PC has cores for, over the
+/// last minute.
+fn busy_pc() -> bool {
+    // The tests run many at a time and play a PC with time to spare.
+    if cfg!(test) {
+        return false;
+    }
+    let load = std::fs::read_to_string("/proc/loadavg").ok().and_then(|l| l.split(' ').next()?.parse::<f64>().ok());
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    load.is_some_and(|l| l > cores as f64 * 0.9)
 }
 
 /// Whether a program from inside `app` runs, whoever started it: the app may
