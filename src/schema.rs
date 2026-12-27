@@ -286,6 +286,7 @@ fn mix_specs(create: bool) -> Vec<SettingSpec> {
         f("display.brightness", "Screen brightness", "display", 1.0, 100.0, 1.0, "%", 80.0),
         c("display.dim_after", "Dim the screen after", "display", DIM_AFTER, 2),
         b("display.meters", "Show sound levels", "display", true),
+        b("display.greeting", "Greet me with a little lantern", "display", true),
         c("knobs.speed", "Each step of a knob", "display", KNOB_SPEED, 0),
     ];
     if !create {

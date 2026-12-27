@@ -61,6 +61,7 @@ mod meters;
 mod mix_deck;
 mod mix_check;
 mod mix_draw;
+mod mix_greeting;
 mod mix_jpeg;
 mod mix_link;
 mod mix_surface;

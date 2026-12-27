@@ -371,6 +371,21 @@ Item {
         waitFor("brightness and your own light colours reach it", function () { var s = simState(); return s.brightness === 35 && s.buttons === 2 && closeTo(s.lights[0], "#102030") },
                 function () { return JSON.stringify(simState()) })
         shot("midnight-mix-simulated")
+        // The little lantern: switching it on shows it once.
+        step("", function () { find("toggle:display.greeting").flip() })
+        step("the little lantern can be switched off", function () { check("switched off, nothing greets", v("display.greeting") === 0 && !MixDeck.greeting) })
+        step("", function () { find("toggle:display.greeting").flip(); st.levelBefore = Date.now() })
+        waitFor("the little lantern covers the mixer on its screen", function () { return MixDeck.greeting && [0, 1, 2, 3].every((k) => closeTo(simState().bands[k], Theme.c.bg)) },
+                function () { return JSON.stringify([MixDeck.greeting, simState().bands]) })
+        waitFor("and fades into the mixer by itself", function () { return !MixDeck.greeting && [0, 1, 2, 3].every((k) => closeTo(simState().bands[k], chanColor(4 + k))) },
+                function () { return JSON.stringify([MixDeck.greeting, simState().bands]) })
+        step("", function () { check("within a few seconds, however slow the computer is", Date.now() - st.levelBefore < 4500, Date.now() - st.levelBefore) })
+        step("", function () { find("toggle:display.greeting").flip(); find("toggle:display.greeting").flip() })
+        waitFor("it can be seen again", function () { return MixDeck.greeting })
+        step("", function () { st.levelBefore = MixState.chans.get(4).you; mixIn(true, 0, 3) })
+        waitFor("a knob works while it shows, and brings the mixer at once", function () { return !MixDeck.greeting && near(MixState.chans.get(4).you, Math.round(st.levelBefore * 100 + 3) / 100) },
+                function () { return st.levelBefore + " " + MixState.chans.get(4).you + " " + MixDeck.greeting })
+        step("", function () { MixState.chans.setProperty(4, "you", st.mixBefore.you[4]); MixState.chans.setProperty(4, "stream", st.mixBefore.stream[4]) })
         // The computer sleeps, and the Mix Create forgets its screen.
         step("the computer sleeps", function () {
             st.wakesBefore = DeviceHub.wakes
