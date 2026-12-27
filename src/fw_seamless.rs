@@ -52,7 +52,10 @@ pub struct Pace {
     /// Beacn's app still asks to go on this long after Continue: the person
     /// gets to press it.
     pub stuck: Duration,
-    /// After this long of writing, the window is shown by itself.
+    /// The device came back while writing: this long after, the person is
+    /// asked whether it's done.
+    pub back: Duration,
+    /// After this long of writing they're asked too, and every time again.
     pub slow: Duration,
 }
 
@@ -64,7 +67,8 @@ pub const PACE: Pace = Pace {
     next: Duration::from_secs(45),
     again: Duration::from_secs(4),
     stuck: Duration::from_secs(20),
-    slow: Duration::from_secs(600),
+    back: Duration::from_secs(45),
+    slow: Duration::from_secs(300),
 };
 
 /// For a try on real gear before the updater is public: a folder with a kit
@@ -74,6 +78,8 @@ pub struct Record {
     from: Instant,
     pictures: usize,
 }
+
+const LOOKING: &str = "Beacn's app, working for Lantern Audio (only for looking)";
 
 /// The questions before the update, in the one order Lantern knows. Beacn's
 /// app puts its windows on top of each other, and pressing Continue while
@@ -101,7 +107,9 @@ impl Record {
             let _ = std::fs::write(self.folder.join(format!("pictures/{:04}-{ms:07}.png", self.pictures)), png(p));
         }
     }
-    fn finished(&self) -> bool {
+    /// `finished` ends a try, so one from before would end the next right
+    /// after Continue.
+    pub fn finished(&self) -> bool {
         self.folder.join("finished").exists()
     }
 }
@@ -187,6 +195,9 @@ impl Seamless {
 
 impl Driver for Seamless {
     fn run(&mut self, env: &DriverEnv, ui: &dyn Progress) -> Result<DriverEnd, Option<Fail>> {
+        if self.record.as_ref().is_some_and(Record::finished) {
+            return Err(Some(Fail::Helper("an old `finished` is in the folder".into())));
+        }
         self.alone(env.target.kind).map_err(Some)?;
         Mirror::can_look().map_err(|e| Some(Fail::Helper(e)))?;
         crate::fw_unpack::check_beacn_app(env.app).map_err(Fail::from_unpack)?;
@@ -221,7 +232,10 @@ impl Seamless {
         let kind = env.target.kind;
         let mut answered = 0;
         let mut wrote: Option<Instant> = None;
-        let mut told_slow = false;
+        // When the person is asked next whether the update is done.
+        let mut ask = self.pace.slow;
+        // The device went away while writing, and came back.
+        let (mut left, mut back) = (false, None);
         let mut stuck = false;
         let mut tries = 0;
         // Since the last question was answered (or the start), and since the
@@ -263,14 +277,22 @@ impl Seamless {
             } else {
                 let want = ui.wants_look();
                 if want && !eye.is_shown() {
-                    if let Err(e) = eye.show("Beacn's app, working for Lantern Audio (only for looking)") {
+                    if let Err(e) = eye.show(LOOKING) {
                         self.note(&format!("the window can't be shown: {e}"));
                         ui.showing(false);
                     }
                 } else if !want && eye.is_shown() {
                     eye.hide();
                 }
-                if eye.turn(stuck, &mut || {}).closing || eye.window_lost() {
+                let did = eye.turn(stuck, &mut || {});
+                if did.pressed {
+                    // One press of theirs, then it's only for looking again.
+                    self.note("the person pressed Continue");
+                    stuck = false;
+                    wrote = Some(Instant::now());
+                    eye.title(LOOKING);
+                }
+                if did.closing || eye.window_lost() {
                     eye.hide();
                     ui.showing(false);
                 }
@@ -284,6 +306,10 @@ impl Seamless {
             let now = (self.on_usb)();
             if now != usb {
                 self.note(&format!("Beacn devices on USB: {now:04x?}"));
+                if wrote.is_some() {
+                    left |= now.is_empty();
+                    back = (left && !now.is_empty()).then(Instant::now);
+                }
                 usb = now;
             }
             let alive = session.running() || app_alive(env.app);
@@ -302,6 +328,30 @@ impl Seamless {
                 return Ok(DriverEnd::Updated);
             }
 
+            if wrote.is_some() {
+                if ui.says_done() {
+                    self.note("the person says it's done");
+                    return Ok(DriverEnd::Updated);
+                }
+                if self.record.as_ref().is_some_and(Record::finished) {
+                    self.note("ended by hand");
+                    return Ok(DriverEnd::Updated);
+                }
+            }
+            if let Some(from) = wrote
+                && (from.elapsed() > ask || back.is_some_and(|b| b.elapsed() > self.pace.back))
+            {
+                // Beacn's app may stay open when it's done, and only the
+                // person can read that.
+                self.note("asking whether it's done");
+                ask = from.elapsed() + self.pace.slow;
+                back = None;
+                ui.asks_done();
+                if !self.by_hand {
+                    ui.showing(true);
+                }
+            }
+
             let Some(p) = eye.picture() else {
                 if wrote.is_none() {
                     return Err(Some(Fail::Helper("the hidden screen is gone".into())));
@@ -318,14 +368,6 @@ impl Seamless {
             let still = changed.elapsed() >= self.pace.still;
 
             if let Some(from) = wrote {
-                if self.by_hand && ui.says_done() {
-                    self.note("the person says it's done");
-                    return Ok(DriverEnd::Updated);
-                }
-                if self.record.as_ref().is_some_and(Record::finished) {
-                    self.note("ended by hand");
-                    return Ok(DriverEnd::Updated);
-                }
                 if !self.by_hand && still && let Some((Window::Done, _)) = recognize(&p) {
                     self.note("Beacn's app says it's done");
                     return Ok(DriverEnd::Updated);
@@ -335,16 +377,10 @@ impl Seamless {
                 if !self.by_hand && !stuck && still && from.elapsed() > self.pace.stuck && matches!(recognize(&p), Some((Window::Firmware(_), _))) {
                     stuck = true;
                     self.note("still waiting for Continue, so the person presses it");
-                    eye.hide();
                     if let Err(e) = eye.show("Beacn's app is waiting: press Continue here") {
                         self.note(&format!("the window can't be shown: {e}"));
                     }
                     ui.showing(true);
-                }
-                if !told_slow && from.elapsed() > self.pace.slow {
-                    told_slow = true;
-                    self.note("it's taking long, so the window is shown");
-                    if self.by_hand { ui.asks_done() } else { ui.showing(true) }
                 }
                 continue;
             }
@@ -355,7 +391,9 @@ impl Seamless {
             let known = if still { recognize(&p) } else { None };
             match known {
                 Some((Window::Firmware(k), at)) if answered == ORDER.len() && changed.elapsed() >= self.pace.sure => {
-                    if k != kind {
+                    // A Mix has to be offered by name. For the others Lantern
+                    // hasn't seen the window: the one device plugged in counts.
+                    if k != Some(kind) && (k.is_some() || kind == DeviceKind::Mix) {
                         return Err(Some(Fail::Changed));
                     }
                     self.alone(kind).map_err(Some)?;
@@ -392,6 +430,10 @@ impl Seamless {
                 _ => {}
             }
             if since.elapsed() > if answered == 0 { self.pace.first } else { self.pace.next } {
+                if answered == ORDER.len() && crate::firmware_news::newer_than(kind, &env.target.firmware).is_none() {
+                    self.note("no new firmware was offered, and this is the newest Lantern knows");
+                    return Ok(DriverEnd::UpToDate);
+                }
                 self.note("nothing Lantern knows came up");
                 return Err(Some(Fail::Changed));
             }

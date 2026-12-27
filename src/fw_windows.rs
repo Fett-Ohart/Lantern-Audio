@@ -17,8 +17,9 @@ pub enum Window {
     Diagnostics,
     /// It misses the Mac's microphone permission. Lantern closes the note.
     Microphone,
-    /// It offers new firmware for this one device. Pressing starts it.
-    Firmware(DeviceKind),
+    /// It offers new firmware for one device, if Lantern knows which name is
+    /// on it. Pressing starts it.
+    Firmware(Option<DeviceKind>),
     /// It says the update is over.
     Done,
 }
@@ -134,9 +135,15 @@ pub fn recognize(p: &Picture) -> Option<(Window, (i32, i32))> {
 }
 
 fn recognize_in(p: &Picture, known: &[Known]) -> Option<(Window, (i32, i32))> {
-    let mut found = known.iter().filter(|k| !k.areas.is_empty() && k.areas.iter().all(|a| alike(p, a) >= ALIKE) && k.empty.iter().all(|e| blank(p, *e)));
-    let one = found.next()?;
-    found.next().is_none().then_some((one.window, one.press))
+    let mut found: Vec<&Known> = known.iter().filter(|k| !k.areas.is_empty() && k.areas.iter().all(|a| alike(p, a) >= ALIKE) && k.empty.iter().all(|e| blank(p, *e))).collect();
+    // With a name on it, it's the one with that name.
+    if found.iter().any(|k| matches!(k.window, Window::Firmware(Some(_)))) {
+        found.retain(|k| k.window != Window::Firmware(None));
+    }
+    match found[..] {
+        [one] => Some((one.window, one.press)),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -190,12 +197,12 @@ mod tests {
                     p.rgb[(y * 1440 + a.x) * 3..(y * 1440 + a.x + a.w) * 3].fill(38);
                 }
                 let without = p.clone();
-                assert_eq!(recognize(&p), None, "{:?} without its words at {}", k.window, a.x);
+                assert_ne!(recognize(&p).map(|r| r.0), Some(k.window), "{:?} without its words at {}", k.window, a.x);
                 put(&mut p, a, 4, 230);
-                assert_eq!(recognize(&p), None, "{:?} moved at {}", k.window, a.x);
+                assert_ne!(recognize(&p).map(|r| r.0), Some(k.window), "{:?} moved at {}", k.window, a.x);
                 let mut p = without;
                 put(&mut p, a, 0, 60);
-                assert_eq!(recognize(&p), None, "{:?} grayed out at {}", k.window, a.x);
+                assert_ne!(recognize(&p).map(|r| r.0), Some(k.window), "{:?} grayed out at {}", k.window, a.x);
             }
             for e in k.empty {
                 let mut p = drawn(k);

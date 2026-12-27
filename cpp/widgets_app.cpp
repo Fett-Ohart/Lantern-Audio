@@ -18,6 +18,8 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+extern "C" bool lantern_firmware_writing(); // src/fw_update.rs
+
 namespace {
 // QApplication keeps a reference to argc and argv for its whole life.
 int g_argc = 1;
@@ -37,6 +39,14 @@ int g_stop_pipe[2] = { -1, -1 };
 
 void on_stop_signal(int)
 {
+    // A second signal stops the app at once, in case it hangs, but not
+    // while firmware is being written.
+    static volatile sig_atomic_t before = 0;
+    if (!lantern_firmware_writing()) {
+        if (before)
+            _exit(1);
+        before = 1;
+    }
     const char byte = 1;
     [[maybe_unused]] const auto n = write(g_stop_pipe[1], &byte, 1);
 }
@@ -49,13 +59,18 @@ void stop_cleanly_on_signals(QObject* app)
     // exit(), not quit(): quit() asks the window first, and it may choose to
     // hide in the tray instead.
     QObject::connect(wake, &QSocketNotifier::activated, app, [wake] {
+        char byte;
+        while (read(g_stop_pipe[0], &byte, 1) > 0) { }
+        // Never in the middle of writing firmware: Lantern is what looks
+        // after that. Quit and closing the window are refused then too.
+        if (lantern_firmware_writing())
+            return;
         wake->setEnabled(false);
         QCoreApplication::exit(0);
     });
     struct sigaction act = {};
     act.sa_handler = on_stop_signal;
-    // A second signal stops the app at once, in case it hangs.
-    act.sa_flags = SA_RESTART | static_cast<int>(SA_RESETHAND);
+    act.sa_flags = SA_RESTART;
     sigemptyset(&act.sa_mask);
     for (const int sig : { SIGTERM, SIGINT, SIGHUP }) {
         // Leave a signal that was already being ignored alone (nohup).

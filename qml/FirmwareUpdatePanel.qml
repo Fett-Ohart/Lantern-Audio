@@ -35,6 +35,8 @@ Column {
     }
     // After a hard stop: Beacn's app in a window, the person presses.
     property bool record: false
+    // Models nobody has updated through Lantern Audio yet.
+    readonly property bool untried: fw.device.model !== "Beacn Mix"
     function byHand() {
         const why = DeviceHub.save_before_update()
         if (why !== "") { FirmwareUpdate.refuse(fw.device.id, why); return }
@@ -155,6 +157,12 @@ Column {
                 text: qsTr("This is experimental. Unplug your other Beacn gear first, and keep your ") + fw.device.model + qsTr(" plugged in until it's done.")
             }
             Txt {
+                objectName: "fwconsent:untried"
+                visible: fw.untried
+                width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: fw.t.danger
+                text: qsTr("Nobody has updated a %1 with Lantern Audio yet. It should work, but if it goes wrong, your device may not work any more. To be on the safe side, use Beacn's own app on Windows.").arg(fw.device.model)
+            }
+            Txt {
                 objectName: "fwconsent:oneway"
                 width: parent.width; wrapMode: Text.WordWrap; color: fw.t.dim; font.pixelSize: 12
                 text: qsTr("There's no way back to your %1's old firmware afterwards. Lantern Audio stays open and keeps the computer awake until the update is done.").arg(fw.device.model)
@@ -178,10 +186,10 @@ Column {
             }
             Row {
                 spacing: 8; x: parent.width - width
-                PillButton { objectName: "fwconsent:cancel"; text: qsTr("Not now"); onClicked: consent.close() }
+                PillButton { objectName: "fwconsent:cancel"; text: qsTr("Not now"); primary: fw.untried; onClicked: consent.close() }
                 PillButton {
                     objectName: "fwconsent:continue"
-                    text: qsTr("Continue"); primary: true
+                    text: fw.untried ? qsTr("Update anyway") : qsTr("Continue"); primary: !fw.untried
                     enabled: consent.understood && (!consent.ownWay || FirmwareUpdate.own_file !== "")
                     onClicked: if (enabled) fw.begin()
                 }
@@ -218,7 +226,7 @@ Column {
     Txt {
         objectName: "fwtext:" + fw.device.id
         visible: fw.running
-        text: FirmwareUpdate.by_hand && FirmwareUpdate.step === "start" ? qsTr("Beacn's app opens in its own window. Use the mouse there: No Thanks, then the X, then Continue. From your first press on, keep everything plugged in.") : FirmwareUpdate.text
+        text: FirmwareUpdate.by_hand && (FirmwareUpdate.step === "start" || FirmwareUpdate.step === "update") ? qsTr("Beacn's app opens in its own window. Use the mouse there: No Thanks, then the X, then Continue. From your first press on, keep everything plugged in. When Beacn's app says it's done, close its window.") : FirmwareUpdate.text
         color: fw.t.dim; font.pixelSize: 12; width: parent.width; wrapMode: Text.WordWrap
     }
     PillButton {
@@ -268,7 +276,7 @@ Column {
         visible: fw.done && FirmwareUpdate.report_folder !== ""
         width: parent.width; spacing: 6
         Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: fw.t.dim
-            text: qsTr("There's a report with a log and pictures of Beacn's window. Nothing was sent. Look through it first, as a picture can show your device's serial number. Then send it to us, on GitHub or with the contact form.") }
+            text: qsTr("There's a report in a folder: a log, and pictures of Beacn's window if there are any. Nothing was sent. Look through it first, as a picture can show your device's serial number. Then send it to us, on GitHub or with the contact form.") }
         Flow {
             width: parent.width; spacing: 8
             PillButton { objectName: "fwopenreport:" + fw.device.id; height: 28; text: qsTr("Open the report"); onClicked: FirmwareUpdate.open_report() }

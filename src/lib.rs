@@ -339,6 +339,9 @@ fn open_window() -> i32 {
 
     // Before anything opens a connection to an X11 desktop.
     x11::prepare();
+    if !selftest {
+        fw_update::look_for_left_running();
+    }
     // A Qt Widgets app object, because KDE's tray support needs Widgets (see
     // cpp/widgets_app.cpp). The name is shown by the tray and the desktop.
     let name = std::ffi::CString::new("Lantern Audio").expect("no zero bytes");

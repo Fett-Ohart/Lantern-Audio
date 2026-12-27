@@ -503,10 +503,14 @@ impl UsbWatcher {
                 };
                 let mut queued: VecDeque<Work> = VecDeque::new();
                 let mut settled = false;
-                // A device came or went during a firmware update and wasn't read.
+                // Read everything again once a firmware update is over: a
+                // device may have come or gone, or have other firmware now.
                 let mut skipped = false;
                 loop {
-                    if skipped && !crate::fw_update::updating() {
+                    let updating = crate::fw_update::updating();
+                    if updating {
+                        skipped = true;
+                    } else if skipped {
                         skipped = false;
                         queued.push_back(Work::Recheck);
                     }

@@ -117,6 +117,10 @@ pub mod qobject {
         #[qinvokable]
         fn offered(self: &FirmwareUpdate) -> bool;
 
+        /// An update from before Lantern was started is still running.
+        #[qinvokable]
+        fn left_running(self: &FirmwareUpdate) -> bool;
+
         /// Whether this Linux is new enough for the updater.
         #[qinvokable]
         fn system_ok(self: &FirmwareUpdate) -> bool;
@@ -449,7 +453,8 @@ fn real_job(target: fw_update::Target, seen: SeenList, by_hand: bool, record: bo
     let trial = trial();
     let recorded = trial.clone().or_else(|| record.then(|| fresh_recording()));
     // With a simulated Mix there's nothing on USB to count.
-    let on_usb = if trial.is_some() && std::env::var("LANTERN_SIM").is_ok_and(|s| s == "mix") { || vec![4] } else { fw_seamless::beacn_on_usb };
+    let pretend = trial.is_some() && std::env::var("LANTERN_SIM").is_ok_and(|s| s == "mix") && fw_seamless::beacn_on_usb().is_empty();
+    let on_usb = if pretend { || vec![4] } else { fw_seamless::beacn_on_usb };
     let trial_kit = trial.map(|d| d.join("kit.cpio.gz"));
     Job {
         target,
@@ -536,7 +541,12 @@ impl qobject::FirmwareUpdate {
     }
 
     fn begin(mut self: Pin<&mut Self>, device_id: &QString, kind: &QString, serial: &QString, firmware: &QString, by_hand: bool, record: bool) {
-        if *self.busy() || fw_update::updating() {
+        if *self.busy() {
+            return;
+        }
+        self.as_mut().forget_report();
+        if fw_update::updating() {
+            self.refuse(device_id, &QString::from(&crate::lang::t(&Fail::Busy.message(&kind.to_string()))));
             return;
         }
         self.as_mut().set_by_hand(by_hand);
@@ -576,8 +586,8 @@ impl qobject::FirmwareUpdate {
         self.rust().done.store(false, Ordering::SeqCst);
         self.as_mut().set_showing(false);
         self.as_mut().set_asking_done(false);
-        self.as_mut().set_offer_by_hand(false);
-        self.as_mut().set_report_folder(QString::default());
+        // A picture from an earlier try mustn't end up in a new report.
+        let _ = std::fs::remove_file(fw_update::log_dir().join("beacns-window.png"));
         self.as_mut().set_busy(true);
         self.as_mut().set_device_id(device_id.clone());
         self.as_mut().set_outcome(QString::default());
@@ -592,6 +602,7 @@ impl qobject::FirmwareUpdate {
             None => real_job(target, self.rust().seen.clone(), *self.by_hand(), self.rust().record),
         };
         let mut job = job;
+        let again = own.clone();
         job.own_installer = own;
         let ui = ToWindow {
             qt: self.qt_thread(),
@@ -605,6 +616,7 @@ impl qobject::FirmwareUpdate {
             recorded: self.rust().record,
         };
         let qt = self.qt_thread();
+        let pretend = self.rust().pretend.clone();
         let label = device.clone();
         let spawned = std::thread::Builder::new().name("lantern-firmware-update".into()).spawn(move || {
             // A Mix stays open for its knobs; it's closed first and opened
@@ -625,11 +637,17 @@ impl qobject::FirmwareUpdate {
             let msg = ui.words(&outcome);
             let offer = matches!(outcome, Outcome::Failed(Fail::Changed));
             // Only when there's something in it to send.
-            let report = if offer || ui.recorded || ui.kept.lock().unwrap().is_some() { fw_update::log_dir().to_string_lossy().into_owned() } else { String::new() };
+            let report = if let (Some(t), None) = (trial(), &pretend) { t.to_string_lossy().into_owned() } else if offer || ui.recorded || ui.kept.lock().unwrap().is_some() { fw_update::log_dir().to_string_lossy().into_owned() } else { String::new() };
             let _ = qt.queue(move |mut me| {
                 me.as_mut().set_showing(false);
                 me.as_mut().set_asking_done(false);
                 me.as_mut().set_offer_by_hand(offer);
+                if offer && let Some(own) = again {
+                    // Their own file is used again if they try it themselves.
+                    me.as_mut().set_own_file(QString::from(&crate::app_settings::drop_invisible(&own.name())));
+                    // SAFETY: FirmwareUpdateRust is Unpin; only the Qt side needs a stable address.
+                    unsafe { me.as_mut().rust_mut().get_unchecked_mut() }.own = Some(own);
+                }
                 me.as_mut().set_report_folder(QString::from(&report));
                 me.as_mut().set_busy(false);
                 me.as_mut().set_can_cancel(false);
@@ -702,8 +720,14 @@ impl qobject::FirmwareUpdate {
         self.rust().seen.lock().unwrap().take_list(&list.to_string());
     }
 
+    fn forget_report(mut self: Pin<&mut Self>) {
+        self.as_mut().set_offer_by_hand(false);
+        self.as_mut().set_report_folder(QString::default());
+    }
+
     pub fn refuse(mut self: Pin<&mut Self>, device_id: &QString, why: &QString) {
         if !*self.busy() {
+            self.as_mut().forget_report();
             self.as_mut().set_device_id(device_id.clone());
             self.as_mut().set_outcome(QString::from("failed"));
             self.as_mut().set_message(why.clone());
@@ -712,6 +736,7 @@ impl qobject::FirmwareUpdate {
 
     pub fn dismiss(mut self: Pin<&mut Self>) {
         if !*self.busy() {
+            self.as_mut().forget_report();
             self.as_mut().set_outcome(QString::default());
             self.as_mut().set_message(QString::default());
             self.as_mut().set_device_id(QString::default());
@@ -720,6 +745,10 @@ impl qobject::FirmwareUpdate {
 
     pub fn offered(&self) -> bool {
         fw_update::HELPER_KIT.is_some() || trial().is_some()
+    }
+
+    pub fn left_running(&self) -> bool {
+        fw_update::left_running()
     }
 
     /// Whether this Linux is new enough for the updater (the Update button

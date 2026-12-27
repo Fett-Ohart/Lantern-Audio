@@ -55,9 +55,44 @@ use std::time::{Duration, Instant};
 /// leaves devices alone meanwhile, so the two never fight over one.
 pub static UPDATING: AtomicBool = AtomicBool::new(false);
 
+/// An update of an earlier start of Lantern (which crashed, or was ended by
+/// force) is still running by itself.
+static LEFT_RUNNING: AtomicBool = AtomicBool::new(false);
+
 /// True while an update has a device. See [`UPDATING`].
 pub fn updating() -> bool {
-    UPDATING.load(Ordering::SeqCst)
+    UPDATING.load(Ordering::SeqCst) || left_running()
+}
+
+pub fn left_running() -> bool {
+    LEFT_RUNNING.load(Ordering::SeqCst)
+}
+
+/// Call before anything opens a device. Beacn's app goes on when Lantern
+/// ends, and it may be writing firmware: devices are left alone until it's
+/// over.
+pub fn look_for_left_running() {
+    let prefix = cache_dir().join("lantern-audio/firmware-update/darling-prefix");
+    if !prefix.exists() || crate::fw_darling::session_processes(&prefix).is_empty() {
+        return;
+    }
+    log::warn!("a firmware update from before is still running, so devices are left alone");
+    LEFT_RUNNING.store(true, Ordering::SeqCst);
+    let _ = std::thread::Builder::new().name("lantern-old-update".into()).spawn(move || {
+        while !crate::fw_darling::session_processes(&prefix).is_empty() {
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        log::info!("the firmware update from before has ended");
+        LEFT_RUNNING.store(false, Ordering::SeqCst);
+    });
+}
+
+/// For the window's stop signals: 1 while firmware may be being written.
+static WRITING: AtomicBool = AtomicBool::new(false);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn lantern_firmware_writing() -> bool {
+    WRITING.load(Ordering::SeqCst)
 }
 
 /// The steps, in order, each with the words the window shows.
@@ -696,6 +731,7 @@ impl Progress for Watch<'_> {
         }
         if step == Step::Update {
             self.writing.store(true, Ordering::SeqCst);
+            WRITING.store(true, Ordering::SeqCst);
         }
         self.ui.step(step);
     }
@@ -992,6 +1028,7 @@ impl Holding {
 
 impl Drop for Holding {
     fn drop(&mut self) {
+        WRITING.store(false, Ordering::SeqCst);
         self.0.store(false, Ordering::SeqCst);
     }
 }

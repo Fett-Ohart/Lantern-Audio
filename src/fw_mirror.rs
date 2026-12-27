@@ -71,7 +71,7 @@ api! {
         XFlush(*mut Display) -> c_int;
         XSetIOErrorHandler(Option<unsafe extern "C" fn(*mut Display) -> c_int>) -> *mut c_void;
         XSetIOErrorExitHandler(*mut Display, Option<unsafe extern "C" fn(*mut Display, *mut c_void)>, *mut c_void);
-        XSetErrorHandler(Option<unsafe extern "C" fn(*mut Display, *mut c_void) -> c_int>) -> *mut c_void;
+        XSetErrorHandler(Option<OnError>) -> Option<OnError>;
     }
     c"libXcomposite.so.1" {
         XCompositeRedirectSubwindows(*mut Display, c_ulong, c_int);
@@ -129,6 +129,9 @@ static LOST: AtomicBool = AtomicBool::new(false);
 static WINDOW_LOST: AtomicBool = AtomicBool::new(false);
 /// The two connections made here. Lantern's own window lives in the same
 /// program, and what goes wrong there is none of this one's business.
+/// What was told about errors before us.
+static BEFORE: std::sync::Mutex<Option<OnError>> = std::sync::Mutex::new(None);
+type OnError = unsafe extern "C" fn(*mut Display, *mut c_void) -> c_int;
 static INSIDE: AtomicPtr<Display> = AtomicPtr::new(std::ptr::null_mut());
 static OUTSIDE: AtomicPtr<Display> = AtomicPtr::new(std::ptr::null_mut());
 
@@ -154,6 +157,12 @@ struct Mistake {
 // closed or a screen that went away. Beacn's app may be writing then, and
 // this program has to stay to look after it.
 unsafe extern "C" fn carry_on(d: *mut Display, e: *mut c_void) -> c_int {
+    if d != INSIDE.load(Ordering::SeqCst) && d != OUTSIDE.load(Ordering::SeqCst) {
+        // Somebody else's, such as screen sharing's or Qt's.
+        let before = *BEFORE.lock().unwrap_or_else(|e| e.into_inner());
+        // SAFETY: the handler that was there before, with its own arguments.
+        return before.map_or(0, |h| unsafe { h(d, e) });
+    }
     // SAFETY: Xlib hands over an XErrorEvent. 3 is BadWindow, 9 BadDrawable.
     if !e.is_null() && matches!(unsafe { (*(e as *const Mistake)).code }, 3 | 9) {
         gone(d);
@@ -244,7 +253,10 @@ impl Mirror {
         // SAFETY: plain Xlib calls on a display opened here; the pointers
         // handed in live for the call.
         unsafe {
-            (api.XSetErrorHandler)(Some(carry_on));
+            let old = (api.XSetErrorHandler)(Some(carry_on));
+            if old.is_some_and(|h| h as usize != carry_on as *const () as usize) {
+                *BEFORE.lock().unwrap_or_else(|e| e.into_inner()) = old;
+            }
             (api.XSetIOErrorHandler)(Some(screen_gone));
             let inside = (api.XOpenDisplay)(hidden.as_ptr());
             if inside.is_null() {

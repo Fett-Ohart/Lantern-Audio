@@ -73,6 +73,20 @@ Flickable {
     }
     function icon(kind) { return kind === "mix" || kind === "mixcreate" ? "mixer" : kind === "studio" ? "sound" : "mic" }
 
+    // Lantern was ended by force in the middle of a firmware update. Beacn's
+    // app goes on by itself, and devices are left alone until it's over.
+    Rectangle {
+        id: oldUpdate
+        objectName: "oldupdate"
+        property bool running: FirmwareUpdate.left_running()
+        visible: running; z: 10
+        x: 24; y: 14; width: page.width - 48; height: oldText.height + 28; radius: 12
+        color: page.t.panel; border.color: page.t.danger; border.width: 2
+        Timer { running: oldUpdate.running; interval: 2000; repeat: true; onTriggered: oldUpdate.running = FirmwareUpdate.left_running() }
+        Txt { id: oldText; x: 16; y: 14; width: parent.width - 32; wrapMode: Text.WordWrap; font.pixelSize: 14
+            text: qsTr("A firmware update from before is still running, so Lantern Audio leaves your gear alone. Keep your device plugged in. If this is still here after 15 minutes, restart the computer.") }
+    }
+
     Column {
         id: content
         visible: page.devices.length > 0
