@@ -265,6 +265,15 @@ pub fn part_at(part: usize) -> (u32, u32) {
         _ => ((part as u32 - 5) * 200 + 16, 250),
     }
 }
+/// How big that part is, in the screen's own dots (as cpp/mix_screen.cpp
+/// draws it).
+pub fn part_size(part: usize) -> (u32, u32) {
+    match part {
+        0..=3 => (200, 416),
+        4 => (800, 64),
+        _ => (168, 16),
+    }
+}
 
 /// One Mix or Mix Create: the page it's on, which mix it turns, and the
 /// knobs being held.
