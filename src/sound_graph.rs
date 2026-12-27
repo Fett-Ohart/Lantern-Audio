@@ -937,7 +937,8 @@ pub struct SoundSaved {
     /// The level each mic is put back to, by `mic_code`: what it was when
     /// that was turned on, or when the mic was first seen after that.
     pub mic_levels: BTreeMap<String, f32>,
-    /// Sort apps not moved yet into channels by what they are.
+    /// Sort apps not moved yet into channels by what they are. On from the
+    /// start for new people; an older setup keeps what it had.
     pub sort_apps: bool,
     /// Apps the person took out of the channels: never sorted again.
     pub apps_left: Vec<String>,
@@ -1241,6 +1242,7 @@ pub fn load_or_new(path: &Path, devices: Option<&Path>) -> SoundSaved {
     let mut s = load(path);
     if !path.exists() && !devices.is_some_and(Path::exists) {
         s.mixer = Mixer::new_person();
+        s.sort_apps = true;
     }
     s
 }
@@ -3282,7 +3284,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let (file, conf) = (dir.join("sound.json"), dir.join("devices.conf"));
         let here = |m: &Mixer| m.order.iter().filter(|c| !m.gone[usize::from(**c)] && !m.hidden[usize::from(**c)]).map(|c| m.names[usize::from(*c)].clone()).collect::<Vec<_>>();
-        let new = load_or_new(&file, Some(&conf)).mixer;
+        let new = load_or_new(&file, Some(&conf));
+        assert!(new.sort_apps, "a new person's apps are sorted");
+        let new = new.mixer;
         assert_eq!(here(&new), ["Main Out", "System", "Mic", "Game"]);
         assert_eq!(new.deck[..4], [0, 6, 1, 5], "the four knobs of a Mix");
         // A mixer from before: knobs never sorted go along with the row, in
@@ -3292,6 +3296,7 @@ mod tests {
         std::fs::write(&file, old.to_string()).unwrap();
         let mut now = load(&file);
         assert_eq!(now.mixer.deck, [0, 6, 1, 5, 2, 3, 4, 7, 8], "the ones that show come first");
+        assert!(!now.sort_apps, "an older setup stays as it was");
         let whole = now.mixer.clone();
         assert_eq!(now.setups.switch("B", &whole).unwrap().deck, [3, 0], "sorted by hand stays");
         assert_eq!(now.setups.switch("A", &whole).unwrap().deck, whole.deck);

@@ -162,6 +162,7 @@ Flickable {
                     EasyButton { objectName: "easysound:restart:now"; visible: SoundHub.state !== "restarting"; kind: "main"; text: qsTr("Restart sound now"); onClicked: SoundHub.restart_sound() }
                 }
                 EasySwitch { objectName: "easysound:out"; visible: SoundHub.enabled; width: parent.width; enabled: !MixState.gone[6]; text: qsTr("New apps play through Lantern by themselves"); checked: SoundHub.default_outputs; onToggled: (v) => SoundHub.set_default_outputs_by_user(v) }
+                EasySwitch { objectName: "easysound:sort"; visible: SoundHub.enabled; width: parent.width; text: qsTr("New apps go to the lantern they fit, like games to Game"); checked: SoundHub.sort_apps; onToggled: (v) => SoundHub.set_sort_apps_by_user(v) }
                 EasySwitch { objectName: "easysound:mic"; visible: SoundHub.enabled; width: parent.width; text: qsTr("Apps use the mic from Lantern by themselves"); checked: SoundHub.default_mic; onToggled: (v) => SoundHub.set_default_mic_by_user(v) }
                 EasyText { visible: SoundHub.problem !== ""; width: parent.width; wrapMode: Text.WordWrap; color: Look.c.bad; text: SoundHub.problem }
             }

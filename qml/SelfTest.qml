@@ -509,6 +509,8 @@ Item {
         step("a new person starts small", function () {
             check("a new person's mixer has four channels", MixState.shown.join() === "0,6,1,5" && MixState.knobs.join() === "0,6,1,5", MixState.shown + " / " + MixState.knobs)
             check("and room for more", MixState.spare === 5)
+            // Off for the rest, which adds channels and moves apps by hand.
+            check("new apps are sorted from the start", SoundHub.sort_apps); SoundHub.set_sort_apps_by_user(false)
             MixState.gone = MixState.gone.map((g, i) => g && i !== 3); MixState.hidden = MixState.hidden.map((h, i) => i === 3)
             check("a hidden one isn't in the row but still there", MixState.shown.length === 4 && MixState.here.indexOf(3) > 0 && MixState.places.some((p) => p.i === 3) && !shown(find("strip:3")), MixState.shown)
             check("what's saved says so", MixState.snapshot().hidden[3] === true)
@@ -1462,7 +1464,7 @@ step("", function () { check("the order is part of what's saved", MixState.snaps
             Recording.finish()
         })
         step("sorting apps", function () {
-            check("sorting starts off", !SoundHub.sort_apps && MixState.liveAppNames[2].length === 0)
+            check("nothing in Chat before", !SoundHub.sort_apps && MixState.liveAppNames[2].length === 0)
             find("sortapps").flip()
             check("the switch turns it on", SoundHub.sort_apps)
         })

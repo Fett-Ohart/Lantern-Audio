@@ -86,8 +86,11 @@ open, and [How to help](#how-to-help) if you'd like to pitch in.
 - **"Check my mic for me":** be quiet, type, talk. In about 30 seconds Lantern
   says what it would change and why, you hear before and after, and nothing
   stays unless you keep it.
-- **Sorting apps into channels** by what they are, if you turn it on. Moving
-  one yourself always wins.
+- **Sorting new apps into channels** by what they are: Windows games to Game, and
+  voice chat, music and browsers to Chat, Music and Browser once you add those.
+  On from the start if you're new; if you come from an older version, turn it on
+  in Settings. Moving one yourself always wins, and Lantern doesn't know every
+  app: many games made for Linux you still move once yourself.
 - **Keep my mic's level**, for when other apps keep turning it down, and a
   guide that says whether your voice is loud enough.
 - **How everything sounds to you,** with one choice for any headphones or

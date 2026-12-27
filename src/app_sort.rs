@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Lantern Audio contributors
 //! "Sort new apps into channels": which channel an app's sound belongs on,
-//! by the kind of app it is. Off until the person turns it on, and only for
+//! by the kind of app it is. On from the start for new people, and only for
 //! apps they haven't moved themselves.
 
 use crate::pw_config::surround_node;
@@ -30,12 +30,19 @@ pub fn channel_for(app: &str, binary: &str) -> Option<usize> {
     let starts = |text: &str, w: &str| text.match_indices(w).any(|(i, _)| !text[..i].chars().next_back().is_some_and(char::is_alphanumeric));
     // The app's own name first: a voice app run through Wine is still one.
     let by = |text: &str| KNOWN.iter().find(|(_, words)| words.iter().any(|w| starts(text, w))).map(|(c, _)| *c);
+    // Many programs built on a browser's engine call their sound "Chromium".
+    // Apps are remembered by that name, so moving one would move them all, the
+    // browser too: left where they are.
+    if app.starts_with("chromium") && !binary.is_empty() && by(&binary) != Some(BROWSER) {
+        return None;
+    }
     by(&app).or_else(|| by(&binary)).or_else(|| app.ends_with(".exe").then_some(GAME))
 }
 
 /// Apps to put on a channel now: playing, known, and neither moved by the
 /// person before (`kept`) nor taken out by them (`left`). A channel the
-/// person gave another name is theirs, so nothing is sorted into it.
+/// person gave another name is theirs, so nothing is sorted into it, nor into
+/// one that isn't in the row: nobody would see where the app went.
 pub fn plan<'a>(g: &'a Graph, m: &Mixer, kept: &BTreeMap<String, usize>, left: &[String]) -> Vec<(&'a Node, usize)> {
     let own = Mixer::default();
     let mut out: Vec<(&Node, usize)> = Vec::new();
@@ -43,7 +50,7 @@ pub fn plan<'a>(g: &'a Graph, m: &Mixer, kept: &BTreeMap<String, usize>, left: &
         if a.app.is_empty() || kept.contains_key(&a.app) || left.contains(&a.app) {
             continue;
         }
-        let Some(ch) = channel_for(&a.app, &a.binary).filter(|c| !m.gone[c + 1]) else { continue };
+        let Some(ch) = channel_for(&a.app, &a.binary).filter(|c| !m.gone[c + 1] && !m.hidden[c + 1]) else { continue };
         // The mixer starts with Main Out, so its names are one further on.
         if m.names.get(ch + 1) != own.names.get(ch + 1) {
             continue;
@@ -86,13 +93,13 @@ mod tests {
     #[test]
     fn knows_the_usual_apps() {
         for (app, bin, ch) in [
-            ("WEBRTC VoiceEngine", "Discord", CHAT), ("Discord", "", CHAT), ("TeamSpeak3", "ts3client_linux_amd64", CHAT),
+            ("WEBRTC VoiceEngine", "Discord", CHAT), ("Discord", "", CHAT), ("TeamSpeak3", "ts3client_linux_amd64", CHAT), ("TeamSpeak", "TeamSpeak", CHAT),
             ("spotify", "spotify", MUSIC), ("Firefox", "firefox", BROWSER), ("Chromium", "chromium", BROWSER), ("Google Chrome", "chrome", BROWSER),
             ("Game.exe", "wine64-preloader", GAME), ("Hollow Knight", "wine-preloader", GAME), ("thing.exe", "", GAME), ("Discord.exe", "wine64-preloader", CHAT),
         ] {
             assert_eq!(channel_for(app, bin), Some(ch), "{app} {bin}");
         }
-        for (app, bin) in [("", ""), ("Notifications", "plasmashell"), ("Seamonkey", "swine"), ("Untitled", "obs"), ("Achromatic", "")] {
+        for (app, bin) in [("", ""), ("Notifications", "plasmashell"), ("Seamonkey", "swine"), ("Untitled", "obs"), ("Achromatic", ""), ("Chromium", "TeamSpeak"), ("Chromium", "slack"), ("Chromium", "obsidian")] {
             assert_eq!(channel_for(app, bin), None, "{app} {bin}");
         }
     }
@@ -108,6 +115,16 @@ mod tests {
         let mut m = Mixer::default();
         m.names[MUSIC + 1] = "Guitar".into();
         assert_eq!(got(&m), [(1, CHAT)], "a renamed channel is the person's own");
+        m.hidden[CHAT + 1] = true;
+        assert_eq!(got(&m), [], "nobody would see where it went");
+    }
+
+    #[test]
+    fn a_new_persons_games_go_to_game() {
+        let app = |id, app: &str| Node { id, app: app.into(), name: app.into(), class: "Stream/Output/Audio".into(), sends_to: vec![pw_config::channel_node(5)], ..Node::default() };
+        let g = Graph { nodes: vec![app(1, "Discord"), app(2, "Firefox"), app(3, "Game.exe")], ..Graph::default() };
+        let got: Vec<_> = plan(&g, &Mixer::new_person(), &BTreeMap::new(), &[]).into_iter().map(|(a, c)| (a.id, c)).collect();
+        assert_eq!(got, [(3, GAME)], "Chat and Browser aren't there until they're added");
     }
 
     #[test]
