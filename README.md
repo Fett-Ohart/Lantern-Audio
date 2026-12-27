@@ -49,8 +49,7 @@ install on Linux.
 > we haven't tried that.
 > Got $1,000 lying around? We'll happily buy the rest and test them ourselves.
 
-Every screen works in demo mode too, without any gear. Lantern Audio doesn't
-back up or update firmware. See [Known issues](#known-issues) for what's still
+Every screen works in demo mode too, without any gear. See [Known issues](#known-issues) for what's still
 open, and [How to help](#how-to-help) if you'd like to pitch in.
 
 ## Handy extras
@@ -354,8 +353,25 @@ devices for all four models:
 
 Also planned: SteamOS Gaming Mode support and translations.
 
-The app doesn't back up or update firmware, and Beacn's firmware files are
-never shipped here.
+## Firmware updates
+
+On the Devices page, "Update firmware" updates a device with Beacn's own app.
+Lantern Audio downloads that app from Beacn, runs it out of sight, answers its
+questions (no to sending reports), presses Continue, and deletes it afterwards.
+If anything looks different than it should, it stops before the update, and you
+can press the buttons yourself instead. Nothing is sent to us: there's a report
+you can look through and send if you like.
+
+- **Done for real on a Beacn Mix so far.** On a Mic, Studio or Mix Create
+  nobody has tried it yet, and Lantern Audio says so first.
+- **There's no way back to the old firmware,** and an update that goes wrong can
+  leave a device without working firmware. Beacn's own app on Windows is the
+  way to repair that.
+- Only one Beacn device may be plugged in. Your settings are saved first and
+  put back.
+- Beacn's app and its firmware files are never shipped here. The part that runs
+  a Mac program on Linux is [Darling](https://www.darlinghq.org), free software,
+  downloaded when you first need it (about 170 MB).
 
 ## Known issues
 

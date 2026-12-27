@@ -105,9 +105,10 @@ Still open everywhere:
 - The Mic has no standard firmware (DFU) part while it runs, so a firmware
   backup of it isn't possible. The backup page is left out since 0.9; its code
   is still here.
-- The firmware updater isn't finished, has never run on a real device and is
-  switched off. Read [docs/BEFORE-THE-FIRST-UPDATE.md](docs/BEFORE-THE-FIRST-UPDATE.md)
-  first.
+- The firmware updater (src/fw_seamless.rs) recognized every window of Beacn's
+  app on a real Mix, up to Continue, with writing locked. A whole update on a
+  real device hasn't been done yet, and it stays switched off until then
+  (`HELPER_KIT` in src/fw_update.rs).
 - Not built, because they need real gear to work out: the Studio's knob hold,
   Mic sleep, the Mix Create's monitor knob, and Beacn Headset support.
 - A muted word's bleep can run on for a moment in chat and recordings.

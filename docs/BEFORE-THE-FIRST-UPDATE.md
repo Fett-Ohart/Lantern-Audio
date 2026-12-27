@@ -7,6 +7,11 @@
 > backup page and the updater are both switched off in 0.9 and 1.0. Also solved
 > since then: the computer is kept awake during an update, and closing the
 > window doesn't end one.
+>
+> Newer still (December 26): the update runs Beacn's own app on a hidden screen
+> (src/fw_seamless.rs). Lantern Audio presses only in windows it knows
+> (src/fw_windows.rs), stops at anything else, and presses nothing more after
+> Continue. A real Mix was read through it with every writing request refused.
 
 Written on December 24, 2026 by a Claude from another of the owner's projects,
 because the owner asked for it. It comes from reading the code (commit 61599cd),

@@ -494,7 +494,11 @@ fn pretend_job(target: fw_update::Target, new: &str, fail: &str) -> Job {
         fetcher: Box::new(fetcher),
         driver: Box::new(fw_update::PretendDriver {
             new_firmware: (!new.is_empty()).then(|| new.to_string()),
-            fail: (fail == "notfound").then_some(Fail::DeviceNotFound),
+            fail: match fail {
+                "notfound" => Some(Fail::DeviceNotFound),
+                "changed" => Some(Fail::Changed),
+                _ => None,
+            },
             seen: seen.clone(),
             step_time: Duration::from_millis(150),
         }),

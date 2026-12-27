@@ -3569,8 +3569,27 @@ step("", function () { check("the order is part of what's saved", MixState.snaps
         step("", function () { FirmwareUpdate.cancel() })
         waitFor("Stop stops it and nothing changes", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome === "cancelled" },
                 function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
-        step("firmware update: the person's own download", function () {
+        step("firmware update: Beacn's app looks different", function () {
             FirmwareUpdate.dismiss()
+            check("nothing about a report or doing it yourself before", !shown(find("fwreport:" + st.fwDev.id)) && !shown(find("fwbyhand:" + st.fwDev.id)))
+            FirmwareUpdate.pretend("9.9.9.9", "changed")
+            st.fwConsentAndGo(st.fwDev.id)
+        })
+        waitFor("it stops when Beacn's app looks different", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome === "failed" },
+                function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
+        shot("midnight-firmware-changed")
+        step("firmware update: the report and doing it yourself", function () {
+            var id = st.fwDev.id
+            check("it says it can't go on safely and nothing was changed", FirmwareUpdate.message.indexOf("can't go on safely") > 0 && FirmwareUpdate.message.indexOf("Nothing was changed") > 0, FirmwareUpdate.message)
+            check("there's a report, with GitHub and the contact form", FirmwareUpdate.report_folder !== "" && shown(find("fwopenreport:" + id)) && shown(find("fwgithub:" + id)) && shown(find("fwcontact:" + id)))
+            check("doing it yourself is offered, not recorded unless asked", shown(find("fwtrymyself:" + id)) && !find("fwrecord:" + id).checked)
+            find("fwrecord:" + id).toggled(true)
+            check("recording can be switched on", find("fwrecord:" + id).checked)
+            find("fwrecord:" + id).toggled(false)
+            FirmwareUpdate.dismiss()
+            check("after OK both are gone", !shown(find("fwreport:" + id)) && !shown(find("fwbyhand:" + id)))
+        })
+        step("firmware update: the person's own download", function () {
             FirmwareUpdate.pretend("9.9.9.9", "")
             st.fwOwn = FirmwareUpdate.pretend_installer()
             find("fwupdate:" + st.fwDev.id).clicked()
