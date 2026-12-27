@@ -609,6 +609,18 @@ fn meter_targets(g: &Graph) -> Vec<Target> {
     out
 }
 
+/// Only a Mix's screen shows meters now. It has the mic on a lantern too, so
+/// the mic's bar moves whatever page the window is on, while Lantern's
+/// channels are on. This keeps the mic open, and "Sound levels" in the Mix's
+/// settings says so and turns it off. It doesn't show the Stream mix's own
+/// level.
+fn only_a_mix(targets: &mut [Target]) {
+    if !targets[1].awake {
+        targets[1] = Target::default();
+    }
+    targets[METERS - 1] = Target::default();
+}
+
 /// Whether missing devices mean "still restarting": the worker says a
 /// restart that worked was moments ago, and the person hasn't turned the
 /// sound devices on or off since asking for it.
@@ -2645,10 +2657,7 @@ impl qobject::SoundHub {
     fn aim_meters(mut self: Pin<&mut Self>) {
         let mut targets = meter_targets(&self.rust().graph);
         if !self.rust().window_metering {
-            // Only a Mix's screen shows meters: leave the mic alone.
-            // It doesn't show the Stream mix's own level either.
-            targets[1] = Target::default();
-            targets[METERS - 1] = Target::default();
+            only_a_mix(&mut targets);
         }
         if self.rust().window_metering {
             let aims = app_aims(&self.rust().graph, &self.rust().app_aims);
@@ -2819,6 +2828,20 @@ mod tests {
         assert_eq!(t[1].node, "alsa_input.usb-Beacn_Studio_LA0001-00.mono-fallback");
         assert!(!t[1].sink);
         assert!(t.iter().enumerate().all(|(i, x)| i == 1 || x.node.is_empty()));
+    }
+
+    #[test]
+    fn a_mixs_screen_shows_the_mic_too_while_the_channels_are_on() {
+        let mut p = Pretend::new(None);
+        let mut g = parse(&p.dump().unwrap());
+        let mut t = super::meter_targets(&g);
+        super::only_a_mix(&mut t);
+        assert!(t.iter().all(|x| x.node.is_empty()), "no channels, so no listening to the mic either");
+        g.nodes.push(sg::Node { id: 9001, name: crate::pw_config::mix_node(0), class: "Audio/Sink".into(), ..sg::Node::default() });
+        let mut t = super::meter_targets(&g);
+        super::only_a_mix(&mut t);
+        assert_eq!(t[1].node, "alsa_input.usb-Beacn_Studio_LA0001-00.mono-fallback");
+        assert!(t[1].awake && t[super::METERS - 1].node.is_empty());
     }
 
     /// Runs the sound thread on these tools; its reports come back here.

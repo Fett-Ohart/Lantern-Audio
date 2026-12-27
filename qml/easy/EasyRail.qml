@@ -13,6 +13,7 @@ Rectangle {
     property bool demo: false
     property bool canHide: false       // the hide-to-the-tray button
     signal recordPicked()
+    property bool mixer: false         // a Mix or Mix Create is plugged in
     property bool waits: false         // files wait for an answer on Other PCs
     Binding { target: Look; property: "size"; value: ({ large: 1.15, largest: 1.3 })[rail.textSize] || 1 }
     Binding { target: Look; property: "name"; value: Theme.name }
@@ -32,11 +33,13 @@ Rectangle {
     Column {
         x: Look.px(12); y: Look.px(64); width: parent.width - 2 * x; spacing: Look.px(4)
         Repeater {
-            model: [["sound", qsTr("Sound")], ["mic", qsTr("My mic")], ["pcs", qsTr("Other PCs")], ["gear", qsTr("Settings")]]
+            // The page's number comes last: it stays the same with and
+            // without a mixer.
+            model: [["sound", qsTr("Sound"), 0], ["mic", qsTr("My mic"), 1]].concat(rail.mixer ? [["mixer", qsTr("My mixer"), 4]] : [], [["pcs", qsTr("Other PCs"), 2], ["gear", qsTr("Settings"), 3]])
             Rectangle {
                 id: it
                 required property var modelData
-                required property int index
+                readonly property int index: modelData[2]
                 readonly property bool on: rail.page === index
                 objectName: "easynav:" + index
                 width: parent.width; height: Look.px(44); radius: Look.px(12)

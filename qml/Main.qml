@@ -40,21 +40,25 @@ ApplicationWindow {
     readonly property var t: Theme.c
     property int page: 0
     // ---- Simple and Advanced --------------------------------------------
-    // Simple has four pages of its own (qml/easy), Advanced has them all.
+    // Simple has pages of its own (qml/easy), Advanced has them all.
     // Both show the same sound and settings, so changing over changes
     // nothing else. The choice is remembered.
     readonly property bool simple: !settings.advanced
     property int easyPage: 0
+    // Simple has a page for a Mix or Mix Create, only while one is there.
+    readonly property bool mixerHere: devices.some((d) => d.kind === "mix" || d.kind === "mixcreate")
+    onMixerHereChanged: if (!mixerHere && easyPage === 4) easyPage = 0
     readonly property int openPage: simple ? -1 : page     // -1: none of Advanced's
     // The page on the other side that's about the same thing comes along.
     function showView(advanced) {
         if (settings.advanced === advanced) return
-        if (advanced) { if (easyTwin(page) !== easyPage) page = [0, 3, 7, 6][easyPage] }
+        if (advanced) { if (easyTwin(page) !== easyPage) page = [0, 3, 7, 6, 1][easyPage] }
         else easyPage = easyTwin(page)
         settings.advanced = advanced
         settings.save()
     }
-    function easyTwin(n) { return n === 3 || n === 4 ? 1 : n === 7 ? 2 : n === 1 || n === 6 || n === 9 ? 3 : 0 }
+    // (Devices with a mixer picked is about "My mixer".)
+    function easyTwin(n) { return n === 1 && mixerHere && DeviceHub.current_kind.indexOf("mix") === 0 ? 4 : n === 3 || n === 4 ? 1 : n === 7 ? 2 : n === 1 || n === 6 || n === 9 ? 3 : 0 }
     // A page of Advanced, from anywhere.
     function openAdvanced(n) { page = n; showView(true); page = n }
     onSimpleChanged: Qt.callLater(window.dropHiddenFocus)
@@ -71,7 +75,7 @@ ApplicationWindow {
     // ---- Live sound levels ----------------------------------------------
     // Real meters listen to Lantern's channels only while a page that shows
     // them is on screen, outside demo mode. Hidden to the tray or minimized,
-    // nothing listens, so the mic isn't held open. Order: Main Out, Mic,
+    // nothing listens for the window (a Mix's own meters go on, see MixBridge). Order: Main Out, Mic,
     // Chat..Extra 2, Stream.
     property var levels: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     // The mic's meter is really on the mic. Until it is, its level isn't
@@ -550,7 +554,7 @@ ApplicationWindow {
             visible: window.simple
             height: parent.height; page: window.easyPage
             textSize: settings.text_size
-            win: window; demo: settings.demo; waits: window.trayWaiting
+            win: window; demo: settings.demo; waits: window.trayWaiting; mixer: window.mixerHere
             canHide: window.trayWorks && !window.ownBar
             onPicked: (n) => window.easyPage = n
             onRecordPicked: window.openAdvanced(8)
@@ -717,6 +721,13 @@ ApplicationWindow {
                 demo: settings.demo; pcName: settings.link_pc_name
                 onPcNamePicked: (n) => window.namePc(n)
                 onAdvanced: window.openAdvanced(7)
+            }
+            EasyMyMixer {
+                objectName: "easymixerpage"
+                anchors.fill: parent; visible: window.simple && window.easyPage === 4
+                devices: window.devices
+                onAdvanced: window.openAdvanced(1)
+                onLookAgain: DeviceHub.refresh()
             }
             EasySettings {
                 id: easySettings

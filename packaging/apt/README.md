@@ -20,7 +20,7 @@ every other program.
   .deb files only mention the source once this file is here.
 
 The private half is only in this repository's GitHub secrets
-(`APT_SIGNING_KEY`), never in the repository. `make-key.sh` makes the pair, on
+(`APT_SIGNING_KEY`, or `API_SIGNING_KEY`), never in the repository. `make-key.sh` makes the pair, on
 the owner's own computer.
 
 Tried from start to finish by `sh tests/apt_source_check.sh`, with a throwaway

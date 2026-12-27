@@ -191,7 +191,7 @@ Column {
                         KeyDrop { key: "knobs.speed"; width: 160 } }
                 }
                 Toggle { key: "display.meters"; label: qsTr("Show sound levels"); helpName: "mixmeters"
-                    help: qsTr("Small moving meters on the device's screen. The Mic's only moves while a page with your mixer or mic is open here, so your desktop doesn't show the mic as in use all day.") }
+                    help: qsTr("Small moving meters on the device's screen. For the Mic's to move, Lantern listens to how loud it is all the time, so your computer may show the mic as in use. Nothing is recorded, kept or sent. Switch this off and it stops.") }
                 Toggle { key: "display.greeting"; label: qsTr("Greet me with a little lantern"); helpName: "mixgreeting"
                     help: qsTr("When you start Lantern Audio or plug the device in, a small lantern drops onto its screen, gulps down a flame, lights up and fades into your mixer. Pressing or turning a knob skips it. Turn this off for less movement.") }
             }
