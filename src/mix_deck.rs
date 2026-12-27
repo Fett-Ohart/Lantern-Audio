@@ -69,7 +69,7 @@ use core::pin::Pin;
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::QString;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -102,6 +102,9 @@ pub struct MixDeckRust {
     mixer: Mixer,
     levels: Vec<f64>,
     decks: BTreeMap<String, Deck>,
+    /// Every device seen so far. One plugged in again has a new id, but one
+    /// Lantern Audio itself lost for a while and got back keeps its own.
+    met: BTreeSet<String>,
     /// When a device last went away.
     left: Option<Instant>,
 }
@@ -266,7 +269,8 @@ impl qobject::MixDeck {
             let settings = Settings::from_json(kind, &d["settings"]);
             if me.decks.get(id).is_none_or(|d| d.surface.create != (kind == DeviceKind::MixCreate)) {
                 let mut deck = Deck::new(kind, settings.clone());
-                if settings.greeting && me.left.is_none_or(|t| t.elapsed() >= SHORT_BREAK) {
+                let new = me.met.insert(id.to_string());
+                if settings.greeting && new && me.left.is_none_or(|t| t.elapsed() >= SHORT_BREAK) {
                     deck.greeting = Some(Greeting::default());
                 }
                 me.decks.insert(id.to_string(), deck);

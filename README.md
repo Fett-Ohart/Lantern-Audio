@@ -279,7 +279,7 @@ All screenshots are taken in demo mode, with pretend apps and gear.
   that page's order. It works while the window is hidden in the
   tray. When Lantern Audio starts or the device is plugged in, a little lantern
   drops onto the screen, gulps down a flame, lights up and fades into the
-  mixer; turning a knob skips it (drawn by Lantern Audio
+  mixer; pressing or turning a knob skips it (drawn by Lantern Audio
   itself; the device's own start-up picture and firmware are left alone). It
   can be switched off on the Devices page. The Mix is **tried on a real one**, the Mix Create only on a
   simulated one. If a screen freezes, close Lantern Audio, unplug the device, plug it back in,
