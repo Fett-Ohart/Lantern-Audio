@@ -78,6 +78,7 @@ fn main() {
                 "qml/HeadphonesPage.qml",
                 "qml/RecordPage.qml",
                 "qml/KeyPick.qml",
+                "qml/PageKeys.qml",
                 "qml/ShortcutList.qml",
                 "qml/easy/EasyLight.qml",
                 "qml/easy/EasyMicCheck.qml",

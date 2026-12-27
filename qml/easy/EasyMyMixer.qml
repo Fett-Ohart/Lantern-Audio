@@ -129,7 +129,7 @@ Flickable {
             EasyCard {
                 width: screenCard.width; title: qsTr("On the knobs")
                 EasyText { width: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim
-                    text: page.create ? qsTr("From left to right. Four fit at a time; the half-moon buttons go to the next four.") : qsTr("From left to right. The first four that are on fit.") }
+                    text: page.create ? qsTr("From left to right. Four fit at a time; the half-moon buttons go to the next four.") : qsTr("From left to right. Four fit at a time; the others are on the next pages.") }
                 Column {
                     width: parent.width; spacing: Look.px(4)
                     Repeater {
@@ -151,6 +151,7 @@ Flickable {
                     }
                 }
                 EasyButton { objectName: "easymix:same"; visible: !MixState.deckAsRow; text: qsTr("Same order as my lanterns"); onClicked: MixState.followRow() }
+                PageKeys { width: parent.width; device: page.picked ? page.picked.id : ""; deck: page.deck; create: page.create }
             }
         }
         EasyButton { objectName: "easymix:more"; visible: page.works; kind: "ghost"; text: qsTr("More about it in Advanced"); onClicked: page.advanced() }

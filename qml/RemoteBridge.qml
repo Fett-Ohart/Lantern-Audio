@@ -193,6 +193,16 @@ Item {
             creates.forEach((d, n) => { if (now[n] !== stream) { press(d.id, 1); press(d.id, 0) } })
             return "ok " + (stream ? "Stream mix" : "Your mix")
         }
+        // Which four channels are on the knobs, on every Mix and Mix Create:
+        // a page by its number, or the next one (0). All go to the page the
+        // first one goes to.
+        if (a.do === "page") {
+            const mixes = JSON.parse(DeviceHub.mixes_json || "[]")
+            if (mixes.length === 0) return "no There's no Mix or Mix Create plugged in."
+            const now = MixDeck.show_page(mixes[0].id, a.page)
+            for (const d of mixes.slice(1)) MixDeck.show_page(d.id, now || a.page)
+            return now > 0 ? "ok Page " + now : a.page === 0 ? "no There's only one page: four channels or fewer are on the knobs." : "no There's no page " + a.page + " with channels on it."
+        }
         // Lantern Link's mutes, for every paired PC (kept while Link is off).
         if (a.do === "link") {
             const m = LinkHub.live_mute(a.way, a.how)

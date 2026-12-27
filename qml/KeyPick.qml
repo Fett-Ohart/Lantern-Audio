@@ -32,6 +32,7 @@ Column {
         else if (how === "on") cant = !ShortcutKeys.change_keys()
         else { soon = true; asked = true; Window.window.setShortcutKeys(true) }   // (off until now)
     }
+    function goTo() { pick.forceActiveFocus() }
     function end() { if (!catching) return; catching = false; listen(true) }
     onHowChanged: if (soon && how !== "asking") { soon = false; if (how === "own") begin() }
     onVisibleChanged: if (!visible) end()

@@ -14,6 +14,8 @@
 //! - Mix Create, the button under a knob: mute, as chosen ("Button: ...").
 //! - Mix Create, the mix button: turn Your mix or the Stream mix.
 //! - Mix Create, the half-moon buttons: the next or previous four channels.
+//! - A Mix has no buttons for that: a shortcut key turns the page
+//!   ([`Surface::turn_to`]), on a Mix Create too.
 
 use crate::device_api::DeviceKind;
 use crate::mix_link::{Look, MixInput};
@@ -22,6 +24,8 @@ use std::time::{Duration, Instant};
 
 /// Holding a knob this long swaps the listening devices.
 pub const HOLD: Duration = Duration::from_millis(500);
+/// The screen says which page it is for this long after a key turned it.
+pub const SAY: Duration = Duration::from_millis(1800);
 /// The most one report from a knob can turn a level up, in percent.
 pub const MAX_RISE: i32 = 10;
 /// How many channels can stay on every page. One knob is always left for
@@ -289,11 +293,22 @@ pub struct Surface {
     down: [Option<(Instant, Option<usize>)>; 4],
     /// A held knob has already done its job, so letting go does nothing.
     done: [bool; 4],
+    /// What the screen says about the page just asked for, and since when.
+    said: Option<(Instant, String)>,
+}
+
+/// Which page to turn to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Turn {
+    /// From 0.
+    To(usize),
+    /// The one after this, and after the last the first.
+    Next,
 }
 
 impl Surface {
     pub fn new(kind: DeviceKind, settings: Settings) -> Surface {
-        Surface { create: kind == DeviceKind::MixCreate, page: 0, stream: false, settings, down: [None; 4], done: [false; 4] }
+        Surface { create: kind == DeviceKind::MixCreate, page: 0, stream: false, settings, down: [None; 4], done: [false; 4], said: None }
     }
 
     /// The device was opened again: no knob counts as held any more.
@@ -302,25 +317,47 @@ impl Surface {
         self.done = [false; 4];
     }
 
-    fn pages(&self, m: &Mixer) -> Vec<[Option<usize>; 4]> {
-        let mut p = m.pages();
-        if !self.create {
-            // A Mix has no page buttons: the first four channels.
-            p.truncate(1);
-        }
-        p
-    }
-
     /// The channels on the knobs now. Also puts the page right when the list
     /// of channels got shorter.
     pub fn on_knobs(&mut self, m: &Mixer) -> [Option<usize>; 4] {
-        let pages = self.pages(m);
+        let pages = m.pages();
         self.page = self.page.min(pages.len() - 1);
         pages[self.page]
     }
 
     pub fn page_count(&self, m: &Mixer) -> usize {
-        self.pages(m).len()
+        m.pages().len()
+    }
+
+    /// Turn the page, from a shortcut key or the window, and say so on the
+    /// screen for a moment. None when there's no such page: it stays, and
+    /// the screen says how many there are. A knob held in still counts for
+    /// the channel it was pushed on.
+    pub fn turn_to(&mut self, to: Turn, now: Instant, m: &Mixer) -> Option<usize> {
+        self.on_knobs(m);
+        let pages = self.page_count(m);
+        let want = match to {
+            Turn::To(p) => p,
+            Turn::Next => (self.page + 1) % pages,
+        };
+        let there = want < pages && (pages > 1 || to != Turn::Next);
+        if there {
+            self.page = want;
+        }
+        let text = if pages == 1 {
+            "Only one page: put more than four channels on the knobs".into()
+        } else if there {
+            format!("Page {} of {pages}", want + 1)
+        } else {
+            format!("There are only {pages} pages")
+        };
+        self.said = Some((now, text));
+        there.then_some(want)
+    }
+
+    /// The screen says something that has to go again: call `tick`.
+    pub fn saying(&self) -> bool {
+        self.said.is_some()
     }
 
     /// A knob is pushed in and might become a hold.
@@ -372,8 +409,11 @@ impl Surface {
     }
 
     /// Time passed: a knob held for half a second swaps the listening
-    /// devices, once.
+    /// devices, once. What the screen said for a moment goes.
     pub fn tick(&mut self, now: Instant) -> Vec<Act> {
+        if self.said.as_ref().is_some_and(|(t, _)| now.saturating_duration_since(*t) >= SAY) {
+            self.said = None;
+        }
         for k in 0..4 {
             if !self.done[k] && self.down[k].is_some_and(|(t, _)| now.saturating_duration_since(t) >= HOLD) {
                 self.done[k] = true;
@@ -395,6 +435,7 @@ impl Surface {
         });
         let [a, b, c, d] = columns;
         let left = if m.listening.is_empty() { String::new() } else { format!("You hear: {}", m.listening) };
+        let say = self.said.as_ref().map_or("", |(_, text)| text.as_str());
         // Which mix the knobs turn; a Mix has no button to change it.
         let right = match (self.create, self.stream) {
             (false, _) => "",
@@ -402,7 +443,7 @@ impl Surface {
             (true, true) => "Stream mix",
         };
         let foot = json!({ "kind": "foot", "left": left, "right": right, "stream": self.stream, "page": page,
-                           "pages": pages, "note": m.note, "pal": m.pal });
+                           "pages": pages, "note": m.note, "say": say, "pal": m.pal });
         [a, b, c, d, foot]
     }
 
@@ -573,18 +614,56 @@ mod tests {
     }
 
     #[test]
-    fn a_mix_has_no_buttons_or_pages() {
+    fn a_mix_has_no_buttons_and_turns_its_pages_by_key() {
         let m = mixer(9);
         let mut s = surface(DeviceKind::Mix);
         for b in [0, 1, 2, 12, 15] {
             assert!(press(&mut s, b, &m).is_empty());
         }
-        assert_eq!((s.page, s.stream, s.page_count(&m)), (0, false, 1));
+        assert_eq!((s.page, s.stream, s.page_count(&m)), (0, false, 3));
         assert_eq!(press(&mut s, 11, &m), [Act::Mute { chan: 3, what: Mute::All }]);
         let l = s.look(&m);
         assert!(l.buttons.is_none() && l.lights.iter().all(Option::is_none), "and no lights to set");
         assert_eq!(s.screen(&m)[4]["right"], "");
         assert!(s.screen(&m)[0].get("button").is_none());
+
+        let t = Instant::now();
+        // Knob 2 is pushed on the first page and let go on the second.
+        s.input(MixInput::Button(9, true), t, &m);
+        assert_eq!(s.turn_to(Turn::To(1), t, &m), Some(1));
+        assert!(s.saying());
+        let foot = &s.screen(&m)[4];
+        assert_eq!((&foot["say"], &foot["page"], &foot["pages"]), (&json!("Page 2 of 3"), &json!(1), &json!(3)));
+        assert_eq!(s.input(MixInput::Button(9, false), t, &m), [Act::Mute { chan: 1, what: Mute::All }]);
+        // From now on the knobs and mutes are the second page's.
+        assert_eq!(s.input(MixInput::Turn(1, 2), t, &m), [Act::Level { chan: 5, stream: false, by: 2 }]);
+        assert_eq!(press(&mut s, 8, &m), [Act::Mute { chan: 4, what: Mute::All }]);
+        // The last page has one channel, and its other knobs do nothing.
+        assert_eq!(s.turn_to(Turn::To(2), t, &m), Some(2));
+        assert_eq!(s.on_knobs(&m), [Some(8), None, None, None]);
+        assert!(s.input(MixInput::Turn(3, 5), t, &m).is_empty() && press(&mut s, 11, &m).is_empty());
+        assert_eq!(s.turn_to(Turn::Next, t, &m), Some(0), "after the last comes the first");
+        // It says so for a moment only.
+        s.tick(t + SAY / 2);
+        assert!(s.saying());
+        s.tick(t + SAY);
+        assert!(!s.saying() && s.screen(&m)[4]["say"] == "");
+    }
+
+    #[test]
+    fn a_page_that_isnt_there_changes_nothing_and_says_why() {
+        let m = mixer(6);
+        let mut s = surface(DeviceKind::Mix);
+        let t = Instant::now();
+        s.turn_to(Turn::To(1), t, &m);
+        assert_eq!(s.turn_to(Turn::To(2), t, &m), None);
+        assert_eq!((s.page, &s.screen(&m)[4]["say"]), (1, &json!("There are only 2 pages")));
+        // Channels were taken off: one page is left.
+        let m = mixer(4);
+        assert_eq!(s.turn_to(Turn::Next, t, &m), None);
+        assert_eq!(s.page, 0);
+        assert!(s.screen(&m)[4]["say"].as_str().unwrap().starts_with("Only one page"));
+        assert_eq!(s.turn_to(Turn::To(0), t, &m), Some(0));
     }
 
     #[test]

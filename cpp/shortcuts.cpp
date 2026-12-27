@@ -51,6 +51,7 @@ using StateFn = void (*)(const char* state, const char* keys_json);
 using PressedFn = void (*)(const char* id);
 StateFn g_state = nullptr;
 PressedFn g_pressed = nullptr;
+bool g_suggest_pages = false;
 PortalKeys g_keys; // what's offered, in order
 ShortcutPortal* g_portal = nullptr;
 
@@ -289,6 +290,9 @@ void ShortcutPortal::fail(const char* state)
 
 extern "C" {
 
+// Suggest Ctrl+Alt+1, 2 and 3 for a Mix's pages from the next start on.
+void lantern_keys_suggest_pages() { g_suggest_pages = true; }
+
 // The shortcuts to offer: `count` ids and descriptions. The callbacks run on
 // the main thread.
 void lantern_keys_start(const char* const* ids, const char* const* about, int count, StateFn state, PressedFn pressed)
@@ -298,6 +302,10 @@ void lantern_keys_start(const char* const* ids, const char* const* about, int co
     g_keys.clear();
     for (int i = 0; i < count; i++)
         g_keys.append({ QString::fromUtf8(ids[i]), { { QStringLiteral("description"), QString::fromUtf8(about[i]) } } });
+    // Only a suggestion, when it was asked for: some desktops take it at once.
+    for (PortalKey& k : g_keys)
+        if (g_suggest_pages && k.id.size() == 5 && k.id.startsWith(QLatin1String("page")))
+            k.about.insert(QStringLiteral("preferred_trigger"), QStringLiteral("CTRL+ALT+") + k.id.back());
     if (!g_portal)
         g_portal = new ShortcutPortal(qApp);
     g_portal->start();

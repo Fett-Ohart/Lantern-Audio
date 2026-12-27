@@ -18,6 +18,8 @@ check() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; bad=1; fi; 
 settings() { echo "{\"welcome_done\":true,\"close_action\":\"quit\",\"shortcut_keys\":$1,\"remote_control\":$2}" > "$XDG_CONFIG_HOME/lantern-audio/settings.json"; }
 wait_for() { for _ in $(seq 100); do eval "$1" && return 0; sleep 0.1; done; return 1; }
 muted() { [ "$("$app" do status | grep -o '"streamMuted":[a-z]*' | head -1)" = "\"streamMuted\":$1" ]; }
+# A new mixer has only four channels; these checks want all nine, on the knobs too.
+echo '{"mixer":{"deck":[0,6,1,2,3,4,5,7,8],"gone":[false,false,false,false,false,false,false,false,false]}}' > "$XDG_CONFIG_HOME/lantern-audio/sound.json"
 # One channel's line of "do status", by its number.
 chan() { "$app" do status | grep -o "\"number\":$1,[^}]*"; }
 listening() { "$app" do status | grep -o '"you":[0-9]*' | head -1 | cut -d: -f2; }
@@ -30,7 +32,7 @@ wait_for 'grep -q ready "$d/portal.log"'
 wait_for 'grep -q "^bind" "$d/portal.log"'
 grep -q '^register io.github.fett_ohart.LanternAudio' "$d/portal.log"; check "tells the desktop which app it is" $?
 # Every shortcut in src/shortcut_keys.rs's list.
-want=37
+want=41
 grep -q "^bind $want oa(sa{sv})sa{sv} mine" "$d/portal.log"; check "asks for its $want shortcuts in the right shape" $?
 wait_for '"$app" do status > /dev/null 2>&1'; check "lantern-audio do status answers" $?
 sleep 0.5
@@ -52,6 +54,9 @@ wait_for '"$app" do status | grep -q "\"profile\":\"$first\""'; check "the profi
 # Demo mode has a pretend Mix Create.
 [ "$("$app" do view yours)" = "Your mix" ] && echo "press view" >&7 && wait_for '"$app" do status | grep -q "\"mixCreateKnobs\":\"stream\""'; check "the knobs' key switches a Mix Create to the Stream mix" $?
 [ "$("$app" do view toggle)" = "Your mix" ]; check "do view toggle" $?
+[ "$("$app" do page 2)" = "Page 2" ] && [ "$("$app" do page next)" = "Page 3" ] && [ "$("$app" do page next)" = "Page 1" ]; check "do page turns the knobs' channels" $?
+"$app" do page 7 2>&1 | grep -q "no page 7"; check "a page that isn't there says so" $?
+echo "press page2" >&7; sleep 0.5; [ "$("$app" do page next)" = "Page 3" ]; check "a page's key turns to it" $?
 echo "press linksend" >&7; wait_for '"$app" do status | grep -q "\"sendMuted\":true"'; check "the Link key mutes what this PC sends" $?
 grep -q '"link_send_muted": true' "$XDG_CONFIG_HOME/lantern-audio/settings.json"; check "and it stays muted after a restart" $?
 "$app" do link unmute send | grep -q "^Unmuted" && "$app" do status | grep -q '"sendMuted":false'; check "do link unmute send" $?

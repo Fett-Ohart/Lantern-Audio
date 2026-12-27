@@ -68,6 +68,8 @@ struct Wanted {
     /// The device forgot what it showed (the computer slept): turn its
     /// screen on and send the whole look again.
     again: bool,
+    /// Bright again, if it dimmed itself.
+    wake: bool,
     close: bool,
     closed: bool,
 }
@@ -151,6 +153,13 @@ impl MixOut {
     /// changes, everything has to be sent again.
     pub fn round(&self) -> (u64, u64) {
         (self.generation, self.rounds.load(Ordering::SeqCst))
+    }
+
+    /// Something on the screen is worth a look: a screen that dimmed itself
+    /// is bright again, as after a turned knob.
+    pub fn wake_screen(&self) {
+        lock(&self.wanted).wake = true;
+        self.changed.notify_all();
     }
 
     /// Leave out a picture still waiting for this part.
@@ -335,9 +344,12 @@ fn light(i: usize) -> ButtonLighting {
 /// Take the most pressing change out of what's wanted, comparing with what
 /// was sent last.
 fn next_message(w: &mut Wanted, sent: &mut Look) -> Option<(Option<u8>, Message)> {
-    if w.look.screen != sent.screen {
+    // Sending the brightness again wakes a dimmed screen.
+    if std::mem::take(&mut w.wake) || w.look.screen != sent.screen {
         sent.screen = w.look.screen;
-        return sent.screen.map(|b| (None, Message::DisplayBrightness(b.clamp(1, 100))));
+        if let Some(b) = sent.screen {
+            return Some((None, Message::DisplayBrightness(b.clamp(1, 100))));
+        }
     }
     if w.look.dim_secs != sent.dim_secs {
         sent.dim_secs = w.look.dim_secs;
@@ -669,6 +681,9 @@ mod tests {
         w.pictures.insert(3, p(3));
         w.look.buttons = Some(4);
         let mut sent = Look::default();
+        w.wake = true;
+        assert!(matches!(next_message(&mut w, &mut sent), Some((None, Message::ButtonBrightness(4)))), "no brightness known yet: nothing to wake with");
+        sent.buttons = None;
         assert_eq!(next_message(&mut w, &mut sent), Some((None, Message::ButtonBrightness(4))));
         assert!(matches!(next_message(&mut w, &mut sent), Some((Some(0), Message::Image(2, ..)))));
         assert!(matches!(next_message(&mut w, &mut sent), Some((Some(3), Message::Image(3, ..)))));

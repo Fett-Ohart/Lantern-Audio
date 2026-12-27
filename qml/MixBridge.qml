@@ -87,6 +87,9 @@ Item {
     }
     Timer { interval: 40; repeat: true; running: MixDeck.holding; onTriggered: bridge.act(MixDeck.tick()) }
 
+    // Which page the screen says it is goes again by itself.
+    Timer { interval: 200; repeat: true; running: MixDeck.saying; onTriggered: bridge.act(MixDeck.tick()) }
+
     // ---- Level meters ---------------------------------------------------
     // Ten times a second is plenty for a small screen. While a page of the
     // window shows meters its own levels are used, so both read alike.

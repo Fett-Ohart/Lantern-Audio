@@ -198,6 +198,8 @@ Item {
     property real ringWas: 0
     property int wakesBefore: 0
     property var mixBefore: ({})
+    property var pagesBefore: ({})
+    property real levelOther: 0
     property var mainBefore: ({})
     function deck() { return JSON.parse(MixDeck.state_json(DeviceHub.current_id)) }
     function simState() { return JSON.parse(DeviceHub.sim_mix_state(simMix)) }
@@ -312,7 +314,7 @@ Item {
         step("", function () { DeviceHub.select(win.devices.find((d) => d.kind === "mix").id) })
         wait(); wait()
         step("a pretend Mix", function () {
-            check("a Mix has no buttons, lights or pages", !shown(find("mixbutton:0")) && !shown(find("mixswitch")) && !shown(find("section:knobs")) && !shown(find("decklock:1")) && deck().pages === 1)
+            check("a Mix has no buttons or lights", !shown(find("mixbutton:0")) && !shown(find("mixswitch")) && !shown(find("section:knobs")))
             check("its screen shows", shown(find("mixpart:0")) && find("mixpart:0").status === Image.Ready && find("mixpart:0").sourceSize.width === 200)
         })
         shot("midnight-mix")
@@ -422,6 +424,25 @@ Item {
         waitFor("its first moments are over again", function () { return Date.now() - st.levelBefore > 950 })
         step("", function () { win.page = 1; st.levelBefore = MixState.chans.get(2).you; mixIn(true, 2, 4) })
         waitFor("its knob still turns after all that", function () { return near(MixState.chans.get(2).you, Math.round(st.levelBefore * 100 + 4) / 100) })
+        // A Mix has no page buttons: keys and the window turn its pages.
+        step("a Mix's pages", function () {
+            var r = findIn(win.contentItem, "remotebridge")
+            st.pagesBefore = MixState.snapshot()
+            check("a Mix has pages too", deck().pages === 3 && deck().page === 0 && shown(find("showpage:3")) && shown(find("pagekeys")) && shown(find("pagekeysnone")), JSON.stringify([deck().page, deck().pages]))
+            check("a key turns the page", r.act(JSON.stringify({ do: "page", page: 2 })) === "ok Page 2" && JSON.stringify(deck().chans) === JSON.stringify(MixState.knobs.slice(4, 8)) && MixDeck.saying, JSON.stringify(deck().chans))
+            check("a page that isn't there changes nothing", r.act(JSON.stringify({ do: "page", page: 7 })).indexOf("no There's no page 7") === 0 && deck().page === 1)
+        })
+        shot("only-mix-second-page")
+        waitFor("its screen shows the next four", function () { return [0, 1, 2, 3].every((k) => closeTo(simState().bands[k], chanColor(MixState.knobs[4 + k]))) }, function () { return JSON.stringify(simState().bands) })
+        step("", function () { st.levelBefore = MixState.chans.get(MixState.knobs[5]).you; st.levelOther = MixState.chans.get(MixState.knobs[1]).you; mixIn(true, 1, -3) })
+        waitFor("and its knobs turn only those", function () { return near(MixState.chans.get(MixState.knobs[5]).you, Math.round(st.levelBefore * 100 - 3) / 100) && near(MixState.chans.get(MixState.knobs[1]).you, st.levelOther) })
+        waitFor("the page's name goes from its screen by itself", function () { return !MixDeck.saying })
+        step("", function () {
+            find("showpage:3").clicked()
+            check("a number in the window turns it too", deck().page === 2)
+            check("after the last comes the first", findIn(win.contentItem, "remotebridge").act(JSON.stringify({ do: "page", page: 0 })) === "ok Page 1" && deck().page === 0)
+            MixState.load(JSON.stringify(st.pagesBefore))
+        })
         step("", function () {
             check("and no picture was cut off", simState().broken === 0 && !simState().locked, JSON.stringify(simState()))
             MixState.chans.setProperty(2, "you", st.mixBefore.you[2]); MixState.chans.setProperty(2, "stream", st.mixBefore.stream[2])
