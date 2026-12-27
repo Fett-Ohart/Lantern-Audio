@@ -1,12 +1,13 @@
 # Where Lantern Audio stands
 
-Written December 25, 2026. A short note for picking the work back up. The
+Written December 26, 2026, for 1.0. A short note for picking the work back up. The
 [README](README.md) has the full picture.
 
-**The Beacn Mic is the only device tried for real so far** (December 25, 2026,
-one Mic on one Linux Mint PC, firmware 1.2.0.177 and 1.3.2.199, with the
-`mic-test-6` build and the 0.9 test builds). Everything not listed under "On
-a real Mic" below passes its tests on simulated devices and a test sound
+**The Beacn Mic and the Beacn Mix are the only devices tried for real so far**
+(December 25 and 26, 2026, one Mic and one Mix on one Linux Mint PC, Mic
+firmware 1.2.0.177 and 1.3.2.199, Mix firmware 1.2.0.83 and 1.2.1.84, with the
+`mic-test-6`, 0.9 and 1.0 test builds). Everything not listed under "On
+a real Mic" or "On a real Mix" below passes its tests on simulated devices and a test sound
 system only.
 
 ## Which branch is what
@@ -34,16 +35,29 @@ On a real Mic:
   and the instant replay, on one Linux Mint PC
 - Lantern Link both ways at once with a Windows laptop, 15 to 28 ms
 
+On a real Mix:
+
+- The screen with four channels, their levels, mutes and meters
+- Turning and pressing the knobs, seen in the window at once, and the other way
+  round
+
 On simulated devices:
 
 - Finding devices, reading and changing Mic and Studio settings, profiles and
   backups
-- The mixer, routing, sound devices and meters through PipeWire
-- Mix and Mix Create knobs, buttons, screens and lights
+- The mixer, who hears what, sound devices and meters through PipeWire
+- Mix Create knobs, buttons, screen and lights
 - The Studio's second USB port and the 48/96 kHz setting
 - Mic extras: ear tuning, hearing warnings, profile snapshots
 - Sound from another PC played where you listen, a guard against sudden very
   loud sound, live delay and level bars, and "Off" ending one PC's connection
+- Lantern Link's video, both ways, with made-up pictures: a screen, a window or
+  a camera, the red bar and the tray's red dot, and a window for what another
+  PC shows. The solo Lantern Link app showed real screens between two PCs with
+  the same video parts, on December 26, 2026. Packing video on a real graphics
+  card hasn't been tried.
+- Lantern Link's files, both ways between two copies on one PC, with the names
+  hidden while a screen is shown. Two real PCs haven't tried it yet.
 - The first-start question, and putting everything back, in the app and when a
   package is removed
 - Each app's own loudness and mute
@@ -53,6 +67,8 @@ On simulated devices:
 - Noise removal and surround sound for headphones
 - Adding and removing channels, recording, instant replay and sound buttons
 - Recovering after sleep, and 37 shortcut keys
+- The Simple view (`qml/easy`): lanterns or a list, "My mic", Other PCs, Settings
+  and text size, beside every page as it was in Advanced
 - Knobs that go by how far you drag, with minus and plus buttons and typing
 - A live graph of your voice, and an EQ that names where a voice sounds boomy,
   nasal or clear
@@ -89,22 +105,25 @@ Still open everywhere:
 - The Mic has no standard firmware (DFU) part while it runs, so a firmware
   backup of it isn't possible. The backup page is left out since 0.9; its code
   is still here.
-- The firmware updater isn't finished, has never run on a real device and is
-  switched off. Read [docs/BEFORE-THE-FIRST-UPDATE.md](docs/BEFORE-THE-FIRST-UPDATE.md)
-  first.
+- The firmware updater (src/fw_seamless.rs) recognized every window of Beacn's
+  app on a real Mix and updated it from 1.2.0.83 to 1.2.1.84 on December 26,
+  2026: 410 pieces in 3.5 seconds, no error, back by itself. Not tried on a
+  Mic, Studio or Mix Create. Its helper is the release `helper-1`
+  (`HELPER_KIT` in src/fw_update.rs), and how to make it is in that release's
+  source file.
 - Not built, because they need real gear to work out: the Studio's knob hold,
   Mic sleep, the Mix Create's monitor knob, and Beacn Headset support.
 - A muted word's bleep can run on for a moment in chat and recordings.
-- No package source with one-command installs yet (planned for 1.0), and no
-  SteamOS Gaming Mode helper. It's ready for
+- Lantern's own package source (packaging/apt) is new and has only been tried
+  with a throwaway key. No SteamOS Gaming Mode helper. It's ready for
   translations, but none are written yet.
 
 ## What's next
 
 1. Try this build on the real Mic: unplugging while in use, and sleep.
-2. Test the knobs, buttons and screen on a real Mix.
-3. Find out whether Beacn's app sees a real device through the updater's helper.
-4. Put out 0.9, so the fixes above reach everyone.
+2. A longer try of a real Mix: sleep, unplugging in use, holding a knob.
+3. A firmware update of a real Mic, Studio or Mix Create through Lantern.
+4. Sending files between two real PCs, and video on a real graphics card.
 5. Find someone with a Studio and someone with a Mix Create to test.
 
 ## How to build it

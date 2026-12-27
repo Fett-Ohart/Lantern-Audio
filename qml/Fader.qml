@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Lantern Audio contributors
-// One channel fader: track, twin level meters, a draggable cap and the
+// One channel fader: a slot that lights up, a draggable cap and the
 // mute button under it. Drag, click the track, or scroll to change it.
 import QtQuick
 import LanternAudio
@@ -11,65 +11,39 @@ Item {
     property real level: 0
     property string icon: "you"
     property bool muted: false
-    property bool selected: true
-    property color chan: Theme.c.accent
     property string label: ""
-    property string caption: ""        // a word under the button ("You")
+    // Yours and the stream's have a colour and a word each, the same everywhere.
+    readonly property color ink: icon === "you" ? t.accent : t.accent2
+    readonly property string caption: icon === "you" ? qsTr("You") : qsTr("Stream")
     property string buttonTip: ""      // what the button does, and is doing
     signal moved(real v)
     signal muteToggled()
     readonly property var t: Theme.c
-    width: 54; height: 220
+    width: 54; height: 232
 
-    Rectangle {
+    Item {
         id: well
         anchors.top: parent.top; anchors.horizontalCenter: parent.horizontalCenter
-        width: 50; height: 168; radius: f.t.radius
-        color: f.t.well
-        border.width: f.selected && f.t.glow ? 1.5 : 1
-        border.color: f.selected ? (f.t.metal ? "#5c6068" : Qt.rgba(f.chan.r, f.chan.g, f.chan.b, f.t.light ? 0.55 : 0.7)) : f.t.border
-        Rectangle {
-            visible: f.t.glow && f.selected
-            anchors.fill: parent; anchors.margins: -4; radius: parent.radius + 4
-            color: "transparent"; border.width: 3; border.color: Qt.rgba(f.chan.r, f.chan.g, f.chan.b, 0.18)
-        }
+        width: 50; height: 168
+        // The light in the slot is what's heard: how loud the sound is, as
+        // far up as the fader lets it.
         Rectangle {
             id: slot
             anchors.horizontalCenter: parent.horizontalCenter; anchors.top: parent.top; anchors.topMargin: 14
-            width: f.t.metal ? 4 : 6; height: 140; radius: 3; color: f.t.track
-            border.color: f.t.metal ? "#000000" : "transparent"
-        }
-        Meter { level: f.muted ? 0 : f.level; anchors.right: slot.left; anchors.rightMargin: 5; anchors.top: slot.top; height: slot.height }
-        Meter { level: f.muted ? 0 : f.level * 0.94; anchors.left: slot.right; anchors.leftMargin: 5; anchors.top: slot.top; height: slot.height }
-        Rectangle {
-            visible: !f.t.metal
-            anchors.horizontalCenter: slot.horizontalCenter; anchors.bottom: slot.bottom
-            width: slot.width; height: slot.height * f.value; radius: 3
-            color: Qt.rgba(f.chan.r, f.chan.g, f.chan.b, f.t.light ? 0.85 : 0.75)
+            width: 14; height: 140; radius: 7; color: f.t.track
+            border.width: f.t.light ? 1 : 0; border.color: f.t.border
+            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: Math.max(width, parent.height * f.value); radius: 7; color: Qt.alpha(f.muted ? f.t.faint : f.ink, 0.4) }
+            Rectangle { visible: height > 1 && !f.muted; anchors.bottom: parent.bottom; width: parent.width; height: parent.height * f.value * Math.max(0, Math.min(1, f.level)); radius: 7; color: f.ink }
         }
         Rectangle {
             id: cap
             anchors.horizontalCenter: slot.horizontalCenter
             y: slot.y + slot.height * (1 - f.value) - height / 2
-            width: f.t.metal ? 34 : (f.t.glow ? 22 : 30)
-            height: f.t.metal ? 18 : (f.t.glow ? 22 : 10)
-            radius: f.t.capRadius
+            width: 34; height: 18; radius: 9
             color: f.t.cap
-            border.color: f.t.light ? f.t.border : (f.t.metal ? "#8d8a83" : "transparent")
-            gradient: f.t.metal ? capGrad : null
+            border.width: f.t.light ? 1 : 0; border.color: f.t.dim
             scale: drag.pressed ? 1.08 : 1
             Behavior on scale { NumberAnimation { duration: 90 } }
-            Gradient {
-                id: capGrad
-                GradientStop { position: 0; color: "#f2efe8" }
-                GradientStop { position: 0.45; color: "#c9c5bc" }
-                GradientStop { position: 0.5; color: "#3a3a3a" }
-                GradientStop { position: 0.55; color: "#c9c5bc" }
-                GradientStop { position: 1; color: "#9c988f" }
-            }
-            Rectangle { visible: f.t.glow; anchors.centerIn: parent; width: 8; height: 8; radius: 4; color: f.chan }
-            Rectangle { visible: !f.t.metal && !f.t.glow; anchors.centerIn: parent; width: parent.width - 10; height: 2; radius: 1
-                color: Qt.rgba(f.chan.r, f.chan.g, f.chan.b, 0.9) }
         }
         MouseArea {
             id: drag
@@ -100,23 +74,20 @@ Item {
             else if (e.key === Qt.Key_PageDown) { well.nudge(-5); e.accepted = true }
         }
         Rectangle {
-            visible: well.activeFocus; anchors.fill: parent; anchors.margins: -3; radius: well.radius + 3
-            color: "transparent"; border.width: 1; border.color: f.t.accent
+            visible: well.activeFocus; anchors.fill: parent; radius: 12
+            color: "transparent"; border.width: 2; border.color: f.t.accent
         }
     }
+    Txt { anchors.horizontalCenter: parent.horizontalCenter; y: 167; text: Math.round(f.value * 100); font.pixelSize: 13; font.weight: Font.Bold }
     Rectangle {
         id: btn
-        anchors.top: well.bottom; anchors.topMargin: 8; anchors.horizontalCenter: parent.horizontalCenter
-        width: 44; height: 44
-        radius: f.t.metal ? 22 : f.t.radius
-        color: f.muted ? Qt.alpha(f.t.mute, f.t.light ? 0.12 : 0.18) : f.t.panel2
-        border.color: f.muted ? f.t.mute : (btnArea.containsMouse ? f.t.accent : f.t.border)
+        y: 187; anchors.horizontalCenter: parent.horizontalCenter
+        width: 54; height: 44; radius: 12
+        color: f.muted ? Qt.alpha(f.t.danger, 0.12) : f.t.navOn
         border.width: f.muted ? 1.5 : 1
-        gradient: f.t.metal && !f.muted ? btnGrad : null
-        Gradient { id: btnGrad; GradientStop { position: 0; color: "#55595f" } GradientStop { position: 1; color: "#2b2d31" } }
-        Icon { anchors.centerIn: parent; width: 26; height: 26; name: f.muted ? f.icon + "-off" : f.icon; color: f.muted ? f.t.mute : (f.selected ? f.t.text : f.t.dim) }
-        Rectangle { visible: f.t.metal; width: 6; height: 6; radius: 3; anchors.top: parent.top; anchors.right: parent.right; anchors.margins: 4
-            color: f.muted ? f.t.mute : f.t.accent }
+        border.color: f.muted ? f.t.danger : btnArea.containsMouse ? f.t.dim : f.t.border
+        EasyIcon { anchors.horizontalCenter: parent.horizontalCenter; y: 6; width: 18; height: 18; name: f.muted ? "mute" : f.icon === "you" ? "ear" : "stream"; color: f.muted ? f.t.danger : f.ink }
+        Txt { anchors.horizontalCenter: parent.horizontalCenter; y: 25; text: f.caption; font.pixelSize: 12; font.weight: Font.Bold; font.strikeout: f.muted; color: f.muted ? f.t.danger : f.t.text }
         MouseArea { id: btnArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: f.muteToggled() }
         Tip { objectName: f.objectName + ":tip"; area: btnArea; text: f.buttonTip }
         activeFocusOnTab: true
@@ -131,12 +102,7 @@ Item {
         Keys.onEnterPressed: f.muteToggled()
         Rectangle {
             visible: btn.activeFocus; anchors.fill: parent; anchors.margins: -3; radius: btn.radius + 3
-            color: "transparent"; border.width: 1; border.color: f.t.accent
+            color: "transparent"; border.width: 2; border.color: f.t.accent
         }
-    }
-    Txt {
-        visible: f.caption !== ""
-        anchors.top: btn.bottom; anchors.topMargin: 1; anchors.horizontalCenter: parent.horizontalCenter
-        text: f.caption; font.pixelSize: 10; color: f.muted ? f.t.mute : f.t.dim
     }
 }

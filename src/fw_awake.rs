@@ -48,7 +48,7 @@ impl KeepAwake {
 
     pub fn with_program(program: &Path, why: &str) -> KeepAwake {
         for what in ASKS {
-            let spawned = Command::new(program)
+            let spawned = crate::fw_darling::on_its_own(&mut Command::new(program))
                 .args([format!("--what={what}"), "--who=Lantern Audio".into(), format!("--why={why}"), "--mode=block".into(), "cat".into()])
                 .env_clear()
                 .env("PATH", "/usr/bin:/bin")

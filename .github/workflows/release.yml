@@ -40,6 +40,7 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: write   # only the last step uses it, to make the draft
+      pages: read
     env:
       # linuxdeploy and its Qt plugin, pinned to fixed releases and checked
       # against these SHA-256 sums before they run.
@@ -71,13 +72,26 @@ jobs:
           echo "notes=$notes" >> "$GITHUB_OUTPUT"
           echo "::notice::This build is for $tag${notes:+ with notes from $notes}"
 
+      # The .deb tells computers where updates come from once lantern.asc is
+      # here, so that place has to work first (packaging/apt/README.md).
+      - name: Is the package source ready?
+        if: github.ref_name == 'release'
+        env:
+          HAVE_KEY: ${{ secrets.APT_SIGNING_KEY != '' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -f packaging/apt/lantern.asc ] || exit 0
+          [ "$HAVE_KEY" = true ] || { echo "::error::Add the secret APT_SIGNING_KEY first"; exit 1; }
+          how=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type 2>/dev/null || true)
+          [ "$how" = workflow ] || { echo "::error::Set Settings, Pages, Source to GitHub Actions first"; exit 1; }
+
       - name: Install build tools
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config dpkg-dev file xvfb xauth lld \
+            build-essential pkg-config dpkg-dev file xvfb xauth lld nasm \
             qt6-base-dev qt6-base-dev-tools qmake6 qt6-declarative-dev \
-            qt6-wayland qt6-wayland-dev libpipewire-0.3-dev \
+            qt6-wayland qt6-wayland-dev libpipewire-0.3-dev libva-dev \
             libgl-dev libegl-dev libxkbcommon-dev \
             qml6-module-qtqml qml6-module-qtqml-models qml6-module-qtquick \
             qml6-module-qtquick-controls qml6-module-qtquick-templates \
@@ -116,6 +130,9 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: "1"
           QMAKE: qmake6
         run: |
+          # New pictures are only on the main branch once it's merged, so a
+          # rehearsal from another branch doesn't look for them.
+          if [ "$GITHUB_REF_NAME" != release ]; then export LDAI_NO_APPSTREAM=1; fi
           LINUXDEPLOY="$RUNNER_TEMP/tools/linuxdeploy" \
           LINUXDEPLOY_PLUGIN_QT="$RUNNER_TEMP/tools/linuxdeploy-plugin-qt" \
             sh packaging/appimage/build-appimage.sh "$RUNNER_TEMP/out"
@@ -136,6 +153,14 @@ jobs:
           rm -rf squashfs-root
           sha256sum Lantern_Audio-*-x86_64.AppImage lantern-audio_*_amd64.deb > SHA256SUMS
           cat SHA256SUMS
+
+      - name: Keep a rehearsal's files for a try
+        if: github.ref_name != 'release'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rehearsal
+          path: ${{ runner.temp }}/out
+          retention-days: 7
 
       - name: Make the draft release
         if: github.ref_name == 'release'

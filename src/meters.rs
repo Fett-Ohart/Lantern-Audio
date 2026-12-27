@@ -19,7 +19,8 @@ unsafe extern "C" {
 /// What one meter listens to.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Target {
-    /// A PipeWire node name; empty for no meter.
+    /// A PipeWire node name, or a node's serial (only digits: an app's sound);
+    /// empty for no meter.
     pub node: String,
     /// The node is an output (listen to what plays into it), not a mic.
     pub sink: bool,
@@ -256,5 +257,92 @@ mod tests {
             m.set(&[]);
             assert!(m.read().is_empty());
         }
+    }
+
+    /// Run by tests/pipewire_check.sh with a tone playing into Chat. A dozen
+    /// apps play into Game, and eight of them get a meter of their own, which
+    /// open and close again and again: the tone must come through without a
+    /// single gap, each meter must hear its own app, and an app moved to a
+    /// channel kept out of the desktop's sight must play there.
+    #[test]
+    #[ignore]
+    fn live_a_meter_for_each_of_many_apps() {
+        use std::process::{Child, Command, Stdio};
+        use std::time::{Duration, Instant};
+        // Hz and loudness of each app: one in three is silent.
+        let dir = std::env::temp_dir();
+        let mut apps: Vec<(String, f32, Child)> = Vec::new();
+        for i in 0..12u32 {
+            let loud: f32 = if i % 3 == 2 { 0.0 } else { 0.05 + 0.03 * i as f32 };
+            let wav = dir.join(format!("lantern-app{i}-{}.wav", std::process::id()));
+            let data: Vec<u8> = (0..48_000 * 70).flat_map(|n| ((f64::from(loud) * 32767.0 * (std::f64::consts::TAU * f64::from(n) * f64::from(200 + 50 * i) / 48000.0).sin()) as i16).to_le_bytes()).collect();
+            let mut f = b"RIFF".to_vec();
+            f.extend((36 + data.len() as u32).to_le_bytes());
+            f.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data");
+            f.extend((data.len() as u32).to_le_bytes());
+            f.extend(data);
+            std::fs::write(&wav, f).unwrap();
+            let name = format!("bars{i}");
+            let child = Command::new("pw-play").args(["--target", "lantern_audio.channel.game", "-P", &format!("{{ application.name = \"{name}\" node.name = \"{name}\" }}")]).arg(&wav).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("pw-play");
+            apps.push((name, loud, child));
+        }
+        // How deep the quietest 5 ms of the tone went, and how often it broke.
+        let mut chat = crate::link_audio::Capture::new("lantern_audio.channel.chat", true).expect("a capture of Chat");
+        let mut listen = |secs: u64, step: &mut dyn FnMut(Duration)| {
+            while chat.take_block().is_some() {}
+            let (from, mut blocks, mut gaps, mut usual) = (Instant::now(), 0u32, 0u32, 0.0f32);
+            while from.elapsed() < Duration::from_secs(secs) {
+                while let Some(b) = chat.take_block() {
+                    let peak = b.iter().map(|v| f32::from(*v).abs()).fold(0.0, f32::max);
+                    usual = usual.max(peak);
+                    blocks += 1;
+                    gaps += u32::from(peak < usual * 0.7);
+                }
+                step(from.elapsed());
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            (blocks, gaps, usual)
+        };
+        let _ = listen(3, &mut |_| ());
+        let plain = listen(8, &mut |_| ());
+        let dump = Command::new("pw-dump").output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+        let all: serde_json::Value = serde_json::from_str(&dump).unwrap_or_default();
+        let node = |name: &str| all.as_array().and_then(|a| a.iter().find(|o| o["info"]["props"]["node.name"] == name)).map(|o| (o["id"].as_u64().unwrap_or(0), o["info"]["props"]["object.serial"].as_u64().unwrap_or(0)));
+        let aims: Vec<Target> = apps[..8].iter().map(|(n, ..)| Target { node: node(n).expect("the app is there").1.to_string(), sink: false, awake: false }).collect();
+        let mut m = Meters::new().expect("PipeWire should be there");
+        let mut heard = [0.0f32; 8];
+        let mut open = false;
+        let with = listen(24, &mut |t| {
+            // Two seconds open, one closed, as when somebody changes pages.
+            let want = t.as_millis() % 3000 < 2000;
+            if want != open {
+                open = want;
+                m.set(if want { &aims } else { &[] });
+            }
+            for (h, v) in heard.iter_mut().zip(m.read()) {
+                *h = h.max(v);
+            }
+        });
+        println!("BARS without: {plain:?}, with: {with:?}, heard {heard:?}");
+        // Moved to a channel that's out of sight (a mix is made the same way).
+        let (id, _) = node("bars0").unwrap();
+        let _ = Command::new("pw-metadata").args([&id.to_string(), "target.object", "lantern_audio.mix.rec3", "Spa:String"]).output();
+        std::thread::sleep(Duration::from_secs(2));
+        let links = Command::new("pw-link").arg("-l").output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+        let moved = links.split("\nbars0:").skip(1).any(|l| l.lines().skip(1).take_while(|l| l.starts_with(' ')).any(|l| l.contains("lantern_audio.mix.rec3")));
+        for (_, _, c) in &mut apps {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        for i in 0..12 {
+            let _ = std::fs::remove_file(dir.join(format!("lantern-app{i}-{}.wav", std::process::id())));
+        }
+        assert!(plain.0 > 1000 && plain.2 > 1000.0, "BARS: the tone should be there to begin with");
+        for (h, (name, loud, _)) in heard.iter().zip(&apps) {
+            assert!((h - loud).abs() < 0.02, "BARS: {name} plays at {loud}, its meter says {h}");
+        }
+        assert!(with.1 <= plain.1, "BARS: gaps in the tone");
+        assert!(moved, "BARS: the app should play into a channel that's out of sight");
+        println!("BARS PASSED");
     }
 }

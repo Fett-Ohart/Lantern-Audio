@@ -13,6 +13,8 @@ Row {
     readonly property var spec: ({ id: DeviceHub.current_id, v: JSON.parse(DeviceHub.spec(vp.key)) }).v
     visible: ({ r: DeviceHub.revision, v: DeviceHub.has(vp.key) }).v
     spacing: 10
-    Txt { text: vp.spec.label || ""; font.pixelSize: 11; color: vp.t.dim; anchors.verticalCenter: parent.verticalCenter }
+    Txt { text: vp.spec.label || ""; font.pixelSize: 12; color: vp.t.dim; anchors.verticalCenter: parent.verticalCenter }
     KeyDrop { key: vp.key; width: 130 }
+    Info { name: "view:" + vp.key; anchors.verticalCenter: parent.verticalCenter
+        text: qsTr("Each view has settings of its own. A profile keeps the ones of the view it's in. The other view's stay in the mic, the same for every profile.") }
 }

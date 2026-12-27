@@ -49,7 +49,7 @@ const TRACE: &str = "darling-prefix/private/var/tmp/lantern-look.log";
 const MOST_LINES: usize = 600;
 
 /// The helper kit from a file here; Beacn's app from Beacn's download.
-struct LocalKit(PathBuf);
+pub(crate) struct LocalKit(pub(crate) PathBuf);
 
 impl Fetcher for LocalKit {
     fn fetch(&self, what: &Download, to: &Path, progress: &dyn Fn(f64), cancelled: &dyn Fn() -> bool) -> Result<(), Option<Fail>> {
@@ -100,7 +100,7 @@ impl fw_update::Driver for LookDriver {
 }
 
 /// Is this really the kit that can't change anything?
-fn look_only(kit: &Path) -> bool {
+pub(crate) fn look_only(kit: &Path) -> bool {
     kit.join(LOOK_ONLY).is_file()
         && USB_PARTS.iter().all(|p| std::fs::read(kit.join(p)).is_ok_and(|b| b.windows(LOOK_MARK.len()).any(|w| w == LOOK_MARK)))
 }

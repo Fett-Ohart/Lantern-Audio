@@ -18,6 +18,7 @@ Item {
     readonly property var t: Theme.c
     readonly property bool maximized: win !== undefined && win !== null && win.visibility === Window.Maximized
     height: 34
+    property real textLeft: 16      // where the window's name may start
 
     // Moving the window: the desktop does the actual move, so it snaps and
     // tiles like any other window.
@@ -33,7 +34,7 @@ Item {
 
     Txt {
         objectName: "titletext"
-        anchors.left: parent.left; anchors.leftMargin: 16
+        x: bar.textLeft; width: Math.max(0, buttons.x - x - 12); elide: Text.ElideRight
         anchors.verticalCenter: parent.verticalCenter
         text: bar.win ? bar.win.title : ""
         font.pixelSize: 12
@@ -41,6 +42,7 @@ Item {
     }
 
     Row {
+        id: buttons
         anchors.right: parent.right
         anchors.top: parent.top
         WinButton { objectName: "tb:min"; kind: "min"; tip: qsTr("Minimize"); onClicked: bar.minimizeClicked() }
@@ -55,11 +57,11 @@ Item {
         readonly property MouseArea hover: area
         property bool danger: false
         signal clicked()
-        width: 46; height: bar.height
+        width: 46; height: 34
         color: area.containsMouse
-               ? (danger ? bar.t.closeBg : Qt.alpha(bar.t.text, area.pressed ? 0.16 : 0.09))
+               ? (danger ? "#d9363e" : Qt.alpha(bar.t.text, area.pressed ? 0.16 : 0.09))
                : "transparent"
-        readonly property color ink: area.containsMouse && danger ? bar.t.closeInk : (area.containsMouse ? bar.t.text : bar.t.dim)
+        readonly property color ink: area.containsMouse && danger ? "#ffffff" : (area.containsMouse ? bar.t.text : bar.t.dim)
         Accessible.role: Accessible.Button
         Accessible.name: tip
         Accessible.onPressAction: b.clicked()

@@ -14,7 +14,7 @@
       Lantern Audio is a free, unofficial native Linux app for Beacn Mic,
       Studio, Mix and Mix Create. It has a mixer with your mix and a stream
       mix, mic and headphone settings, lighting, profiles, and Lantern Link
-      for sending sound between your own PCs.
+      for sending sound, video and files between your own PCs.
     </p>
     <p>
       Lantern Audio is an independent project. It is not made by, approved
@@ -26,8 +26,8 @@
   <url type="bugtracker">https://github.com/Fett-Ohart/Lantern-Audio/issues</url>
   <screenshots>
     <screenshot type="default">
-      <caption>The mixer, with your mix and the stream mix</caption>
-      <image>https://raw.githubusercontent.com/Fett-Ohart/Lantern-Audio/main/docs/images/screenshots/mixer.png</image>
+      <caption>The Simple view: a lantern for every kind of sound</caption>
+      <image>https://raw.githubusercontent.com/Fett-Ohart/Lantern-Audio/main/docs/images/screenshots/simple-sound.png</image>
     </screenshot>
     <screenshot>
       <caption>Mic settings</caption>
@@ -38,12 +38,12 @@
       <image>https://raw.githubusercontent.com/Fett-Ohart/Lantern-Audio/main/docs/images/screenshots/headphones.png</image>
     </screenshot>
     <screenshot>
-      <caption>Choosing which channels go to which mix</caption>
-      <image>https://raw.githubusercontent.com/Fett-Ohart/Lantern-Audio/main/docs/images/screenshots/routing.png</image>
+      <caption>Choosing who hears what</caption>
+      <image>https://raw.githubusercontent.com/Fett-Ohart/Lantern-Audio/main/docs/images/screenshots/who-hears-what.png</image>
     </screenshot>
     <screenshot>
-      <caption>Lantern Link, for sending sound between your own PCs</caption>
-      <image>https://raw.githubusercontent.com/Fett-Ohart/Lantern-Audio/main/docs/images/screenshots/link-home.png</image>
+      <caption>The mixer, with your mix and the stream mix</caption>
+      <image>https://raw.githubusercontent.com/Fett-Ohart/Lantern-Audio/main/docs/images/screenshots/mixer.png</image>
     </screenshot>
     <screenshot>
       <caption>Your Beacn gear on the Devices page</caption>
@@ -56,6 +56,16 @@
     <modalias>usb:v33AEp*</modalias>
   </provides>
   <releases>
+    <release version="1.0.0" date="2026-12-27">
+      <description>
+        <p>
+          A whole new look: Simple for turning things up and down, and
+          everything else one press away. One choice for how everything
+          sounds to you, a 30-second mic check, keys for muting your mic,
+          and Lantern Link shows screens and cameras and sends files.
+        </p>
+      </description>
+    </release>
     <release version="0.9.0" date="2026-12-26">
       <description>
         <p>

@@ -55,9 +55,75 @@ use std::time::{Duration, Instant};
 /// leaves devices alone meanwhile, so the two never fight over one.
 pub static UPDATING: AtomicBool = AtomicBool::new(false);
 
+/// An update of an earlier start of Lantern (which crashed, or was ended by
+/// force) is still running by itself.
+static LEFT_RUNNING: AtomicBool = AtomicBool::new(false);
+
 /// True while an update has a device. See [`UPDATING`].
 pub fn updating() -> bool {
-    UPDATING.load(Ordering::SeqCst)
+    UPDATING.load(Ordering::SeqCst) || left_running()
+}
+
+pub fn left_running() -> bool {
+    LEFT_RUNNING.load(Ordering::SeqCst)
+}
+
+/// Call before anything opens a device. Beacn's app goes on when Lantern
+/// ends, and it may be writing firmware: devices are left alone until it's
+/// over.
+pub fn look_for_left_running() {
+    let prefix = cache_dir().join("lantern-audio/firmware-update/darling-prefix");
+    if !prefix.exists() || crate::fw_darling::session_processes(&prefix).is_empty() {
+        sweep(&cache_dir());
+        return;
+    }
+    log::warn!("a firmware update from before is still running, so devices are left alone");
+    LEFT_RUNNING.store(true, Ordering::SeqCst);
+    let _ = std::thread::Builder::new().name("lantern-old-update".into()).spawn(move || {
+        while !crate::fw_darling::session_processes(&prefix).is_empty() {
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        log::info!("the firmware update from before has ended");
+        sweep(&cache_dir());
+        LEFT_RUNNING.store(false, Ordering::SeqCst);
+    });
+}
+
+/// Delete what an update left behind that never got to clean up, because
+/// Lantern or the computer was stopped in the middle. It's put aside first, so
+/// a new update can start meanwhile.
+fn sweep(cache: &Path) {
+    let old = cache.join("lantern-audio/old-firmware-update");
+    let gone = |p: &Path| match fs::symlink_metadata(p) {
+        Ok(m) if m.is_dir() => fs::remove_dir_all(p),
+        Ok(_) => fs::remove_file(p),
+        Err(_) => Ok(()),
+    };
+    let work = cache.join("lantern-audio/firmware-update");
+    if fs::symlink_metadata(&old).is_err() && fs::symlink_metadata(&work).is_err() {
+        return;
+    }
+    if let Err(e) = gone(&old).and_then(|_| if fs::symlink_metadata(&work).is_ok() { fs::rename(&work, &old) } else { Ok(()) }) {
+        log::warn!("couldn't clear what an old update left behind: {e}");
+        return;
+    }
+    let clear = move || match gone(&old) {
+        Ok(()) => log::info!("cleared what an old update left behind"),
+        Err(e) => log::warn!("couldn't clear what an old update left behind: {e}"),
+    };
+    if cfg!(test) {
+        clear();
+    } else {
+        let _ = std::thread::Builder::new().name("lantern-old-update".into()).spawn(clear);
+    }
+}
+
+/// For the window's stop signals: 1 while firmware may be being written.
+static WRITING: AtomicBool = AtomicBool::new(false);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn lantern_firmware_writing() -> bool {
+    WRITING.load(Ordering::SeqCst)
 }
 
 /// The steps, in order, each with the words the window shows.
@@ -176,6 +242,13 @@ pub enum Fail {
     BackupNotBack,
     /// Something went wrong after Beacn's app had started writing.
     Interrupted(String),
+    /// Beacn's app showed something Lantern doesn't know, before anything
+    /// was written.
+    Changed,
+    /// The same, while the PC was so busy that this may be why.
+    BusyPc,
+    /// Other Beacn devices are plugged in too.
+    OthersIn,
 }
 
 impl Fail {
@@ -196,6 +269,9 @@ impl Fail {
             Fail::WrongFile(_) => format!("{WRONG_FILE} Nothing was changed."),
             Fail::TwoAtOnce => format!("You have two of the {device} plugged in. Unplug the one you don't want to update, then try again. Nothing was changed."),
             Fail::Busy => "Another firmware job is running. Wait for it to finish, then try again. Nothing was changed.".into(),
+            Fail::Changed => format!("Lantern Audio stopped, because it can't go on safely: Beacn's app didn't show what it expected. Maybe Beacn has changed its update. Nothing was changed on your {device}."),
+            Fail::BusyPc => format!("Your PC was very busy, so Beacn's app didn't show what Lantern Audio expected in time, and Lantern Audio stopped to be safe. Nothing was changed on your {device}. Close other programs, then start the update again."),
+            Fail::OthersIn => format!("Unplug your other Beacn gear first, so that only your {device} is plugged in. Beacn's app changes the settings of everything it finds. Then try again. Nothing was changed."),
             Fail::Unplugged => format!("Your {device} was unplugged, so the update stopped. Nothing was changed. Plug it back in and try again."),
             Fail::WrongModel => "Lantern Audio can't update this device, so it didn't start. Nothing was changed.".into(),
             Fail::TooOld => "Firmware updates need a newer version of Linux, from 2024 or later, such as Linux Mint 22 or Ubuntu 24.04. Nothing was changed.".into(),
@@ -302,13 +378,18 @@ pub const BEACN_MAC_INSTALLER: Download = Download {
     sha256: Some("708f1c30029ad23a5869e75c2fbd787cf29c6cb1373f4b2b766a5f8a0fdb4cdf"),
 };
 
-/// Our helper kit. Not published yet: until it is, the button says updates
-/// aren't ready and changes nothing.
-/// BEFORE THIS IS SET: check that an installer the person gives (or a
-/// download) really is Beacn's, by its signature or a list of known
-/// SHA-256s. `check_beacn_app` only reads the names inside, which anyone can
-/// copy, and what's in the installer is then run as this user.
-pub const HELPER_KIT: Option<Download> = None;
+/// Our helper kit: Darling and a hidden screen, with their licences and
+/// where the source is beside it on that release page.
+/// The installer, downloaded or given by the person, has to match
+/// `BEACN_MAC_INSTALLER`'s fingerprint, because it is run as this user.
+/// One whole update on a real Beacn Mix came before this was set
+/// (December 26, 2026).
+pub const HELPER_KIT: Option<Download> = Some(Download {
+    url: "https://github.com/Fett-Ohart/Lantern-Audio/releases/download/helper-1/lantern-helper-1.cpio.gz",
+    min_size: 100 << 20,
+    max_size: 200 << 20,
+    sha256: Some("36354cabff4299da86dd2bdce96a8663c47ae8bf6b8c30684ec7366cb3f545f6"),
+});
 
 /// Fetches a download into a file.
 pub trait Fetcher: Send {
@@ -575,6 +656,29 @@ pub enum DriverEnd {
     Updated,
     /// Beacn's app had nothing newer.
     UpToDate,
+    /// It said the update failed, and the person left it at that.
+    Stopped,
+}
+
+/// What Beacn's app says went wrong while it was updating.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trouble {
+    /// It failed, and the device has to be plugged in again.
+    Failed,
+    /// It can try again.
+    Ready,
+    /// It could, but the device isn't in, or not alone.
+    Plug,
+}
+
+impl Trouble {
+    pub fn key(self) -> &'static str {
+        match self {
+            Trouble::Failed => "failed",
+            Trouble::Ready => "ready",
+            Trouble::Plug => "plug",
+        }
+    }
 }
 
 /// What a driver tells the window as it goes.
@@ -587,6 +691,31 @@ pub trait Progress {
     fn kept_log(&self, _at: &Path) {}
     /// Where the backup made first was saved.
     fn backed_up(&self, _at: &Path) {}
+    /// Whether the person wants to look at Beacn's app right now.
+    fn wants_look(&self) -> bool {
+        false
+    }
+    /// Lantern opened (true) or closed that window by itself.
+    fn showing(&self, _on: bool) {}
+    /// By hand: time to ask whether Beacn's app says that it's done, and
+    /// whether the person said so.
+    fn asks_done(&self) {}
+    fn says_done(&self) -> bool {
+        false
+    }
+    /// Beacn's app says the update failed, or None again once it goes on.
+    /// Either way, questions and answers from before don't count any more.
+    fn trouble(&self, _what: Option<Trouble>) {}
+    /// After it failed, the person wants to stop there.
+    fn says_stop(&self) -> bool {
+        false
+    }
+    /// The person wants it to try again. True once for each time they say so.
+    fn says_again(&self) -> bool {
+        false
+    }
+    /// The hidden screen (a PNG) when Lantern had to stop.
+    fn last_picture(&self, _png: &[u8]) {}
 }
 
 /// Runs Beacn's app in the helper and has it update the device.
@@ -600,6 +729,8 @@ pub trait Driver: Send {
 pub struct PretendDriver {
     pub new_firmware: Option<String>,
     pub fail: Option<Fail>,
+    /// Beacn's app says "failed" first and offers to try again.
+    pub trouble: bool,
     pub seen: Arc<std::sync::Mutex<Option<(String, String)>>>,
     pub step_time: Duration,
 }
@@ -617,6 +748,20 @@ impl Driver for PretendDriver {
             }
             ui.progress(Some(i as f64 / 5.0));
             std::thread::sleep(self.step_time);
+        }
+        if self.trouble {
+            // Beacn's app says it failed; then it's tried again, or not.
+            ui.step(Step::Update);
+            ui.trouble(Some(Trouble::Failed));
+            std::thread::sleep(self.step_time * 5);
+            ui.trouble(Some(Trouble::Ready));
+            while !ui.says_again() {
+                if ui.says_stop() {
+                    return Ok(DriverEnd::Updated);
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            ui.trouble(None);
         }
         if let Some(f) = self.fail.clone() {
             return Err(Some(f));
@@ -675,6 +820,7 @@ impl Progress for Watch<'_> {
         }
         if step == Step::Update {
             self.writing.store(true, Ordering::SeqCst);
+            WRITING.store(true, Ordering::SeqCst);
         }
         self.ui.step(step);
     }
@@ -686,6 +832,30 @@ impl Progress for Watch<'_> {
             return true;
         }
         !self.writing.load(Ordering::SeqCst) && self.ui.cancelled()
+    }
+    fn wants_look(&self) -> bool {
+        self.ui.wants_look()
+    }
+    fn showing(&self, on: bool) {
+        self.ui.showing(on);
+    }
+    fn asks_done(&self) {
+        self.ui.asks_done();
+    }
+    fn says_done(&self) -> bool {
+        self.ui.says_done()
+    }
+    fn trouble(&self, what: Option<Trouble>) {
+        self.ui.trouble(what);
+    }
+    fn says_again(&self) -> bool {
+        self.ui.says_again()
+    }
+    fn says_stop(&self) -> bool {
+        self.ui.says_stop()
+    }
+    fn last_picture(&self, png: &[u8]) {
+        self.ui.last_picture(png);
     }
 }
 
@@ -956,6 +1126,7 @@ impl Holding {
 
 impl Drop for Holding {
     fn drop(&mut self) {
+        WRITING.store(false, Ordering::SeqCst);
         self.0.store(false, Ordering::SeqCst);
     }
 }
@@ -1283,6 +1454,8 @@ fn run_in(job: Job, work: &Path, ui: &dyn Progress, serials: &mut Vec<String>) -
         return Outcome::UpToDate;
     }
     drop(_holding);
+    // Nothing new is expected then, only a look at what it has now.
+    let back_within = if end == DriverEnd::Stopped { back_within.min(Duration::from_secs(20)) } else { back_within };
 
     ui.step(Step::Check);
     ui.progress(None);
@@ -1389,7 +1562,7 @@ mod tests {
             installer,
             own_installer: None,
             fetcher: Box::new(fetcher),
-            driver: Box::new(PretendDriver { new_firmware: new.map(String::from), fail, seen: seen.clone(), step_time: Duration::ZERO }),
+            driver: Box::new(PretendDriver { new_firmware: new.map(String::from), fail, trouble: false, seen: seen.clone(), step_time: Duration::ZERO }),
             seen: Box::new(PretendSeen { seen }),
             backup: BeforeUpdate::Skip(SkipBackup::for_tests()),
             back_within: Duration::from_millis(300),
@@ -1563,6 +1736,26 @@ mod tests {
     }
 
     #[test]
+    fn what_a_killed_update_left_is_cleared_and_links_not_followed() {
+        let cache = tmp("sweep");
+        sweep(&cache);
+        let work = WorkDir::fresh(&cache).unwrap();
+        fs::write(work.path.join("installer.pkg"), "x").unwrap();
+        // Killed: nothing is dropped.
+        std::mem::forget(work);
+        fs::create_dir_all(cache.join("lantern-audio/old-firmware-update/from/before")).unwrap();
+        sweep(&cache);
+        assert_eq!(fs::read_dir(cache.join("lantern-audio")).unwrap().count(), 0);
+        fs::create_dir(cache.join("theirs")).unwrap();
+        fs::write(cache.join("theirs/keep"), "x").unwrap();
+        std::os::unix::fs::symlink(cache.join("theirs"), cache.join("lantern-audio/firmware-update")).unwrap();
+        sweep(&cache);
+        assert_eq!(fs::read_dir(cache.join("lantern-audio")).unwrap().count(), 0);
+        assert!(cache.join("theirs/keep").exists());
+        fs::remove_dir_all(&cache).unwrap();
+    }
+
+    #[test]
     fn without_a_published_helper_nothing_is_downloaded() {
         let cache = tmp("nokit");
         let mut j = job(&cache, Some("2"), None);
@@ -1571,7 +1764,9 @@ mod tests {
         let ui = Recorder::default();
         assert_eq!(run(j, &ui), Outcome::Failed(Fail::HelperNotReady));
         assert_eq!(ui.steps.lock().unwrap().clone(), vec![Step::Ready, Step::Clean]);
-        assert!(HELPER_KIT.is_none(), "publishing the helper is the project owner's decision");
+        let ours = HELPER_KIT.unwrap();
+        assert!(ours.sha256.is_some_and(|s| s.len() == 64), "only that very file is run");
+        assert!(ours.url.starts_with("https://github.com/Fett-Ohart/Lantern-Audio/releases/download/"));
         fs::remove_dir_all(&cache).unwrap();
     }
 
@@ -1800,7 +1995,7 @@ mod tests {
         let ui = Recorder::default();
         let mut j = job(&cache, Some("2"), None);
         let seen = Arc::new(Mutex::new(None));
-        j.driver = Box::new(PretendDriver { new_firmware: Some("2".into()), fail: None, seen: seen.clone(), step_time: Duration::ZERO });
+        j.driver = Box::new(PretendDriver { new_firmware: Some("2".into()), fail: None, trouble: false, seen: seen.clone(), step_time: Duration::ZERO });
         j.seen = Box::new(TwoNow(PretendSeen { seen: seen.clone() }));
         let out = run(j, &ui);
         failed_safely(&cache, &ui, &out, Fail::TwoAtOnce);
@@ -1815,7 +2010,7 @@ mod tests {
             let ui = Recorder::default();
             let mut j = job(&cache, Some("2"), None);
             let seen = Arc::new(Mutex::new(None));
-            j.driver = Box::new(PretendDriver { new_firmware: Some("2".into()), fail: None, seen: seen.clone(), step_time: Duration::ZERO });
+            j.driver = Box::new(PretendDriver { new_firmware: Some("2".into()), fail: None, trouble: false, seen: seen.clone(), step_time: Duration::ZERO });
             j.seen = Box::new(GoneAfter { looks: Default::default(), after, inner: PretendSeen { seen: seen.clone() } });
             let out = run(j, &ui);
             failed_safely(&cache, &ui, &out, Fail::Unplugged);

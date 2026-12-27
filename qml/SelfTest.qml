@@ -103,6 +103,14 @@ Item {
         return null
     }
     function find(name) { return findIn(root, name) }
+    // Lantern Link's video: the pretend second PC, one of its card's parts,
+    // and the window with what it shows.
+    function pc() { return JSON.parse(LinkHub.live_json).pcs.find((p) => p.name === "Streaming PC (pretend)") }
+    function vid(part) { return findIn(root, "video:" + pc().id + ":" + part) }
+    function file(part) { return findIn(root, "files:" + pc().id + ":" + part) }
+    // Time for a card to settle: a press right after it changed is ignored.
+    function pause(ms) { var from = 0; waitFor("(a moment)", function () { if (!from) from = Date.now(); return Date.now() - from >= ms }) }
+    function videoWindow() { var w = findIn(win.contentItem, "linkvideo").windows; return w.count > 0 ? w.objectAt(0) : null }
     // The page item currently shown (one of the area's children).
     function pageItem(n) { return find("area").children[n] }
     function shown(item) {
@@ -123,20 +131,8 @@ Item {
         return 0.2126 * ch(k.r) + 0.7152 * ch(k.g) + 0.0722 * ch(k.b)
     }
     function contrast(a, b) { var x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) }
-    // Every surface text sits on in a style: window, rail, cards (Console's
-    // metal ones too), insets and wells in cards, popups.
-    function surfaces(c) {
-        var out = { bg: c.bg, bg2: c.bg2, rail: c.rail }
-        var cards = c.metal ? ["#44484e", "#3a3d42", "#2e3034", "#26282b", c.panel] : [over(c.panel, c.bg), over(c.panel, c.bg2)]
-        for (var i = 0; i < cards.length; i++) {
-            out["card" + i] = cards[i]
-            out["inset in card" + i] = over(c.panel2, cards[i])
-            out["well in card" + i] = over(c.well, cards[i])
-        }
-        out["inset on bg"] = over(c.panel2, c.bg); out["inset on bg2"] = over(c.panel2, c.bg2)
-        out.popup = c.light ? over(c.panel, c.bg) : (c.glow ? "#1a1f45" : c.bg2)
-        return out
-    }
+    // Every surface text sits on in a style.
+    function surfaces(c) { return { window: c.bg, rail: c.rail, card: c.panel, inset: c.panel2, well: c.well, button: c.navOn, popup: c.popup } }
     property string pairCode: ""
     property string wrongCode: ""
     function step(name, fn) { steps.push({ name: name, fn: fn }) }
@@ -152,6 +148,8 @@ Item {
     }
     function link() { return LinkHub.state_json ? JSON.parse(LinkHub.state_json) : ({ running: false }) }
     function wait() { step("", function () {}) }
+    // Something in the window for adding a channel.
+    function popped(name) { return findIn(pageItem(0).adding.contentItem, name) }
     // Press a device's Update firmware button, tick I understand in the
     // consent window and press Continue.
     function fwConsentAndGo(id) {
@@ -175,7 +173,8 @@ Item {
     }
 
     Timer { id: tick; interval: 70; onTriggered: st.runNext() }
-    Timer { interval: 255000; running: true; onTriggered: { st.check("finished in time", false, "the self-test took over 4 minutes and 15 seconds"); st.finish() } }
+    EasyChecks { id: easyChecks; st: st }
+    Timer { interval: 290000; running: true; onTriggered: { st.check("finished in time", false, "the self-test took over 4 minutes and 50 seconds"); st.finish() } }
 
     function runNext() {
         if (next >= steps.length) { finish(); return }
@@ -284,10 +283,15 @@ Item {
             check("the swap button swaps them back", MixState.demoListen === 0)
         })
         step("which channels are on the knobs", function () {
-            find("deckdown:0").clicked()
-            check("a channel can be moved down", MixState.deck[0] === 1 && MixState.deck[1] === 0, JSON.stringify(MixState.deck))
+            const first = MixState.deck.slice(0, 2)
+            find("deckdown:" + first[0]).clicked()
+            check("a channel can be moved down", MixState.deck[0] === first[1] && MixState.deck[1] === first[0], JSON.stringify(MixState.deck))
             find("deckon:0").toggled(false)
             check("a channel can be taken off the knobs", MixState.deck.indexOf(0) < 0, JSON.stringify(MixState.deck))
+            const was = MixState.deck, locks = MixState.deckLock
+            find("deckrow").clicked()
+            check("and all go back to the Mixer page's order", MixState.deckAsRow && MixState.knobs.slice(0, MixState.shown.length).join() === MixState.shown.join() && !find("deckrow").enabled, MixState.knobs)
+            MixState.deck = was; MixState.deckLock = locks
         })
         // The deck hears about it at the end of the turn, all changes at once.
         step("locked channels", function () {
@@ -404,6 +408,8 @@ Item {
             wait()
             step("page " + p + " with only a Mix", function () {
                 check("page " + p + " opens with only a Mix", win.page === p && shown(pageItem(p)) && DeviceHub.current_kind === "mix")
+                if (p === 1)
+                    check("a real Mix isn't called experimental", shown(find("mixpanel")) && !shown(find("mixexperimental")))
             })
             shot("only-mix-page" + p)
             step("", function () { DeviceHub.sim_unplug(st.simMix) })
@@ -427,6 +433,7 @@ Item {
     }
     property real levelBefore: 0
     property var setupBefore: []
+    property string orderNow: ""
     property string recFolder: ""
 
     // ---- the checks -----------------------------------------------------
@@ -451,12 +458,17 @@ Item {
     function langSteps() {
         var pages = ["mixer", "devices", "channel", "mic", "headphones", "routing", "settings", "link"]
         pages.forEach(function (name, i) {
-            step("", function () { win.page = i })
+            step("", function () { win.showView(true); win.page = i })
             wait(); wait()
             langLook(name)
             shot("lang-" + name)
         })
-        step("", function () { win.page = 0; pageItem(0).tab = 1 })
+        for (var e = 0; e < 4; e++) (function (p) {
+            step("", function () { win.showView(false); win.easyPage = p })
+            wait(); wait()
+            langLook("simple " + p); shot("lang-simple-" + p)
+        })(e)
+        step("", function () { win.showView(true); win.page = 0 })
         wait(); langLook("mixer routing")
         step("", function () { win.page = 3; pageItem(3).tab = 1 })
         wait(); langLook("mic lighting")
@@ -465,7 +477,56 @@ Item {
         step("the translation is in use", function () { check("the translation is in use", find("tour:title").text.indexOf("\u27e6") === 0, find("tour:title").text) })
     }
 
+    // Ending Lantern Audio while another PC's video is open here: tests/
+    // window.rs looks that the program is really gone. `how` is "close" (the
+    // window's X) or "quit" (the tray's Quit).
+    function endingSteps(how) {
+        // (The question is pressed on the pretend desktop, tests/message_check.py.)
+        step("", function () { win.setDemo(false); diagnostics.ask("Stream PC wants to send you \"b.jpg\"", "Yes or <i>no</i>?"); LinkHub.live_start(); LinkHub.live_test_partner(true) })
+        waitFor("the other PC is found", function () { LinkHub.live_refresh(); return pc() !== undefined })
+        step("", function () { st.pairCode = LinkHub.live_test_partner_asks() })
+        waitFor("it asks to pair", function () { LinkHub.live_refresh(); return pc().state === "waiting" })
+        step("", function () { LinkHub.live_enter_code(pc().id, st.pairCode) })
+        waitFor("the two pair", function () { LinkHub.live_refresh(); return pc().state === "paired" && pc().here && pc().video.can === true }, function () { return LinkHub.live_json })
+        step("", function () { LinkHub.live_set_way(pc().id, "both"); LinkHub.live_test_partner_video("window") })
+        waitFor("it shows a window", function () { LinkHub.live_refresh(); return pc().video.offered === "window" }, function () { return LinkHub.live_json })
+        step("", function () { LinkHub.live_video_watch(pc().id, true) })
+        waitFor("its picture is open here", function () { LinkHub.live_refresh(); return videoWindow() !== null && videoWindow().visible && videoWindow().pictureW > 0 }, function () { return LinkHub.live_json }, 100)
+        step("", function () {
+            // How it arrives is looked at by tests/message_check.py.
+            say("SELFTEST PAGE " + (win.simple ? "simple " + win.easyPage : win.page))
+            diagnostics.ask("Stream PC wants to send you \"c.jpg\"", "Yes?")
+            diagnostics.tell("Stream PC wants to send you \"a photo & more.jpg\"", "In \"Tom & <b>Jerry</b>\".")
+            settings.close_action = "quit"
+            say("SELFTEST ENDING " + how)
+            if (how === "close") win.close(); else win.quitApp()
+            return "wait"
+        })
+    }
+
     function start() {
+        // A new person has four channels. The rest of the checks need all nine.
+        step("a new person starts small", function () {
+            check("a new person's mixer has four channels", MixState.shown.join() === "0,6,1,5" && MixState.knobs.join() === "0,6,1,5", MixState.shown + " / " + MixState.knobs)
+            check("and room for more", MixState.spare === 5)
+            // Off for the rest, which adds channels and moves apps by hand.
+            check("new apps are sorted from the start", SoundHub.sort_apps); SoundHub.set_sort_apps_by_user(false)
+            MixState.gone = MixState.gone.map((g, i) => g && i !== 3); MixState.hidden = MixState.hidden.map((h, i) => i === 3)
+            check("a hidden one isn't in the row but still there", MixState.shown.length === 4 && MixState.here.indexOf(3) > 0 && MixState.places.some((p) => p.i === 3) && !shown(find("strip:3")), MixState.shown)
+            check("what's saved says so", MixState.snapshot().hidden[3] === true)
+            { const was = MixState.deck.slice(), row = MixState.order.slice()
+              MixState.deck = MixState.shown.concat([3]); MixState.placeChannel(5, 1); check("the knobs go along with one hidden", MixState.knobs.filter((c) => c !== 3).join() === MixState.shown.join(), MixState.knobs + " " + MixState.shown)
+              MixState.order = row; MixState.deck = was }
+            MixState.keepBasics(); check("the basic ones leave it alone", MixState.hidden[3] && !MixState.gone[3])
+            MixState.show(3); check("and it can be shown", MixState.shown.indexOf(3) > 0, MixState.shown)
+            MixState.gone = MixState.gone.map(() => false)
+            MixState.order = [0, 6, 1, 2, 3, 4, 5, 7, 8]
+            MixState.deck = [0, 1, 2, 3, 4, 5, 6, 7, 8]
+        })
+        wait()
+        if (diagnostics.ending !== "") { steps = []; endingSteps(diagnostics.ending); tick.start(); return }
+        if (diagnostics.simple_check) { easyChecks.add(); tick.start(); return }
+        // Everything below is about the Advanced view.
         if (diagnostics.lang_check) { langSteps(); tick.start(); return }
         // Starting point
         step("starts with pretend devices", function () {
@@ -473,8 +534,17 @@ Item {
             check("starts in demo mode with three pretend devices", d.length === 3 && settings.demo, JSON.stringify(d.map((x) => x.kind)))
             check("every pretend device is marked as pretend", d.every((x) => x.demo === true))
             check("a Mic is picked first", DeviceHub.current_kind === "mic", DeviceHub.current_kind)
-            check("starts on the Mixer in Midnight", win.page === 0 && Theme.name === "midnight")
+            check("a new person starts in Simple, on Sound, in the Lantern style", win.simple && win.easyPage === 0 && Theme.name === "lantern" && shown(find("easysoundpage")))
+            win.showView(true)
+            check("Advanced starts on the Mixer", win.page === 0 && shown(pageItem(0)) && !shown(find("easysoundpage")))
+            Theme.name = "midnight"
             check("window is showing", win.visible)
+        })
+        step("the tray's mute", function () {
+            var was = DeviceHub.real_mic_mute, m = JSON.stringify(MixState.snapshot())
+            check("the tray offers to mute the mic", win.trayMicText === "Mute my mic" && !win.trayMicMuted, win.trayMicText)
+            win.trayMuteMic(); check("and to unmute it", win.trayMicText === "Unmute my mic" && win.trayMicMuted && win.trayTip !== "")
+            win.trayMuteMic(); check("and back, all as before", win.trayMicText === "Mute my mic" && DeviceHub.real_mic_mute === was && JSON.stringify(MixState.snapshot()) === m)
         })
 
         // Text is easy to read in every style: 4.5:1 or more on every surface.
@@ -488,7 +558,6 @@ Item {
                 }
                 check(name + ": text on an accent button reaches 4.5:1", st.contrast(c.onAccent, c.accent) >= 4.5)
             }
-            check("Daylight's dim text is the darker grey", Theme.styles.daylight.dim === "#4a5767", Theme.styles.daylight.dim)
         })
 
         // Every page in every style, with screenshots
@@ -509,7 +578,7 @@ Item {
                             wait(); wait()
                             step("lighting tab in " + style, function () {
                                 check(style + ": light ring preview shows", shown(find("lightring")))
-                                // Console's capitals made the longer knob titles too wide to fit.
+                                // A longer title mustn't be cut.
                                 var cut = ["light.brightness", "light.speed", "light.meter_sensitivity", "light.sleep_brightness"]
                                     .filter(function (k) { return findIn(find("knob:" + k), "knobtitle").truncated })
                                 check(style + ": light knob titles fit", cut.length === 0, cut.join(", "))
@@ -832,38 +901,40 @@ Item {
         step("", function () { win.width = st.sizeBefore[0]; win.height = st.sizeBefore[1] })
         wait()
 
-        // Routing shared between the Routing page and the mixer
+        // Routing shared between Who hears what and the mixer
         step("", function () { win.page = 5 })
         wait()
         step("routing", function () {
             var before = MixState.routed(2, 3)
             var cell = findIn(st.pageItem(5), "route:2:3")
             cell.flip()
-            check("ticking a box on the Routing page changes the route", MixState.routed(2, 3) === !before)
+            check("ticking a box on Who hears what changes the route", MixState.routed(2, 3) === !before)
             var mixCell = findIn(find("mixerrouting"), "route:2:3")
             check("the mixer's routing grid shows the same tick", mixCell.active === !before)
             mixCell.flip()
-            check("unticking under the mixer shows on the Routing page", cell.active === before)
+            check("unticking under the mixer shows on Who hears what", cell.active === before)
+            var map = find("whohears")
+            check("Who hears what opens as a map", shown(find("whomap")) && !shown(find("whoboxes")))
+            find("whochan:3").go()
+            check("pressing a channel picks it", map.chan === 3 && find("whochan:3").Accessible.checked && !find("whochan:5").Accessible.checked)
+            var had = MixState.routed(2, 3), voice = find("who:2")
+            voice.flip()
+            check("pressing who should hear it switches just that", MixState.routed(2, 3) === !had && voice.on === !had && cell.active === !had)
+            voice.Keys.spacePressed(null)
+            check("Space on it switches it back", MixState.routed(2, 3) === had && voice.Accessible.checked === had)
+            check("a channel says who hears it", find("whochan:3").Accessible.description.indexOf(MixState.whoNames[0]) > 0, find("whochan:3").Accessible.description)
+            find("whoview:1").go()
+            check("the tick boxes show, and that's remembered", shown(find("whoboxes")) && !shown(find("whomap")) && win.saved.who_boxes)
+            find("whoview:0").go()
+            check("and the map again", shown(find("whomap")) && !win.saved.who_boxes)
+            MixState.setGone(8, true)
+            check("a channel taken away isn't on the map", map.shownChans.length === 7 && !find("whochan:8"))
+            MixState.setGone(8, false)
             MixState.setRouted(0, 0, true)
             check("Main Out can't be routed into a mix", MixState.routes.get(0).on.length === 8)
             win.page = 0
         })
         wait(); wait()
-        step("", function () {
-            st.pageItem(0).tab = 1
-            findIn(find("mixerrouting"), "route:2:3").forceActiveFocus(Qt.TabFocusReason)
-            var tab = find("mixertab:0")
-            var p = tab.mapToItem(null, tab.width / 2, 8)
-            diagnostics.drag(p.x, p.y, p.x, p.y, 1)
-        })
-        wait(); wait()
-        step("", function () {
-            check("a mouse click on the mixer's Apps tab shows it", st.pageItem(0).tab === 0)
-            check("and keyboard focus leaves the hidden routing grid", !findIn(find("mixerrouting"), "route:2:3").activeFocus
-                  && win.activeFocusItem !== null && win.activeFocusItem.visible, win.activeFocusItem)
-            st.pageItem(0).tab = 1
-        })
-
         // Sound devices (stage 5), with a pretend PipeWire: the switch in
         // Settings, the restart prompt, the listening device, apps, routing,
         // renames, default outputs, and turning it all off again.
@@ -902,7 +973,7 @@ Item {
             find("soundswitch").flip()
             var conf = SoundHub.saved_config()
             check("turning sound devices on writes the device file", SoundHub.enabled && conf.indexOf("lantern_audio.channel.chat") >= 0, conf.length)
-            check("the device file says how to remove it", conf.indexOf("turn \"Sound devices\" off") >= 0)
+            check("the device file says how to remove it", conf.indexOf("to my sound settings\" off") >= 0)
             check("the file uses the Beacn mic for the Mic channel", conf.indexOf("alsa_input.usb-Beacn_Studio_LA0001-00.mono-fallback") >= 0)
         })
         waitFor("a restart is offered before the channels appear", function () { return SoundHub.state === "restart" && shown(find("soundrestart")) },
@@ -938,7 +1009,7 @@ Item {
             find("micgone").demo = true
         })
         step("second port routing", function () {
-            check("the Routing page offers the Studio's second port on either computer", find("routingport").found && find("routingport:out") !== null)
+            check("Who hears what offers the Studio's second port on either computer", find("whoport").found && find("whoport:out") !== null)
             var p = JSON.parse(SoundHub.port_json)
             check("the Studio's second port is found in the computer's sound", p.found && p.outMix === -1 && p.inChannel === -1 && !p.echo, SoundHub.port_json)
             SoundHub.pick_port_out(4)
@@ -967,7 +1038,7 @@ Item {
         step("", function () { SoundHub.pick_port_out(4); win.page = 5 })
         wait()
         step("", function () {
-            check("the Routing page shows the second port outside demo mode", shown(find("routingport")) && find("routingport:out").currentText === "Recording 3")
+            check("Who hears what shows the second port outside demo mode", shown(find("whoport")) && find("whoport:out").currentText === "Recording 3")
             st.pageItem(5).contentY = st.pageItem(5).contentHeight - st.pageItem(5).height
         })
         shot("midnight-routing-second-port")
@@ -978,7 +1049,7 @@ Item {
         step("", function () { st.pageItem(6).contentY = 0 })
 
         // The mixer's listening device and apps
-        step("", function () { win.page = 0; st.pageItem(0).tab = 0 })
+        step("", function () { win.page = 0 })
         waitFor("the mixer lists the apps playing sound", function () { return MixState.liveApps.length === 4 && shown(find("appchannel:0")) },
                 function () { return SoundHub.apps_json })
         step("listening device and apps", function () {
@@ -1128,6 +1199,10 @@ Item {
         step("", function () {
             check("a fader moved by hand while it glides stays put", !MixState.fader.running && near(MixState.chans.get(3).you, 0.6), MixState.chans.get(3).you)
             MixState.deleteSetup()
+            check("deleting a setup keeps the mic as it was", !MixState.micCameOn)
+            const m = JSON.parse(JSON.stringify(MixState.snapshot())), q = (x) => { m.streamMuted[0] = x; return [MixState.micOn(m, 1), MixState.micOn(m, 2)].join() }
+            m.routes[1] = "1" + m.routes[1].substring(1); m.routes[2] = "1" + m.routes[2].substring(1); m.streamMuted[1] = false; m.quiet[0] = m.quiet[1] = "0000"
+            check("Main Out's Stream mute keeps the mic only off the stream", q(true) === "false,true" && q(false) === "true,true", q(true))
             check("deleting a setup crossfades too", MixState.fader.running && SoundHub.setup === "Main", SoundHub.setup)
         })
         // An input picked half-way there starts from silence, and still comes
@@ -1140,7 +1215,7 @@ Item {
         waitFor("to the setup left", function () { return !MixState.fader.running && SoundHub.setup === "Main" && near(MixState.chans.get(3).you, 0.3) },
                 function () { return SoundHub.setup + " " + MixState.chans.get(3).you })
         step("the sound extras are marked experimental", function () {
-            const tags = ["extras", "channels", "inputs", "addchannel", "pads"]
+            const tags = ["extras", "channels", "inputs", "pads"]
             const missing = tags.filter((n) => { const x = find("exp:" + n); return x === null || x.children[0].text !== "Experimental" })
             check("each sound extra has its Experimental tag", missing.length === 0, missing.join(" "))
             // Its sentence on a line of its own, wrapping inside the panel.
@@ -1163,31 +1238,97 @@ Item {
             var music = MixState.liveApps.find((a) => a.name === "Music player")
             check("an app is on Music", music.channel === 3)
             MixState.selected = 3
+            // Its app would be on the stream then: asked first.
+            MixState.setRouted(1, 3, false)
             find("removechannel").clicked()
-            check("a channel goes off the mixer", MixState.gone[3] && MixState.selected === 0 && !shown(find("strip:3")) && shown(find("addchannel")) && shown(find("addchannel:3")) && !shown(find("addchannel:4")))
+            check("a private channel asks before it goes", !MixState.gone[3] && find("removechannel:leak").askedFor === 3 && find("removechannel:leak").into === 6)
+            find("removechannel:stay").clicked()
+            check("and can stay", !MixState.gone[3] && find("removechannel:leak").askedFor < 0)
+            MixState.setRouted(1, 3, true)
+            find("removechannel").clicked()
+            check("a channel goes off the mixer", MixState.gone[3] && MixState.selected === 0 && !shown(find("strip:3")) && shown(find("addchannel")) && MixState.waiting.map((w) => w.i).join() === "3")
             check("off the knobs and the lists too", MixState.knobs.indexOf(3) < 0 && MixState.deck.indexOf(3) >= 0 && MixState.places.length === 6)
         })
-        waitFor("its app moves to System, and a restart is asked for", function () { return SoundHub.rename_pending && MixState.liveApps.find((a) => a.name === "Music player").channel === 6 },
+        waitFor("its app moves to System, and the mixer asks for nothing", function () { return !shown(find("channelrestart")) && MixState.liveApps.find((a) => a.name === "Music player").channel === 6 },
                 function () { return SoundHub.rename_pending + " " + SoundHub.apps_json })
         shot("midnight-mixer-channel-gone")
         step("", function () {
             var i = MixState.liveApps.findIndex((a) => a.name === "Voice chat")
-            find("appchannel:" + i).activated(1)
+            find("appchannel:" + i).activated(MixState.places.findIndex((p) => p.i === 4))
         })
         waitFor("the app list still moves apps to the right channel", function () { return MixState.liveAppNames[4].indexOf("Voice chat") >= 0 }, function () { return SoundHub.apps_json })
-        step("", function () {
+        step("adding a channel", function () {
             SoundHub.forget_app(MixState.liveApps.find((a) => a.name === "Voice chat").id)
-            check("the mixer offers the restart", shown(find("channelrestart")))
-            find("channelrestart:now").clicked()
+            const add = find("addchannel"), box = pageItem(0).adding
+            const q = add.mapToItem(null, add.width / 2, 40)
+            diagnostics.drag(q.x, q.y, q.x, q.y, 1)
+            check("Add a channel opens its window", box.visible)
+            check("it asks for a name first", !popped("easyadd:go").enabled && popped("easyadd:name").activeFocus)
         })
-        waitFor("after the restart nothing is left to do", function () { return SoundHub.state === "on" && !SoundHub.rename_pending }, function () { return SoundHub.state + " " + SoundHub.rename_pending })
+        wait(); wait()
+        shot("midnight-mixer-add", true)
         step("", function () {
-            find("addchannel:3").clicked()
+            popped("easyadd:ready:3").clicked()
+            check("a ready name fills itself in", pageItem(0).adding.name === "Music" && pageItem(0).adding.back.i === 3)
+            popped("easyadd:go").clicked()
             check("adding it brings its settings back", !MixState.gone[3] && near(MixState.chans.get(3).you, st.levelBefore) && shown(find("strip:3")) && !shown(find("addchannel")))
+            MixState.hidden = MixState.hidden.map((h, i) => i === 3); check("a hidden one leaves the row", !shown(find("strip:3")))
+            MixState.show(3); check("and comes back into it", shown(find("strip:3")))
+            check("last in the row and on the knobs", MixState.shown[8] === 3 && MixState.knobs[8] === 3, MixState.shown + " / " + MixState.knobs)
         })
-        waitFor("which asks for a restart too", function () { return SoundHub.rename_pending }, function () { return SoundHub.rename_pending })
-        step("", function () { SoundHub.restart_sound() })
-        waitFor("and then its app is back on it", function () { return SoundHub.state === "on" && !SoundHub.rename_pending && MixState.liveAppNames[3].indexOf("Music player") >= 0 }, function () { return SoundHub.state + " " + SoundHub.apps_json })
+        waitFor("its app is back on it, without a restart", function () { return !SoundHub.rename_pending && !SoundHub.channel_waits && MixState.liveAppNames[3].indexOf("Music player") >= 0 }, function () { return SoundHub.rename_pending + " " + SoundHub.channel_waits + " " + SoundHub.apps_json })
+        step("a channel of one's own", function () {
+            MixState.setGone(8, true)
+            const box = pageItem(0).adding; box.begin()
+            popped("easyadd:name").text = "Podcasts"
+            popped("easyadd:app:Voice chat").clicked()
+            popped("easyadd:go").clicked()
+            check("a new one, with its name", !box.visible && MixState.chans.get(8).name === "Podcasts" && MixState.shown[8] === 8, MixState.chans.get(8).name)
+        })
+        waitFor("and the app that was ticked", function () { return MixState.liveAppNames[8].indexOf("Voice chat") >= 0 }, function () { return SoundHub.apps_json })
+        step("another order", function () {
+            MixState.rename(8, "Extra 2")
+            SoundHub.forget_app(MixState.liveApps.find((a) => a.name === "Voice chat").id)
+            
+            const row = MixState.shown.slice(), g = find("grip:" + row[1]), p = g.mapToItem(null, g.width / 2, g.height / 2), step = find("strip:" + row[2]).mapToItem(null, 0, 0).x - find("strip:" + row[1]).mapToItem(null, 0, 0).x
+            diagnostics.drag(p.x, p.y, p.x + step * 1.6, p.y, 14)
+            check("dragging a channel moves it", MixState.shown.indexOf(row[1]) === 3 || MixState.shown.indexOf(row[1]) === 2, row + " -> " + MixState.shown)
+            check("the ones it passes move up", MixState.shown[1] === row[2] && MixState.shown.length === 9)
+            const at = MixState.shown.indexOf(row[1])
+            g.forceActiveFocus(); diagnostics.key(Qt.Key_Left)
+            check("the arrow keys move it too", MixState.shown.indexOf(row[1]) === at - 1, MixState.shown)
+            for (var i = 0; i < 9; i++) diagnostics.key(Qt.Key_Left)
+            check("never before Main Out", MixState.shown[0] === 0 && MixState.shown.indexOf(row[1]) === 1, MixState.shown)
+            check("the lists follow", MixState.places[0].i === row[1])
+            check("Main Out has no grip", !shown(find("grip:0")))
+            st.orderNow = MixState.shown.join()
+        })
+step("", function () { check("the order is part of what's saved", MixState.snapshot().order.join() === st.orderNow, MixState.snapshot().order) })
+        step("only the basic ones", function () {
+            check("with all nine there's a way back", shown(find("fewerchannels")))
+            MixState.setRouted(1, 2, false)
+            find("fewerchannels").clicked(); popped("easyadd:basics").clicked()
+            check("a private one among them asks first", !MixState.gone[2] && popped("easyadd:leak").visible)
+            popped("easyadd:anyway").clicked()
+            MixState.setRouted(1, 2, true)
+            check("the four basic ones stay", MixState.shown.slice().sort().join() === "0,1,5,6" && !shown(find("fewerchannels")) && shown(find("addchannel")), MixState.shown)
+            MixState.gone = MixState.gone.map(() => false)
+            MixState.order = [0, 6, 1, 2, 3, 4, 5, 7, 8]
+            MixState.deck = [0, 1, 2, 3, 4, 5, 6, 7, 8]
+        })
+        wait()
+        step("noise removal asks before music", function () {
+            win.page = 2; MixState.selected = 3
+            var box = find("channelextras"); while (box && !box.askingClean) box = box.parent
+            var ask = box.askingClean, b = (n) => findIn(ask.contentItem, n)
+            find("fx:clean").flip()
+            check("on a music channel it asks first", ask.visible && !MixState.fx.ch[3].clean)
+            b("clean:leave").clicked(); check("leaving it off leaves it off", !ask.visible && !MixState.fx.ch[3].clean && !find("fx:clean").checked)
+            find("fx:clean").flip(); b("clean:on").clicked(); check("or on, when only voices play there", MixState.fx.ch[3].clean && find("fx:clean").checked)
+            find("fx:clean").flip(); check("off never asks", !MixState.fx.ch[3].clean && !ask.visible)
+            MixState.selected = 2; find("fx:clean").flip(); check("Chat never asks", MixState.fx.ch[2].clean); find("fx:clean").flip()
+            win.page = 0
+        })
         step("surround sound", function () {
             win.page = 2
             MixState.selected = 5
@@ -1323,7 +1464,7 @@ Item {
             Recording.finish()
         })
         step("sorting apps", function () {
-            check("sorting starts off", !SoundHub.sort_apps && MixState.liveAppNames[2].length === 0)
+            check("nothing in Chat before", !SoundHub.sort_apps && MixState.liveAppNames[2].length === 0)
             find("sortapps").flip()
             check("the switch turns it on", SoundHub.sort_apps)
         })
@@ -1491,7 +1632,7 @@ Item {
         wait()
         step("link page", function () {
             var nav5 = find("nav:5"), nav7 = find("nav:7"), nav6 = find("nav:6")
-            check("Link sits in the side menu right after Routing", nav7 && nav5.y < nav7.y && nav7.y < nav6.y,
+            check("Link sits in the side menu right before Settings", nav7 && nav5.y < nav7.y && nav7.y < nav6.y,
                   nav5.y + " " + (nav7 ? nav7.y : "none") + " " + nav6.y)
             check("the Link page shows", shown(st.pageItem(7)) && st.pageItem(7).width > 500)
             check("demo mode starts the pretend copies", LinkHub.running)
@@ -1730,6 +1871,7 @@ Item {
             check("other PCs see a neutral name, not this computer's own", find("livethispc").text === "Gaming PC (pretend)", find("livethispc").text)
             find("livetoggle").flip()
             check("switching it on starts Link at home", LinkHub.live_running, LinkHub.live_error)
+            check("and that's saved, for the next start", st.settings.link_home_on && diagnostics.saved_settings().indexOf("\"link_home_on\": true") > 0)
             check("it uses the real lock", JSON.parse(LinkHub.live_json).lockReal === true)
             check("a pretend second PC starts", LinkHub.live_test_partner(true))
         })
@@ -1806,8 +1948,111 @@ Item {
             check("and Hide hides it again", !shown(find("liveaddress:Streaming PC (pretend)")))
         })
         shot("midnight-link-home")
+        // ---- Video, both ways, with made-up pictures ----
+        waitFor("a PC that can take video offers to show it something", function () { LinkHub.live_refresh(); return shown(vid("screen")) }, function () { return LinkHub.live_json })
+        step("link video", function () {
+            check("nothing is shown yet, and no bar or window is there", !shown(findIn(win.contentItem, "showing")) && win.trayStopText === "" && findIn(win.contentItem, "linkvideo").windows.count === 0)
+            check("it says how to see that PC's screen here", shown(vid("nothing")) && vid("nothing").text.indexOf("start it on that PC") > 0)
+            vid("screen").clicked()
+            check("Show a screen opens its choices, and shows nothing by itself", shown(vid("setup")) && pc().video.out === "", LinkHub.live_json)
+        })
+        waitFor("this PC's screens are listed", function () { return shown(vid("thing")) && vid("thing").count === 1 && vid("start").enabled }, function () { return LinkHub.live_video_things() })
+        shot("midnight-link-video-setup")
+        step("link video start", function () {
+            check("it warns that everything on it can be seen", vid("about").text.indexOf("private messages too") > 0, vid("about").text)
+            vid("start").clicked()
+            check("Start showing starts it", pc().video.out !== "" && !shown(vid("setup")), LinkHub.live_json)
+        })
+        waitFor("it waits for Watch over there", function () { LinkHub.live_refresh(); return pc().video.out === "waiting" && vid("state").text.indexOf("nobody has pressed Watch there yet") > 0 }, function () { return vid("state").text })
+        step("link video bar", function () {
+            var bar = findIn(win.contentItem, "showing")
+            check("a bar says so on every page", shown(bar) && bar.text.indexOf("Showing") === 0 && bar.text.indexOf("Streaming PC (pretend)") > 0, bar.text)
+            check("the tray too, with a way to stop", win.trayShowing && win.trayStopText === "Stop showing video" && win.trayTip === "Showing your screen to Streaming PC (pretend)", win.trayTip)
+            check("the other PC presses Watch", LinkHub.live_test_partner_watch(true))
+        })
+        waitFor("pictures go there", function () { LinkHub.live_refresh(); return pc().video.out === "on" && pc().video.w > 0 && vid("state").text.indexOf(" a second") > 0 }, function () { return vid("state").text }, 100)
+        step("link video quality", function () {
+            findIn(root, "videosize:" + pc().id + ":720").clicked()
+            check("a smaller size can be picked", pc().video.rows === 720 && findIn(root, "videosize:" + pc().id + ":720").primary, LinkHub.live_json)
+            check("a size that isn't offered is turned down", !LinkHub.live_video_quality(pc().id, 555, 60, false) && pc().video.rows === 720)
+        })
+        waitFor("and the pictures follow", function () { LinkHub.live_refresh(); return pc().video.h === 720 }, function () { return LinkHub.live_json }, 100)
+        shot("midnight-link-video-on")
+        step("link video stop", function () {
+            findIn(win.contentItem, "showing:stop").clicked()
+            check("Stop showing on the bar ends it", pc().video.out === "" && !shown(findIn(win.contentItem, "showing")) && win.trayStopText === "", LinkHub.live_json)
+            check("the other PC shows its window", LinkHub.live_test_partner_video("window") === "")
+        })
+        waitFor("this PC is offered to watch", function () { LinkHub.live_refresh(); return shown(vid("watch")) && vid("offer").text === "Streaming PC (pretend) is showing a window" }, function () { return LinkHub.live_json })
+        step("link video watch", function () {
+            check("nothing opens until Watch", videoWindow() === null)
+            vid("watch").clicked()
+            check("Watch becomes Stop watching", shown(vid("unwatch")) && !shown(vid("watch")))
+        })
+        waitFor("a window of its own shows the picture", function () { return videoWindow() !== null && videoWindow().pictureW === 1000 && videoWindow().pictureH === 700 }, function () { return videoWindow() ? videoWindow().pictureW + " x " + videoWindow().pictureH : "no window" }, 100)
+        step("link video window", function () {
+            check("named after that PC", videoWindow().title === "Streaming PC (pretend): window" && !videoWindow().gone, videoWindow().title)
+            videoWindow().close()
+        })
+        waitFor("closing it stops watching", function () { LinkHub.live_refresh(); return videoWindow() === null && pc().video.watching === false && shown(vid("watch")) }, function () { return LinkHub.live_json })
+        step("", function () { vid("watch").clicked() })
+        waitFor("it can be watched again", function () { return videoWindow() !== null && videoWindow().pictureW > 0 }, function () { return LinkHub.live_json }, 100)
+        step("link video ended there", function () { LinkHub.live_test_partner_video("") })
+        waitFor("when it stops there, the window goes", function () { LinkHub.live_refresh(); return videoWindow() === null && pc().video.offered === "" }, function () { return LinkHub.live_json })
+        step("link video off", function () {
+            check("a camera can be shown", LinkHub.live_video_start(pc().id, "camera", "c1") === "", LinkHub.live_json)
+            find("liveway:Streaming PC (pretend):off").clicked()
+        })
+        waitFor("Off stops it", function () { LinkHub.live_refresh(); return pc().video.out === "" && !shown(findIn(win.contentItem, "showing")) }, function () { return LinkHub.live_json })
+        step("", function () { find("liveway:Streaming PC (pretend):both").clicked() })
+        // ---- Files, both ways, between here and the pretend PC ----
+        waitFor("files can be sent to it", function () { LinkHub.live_refresh(); return shown(file("send")) }, function () { return LinkHub.live_json })
+        step("link files", function () {
+            check("nothing is asked yet", !shown(file("in:title")) && !shown(file("out:title")))
+            check("files can be dropped on its card", file("droparea").enabled && file("droparea").parent === find("livepc:Streaming PC (pretend)"))
+            check("the usual place is named", find("livefilesfolder").text.indexOf("\"Lantern Link\" in your Downloads") > 0 && !shown(find("livefilesreset")), find("livefilesfolder").text)
+            check("only files on this PC", LinkHub.live_files_send(pc().id, JSON.stringify(["https://example.com/a.jpg"])).indexOf("Save it here first") > 0)
+            check("that PC sends a file", LinkHub.live_test_partner_sends("Holiday plans.txt") === "")
+        })
+        waitFor("this PC asks before saving", function () { LinkHub.live_refresh(); return shown(file("in:yes")) && file("in:title").text === "Streaming PC (pretend) wants to send you \"Holiday plans.txt\"" }, function () { return LinkHub.live_json })
+        waitFor("the buttons are ready", function () { return file("in:no").text === "No thanks" && shown(file("in:elsewhere")) && !shown(file("in:reveal")) })
+        shot("midnight-link-files-ask")
+        step("", function () { check("it says where they go", file("in:where").text.indexOf("They go into the folder \"Lantern Link\"") > 0, file("in:where").text) })
+        step("link files hidden", function () { check("a camera is shown", LinkHub.live_video_start(pc().id, "camera", "c1") === "") })
+        waitFor("the name is hidden while something is shown", function () { LinkHub.live_refresh(); return file("in:title").text.indexOf("Holiday") < 0 && shown(file("in:reveal")) }, function () { return file("in:title").text })
+        pause(500)
+        step("", function () { file("in:reveal").clicked() })
+        waitFor("Show tells it", function () { LinkHub.live_refresh(); return file("in:title").text.indexOf("Holiday") > 0 && !shown(file("in:reveal")) }, function () { return file("in:title").text })
+        step("", function () { LinkHub.live_video_stop(pc().id) })
+        pause(500)
+        step("", function () { file("in:yes").clicked() })
+        waitFor("Save saves it", function () { LinkHub.live_refresh(); return file("in:yes").text === "Show in folder" && shown(file("in:yes")) && !shown(file("in:always")) }, function () { return LinkHub.live_json })
+        pause(500)
+        step("", function () { file("in:no").clicked() })
+        waitFor("OK puts it away", function () { LinkHub.live_refresh(); return !shown(file("in:title")) })
+        step("link files folder", function () {
+            check("a folder can be kept for all", LinkHub.live_files_folder("file:///tmp/My%20files") && st.settings.link_files_folder === "/tmp/My files" && diagnostics.saved_settings().indexOf("\"link_files_folder\": \"/tmp/My files\"") > 0, st.settings.link_files_folder)
+            check("it's shown", find("livefilesfolder").text.indexOf("/tmp/My files") > 0 && shown(find("livefilesreset")))
+            check("not just any words", !LinkHub.live_files_folder("somewhere") && LinkHub.files_folder === "/tmp/My files")
+            find("livefilesreset").clicked()
+            check("Use Downloads puts it back", st.settings.link_files_folder === "" && LinkHub.files_folder === "")
+        })
+        step("", function () { check("a file goes the other way", LinkHub.live_files_send(pc().id, JSON.stringify([LinkHub.live_test_file()])) === "") })
+        waitFor("it waits for a yes there", function () { LinkHub.live_refresh(); return shown(file("out:no")) && file("out:no").text === "Stop" && !shown(file("send")) }, function () { return LinkHub.live_json })
+        waitFor("the other PC says yes", function () { return LinkHub.live_test_partner_takes(true) })
+        waitFor("it's there", function () { LinkHub.live_refresh(); return pc().files.out.state === "done" }, function () { return LinkHub.live_json })
+        shot("midnight-link-files-sent")
+        pause(500)
+        step("", function () { file("out:no").clicked() })
+        waitFor("and Send files is back", function () { LinkHub.live_refresh(); return shown(file("send")) && !shown(file("out:title")) })
         step("link home remove", function () {
             find("liveforget:Streaming PC (pretend)").clicked()
+            check("Remove asks first", shown(find("liveforgetask:Streaming PC (pretend)")) && !shown(find("liveforget:Streaming PC (pretend)")) && pc().saved)
+            find("liveforgetno:Streaming PC (pretend)").clicked()
+            LinkHub.live_refresh()
+            check("Keep it changes nothing", pc().saved && !shown(find("liveforgetask:Streaming PC (pretend)")) && shown(find("liveforget:Streaming PC (pretend)")))
+            find("liveforget:Streaming PC (pretend)").clicked()
+            find("liveforgetyes:Streaming PC (pretend)").clicked()
             LinkHub.live_refresh()
             check("Remove unpairs it", !shown(find("liveforget:Streaming PC (pretend)")))
         })
@@ -1817,7 +2062,7 @@ Item {
             find("livenamefield").text = "  Desk PC  "
             find("livenamesave").clicked()
             check("the name is saved", st.settings.link_pc_name === "Desk PC", st.settings.link_pc_name)
-            check("and Link starts again with it", LinkHub.live_running, LinkHub.live_error)
+            check("and Link goes on with it", LinkHub.live_running, LinkHub.live_error)
         })
         waitFor("other PCs now see the new name", function () { LinkHub.live_refresh(); return find("livethispc").text === "Desk PC" }, function () { return find("livethispc").text })
         step("link home rename back", function () {
@@ -1830,6 +2075,7 @@ Item {
         step("link home: a damaged key", function () {
             check("no new key is offered while the key works", !shown(find("livenewkey")) && !LinkHub.live_new_key())
             find("livetoggle").flip()
+            check("switched off is saved too", !LinkHub.live_running && !st.settings.link_home_on && diagnostics.saved_settings().indexOf("\"link_home_on\": false") > 0)
             check("(the key is damaged for this test)", LinkHub.live_test_damage_key())
             find("livetoggle").flip()
             check("a damaged key stops Link and says so", !LinkHub.live_running && LinkHub.live_error.indexOf("damaged") > 0, LinkHub.live_error)
@@ -2131,6 +2377,17 @@ Item {
         waitFor("Undo brings your own EQ back", function () { return near(v("headphones.eq.left.band4.gain"), st.gainBefore) && find("eqpreset:headphones").displayText === "Your own" && !shown(find("eqpreset:undo:headphones")) },
                 function () { return v("headphones.eq.left.band4.gain") + " " + st.gainBefore })
 
+        // The one choice for any headphones, beside the device's own EQ.
+        step("how everything sounds", function () {
+            check("nothing is said about two EQs without a pick", !MixState.twoEqs && MixState.deviceEq)
+            find("hear:sound").activated(1); MixState.pretendBeacnOut = true
+            check("the device's own EQ on top of it is said", MixState.twoEqs && shown(find("hear:onlythis")))
+            find("hear:onlythis").clicked()
+        })
+        waitFor("one press leaves only this one", function () { return !MixState.deviceEq && !shown(find("hear:onlythis")) && find("eqpreset:headphones").displayText === "Flat" })
+        step("", function () { DeviceHub.undo_eq("headphones"); MixState.pretendBeacnOut = false; MixState.pickSound(0) })
+        waitFor("and Undo brings the device's own back", function () { return MixState.deviceEq && near(v("headphones.eq.left.band4.gain"), st.gainBefore) })
+
         // Looking after the listener's ears (hearing.rs).
         step("hearing notes", function () {
             var hp = st.pageItem(4)
@@ -2281,7 +2538,7 @@ Item {
             check("each ear on its own once unlinked", near(v("headphones.eq.left.band2.gain"), -6) && !near(v("headphones.eq.right.band2.gain"), -6))
             left.moveBand(2, 63, 99)
             check("EQ bands stop at their limits", near(v("headphones.eq.left.band2.gain"), 12), v("headphones.eq.left.band2.gain"))
-            check("balance shows as words", find("knob:headphones.balance").text(0) === "Centre" && find("knob:headphones.balance").text(-20) === "L 20")
+            check("balance shows as words", find("knob:headphones.balance").text(0) === "Center" && find("knob:headphones.balance").text(-20) === "L 20")
             var sw = find("toggle:headphones.eq.linked")
             var fl = sw; while (fl && fl.contentY === undefined) fl = fl.parent
             fl.contentY = Math.max(0, Math.min(fl.contentHeight - fl.height, sw.mapToItem(fl.contentItem, 0, 0).y - 60))
@@ -2489,6 +2746,11 @@ Item {
             check("the Studio's settings are read from it", near(v("mic.gain"), 30) && near(v("light.mode"), 0) && DeviceHub.has("eq.band9.freq"),
                   v("mic.gain"))
             check("a Studio that was read can be changed", DeviceHub.current_writable)
+            // One mute for both mics, the one that can't be reached included.
+            DeviceHub.mute_mics(1)
+            check("closing asks while real mics are muted", win.micOff && win.trayMicMuted && DeviceHub.real_mic_mute === 1)
+            DeviceHub.select(mic.id); check("also with the other mic picked", win.micOff); DeviceHub.select(studio.id)
+            win.micOnAgain(); check("both are on again", !win.micOff && DeviceHub.real_mic_mute === 0 && !win.trayMicMuted, DeviceHub.real_mic_mute)
             var sp = JSON.parse(DeviceHub.second_port_json)
             check("the Studio says which apps on its second computer are playing", sp.known && sp.connected && sp.apps.length === 3
                   && sp.apps[0].name === "Game" && sp.apps[0].channelName === "Link 1", DeviceHub.second_port_json)
@@ -3309,8 +3571,34 @@ Item {
         step("", function () { FirmwareUpdate.cancel() })
         waitFor("Stop stops it and nothing changes", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome === "cancelled" },
                 function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
-        step("firmware update: the person's own download", function () {
+        step("firmware update: Beacn's app looks different", function () {
             FirmwareUpdate.dismiss()
+            check("nothing about a report or doing it yourself before", !shown(find("fwreport:" + st.fwDev.id)) && !shown(find("fwbyhand:" + st.fwDev.id)))
+            FirmwareUpdate.pretend("9.9.9.9", "changed")
+            st.fwConsentAndGo(st.fwDev.id)
+        })
+        waitFor("it stops when Beacn's app looks different", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome === "failed" },
+                function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
+        shot("midnight-firmware-changed")
+        step("firmware update: the report and doing it yourself", function () {
+            var id = st.fwDev.id
+            check("it says it can't go on safely and nothing was changed", FirmwareUpdate.message.indexOf("can't go on safely") > 0 && FirmwareUpdate.message.indexOf("Nothing was changed") > 0, FirmwareUpdate.message)
+            check("there's a report, with GitHub and the contact form", FirmwareUpdate.report_folder !== "" && shown(find("fwopenreport:" + id)) && shown(find("fwgithub:" + id)) && shown(find("fwcontact:" + id)))
+            check("doing it yourself is offered, not recorded unless asked", shown(find("fwtrymyself:" + id)) && !find("fwrecord:" + id).checked)
+            find("fwrecord:" + id).toggled(true)
+            check("recording can be switched on", find("fwrecord:" + id).checked)
+            find("fwrecord:" + id).toggled(false)
+            FirmwareUpdate.dismiss()
+            check("after OK both are gone", !shown(find("fwreport:" + id)) && !shown(find("fwbyhand:" + id)))
+        })
+        step("firmware update: the PC was too busy", function () {
+            FirmwareUpdate.pretend("9.9.9.9", "busypc")
+            st.fwConsentAndGo(st.fwDev.id)
+        })
+        waitFor("it says that the PC was too busy", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome === "failed" && FirmwareUpdate.message.indexOf("very busy") > 0 },
+                function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
+        step("", function () { check("doing it yourself is offered then too", shown(find("fwtrymyself:" + st.fwDev.id))); FirmwareUpdate.dismiss() })
+        step("firmware update: the person's own download", function () {
             FirmwareUpdate.pretend("9.9.9.9", "")
             st.fwOwn = FirmwareUpdate.pretend_installer()
             find("fwupdate:" + st.fwDev.id).clicked()
@@ -3339,8 +3627,30 @@ Item {
         step("firmware update: finished", function () {
             check("the file is gone, as it said", !FirmwareUpdate.pretend_exists(st.fwOwn))
             FirmwareUpdate.dismiss()
-            pageItem(1).firmwareUpdate = FirmwareUpdate.offered()
+        })
+        step("firmware update: Beacn's app says it failed", function () {
+            FirmwareUpdate.pretend("9.9.9.9", "trouble")
+            st.fwConsentAndGo(st.fwDev.id)
+        })
+        waitFor("it says so and asks to plug it in again", function () { return FirmwareUpdate.trouble === "failed" && shown(find("fwtroubletext:" + st.fwDev.id))
+                  && find("fwtroubletext:" + st.fwDev.id).text.indexOf("plug it in again") > 0 && !shown(find("fwagain:" + st.fwDev.id)) })
+        waitFor("then it offers to try again", function () { return FirmwareUpdate.trouble === "ready" && shown(find("fwagain:" + st.fwDev.id)) && shown(find("fwgiveup:" + st.fwDev.id)) })
+        shot("midnight-firmware-failed")
+        step("firmware update: unplugged, as asked", function () {
             check("the Mic can be unplugged", DeviceHub.sim_unplug(st.simFw))
+        })
+        waitFor("its card stays, with what to do", function () { return !win.devices.some((d) => d.serial === st.simFw) && shown(find("fwtroubletext:" + st.fwDev.id)) && shown(find("fwagain:" + st.fwDev.id)) })
+        step("firmware update: try again", function () {
+            check("it no longer says that it's updating", !shown(find("fwtext:" + st.fwDev.id)) && !shown(find("fwbar:" + st.fwDev.id)))
+            find("fwagain:" + st.fwDev.id).clicked()
+        })
+        waitFor("trying again works", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome === "updated" && FirmwareUpdate.trouble === "" },
+                function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
+        step("firmware update: over", function () {
+            check("how it ended still shows without the Mic", shown(find("fwmessage:" + st.fwDev.id)))
+            FirmwareUpdate.dismiss()
+            check("then its card goes", find("fwmessage:" + st.fwDev.id) === null || !shown(find("fwmessage:" + st.fwDev.id)))
+            pageItem(1).firmwareUpdate = FirmwareUpdate.offered()
             st.simMic = DeviceHub.sim_plug("mic:busy")
         })
         // ---- The welcome tour, and a bug report for the whole app -------
@@ -3371,6 +3681,20 @@ Item {
             check("and closes it for good", !shown(find("tour")) && settings.welcome_done)
         })
         wait()
+        step("check for updates", function () {
+            win.page = 6
+            check("Settings shows the version", diagnostics.version().indexOf("1.") === 0 && shown(find("appnews:says")))
+            diagnostics.app_update("pretend 99.0.0"); find("appnews").look()
+            check("a newer version is offered", find("appnews:says").text.indexOf("99.0.0") > 0 && (find("appnews").s.apt || find("appnews:press").text === "Open the download page"), find("appnews:says").text)
+            if (!find("appnews").s.apt) {
+                find("appnews:press").clicked()
+                check("the button opens the download page", find("appnews").openedLink.indexOf("/Lantern-Audio/releases/latest") > 0)
+            }
+            diagnostics.app_update("pretend 0.0.1"); find("appnews").look()
+            check("nothing newer says so", find("appnews:says").text === "You have the newest version.")
+            diagnostics.app_update("pretend"); find("appnews").look()
+            check("no answer says so", find("appnews:says").text.indexOf("Couldn't check") === 0 && find("appnews:press").text === "Check for updates")
+        })
         step("a bug report", function () {
             check("seeing the tour is saved", JSON.parse(diagnostics.saved_settings()).welcome_done === true)
             win.page = 6
@@ -3417,12 +3741,12 @@ Item {
             win.shortcutKeysAsked = true
             win.shortcutKeysAnswer("missing")
             win.page = 6
-            check("a desktop that can't do shortcut keys: the switch goes back off and it says what to do", !settings.shortcut_keys && shown(find("shortcutkeysnote")) && find("shortcutkeysnote").text.indexOf("Custom Shortcuts") > 0)
+            check("a desktop that can't do shortcut keys: the switch goes back off and it says what to do", !settings.shortcut_keys && shown(find("shortcutkeysnote")) && find("shortcutkeysnote").text.indexOf("custom shortcut") > 0)
             win.noShortcutKeys = false
             check("and nothing is said until it's asked", !find("shortcutkeysnote").visible)
             win.page = st.pageBeforeKeys
             var keyList = JSON.parse(ShortcutKeys.keys_json)
-            check("nothing waits for a desktop when it's off", !shown(find("shortcutkeyslist")) && keyList.length >= 11 && keyList.every((k) => k.keys === ""))
+            check("nothing waits for a desktop when it's off", !shown(find("shortcutkeysnote")) && keyList.length >= 11 && keyList.every((k) => k.keys === ""))
             var groups = []
             keyList.forEach((k) => { if (groups.indexOf(k.group) < 0) groups.push(k.group) })
             var heads = keyList.filter((k, n) => find("shortcutkeyslist").startsGroup(n)).length
@@ -3927,7 +4251,7 @@ Item {
         step("", function () {
             check("with the desktop's title bar, ours is hidden", !shown(find("titlebar")) && !shown(findIn(win.contentItem, "grips")))
             check("with the desktop's title bar, the hide-to-tray button shows", shown(find("hidebutton")))
-            check("the pages take the title bar's room back", find("area").y === 0)
+            check("Simple and Advanced stay at the top", shown(find("viewpick")) && find("area").y >= find("viewpick").y + find("viewpick").height)
             win.close()
         })
         wait()
@@ -3938,7 +4262,7 @@ Item {
         })
         wait()
         step("", function () {
-            check("our own title bar comes back", settings.own_title_bar && shown(find("titlebar")) && find("area").y === 34)
+            check("our own title bar comes back", settings.own_title_bar && shown(find("titlebar")) && shown(find("viewpick")))
             check("the Settings page shows the title bar choice", find("titlebaraction").currentIndex === 0)
         })
         step("no tray", function () {
@@ -3997,7 +4321,7 @@ Item {
         // Icons and font (Solar and Manrope, the project owner's picks)
         step("icons and font", function () {
             win.page = 6
-            check("every style uses Manrope", Theme.order.every(function (n) { return Theme.styles[n].font === "Manrope" }) && Theme.font === "Manrope")
+            check("the app uses Manrope", Theme.font === "Manrope")
             check("Manrope is installed with the app", Qt.fontFamilies().indexOf("Manrope") >= 0)
             var names = ["mixer", "device", "strip", "mic", "headphones", "route", "gear", "you", "you-off", "stream",
                          "stream-off", "link", "unlink", "lock", "chev", "on", "off", "drag", "tray"]
@@ -4037,9 +4361,9 @@ Item {
         wait(); wait()
         step("", function () {
             check("smallest window size works", root.width === win.minimumWidth && root.height === win.minimumHeight, root.width + "x" + root.height)
-            var gear = find("nav:6"), badge = find("demobadge")
+            var gear = find("nav:9"), badge = find("demobadge")
             var bottom = gear.mapToItem(root, 0, gear.height).y
-            check("the Settings button fits the side rail in the smallest window", bottom <= root.height
+            check("the last page button fits the side rail in the smallest window", bottom <= root.height
                   && (!badge.visible || bottom + 4 <= badge.mapToItem(root, 0, 0).y), bottom + " / " + badge.mapToItem(root, 0, 0).y)
             win.page = 2
         })
@@ -4063,8 +4387,8 @@ Item {
         wait(); wait()
         step("", function () {
             check("large window works", root.width === 1920)
-            check("a tall window keeps the side rail's full size", find("nav:6").height === 56)
-            check("each page's name stands under its icon", [0, 1, 2, 3, 4, 5, 6, 7].every((n) => { const t = findIn(find("nav:" + n), "navname"); return t && t.visible && !t.truncated }))
+            check("a tall window keeps the side rail's full size", find("nav:6").height === 42)
+            check("each page's name stands beside its drawing", [0, 1, 2, 3, 4, 5, 6, 7].every((n) => { const t = findIn(find("nav:" + n), "navname"); return t && t.visible && !t.truncated }))
             win.width = 1464; win.height = 840
         })
         wait()

@@ -27,7 +27,7 @@ Column {
 
     Row {
         spacing: 8
-        Txt { text: qsTr("Mixer setup"); font.weight: Font.DemiBold }
+        Txt { text: qsTr("Mixer setup"); font.pixelSize: 16; font.weight: Font.Bold }
         Info {
             name: "setups"; anchors.verticalCenter: parent.verticalCenter
             text: qsTr("Keeps the mixer's faders, mutes, routing and channel extras under a name, like one for streaming and one for just you. Changes you make go into the one you're using. Switching changes mutes too, so check your Mic channel after. Your devices' own settings are in Profile, and channel names stay the same everywhere.")
@@ -39,6 +39,11 @@ Column {
         model: sp.names
         currentIndex: sp.names.indexOf(SoundHub.setup)
         onActivated: (i) => { if (sp.names[i] !== SoundHub.setup) { sp.ask = ""; MixState.switchSetup(sp.names[i]) } }
+    }
+    Txt {
+        objectName: "setup:micon"
+        visible: MixState.micCameOn && sp.ask === ""; width: sp.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: sp.t.danger
+        text: qsTr("Your mic is on now for your stream or voice chat. It was off in the setup before.")
     }
     Row {
         visible: sp.ask === ""; spacing: 6
@@ -53,7 +58,7 @@ Column {
         width: sp.width; height: 32; maximumLength: 24
         placeholderText: qsTr("Name"); placeholderTextColor: sp.t.faint
         font.pixelSize: 13; font.family: Theme.font; color: sp.t.text; selectByMouse: true
-        background: Rectangle { radius: Math.min(sp.t.radius, 8); color: sp.t.panel2; border.color: field.activeFocus ? sp.t.accent : sp.t.border }
+        background: Rectangle { radius: 8; color: sp.t.panel2; border.color: field.activeFocus ? sp.t.accent : sp.t.border }
         onAccepted: sp.done()
         Keys.onEscapePressed: sp.ask = ""
     }

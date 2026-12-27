@@ -62,7 +62,7 @@ static MIC: [StartPoint; 1] = [
     StartPoint {
         code: "lantern",
         label: "Lantern's suggestion",
-        about: "Louder and steadier, with a plain equaliser and no effects. Good for a quiet voice.",
+        about: "Louder and steadier, with a plain equalizer and no effects. Good for a quiet voice.",
         values: &[
             ("mic.gain", 16.0),
             ("mic.output_gain", 5.0),

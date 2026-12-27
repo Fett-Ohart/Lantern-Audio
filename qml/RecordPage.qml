@@ -13,7 +13,7 @@ Flickable {
     property bool demo: false
     readonly property var t: Theme.c
     readonly property bool ready: !demo && SoundHub.state === "on"
-    contentWidth: Math.max(width, 1160); contentHeight: Math.max(height, col.y + col.height + 24)
+    contentWidth: Math.max(width, 824); contentHeight: Math.max(height, col.y + col.height + 24)
     clip: true; boundsBehavior: Flickable.StopAtBounds
     ScrollBar.horizontal: ScrollBar { policy: page.contentWidth > page.width ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
     ScrollBar.vertical: ScrollBar { policy: page.contentHeight > page.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
@@ -26,20 +26,24 @@ Flickable {
         id: i, name: i === 0 ? qsTr("Your mix") : i === 9 ? qsTr("Stream mix") : MixState.chans.get(i).name })) }).v
     readonly property var picked: things.filter((x) => Recording.picks.charAt(x.id) === "1" && (x.id !== 1 || SoundHub.mic_from !== ""))
 
-    // Channels muted on the stream are silent in their files too, whether
+    // Channels muted on the stream or for recordings are silent in their files too, whether
     // this page is showing or not.
-    function mutes() {
+    function mutes(bleep) {
         if (streamMuted()) return 0x3fe
-        let m = SoundHub.bleeping ? 2 : 0
-        for (let i = 1; i < 9; i++) if (MixState.mutedIn(i, "stream") || MixState.isQuiet(i, 1)) m |= 1 << i
+        if (MixState.isQuiet(0, 3)) return 0x1fe
+        let m = SoundHub.bleeping && bleep !== false ? 2 : 0
+        for (let i = 1; i < 9; i++) if (MixState.mutedIn(i, "stream") || MixState.isQuiet(i, 1) || MixState.isQuiet(i, 3)) m |= 1 << i
         return m
     }
     // Everything others hear, muted on Main Out.
     function streamMuted() { return MixState.mutedIn(0, "stream") || MixState.isQuiet(0, 1) }
+    // The picked channels that stay silent, in words.
+    readonly property string silent: { MixState.names; MixState.quiet; const m = quietNow; return picked.filter((x) => x.id > 0 && x.id < 9 && (m >> x.id) & 1).map((x) => x.name).join(", ") }
+    property int quietNow: 0
     // (Also between asking for the replay and its first news, so a mute
     // pressed then reaches it.)
     property bool keeping: false
-    function sendMutes() { allMuted = streamMuted(); if (Recording.recording || Recording.replaying || keeping) Recording.set_mutes(mutes()) }
+    function sendMutes() { allMuted = streamMuted(); quietNow = mutes(false); if (Recording.recording || Recording.replaying || keeping) Recording.set_mutes(mutes()) }
     property bool allMuted: false
     Component.onCompleted: sendMutes()
     Connections { target: MixState.chans; function onDataChanged() { page.sendMutes() } }
@@ -54,12 +58,12 @@ Flickable {
         Recording.start(JSON.stringify(picked), SoundHub.mic_from, when(), mutes())
     }
 
-    Txt { x: 24; y: 18; text: qsTr("Recording and sounds"); font.pixelSize: 24; font.weight: Font.Bold }
-    Txt { x: 24; y: 52; text: qsTr("Nothing here records until you turn it on, and recordings stay on this computer."); color: page.t.dim }
+    Txt { x: 24; y: 14; text: qsTr("Recording and sounds"); font.pixelSize: 26; font.weight: Font.Bold; Accessible.role: Accessible.Heading; Accessible.name: text }
+    Txt { x: 24; y: 50; font.pixelSize: 14; text: qsTr("Nothing here records until you turn it on, and recordings stay on this computer."); color: page.t.dim }
 
     Column {
         id: col
-        x: 24; y: 88; width: page.contentWidth - 48; spacing: 16
+        x: 24; y: 88; width: page.contentWidth - 48; spacing: 14
         Txt {
             objectName: "record:off"
             visible: !page.ready; width: parent.width; wrapMode: Text.WordWrap; color: page.t.accent
@@ -75,9 +79,9 @@ Flickable {
                 x: 20; y: 18; width: parent.width - 40; spacing: 14
                 Row {
                     spacing: 8
-                    Txt { text: qsTr("Record channels"); font.pixelSize: 16; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+                    Txt { text: qsTr("Record channels"); font.pixelSize: 16; font.weight: Font.Bold; anchors.verticalCenter: parent.verticalCenter }
                     Info { name: "record"; anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("Makes a separate sound file for each thing you pick, all starting together, so you can edit them apart. Channels are recorded at full volume, whatever their faders say, but one that's muted on the stream is silent in its file too, and so is your mic while you bleep it. Each file takes about 700 MB an hour. If other people's voices are in it, let them know you're recording.") }
+                        text: qsTr("Makes a separate sound file for each thing you pick, all starting together, so you can edit them apart. Channels are recorded at full volume, whatever their faders say, but one that's muted on the stream or for recordings is silent in its file too, and so is your mic while you bleep it. Each file takes about 700 MB an hour. If other people's voices are in it, let them know you're recording.") }
                 }
                 Flow {
                     width: parent.width; spacing: 18
@@ -99,7 +103,8 @@ Flickable {
                     objectName: "record:note"
                     visible: text !== ""; width: parent.width; wrapMode: Text.WordWrap; color: page.t.accent
                     text: !page.ready ? "" : page.allMuted ? qsTr("The stream is muted on Main Out, so everything except Your mix is silent in the files and the replay.")
-                        : SoundHub.mic_from === "" ? qsTr("Your Beacn mic isn't plugged in, so it can't be recorded right now.") : ""
+                        : SoundHub.mic_from === "" ? qsTr("Your Beacn mic isn't plugged in, so it can't be recorded right now.")
+                        : page.silent !== "" ? qsTr("Muted on the stream or for recordings, so silent in the files: ") + page.silent : ""
                 }
                 Row {
                     spacing: 14
@@ -124,7 +129,7 @@ Flickable {
                 x: 20; y: 18; width: parent.width - 40; spacing: 14
                 Row {
                     spacing: 8
-                    Txt { text: qsTr("Instant replay"); font.pixelSize: 16; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+                    Txt { text: qsTr("Instant replay"); font.pixelSize: 16; font.weight: Font.Bold; anchors.verticalCenter: parent.verticalCenter }
                     Info { name: "replay"; anchors.verticalCenter: parent.verticalCenter
                         text: qsTr("While it's on, Lantern Audio remembers the last bit of sound, and Save keeps it as a file. Until you save, it's only in this computer's memory, and turning it off forgets it. It's always off when Lantern Audio starts.") }
                 }
@@ -144,6 +149,11 @@ Flickable {
                         text: Recording.replaying && Recording.held > 0 ? qsTr("Save the last %1").arg(page.clock(Recording.held)) : qsTr("Save")
                         onClicked: Recording.save_replay(page.when())
                     }
+                }
+                Row {
+                    spacing: 14
+                    Txt { y: 9; text: qsTr("Or save it with a key, in any window"); color: page.t.dim }
+                    KeyPick { action: "replay"; what: qsTr("Save the instant replay"); }
                 }
             }
         }
@@ -170,23 +180,30 @@ Flickable {
                     width: parent.width; spacing: 4
                     Row {
                         spacing: 8
-                        Txt { text: qsTr("Sound buttons"); font.pixelSize: 16; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+                        Txt { text: qsTr("Sound buttons"); font.pixelSize: 16; font.weight: Font.Bold; anchors.verticalCenter: parent.verticalCenter }
                         Info { name: "pads"; anchors.verticalCenter: parent.verticalCenter
                             text: qsTr("Pick or drop a short sound file on a button, then press it to play. The sound goes into the channel you choose, so that channel's faders, mutes and routing decide who hears it. The first four can have shortcut keys, in Settings.") }
                         Rectangle {
                             objectName: "exp:pads"
                             width: padTag.width + 16; height: 22; radius: 11; color: Qt.alpha(page.t.accent2, 0.18); anchors.verticalCenter: parent.verticalCenter
-                            Txt { id: padTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: page.t.accent2 }
+                            Txt { id: padTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 12; color: page.t.accent2 }
                         }
                     }
                     // On its own line, so it wraps in a narrow window.
-                    Txt { objectName: "expnote:pads"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: page.t.dim; text: qsTr("Only tried on a test sound system so far, so give it a listen before you go live.") }
+                    Txt { objectName: "expnote:pads"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim; text: qsTr("Only tried on a test sound system so far, so give it a listen before you go live.") }
                 }
                 Row {
                     spacing: 10
                     Txt { text: qsTr("They play in"); color: page.t.dim; anchors.verticalCenter: parent.verticalCenter }
                     Drop {
+                        id: padsIn
                         objectName: "pads:channel"; width: 180
+                        // The one they played in may have been taken away (a new
+                        // mixer has only a few): System, else the first there is.
+                        readonly property bool lost: page.visible && !MixState.places.some((p) => p.i === Recording.pads_channel)
+                        onLostChanged: Qt.callLater(padsIn.settle)
+                        Component.onCompleted: settle()
+                        function settle() { if (lost && MixState.places.length > 0) Recording.play_in((MixState.places.find((p) => p.i === 6) || MixState.places[0]).i) }
                         model: MixState.places.map((p) => p.name)
                         currentIndex: MixState.places.findIndex((p) => p.i === Recording.pads_channel)
                         onActivated: (i) => Recording.play_in(MixState.places[i].i)
@@ -240,7 +257,7 @@ Flickable {
                             function onPadsChanged() { if (padName.editing < 0) padName.show() }
                         }
                         font.pixelSize: 13; font.family: Theme.font; color: page.t.text; selectByMouse: true
-                        background: Rectangle { radius: Math.min(page.t.radius, 8); color: page.t.panel2; border.color: padName.activeFocus ? page.t.accent : page.t.border }
+                        background: Rectangle { radius: 8; color: page.t.panel2; border.color: padName.activeFocus ? page.t.accent : page.t.border }
                         onEditingFinished: commit()
                     }
                     FxSlider {
@@ -272,7 +289,7 @@ Flickable {
                         }
                     }
                     Info { name: "bleep"; anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("Covers your mic with a beep for everyone else for as long as you hold it, ten seconds at most. It takes a moment to start, so press it just before the word.") }
+                        text: qsTr("Covers your mic with a beep for everyone else for as long as you hold it, ten seconds at most. It takes a moment to start, so press it just before the word. It works for apps that use a mic from Lantern; one that uses the Beacn mic itself still hears the word.") }
                     Txt { objectName: "bleep:note"; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12; color: page.t.dim; text: qsTr("Only the others hear the beep, you don't.") }
                 }
             }

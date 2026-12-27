@@ -79,7 +79,7 @@ Item {
         border.width: 1.5; border.color: info.shown ? info.t.accent : info.t.faint
         Text {
             anchors.centerIn: parent; text: "?"; textFormat: Text.PlainText
-            font.family: Theme.font; font.pixelSize: 11; font.weight: Font.Bold
+            font.family: Theme.font; font.pixelSize: 12; font.weight: Font.Bold
             color: info.shown ? info.t.accent : info.t.dim
         }
     }

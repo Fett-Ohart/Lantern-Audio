@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-fn friendly(t: DeviceType) -> &'static str {
+pub(crate) fn friendly(t: DeviceType) -> &'static str {
     match t {
         DeviceType::BeacnMic => "Beacn Mic",
         DeviceType::BeacnStudio => "Beacn Studio",

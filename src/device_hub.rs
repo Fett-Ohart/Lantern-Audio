@@ -137,6 +137,16 @@ pub mod qobject {
         #[qinvokable]
         fn lend_for_test(self: Pin<&mut DeviceHub>);
 
+        /// Change one setting of the picked device for a while (the mic
+        /// check): the profile keeps what it was until `keep_lent`.
+        /// `end_test` puts it back.
+        #[qinvokable]
+        fn lend(self: Pin<&mut DeviceHub>, key: &QString, value: f64);
+
+        /// What was lent on this device stays, and goes into the profile.
+        #[qinvokable]
+        fn keep_lent(self: Pin<&mut DeviceHub>, id: &QString);
+
         /// Whether the headphones are set up for it yet: 1 for yes, -1
         /// while the device is still changing, 0 when it didn't take one.
         #[qinvokable]
@@ -972,6 +982,19 @@ impl qobject::DeviceHub {
     pub fn lend_for_test(mut self: Pin<&mut Self>) {
         let Some(id) = self.current() else { return };
         self.as_mut().hub_mut().lend_for_test(&id);
+        self.publish();
+    }
+
+    pub fn lend(mut self: Pin<&mut Self>, key: &QString, value: f64) {
+        let Some(id) = self.current() else { return };
+        if let Err(e) = self.as_mut().hub_mut().lend(&id, &key.to_string(), value) {
+            log::warn!("changing {key} on {id} for a while: {e}");
+        }
+        self.publish();
+    }
+
+    pub fn keep_lent(mut self: Pin<&mut Self>, id: &QString) {
+        self.as_mut().hub_mut().keep_lent(&id.to_string());
         self.publish();
     }
 

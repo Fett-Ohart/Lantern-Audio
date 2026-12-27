@@ -13,9 +13,11 @@ mod app_instance;
 mod app_report;
 mod app_settings;
 mod app_sort;
+mod app_update;
 mod autostart;
 mod beacn_model;
 mod before_update;
+mod camera;
 mod demo_backend;
 mod device_api;
 mod device_hub;
@@ -39,7 +41,11 @@ mod hearing;
 mod firmware_update;
 mod fw_awake;
 mod fw_darling;
+mod fw_mirror;
+mod fw_seamless;
 mod fw_unpack;
+mod fw_windows;
+mod fw_windows_known;
 mod fx;
 mod fx_engine;
 mod fw_update;
@@ -79,11 +85,15 @@ mod sound_hub;
 mod sound_notice;
 mod sound_room;
 mod twins;
+mod updater_by_hand;
 mod updater_look;
 mod usb_access;
 mod usb_backend;
+mod video;
+mod video_linux;
 mod voice_graph;
 mod wake;
+mod x11;
 
 use anyhow::Result;
 
@@ -174,6 +184,12 @@ pub fn run() -> Result<()> {
     // Simulated devices instead of real USB, for tests and screenshots.
     usb_backend::install_sim_from_env();
 
+    // Another copy of this program, asked whether the graphics card can pack
+    // video (see video_linux.rs).
+    if std::env::args().nth(1).as_deref() == Some(video_linux::LOOK_FOR_CARD) {
+        std::process::exit(video_linux::look_for_card());
+    }
+
     let Some(cmd) = std::env::args().nth(1) else {
         std::process::exit(open_window());
     };
@@ -252,6 +268,12 @@ pub fn run() -> Result<()> {
         "check" => devices::check(std::env::args().nth(2).as_deref().unwrap_or("")),
         // The updater's real-device check (see updater_look.rs).
         "updater-look" => updater_look::run(),
+        // The first real update, pressed by a person (see updater_by_hand.rs).
+        "updater-by-hand" => updater_by_hand::run(),
+        "updater-windows" => {
+            fw_seamless::name_windows();
+            Ok(())
+        }
         "watch" => devices::watch(),
         "version" | "-V" | "--version" => {
             println!("Lantern Audio {}", version_text());
@@ -320,11 +342,18 @@ fn open_window() -> i32 {
         autostart::refresh();
     }
 
+    // Before anything opens a connection to an X11 desktop.
+    x11::prepare();
+    if !selftest {
+        fw_update::look_for_left_running();
+    }
     // A Qt Widgets app object, because KDE's tray support needs Widgets (see
     // cpp/widgets_app.cpp). The name is shown by the tray and the desktop.
     let name = std::ffi::CString::new("Lantern Audio").expect("no zero bytes");
     // SAFETY: made once, on the main thread, before any other Qt object.
     let app = unsafe { lantern_app_new(name.as_ptr()) };
+    // SAFETY: tells QML about one more kind of item, before any is made.
+    unsafe { lantern_link_register_video() };
     lang::start(&app_settings::language());
     // Our own tray icon where the desktop has a tray service (cpp/tray.cpp).
     // SAFETY: the app object exists; main thread.
@@ -358,6 +387,12 @@ fn open_window() -> i32 {
     // nothing left to save by then.
     // The app object itself is never deleted, for the same reason.
     drop(engine);
+    if !selftest {
+        // Opened again from here on, it starts anew.
+        app_instance::let_go(&app_instance::socket_path());
+    }
+    // The way in through the home router goes with the app.
+    link_router::close_all();
     code
 }
 
@@ -365,6 +400,8 @@ unsafe extern "C" {
     fn lantern_app_new(name_utf8: *const std::ffi::c_char) -> *mut std::ffi::c_void;
     fn lantern_app_exec(app: *mut std::ffi::c_void) -> i32;
     fn lantern_app_has_window() -> bool;
+    /// cpp/video_view.cpp
+    fn lantern_link_register_video();
     fn lantern_app_can_make_widget_menu() -> bool;
     fn lantern_test_drag(x1: f64, y1: f64, x2: f64, y2: f64, steps: i32) -> bool;
     fn lantern_test_wheel(x: f64, y: f64, dy: i32) -> bool;
@@ -373,8 +410,12 @@ unsafe extern "C" {
     fn lantern_test_grab(path_utf8: *const std::ffi::c_char) -> bool;
     fn lantern_tray_prepare() -> bool;
     fn lantern_tray_attach();
+    fn lantern_tell(title_utf8: *const std::ffi::c_char, text_utf8: *const std::ffi::c_char);
+    /// cpp/waiting_notice.cpp
+    fn lantern_ask(title_utf8: *const std::ffi::c_char, text_utf8: *const std::ffi::c_char);
     fn lantern_tray_kind() -> *const std::ffi::c_char;
     fn lantern_tray_host() -> bool;
+    fn lantern_session_ending() -> bool;
     fn lantern_pick_file(save: bool, title_utf8: *const std::ffi::c_char, suggested_utf8: *const std::ffi::c_char) -> *mut std::ffi::c_char;
     fn lantern_pick_folder(title_utf8: *const std::ffi::c_char) -> *mut std::ffi::c_char;
     fn lantern_free_text(text: *mut std::ffi::c_char);
@@ -414,11 +455,33 @@ pub(crate) fn pick_folder(title: &str) -> Option<std::path::PathBuf> {
     Some(std::path::PathBuf::from(path))
 }
 
+/// A small message from the desktop (cpp/tray.cpp). Main thread only.
+pub(crate) fn tell(title: &str, text: &str) {
+    let c = |s: &str| std::ffi::CString::new(s.replace('\0', "")).unwrap_or_default();
+    let (title, text) = (c(title), c(text));
+    // SAFETY: both strings live past the call.
+    unsafe { lantern_tell(title.as_ptr(), text.as_ptr()) }
+}
+
+/// The same for a question, which stays until it's answered or put away.
+pub(crate) fn ask(title: &str, text: &str) {
+    let c = |s: &str| std::ffi::CString::new(s.replace('\0', "")).unwrap_or_default();
+    let (title, text) = (c(title), c(text));
+    // SAFETY: both strings live past the call.
+    unsafe { lantern_ask(title.as_ptr(), text.as_ptr()) }
+}
+
 /// "own" when the app draws its tray icon itself (cpp/tray.cpp), else "qt".
 pub(crate) fn tray_kind() -> &'static str {
     // SAFETY: returns a pointer to a static C string.
     let s = unsafe { std::ffi::CStr::from_ptr(lantern_tray_kind()) };
     if s.to_bytes() == b"own" { "own" } else { "qt" }
+}
+
+/// Whether the person is logging out or shutting down (cpp/widgets_app.cpp).
+pub(crate) fn session_ending() -> bool {
+    // SAFETY: reads one value. Main thread only.
+    unsafe { lantern_session_ending() }
 }
 
 /// Whether the desktop's tray service is there right now (own tray only).

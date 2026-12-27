@@ -24,7 +24,9 @@
 // showFromTray, quitApp, trayToggleDemo) and read its properties
 // (trayToggleText, trayDemoOn), and set ownTrayHost when the tray is there.
 #include <QtCore/QCoreApplication>
+#include <QtCore/QMetaMethod>
 #include <QtCore/QMetaObject>
+#include <QtCore/QMetaProperty>
 #include <QtCore/QPointer>
 #include <QtCore/QTimer>
 #include <QtCore/QVariant>
@@ -151,7 +153,7 @@ const QString kItemIface = QStringLiteral("org.kde.StatusNotifierItem");
 const QString kMenuIface = QStringLiteral("com.canonical.dbusmenu");
 const QString kPropsIface = QStringLiteral("org.freedesktop.DBus.Properties");
 
-enum MenuId { RootId = 0, ToggleId = 1, DemoId = 2, SeparatorId = 3, QuitId = 4 };
+enum MenuId { RootId = 0, ToggleId = 1, DemoId = 2, SeparatorId = 3, QuitId = 4, MicId = 5, ShowingId = 6 };
 
 QPointer<QObject> g_window; // the QML ApplicationWindow
 QString g_kind = QStringLiteral("qt"); // "own" or "qt"
@@ -180,6 +182,8 @@ void call_window(const char* fn)
         QMetaObject::invokeMethod(g_window, fn, Qt::QueuedConnection);
 }
 
+bool window_is(const char *what) { return g_window && g_window->property(what).toBool(); }
+
 void set_host(bool on)
 {
     g_host = on;
@@ -187,11 +191,14 @@ void set_host(bool on)
         g_window->setProperty("ownTrayHost", on);
 }
 
-SniPixmaps icon_pixmaps()
+// The lantern, or the grey one with a line through it while the mic is muted
+// ("muted-"), or with a red dot while Lantern Link shows video ("showing-"),
+// or an amber one while files wait for an answer ("waiting-").
+SniPixmaps icon_pixmaps(const char *kind)
 {
     SniPixmaps out;
-    for (const char* f : { ":/qt/qml/LanternAudio/assets/lantern-32.png", ":/qt/qml/LanternAudio/assets/lantern-64.png" }) {
-        QImage img(QString::fromLatin1(f));
+    for (const char* size : { "32", "64" }) {
+        QImage img(QStringLiteral(":/qt/qml/LanternAudio/assets/lantern-%1%2.png").arg(QLatin1String(kind), QLatin1String(size)));
         if (img.isNull())
             continue;
         img = img.convertToFormat(QImage::Format_ARGB32);
@@ -267,6 +274,8 @@ public:
     {
         SniToolTip tip;
         tip.title = QStringLiteral("Lantern Audio");
+        // (Desktops may read this as HTML, and a PC's name can be in it.)
+        tip.text = window_text("trayTip", QString()).toHtmlEscaped();
         return {
             { QStringLiteral("Category"), QStringLiteral("ApplicationStatus") },
             { QStringLiteral("Id"), QStringLiteral("lantern-audio") },
@@ -275,7 +284,7 @@ public:
             { QStringLiteral("WindowId"), 0 },
             { QStringLiteral("IconName"), QString() },
             { QStringLiteral("IconThemePath"), QString() },
-            { QStringLiteral("IconPixmap"), QVariant::fromValue(m_pixmaps) },
+            { QStringLiteral("IconPixmap"), QVariant::fromValue(window_is("trayShowing") ? m_showing : window_is("trayWaiting") ? (window_is("trayMicOff") ? m_mutedWaiting : m_waiting) : window_is("trayMicOff") ? m_muted : m_pixmaps) },
             { QStringLiteral("OverlayIconName"), QString() },
             { QStringLiteral("OverlayIconPixmap"), QVariant::fromValue(SniPixmaps()) },
             { QStringLiteral("AttentionIconName"), QString() },
@@ -337,7 +346,7 @@ public:
         return false;
     }
 
-    SniPixmaps m_pixmaps = icon_pixmaps();
+    SniPixmaps m_pixmaps = icon_pixmaps(""), m_muted = icon_pixmaps("muted-"), m_showing = icon_pixmaps("showing-"), m_waiting = icon_pixmaps("waiting-"), m_mutedWaiting = icon_pixmaps("muted-waiting-");
 };
 
 // ---- The tray menu (drawn by the desktop) --------------------------------
@@ -378,6 +387,13 @@ public:
             return { { QStringLiteral("children-display"), QStringLiteral("submenu") } };
         case ToggleId:
             return { { QStringLiteral("label"), window_text("trayToggleText", QStringLiteral("Show Lantern Audio")) } };
+        case MicId:
+            // (No Beacn mic, nothing to mute here.)
+            return { { QStringLiteral("label"), window_text("trayMicText", QStringLiteral("Mute my mic")) },
+                     { QStringLiteral("visible"), g_window && !g_window->property("trayMicText").toString().isEmpty() } };
+        case ShowingId:
+            return { { QStringLiteral("label"), window_text("trayStopText", QStringLiteral("Stop showing video")) },
+                     { QStringLiteral("visible"), window_is("trayShowing") } };
         case DemoId: {
             const bool on = g_window && g_window->property("trayDemoOn").toBool();
             return { { QStringLiteral("label"), QStringLiteral("Demo mode") },
@@ -398,17 +414,21 @@ public:
         m.id = id;
         m.props = item_props(id);
         if (id == RootId)
-            for (int c : { ToggleId, DemoId, SeparatorId, QuitId })
+            for (int c : { ToggleId, MicId, ShowingId, DemoId, SeparatorId, QuitId })
                 m.children << layout(c);
         return m;
     }
 
-    static bool known(int id) { return id >= RootId && id <= QuitId; }
+    static bool known(int id) { return id >= RootId && id <= ShowingId; }
 
     static bool click(int id)
     {
         if (id == ToggleId)
             call_window("toggleFromTray");
+        else if (id == MicId)
+            call_window("trayMuteMic");
+        else if (id == ShowingId)
+            call_window("trayStopShowing");
         else if (id == DemoId)
             call_window("trayToggleDemo");
         else if (id == QuitId)
@@ -443,7 +463,7 @@ public:
         if (m == QLatin1String("GetGroupProperties")) {
             MenuItemPropsList out;
             const QList<int> ids = qdbus_cast<QList<int>>(a.value(0));
-            const QList<int> all { RootId, ToggleId, DemoId, SeparatorId, QuitId };
+            const QList<int> all { RootId, ToggleId, MicId, ShowingId, DemoId, SeparatorId, QuitId };
             for (int id : ids.isEmpty() ? all : ids)
                 if (known(id))
                     out << MenuItemProps { id, item_props(id) };
@@ -628,6 +648,19 @@ bool lantern_tray_prepare()
     return true;
 }
 
+// A small message from the desktop, for when the window isn't in front.
+// Nothing waits for an answer; a desktop without messages shows none.
+void lantern_tell(const char *title_utf8, const char *text_utf8)
+{
+    QDBusMessage m = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.Notifications"), QStringLiteral("/org/freedesktop/Notifications"),
+        QStringLiteral("org.freedesktop.Notifications"), QStringLiteral("Notify"));
+    // Names come from other PCs, and desktops read some HTML in the text.
+    // The title is plain text everywhere, so it goes as it is.
+    m.setArguments({ QStringLiteral("Lantern Audio"), 0u, QStringLiteral("lantern-audio"), QString::fromUtf8(title_utf8),
+        QString::fromUtf8(text_utf8).toHtmlEscaped(), QStringList(), QVariantMap { { QStringLiteral("desktop-entry"), QGuiApplication::desktopFileName() } }, -1 });
+    QDBusConnection::sessionBus().call(m, QDBus::NoBlock);
+}
+
 // "own" or "qt", for the window to read while it's being made.
 const char* lantern_tray_kind() { return g_kind == QLatin1String("own") ? "own" : "qt"; }
 bool lantern_tray_host() { return g_host; }
@@ -639,8 +672,26 @@ void lantern_tray_attach()
         return;
     QWindow* win = find_window();
     g_window = win;
-    if (win)
+    if (win) {
         QObject::connect(win, &QWindow::visibleChanged, qApp, [] { menu_changed(); });
+        // The mic muted or not, there or not: the words and the icon follow.
+        // (The window's own signals only reach a real slot: a timer's.)
+        auto* mic = new QTimer(win);
+        mic->setSingleShot(true);
+        mic->setInterval(0);
+        QObject::connect(mic, &QTimer::timeout, qApp, [] {
+            menu_changed();
+            send_signal(kItemPath, kItemIface, QStringLiteral("NewIcon"));
+            send_signal(kItemPath, kItemIface, QStringLiteral("NewToolTip"));
+        });
+        const QMetaMethod start = mic->metaObject()->method(mic->metaObject()->indexOfSlot("start()"));
+        const QMetaObject* about = win->metaObject();
+        for (const char* p : { "trayMicOff", "trayMicMuted", "trayMicText", "trayShowing", "trayWaiting", "trayTip" }) {
+            const int at = about->indexOfProperty(p);
+            if (at >= 0 && about->property(at).hasNotifySignal())
+                QObject::connect(win, about->property(at).notifySignal(), mic, start);
+        }
+    }
     if (QDBusConnection::sessionBus().interface()->isServiceRegistered(kWatcherService)) {
         register_with_watcher();
     } else {

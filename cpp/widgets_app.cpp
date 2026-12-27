@@ -12,15 +12,23 @@
 #include <QtGui/QIcon>
 #include <QtCore/QString>
 #include <QtCore/QSocketNotifier>
+#include <QtCore/QDeadlineTimer>
+#include <QtGui/QSessionManager>
 #include <csignal>
 #include <fcntl.h>
 #include <unistd.h>
+
+extern "C" bool lantern_firmware_writing(); // src/fw_update.rs
 
 namespace {
 // QApplication keeps a reference to argc and argv for its whole life.
 int g_argc = 1;
 char g_name[] = "lantern-audio";
 char* g_argv[] = { g_name, nullptr };
+
+// Some desktops (on X11) close a program's windows when the person logs out,
+// and say so just before. Only for a minute: someone can still call it off.
+QDeadlineTimer g_session_ending(0);
 
 // Logging out, shutting down or Ctrl+C asks a program to stop with a
 // signal. Stopping on the spot could cut off a picture on its way to a Mix's
@@ -31,6 +39,14 @@ int g_stop_pipe[2] = { -1, -1 };
 
 void on_stop_signal(int)
 {
+    // A second signal stops the app at once, in case it hangs, but not
+    // while firmware is being written.
+    static volatile sig_atomic_t before = 0;
+    if (!lantern_firmware_writing()) {
+        if (before)
+            _exit(1);
+        before = 1;
+    }
     const char byte = 1;
     [[maybe_unused]] const auto n = write(g_stop_pipe[1], &byte, 1);
 }
@@ -43,13 +59,18 @@ void stop_cleanly_on_signals(QObject* app)
     // exit(), not quit(): quit() asks the window first, and it may choose to
     // hide in the tray instead.
     QObject::connect(wake, &QSocketNotifier::activated, app, [wake] {
+        char byte;
+        while (read(g_stop_pipe[0], &byte, 1) > 0) { }
+        // Never in the middle of writing firmware: Lantern is what looks
+        // after that. Quit and closing the window are refused then too.
+        if (lantern_firmware_writing())
+            return;
         wake->setEnabled(false);
         QCoreApplication::exit(0);
     });
     struct sigaction act = {};
     act.sa_handler = on_stop_signal;
-    // A second signal stops the app at once, in case it hangs.
-    act.sa_flags = SA_RESTART | static_cast<int>(SA_RESETHAND);
+    act.sa_flags = SA_RESTART;
     sigemptyset(&act.sa_mask);
     for (const int sig : { SIGTERM, SIGINT, SIGHUP }) {
         // Leave a signal that was already being ignored alone (nohup).
@@ -68,6 +89,9 @@ const char *lantern_qt_version() { return qVersion(); }
 void* lantern_app_new(const char* name_utf8)
 {
     auto* app = new QApplication(g_argc, g_argv);
+    // The window decides when Lantern ends (Main.qml). By itself Qt would end
+    // it when a video window is closed while the main one is in the tray.
+    app->setQuitOnLastWindowClosed(false);
     app->setApplicationName(QString::fromUtf8(name_utf8));
     // The desktop file's name: Wayland desktops use it as the app id, to
     // find the app's icon and group its window (packaging/linux).
@@ -76,8 +100,11 @@ void* lantern_app_new(const char* name_utf8)
     // installed desktop file gives one.
     app->setWindowIcon(QIcon(QStringLiteral(":/qt/qml/LanternAudio/assets/lantern-256.png")));
     stop_cleanly_on_signals(app);
+    QObject::connect(app, &QGuiApplication::commitDataRequest, app, [] { g_session_ending.setRemainingTime(60000); }, Qt::DirectConnection);
     return app;
 }
+
+bool lantern_session_ending() { return !g_session_ending.hasExpired(); }
 
 int lantern_app_exec(void* app)
 {
@@ -221,6 +248,10 @@ bool lantern_test_key(int key)
 #include <QtCore/QFileInfo>
 #include <QtCore/QStandardPaths>
 #include <QtCore/QByteArray>
+#include <QtCore/QPointer>
+#include <QtCore/QUrl>
+#include <QtGui/QGuiApplication>
+#include <QtGui/QWindow>
 #include <cstring>
 #include <cstdlib>
 
@@ -295,6 +326,58 @@ char* lantern_pick_folder(const char* title_utf8)
         return nullptr;
     std::memcpy(out, bytes.constData(), bytes.size() + 1);
     return out;
+}
+
+// src/link_hub.rs: what was picked, one address on each line.
+void lantern_link_files_picked(const char* what, const char* list);
+
+// Files for Lantern Link, or one folder to save them in. Unlike the windows
+// above it answers later, through lantern_link_files_picked, so sound bars
+// and progress go on meanwhile; closing it answers nothing. The same as in
+// the Lantern Link app.
+void lantern_link_pick_files(const char* what_utf8, const char* title_utf8, bool folder)
+{
+    static QPointer<QFileDialog> open;
+    static QUrl last_place[2];
+    QUrl& last = last_place[folder ? 1 : 0];
+    if (open) {
+        open->raise();
+        open->activateWindow();
+        return;
+    }
+    auto* d = new QFileDialog(nullptr, QString::fromUtf8(title_utf8));
+    open = d;
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    d->setFileMode(folder ? QFileDialog::Directory : QFileDialog::ExistingFiles);
+    if (folder)
+        d->setOption(QFileDialog::ShowDirsOnly);
+    // Only what's on this PC, not a phone or a server in the file manager.
+    d->setSupportedSchemes({ QStringLiteral("file") });
+    d->setDirectoryUrl(last.isValid() ? last : QUrl::fromLocalFile(QDir::homePath()));
+    const QByteArray what(what_utf8);
+    // (Its own signals for picked files differ: Qt 6.4's own window only
+    // tells of paths, a desktop's only of addresses.)
+    QObject::connect(d, &QDialog::accepted, d, [what, d, folder, &last] {
+        last = d->directoryUrl();
+        QByteArray list;
+        QList<QUrl> urls = d->selectedUrls();
+        // Qt's own window can also name the folder it is in, beside what was
+        // picked there.
+        if (urls.size() > 1)
+            urls.removeAll(d->directoryUrl());
+        if (folder)
+            urls = urls.mid(urls.size() - 1);
+        for (const QUrl& u : urls)
+            list += u.toEncoded() + '\n';
+        lantern_link_files_picked(what.constData(), list.constData());
+    });
+    if (QWindow* w = QGuiApplication::focusWindow()) {
+        d->winId(); // makes its window, so it can belong to ours
+        if (d->windowHandle())
+            d->windowHandle()->setTransientParent(w);
+    }
+    d->setWindowModality(Qt::ApplicationModal);
+    d->open();
 }
 
 void lantern_free_text(char* text)

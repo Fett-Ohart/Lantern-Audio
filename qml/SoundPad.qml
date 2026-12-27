@@ -16,7 +16,7 @@ Rectangle {
     signal dropped(string file)
     readonly property var t: Theme.c
     readonly property bool empty: it.name === ""
-    width: 172; height: 64; radius: Math.min(t.radius, 12)
+    width: 172; height: 64; radius: 12
     color: playing ? Qt.alpha(t.accent, 0.2) : area.containsMouse ? t.panel2 : t.panel
     border.color: playing || chosen || drop.containsDrag ? t.accent : t.border
     border.width: chosen || drop.containsDrag ? 2 : 1
@@ -34,7 +34,7 @@ Rectangle {
         anchors.fill: parent; keys: ["text/uri-list"]
         onDropped: (d) => { if (d.hasUrls && d.urls.length === 1) { d.accept(Qt.CopyAction); pad.dropped(d.urls[0].toString()) } }
     }
-    Txt { x: 10; y: 8; text: pad.index + 1; font.pixelSize: 11; color: pad.t.faint }
+    Txt { x: 10; y: 8; text: pad.index + 1; font.pixelSize: 12; color: pad.t.faint }
     Txt {
         x: 10; y: 26; width: parent.width - 46; elide: Text.ElideRight
         text: pad.empty ? qsTr("Pick a sound") : pad.it.name

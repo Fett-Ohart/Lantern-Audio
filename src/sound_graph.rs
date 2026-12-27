@@ -362,6 +362,16 @@ fn props_str(p: &Value, key: &str) -> String {
     p.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string()
 }
 
+/// An app's name without the number of its run: TeamSpeak 6 calls itself
+/// "TeamSpeak [264249]", with another number at every start. Apps are shown
+/// and remembered by this name.
+fn app_name(name: String) -> String {
+    match name.strip_suffix(']').and_then(|n| n.rsplit_once(" [")) {
+        Some((n, run)) if !n.trim().is_empty() && !run.is_empty() && run.bytes().all(|b| b.is_ascii_digit()) => n.trim_end().to_string(),
+        _ => name,
+    }
+}
+
 /// The objects pw-dump lists, or None if they don't read. When something
 /// changes while it looks (an app starts to play, say), it prints another
 /// list with what changed after the first one, sometimes several: what comes
@@ -435,7 +445,7 @@ pub fn parse(dump: &str) -> Graph {
                 name: props_str(p, "node.name"),
                 description: props_str(p, "node.description"),
                 class: props_str(p, "media.class"),
-                app: props_str(p, "application.name"),
+                app: app_name(props_str(p, "application.name")),
                 binary: props_str(p, "application.process.binary"),
                 resting: info.get("state").and_then(|s| s.as_str()).is_some_and(|s| s != "running"),
                 ..Node::default()
@@ -543,6 +553,23 @@ pub trait Tools: Send {
     fn apply(&mut self, c: &Change) -> Result<(), String>;
     /// Restart the user's PipeWire so a new config file is loaded.
     fn restart(&mut self) -> Result<(), String>;
+    /// The same with the mic muted here: it comes back open unless the sound
+    /// system had saved the mute, so it's looked for all the while and muted
+    /// as soon as it's there. Gives up looking `HUSH_FOR` after the restart.
+    fn restart_muted(&mut self) -> Result<(), String> {
+        let done = self.restart();
+        let from = Instant::now();
+        let mut calm = 0;
+        while calm < HUSH_CALM && from.elapsed() < HUSH_FOR {
+            let was = self.dump().map(|t| parse(&t)).unwrap_or_default();
+            for c in plan_mic_mute(&was, true, false) {
+                let _ = self.apply(&c);
+            }
+            calm = still_calm(&was, calm);
+            std::thread::sleep(HUSH_STEP);
+        }
+        done
+    }
     /// Tell the channel extras' helper what to do, starting or stopping it
     /// as needed (src/fx_engine.rs).
     fn extras(&mut self, orders: &crate::fx::Orders) -> Result<(), String>;
@@ -616,9 +643,17 @@ pub struct Mixer {
     /// Channels the person took away. Their settings stay for when they're
     /// added again. Never Main Out or Mic.
     pub gone: Vec<bool>,
+    /// Channels that work like any other but aren't in the row on the pages,
+    /// which say so while something plays in one. Never one of `BASICS`.
+    pub hidden: Vec<bool>,
+    /// Hidden ones the person knows something plays in ("It's fine there").
+    pub fine: Vec<bool>,
     /// The channel the surround output plays into (Main Out counts as 0).
     /// Whether it's on is `fx.surround`. Both are the same in every setup.
     pub surround_to: usize,
+    /// The channels as the pages show them, Main Out first. The person drags
+    /// them into the order they like; numbers and settings stay the same.
+    pub order: Vec<u8>,
 }
 
 /// How many colours a style has for the channels.
@@ -645,14 +680,21 @@ impl Default for Mixer {
             knob: vec![0, 0, 0, 1, 0, 0, 0, 0, 0],
             press: vec![0, 0, 0, 0, 0, 1, 0, 0, 0],
             quiet: vec!["0000".into(); 9],
-            deck: (0..9).collect(),
+            deck: vec![0, 6, 1, 2, 3, 4, 5, 7, 8],
             deck_lock: vec![false; 9],
             fx: crate::fx::Fx::default(),
             gone: vec![false; 9],
+            hidden: vec![false; 9],
+            fine: vec![false; 9],
             surround_to: 5,
+            order: vec![0, 6, 1, 2, 3, 4, 5, 7, 8],
         }
     }
 }
+
+/// What a new person has besides Main Out: System, Mic and Game. The rest
+/// waits behind "Add a channel".
+const BASICS: [usize; 4] = [0, 6, 1, 5];
 
 /// A channel name as typed, with zero-width and text-direction characters
 /// (and the stand-in for half an emoji) taken out; None if it has a line
@@ -669,6 +711,14 @@ pub fn clean_name(s: &str) -> Option<String> {
 }
 
 impl Mixer {
+    /// The mixer of someone who has never had one: only the basic channels,
+    /// in the same order on a Mix's knobs. (`default` keeps all nine: that's
+    /// what anything missing in a saved one means.)
+    pub fn new_person() -> Self {
+        let order: Vec<u8> = vec![0, 6, 1, 5, 2, 3, 4, 7, 8];
+        Self { gone: (0..9).map(|i| !BASICS.contains(&i)).collect(), deck: order.clone(), order, ..Self::default() }
+    }
+
     /// From the JSON the pages send. Anything missing or odd keeps the
     /// default, so a bad file or message never breaks the mixer.
     pub fn from_json(v: &Value) -> Self {
@@ -712,6 +762,9 @@ impl Mixer {
         flag("linked", &mut m.linked);
         flag("gone", &mut m.gone);
         m.gone[..2].fill(false);
+        flag("hidden", &mut m.hidden);
+        flag("fine", &mut m.fine);
+        BASICS.iter().for_each(|i| m.hidden[*i] = false);
         // A choice from a list: a whole number below the list's length
         // (`limit` gives it for Main Out, then for the other channels).
         let pick = |key: &str, limit: [u8; 2], into: &mut Vec<u8>| {
@@ -758,6 +811,16 @@ impl Mixer {
         if let Some(c) = v.get("surroundTo").and_then(Value::as_u64).filter(|c| (2..9).contains(c)) {
             m.surround_to = c as usize;
         }
+        if let Some(a) = v.get("order").and_then(Value::as_array) {
+            // Every channel once, whatever the file says, and Main Out first.
+            let mut order = vec![0u8];
+            for n in a.iter().filter_map(Value::as_u64).filter(|n| *n < 9).map(|n| n as u8).chain(m.order.iter().copied()) {
+                if !order.contains(&n) {
+                    order.push(n);
+                }
+            }
+            m.order = order;
+        }
         m
     }
 
@@ -765,8 +828,14 @@ impl Mixer {
         json!({ "names": self.names, "routes": self.routes, "you": self.you, "stream": self.stream,
                 "youMuted": self.you_muted, "streamMuted": self.stream_muted,
                 "colors": self.colors, "linked": self.linked, "knob": self.knob, "press": self.press,
-                "quiet": self.quiet, "deck": self.deck, "deckLock": self.deck_lock, "fx": self.fx.to_json(), "gone": self.gone,
-                "surround": self.fx.surround, "surroundTo": self.surround_to })
+                "quiet": self.quiet, "deck": self.deck, "deckLock": self.deck_lock, "fx": self.fx.to_json(), "gone": self.gone, "hidden": self.hidden, "fine": self.fine,
+                "surround": self.fx.surround, "surroundTo": self.surround_to, "order": self.order })
+    }
+
+    /// Whether the stream hears this channel (Main Out counts as 0).
+    #[cfg(test)]
+    pub fn on_stream(&self, ch: usize) -> bool {
+        self.routed(1, ch) && !self.route_level(ch, 1).1
     }
 
     /// The mixes other people hear the mic in now (places in `MIXES`).
@@ -794,14 +863,16 @@ impl Mixer {
         Some(self.surround_to - 1).filter(|c| self.has_channel(*c)).or_else(|| self.stand_in())
     }
 
+    /// Whether the person has this channel (the device file's numbering).
     pub fn has_channel(&self, c: usize) -> bool {
         (1..CHANNELS.len()).contains(&c) && !self.gone[c + 1]
     }
 
     /// Where sound from a channel that was taken away plays: System, else
-    /// the first one there is (the device file's numbering).
+    /// the first one that shows, else the first there is (the device file's
+    /// numbering).
     pub fn stand_in(&self) -> Option<usize> {
-        [5].into_iter().chain(1..CHANNELS.len()).find(|c| self.has_channel(*c))
+        [5].into_iter().chain((1..CHANNELS.len()).filter(|c| !self.hidden[c + 1])).chain(1..CHANNELS.len()).find(|c| self.has_channel(*c))
     }
 
     pub fn routed(&self, mix: usize, ch: usize) -> bool {
@@ -840,6 +911,18 @@ impl Mixer {
         (level, muted || main || self.gone[ch] || self.is_quiet(ch, 0) || (only > 0 && self.is_quiet(ch, only)))
     }
 
+    /// Whether an app is louder in the channel `to` than in `from` (the
+    /// device file's numbering): in the person's own ears, and in a mix
+    /// others hear.
+    pub fn louder_in(&self, from: usize, to: usize) -> (bool, bool) {
+        let heard = |mix: usize, c: usize| match self.route_level(c + 1, mix) {
+            (level, false) if self.routed(mix, c + 1) => level,
+            _ => 0.0,
+        };
+        let up = |mix: usize| heard(mix, to) > heard(mix, from) + RISE;
+        (up(0), (1..MIXES.len()).any(up))
+    }
+
     fn is_quiet(&self, ch: usize, which: usize) -> bool {
         self.quiet[ch].as_bytes().get(which) == Some(&b'1')
     }
@@ -864,7 +947,8 @@ pub struct SoundSaved {
     /// The level each mic is put back to, by `mic_code`: what it was when
     /// that was turned on, or when the mic was first seen after that.
     pub mic_levels: BTreeMap<String, f32>,
-    /// Sort apps not moved yet into channels by what they are.
+    /// Sort apps not moved yet into channels by what they are. On from the
+    /// start for new people; an older setup keeps what it had.
     pub sort_apps: bool,
     /// Apps the person took out of the channels: never sorted again.
     pub apps_left: Vec<String>,
@@ -873,12 +957,17 @@ pub struct SoundSaved {
     /// The ways through the extras' helper that were used once and so stay in
     /// place (names as in src/fx.rs), whichever setup is in use.
     pub fx_kept: Vec<String>,
+    /// How everything sounds where the person listens ("More bass").
+    pub hear: crate::fx::Hear,
     /// A short fade when a channel is muted or unmuted.
     pub fade: bool,
     /// Faders glide from one mixer setup to the next (`crossfade`).
     pub crossfade: bool,
     /// "Make Lantern channels my default outputs".
     pub default_outputs: bool,
+    /// That was on when the System channel was taken away: it's on again
+    /// when the channel is back.
+    pub outputs_wait: bool,
     /// The same for the default mic: the Voice chat mix.
     pub default_mic: bool,
     pub previous_mic: Option<String>,
@@ -925,10 +1014,17 @@ impl SoundSaved {
         }
     }
 
-    /// Whether the person has this channel (the device file's numbering).
+    /// What the sound should follow: the mixer, with the sound picked for
+    /// listening.
+    pub fn in_use(&self) -> Mixer {
+        let mut m = self.mixer.in_use();
+        m.fx.hear = self.hear.clone();
+        m
+    }
+
     /// Remember the ways the extras in use need. True when that's news.
     pub fn keep_ways(&mut self) -> bool {
-        let new: Vec<String> = self.mixer.in_use().fx.lanes().into_keys().filter(|id| !self.fx_kept.contains(id)).collect();
+        let new: Vec<String> = self.in_use().fx.lanes().into_keys().filter(|id| !self.fx_kept.contains(id)).collect();
         self.fx_kept.extend_from_slice(&new);
         !new.is_empty()
     }
@@ -974,6 +1070,9 @@ pub fn inputs(g: &Graph) -> Vec<&Node> {
 /// the speakers' level could be far too loud in new headphones.
 pub const NEW_DEVICE_LEVEL: f32 = 0.5;
 
+/// How many listening devices' levels are remembered.
+const LEVELS_KEPT: usize = 32;
+
 impl SoundSaved {
     /// Your mix now plays on this device, whether it was picked, swapped to,
     /// or is standing in for one that was unplugged. Keeps the old device's
@@ -987,9 +1086,14 @@ impl SoundSaved {
         if let Some(b) = &before {
             self.listen_levels.insert(b.clone(), self.mixer.you[0]);
         }
-        // Only the devices in use are remembered.
-        let keep = [before.as_deref(), Some(now), self.listen_on.as_deref(), self.listen_second.as_deref()];
-        self.listen_levels.retain(|k, _| keep.contains(&Some(k.as_str())));
+        // A few dozen are remembered, always the ones in use. Past that the
+        // loudest goes first: it's quiet ones that mustn't come back louder.
+        let keep = [before.as_deref(), Some(now), self.listen_on.as_deref(), self.listen_second.as_deref(), self.usual()].map(|k| k.map(String::from));
+        while self.listen_levels.len() > LEVELS_KEPT {
+            let spare = self.listen_levels.iter().filter(|(k, _)| !keep.iter().flatten().any(|u| u == *k));
+            let Some(k) = spare.max_by(|a, b| a.1.total_cmp(b.1)).map(|(k, _)| k.clone()) else { break };
+            self.listen_levels.remove(&k);
+        }
         // The first device ever keeps the mixer's own level.
         let new = if before.is_some() { self.mixer.you[0].min(NEW_DEVICE_LEVEL) } else { self.mixer.you[0] };
         let level = Some(self.listen_levels.get(now).copied().unwrap_or(new)).filter(|l| *l != self.mixer.you[0])?;
@@ -1025,6 +1129,11 @@ impl SoundSaved {
             if i != 1 {
                 *l = 1.0;
             }
+        }
+        // The same for what goes out: a stream, a friend or another PC would
+        // hear next to nothing, and Simple doesn't show that side.
+        if self.mixer.stream == Mixer::default().stream {
+            self.mixer.stream.fill(1.0);
         }
         true
     }
@@ -1137,6 +1246,17 @@ pub fn sound_path() -> Option<PathBuf> {
     crate::app_settings::settings_path().and_then(|p| p.parent().map(|d| d.join("sound.json")))
 }
 
+/// The settings to start with: as saved, or a new person's when there's no
+/// trace of an earlier Lantern (no settings and no sound devices of ours).
+pub fn load_or_new(path: &Path, devices: Option<&Path>) -> SoundSaved {
+    let mut s = load(path);
+    if !path.exists() && !devices.is_some_and(Path::exists) {
+        s.mixer = Mixer::new_person();
+        s.sort_apps = true;
+    }
+    s
+}
+
 pub fn load(path: &Path) -> SoundSaved {
     // (One that can't be read is kept beside the new one: the mixer in it
     // took time to set up.)
@@ -1144,7 +1264,7 @@ pub fn load(path: &Path) -> SoundSaved {
     let name = |key: &str| v.get(key).and_then(|v| v.as_str()).filter(|s| pw_config::usable_node_name(s)).map(String::from);
     let mut apps = BTreeMap::new();
     if let Some(o) = v.get("apps").and_then(|v| v.as_object()) {
-        for (k, c) in o.iter().take(200) {
+        for (k, c) in o.iter().take(5000) {
             if let Some(c) = c.as_u64().map(|c| c as usize).filter(|c| (1..CHANNELS.len()).contains(c))
                 && !k.is_empty()
                 && k.chars().count() <= 100
@@ -1153,7 +1273,7 @@ pub fn load(path: &Path) -> SoundSaved {
             }
         }
     }
-    SoundSaved {
+    let saved = SoundSaved {
         mixer: Mixer::from_json(v.get("mixer").unwrap_or(&Value::Null)),
         listen_on: name("listen_on"),
         listen_second: name("listen_second"),
@@ -1163,12 +1283,13 @@ pub fn load(path: &Path) -> SoundSaved {
             .and_then(|v| v.as_object())
             .into_iter()
             .flatten()
-            .take(20)
+            .take(LEVELS_KEPT)
             .filter(|(k, _)| pw_config::usable_node_name(k))
             .filter_map(|(k, l)| Some((k.clone(), l.as_f64().filter(|l| (0.0..=1.0).contains(l))? as f32)))
             .collect(),
         apps,
         default_outputs: v.get("default_outputs").and_then(|v| v.as_bool()).unwrap_or(false),
+        outputs_wait: v.get("outputs_wait").and_then(|v| v.as_bool()).unwrap_or(false),
         previous_default: name("previous_default"),
         // (An older Lantern didn't write it down: it's where Your mix played
         // last, so an update moves nobody's sound.)
@@ -1192,6 +1313,7 @@ pub fn load(path: &Path) -> SoundSaved {
         sort_apps: v.get("sort_apps").and_then(|v| v.as_bool()).unwrap_or(false),
         apps_left: v.get("apps_left").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|a| a.as_str()).map(String::from).take(MAX_LEFT).collect(),
         fx_kept: v.get("fx_kept").and_then(|v| v.as_array()).map(|a| crate::fx::all_ids().filter(|id| a.iter().any(|x| x == id)).map(String::from).collect()).unwrap_or_default(),
+        hear: crate::fx::Hear::from_json(v.get("hear").unwrap_or(&Value::Null)),
         setups: crate::setups::Setups::from_json(v.get("setups").unwrap_or(&Value::Null)),
         fade: v.get("fade").and_then(|v| v.as_bool()).unwrap_or(false),
         crossfade: v.get("crossfade").and_then(|v| v.as_bool()).unwrap_or(false),
@@ -1199,7 +1321,34 @@ pub fn load(path: &Path) -> SoundSaved {
         inputs: read_inputs(v.get("inputs").unwrap_or(&Value::Null)),
         rate: v.get("rate").and_then(|v| v.as_str()).and_then(RateChoice::from_code).unwrap_or_default(),
         port_in_channel: v.get("port_in_channel").and_then(|v| v.as_u64()).map(|c| c as usize).filter(|c| (1..CHANNELS.len()).contains(c)),
+    };
+    // From before the row had an order (up to 0.9): everybody began with all
+    // nine then.
+    let mut saved = if v.get("mixer").is_some_and(|m| m.is_object() && m.get("order").is_none()) { only_basics(saved) } else { saved };
+    // Once: a Mix's knobs nobody ever sorted go in the row's order, or its
+    // screen would show another one than the window.
+    if v.get("knobs_follow").is_none() {
+        // (Those that show first: only four fit on a Mix.)
+        let m = &saved.mixer;
+        let mut row = m.order.clone();
+        row.sort_by_key(|c| m.gone[usize::from(*c)] || m.hidden[usize::from(*c)]);
+        if !saved.mixer.deck_lock.contains(&true) && saved.mixer.deck.iter().copied().eq(0..9) {
+            saved.mixer.deck.clone_from(&row);
+        }
+        saved.setups.knobs_follow(&row);
     }
+    saved
+}
+
+/// Leaves the basic channels in the row. The others are only hidden and keep
+/// working just as they did, so nothing sounds different after the update:
+/// something may play in one that Lantern never heard of (an app told in the
+/// desktop's settings to play there).
+fn only_basics(mut s: SoundSaved) -> SoundSaved {
+    for i in 0..9 {
+        s.mixer.hidden[i] = !BASICS.contains(&i) && !s.mixer.gone[i];
+    }
+    s
 }
 
 fn read_inputs(v: &Value) -> Vec<(String, usize)> {
@@ -1221,15 +1370,15 @@ pub fn store(path: &Path, s: &SoundSaved) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let v = json!({ "mixer": s.mixer.to_json(), "listen_on": s.listen_on, "apps": s.apps,
+    let v = json!({ "mixer": s.mixer.to_json(), "knobs_follow": true, "listen_on": s.listen_on, "apps": s.apps,
                     "listen_second": s.listen_second, "listen_levels": s.listen_levels, "listen_level_of": s.listen_level_of,
-                    "default_outputs": s.default_outputs, "previous_default": s.previous_default,
+                    "default_outputs": s.default_outputs, "outputs_wait": s.outputs_wait, "previous_default": s.previous_default,
                     "usual_output": s.usual_output,
                     "default_mic": s.default_mic, "previous_mic": s.previous_mic, "keep_defaults": s.keep_defaults, "mic_lights": s.mic_lights,
                     "mic_muted": s.mic_muted, "port_out_mix": s.port_out_mix, "port_in_channel": s.port_in_channel, "inputs": s.inputs,
                     "rate": s.rate.code(), "mic_from": s.mic_from,
                     "mic_level_lock": s.mic_level_lock, "mic_levels": s.mic_levels, "sort_apps": s.sort_apps, "apps_left": s.apps_left,
-                    "setups": s.setups.to_json(), "fx_kept": s.fx_kept, "fade": s.fade, "crossfade": s.crossfade });
+                    "setups": s.setups.to_json(), "fx_kept": s.fx_kept, "hear": s.hear.to_json(), "fade": s.fade, "crossfade": s.crossfade });
     // Device names in it hold serial numbers, so only this user can read it.
     crate::profiles::write_new(path, serde_json::to_string_pretty(&v)?.as_bytes(), Some(0o600))
 }
@@ -1342,6 +1491,16 @@ pub fn plan(g: &Graph, m: &Mixer, mic: Option<&str>, listen: Option<&str>) -> Ve
         let from = if g.through.iter().any(|t| t == crate::fx::SURROUND) { after } else { pw_config::surround_node() };
         if !g.by_name(&from).is_some_and(|s| s.sends_to.contains(&n.name)) {
             out.push(Change::Target { id: n.id, to: from });
+        }
+    }
+    // Your mix to where the person listens, after the sound picked for that,
+    // or straight.
+    if let Some(n) = g.by_name(&crate::fx::listen_in()) {
+        let after = crate::fx::sink(crate::fx::HEAR);
+        let now = g.by_name(&after).is_some_and(|s| s.sends_to.contains(&n.name));
+        let want = g.through.iter().any(|t| t == crate::fx::HEAR);
+        if now != want {
+            out.push(Change::Target { id: n.id, to: if want { after } else { pw_config::mix_node(0) } });
         }
     }
     // Main Out: "you" is how loud Your mix plays, "stream" how loud the
@@ -1502,13 +1661,16 @@ pub fn climb(g: &Graph, changes: &mut Vec<Change>, silent: &[String], waiting: &
         if mute.unwrap_or(n.muted == Some(true)) || !to.unwrap_or(plays) {
             continue;
         }
-        let back = route.is_some_and(|(ch, mix)| waiting.iter().any(|w| w == ch || w == crate::fx::STREAM && mix == MIXES[1]));
-        let unfed = route.is_some_and(|(ch, mix)| {
-            let end = format!("{PREFIX}route.{ch}.{mix}.in");
+        // The lane this way takes: its channel's, the Stream mix's, or (Main
+        // Out) the one for the sound picked for listening.
+        let on_lane = |lanes: &[String]| lanes.iter().any(|l| route.map_or(l == crate::fx::HEAR, |(ch, mix)| l == ch || l == crate::fx::STREAM && mix == MIXES[1]));
+        let back = on_lane(waiting);
+        let unfed = {
+            let end = route.map_or_else(crate::fx::listen_in, |(ch, mix)| format!("{PREFIX}route.{ch}.{mix}.in"));
             let moving = g.by_name(&end).is_some_and(|e| changes.iter().any(|c| matches!(c, Change::Target { id, .. } if *id == e.id)));
             back && (moving || !g.nodes.iter().any(|s| s.sends_to.contains(&end)))
-        });
-        let hushed = unfed || route.is_some_and(|(ch, mix)| silent.iter().any(|s| s == ch || s == crate::fx::STREAM && mix == MIXES[1]));
+        };
+        let hushed = unfed || on_lane(silent);
         let between = n.sends_to.is_empty() && !back && route.is_some_and(|(_, mix)| mix != MIXES[0]);
         let now = if n.muted == Some(true) || !plays && !between || hushed { 0.0 } else { n.level.unwrap_or(0.0) };
         let at = changes.iter().position(|c| matches!(c, Change::Level { id, .. } if *id == n.id));
@@ -1741,6 +1903,18 @@ pub fn beacn_mics(g: &Graph) -> impl Iterator<Item = &Node> {
     })
 }
 
+/// How long and how often a muted mic is looked for after a restart of the
+/// sound, and the looks in a row that must find it there and muted. (The
+/// sound system sets a device up in a few steps, so one isn't enough.)
+const HUSH_FOR: Duration = Duration::from_secs(3);
+const HUSH_STEP: Duration = Duration::from_millis(30);
+const HUSH_CALM: u32 = 10;
+
+fn still_calm(g: &Graph, before: u32) -> u32 {
+    let there = beacn_mics(g).next().is_some();
+    if there && plan_mic_mute(g, true, false).is_empty() { before + 1 } else { 0 }
+}
+
 /// "Mute the mic": every Beacn mic is kept muted in PipeWire while it's on
 /// (a mic plugged in again is muted again), so nothing of the voice reaches
 /// the computer, Lantern's own mic routes included. Turning it off unmutes
@@ -1751,6 +1925,16 @@ pub fn plan_mic_mute(g: &Graph, muted: bool, unmute: bool) -> Vec<Change> {
         .filter(|n| if muted { n.muted != Some(true) } else { unmute && n.muted == Some(true) })
         .map(|n| Change::SourceMute { id: n.id, on: muted })
         .collect()
+}
+
+/// Whether no Beacn mic is muted (any more), nor its way into a mix other
+/// people hear where the mixer has it on. False for a graph that wasn't read.
+pub fn mic_open(g: &Graph, m: &Mixer) -> bool {
+    !g.nodes.is_empty()
+        && beacn_mics(g).all(|n| n.muted != Some(true))
+        && MIXES.iter().enumerate().skip(1).all(|(mix, name)| {
+            m.route_level(1, mix).1 || g.by_name(&format!("{PREFIX}route.mic.{name}.out")).is_none_or(|n| n.muted != Some(true))
+        })
 }
 
 /// At or under this a mic is turned all the way down.
@@ -1979,6 +2163,32 @@ impl Tools for Real {
         // pipewire-pulse isn't on every computer; restart it if it's there.
         let _ = run("systemctl", &["--user", "try-restart", "pipewire-pulse.service"], Duration::from_secs(20));
         Ok(())
+    }
+    fn restart_muted(&mut self) -> Result<(), String> {
+        // Beside the restart, not after it: the mic is back before the last
+        // service is.
+        let over = std::sync::Mutex::new(None::<Instant>);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let mut calm = 0;
+                loop {
+                    let g = run("pw-dump", &[], Duration::from_secs(2)).map(|t| parse(&t)).unwrap_or_default();
+                    for c in plan_mic_mute(&g, true, false) {
+                        let _ = apply(&c);
+                    }
+                    // (Before the restart is over, it may still be the old one.)
+                    let over = *over.lock().unwrap_or_else(|p| p.into_inner());
+                    calm = if over.is_some() { still_calm(&g, calm) } else { 0 };
+                    if calm >= HUSH_CALM || over.is_some_and(|t| t.elapsed() > HUSH_FOR) {
+                        return;
+                    }
+                    std::thread::sleep(HUSH_STEP);
+                }
+            });
+            let done = self.restart();
+            *over.lock().unwrap_or_else(|p| p.into_inner()) = Some(Instant::now());
+            done
+        })
     }
     fn fade(&mut self, fades: &[Fade]) -> Vec<u32> {
         std::thread::scope(|s| {
@@ -2373,6 +2583,32 @@ mod tests {
     const MIC_SOCKET: &str = "alsa_output.usb-BEACN_BEACN_Mic_X-00.analog-surround-21";
     const SPEAKERS: &str = "alsa_output.pci-0000_00_1f.3.analog-stereo";
 
+    /// An update from 0.9 leaves the basic channels in the row. The others
+    /// stay as they were and are only hidden; one taken away stays away.
+    #[test]
+    fn an_update_shows_only_the_basic_channels() {
+        let p = tmpdir("only_basics").join("sound.json");
+        let mut old = SoundSaved::default();
+        old.mixer.gone[4] = true;
+        old.mixer.routes[1] = "11101111".into();
+        store(&p, &old).unwrap();
+        let mut v: Value = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
+        // (0.9 wrote `gone`, but neither of these.)
+        let m = v["mixer"].as_object_mut().unwrap();
+        m.remove("order");
+        m.remove("hidden");
+        std::fs::write(&p, v.to_string()).unwrap();
+        let mut s = load(&p);
+        let at = |l: &[bool]| (0..9).filter(|i| l[*i]).collect::<Vec<_>>();
+        assert_eq!((at(&s.mixer.gone), at(&s.mixer.hidden)), (vec![4], vec![2, 3, 7, 8]));
+        assert_eq!(s.mixer.routes, old.mixer.routes, "who hears what is as it was");
+        // Kept from then on, and never done again.
+        s.mixer.hidden[3] = false;
+        store(&p, &s).unwrap();
+        assert_eq!(load(&p).mixer, s.mixer);
+        let _ = std::fs::remove_dir_all(p.parent().unwrap());
+    }
+
     #[test]
     fn switching_the_channels_on_keeps_playing_on_what_was_the_default() {
         // The screen is listed first, and a Beacn Mic has a socket too.
@@ -2381,7 +2617,7 @@ mod tests {
         let mut s = SoundSaved::default();
         assert!(s.start_as_it_was(&g), "the levels nobody touched start as loud as before");
         assert!(s.mixer.you.iter().enumerate().all(|(i, l)| i == 1 || *l == 1.0));
-        assert_eq!(s.mixer.stream, Mixer::default().stream);
+        assert!(s.mixer.stream.iter().all(|l| *l == 1.0), "and others hear it at its full level");
         assert_eq!(s.listening_device(&g).as_deref(), Some(HEADSET));
         // Lantern's System channel became the default since: no change.
         g.default_now = Some(pw_config::channel_node(5));
@@ -2557,11 +2793,16 @@ mod tests {
         assert_eq!(s.follow_listening("speakers"), Some(0.9));
         assert_eq!(s.follow_listening("new headphones"), Some(NEW_DEVICE_LEVEL));
         assert_eq!(s.follow_listening("speakers"), Some(0.9));
-        // Only devices in use are remembered.
+        // Also one that is neither picked nor the last one: standing in for
+        // it twice mustn't make it louder.
+        s.follow_listening("earbuds");
+        s.mixer.you[0] = 0.1;
         for i in 0..50 {
             s.follow_listening(&format!("other{i}"));
+            s.mixer.you[0] = 0.4;
         }
-        assert!(s.listen_levels.len() <= 4 && s.listen_levels.contains_key("phones"));
+        assert!(s.listen_levels.len() <= LEVELS_KEPT && s.listen_levels.contains_key("phones"));
+        assert_eq!(s.listen().level(Some("earbuds"), 0.9), 0.1);
         let path = tmpdir("levels").join("sound.json");
         store(&path, &s).unwrap();
         assert_eq!(load(&path), s);
@@ -2772,6 +3013,19 @@ mod tests {
         // A PipeWire without serials falls back to the id.
         let g = parse(r#"[{"id":9,"type":"PipeWire:Interface:Node","info":{"props":{"node.name":"y"}}}]"#);
         assert_eq!(g.nodes[0].serial, 9);
+    }
+
+    #[test]
+    fn an_app_is_the_same_one_at_every_start() {
+        for (says, name) in [("TeamSpeak [264249]", "TeamSpeak"), ("TeamSpeak", "TeamSpeak"), ("Game [demo]", "Game [demo]"), ("Game []", "Game []"), ("[42]", "[42]"), (" [42]", " [42]"), ("Doom [2016] HD", "Doom [2016] HD"), ("", "")] {
+            assert_eq!(app_name(says.into()), name);
+        }
+        // Two running at once: moved together, like any app with two sounds.
+        let one = |id: u32, run: u32| format!(r#"{{"id":{id},"type":"PipeWire:Interface:Node","info":{{"props":{{"node.name":"x","media.class":"Stream/Output/Audio","application.name":"TeamSpeak [{run}]","object.serial":{id}}}}}}}"#);
+        let g = parse(&format!("[{},{}]", one(7, 100), one(8, 200)));
+        assert_eq!(g.apps().iter().map(|a| (a.id, a.app.as_str())).collect::<Vec<_>>(), [(7, "TeamSpeak"), (8, "TeamSpeak")]);
+        let moved = plan_apps(&g, &[("TeamSpeak".to_string(), 2)].into(), None, &mut Default::default());
+        assert_eq!(moved, [7, 8].map(|id| Change::Target { id, to: pw_config::channel_node(2) }));
     }
 
     #[test]
@@ -3048,6 +3302,50 @@ mod tests {
     }
 
     #[test]
+    fn a_new_person_starts_with_the_basics_and_so_does_an_unused_old_mixer() {
+        let dir = std::env::temp_dir().join(format!("lantern-new-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (file, conf) = (dir.join("sound.json"), dir.join("devices.conf"));
+        let here = |m: &Mixer| m.order.iter().filter(|c| !m.gone[usize::from(**c)] && !m.hidden[usize::from(**c)]).map(|c| m.names[usize::from(*c)].clone()).collect::<Vec<_>>();
+        let new = load_or_new(&file, Some(&conf));
+        assert!(new.sort_apps, "a new person's apps are sorted");
+        let new = new.mixer;
+        assert_eq!(here(&new), ["Main Out", "System", "Mic", "Game"]);
+        assert_eq!(new.deck[..4], [0, 6, 1, 5], "the four knobs of a Mix");
+        // A mixer from before: knobs never sorted go along with the row, in
+        // its setups too, but only once.
+        let unsorted = json!([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+        let mut old = json!({ "mixer": { "deck": unsorted, "order": [0, 6, 1, 2, 5], "hidden": [false, false, true, true, true, false, false, true, true] }, "setups": { "list": [{ "name": "A", "mixer": { "deck": unsorted } }, { "name": "B", "mixer": { "deck": [3, 0] } }] } });
+        std::fs::write(&file, old.to_string()).unwrap();
+        let mut now = load(&file);
+        assert_eq!(now.mixer.deck, [0, 6, 1, 5, 2, 3, 4, 7, 8], "the ones that show come first");
+        assert!(!now.sort_apps, "an older setup stays as it was");
+        let whole = now.mixer.clone();
+        assert_eq!(now.setups.switch("B", &whole).unwrap().deck, [3, 0], "sorted by hand stays");
+        assert_eq!(now.setups.switch("A", &whole).unwrap().deck, whole.deck);
+        old["knobs_follow"] = json!(true);
+        std::fs::write(&file, old.to_string()).unwrap();
+        assert!(load(&file).mixer.deck.into_iter().eq(0..9), "put that way by hand since");
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(Mixer::from_json(&new.to_json()), new);
+        // Sound devices of ours but no settings: nobody knows what was used.
+        std::fs::write(&conf, "").unwrap();
+        assert_eq!(here(&load_or_new(&file, Some(&conf)).mixer).len(), 9);
+        std::fs::remove_file(&conf).unwrap();
+        std::fs::write(&file, r#"{"mixer":{"names":["Main Out"]}}"#).unwrap();
+        assert_eq!(here(&load_or_new(&file, Some(&conf)).mixer), ["Main Out", "System", "Mic", "Game"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_order_always_has_every_channel_once() {
+        let o = |v: Value| Mixer::from_json(&json!({ "order": v })).order;
+        assert_eq!(o(json!([0, 5, 1, 6, 2, 3, 4, 7, 8])), [0, 5, 1, 6, 2, 3, 4, 7, 8]);
+        assert_eq!(o(json!([5, 5, 0, 99, "x", -1, 3])), [0, 5, 3, 6, 1, 2, 4, 7, 8]);
+        assert_eq!(o(json!("no")), Mixer::default().order);
+    }
+
+    #[test]
     fn a_way_used_once_is_kept_over_a_restart_but_not_for_a_gone_channel() {
         let d = std::env::temp_dir().join(format!("lantern-ways-{}", std::process::id()));
         let file = d.join("sound.json");
@@ -3072,6 +3370,8 @@ mod tests {
         assert_eq!(s.stand_in(), Some(5));
         s.mixer.gone[6] = true;
         assert_eq!(s.stand_in(), Some(1));
+        s.mixer.hidden[2] = true;
+        assert_eq!(s.stand_in(), Some(2), "one that shows comes first");
         s.mixer.gone = [false, false, true, true, true, true, true, true, true].into();
         assert_eq!(s.stand_in(), None);
     }
@@ -3567,6 +3867,20 @@ mod tests {
         let g = parse(&p.dump().unwrap());
         assert_eq!(g.beacn_mic().unwrap().muted, Some(true));
         assert!(plan_mic_mute(&g, true, false).is_empty(), "already muted");
+        assert!(!mic_open(&g, &Mixer::default()) && !mic_open(&Graph::default(), &Mixer::default()), "muted, and one that wasn't read");
+        let mut on = g.clone();
+        on.nodes.iter_mut().filter(|n| n.id == mic).for_each(|n| n.muted = Some(false));
+        assert!(mic_open(&on, &Mixer::default()));
+        // A second mic that's still muted, and one muted in the mixer only.
+        let mut two = on.clone();
+        two.nodes.push(Node { muted: Some(true), ..node("alsa_input.usb-Beacn_Mic_2-00.pro-input-0", "Audio/Source") });
+        assert!(!mic_open(&two, &Mixer::default()), "every mic has to be on");
+        let mut way = on.clone();
+        way.nodes.push(Node { muted: Some(true), ..node(&format!("{PREFIX}route.mic.{}.out", MIXES[2]), "Stream/Output/Audio") });
+        assert!(!mic_open(&way, &Mixer::default()));
+        let mut quiet = Mixer::default();
+        quiet.stream_muted[1] = true;
+        assert!(mic_open(&way, &quiet), "muted there on purpose");
         // Muted elsewhere while ours is off: left alone, unless ours was
         // just turned off.
         assert!(plan_mic_mute(&g, false, false).is_empty());

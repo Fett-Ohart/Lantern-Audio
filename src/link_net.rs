@@ -436,7 +436,7 @@ impl LinkNet {
     pub fn start_locked(port: u16, router: RouterLook, lock: NoiseLock, setup: impl FnOnce(&mut UdpLink)) -> Result<LinkNet, LinkError> {
         let link = UdpLink::with_lock(NET_NAME, &format!("0.0.0.0:{port}"), Box::new(lock)).map_err(|e| match e {
             LinkError::Io(m) if m.contains("in use") => {
-                LinkError::Io(format!("Port {port} is already in use. Is another copy of Lantern Audio already open on this PC?"))
+                LinkError::Io(format!("Port {port} is already in use. Is the Lantern Link app or another copy of Lantern Audio open on this PC?"))
             }
             other => other,
         })?;
@@ -802,7 +802,7 @@ mod tests {
         let port: u16 = net.with(|s| s.link.address()).rsplit(':').next().unwrap().parse().unwrap();
         let mut app = real("Link test app", "127.0.0.1:0");
         app.introduce(&format!("127.0.0.1:{port}")).unwrap();
-        wait(&net, &mut app, |s, _| s["peers"].as_array().unwrap().len() == 1);
+        wait(&net, &mut app, |s, app| s["peers"].as_array().unwrap().len() == 1 && !app.peers().is_empty());
         let code = net.start_pairing().unwrap();
         let lantern = app.peers()[0].id;
         wait(&net, &mut app, |_, app| app.peer(lantern).is_some_and(|p| p.state == PeerState::WaitingForCode));

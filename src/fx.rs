@@ -17,6 +17,11 @@
 //!   `lantern_audio.fx.surround`, where the helper plays it for two ears
 //!   (src/surround.rs).
 //!
+//! - with a sound picked for listening ("More bass"), the way from Your mix
+//!   to the listening device listens to `lantern_audio.fx.hear`, where the
+//!   helper plays Your mix with that EQ. Only what the person hears: a
+//!   recording of Your mix, or Lantern Link sending it, stays as it was.
+//!
 //! Sound is only ever sent that way once the helper is seen to be linked at
 //! both ends, and it's sent straight again whenever it isn't. The device
 //! file always has the straight way, so a restart of PipeWire or a computer
@@ -32,6 +37,8 @@ use std::time::{Duration, Instant};
 pub const STREAM: &str = "stream";
 /// The lane that turns the surround output's eight channels into two.
 pub const SURROUND: &str = "surround";
+/// The lane between Your mix and the listening device.
+pub const HEAR: &str = "hear";
 
 /// Limits and starting points, in dB. The pages use the same ones.
 pub const GATE_RANGE: (f32, f32) = (-70.0, -20.0);
@@ -56,6 +63,59 @@ impl Default for ChannelFx {
     }
 }
 
+/// The sounds to pick from for listening, and what each does to the six bands
+/// at full strength (dB, at 80, 250, 800, 2500, 6000 and 12000 Hz). The first
+/// is none. The pages have the names.
+pub const SOUNDS: [(&str, [f32; BANDS]); 6] = [
+    ("normal", [0.0; BANDS]),
+    ("bass", [6.0, 2.0, 0.0, 0.0, 0.0, 0.0]),
+    ("voices", [-6.0, -3.0, 0.0, 4.0, 2.0, 0.0]),
+    ("bright", [0.0, 0.0, 0.0, 1.5, 4.0, 6.0]),
+    ("soft", [0.0, 0.0, 0.0, -3.0, -6.0, -8.0]),
+    ("less-boom", [-9.0, -5.0, 0.0, 0.0, 0.0, 0.0]),
+];
+
+/// How everything sounds on whatever the person listens on: one of `SOUNDS`,
+/// how strong, and a switch to compare. The same in every mixer setup.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hear {
+    pub sound: String,
+    pub strength: f32,
+    pub on: bool,
+}
+
+impl Default for Hear {
+    fn default() -> Self {
+        Hear { sound: SOUNDS[0].0.into(), strength: 0.6, on: true }
+    }
+}
+
+impl Hear {
+    /// From the page or the settings file; anything odd keeps its default.
+    pub fn from_json(v: &Value) -> Self {
+        let d = Hear::default();
+        Hear {
+            sound: v.get("sound").and_then(Value::as_str).filter(|s| SOUNDS.iter().any(|(n, _)| n == s)).map_or(d.sound, String::from),
+            strength: number(v.get("strength"), (0.0, 1.0), d.strength),
+            on: v.get("on").and_then(Value::as_bool).unwrap_or(d.on),
+        }
+    }
+    pub fn to_json(&self) -> Value {
+        json!({ "sound": self.sound, "strength": self.strength, "on": self.on })
+    }
+    fn lane(&self) -> Option<LaneSet> {
+        let (_, full) = SOUNDS.iter().find(|(n, _)| *n == self.sound)?;
+        let eq = full.map(|g| (g * self.strength).clamp(EQ_MIN, EQ_MAX));
+        if !self.on || eq.iter().all(|g| *g == 0.0) {
+            return None;
+        }
+        // Never louder than without it: what the boosts add is taken off the
+        // whole. (Hearing safety, and so on and off compare fairly.)
+        let trim = (-crate::dsp::louder_by(&eq)).min(0.0);
+        Some(LaneSet { eq, trim, limit: Some(0.0), ..LaneSet::default() })
+    }
+}
+
 /// Every channel's extras, Main Out first (it has only the limiter, and the
 /// mic none: the device itself does the mic's).
 #[derive(Debug, Clone, PartialEq)]
@@ -66,11 +126,14 @@ pub struct Fx {
     /// The surround output is on. (Saved with the mixer itself, as it's the
     /// same in every setup.)
     pub surround: bool,
+    /// The sound picked for listening. (Saved beside the mixer, src/
+    /// sound_graph.rs, as it's the same in every setup.)
+    pub hear: Hear,
 }
 
 impl Default for Fx {
     fn default() -> Self {
-        Fx { ch: vec![ChannelFx::default(); CHANNELS.len() + 1], limit: false, limit_at: -6.0, surround: false }
+        Fx { ch: vec![ChannelFx::default(); CHANNELS.len() + 1], limit: false, limit_at: -6.0, surround: false, hear: Hear::default() }
     }
 }
 
@@ -111,7 +174,7 @@ impl Fx {
         for (i, name) in CHANNELS.iter().enumerate().skip(1) {
             let Some(c) = self.ch.get(i + 1) else { continue };
             if c.clean || c.gate || c.duck || c.eq.iter().any(|g| *g != 0.0) {
-                out.insert(name.to_string(), LaneSet { surround: false, clean: c.clean, eq: c.eq, gate: c.gate.then_some(c.gate_at), duck: c.duck.then_some(c.duck_by), limit: None });
+                out.insert(name.to_string(), LaneSet { clean: c.clean, eq: c.eq, gate: c.gate.then_some(c.gate_at), duck: c.duck.then_some(c.duck_by), ..LaneSet::default() });
             }
         }
         if self.limit {
@@ -119,6 +182,9 @@ impl Fx {
         }
         if self.surround {
             out.insert(SURROUND.into(), LaneSet { surround: true, ..LaneSet::default() });
+        }
+        if let Some(l) = self.hear.lane() {
+            out.insert(HEAR.into(), l);
         }
         out
     }
@@ -140,6 +206,8 @@ pub struct LaneSet {
     pub gate: Option<f32>,
     pub duck: Option<f32>,
     pub limit: Option<f32>,
+    /// All of it quieter by this much (dB, 0 or below).
+    pub trim: f32,
 }
 
 impl LaneSet {
@@ -147,7 +215,7 @@ impl LaneSet {
     /// few milliseconds stay in, at full scale, so that they never have to be
     /// put in or taken out while something plays.
     fn kept(id: &str) -> LaneSet {
-        LaneSet { limit: (id == STREAM).then_some(0.0), ..LaneSet::default() }
+        LaneSet { limit: (id == STREAM || id == HEAR).then_some(0.0), ..LaneSet::default() }
     }
 
     /// The same lane doing nothing: what it starts and ends with, so sound
@@ -171,7 +239,7 @@ impl Orders {
         Orders { lanes: self.lanes.iter().map(|(id, l)| (id.clone(), l.flat())).collect(), mic: None }
     }
     pub fn to_line(&self) -> String {
-        let lanes: Vec<Value> = self.lanes.iter().map(|(id, l)| json!({ "id": id, "surround": l.surround, "clean": l.clean, "eq": l.eq, "gate": l.gate, "duck": l.duck, "limit": l.limit })).collect();
+        let lanes: Vec<Value> = self.lanes.iter().map(|(id, l)| json!({ "id": id, "surround": l.surround, "clean": l.clean, "eq": l.eq, "gate": l.gate, "duck": l.duck, "limit": l.limit, "trim": l.trim })).collect();
         json!({ "lanes": lanes, "mic": self.mic }).to_string()
     }
     /// None for anything that isn't a whole, sound order.
@@ -179,14 +247,14 @@ impl Orders {
         let v: Value = serde_json::from_str(line).ok()?;
         let mut lanes = BTreeMap::new();
         for l in v.get("lanes")?.as_array()? {
-            let id = l.get("id")?.as_str().filter(|i| *i == STREAM || *i == SURROUND || CHANNELS[1..].contains(i))?;
+            let id = l.get("id")?.as_str().filter(|i| *i == STREAM || *i == SURROUND || *i == HEAR || CHANNELS[1..].contains(i))?;
             let flag = |key: &str| l.get(key).and_then(Value::as_bool).unwrap_or(false);
             let part = |key: &str, range| l.get(key).filter(|v| v.is_number()).map(|v| number(Some(v), range, range.0));
             let mut eq = [0.0; BANDS];
             for (b, x) in eq.iter_mut().zip(l.get("eq")?.as_array()?) {
                 *b = number(Some(x), (EQ_MIN, EQ_MAX), 0.0);
             }
-            lanes.insert(id.to_string(), LaneSet { surround: flag("surround"), clean: flag("clean"), eq, gate: part("gate", GATE_RANGE), duck: part("duck", (0.0, DUCK_RANGE.1)), limit: part("limit", (LIMIT_RANGE.0, 0.0)) });
+            lanes.insert(id.to_string(), LaneSet { surround: flag("surround"), clean: flag("clean"), eq, gate: part("gate", GATE_RANGE), duck: part("duck", (0.0, DUCK_RANGE.1)), limit: part("limit", (LIMIT_RANGE.0, 0.0)), trim: number(l.get("trim"), (EQ_MIN, 0.0), 0.0) });
         }
         let mic = v.get("mic").and_then(Value::as_str).filter(|m| pw_config::usable_node_name(m)).map(String::from);
         Some(Orders { lanes, mic })
@@ -216,13 +284,19 @@ pub fn way(id: &str) -> (String, String) {
     match CHANNELS.iter().position(|c| *c == id) {
         Some(i) => (pw_config::channel_node(i), sink(id)),
         None if id == SURROUND => (pw_config::surround_node(), sink(id)),
+        None if id == HEAR => (pw_config::mix_node(0), sink(id)),
         None => (sink(STREAM), pw_config::mix_node(1)),
     }
 }
 
 /// Lantern's sinks for every lane, for the device file.
 pub fn all_ids() -> impl Iterator<Item = &'static str> {
-    CHANNELS[1..].iter().copied().chain([STREAM, SURROUND])
+    CHANNELS[1..].iter().copied().chain([STREAM, SURROUND, HEAR])
+}
+
+/// The end of the way to the listening device that Your mix goes into.
+pub fn listen_in() -> String {
+    format!("{PREFIX}listen.in")
 }
 
 fn sends(g: &Graph, from: &str, to: &str) -> bool {
@@ -248,7 +322,7 @@ const WARM_UP: Duration = Duration::from_secs(3);
 
 /// Any of the mixer's own sound takes this lane now.
 fn used(g: &Graph, id: &str) -> bool {
-    let route = |n: &str| n.starts_with(&format!("{PREFIX}route."));
+    let route = |n: &str| n.starts_with(&format!("{PREFIX}route.")) || id == HEAR && n == listen_in();
     if id == STREAM {
         let s = sink(STREAM);
         g.nodes.iter().any(|n| route(&n.name) && n.sends_to.contains(&s))
@@ -422,6 +496,9 @@ pub fn straighten(g: &Graph) -> Vec<crate::sound_graph::Change> {
     if g.by_name(&sink(SURROUND)).is_some_and(|s| s.sends_to.contains(&end)) {
         out.extend(g.by_name(&end).map(|n| Change::Target { id: n.id, to: pw_config::surround_node() }));
     }
+    if g.by_name(&sink(HEAR)).is_some_and(|s| s.sends_to.contains(&listen_in())) {
+        out.extend(g.by_name(&listen_in()).map(|n| Change::Target { id: n.id, to: pw_config::mix_node(0) }));
+    }
     let s = sink(STREAM);
     out.extend(g.nodes.iter().filter(|n| n.name.starts_with(&format!("{PREFIX}route.")) && n.sends_to.contains(&s)).map(|n| Change::Target { id: n.id, to: pw_config::mix_node(1) }));
     out
@@ -485,7 +562,7 @@ mod tests {
     #[test]
     fn orders_survive_the_trip_and_nothing_else_is_obeyed() {
         let mut o = Orders { mic: Some("alsa_input.usb-Beacn".into()), ..Orders::default() };
-        o.lanes.insert("chat".into(), LaneSet { surround: false, clean: true, eq: [1.0; BANDS], gate: Some(-45.0), duck: Some(12.0), limit: None });
+        o.lanes.insert("chat".into(), LaneSet { clean: true, eq: [1.0; BANDS], gate: Some(-45.0), duck: Some(12.0), trim: -2.0, ..LaneSet::default() });
         o.lanes.insert(STREAM.into(), LaneSet { limit: Some(-6.0), ..LaneSet::default() });
         o.lanes.insert(SURROUND.into(), LaneSet { surround: true, ..LaneSet::default() });
         assert_eq!(Orders::from_line(&o.to_line()).as_ref(), Some(&o));
@@ -706,6 +783,56 @@ mod tests {
         assert!(p.orders.lanes.is_empty());
     }
 
+    /// The sound picked for listening: between Your mix and the listening
+    /// device, so nobody else and no recording gets it.
+    #[test]
+    fn a_picked_sound_is_only_on_the_way_to_the_listening_device() {
+        let from = |p: &mut Pretend| parse(&p.dump().unwrap()).nodes.into_iter().filter(|n| n.sends_to.contains(&listen_in())).map(|n| n.name).collect::<Vec<_>>();
+        let (mut p, mut r, mut m) = (loaded("hear"), Runner::default(), Mixer::default());
+        let t = Instant::now();
+        go(&mut p, &mut r, &m, t);
+        assert!(p.orders.lanes.is_empty() && from(&mut p) == [pw_config::mix_node(0)], "nothing picked, nothing runs");
+        m.fx.hear.sound = "bass".into();
+        for _ in 0..3 {
+            go(&mut p, &mut r, &m, t);
+        }
+        assert_eq!(from(&mut p), [sink(HEAR)]);
+        let l = p.orders.lanes[HEAR].clone();
+        assert!(l.eq[0] > 3.0 && l.trim < 0.0 && l.limit == Some(0.0) && p.orders.lanes.len() == 1);
+        assert_eq!(taken(&parse(&p.dump().unwrap())), [HEAR]);
+        // Switched off to compare: it eases to nothing and then goes straight.
+        m.fx.hear.on = false;
+        go(&mut p, &mut r, &m, t);
+        assert!(p.orders.lanes[HEAR].eq == [0.0; BANDS] && p.orders.lanes[HEAR].trim == 0.0 && from(&mut p) == [sink(HEAR)]);
+        for i in 0..3 {
+            go(&mut p, &mut r, &m, t + EASE_OFF + Duration::from_millis(i));
+        }
+        assert!(from(&mut p) == [pw_config::mix_node(0)] && p.orders.lanes.is_empty());
+        // A device file from before it: nothing changes.
+        let (mut p, mut r) = (loaded("hear-old"), Runner::default());
+        p.graph.nodes.retain(|n| n.name != sink(HEAR));
+        m.fx.hear.on = true;
+        assert_eq!(go(&mut p, &mut r, &m, t), Look::default());
+    }
+
+    #[test]
+    fn a_picked_sound_comes_back_as_saved_and_odd_ones_are_none() {
+        let h = Hear { sound: "voices".into(), strength: 0.25, on: false };
+        assert_eq!(Hear::from_json(&h.to_json()), h);
+        assert_eq!(Hear::from_json(&Value::Null), Hear::default());
+        let odd = Hear::from_json(&json!({ "sound": "louder", "strength": 9, "on": "yes" }));
+        assert_eq!(odd, Hear { sound: "normal".into(), strength: 1.0, on: true });
+        assert!(odd.lane().is_none() && Hear { sound: "bass".into(), strength: 0.0, on: true }.lane().is_none());
+        // Kept in the sound settings, for every mixer setup.
+        let f = std::env::temp_dir().join(format!("lantern-hear-{}.json", std::process::id()));
+        let mut s = crate::sound_graph::SoundSaved { hear: h.clone(), ..Default::default() };
+        crate::sound_graph::store(&f, &s).unwrap();
+        assert_eq!(crate::sound_graph::load(&f).hear, h);
+        let _ = std::fs::remove_file(&f);
+        s.hear.on = true;
+        assert!(s.keep_ways() && s.ways() == [HEAR] && !s.keep_ways() && s.in_use().fx.lanes().len() == 1);
+    }
+
     #[test]
     fn the_helpers_last_act_puts_every_route_straight() {
         let (mut p, mut r, mut m) = (with_surround("straight"), Runner::default(), Mixer::default());
@@ -717,7 +844,7 @@ mod tests {
         let t = Instant::now();
         go(&mut p, &mut r, &m, t);
         let before = plain(&mut p);
-        (m.fx.limit, m.fx.surround) = (true, true);
+        (m.fx.limit, m.fx.surround, m.fx.hear.sound) = (true, true, "bass".into());
         for c in &mut m.fx.ch {
             c.gate = true;
         }

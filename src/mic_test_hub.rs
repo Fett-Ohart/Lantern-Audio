@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Lantern Audio contributors
-//! "Hear yourself": records a few seconds of the mic, as other people would
-//! hear it, and plays it back on this computer's sound or another output.
+//! "Hear yourself": records a few seconds of the mic, before the
+//! mixer's own level, and plays it back on this computer's sound or another output.
 //!
 //! `MicTest` is one shared Qt object (a QML singleton). The window calls
 //! `tick` on a short timer while it's busy. The sound is read from the Beacn

@@ -7,8 +7,8 @@
 A free, native Linux app for Beacn audio gear: the **Beacn Mic**, **Beacn
 Studio**, **Beacn Mix** and **Beacn Mix Create**. It is built with Qt 6 and
 Rust, made for KDE Plasma and other Linux desktops on Wayland or X11 (SteamOS
-desktop mode included), and its layout follows the official app so it feels
-familiar.
+desktop mode included). It opens in a simple view for anyone who just wants
+to turn things up and down, with everything else one press away.
 
 > **Still on the 0.1.0 download?** Please update to
 > [0.1.1](https://github.com/Fett-Ohart/Lantern-Audio/releases/tag/v0.1.1-early).
@@ -16,9 +16,25 @@ familiar.
 > many PCs. If that happened to you, the 0.1.1 page says how to get your sound
 > back.
 
-It comes with **Lantern Link**, our own product for sending sound privately
-between your PCs, built right into the app with nothing extra to install on
-Linux.
+**New in 1.0:**
+
+- **A whole new look.** Slide a lantern to make a sound louder or quieter.
+  Every page from before is one press away under "Advanced", except firmware
+  backup.
+- **Help with your mic in plain words**, and a 30-second check that suggests
+  settings you can keep or undo.
+- **Video and files between your PCs**, next to the sound.
+- **The Beacn Mix is confirmed on a real one**, after the Beacn Mic.
+- **Update your Beacn device's firmware from Linux.** Done for real on a Beacn
+  Mix (see [Firmware updates](#firmware-updates)).
+
+<p align="center">
+  <img src="docs/images/screenshots/simple-sound.png" alt="The Simple view: a lantern for every kind of sound, with the apps playing under it" width="85%">
+</p>
+
+It comes with **Lantern Link**, our own product for sending sound, video and
+files privately between your PCs, built right into the app with nothing extra to
+install on Linux.
 
 > **Unofficial.** Lantern Audio is an independent project. It is not made by,
 > approved by or affiliated with Beacn. "Beacn" is only used to say which
@@ -26,14 +42,17 @@ Linux.
 > Beacn's own apps are in this project, and the screenshots below are of
 > Lantern Audio itself.
 
-> **Early version.** The **Beacn Mic is tested on real hardware**: finding
-> it, reading all its settings, changing them, and the Mic keeping them. It
-> matched what we expected from the simulated one almost exactly.
-> **The Studio, Mix and Mix Create are tested with simulated devices** so
-> far. We expect the same of them, but surprises are possible. Every screen
-> works in demo mode too. Lantern Audio doesn't back up or update firmware.
-> See [Known issues](#known-issues) for what's still open, and
-> [How to help](#how-to-help) if you'd like to pitch in.
+> **Tried on the real thing:** Beacn Mic and Beacn Mix.
+> **Only simulated so far:** Beacn Studio and Mix Create. They should work.
+> If something doesn't, [open an issue](https://github.com/Fett-Ohart/Lantern-Audio/issues)
+> or [write to us](https://runepaw.games/contact/) and we'll fix it.
+> **Not tried yet:** the new Beacn Headset. Lantern doesn't know its special
+> settings. It should still play and pick up sound like any other headset, but
+> we haven't tried that.
+> Got $1,000 lying around? We'll happily buy the rest and test them ourselves.
+
+Every screen works in demo mode too, without any gear. See [Known issues](#known-issues) for what's still
+open, and [How to help](#how-to-help) if you'd like to pitch in.
 
 ## Handy extras
 
@@ -41,22 +60,46 @@ Linux.
   it is. If Lantern Audio met them the wrong way round, one press swaps them.
 - **Shortcut keys:** mute the mic or any mixer channel, change your listening
   volume, swap listening devices, load a profile, switch a Mix Create's knobs
-  between Your mix and the Stream mix, or mute what Lantern Link sends or
-  plays, from any app. Off until you turn them on in Settings; your desktop
-  asks first and lets you pick the keys. Some desktops can't do that (Linux
-  Mint's is one): the switch then goes back off, and Settings says how to
-  make a shortcut yourself.
+  between Your mix and the Stream mix, mute what Lantern Link sends or plays,
+  or save the instant replay, from any app. Press "Set a key" in
+  Settings (or beside "Mute my mic"), then the key. Desktops that look after
+  such keys themselves ask you in a window of their own; on others with X11,
+  such as Linux Mint, Lantern Audio listens for just the keys you picked.
 - **For scripts and button boxes:** turn on "Let other programs on this PC
   control Lantern Audio" in Settings, then `lantern-audio do mic toggle`.
   `lantern-audio do help` lists the rest. It works only for you, on this PC,
   and never over the network.
-- **Each app's own loudness and mute**, on the Mixer's Apps tab. Your
-  computer remembers them for the app; the channel's fader comes on top.
-- **Sorting apps into channels** by what they are, if you turn it on. Moving
-  one yourself always wins.
+- **Mute from the tray:** right-click Lantern's icon for "Mute my mic". The
+  icon is crossed out while your mic is muted. A muted mic stays muted when
+  Lantern closes, so closing it asks first whether to turn the mic back on
+  (not when you log out), and the next start tells you if it's still muted.
+- **A mixer that starts small:** Main Out, System, Mic and Game. Add a
+  channel when you want one (a name, then the apps or the input for it), up to
+  nine in all, drag them into any order, and take them away again.
+  Lantern asks first if a channel's apps would then be heard by your stream or
+  voice chat. After an update only these four show too;
+  your other channels keep working, and Lantern says so when something plays
+  in one that isn't shown.
+- **See which app is making the sound:** every app in the list has a bar that
+  moves with it, next to its own loudness and mute. Your computer remembers
+  those for the app; the channel's fader comes on top.
+- **"Check my mic for me":** be quiet, type, talk. In about 30 seconds Lantern
+  says what it would change and why, you hear before and after, and nothing
+  stays unless you keep it.
+- **Sorting new apps into channels** by what they are: Windows games to Game, and
+  voice chat, music and browsers to Chat, Music and Browser once you add those.
+  On from the start if you're new; if you come from an older version, turn it on
+  in Settings. Moving one yourself always wins, and Lantern doesn't know every
+  app: many games made for Linux you still move once yourself.
 - **Keep my mic's level**, for when other apps keep turning it down, and a
   guide that says whether your voice is loud enough.
-- **Extras for each channel** (Channel page): a six-band equaliser, a noise
+- **How everything sounds to you,** with one choice for any headphones or
+  speakers: Normal, More bass, Clearer voices, Brighter, Softer or Less boom.
+  A slider sets how much of it, and a switch lets you compare. Only you hear
+  it (streams, voice chat and recordings stay as they are), it never makes
+  things louder, and it works while Lantern Audio is running. If your Beacn
+  device's own headphone EQ is on as well, Lantern says so.
+- **Extras for each channel** (Channels page): a six-band equalizer, a noise
   gate, taking background noise out of a friend's voice, and turning a
   channel down while you talk. The Stream mix can have a limiter, so it never
   gets louder than you set.
@@ -68,8 +111,7 @@ Linux.
 - **Mixer setups:** keep the whole mixer under a name, like one for streaming
   and one for just you, and switch in one pick. What gets louder in your ears
   comes up in small steps.
-- **Your own channels and inputs:** take channels off the mixer and bring them
-  back, and play a capture card or a second mic into one.
+- **Other inputs:** play a capture card or a second mic into a channel.
 - **Recording and sounds:** each channel into its own sound file, an instant
   replay of the last 30 seconds to 5 minutes, eight sound buttons, and a bleep to cover a
   word. Nothing records until you turn it on, it shows on every page while
@@ -86,11 +128,11 @@ what's broken, what's next and how to build it.
 
 ## Lantern Link
 
-Lantern Link is its own product: a private, locked way to send sound between
+Lantern Link is its own product: a private, locked way to send sound, video and files between
 your PCs, for example from the PC with your Beacn gear to a streaming PC, and
 back the other way too. It's made for Lantern Audio and comes built into it.
 It's also designed to work on its own for other uses: the standalone
-Lantern Link app is being built in its own repo,
+Lantern Link app has its own page,
 [Lantern-Link](https://github.com/Fett-Ohart/Lantern-Link).
 
 - **Built in:** it's part of Lantern Audio, on its own page. There is no
@@ -115,6 +157,17 @@ Lantern Link app is being built in its own repo,
 - **Careful with your ears:** if what arrives is suddenly much louder than
   before, it comes up over a second or so instead of all at once, and Lantern
   Link stops playing it if it stays far too loud. One press plays it again.
+- **Video too:** show a screen, one window or a camera to a paired PC. Nothing
+  is sent until you press Start showing and someone there presses Watch. A red
+  bar and a red dot on the tray icon show the whole time it's on, and video is
+  always locked. What another PC shows opens in a window of its own, and OBS
+  can use it like a camera. How it works and what it promises is in
+  [docs/VIDEO.md](docs/VIDEO.md).
+- **Files as well:** press Send files, or drop them on a paired PC's card, any
+  size, straight to that PC and always locked. Nothing is saved until someone
+  there presses Save. They go into "Lantern Link" in Downloads or a folder you
+  pick (on the Other PCs page, in Advanced), sound and video go first, and names stay hidden while the PC that gets
+  them shows its screen. See [docs/FILES.md](docs/FILES.md).
 - **See how it's doing:** the delay right now and moving bars for each PC.
 - **Locked:** pairing uses SPAKE2, so the code itself never goes over the
   network, and Noise to swap and pin the two PCs' keys. The sound is
@@ -133,9 +186,12 @@ locked test sound over Wi-Fi to a Linux Mint laptop for 4.6 minutes. All
 Lantern Audio and a Windows laptop with the Lantern Link app found each other,
 paired, and sent music over Wi-Fi. That try also showed what needed repair,
 and those repairs are in this version, tested on one PC so far.
+On Dec 26 2026 the standalone Lantern Link app showed screens between that
+Linux PC and that Windows laptop, both ways, up to 1080p at 60 pictures a
+second, and also over the internet. Lantern Audio uses the same video parts.
+Not tried yet: packing video on a real graphics card.
 
-**Windows:** the standalone Lantern Link app has its own early test builds
-for Windows, on
+**Windows:** the standalone Lantern Link app for Windows is on
 [its own page](https://github.com/Fett-Ohart/Lantern-Link/releases).
 
 For Lantern Audio users, Lantern Link takes the place of Beacn's Link. It's
@@ -148,49 +204,63 @@ Lantern Audio keeps a copy of it (see
 
 ## Screenshots
 
-<p align="center">
-  <img src="docs/images/screenshots/mixer.png" alt="The Mixer page with nine channels, your mix and stream mix, and the routing grid" width="100%">
-</p>
-
-| Mic | Routing |
+| My mic (Simple) | Mic (Advanced) |
 | --- | --- |
-| <img src="docs/images/screenshots/mic.png" alt="Mic page with equaliser, noise gate, compressor and de-esser"> | <img src="docs/images/screenshots/routing.png" alt="Routing page: which channels go to which mix"> |
-| **Lantern Link** | **Devices** |
-| <img src="docs/images/screenshots/link-home.png" alt="Lantern Link page with a paired streaming PC, set to send the Voice chat mic and play its sound back"> | <img src="docs/images/screenshots/devices.png" alt="Devices page with pretend Mic, Studio and Mix Create"> |
+| <img src="docs/images/screenshots/simple-mic.png" alt="Simple's mic page: pick what bothers you, such as a loud keyboard, move one slider, listen to yourself"> | <img src="docs/images/screenshots/mic.png" alt="Advanced's Mic page, with every part named for what it does"> |
+| **Mixer** | **Who hears what** |
+| <img src="docs/images/screenshots/mixer.png" alt="The Mixer page with four channels to start with, a place to add more, and every playing app with a moving bar"> | <img src="docs/images/screenshots/who-hears-what.png" alt="A map with lines from every channel to who hears it"> |
+| **Channels** | **Devices** |
+| <img src="docs/images/screenshots/channels.png" alt="The Channels page with one channel's name, color, loudness and apps"> | <img src="docs/images/screenshots/devices.png" alt="The Devices page with a pretend Mic, Studio and Mix Create"> |
 | **Headphones** | **Mic lighting** |
-| <img src="docs/images/screenshots/headphones.png" alt="Headphones page with volume, headphone EQ and sound settings"> | <img src="docs/images/screenshots/mic-lighting.png" alt="Mic lighting page with colours and light styles for the Mic"> |
+| <img src="docs/images/screenshots/headphones.png" alt="The Headphones page with loudness, ear tuning and an equalizer"> | <img src="docs/images/screenshots/mic-lighting.png" alt="Mic lighting page with colors and light styles for the Mic"> |
 
-Four looks to pick from in Settings: Midnight (the default), Ember, Daylight
-and Console.
+Five looks to pick from in Settings: Lantern (the default for new people),
+Midnight, Ember, Daylight and Console. If you picked one before, you keep it.
 
 <p align="center">
-  <img src="docs/images/screenshots/four-looks.png" alt="The Mixer page in the Midnight, Ember, Daylight and Console looks" width="100%">
+  <img src="docs/images/screenshots/five-looks.png" alt="One window in five looks from left to right: Lantern, Midnight, Ember, Daylight and Console" width="100%">
 </p>
 
-All screenshots are taken in demo mode by `lantern-audio selftest`.
+All screenshots are taken in demo mode, with pretend apps and gear.
 
 ## What it does today
 
-- **Mixer:** channels for your mic, chat, music, browser, game, system sounds
-  and two extras, with your mix, the stream mix and a routing grid.
-- **Mic:** voice settings (equaliser with ready-made starting points, noise
-  gate, compressor, de-esser and more) and lighting. "Hear yourself"
+- **Simple and Advanced:** Lantern opens in Simple, with a few pages in plain
+  words. Every kind of sound is a lantern you slide up or down (or a line in
+  a list), with buttons for who hears it and the apps playing in it. "My mic"
+  starts from what bothers you, such as "My P's and B's pop", and brings up
+  the one slider that helps, so you set it by ear and can undo it. "Other
+  PCs" links your PCs, and Settings has the looks and three text sizes.
+  Advanced, at the top of the window, has every page listed below. Both work
+  on the same sound and the same settings, so changing over changes nothing
+  else, and Lantern remembers which one you like.
+- **Mixer:** starts with Main Out, System, Mic and Game, and grows to nine
+  channels as you add them, with your mix, the stream mix, the apps playing now
+  and ticks for who hears each channel.
+- **Mic:** voice settings and lighting. Every part says what it's for, with
+  its usual name under it: "Static and hum" (noise removal), "Keyboard
+  between words" (noise gate), "Even out loud and quiet" (compressor),
+  "Sharp S sounds" (de-esser) and more, and an equalizer with ready-made
+  starting points. "Hear yourself"
   records up to 10 seconds of your mic and plays it back on
   your computer's sound, or on the output you pick; the recording stays in memory, is never saved or
   sent, and is wiped when you leave the page. "Start again"
   sets the whole voice part in one press, with an undo. "Keep the lights on"
   keeps listening to your mic so its lights don't go off; it's off until you
   turn it on, and nothing it hears is kept.
-- **Headphones:** volume, hearing your own mic, balance and a headphone EQ
-  with ready-made starting points. "Tuned to your ears" (experimental) is a
+- **Headphones:** volume, hearing your own mic, balance and the device's
+  own headphone EQ (for headphones plugged into it) with ready-made starting
+  points. "Tuned to your ears" (experimental) is a
   listening test with quiet beeps that adjusts the EQ to how well each ear
   hears; its results stay on your computer. A note shows when a boost gets
   big, and the two ears are kept close to each other in loudness.
-- **Routing:** tick a box to send a channel to a mix.
+- **Who hears what:** a map with a line from every channel to who hears it:
+  you, your stream, your voice chat, a recording. Press a channel, then
+  press who should hear it, or switch to plain tick boxes.
 - **Plain help:** settings most people won't know, like the noise gate or
   "Lock the sound", have a small (?) beside them. Point at it, click or tap
   it, or reach it with Tab to read a short explanation.
-- **Lantern Link:** send sound to your other PCs and back, as described
+- **Lantern Link:** send sound, video and files to your other PCs and back, as described
   above. It also has a demo with pretend PCs, and a test with the Lantern
   Link test app on a PC somewhere else.
 - **Devices:** connected gear shows up by itself when you plug it in, with
@@ -200,17 +270,18 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   a device doesn't take a change, its old value is put back with a note.
   If a device can't be opened or read, it says why in plain words. This is
   tested on a real Mic, and on a simulated Studio.
-- **Beacn Mix and Mix Create** (experimental): the device's own screen shows
+- **Beacn Mix and Mix Create** (the Mix Create is experimental): the device's own screen shows
   Lantern Audio's mixer, four channels at a time, with their names, levels,
   mutes and meters. Turn a knob for the level, press it to mute, and hold it
   for half a second to swap between two listening devices, which each keep
   their own volume. On a Mix Create the buttons under the knobs mute too, the
   mix button picks which mix the knobs turn, the half-moon buttons show the
-  next four channels, and the lights follow the channels' colours. The
+  next four channels, and the lights follow the channels' colors. The
   Devices page picks which channels are on the knobs, in what order, and
-  which stay put on every page. It works while the window is hidden in the
-  tray. This has **only been tested on simulated devices**: if a real one's
-  screen freezes, close Lantern Audio, unplug the device, plug it back in,
+  which stay put on every page; "Same as the Mixer page" puts them back in
+  that page's order. It works while the window is hidden in the
+  tray. The Mix is **tried on a real one**, the Mix Create only on a
+  simulated one. If a screen freezes, close Lantern Audio, unplug the device, plug it back in,
   and please send a bug report. Other apps for it can't use it while Lantern
   Audio is open.
 - **Profiles:** your devices' settings are kept in profiles you can name,
@@ -228,9 +299,9 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   plays three notes to check, and puts it all back if you heard nothing. Say
   "Not now" and nothing changes; it's in Settings for later. Lantern's
   channels show up as outputs in your desktop's sound settings, and its
-  mixes as microphones for voice chat and recording. Routing ticks, faders
-  and mutes on the mixer move the real sound straight away, apps can be
-  sent into a channel from the mixer's Apps tab, and the System channel can
+  mixes as microphones for voice chat and recording. The ticks under Who hears
+  what, faders and mutes on the mixer move the real sound straight away, apps can be
+  sent into a channel from the mixer's list of apps, and the System channel can
   be your default output. It's a few small files in your home folder, made
   for PipeWire, which most Linux desktops use; turning it off removes them.
   It keeps working while Lantern Audio is closed, and removing the .deb, Arch
@@ -241,15 +312,18 @@ All screenshots are taken in demo mode by `lantern-audio selftest`.
   only while Lantern Audio is open.)
 - **Meters** show the real sound in each channel, the mic, Your mix and the
   Stream mix, and the Mic page's light ring preview follows your voice. They
-  only listen while the Mixer or Mic page is on screen, or while a Mix or Mix
-  Create shows them on its own screen (then without the mic, and you can turn
-  that off on the Devices page). They only measure how loud the sound is, and
+  only listen while a page that shows them is on screen (Sound and My mic in
+  Simple; Mixer, Mic and the listening test in Advanced) and for a few seconds
+  after, or while a Mix or Mix Create shows them on its own screen. For the
+  mic's bar there Lantern listens to the mic all the time, so your desktop may
+  show it as in use; you can turn that off on the Devices page or on "My
+  mixer". They only measure how loud the sound is, and
   keep or send nothing. Your desktop may show its "microphone in use" sign while
   they're on screen.
 - **Tray icon** like on Windows: closing or minimizing hides the window to the
   tray, and Quit is in the tray menu. Both can be changed in Settings, and
   Lantern Audio can start in the tray when you log in (off unless you turn it
-  on), so your settings are put back whenever a device is plugged in.
+  on, or say yes to the first question about sound), so your settings are put back whenever a device is plugged in.
 - **Demo mode** (off unless you turn it on in Settings, or start with
   `lantern-audio demo`) fills every screen with pretend devices and moving
   meters, so you can try everything without any hardware.
@@ -265,38 +339,61 @@ devices for all four models:
    the app, since the Mix keeps few of its own).
 3. **Changing settings**, with safe limits on every value (done for the Mic
    and Studio), and the Mix and Mix Create's knobs, buttons, screen and lights
-   (done on simulated ones).
+   (done; the Mix on a real one, the Mix Create on a simulated one).
 4. **Saving and restoring** profiles, backup to one file, and start at login
    in the tray to keep your settings applied after a reboot or replug (done).
 5. **Sound through PipeWire:** Lantern's channels show up as ordinary sound
    devices in your desktop's sound settings, even when the app is closed
    (done).
 6. **Meters** from the real sound (done).
-7. **Lantern Link with real sound** and proper encrypted pairing (mostly
-   done: the lock, finding PCs at home, two-way sound, a clearer test screen,
-   a real home test, and two-way sound between a Linux PC and a Windows laptop;
-   still to come: a try between two real homes).
+7. **Lantern Link with real sound** and proper encrypted pairing (done: the lock, finding PCs at home, two-way sound, a clearer test screen,
+   a real home test, and two-way sound between a Linux PC and a Windows laptop,
+   video and files).
 8. **Packages** that set up device access for you, so nobody needs a
-   terminal (mostly done: a .deb and a one-file AppImage with Qt inside both
+   terminal (done: a .deb and a one-file AppImage with Qt inside both
    build and check out, Arch and Fedora files are written, and when your
    gear is locked the app offers one button, "Allow Lantern Audio to use
-   your Beacn gear", that asks for your password and adds the rule; still
-   to come: installing with one command, and updates through your system's
-   own updater). See
+   your Beacn gear", that asks for your password and adds the rule. From
+   1.0 on, the .deb is made to get its updates through your system's own
+   updater, see [packaging/apt](packaging/apt/README.md)). See
    [packaging/README.md](packaging/README.md).
 
 Also planned: SteamOS Gaming Mode support and translations.
 
-The app doesn't back up or update firmware, and Beacn's firmware files are
-never shipped here.
+## Firmware updates
+
+On the Devices page, "Update firmware" updates a device with Beacn's own app.
+Lantern Audio downloads that app from Beacn, runs it out of sight, answers its
+questions (no to sending reports), presses Continue, and deletes it afterwards.
+If anything looks different than it should, it stops before the update, and you
+can press the buttons yourself instead. Nothing is sent to us: there's a report
+you can look through and send if you like.
+
+- **Done for real on a Beacn Mix so far** (December 26, 2026, firmware 1.2.0.83
+  to 1.2.1.84, about two minutes). On a Mic, Studio or Mix Create
+  nobody has tried it yet, and Lantern Audio says so first.
+- **It usually takes about 2 minutes,** and the writing itself only a few
+  seconds (measured on a Beacn Mix). The download comes on top, about 410 MB
+  with Beacn's app.
+- **There's no way back to the old firmware,** and an update that goes wrong can
+  leave a device without working firmware. Beacn's own app on Windows is the
+  way to repair that.
+- Only one Beacn device may be plugged in. Your settings are saved first and
+  put back.
+- Beacn's app and its firmware files are never shipped here. The part that runs
+  a Mac program on Linux is [Darling](https://www.darlinghq.org), free software,
+  downloaded when you need it and
+  deleted afterwards. Its [own release page](https://github.com/Fett-Ohart/Lantern-Audio/releases/tag/helper-1)
+  has the licenses and the source.
 
 ## Known issues
 
 - **Only partly checked on real Beacn gear.** On a real Mic (firmware
   1.2.0.177 and 1.3.2.199) reading, changing and keeping the settings works,
-  and so do two of the light styles. The Studio, Mix
-  and Mix Create have been tested as simulated devices only.
-  Still to check on real gear: everything about the Mix and Mix Create's
+  and so do two of the light styles. On a real
+  Mix (firmware 1.2.0.83 and 1.2.1.84) the screen, the knobs and their mutes work. The
+  Studio and Mix Create have been tested as simulated devices only.
+  Still to check on real gear: everything about the Mix Create's
   knobs, buttons, screen and lights, the headphone "fx" and "Deep bass" settings,
   the headphone EQ on firmware 1.3.0.0, the listening test,
   and whether your desktop shows its
@@ -323,25 +420,30 @@ never shipped here.
 - **An AppImage can't tidy up after itself.** Before you delete it, press
   "Put my sound back" in Settings.
 - **Windows:** Lantern Audio itself is for Linux only. For a Windows PC there
-  is the standalone Lantern Link app, still in early test builds.
+  is the standalone Lantern Link app.
 - Bug checks keep running in rounds, and anything new they find shows up
   here.
 
 ## Installing
 
-There is an **early test build**, not a finished release:
-[Lantern Audio 0.1.1 (early test build)](https://github.com/Fett-Ohart/Lantern-Audio/releases/tag/v0.1.1-early).
-Its Beacn features have only been tested on simulated devices; the next
-version, 0.9, has been tried with a real Beacn Mic (see
-[Known issues](#known-issues)).
-
-- .deb: [lantern-audio_0.1.1_amd64.deb](https://github.com/Fett-Ohart/Lantern-Audio/releases/download/v0.1.1-early/lantern-audio_0.1.1_amd64.deb)
-- AppImage: [Lantern_Audio-0.1.1-x86_64.AppImage](https://github.com/Fett-Ohart/Lantern-Audio/releases/download/v0.1.1-early/Lantern_Audio-0.1.1-x86_64.AppImage)
-- Checksums: [SHA256SUMS](https://github.com/Fett-Ohart/Lantern-Audio/releases/download/v0.1.1-early/SHA256SUMS)
+Download it from the
+[Releases page](https://github.com/Fett-Ohart/Lantern-Audio/releases/latest):
+the .deb for Linux Mint, Ubuntu and Debian, or the AppImage for most others.
+SHA256SUMS there has the checksums. What has been tried on real gear and what
+hasn't is under [Known issues](#known-issues).
 
 **The .deb** (Ubuntu 24.04, Linux Mint 22, Debian 13 or newer): double-click
-the file. Your software centre opens; press Install and type your password.
-It sets up access to your Beacn gear for you.
+the file. Your software center opens; press Install and type your password.
+It sets up access to your Beacn gear for you. New versions then show up in
+your Update Manager.
+
+**With apt** (the same systems, also in one go in a terminal):
+
+```
+sudo wget -qO /etc/apt/sources.list.d/lantern.sources https://fett-ohart.github.io/Lantern-Audio/apt/lantern.sources
+sudo apt-get update
+sudo apt-get install lantern-audio
+```
 
 **The AppImage** (SteamOS and most other desktops): download the file, then
 right-click it and choose Properties. Under Permissions, tick "Allow
@@ -375,6 +477,11 @@ The meters also need PipeWire's development files when building
 meters. The app opens PipeWire when it runs, so it also starts on a computer
 without it.
 
+Lantern Link's video is built from the copies in `crates`, which also takes a
+C compiler, make, perl and nasm. With VA-API's development files, 2.20 or newer
+(`libva-dev`, `libva-devel` or `libva`), it can pack video on AMD and Intel
+graphics cards; without them the processor does it.
+
 If a device is found but can't be opened, see `packaging/udev/README.md`.
 
 Command-line tools for testing:
@@ -385,7 +492,8 @@ Command-line tools for testing:
 - `lantern-audio demo` opens the window in demo mode
 - `lantern-audio selftest` opens the window with pretend devices, clicks
   through every page by itself and reports any problems (the automatic tests
-  run it off screen)
+  run it off screen). With `LANTERN_SELFTEST_VIEW=simple` it goes through the
+  Simple view instead
 - `lantern-link-tester` (in `crates/lantern-link-tester`) is the Lantern Link
   test app; see [docs/LINK-TEST.md](docs/LINK-TEST.md)
 - `lantern-audio put-back` puts your computer's sound back as it was before
@@ -429,11 +537,11 @@ Help is welcome, and you don't need Beacn gear for most of it.
 A few ground rules:
 
 - Everything here is GPL-3.0-or-later, and anything you send is under the
-  same licence.
+  same license.
 - No code, artwork, icons, sounds, text or screenshots from Beacn's own apps,
   and nothing taken apart from them.
 - Outside libraries are kept inside this repo (vendored), so builds don't
-  download code. Please add new ones the same way and list their licences in
+  download code. Please add new ones the same way and list their licenses in
   [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - Use made-up names, addresses and codes in tests, examples and bug reports.
 
@@ -450,13 +558,13 @@ A few ground rules:
   restart);
 - two separate copies of the app pairing and sending sound to each other;
 - `lantern-audio selftest`, which opens the real window off screen and clicks
-  through every page in every look (over 1,200 checks, with a pretend
+  through every page in every look (over 1,400 checks, and 300 more for the Simple view, with a pretend
   PipeWire for the sound devices and a pretend second PC for Lantern Link);
 - `tests/tray_check.py`, which talks to the tray icon the same way KDE does
   (needs `dbus-run-session`, `xvfb-run` and the Python `dbus-next` package;
   skipped with a note if they're missing).
 
-Three more checks are run by hand. `sh tests/guard_check.sh` unplugs and
+Four more checks are run by hand. `sh tests/guard_check.sh` unplugs and
 replugs pretend headphones and checks that sound moves over quietly and comes
 back (needs WirePlumber 0.4). The second is `sh tests/pipewire_check.sh`. It starts
 a private PipeWire with pretend sound cards, loads Lantern's sound devices
@@ -466,7 +574,9 @@ channel (needs `pipewire`, `wireplumber`, `pipewire-pulse` and `pactl`; it
 never touches your own sound). The third,
 `sh tests/goes_first_check.sh`, checks
 that sound goes before other work even where the desktop's portal refuses it
-(needs root, in a container say).
+(needs root, in a container say). The fourth, `sh tests/apt_source_check.sh`,
+tries Lantern's own package source with stand-in packages (see
+[packaging/apt](packaging/apt/README.md)).
 
 ## License
 

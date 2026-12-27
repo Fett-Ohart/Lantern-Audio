@@ -16,7 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 # RemoteBridge.qml answers other programs, not people.
-SKIP = {"SelfTest.qml", "IconPaths.qml", "RemoteBridge.qml"}
+SKIP = {"SelfTest.qml", "EasyChecks.qml", "Look.qml", "IconPaths.qml", "RemoteBridge.qml"}
 # What comes right before or after a word that is a name, not text.
 BEFORE = re.compile(
     r"""(?:[=!]==?\s*|\bcase\s+|\bimport\s+|\b(?:indexOf|startsWith|endsWith|includes|find|findIn|replace|split|join|warn|info|log|test|invokeMethod|act|join)\(\s*(?:[\w.]+\s*,\s*)?

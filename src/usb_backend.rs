@@ -310,9 +310,11 @@ impl Mixes {
             problem,
         };
         if crate::firmware_switch::device_in_firmware_mode() {
-            // Only look: a backup may want it. It's opened for good after.
-            self.later.insert(loc.clone(), (Instant::now(), 0));
-            return identify(loc, t).0;
+            // Only look: a backup may want it. It's opened for good after,
+            // once the system has let go of it again.
+            let info = identify(loc, t).0;
+            self.later.insert(loc.clone(), (Instant::now() + Duration::from_secs(1), 0));
+            return info;
         }
         if self.links.get(loc).is_some_and(|l| l.ended()) {
             self.links.remove(loc);
@@ -335,6 +337,10 @@ impl Mixes {
             }
             Err(e) => {
                 log::warn!("couldn't open the {} at {loc}: {e}", kind_of(t).label());
+                if matches!(e, BeacnError::Usb(UsbError::Busy)) {
+                    // Perhaps only for a moment, right after an update.
+                    self.later.insert(loc.clone(), (Instant::now() + Duration::from_secs(1), 1));
+                }
                 info("", "", Some(plain_problem(&e).to_string()))
             }
         }
@@ -430,6 +436,16 @@ fn all_changes(first: Vec<Outgoing>, queued: &mut std::collections::VecDeque<Wor
 /// devices counts as read.
 const SETTLE: Duration = Duration::from_millis(300);
 
+/// When to try a device again that couldn't be opened because of its rights,
+/// or because another program had it: this long after it was found, and after
+/// each try. Linux gives the rights to a device that was just plugged in, and
+/// on a busy PC that has taken over two seconds.
+const AGAIN: [Duration; 7] = [Duration::from_millis(400), Duration::from_millis(600), Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4), Duration::from_secs(8), Duration::from_secs(15)];
+
+fn worth_another_try(i: &DeviceInfo) -> bool {
+    i.problem.as_deref().is_some_and(|p| p == PROBLEM_PERMISSION || p == PROBLEM_BUSY)
+}
+
 /// How long a device stays open after the last change sent to it.
 const KEEP_OPEN: Duration = Duration::from_secs(2);
 
@@ -503,12 +519,37 @@ impl UsbWatcher {
                 };
                 let mut queued: VecDeque<Work> = VecDeque::new();
                 let mut settled = false;
-                // A device came or went during a firmware update and wasn't read.
+                // Read everything again once a firmware update is over: a
+                // device may have come or gone, or have other firmware now.
                 let mut skipped = false;
+                // Devices to try again: when, and how often that was.
+                let mut again: HashMap<DeviceLocation, (Instant, usize)> = HashMap::new();
                 loop {
-                    if skipped && !crate::fw_update::updating() {
+                    let updating = crate::fw_update::updating();
+                    if updating {
+                        skipped = true;
+                    } else if skipped {
                         skipped = false;
                         queued.push_back(Work::Recheck);
+                    }
+                    let due = again.iter().find(|(_, (at, _))| !updating && !crate::firmware_switch::device_in_firmware_mode() && at.elapsed() > Duration::ZERO).map(|(loc, (_, n))| (loc.clone(), *n));
+                    if let Some((loc, n)) = due {
+                        again.remove(&loc);
+                        if let Some(t) = known.get(&loc).copied() {
+                            let (info, settings, port) = read(&loc, t, &mut mixes);
+                            if worth_another_try(&info) {
+                                if let Some(wait) = AGAIN.get(n + 1) {
+                                    again.insert(loc, (Instant::now() + *wait, n + 1));
+                                }
+                            } else {
+                                log::info!("the {} at {loc} can be used now", kind_of(t).label());
+                                let id = info.id.clone();
+                                on_event(UsbEvent::Found(info, settings));
+                                if let Some(p) = port {
+                                    on_event(UsbEvent::SecondPort(id, p));
+                                }
+                            }
+                        }
                     }
                     let next = match queued.pop_front() {
                         Some(w) => Ok(w),
@@ -524,8 +565,12 @@ impl UsbWatcher {
                             let rest: Vec<Work> = work_rx.try_iter().collect();
                             queued.extend(rest.into_iter().filter(|w| !matches!(w, Work::Recheck)));
                             open.clear();
+                            again.clear();
                             for (loc, t) in &known {
                                 let (info, settings, port) = read(loc, *t, &mut mixes);
+                                if worth_another_try(&info) {
+                                    again.insert(loc.clone(), (Instant::now() + AGAIN[0], 0));
+                                }
                                 let id = info.id.clone();
                                 on_event(UsbEvent::Found(info, settings));
                                 if let Some(p) = port {
@@ -545,6 +590,11 @@ impl UsbWatcher {
                             open.remove(&loc);
                             mixes.remove(&loc);
                             let (info, settings, port) = read(&loc, t, &mut mixes);
+                            if worth_another_try(&info) {
+                                again.insert(loc.clone(), (Instant::now() + AGAIN[0], 0));
+                            } else {
+                                again.remove(&loc);
+                            }
                             known.insert(loc, t);
                             let id = info.id.clone();
                             on_event(UsbEvent::Found(info, settings));
@@ -558,6 +608,7 @@ impl UsbWatcher {
                             open.remove(&loc);
                             mixes.remove(&loc);
                             known.remove(&loc);
+                            again.remove(&loc);
                             on_event(UsbEvent::Gone(device_id(&loc), at));
                         }
                         Ok(Work::Hot(HotPlugMessage::ThreadStopped)) | Err(beacn_lib::flume::RecvTimeoutError::Disconnected) => {
@@ -952,6 +1003,8 @@ pub(crate) fn parse_sim_list(list: &str) -> Vec<beacn_lib::sim::SimSpec> {
             let mut spec = base.serial(&serial).faults(f.clone());
             if old && matches!(k, DeviceType::BeacnMic | DeviceType::BeacnStudio) {
                 spec = spec.firmware(OLD_SIM_FIRMWARE);
+            } else if old {
+                spec = spec.firmware(beacn_lib::version::VersionNumber(1, 2, 0, 10));
             }
             if let Some(apps) = pc2
                 && k == DeviceType::BeacnStudio
@@ -1086,6 +1139,36 @@ pub(crate) mod tests {
         mix.unplug();
         assert!(matches!(next_event(&rx), UsbEvent::Gone(id, _) if id == d.id));
         sim::uninstall();
+    }
+
+    /// As on a real, busy PC: a Mix was there when Lantern started, a Mic is
+    /// plugged in later, and Linux allows it only two seconds after that.
+    #[test]
+    fn a_device_whose_rights_come_late_is_tried_again() {
+        for kind in [DeviceType::BeacnMic, DeviceType::BeacnMixCreate] {
+            let _t = sim_turn();
+            let bus = sim::install();
+            bus.plug(SimSpec::new(DeviceType::BeacnMix));
+            let (_w, rx) = watch();
+            assert_eq!(found(&until_settled(&rx)).len(), 1);
+            let dev = bus.plug(SimSpec::new(kind).faults(Faults { no_permission: true, ..Faults::default() }));
+            let UsbEvent::Found(d, _) = next_event(&rx) else { panic!("expected a device") };
+            assert_eq!(d.problem.as_deref(), Some(PROBLEM_PERMISSION));
+            std::thread::sleep(Duration::from_secs(2));
+            dev.set_faults(Faults::default());
+            let UsbEvent::Found(now, settings) = next_event(&rx) else { panic!("expected it again") };
+            assert_eq!((now.id, now.problem, settings.is_some()), (d.id, None, kind == DeviceType::BeacnMic));
+            assert!(!now.serial.is_empty());
+            // Pulled out before it was allowed: nothing more comes of it.
+            dev.unplug();
+            assert!(matches!(next_event(&rx), UsbEvent::Gone(..)));
+            let dev = bus.plug(SimSpec::new(kind).faults(Faults { no_permission: true, ..Faults::default() }));
+            assert!(matches!(next_event(&rx), UsbEvent::Found(..)));
+            dev.unplug();
+            assert!(matches!(next_event(&rx), UsbEvent::Gone(..)));
+            assert!(rx.recv_timeout(Duration::from_secs(2)).is_err());
+            sim::uninstall();
+        }
     }
 
     #[test]

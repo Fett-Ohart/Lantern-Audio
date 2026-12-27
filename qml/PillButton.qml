@@ -10,11 +10,13 @@ Rectangle {
     property bool primary: false
     // A step that can't be taken back (putting firmware on a device).
     property bool danger: false
+    // Read out after the name, to say what the button is for (which PC).
+    property string about: ""
     signal clicked()
     readonly property var t: Theme.c
-    width: label.width + 32; height: 36; radius: Math.min(t.radius, 18)
-    color: primary ? t.accent : danger ? Qt.alpha(t.danger, area.containsMouse ? 0.26 : 0.16) : (area.containsMouse ? t.panel2 : t.panel)
-    border.color: primary ? t.accent : danger ? t.danger : t.border
+    width: label.width + 32; height: 36; radius: 12
+    color: primary ? t.accent : danger ? Qt.alpha(t.danger, area.containsMouse ? 0.26 : 0.16) : t.navOn
+    border.color: primary ? t.accent : danger ? t.danger : area.containsMouse ? t.dim : t.border
     // A button that can't be used now looks faded, as switches and knobs do.
     opacity: enabled ? 1 : 0.4
     // Reachable with Tab and usable with Space or Enter; the ring shows only
@@ -22,6 +24,7 @@ Rectangle {
     activeFocusOnTab: true
     Accessible.role: Accessible.Button
     Accessible.name: b.text
+    Accessible.description: b.about
     Accessible.onPressAction: b.clicked()
     Keys.onSpacePressed: b.clicked()
     Keys.onReturnPressed: b.clicked()

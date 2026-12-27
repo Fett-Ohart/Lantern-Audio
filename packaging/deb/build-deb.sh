@@ -20,6 +20,8 @@ id=io.github.fett_ohart.LanternAudio
 # Without PipeWire's development files the build still works but leaves
 # the meters and Lantern Link sound out, so a package would ship without them.
 pkg-config --exists libpipewire-0.3 || { echo "build: install libpipewire-0.3-dev first (meters and Lantern Link sound need it)" >&2; exit 1; }
+# Without VA-API's the app would never use a graphics card to pack video.
+pkg-config --exists 'libva >= 1.20' || { echo "build: install libva-dev first (2.20 or newer)" >&2; exit 1; }
 cargo build --release --locked -p lantern-audio --manifest-path "$here/Cargo.toml"
 
 work=$(mktemp -d)
@@ -72,8 +74,9 @@ Version: $version
 Architecture: $arch
 Maintainer: Joshua C <107557387+Fett-Ohart@users.noreply.github.com>
 Installed-Size: $size
-Depends: $shlibs, $qml
-Recommends: pipewire, pipewire-bin, wireplumber, qt6-wayland, pkexec | policykit-1
+Depends: $shlibs, $qml, curl
+Recommends: pipewire, pipewire-bin, wireplumber, qt6-wayland, xdg-desktop-portal, pkexec | policykit-1
+Suggests: libva-drm2
 Section: sound
 Priority: optional
 Homepage: https://github.com/Fett-Ohart/Lantern-Audio
@@ -81,7 +84,7 @@ Description: Unofficial Linux app for Beacn audio gear
  Lantern Audio is a free, unofficial native Linux app for Beacn Mic,
  Studio, Mix and Mix Create: a mixer with your mix and a stream mix, mic
  and headphone settings, lighting, profiles, and Lantern Link for sending
- sound between your own PCs. It is not made by or affiliated with Beacn.
+ sound, video and files between your own PCs. It is not made by or affiliated with Beacn.
 CTRL
 cat > "$root/DEBIAN/postinst" <<'POST'
 #!/bin/sh
@@ -107,7 +110,13 @@ if [ "$1" = remove ] && [ -x /usr/bin/lantern-audio ]; then
     /usr/bin/lantern-audio put-back everyone || true
 fi
 POST
+# Its updates come through the computer's own Update Manager.
+sh "$here/packaging/apt/apt-source.sh" add >> "$root/DEBIAN/postinst"
+sh "$here/packaging/apt/apt-source.sh" remove >> "$root/DEBIAN/postrm"
 chmod 755 "$root/DEBIAN/postinst" "$root/DEBIAN/postrm" "$root/DEBIAN/prerm"
+
+# So dpkg can tell whether an installed file was damaged.
+(cd "$root" && find . -type f -not -path './DEBIAN/*' -printf '%P\0' | sort -z | xargs -0 md5sum > DEBIAN/md5sums)
 
 mkdir -p "$out"
 dpkg-deb --root-owner-group --build "$root" "$out/lantern-audio_${version}_$arch.deb"

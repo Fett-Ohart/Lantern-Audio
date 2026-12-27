@@ -11,6 +11,8 @@ import LanternAudio
 Panel {
     id: sec
     property string title: ""
+    property string known: ""          // what audio people call it, under the title
+    property int span: 2                // columns it takes (Cells.qml)
     property string onKey: ""
     property string group: ""
     property string hint: ""
@@ -21,19 +23,28 @@ Panel {
     readonly property bool available: onKey === "" ? true : ({ r: DeviceHub.revision, v: DeviceHub.has(onKey) }).v
     visible: available
     objectName: "section:" + (group || title)
-    implicitWidth: Math.max(body.childrenRect.width + 28, head.implicitWidth + 28 + (group !== "" ? resetText.implicitWidth + 20 : 0))
-    implicitHeight: body.childrenRect.height + 58
+    implicitHeight: body.childrenRect.height + body.y + 18
 
+    // The title wraps before it, and what stands behind it, reach Reset.
+    readonly property real titleRoom: Math.max(60, width - 36 - (group !== "" ? resetText.width + 14 : 0) - (onKey !== "" ? sw.width + 10 : 0) - (experimental ? expBox.width + 10 : 0) - (help !== "" ? 28 : 0))
+    // (Asking a wrapped text itself how wide it wants to be goes in a circle.)
+    TextMetrics { id: titleSize; font: titleText.font; text: titleText.text }
+    TextMetrics { id: knownSize; font: knownText.font; text: knownText.text }
     Row {
         id: head
-        x: 14; y: 12; spacing: 10
-        Toggle { visible: sec.onKey !== ""; key: sec.onKey; anchors.verticalCenter: parent.verticalCenter; Accessible.name: sec.title }
-        Txt { text: sec.title; font.pixelSize: 14; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+        x: 18; y: 14; spacing: 10
+        Toggle { id: sw; visible: sec.onKey !== ""; key: sec.onKey; anchors.verticalCenter: parent.verticalCenter; Accessible.name: sec.title }
+        Column {
+            anchors.verticalCenter: parent.verticalCenter
+            Txt { id: titleText; width: Math.min(Math.ceil(titleSize.advanceWidth) + 1, sec.titleRoom); wrapMode: Text.WordWrap; text: sec.title; font.pixelSize: 16; font.weight: Font.Bold; Accessible.role: Accessible.Heading; Accessible.name: text }
+            Txt { id: knownText; width: Math.min(Math.ceil(knownSize.advanceWidth) + 1, sec.titleRoom); wrapMode: Text.WordWrap; visible: sec.known !== ""; text: sec.known; font.pixelSize: 12; color: sec.t.dim }
+        }
         Rectangle {
+            id: expBox
             visible: sec.experimental
             width: expTag.implicitWidth + 18; height: 22; radius: 11; anchors.verticalCenter: parent.verticalCenter
             color: Qt.alpha(sec.t.accent2, 0.2)
-            Txt { id: expTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 11; color: sec.t.accent2 }
+            Txt { id: expTag; anchors.centerIn: parent; text: qsTr("Experimental"); font.pixelSize: 12; color: sec.t.accent2 }
         }
         Info { text: sec.help; name: sec.group || sec.title; anchors.verticalCenter: parent.verticalCenter }
     }
@@ -41,8 +52,8 @@ Panel {
         id: resetText
         visible: sec.group !== ""
         objectName: "reset:" + sec.group
-        anchors.right: parent.right; anchors.rightMargin: 14; y: 14
-        text: qsTr("Reset"); font.pixelSize: 11; color: resetArea.containsMouse ? sec.t.accent : sec.t.faint
+        anchors.right: parent.right; anchors.rightMargin: 18; y: 18
+        text: qsTr("Reset"); font.pixelSize: 13; font.weight: Font.DemiBold; color: resetArea.containsMouse ? sec.t.accent : sec.t.dim
         MouseArea { id: resetArea; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: DeviceHub.reset_group(sec.group) }
         activeFocusOnTab: true
         Accessible.role: Accessible.Button
@@ -58,8 +69,8 @@ Panel {
     }
     Item {
         id: body
-        x: 14; y: 46
-        width: sec.width - 28; height: childrenRect.height
+        x: 18; y: head.y + head.height + 14
+        width: sec.width - 36; height: childrenRect.height
         opacity: sec.partOn ? 1 : 0.45
         Behavior on opacity { NumberAnimation { duration: 120 } }
     }

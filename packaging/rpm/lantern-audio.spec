@@ -10,21 +10,23 @@
 # and the build run with --offline. As written, this spec only builds on a
 # machine with network access (for example a plain `rpmbuild`).
 Name:           lantern-audio
-Version:        0.9.0
+Version:        1.0.0
 Release:        1%{?dist}
 Summary:        Unofficial Linux app for Beacn audio gear
 License:        GPL-3.0-or-later
 URL:            https://github.com/Fett-Ohart/Lantern-Audio
 Source0:        %{url}/archive/refs/heads/main.tar.gz#/Lantern-Audio-main.tar.gz
-BuildRequires:  cargo, rust, clang, gcc-c++, pkgconfig(libpipewire-0.3), qt6-qtbase-devel, qt6-qtdeclarative-devel, systemd-rpm-macros
+BuildRequires:  cargo, rust, clang, gcc, gcc-c++, make, perl-interpreter, nasm, pkgconfig(libpipewire-0.3), pkgconfig(libva), qt6-qtbase-devel, qt6-qtdeclarative-devel, systemd-rpm-macros
 # pw-dump and pw-metadata: pipewire-utils on Fedora, pipewire-tools on openSUSE.
-Requires:       qt6-qtbase, qt6-qtdeclarative, pipewire, wireplumber, (pipewire-utils or pipewire-tools)
-Recommends:     qt6-qtwayland, polkit
+Requires:       curl, qt6-qtbase, qt6-qtdeclarative, pipewire, wireplumber, (pipewire-utils or pipewire-tools)
+Recommends:     qt6-qtwayland, polkit, xdg-desktop-portal
+# Packs video on AMD and Intel graphics cards; it works without.
+Suggests:       libva
 
 %description
 Lantern Audio is a free, unofficial native Linux app for Beacn Mic, Studio,
-Mix and Mix Create, with Lantern Link for sending sound between your own
-PCs. It is not made by or affiliated with Beacn.
+Mix and Mix Create, with Lantern Link for sending sound, video and files between
+your own PCs. It is not made by or affiliated with Beacn.
 
 %prep
 %autosetup -n Lantern-Audio-main
@@ -67,6 +69,11 @@ fi
 %{_udevrulesdir}/70-lantern-audio-beacn.rules
 
 %changelog
+* Sun Dec 27 2026 Joshua C <107557387+Fett-Ohart@users.noreply.github.com> - 1.0.0-1
+- A new look: Simple for turning things up and down, Advanced for all of it.
+- One choice for how everything sounds to you, and a 30-second mic check.
+- Lantern Link shows a screen, a window or a camera, and sends files.
+
 * Sat Dec 26 2026 Joshua C <107557387+Fett-Ohart@users.noreply.github.com> - 0.9.0-1
 - The Beacn Mic is confirmed on real hardware.
 - Lantern Audio offers to look after the computer's sound at the first start,

@@ -7,7 +7,7 @@
 //! Kept as a small JSON file in the user's config folder
 //! (`$XDG_CONFIG_HOME/lantern-audio/settings.json`, usually
 //! `~/.config/lantern-audio/settings.json`). A missing or broken file just
-//! means the defaults: Midnight, demo mode off, minimize and close go to
+//! means the defaults: the Simple view in the Lantern style, demo mode off, minimize and close go to
 //! the tray, open the window on start, our own title bar.
 
 #[cxx_qt::bridge]
@@ -27,9 +27,12 @@ pub mod qobject {
         #[qproperty(bool, start_in_tray)]
         #[qproperty(bool, own_title_bar)]
         #[qproperty(bool, link_lock_sound)]
+        #[qproperty(bool, link_video_card)]
+        #[qproperty(QString, link_files_folder)]
         /// Lantern Link's mutes (src/link_hub.rs): what this PC sends, and
         /// what it plays from other PCs.
         #[qproperty(bool, link_send_muted)]
+        #[qproperty(bool, link_home_on)]
         #[qproperty(bool, link_receive_muted)]
         #[qproperty(QString, link_pc_name)]
         #[qproperty(bool, start_at_login)]
@@ -38,6 +41,8 @@ pub mod qobject {
         #[qproperty(bool, remote_control)]
         /// Shortcut keys that work in any window (src/shortcut_keys.rs).
         #[qproperty(bool, shortcut_keys)]
+        /// The keys picked here, where the desktop can't look after them.
+        #[qproperty(QString, own_keys)]
         /// The language picked (a code, or "" for the computer's own), and
         /// the ones there are: [{code, name}].
         #[qproperty(QString, language)]
@@ -49,6 +54,13 @@ pub mod qobject {
         /// Turn the light ring of every Mic and Studio off when Lantern
         /// Audio closes (src/lights_out.rs). Off by default.
         #[qproperty(bool, lights_out)]
+        /// The Advanced view is picked (every page), not the Simple one.
+        #[qproperty(bool, advanced)]
+        /// Simple shows the lanterns as a list.
+        #[qproperty(bool, easy_list)]
+        #[qproperty(bool, who_boxes)]
+        /// How large the words in Simple are: one of TEXT_SIZES.
+        #[qproperty(QString, text_size)]
         type AppSettings = super::AppSettingsRust;
 
         /// Write the current settings to disk.
@@ -67,12 +79,17 @@ use cxx_qt_lib::QString;
 use std::pin::Pin;
 use std::path::{Path, PathBuf};
 
-/// The styles the app knows. Anything else in the file falls back to Midnight.
-pub const THEMES: [&str; 4] = ["midnight", "ember", "daylight", "console"];
+/// The styles the app knows. New people start with the first. A settings file
+/// from before Lantern was a style, or with an unknown one, gets Midnight,
+/// which was the usual one then.
+pub const THEMES: [&str; 5] = ["lantern", "midnight", "ember", "daylight", "console"];
 /// What the close button (X) can do: hide to the tray, or quit the app.
 pub const CLOSE_ACTIONS: [&str; 2] = ["tray", "quit"];
 /// What minimize can do: hide to the tray, or the usual taskbar button.
 pub const MINIMIZE_ACTIONS: [&str; 2] = ["tray", "taskbar"];
+
+/// How large the words in the Simple view can be.
+pub const TEXT_SIZES: [&str; 3] = ["normal", "large", "largest"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Saved {
@@ -87,6 +104,11 @@ pub struct Saved {
     /// Lantern Link's home-network switch: lock the sound too. On unless
     /// the person turned it off.
     pub link_lock_sound: bool,
+    /// Lantern Link may pack video on a graphics card. On unless the person
+    /// turned it off, or a try on the card took Lantern down.
+    pub link_video_card: bool,
+    /// The folder picked for files from other PCs, "" for Downloads.
+    pub link_files_folder: String,
     /// The name Lantern Link shows other PCs at home. Empty means the
     /// neutral default ("Lantern PC"): the PC's own name is never sent.
     pub link_pc_name: String,
@@ -100,11 +122,20 @@ pub struct Saved {
     pub remote_control: bool,
     /// Shortcut keys that work in any window (off by default).
     pub shortcut_keys: bool,
+    pub own_keys: String,
     /// Lantern Link's mutes (off by default).
     pub link_send_muted: bool,
+    pub link_home_on: bool,
     pub link_receive_muted: bool,
     /// Light rings off when Lantern Audio closes (off by default).
     pub lights_out: bool,
+    /// The Advanced view, not the Simple one (Simple by default).
+    pub advanced: bool,
+    /// Simple shows the lanterns as a list.
+    pub easy_list: bool,
+    pub who_boxes: bool,
+    /// How large the words in Simple are (one of `TEXT_SIZES`).
+    pub text_size: String,
 }
 
 /// The name other PCs see when this one has none of its own.
@@ -301,22 +332,30 @@ pub fn link_pc_name() -> String {
 impl Default for Saved {
     fn default() -> Self {
         Self {
-            theme: "midnight".into(),
+            theme: THEMES[0].into(),
             demo: false,
             close_action: "tray".into(),
             minimize_action: "tray".into(),
             start_in_tray: false,
             own_title_bar: true,
             link_lock_sound: true,
+            link_video_card: false,
+            link_files_folder: String::new(),
             link_pc_name: String::new(),
             welcome_done: false,
             sound_asked: false,
             language: String::new(),
             remote_control: false,
             shortcut_keys: false,
+            own_keys: "[]".into(),
             link_send_muted: false,
+            link_home_on: false,
             link_receive_muted: false,
             lights_out: false,
+            advanced: false,
+            easy_list: false,
+            who_boxes: false,
+            text_size: TEXT_SIZES[0].into(),
         }
     }
 }
@@ -335,13 +374,14 @@ pub fn settings_path() -> Option<PathBuf> {
 }
 
 /// Read saved settings. Missing, unreadable or broken files give the defaults,
-/// and an unknown style name gives Midnight.
+/// and so do odd values. Whoever has a settings file without a style we know
+/// had Midnight, and keeps it.
 pub fn load(path: &Path) -> Saved {
     let saved: serde_json::Value = std::fs::read_to_string(path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or(serde_json::Value::Null);
-    let theme = saved.get("theme").and_then(|v| v.as_str()).filter(|t| THEMES.contains(t)).unwrap_or("midnight");
+    let theme = saved.get("theme").and_then(|v| v.as_str()).filter(|t| THEMES.contains(t)).unwrap_or(if saved.is_object() { "midnight" } else { THEMES[0] });
     let demo = saved.get("demo").and_then(|v| v.as_bool()).unwrap_or(false);
     let pick = |key: &str, allowed: &[&str]| -> String {
         saved.get(key).and_then(|v| v.as_str()).filter(|v| allowed.contains(v)).unwrap_or(allowed[0]).to_string()
@@ -350,6 +390,7 @@ pub fn load(path: &Path) -> Saved {
     let start_in_tray = saved.get("start_in_tray").and_then(|v| v.as_bool()).unwrap_or(false);
     let own_title_bar = saved.get("own_title_bar").and_then(|v| v.as_bool()).unwrap_or(true);
     let link_lock_sound = saved.get("link_lock_sound").and_then(|v| v.as_bool()).unwrap_or(true);
+    let link_video_card = saved.get("link_use_video_card").and_then(|v| v.as_bool()).unwrap_or(false);
     let link_pc_name = clean_pc_name(saved.get("link_pc_name").and_then(|v| v.as_str()).unwrap_or(""));
     Saved {
         theme: theme.into(),
@@ -359,15 +400,24 @@ pub fn load(path: &Path) -> Saved {
         start_in_tray,
         own_title_bar,
         link_lock_sound,
+        link_video_card,
+        link_files_folder: saved.get("link_files_folder").and_then(|v| v.as_str()).unwrap_or("").to_string(),
         link_pc_name,
-        welcome_done: on("welcome_done"),
+        // Whoever saw the tour before there was a Simple view gets the new one.
+        welcome_done: on("welcome_done") && saved.get("advanced").is_some(),
         sound_asked: on("sound_asked"),
         language: saved.get("language").and_then(|v| v.as_str()).filter(|l| l.len() <= 8 && l.chars().all(|c| c.is_ascii_alphabetic() || c == '_')).unwrap_or("").to_string(),
         remote_control: on("remote_control"),
         shortcut_keys: on("shortcut_keys"),
+        own_keys: saved.get("own_keys").filter(|v| v.is_array()).map_or("[]".into(), |v| v.to_string()),
         link_send_muted: on("link_send_muted"),
+        link_home_on: on("link_home_on"),
         link_receive_muted: on("link_receive_muted"),
         lights_out: on("lights_out"),
+        advanced: on("advanced"),
+        easy_list: on("easy_list"),
+        who_boxes: on("who_boxes"),
+        text_size: pick("text_size", &TEXT_SIZES),
     }
 }
 
@@ -385,15 +435,23 @@ pub fn store(path: &Path, s: &Saved) -> std::io::Result<()> {
         "start_in_tray": s.start_in_tray,
         "own_title_bar": s.own_title_bar,
         "link_lock_sound": s.link_lock_sound,
+        "link_use_video_card": s.link_video_card,
+        "link_files_folder": s.link_files_folder,
         "link_pc_name": s.link_pc_name,
         "welcome_done": s.welcome_done,
         "sound_asked": s.sound_asked,
         "language": s.language,
         "remote_control": s.remote_control,
         "shortcut_keys": s.shortcut_keys,
+        "own_keys": serde_json::from_str::<serde_json::Value>(&s.own_keys).unwrap_or_default(),
         "link_send_muted": s.link_send_muted,
+        "link_home_on": s.link_home_on,
         "link_receive_muted": s.link_receive_muted,
         "lights_out": s.lights_out,
+        "advanced": s.advanced,
+        "easy_list": s.easy_list,
+        "who_boxes": s.who_boxes,
+        "text_size": s.text_size,
     });
     // (It has this PC's Link name in it: this user's only.)
     crate::profiles::write_new(path, serde_json::to_string_pretty(&json)?.as_bytes(), Some(0o600))
@@ -429,6 +487,8 @@ pub struct AppSettingsRust {
     start_in_tray: bool,
     own_title_bar: bool,
     link_lock_sound: bool,
+    link_video_card: bool,
+    link_files_folder: QString,
     link_pc_name: QString,
     sound_asked: bool,
     welcome_done: bool,
@@ -436,9 +496,15 @@ pub struct AppSettingsRust {
     languages_json: QString,
     remote_control: bool,
     shortcut_keys: bool,
+    own_keys: QString,
     link_send_muted: bool,
+    link_home_on: bool,
     link_receive_muted: bool,
     lights_out: bool,
+    advanced: bool,
+    easy_list: bool,
+    who_boxes: bool,
+    text_size: QString,
     /// Whether the login entry is there (src/autostart.rs). Not kept in
     /// the settings file: the entry itself is the setting.
     start_at_login: bool,
@@ -465,6 +531,8 @@ impl Default for AppSettingsRust {
             start_in_tray: saved.start_in_tray,
             own_title_bar: saved.own_title_bar,
             link_lock_sound: saved.link_lock_sound,
+            link_video_card: saved.link_video_card,
+            link_files_folder: QString::from(&saved.link_files_folder),
             link_pc_name: QString::from(&saved.link_pc_name),
             welcome_done: saved.welcome_done,
             sound_asked: saved.sound_asked,
@@ -472,9 +540,15 @@ impl Default for AppSettingsRust {
             languages_json: QString::from(&serde_json::json!(crate::lang::choices().into_iter().map(|(code, name)| serde_json::json!({ "code": code, "name": name })).collect::<Vec<_>>()).to_string()),
             remote_control: saved.remote_control,
             shortcut_keys: saved.shortcut_keys,
+            own_keys: QString::from(&saved.own_keys),
             link_send_muted: saved.link_send_muted,
+            link_home_on: saved.link_home_on,
             link_receive_muted: saved.link_receive_muted,
             lights_out: saved.lights_out,
+            advanced: saved.advanced,
+            easy_list: saved.easy_list,
+            who_boxes: saved.who_boxes,
+            text_size: QString::from(&saved.text_size),
             start_at_login: crate::autostart::is_on(),
             started_at_login: std::env::var("LANTERN_LOGIN").is_ok_and(|v| v == "1"),
         }
@@ -492,15 +566,23 @@ impl qobject::AppSettings {
             start_in_tray: *self.start_in_tray(),
             own_title_bar: *self.own_title_bar(),
             link_lock_sound: *self.link_lock_sound(),
+            link_video_card: *self.link_video_card(),
+            link_files_folder: self.link_files_folder().to_string(),
             link_pc_name: clean_pc_name(&self.link_pc_name().to_string()),
             welcome_done: *self.welcome_done(),
             sound_asked: *self.sound_asked(),
             language: self.language().to_string(),
             remote_control: *self.remote_control(),
             shortcut_keys: *self.shortcut_keys(),
+            own_keys: self.own_keys().to_string(),
             link_send_muted: *self.link_send_muted(),
+            link_home_on: *self.link_home_on(),
             link_receive_muted: *self.link_receive_muted(),
             lights_out: *self.lights_out(),
+            advanced: *self.advanced(),
+            easy_list: *self.easy_list(),
+            who_boxes: *self.who_boxes(),
+            text_size: self.text_size().to_string(),
         };
         if let Err(e) = store(&path, &s) {
             log::warn!("couldn't save settings to {}: {e}", path.display());
@@ -549,7 +631,7 @@ mod tests {
         let p = tmp("roundtrip");
         for t in THEMES {
             for demo in [false, true] {
-                let s = Saved { theme: t.into(), demo, language: "pt_BR".into(), welcome_done: demo, sound_asked: !demo, remote_control: !demo, shortcut_keys: demo, link_send_muted: demo, link_receive_muted: !demo, lights_out: demo, ..Saved::default() };
+                let s = Saved { theme: t.into(), demo, language: "pt_BR".into(), welcome_done: demo, sound_asked: !demo, remote_control: !demo, shortcut_keys: demo, own_keys: r#"[{"code":75,"held":0,"id":"replay","name":"F9"}]"#.into(), link_send_muted: demo, link_home_on: demo, link_receive_muted: !demo, lights_out: demo, advanced: demo, easy_list: !demo, text_size: "largest".into(), ..Saved::default() };
                 store(&p, &s).unwrap();
                 assert_eq!(load(&p), s);
             }
@@ -561,12 +643,29 @@ mod tests {
     fn broken_or_odd_files_fall_back_safely() {
         let p = tmp("broken");
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        for bad in ["", "{", "null", "[]", "{\"theme\": 5}", "{\"theme\": \"neon\", \"demo\": \"yes\"}"] {
+        for bad in ["", "{", "null", "[]", "{\"theme\": 5}", "{\"theme\": \"neon\", \"demo\": \"yes\", \"text_size\": \"huge\"}"] {
             std::fs::write(&p, bad).unwrap();
-            assert_eq!(load(&p), Saved::default(), "{bad}");
+            // Settings that are there but name no style we know: Midnight.
+            let theme = if bad.contains("theme") { "midnight" } else { "lantern" };
+            assert_eq!(load(&p), Saved { theme: theme.into(), ..Saved::default() }, "{bad}");
         }
         std::fs::write(&p, "{\"theme\": \"console\"}").unwrap();
         assert_eq!(load(&p), Saved { theme: "console".into(), ..Saved::default() }, "missing demo means off");
+    }
+
+    #[test]
+    fn new_people_start_in_simple_with_the_lantern_style_and_others_keep_theirs() {
+        let d = Saved::default();
+        assert_eq!((d.theme.as_str(), d.advanced, d.easy_list, d.text_size.as_str()), ("lantern", false, false, "normal"));
+        let p = tmp("before-lantern");
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        for old in ["midnight", "ember", "daylight", "console"] {
+            std::fs::write(&p, format!("{{\"theme\": \"{old}\"}}")).unwrap();
+            assert_eq!(load(&p).theme, old);
+        }
+        std::fs::write(&p, "{\"demo\": false, \"welcome_done\": true}").unwrap();
+        assert_eq!(load(&p).theme, "midnight");
+        assert!(!load(&p).welcome_done, "the look around shows the new view once");
     }
 
     #[test]
@@ -594,7 +693,7 @@ mod tests {
         let p = tmp("window-buttons-bad");
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(&p, r#"{"close_action": "explode", "minimize_action": 3, "start_in_tray": "yes"}"#).unwrap();
-        assert_eq!(load(&p), Saved::default());
+        assert_eq!(load(&p), Saved { theme: "midnight".into(), ..Saved::default() });
         // Settings files from before these options existed keep working.
         std::fs::write(&p, r#"{"theme": "ember", "demo": true}"#).unwrap();
         assert_eq!(load(&p), Saved { theme: "ember".into(), demo: true, ..Saved::default() });

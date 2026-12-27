@@ -41,6 +41,24 @@ pub enum StartError {
     Launch(String),
 }
 
+/// Starts a program in a session of its own, away from the terminal Lantern
+/// Audio may have been started in: Ctrl+C there, or closing it, reaches every
+/// program of the terminal, and would end Beacn's app in the middle of an
+/// update.
+pub fn on_its_own(c: &mut Command) -> &mut Command {
+    use std::os::unix::process::CommandExt;
+    unsafe extern "C" {
+        fn setsid() -> i32;
+    }
+    // SAFETY: only `setsid`, which may be called between fork and exec.
+    unsafe {
+        c.pre_exec(|| {
+            setsid();
+            Ok(())
+        })
+    }
+}
+
 /// The hidden screen: an Xvfb that only this session uses.
 struct HiddenScreen {
     child: Child,
@@ -76,11 +94,11 @@ impl HiddenScreen {
         None
     }
 
-    fn start(screen: &ScreenProgram, work: &Path) -> Result<HiddenScreen, StartError> {
+    fn start(screen: &ScreenProgram, work: &Path, size: (u32, u32)) -> Result<HiddenScreen, StartError> {
         // -displayfd 1: Xvfb picks a free display number and writes it on
         // its standard output once it is ready.
         let mut cmd = Command::new(&screen.program);
-        cmd.args(["-displayfd", "1", "-screen", "0", "1280x800x24", "-nolisten", "tcp", "-noreset"]);
+        cmd.args(["-displayfd", "1", "-screen", "0", &format!("{}x{}x24", size.0, size.1), "-nolisten", "tcp", "-noreset"]);
         if let Some(xkb) = &screen.xkb {
             cmd.arg("-xkbdir").arg(xkb);
         }
@@ -88,7 +106,7 @@ impl HiddenScreen {
         if let Some(libs) = &screen.libs {
             cmd.env("LD_LIBRARY_PATH", libs);
         }
-        let mut child = cmd
+        let mut child = on_its_own(&mut cmd)
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", work.join("darling-home"))
             .stdin(Stdio::null())
@@ -140,6 +158,11 @@ impl HiddenSession {
     /// Starts Darling with Beacn's app (`program` is the app's executable,
     /// `BEACN.app/Contents/MacOS/<name>`), all inside `work`.
     pub fn start(kit: &Path, work: &Path, program: &Path, writing: Arc<AtomicBool>) -> Result<HiddenSession, StartError> {
+        Self::start_sized(kit, work, program, writing, (1280, 800))
+    }
+
+    /// The same with a hidden screen of a given size.
+    pub fn start_sized(kit: &Path, work: &Path, program: &Path, writing: Arc<AtomicBool>, size: (u32, u32)) -> Result<HiddenSession, StartError> {
         let darling = kit.join("bin/darling");
         if !darling.is_file() {
             return Err(StartError::NoDarling);
@@ -148,12 +171,11 @@ impl HiddenSession {
         for d in ["darling-home", "darling-prefix", "darling-tmp"] {
             fs::create_dir_all(work.join(d)).map_err(|e| StartError::Launch(e.to_string()))?;
         }
-        let screen = HiddenScreen::start(&xvfb, work)?;
+        let screen = HiddenScreen::start(&xvfb, work, size)?;
         let mut session = HiddenSession { darling, work: work.to_path_buf(), app: None, screen: Some(screen), writing };
         let log = fs::File::create(work.join("darling.log")).map_err(|e| StartError::Launch(e.to_string()))?;
         let log2 = log.try_clone().map_err(|e| StartError::Launch(e.to_string()))?;
-        let child = session
-            .command()
+        let child = on_its_own(&mut session.command())
             .arg(program)
             .stdin(Stdio::null())
             .stdout(log)
@@ -307,6 +329,19 @@ fn stop_leftovers(prefix: &Path) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ctrl+C goes to the whole group of a terminal's programs.
+    #[test]
+    fn a_program_on_its_own_isnt_in_our_group() {
+        let mut c = on_its_own(Command::new("sleep").arg("30")).spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        let stat = fs::read_to_string(format!("/proc/{}/stat", c.id())).unwrap();
+        let after: Vec<&str> = stat.rsplit(')').next().unwrap().split_whitespace().collect();
+        // After the name: state, parent, group, session.
+        assert_eq!((after[2], after[3]), (c.id().to_string().as_str(), c.id().to_string().as_str()));
+        let _ = c.kill();
+        let _ = c.wait();
+    }
 
     #[test]
     fn a_kit_without_darling_is_refused() {

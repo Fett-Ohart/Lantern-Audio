@@ -475,11 +475,15 @@ pub const RAMP_STEP_DB: f64 = 3.0;
 
 /// "Mute the mic".
 const MUTE: &str = "mic.mute";
+/// A profile picked by hand has the mic on, and it was muted.
+const MIC_ON: &str = "Your mic is on now. It was muted, but this profile has it on.";
+/// Simple or Advanced view of a part that has both.
+const VIEWS: [&str; 3] = ["eq.mode", "gate.mode", "compressor.mode"];
 /// The light ring's brightness on a Mic or Studio.
 const LIGHT: &str = "light.brightness";
 
 /// A profile picked while the listening test runs.
-pub const IN_TEST: &str = "Finish the listening test first, then pick a profile.";
+pub const IN_TEST: &str = "Finish the listening test or the mic check first, then pick a profile.";
 
 /// Answers for changes that never reached the device: a firmware update runs,
 /// nothing watches for devices, it was unplugged, another app has it, it
@@ -1464,7 +1468,7 @@ impl Hub {
         let stored = backend.write(id, key, value)?;
         // What Undo remembers belongs to the view it was made in: put back
         // in the other one, it would replace what the person made there.
-        if ["eq.mode", "gate.mode", "compressor.mode"].contains(&key) && was != Some(stored) {
+        if VIEWS.contains(&key) && was != Some(stored) {
             self.start_before.remove(id);
             if key == "eq.mode" {
                 self.eq_before.remove(&(id.to_string(), For::Voice));
@@ -1513,6 +1517,41 @@ impl Hub {
             values.push((key.to_string(), v));
         }
         self.put_values(&dev, values, "the listening test");
+    }
+
+    /// Change one setting for a while (the mic check): the profile keeps
+    /// what it was until [`Self::keep_lent`], so neither an unplug nor a
+    /// crash in the middle makes this the person's own.
+    pub fn lend(&mut self, id: &str, key: &str, value: f64) -> Result<(), DeviceError> {
+        let dev = self.backend_for(id)?.device(id).ok_or_else(|| DeviceError::UnknownDevice(id.into()))?;
+        let value = spec_for(dev.kind, key).ok_or_else(|| DeviceError::UnknownSetting(key.into()))?.validate(value)?;
+        let was = match self.aim(id, key) {
+            Some(v) => v,
+            None => self.read(id, key)?,
+        };
+        if was == value {
+            return Ok(());
+        }
+        if !self.is_lent(id, key) {
+            let place = self.place(&dev);
+            self.store_for(dev.pretend).record(place, key, was);
+            self.lent.entry(id.to_string()).or_default().push((key.to_string(), was));
+        }
+        self.put_values(&dev, vec![(key.to_string(), value)], "the mic check");
+        Ok(())
+    }
+
+    /// What was lent on this device stays, as if set by hand.
+    pub fn keep_lent(&mut self, id: &str) {
+        let Some(lent) = self.lent.remove(id) else { return };
+        let Some(dev) = self.backend_for(id).ok().and_then(|b| b.device(id)) else { return };
+        self.by_hand(id);
+        for (key, _) in lent {
+            if let Some(now) = self.aim(id, &key) {
+                let place = self.place(&dev);
+                self.store_for(dev.pretend).record(place, &key, now);
+            }
+        }
     }
 
     /// The listening test is over: everything back as it was, gently.
@@ -2313,8 +2352,13 @@ impl Hub {
             return if self.shown_profiles().active_name() == name { Ok(()) } else { Err(IN_TEST) };
         }
         let demo = self.demo_profiles.is_some();
+        let muted = self.shown_profiles().active().muted() == Some(true);
         let p = self.shown_profiles_mut().switch(name)?.clone();
         self.apply(&p, demo);
+        // (Said, so nobody talks into a mic they think is muted.)
+        if muted && p.muted() == Some(false) && self.devices().iter().any(|d| d.pretend == demo && d.kind.has_audio()) {
+            self.scan.notice = Some(MIC_ON.into());
+        }
         Ok(())
     }
 
@@ -2350,15 +2394,20 @@ impl Hub {
     }
 
     /// Delete a profile. If it was the active one, the next is put on the
-    /// devices.
+    /// devices; a mic that's muted stays muted.
     pub fn delete_profile(&mut self, name: &str) -> Result<(), &'static str> {
         if !self.lent.is_empty() && self.shown_profiles().active_name() == name {
             return Err(IN_TEST);
         }
         let demo = self.demo_profiles.is_some();
-        let next = self.shown_profiles_mut().delete(name)?.cloned();
+        let muted = self.shown_profiles().active().muted() == Some(true);
+        let next = self.shown_profiles_mut().delete(name)?.is_some();
         self.kept_follow(name, None);
-        if let Some(p) = next {
+        if next {
+            if muted {
+                self.shown_profiles_mut().record_mute_everywhere(1.0);
+            }
+            let p = self.shown_profiles().active().clone();
             self.apply(&p, demo);
         }
         Ok(())
@@ -2420,6 +2469,9 @@ impl Hub {
             // Driverless and no-driver mode change how the device shows up
             // over USB; only their own question changes them.
             .filter(|s| s.key != "mic.mute" && !crate::beacn_model::USB_MODES.contains(&s.key))
+            // Which view the person looks at isn't sound: a reset must work
+            // on that one, not swap it for the other, untouched one.
+            .filter(|s| !VIEWS.contains(&s.key))
             .filter(|s| self.aim(id, s.key).is_some_and(|v| v != s.default) || self.read(id, s.key).is_ok_and(|v| v != s.default))
             .map(|s| (s.key.to_string(), s.default))
             .collect();
@@ -2924,6 +2976,24 @@ mod tests {
         assert_eq!(h.reset_group(&id, "compressor").unwrap(), 2);
         assert_eq!(h.read(&id, "compressor.ratio").unwrap(), 3.0);
         assert_eq!(h.read(&id, "gate.ratio").unwrap(), 5.0, "other groups untouched");
+    }
+
+    /// Only picking a profile by hand may switch a muted mic on.
+    #[test]
+    fn going_back_or_deleting_a_profile_keeps_a_muted_mic_muted() {
+        let mut h = studio_hub();
+        h.write("usb:1-1", MUTE, 0.0).unwrap();
+        h.take_snapshot("On").unwrap();
+        h.write("usb:1-1", MUTE, 1.0).unwrap();
+        h.go_back("On").unwrap();
+        assert_eq!(h.read("usb:1-1", MUTE), Ok(1.0));
+        assert_eq!(h.profiles.active().muted(), Some(true), "also at the next start");
+        h.write("usb:1-1", MUTE, 0.0).unwrap();
+        h.create_profile("New").unwrap();
+        h.write("usb:1-1", MUTE, 1.0).unwrap();
+        h.delete_profile("New").unwrap();
+        assert_eq!(h.read("usb:1-1", MUTE), Ok(1.0));
+        assert_eq!(h.profiles.active().muted(), Some(true));
     }
 
     #[test]
@@ -4413,6 +4483,21 @@ mod tests {
         h
     }
 
+    /// A reset puts the view the person looks at back to its defaults and
+    /// stays on it.
+    #[test]
+    fn a_reset_keeps_the_view() {
+        let mut h = studio_hub();
+        for (group, view, key, v) in [("compressor", "compressor.mode", "compressor.ratio", 9.0), ("gate", "gate.mode", "gate.ratio", 5.0)] {
+            h.write("usb:1-1", view, 1.0).unwrap();
+            let there = h.read("usb:1-1", key).unwrap();
+            h.write("usb:1-1", key, v).unwrap();
+            assert!(h.reset_group("usb:1-1", group).unwrap() > 0);
+            assert_eq!(h.read("usb:1-1", view), Ok(1.0));
+            assert_ne!(h.read("usb:1-1", key), Ok(v), "it was {there}");
+        }
+    }
+
     #[test]
     fn a_profile_puts_back_mute_and_lowers_headphones_at_once() {
         let mut h = studio_hub();
@@ -4424,6 +4509,7 @@ mod tests {
         h.write("usb:1-1", "headphones.level", -10.0).unwrap();
         h.switch_profile("Quiet").unwrap();
         assert_eq!(h.read("usb:1-1", "mic.mute"), Ok(0.0));
+        assert_eq!(h.take_notice().as_deref(), Some(MIC_ON));
         assert_eq!(h.read("usb:1-1", "headphones.level"), Ok(-30.0), "quieter happens at once");
         assert!(!h.ramping());
     }
@@ -5454,6 +5540,41 @@ mod tests {
         let_rise(&mut h);
         assert_eq!(h.read("usb:1-2", MONITOR), Ok(-20.0));
         assert_eq!(h.read("usb:1-2", "headphones.balance"), Ok(40.0));
+    }
+
+    /// The mic check changes the mic for a while: the profile never hears
+    /// of it before Keep, whatever happens in between.
+    #[test]
+    fn the_mic_check_is_only_kept_when_asked() {
+        let mut h = mic_hub();
+        let id = "usb:1-1";
+        h.create_profile("Other").unwrap();
+        for (k, v) in [("gate.on", 1.0), ("mic.output_gain", 2.0)] {
+            h.write(id, k, v).unwrap();
+        }
+        settle(&mut h);
+        let kept = |h: &Hub, k: &str| h.shown_profiles().active().values(DeviceKind::Mic).iter().find(|(x, _)| x == k).unwrap().1;
+        h.lend(id, "gate.on", 0.0).unwrap();
+        h.lend(id, "mic.output_gain", 5.0).unwrap();
+        settle(&mut h);
+        assert_eq!((h.read(id, "gate.on"), kept(&h, "gate.on"), kept(&h, "mic.output_gain")), (Ok(0.0), 1.0, 2.0));
+        assert_eq!(h.switch_profile(crate::profiles::FIRST_PROFILE), Err(IN_TEST));
+        h.end_test(id);
+        settle(&mut h);
+        assert_eq!((h.read(id, "gate.on"), h.read(id, "mic.output_gain")), (Ok(1.0), Ok(2.0)));
+        // Unplugged in the middle: the person's own come back.
+        h.lend(id, "gate.on", 0.0).unwrap();
+        settle(&mut h);
+        h.usb_gone(id);
+        h.usb_found(real("1-1", DeviceKind::Mic), Some(mic_with(&[("gate.on", 0.0)])));
+        settle(&mut h);
+        assert_eq!((h.read(id, "gate.on"), kept(&h, "gate.on")), (Ok(1.0), 1.0));
+        // Kept: now it's theirs.
+        h.lend(id, "mic.output_gain", 5.0).unwrap();
+        settle(&mut h);
+        h.keep_lent(id);
+        settle(&mut h);
+        assert_eq!((h.read(id, "mic.output_gain"), kept(&h, "mic.output_gain"), h.in_test(id)), (Ok(5.0), 5.0, false));
     }
 
     #[test]

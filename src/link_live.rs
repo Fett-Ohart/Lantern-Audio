@@ -31,6 +31,7 @@
 use crate::link_api::*;
 use crate::link_router::{RouterInfo, RouterLook, RouterRun};
 use crate::link_udp::UdpLink;
+use crate::video::{Quality, VideoSystem};
 use lantern_link::lock::KEY_LEN;
 use lantern_link::loud::Loud;
 use lantern_lock::NoiseLock;
@@ -42,6 +43,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+#[path = "link_video.rs"]
+mod video;
+pub use video::{Watched, picture};
+#[path = "link_files.rs"]
+mod files;
+pub use files::{files_folder_from, files_where};
+
 /// Link between Lantern Audio copies at home. The test listener for the
 /// Lantern Link test app keeps `LINK_PORT` (47800), so both can be on.
 pub const LIVE_PORT: u16 = lantern_link::net::HOME_PORT;
@@ -50,6 +58,7 @@ pub const LIVE_PORT: u16 = lantern_link::net::HOME_PORT;
 const FIND_EVERY_US: u64 = 3_000_000;
 
 /// Said when another PC asks to pair and this one has the box to type in.
+const TELL_THE_CODE: &str = "Found it. Tell the person at the other PC the code shown on its card, by phone or message. They type it on their PC.";
 const TYPE_THE_CODE: &str = "A PC wants to pair: type the code it shows. Only do this if you asked it to pair.";
 
 /// A paired PC that hasn't been heard from for this long has gone (turned
@@ -288,6 +297,8 @@ pub struct SavedPc {
     pub hear: bool,
     /// Its own slider, 1.0 at the top.
     pub level: f32,
+    /// How video shown to it should look.
+    pub video: Quality,
 }
 
 impl SavedPc {
@@ -357,6 +368,12 @@ pub fn load_saved(path: &Path) -> Vec<SavedPc> {
             mix,
             hear: it["hear"].as_bool().unwrap_or(true),
             level: it["level"].as_f64().filter(|l| (0.0..=1.0).contains(l)).unwrap_or(1.0) as f32,
+            video: Quality {
+                rows: it["video"]["rows"].as_u64().unwrap_or(0) as usize,
+                fps: it["video"]["fps"].as_u64().unwrap_or(0) as u32,
+                sharp: it["video"]["sharp"].as_bool().unwrap_or(false),
+            }
+            .sane(),
         };
         if !out.iter().any(|o| o.key == pc.key) {
             out.push(pc);
@@ -371,7 +388,8 @@ pub fn store_saved(path: &Path, pcs: &[SavedPc]) -> std::io::Result<()> {
     let items: Vec<Value> = pcs
         .iter()
         .take(MAX_SAVED)
-        .map(|p| json!({ "key": hex(&p.key), "name": p.name, "address": p.address, "way": p.way.key(), "mix": p.mix, "hear": p.hear, "level": p.level }))
+        .map(|p| json!({ "key": hex(&p.key), "name": p.name, "address": p.address, "way": p.way.key(), "mix": p.mix, "hear": p.hear, "level": p.level,
+                          "video": { "rows": p.video.rows, "fps": p.video.fps, "sharp": p.video.sharp } }))
         .collect();
     let text = serde_json::to_string_pretty(&Value::Array(items)).unwrap_or_else(|_| "[]".into());
     crate::profiles::write_new(path, text.as_bytes(), Some(0o600))
@@ -455,6 +473,13 @@ struct LiveState {
     play_gain: HashMap<LinkId, f32>,
     /// When to write the list down after a slider moved (see SLIDER_RESTS).
     save_soon: Option<Instant>,
+    /// What this PC shows to paired PCs, and watches from them.
+    video: video::Video,
+    /// Files to and from paired PCs.
+    files: files::FilesHere,
+    /// A PC paired at home that's looked for over the internet meanwhile
+    /// (see look_home_again).
+    looked: Option<LinkId>,
 }
 
 /// Link's two mutes: everything this PC sends, and everything it plays
@@ -464,6 +489,24 @@ struct LiveState {
 pub struct Mutes {
     pub send: bool,
     pub receive: bool,
+}
+
+/// How Link starts, beside its sound.
+pub struct Start {
+    pub mutes: Mutes,
+    pub video: VideoSystem,
+    /// A graphics card may pack video, where this PC has one that can.
+    pub card_on: bool,
+    /// Where files from other PCs are saved, unless the person picked a
+    /// folder: that one is `files_folder` ("" for none).
+    pub files_to: Option<PathBuf>,
+    pub files_folder: String,
+}
+
+impl Default for Start {
+    fn default() -> Start {
+        Start { mutes: Mutes::default(), video: VideoSystem::none(), card_on: true, files_to: None, files_folder: String::new() }
+    }
 }
 
 /// A mute is at once; unmuted, the sound comes back over this many blocks
@@ -565,6 +608,9 @@ impl LiveState {
     }
 
     fn tick(&mut self) {
+        // Before anything else, so no picture goes out in between.
+        self.after_sleep();
+        self.after_a_switch();
         let now = self.link.clock();
         if now.saturating_sub(self.last_find) >= FIND_EVERY_US || self.last_find == 0 {
             self.last_find = now.max(1);
@@ -608,7 +654,7 @@ impl LiveState {
                             if self.saved.len() >= MAX_SAVED {
                                 self.saved.remove(0);
                             }
-                            self.saved.push(SavedPc { key, name: clean_name(&name), address, way: Way::Send, mix: "stream".into(), hear: true, level: 1.0 });
+                            self.saved.push(SavedPc { key, name: clean_name(&name), address, way: Way::Send, mix: "stream".into(), hear: true, level: 1.0, video: Quality::default() });
                         }
                         self.save();
                     }
@@ -641,6 +687,7 @@ impl LiveState {
             }
         }
         self.tick_reach();
+        self.look_home_again();
         // Keep saved PCs' addresses and names up to date when they move or
         // the other PC is renamed. Only a paired PC at its known address
         // can rename itself (see Hello in link_udp), but a hello isn't
@@ -661,6 +708,9 @@ impl LiveState {
             }
             if let Some(a) = self.link.peer_addr(id).map(|a| a.to_string())
                 && self.saved[i].address != a
+                // One paired at home keeps its home address when it answers
+                // over the internet: only a new code makes it a PC there.
+                && (self.saved[i].away() || !in_another_home(&a))
             {
                 self.saved[i].address = a;
                 moved = true;
@@ -685,6 +735,7 @@ impl LiveState {
         }
         self.tell_wants();
         self.move_sound();
+        self.move_video();
     }
 
     /// Keep reaching the PC typed by its internet address: say hello every
@@ -740,17 +791,31 @@ impl LiveState {
                 .then(|| fresh.iter().position(|(p, a)| same_place(*a, target) && !before.contains(&p.id)))
                 .flatten()
         };
-        let hit = fresh.iter().position(|(_, a)| *a == target).or_else(near);
-        if let Some(i) = hit {
-            let p = fresh[i].0.clone();
-            if p.state == PeerState::Paired || self.saved.iter().any(|s| s.id() == p.id) {
-                return self.stop_reach("That PC is already paired with this one. You'll find it in the list above.".into());
+        let hit = fresh.iter().position(|(_, a)| *a == target).or_else(near).map(|i| fresh[i].0.clone());
+        // Or a PC paired at home, which its key keeps at its home address:
+        // it answered from the address typed.
+        let hit = hit.or_else(|| self.link.peers().into_iter().find(|p| self.saved.iter().any(|s| s.id() == p.id) && self.link.answered_from(p.id) == Some(target)));
+        if let Some(p) = hit {
+            match self.saved.iter().find(|s| s.id() == p.id) {
+                Some(s) if !s.away() => {
+                    if self.around(p.id) {
+                        return self.stop_reach("That PC is linked with this one at home right now, so it doesn't need the internet. Once one of them is in another home, connect here again.".into());
+                    }
+                    // That pairing only holds a home address. A new code
+                    // makes it one over the internet. Without one it's
+                    // looked for at home again (see look_home_again).
+                    self.link.set_off(p.id, false);
+                    self.link.look_at(p.id, target);
+                    self.looked = Some(p.id);
+                }
+                None if p.state != PeerState::Paired => {}
+                _ => return self.stop_reach("That PC is already paired with this one. You'll find it in the list above.".into()),
             }
             self.reach = None;
             self.reach_error.clear();
             match self.link.start_pairing(p.id) {
                 Ok(_) => {
-                    self.note = "Found it. Tell the person at the other PC the code shown on its card, by phone or message. They type it on their PC.".into();
+                    self.note = TELL_THE_CODE.into();
                 }
                 Err(_) => self.reach_error = "Lantern Audio couldn't start pairing with that PC. Try again.".into(),
             }
@@ -758,9 +823,27 @@ impl LiveState {
         }
         if now >= deadline {
             self.stop_reach(
-                "Lantern Audio couldn't reach that PC. Check the address, and that Lantern Link (or Lantern Audio with \"Link with a PC in another home\" on) is open on it. Their router also has to let Lantern Link in (with UPnP on, or the port opened by hand), or yours does."
+                "Lantern Audio couldn't reach that PC. Check the address, and that Lantern Link (or Lantern Audio with \"Link with a PC in another home\" on) is open on it. Their router also has to let Lantern Link in (with UPnP on, or the port opened by hand), or yours does. If it's a Windows PC, Windows Firewall has to allow Lantern Link there."
                     .into(),
             );
+        }
+    }
+
+    /// A PC paired at home was looked for over the internet, and that
+    /// pairing ended without a new code typed: back to its home address.
+    fn look_home_again(&mut self) {
+        let Some(id) = self.looked else { return };
+        let trying = self.link.peer(id).is_some_and(|p| matches!(p.state, PeerState::ShowingCode { .. } | PeerState::WaitingForCode));
+        // (With New code on the page, the next try goes there too.)
+        if trying || self.retry == Some(id) {
+            return;
+        }
+        self.looked = None;
+        if let Some(s) = self.saved.iter().find(|s| s.id() == id && !s.away())
+            && !self.around(id)
+            && let Ok(home) = s.address.parse()
+        {
+            self.link.look_at(id, home);
         }
     }
 
@@ -770,12 +853,37 @@ impl LiveState {
     }
 
     /// Turn "Link with a PC in another home" on or off.
+    /// What the notes about a code say is over once no PC is pairing that
+    /// way (another one may still be).
+    fn drop_code_notes(&mut self) {
+        let any = |showing: bool| {
+            self.link.peers().iter().any(|p| if showing { matches!(p.state, PeerState::ShowingCode { .. }) } else { p.state == PeerState::WaitingForCode })
+        };
+        if (self.note == TYPE_THE_CODE && !any(false)) || (self.note == TELL_THE_CODE && !any(true)) {
+            self.note.clear();
+        }
+    }
+
     fn set_away(&mut self, on: bool, look: RouterLook) {
         if on == self.away_on {
             return;
         }
         self.away_on = on;
+        // While PCs in other homes can still be reached.
+        self.video_goodbye(false);
+        if !on {
+            // Told, so they don't wait for this PC (nor a file for them).
+            for p in self.saved.iter().filter(|p| p.away()) {
+                self.link.set_off(p.id(), true);
+            }
+        }
         self.link.set_allow_internet(on);
+        if !on {
+            // One of them may be at home another day.
+            for p in self.saved.iter().filter(|p| p.away()) {
+                self.link.set_off(p.id(), p.way == Way::Off);
+            }
+        }
         if on {
             for p in self.saved.iter().filter(|p| p.away()) {
                 let _ = self.link.remember(p.id(), p.key, &p.name, &p.address);
@@ -797,6 +905,7 @@ impl LiveState {
             if self.asked.is_some_and(|a| self.link.peer(a).is_none()) {
                 self.asked = None;
             }
+            self.drop_code_notes();
             // Closes the way in through the router by itself.
             self.router = None;
         }
@@ -1038,7 +1147,11 @@ impl LiveState {
             })
             .map(|p| {
                 let saved = self.saved.iter().find(|s| s.id() == p.id);
+                // It only says hello and never links: removed there (or
+                // switched off there), so it can be paired again here.
+                let forgot = saved.is_some() && self.link.forgot_this_pc(p.id);
                 let state = match &p.state {
+                    PeerState::Paired if forgot => "away",
                     // A saved PC is remembered as Found until it starts a
                     // session: it's paired, just not around (or not proven).
                     PeerState::Found if saved.is_some() => "away",
@@ -1058,6 +1171,8 @@ impl LiveState {
                     "address": p.address,
                     "state": state,
                     "code": code,
+                    "video": saved.map(|s| self.video_snapshot(s)),
+                    "files": saved.map(|s| self.files_snapshot(s)),
                     "here": self.around(p.id) || (state != "away" && p.state != PeerState::Paired && self.link.quiet_us(p.id).is_some_and(|q| q < GONE_US)),
                     "saved": saved.is_some(),
                     "way": saved.map(|s| s.way.key()).unwrap_or("send"),
@@ -1086,7 +1201,9 @@ impl LiveState {
                     // Both there), so sound goes to it.
                     "theyPlay": self.link.peer_wants_sound(p.id),
                     // Switched off on that PC.
-                    "offThere": self.link.off_there(p.id),
+                    "offThere": !forgot && self.link.off_there(p.id),
+                    // It answers, but only as if it didn't know this PC.
+                    "forgot": forgot,
                     "inAnotherHome": self.link.peer_addr(p.id).is_some_and(|a| !lantern_link::net::allowed(a.ip())),
                 })
             })
@@ -1098,7 +1215,7 @@ impl LiveState {
             .filter(|s| self.link.peer(s.id()).is_none())
             .map(|s| json!({ "id": hex(&s.id().0), "short": s.id().short(), "name": s.name, "address": s.address, "state": "away", "code": "",
                              "here": false, "saved": true, "way": s.way.key(), "mix": s.mix, "mixName": mix_label(&s.mix),
-                             "sent": 0, "received": 0, "played": 0, "lost": 0, "delayMs": 0.0, "locked": true, "playing": false, "theyPlay": false, "offThere": false, "hear": s.hear, "level": s.level, "heard": false, "tooLoud": false,
+                             "sent": 0, "received": 0, "played": 0, "lost": 0, "delayMs": 0.0, "locked": true, "playing": false, "theyPlay": false, "offThere": false, "hear": s.hear, "level": s.level, "heard": false, "tooLoud": false, "video": self.video_snapshot(s), "files": self.files_snapshot(s),
                              "inAnotherHome": s.away() }))
             .collect();
         let mut all = pcs;
@@ -1125,12 +1242,15 @@ impl LiveState {
             // A copy of another version of Lantern Link spoke lately.
             "otherVersion": self.other_version.1.is_some_and(|t| t.elapsed() < OTHER_VERSION_SHOWN),
             "awayOn": self.away_on,
-            // checking, open, refused, taken or shared (see link_router).
+            // checking, open, refused, silent, taken or shared (see link_router).
             "routerState": router.state,
             // This home's internet address with Link's port, once the router
             // said it and let Link in. Shown only when the person presses Show.
             "publicAddress": public,
             "port": port,
+            "videoCard": self.video.card_on,
+            "videoCardThere": self.video.card.as_ref().is_some_and(|c| c.there()),
+            "videoCardNote": self.video.card_note,
             "reaching": self.reach.is_some(),
             "reachError": self.reach_error,
         })
@@ -1153,6 +1273,7 @@ pub fn home_broadcast(port: u16) -> Vec<SocketAddr> {
 impl LinkLive {
     /// Start Link with this install's lock, its name on the network, and the
     /// saved list at `save_to` (None in tests that don't save).
+    #[cfg(test)]
     pub fn start(
         name: &str,
         bind: &str,
@@ -1161,23 +1282,23 @@ impl LinkLive {
         save_to: Option<PathBuf>,
         sound: SoundSystem,
     ) -> Result<LinkLive, LinkError> {
-        Self::start_muted(name, bind, lock, find_at, save_to, sound, Mutes::default())
+        Self::start_with(name, bind, lock, find_at, save_to, sound, Start::default())
     }
 
     /// [`Self::start`], with Link's mutes already as saved before its thread
-    /// first runs, so a mute holds from the very start.
-    pub fn start_muted(
+    /// first runs, so a mute holds from the very start, and with video.
+    pub fn start_with(
         name: &str,
         bind: &str,
         lock: NoiseLock,
         find_at: Vec<SocketAddr>,
         save_to: Option<PathBuf>,
         sound: SoundSystem,
-        mutes: Mutes,
+        start: Start,
     ) -> Result<LinkLive, LinkError> {
         let mut link = UdpLink::with_lock(&clean_name(name), bind, Box::new(lock)).map_err(|e| match e {
             LinkError::Io(m) if m.contains("in use") => LinkError::Io(format!(
-                "Link's port ({}) is already in use. Is another copy of Lantern Audio already open on this PC?",
+                "Link's port ({}) is already in use. Is the Lantern Link app or another copy of Lantern Audio open on this PC? Close it, and Link starts by itself.",
                 bind.rsplit(':').next().unwrap_or("")
             )),
             other => other,
@@ -1186,6 +1307,12 @@ impl LinkLive {
         // Privacy first: paired PCs send this PC nothing until it says it
         // plays their sound (before any PC pairs or comes back).
         link.only_wanted_sound();
+        link.set_video_codecs(lantern_video::live::readable());
+        link.set_takes_files(true);
+        // This is the one copy with Link's port now.
+        let own = Some(&start.files_folder).filter(|f| !f.is_empty());
+        lantern_link::files::clear_left_over(start.files_to.iter().cloned().chain(own.map(PathBuf::from)).collect());
+        let files = files::FilesHere::new(start.files_to, start.files_folder);
         // (One last seen in another home too, whatever that switch says:
         // nothing goes to its address there while it's off, but it may be at
         // home today.)
@@ -1195,6 +1322,7 @@ impl LinkLive {
             // One that was switched off stays off after a restart.
             link.set_off(p.id(), p.way == Way::Off);
         }
+        let video = video::Video::new(start.video, save_to.as_deref().and_then(Path::parent), start.card_on);
         let state = Arc::new(Mutex::new(LiveState {
             link,
             sound,
@@ -1229,10 +1357,13 @@ impl LinkLive {
             router: None,
             reach: None,
             reach_error: String::new(),
-            mutes,
+            mutes: start.mutes,
             send_gain: HashMap::new(),
             play_gain: HashMap::new(),
             save_soon: None,
+            looked: None,
+            video,
+            files,
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let (st, sp) = (state.clone(), stop.clone());
@@ -1259,6 +1390,12 @@ impl LinkLive {
         let want = unhex::<16>(id)?;
         let id = LinkId(want);
         (s.link.peer(id).is_some() || s.saved.iter().any(|p| p.id() == id)).then_some(id)
+    }
+
+    /// A new name for this PC. Nothing under way ends for it: sound, video
+    /// and files go on, and the paired PCs hear the name with the next ping.
+    pub fn rename(&self, name: &str) {
+        self.with(|s| s.link.set_name(&clean_name(name)));
     }
 
     /// Ask a found PC to pair: this PC shows a code to type on that PC.
@@ -1303,10 +1440,7 @@ impl LinkLive {
             if s.asked == Some(id) {
                 s.asked = None;
             }
-            // Another PC may still be asking.
-            if s.note == TYPE_THE_CODE && !s.link.peers().iter().any(|p| p.state == PeerState::WaitingForCode) {
-                s.note.clear();
-            }
+            s.drop_code_notes();
             Ok(())
         })
     }
@@ -1325,6 +1459,8 @@ impl LinkLive {
     pub fn forget(&self, id: &str) -> Result<(), LinkError> {
         self.with(|s| {
             let id = Self::id_of(s, id).ok_or(LinkError::UnknownPeer)?;
+            s.video_stop(id);
+            s.video_watch(id, false);
             let _ = s.link.forget(id);
             s.loud_note_over(id);
             s.saved.retain(|p| p.id() != id);
@@ -1407,6 +1543,54 @@ impl LinkLive {
             }
             Ok(())
         })
+    }
+
+    /// What can be shown on this PC. Read in the background: `ready` says
+    /// whether it's there yet.
+    pub fn video_things(&self) -> Value {
+        self.with(|s| s.video_things())
+    }
+
+    /// Show a screen, window or camera ("screen", "window", "camera") to a
+    /// paired PC. `thing` is its id from `video_things`, or "" when the
+    /// desktop asks. "" when it starts, else why not.
+    pub fn video_start(&self, id: &str, what: &str, thing: &str) -> String {
+        self.with(|s| match Self::id_of(s, id) {
+            Some(id) => s.video_start(id, what, thing),
+            None => "That PC isn't paired any more.".into(),
+        })
+    }
+
+    /// Stop showing video to a paired PC (and put a note about it away).
+    pub fn video_stop(&self, id: &str) -> bool {
+        self.with(|s| Self::id_of(s, id).map(|id| s.video_stop(id)).is_some())
+    }
+
+    /// Watch what a paired PC shows, or stop.
+    pub fn video_watch(&self, id: &str, on: bool) -> bool {
+        self.with(|s| Self::id_of(s, id).is_some_and(|id| s.video_watch(id, on)))
+    }
+
+    /// How video shown to a paired PC should look. Only what the window
+    /// offers.
+    pub fn video_quality(&self, id: &str, q: Quality) -> bool {
+        self.with(|s| {
+            let Some(id) = Self::id_of(s, id).filter(|_| q.sane() == q) else { return false };
+            let Some(p) = s.saved_mut(id) else { return false };
+            p.video = q;
+            s.save();
+            true
+        })
+    }
+
+    /// Whether a graphics card may pack video, as the person set it.
+    pub fn set_video_card(&self, on: bool) {
+        self.with(|s| s.video.set_card(on))
+    }
+
+    /// Where the pictures being watched are, for `picture`.
+    pub fn watched(&self) -> Watched {
+        self.with(|s| s.video.watched.clone())
     }
 
     /// Let the sound of a PC through again that was stopped for being
@@ -1565,6 +1749,11 @@ impl Drop for LinkLive {
             if s.save_soon.is_some() {
                 s.save();
             }
+            // Whoever watches hears first that nothing more comes.
+            s.video_goodbye(true);
+            s.video.finish();
+            // No half saved file is left behind.
+            s.link.take_files().finish();
             for id in s.saved.iter().map(|p| p.id()).collect::<Vec<_>>() {
                 s.link.set_off(id, true);
             }
@@ -1580,6 +1769,8 @@ mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
     use std::time::Instant;
+
+    mod video;
 
     /// A pretend mix: a steady tone, one block every 5 ms, until the
     /// pretend PipeWire goes down.
@@ -1606,7 +1797,7 @@ mod tests {
     }
 
     #[derive(Default, Clone)]
-    struct Heard {
+    pub(super) struct Heard {
         blocks: Arc<AtomicUsize>,
         opened: Arc<Mutex<Vec<(String, String)>>>,
         mixes: Arc<Mutex<Vec<String>>>,
@@ -1638,7 +1829,7 @@ mod tests {
         }
     }
 
-    fn fake(h: &Heard) -> SoundSystem {
+    pub(super) fn fake(h: &Heard) -> SoundSystem {
         let (m, o, b, pk, top) = (h.mixes.clone(), h.opened.clone(), h.blocks.clone(), h.peak.clone(), h.loudest.clone());
         let (d1, d2, d3) = (h.down.clone(), h.down.clone(), h.down.clone());
         let (ho, hb, hp, ht) = (h.hear_on.clone(), h.hear_blocks.clone(), h.hear_peak.clone(), Arc::new(AtomicUsize::new(0)));
@@ -1658,14 +1849,14 @@ mod tests {
         }
     }
 
-    fn free_port() -> u16 {
+    pub(super) fn free_port() -> u16 {
         std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
     }
 
-    struct Pc {
-        live: LinkLive,
-        heard: Heard,
-        port: u16,
+    pub(super) struct Pc {
+        pub(super) live: LinkLive,
+        pub(super) heard: Heard,
+        pub(super) port: u16,
     }
 
     /// Two copies on this PC; each "finds" the other at its port.
@@ -1687,11 +1878,11 @@ mod tests {
         (mk("Gaming PC", pa, pb, "a.json"), mk("Stream PC", pb, pa, "b.json"))
     }
 
-    fn wait(cond: impl FnMut() -> bool) -> bool {
+    pub(super) fn wait(cond: impl FnMut() -> bool) -> bool {
         wait_up_to(Duration::from_secs(10), cond)
     }
 
-    fn wait_up_to(limit: Duration, mut cond: impl FnMut() -> bool) -> bool {
+    pub(super) fn wait_up_to(limit: Duration, mut cond: impl FnMut() -> bool) -> bool {
         let t = Instant::now();
         while t.elapsed() < limit {
             if cond() {
@@ -1713,7 +1904,7 @@ mod tests {
     }
 
     /// Pair a with b: a asks, b types the code.
-    fn pair(a: &Pc, b: &Pc) -> (String, String) {
+    pub(super) fn pair(a: &Pc, b: &Pc) -> (String, String) {
         assert!(wait(|| pc(&a.live.snapshot(), "Stream PC").is_some() && pc(&b.live.snapshot(), "Gaming PC").is_some()), "they find each other");
         let b_id = pc(&a.live.snapshot(), "Stream PC").unwrap()["id"].as_str().unwrap().to_string();
         let a_id = pc(&b.live.snapshot(), "Gaming PC").unwrap()["id"].as_str().unwrap().to_string();
@@ -1911,7 +2102,8 @@ mod tests {
         let code = a.pair(&b_id).unwrap();
         assert!(wait(|| b.snapshot()["asked"] == a_id.as_str()));
         b.enter_code(&a_id, &code).unwrap();
-        assert!(wait(|| pc(&a.snapshot(), "Stream PC").is_some_and(|p| p["state"] == "paired")));
+        let paired = |l: &LinkLive, who: &str| pc(&l.snapshot(), who).is_some_and(|p| p["state"] == "paired");
+        assert!(wait(|| paired(&a, "Stream PC") && paired(&b, "Gaming PC")));
         // Both ways on: what b plays must never be in what it sends back.
         a.set_way(&b_id, Way::Both).unwrap();
         b.set_way(&a_id, Way::Both).unwrap();
@@ -2346,7 +2538,7 @@ mod tests {
         }));
     }
 
-    fn one(name: &str, dir: Option<&Path>, file: &str) -> Pc {
+    pub(super) fn one(name: &str, dir: Option<&Path>, file: &str) -> Pc {
         let heard = Heard::default();
         let port = free_port();
         let live = LinkLive::start(name, &format!("127.0.0.1:{port}"), NoiseLock::generate().unwrap(), vec![], dir.map(|d| d.join(file)), fake(&heard)).unwrap();
@@ -2358,7 +2550,7 @@ mod tests {
         let heard = Heard::default();
         let port = free_port();
         let mutes = Mutes { send: true, receive: true };
-        let live = LinkLive::start_muted("Gaming PC", &format!("127.0.0.1:{port}"), NoiseLock::generate().unwrap(), vec![], None, fake(&heard), mutes).unwrap();
+        let live = LinkLive::start_with("Gaming PC", &format!("127.0.0.1:{port}"), NoiseLock::generate().unwrap(), vec![], None, fake(&heard), Start { mutes, ..Start::default() }).unwrap();
         // Before anything else is asked of it.
         let snap = live.snapshot();
         assert_eq!((snap["sendMuted"].as_bool(), snap["receiveMuted"].as_bool()), (Some(true), Some(true)));
@@ -2436,7 +2628,7 @@ mod tests {
             use lantern_link::lock::Lock;
             NoiseLock::generate().unwrap().public_key()
         };
-        let friend = SavedPc { key, name: "Friend's PC".into(), address: "81.2.69.160:47801".into(), way: Way::Receive, mix: "stream".into(), hear: true, level: 1.0 };
+        let friend = SavedPc { key, name: "Friend's PC".into(), address: "81.2.69.160:47801".into(), way: Way::Receive, mix: "stream".into(), hear: true, level: 1.0, video: Quality::default() };
         store_saved(&dir.join("a.json"), &[friend]).unwrap();
         let a = one("Gaming PC", Some(&dir), "a.json");
         let id = LinkId::from_key(&key);
@@ -2738,6 +2930,37 @@ mod tests {
                 assert!(!s["note"].as_str().unwrap().contains("type the code"), "{} shows {} but says: {}", other, card["state"], s["note"]);
             }
         }
+    }
+
+    /// The other way round: that PC closed, lost its list of pairings and is
+    /// back, while this one ran all the time.
+    #[test]
+    fn a_pc_that_closed_and_forgot_this_one_can_be_paired_again() {
+        let dir = std::env::temp_dir().join(format!("lantern-live-forgot-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (pa, pb) = (free_port(), free_port());
+        let mk = |name: &str, me: u16, other: u16, tag: &str| {
+            let heard = Heard::default();
+            let lock = lantern_lock::key_file::load_or_make(&dir.join(format!("{tag}.key"))).unwrap();
+            let live = LinkLive::start(name, &format!("127.0.0.1:{me}"), lock, vec![SocketAddr::from(([127, 0, 0, 1], other))], Some(dir.join(format!("{tag}.json"))), fake(&heard)).unwrap();
+            Pc { live, heard, port: me }
+        };
+        let a = mk("Gaming PC", pa, pb, "a");
+        let b = mk("Stream PC", pb, pa, "b");
+        let (a_id, b_id) = pair(&a, &b);
+        drop(b);
+        assert!(wait(|| pc(&a.live.snapshot(), "Stream PC").is_some_and(|p| p["offThere"] == true)), "it said goodbye");
+        std::fs::remove_file(dir.join("b.json")).unwrap();
+        let b = mk("Stream PC", pb, pa, "b");
+        // The card offers Pair for state away without offThere.
+        assert!(wait_up_to(Duration::from_secs(20), || pc(&a.live.snapshot(), "Stream PC").is_some_and(|p| p["state"] == "away" && p["offThere"] == false && p["forgot"] == true)), "{}", a.live.snapshot());
+        let code = a.live.pair(&b_id).unwrap();
+        assert!(wait(|| b.live.snapshot()["asked"] == a_id.as_str()), "b is asked");
+        b.live.enter_code(&a_id, &code).unwrap();
+        assert!(wait(|| pc(&a.live.snapshot(), "Stream PC").is_some_and(|p| p["state"] == "paired" && p["here"] == true)
+            && pc(&b.live.snapshot(), "Gaming PC").is_some_and(|p| p["state"] == "paired")), "paired again");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A PC removed while this one was off shows as away when this one

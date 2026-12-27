@@ -12,7 +12,7 @@ qt=${QT_BIN:-/usr/lib/qt6/bin}
 work=$(mktemp -d); trap 'rm -rf "${work:?}"' EXIT
 cd "$here"
 python3 tools/lang/rust_texts.py "$work/rust_texts.js" > /dev/null
-"$qt/lupdate" -silent -locations none $(ls qml/*.qml qml/style/*.qml | grep -v SelfTest) "$work/rust_texts.js" -source-language en -target-language de -ts "$work/pretend.ts"
+"$qt/lupdate" -silent -locations none $(ls qml/*.qml qml/style/*.qml qml/easy/*.qml | grep -v SelfTest) "$work/rust_texts.js" -source-language en -target-language de -ts "$work/pretend.ts"
 python3 - "$work/pretend.ts" <<'P'
 import sys, xml.etree.ElementTree as E
 t = E.parse(sys.argv[1])

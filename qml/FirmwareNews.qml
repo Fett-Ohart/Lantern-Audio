@@ -45,6 +45,8 @@ Column {
     }
     LinkText {
         objectName: "firmwarenews:how"
+        // Not where Lantern Audio does it itself (FirmwareUpdatePanel).
+        visible: !(FirmwareUpdate.offered() && news.device.model === "Beacn Mix")
         text: news.open ? qsTr("Hide the steps") : qsTr("How to update on Windows")
         onOpened: news.open = !news.open
     }
@@ -68,7 +70,7 @@ Column {
             onOpened: news.openLink()
         }
         Txt {
-            width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: news.t.faint
+            width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: news.t.faint
             text: qsTr("Checked against Beacn's release notes in ") + (news.device.newerAsOf || "") + qsTr(". Lantern Audio doesn't go online to check.")
         }
     }

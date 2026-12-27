@@ -13,6 +13,7 @@ Panel {
     objectName: "linkhome"
     property bool lockSound: true
     signal lockSoundPicked(bool on)
+    signal videoCardPicked(bool on)
     // The name other PCs at home see; empty means "Lantern PC". Never the
     // PC's own (host) name, since that can hold a person's name.
     property string pcName: ""
@@ -24,6 +25,19 @@ Panel {
     readonly property var l: LinkHub.live_json ? JSON.parse(LinkHub.live_json) : ({ on: false })
     readonly property bool on: LinkHub.live_running && l.on === true
     readonly property var pcs: on && l.pcs ? l.pcs : []
+    // Their ids, in the same order: what the cards are made from.
+    ListModel { id: ids }
+    onPcsChanged: syncIds()
+    Component.onCompleted: syncIds()
+    function syncIds() {
+        for (var i = ids.count - 1; i >= 0; i--) if (!pcs.some((p) => p.id === ids.get(i).pid)) ids.remove(i)
+        for (var j = 0; j < pcs.length; j++) {
+            var at = -1
+            for (var k = 0; k < ids.count; k++) if (ids.get(k).pid === pcs[j].id) { at = k; break }
+            if (at < 0) ids.insert(j, { pid: pcs[j].id })
+            else if (at !== j) ids.move(at, j, 1)
+        }
+    }
     // Which PC's address is showing (by id); hidden until Show.
     property string shownAddress: ""
     // This home's internet address shows only after Show.
@@ -32,6 +46,7 @@ Panel {
     function routerText(st) {
         if (st === "open") return qsTr("Your router lets Lantern Link in while this is on. Give the other person this home's internet address, or type theirs below.")
         if (st === "refused") return qsTr("Your router didn't let Lantern Link in by itself (UPnP is off, or it said no). You can still type the other home's address below if their router lets Lantern Link in. Or open port ") + home.l.port + qsTr(" (UDP) to this PC in your router's settings.")
+        if (st === "silent") return qsTr("No router answered. A VPN on this PC often causes that, since this PC can't reach your own router through it. Without a VPN, turn on UPnP in your router's settings, or open port ") + home.l.port + qsTr(" (UDP) to this PC there. Only one of the two homes has to let Lantern Link in: if theirs does, type their address below.")
         if (st === "taken") return qsTr("Another PC in this home already has Lantern Link's way in through the router. Turn \"Link with a PC in another home\" off on that PC, or link from that PC instead.")
         if (st === "shared") return qsTr("Your internet provider shares one internet address between many homes, so PCs outside can't reach this one. Type the other home's address below instead: their router has to let Lantern Link in.")
         return qsTr("Asking your router to let Lantern Link in…")
@@ -62,13 +77,13 @@ Panel {
         if (p.state !== "paired" || !p.here) return ""
         var parts = []
         // That PC only gets sound while it's set to Receive or Both there.
-        if (p.way === "send" || p.way === "both") parts.push(qsTr("Sending ") + p.mixName + (p.theyPlay ? "" : qsTr(" once that PC picks Receive or Both")))
+        if (p.way === "send" || p.way === "both") parts.push(qsTr("Sending ") + p.mixName + (p.theyPlay ? "" : qsTr(" once that PC is set to receive it and isn't paused")))
         if (p.way === "receive" || p.way === "both") parts.push(p.tooLoud ? qsTr("Its sound is stopped") : !p.playing ? qsTr("Ready to play its sound: nothing comes from it right now")
             : p.heard ? qsTr("You hear its sound where you listen to everything else") : p.hear ? qsTr("Its sound arrives, but there's nothing to play it on") : qsTr("Its sound arrives, only for apps like OBS"))
         return parts.join(". ") + (p.locked ? qsTr(". Locked.") : qsTr(". Not locked (both PCs at home with the switch off)."))
     }
 
-    Txt { x: 20; y: 16; text: qsTr("Your PCs at home"); font.pixelSize: 16; font.weight: Font.DemiBold }
+    Txt { x: 20; y: 16; text: qsTr("Your PCs at home"); font.pixelSize: 16; font.weight: Font.Bold }
     Txt { id: homeDesc; objectName: "linkhomedesc"; x: 20; y: 42; width: parent.width - 40; wrapMode: Text.WordWrap; color: home.t.dim; font.pixelSize: 12
         text: qsTr("Link this PC with your other PCs that run Lantern Audio or the Lantern Link app, on your home network. Pair once with a code and they find each other by themselves after that. ")
             + qsTr("For each PC you pick whether this PC sends its sound, plays the sound that PC sends, or both. Sound you receive plays where you listen, and apps like OBS can record it as \"Lantern Link: from\" that PC.") }
@@ -83,10 +98,11 @@ Panel {
                 id: liveToggle
                 objectName: "livetoggle"
                 label: qsTr("Link with my PCs at home")
-                help: qsTr("Lets this PC find your other PCs with Lantern Audio or the Lantern Link app on your home network, so you can pair them and send sound between them.")
+                help: qsTr("Lets this PC find your other PCs with Lantern Audio or the Lantern Link app on your home network, so you can pair them and share sound, your screen and files.")
                 helpName: "livetoggle"
-                checked: home.on
-                onToggled: (v) => { if (v) LinkHub.live_start(); else LinkHub.live_stop() }
+                // (Also on while it waits for its port, so it can be put off.)
+                checked: home.on || LinkHub.home_wanted && LinkHub.live_port_taken
+                onToggled: (v) => { LinkHub.home_wanted = v; if (v) LinkHub.live_start(); else LinkHub.live_stop() }
             }
             PillButton { objectName: "livefind"; visible: home.on; text: qsTr("Look again"); onClicked: LinkHub.live_find_now() }
         }
@@ -135,7 +151,7 @@ Panel {
                 width: 260; height: 36; maximumLength: 40
                 placeholderText: qsTr("Lantern PC"); placeholderTextColor: home.t.faint
                 font.pixelSize: 14; font.family: Theme.font; color: home.t.text; selectByMouse: true
-                background: Rectangle { radius: Math.min(home.t.radius, 8); color: home.t.panel; border.color: nameField.activeFocus ? home.t.accent : home.t.border }
+                background: Rectangle { radius: 8; color: home.t.panel; border.color: nameField.activeFocus ? home.t.accent : home.t.border }
                 onAccepted: nameSave.clicked()
             }
             PillButton { id: nameSave; objectName: "livenamesave"; visible: home.renaming; text: qsTr("Save"); primary: true
@@ -151,7 +167,7 @@ Panel {
         }
         Txt {
             objectName: "livenamenote"
-            width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: home.t.faint
+            width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: home.t.faint
             text: qsTr("Lantern Audio never sends your computer's own name. Other PCs at home see the name above, so they can tell your PCs apart. Leave it empty for \"Lantern PC\".")
         }
 
@@ -179,7 +195,7 @@ Panel {
             Row {
                 spacing: 10
                 PillButton { objectName: "livenewkeyyes"; text: qsTr("Make a new key"); primary: true
-                    onClicked: { home.askingNewKey = false; if (LinkHub.live_new_key()) LinkHub.live_start() } }
+                    onClicked: { home.askingNewKey = false; if (LinkHub.live_new_key()) { LinkHub.home_wanted = true; LinkHub.live_start() } } }
                 PillButton { id: newKeyNo; objectName: "livenewkeyno"; text: qsTr("Not now"); onClicked: home.askingNewKey = false }
             }
         }
@@ -199,27 +215,24 @@ Panel {
             text: qsTr("Looking for your other PCs. On the other PC, turn on \"Link with my PCs at home\" in Lantern Audio, or open the Lantern Link app. Both PCs need to be on the same home network.")
         }
 
-        // A count, not the list itself: the cards stay put while the list
-        // refreshes, so a half-typed code isn't lost.
+        // By id, not the list itself: each card stays its own PC's while the
+        // list refreshes, grows or changes its order, so a half-typed code or
+        // a screen being picked isn't lost and never ends up at another PC.
         Repeater {
-            model: home.pcs.length
+            model: ids
             Panel {
                 id: card
-                required property int index
-                readonly property var p: home.pcs[index] || ({ id: "", name: "", short: "", state: "found", code: "", here: false, saved: false, way: "send", mix: "stream", mixName: "", address: "", locked: true, playing: false, theyPlay: false })
+                required property string pid
+                readonly property var p: home.pcs.find((p) => p.id === pid) || ({ id: pid, name: "", short: "", state: "found", code: "", here: false, saved: false, way: "send", mix: "stream", mixName: "", address: "", locked: true, playing: false, theyPlay: false })
                 objectName: "livepc:" + p.name
-                // The cards go by place in the list, which is sorted by name,
-                // so another PC can move into this card: a half-typed code
-                // was for the PC that was here, so it goes.
-                readonly property string pid: p.id
-                onPidChanged: code.text = ""
+                readonly property bool barsShown: p.state === "paired" && p.here && p.way !== "off"
                 inset: true
                 width: body.width
                 height: cardCol.y + cardCol.height + 14
                 Icon { x: 16; y: 16; name: "stream"; width: 24; height: 24; color: card.p.state === "paired" && card.p.here ? home.t.accent : home.t.dim }
                 Column {
                     objectName: "livebars:" + card.p.name
-                    visible: card.p.state === "paired" && card.p.here && card.p.way !== "off"
+                    visible: card.barsShown
                     x: card.width - width - 18; y: 22; spacing: 5
                     readonly property var now: home.bars[card.p.id] || [0, 0]
                     Repeater {
@@ -237,12 +250,13 @@ Panel {
                     x: 52; y: 14; width: card.width - 68; spacing: 8
                     Row {
                         spacing: 10
-                        Txt { text: card.p.name; font.weight: Font.DemiBold; elide: Text.ElideRight; width: Math.min(implicitWidth, 360) }
-                        Txt { text: card.p.short; color: home.t.faint; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
-                        Txt { objectName: "livestate:" + card.p.name; text: home.stateText(card.p); color: home.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
-                        Txt { objectName: "livedelay:" + card.p.name; visible: card.p.state === "paired" && card.p.here && card.p.delayMs > 0; text: qsTr("%1 ms delay").arg(Math.round(card.p.delayMs)); color: home.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+                        Txt { text: card.p.name; font.weight: Font.DemiBold; elide: Text.ElideRight; width: Math.min(implicitWidth, 360, card.barsShown ? Math.max(80, cardCol.width - 236 - shortId.width - stateLine.width - (delayLine.visible ? delayLine.width + 10 : 0)) : 360) }
+                        Txt { id: shortId; text: card.p.short; color: home.t.faint; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+                        Txt { id: stateLine; objectName: "livestate:" + card.p.name; text: home.stateText(card.p); color: home.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+                        Txt { id: delayLine; objectName: "livedelay:" + card.p.name; visible: card.p.state === "paired" && card.p.here && card.p.delayMs > 0; text: qsTr("%1 ms delay").arg(Math.round(card.p.delayMs)); color: home.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
                         Txt { objectName: "livecode:" + card.p.name; visible: card.p.state === "showing"; text: card.p.code; font.pixelSize: 20; font.letterSpacing: 3; font.weight: Font.Bold; color: home.t.accent; anchors.verticalCenter: parent.verticalCenter }
                     }
+                    LinkFilesPart { objectName: "livefilesin:" + card.p.name; incoming: true; visible: some; peer: card.p; roomW: cardCol.width; dropOn: card }
                     // Saved here, but its saved key doesn't connect: it's off,
                     // or it removed this PC while this one was off.
                     Txt {
@@ -251,7 +265,7 @@ Panel {
                         width: cardCol.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: home.t.dim
                         text: card.p.inAnotherHome && !home.awayOn
                             ? qsTr("This PC is in another home. Turn on \"Link with a PC in another home\" below to connect to it.")
-                            : qsTr("If it's on, it may have removed this PC: press Pair to pair again.")
+                            : qsTr("If it's on, this PC may be switched off or removed there. To pair again, press Pair.")
                     }
                     // Not paired yet
                     PillButton {
@@ -262,6 +276,8 @@ Panel {
                         text: qsTr("Pair"); primary: true
                         onClicked: LinkHub.live_pair(card.p.id)
                     }
+                    PillButton { objectName: "livestopcode:" + card.p.name; visible: card.p.state === "showing"; text: qsTr("Not now")
+                        onClicked: LinkHub.live_turn_down(card.p.id) }
                     Row {
                         visible: card.p.state === "waiting"
                         spacing: 8
@@ -278,11 +294,11 @@ Panel {
                             font.pixelSize: 16; font.family: Theme.font; font.letterSpacing: 2
                             color: home.t.text
                             selectByMouse: true
-                            background: Rectangle { radius: Math.min(home.t.radius, 8); color: home.t.panel; border.color: code.activeFocus ? home.t.accent : home.t.border }
+                            background: Rectangle { radius: 8; color: home.t.panel; border.color: code.activeFocus ? home.t.accent : home.t.border }
                             onAccepted: typed.clicked()
                         }
                         PillButton { id: typed; objectName: "livetyped:" + card.p.name; text: qsTr("Pair"); primary: true
-                            onClicked: { LinkHub.live_enter_code(card.p.id, code.text); code.text = "" } }
+                            onClicked: { const six = code.text.replace(/[^0-9]/g, "").length === 6; LinkHub.live_enter_code(card.p.id, code.text); if (six) code.text = "" } }
                         PillButton { objectName: "livenotnow:" + card.p.name; text: qsTr("Not now")
                             onClicked: { LinkHub.live_turn_down(card.p.id); code.text = "" } }
                     }
@@ -371,6 +387,8 @@ Panel {
                         width: cardCol.width; wrapMode: Text.WordWrap; font.pixelSize: 12
                         text: home.soundText(card.p)
                     }
+                    LinkVideoPart { objectName: "livevideo:" + card.p.name; visible: card.p.saved && card.p.way !== "off" && (card.p.here || !!(card.p.video && card.p.video.out)); peer: card.p; roomW: cardCol.width }
+                    LinkFilesPart { objectName: "livefiles:" + card.p.name; visible: some; peer: card.p; roomW: cardCol.width; dropOn: card }
                     Row {
                         spacing: 8
                         PillButton {
@@ -387,9 +405,20 @@ Panel {
                         }
                         PillButton {
                             objectName: "liveforget:" + card.p.name
-                            visible: card.p.saved
+                            visible: card.p.saved && !askRemove.visible
                             text: qsTr("Remove")
-                            onClicked: LinkHub.live_forget(card.p.id)
+                            onClicked: { askRemove.visible = true; keepIt.forceActiveFocus() }
+                        }
+                    }
+                    Column {
+                        id: askRemove
+                        objectName: "liveforgetask:" + card.p.name
+                        visible: false; spacing: 10; width: cardCol.width
+                        Txt { width: parent.width; wrapMode: Text.WordWrap; text: qsTr("Remove %1? You'd need a new code to pair again.").arg(card.p.name) }
+                        Row {
+                            spacing: 8
+                            PillButton { objectName: "liveforgetyes:" + card.p.name; text: qsTr("Remove"); primary: true; onClicked: { askRemove.visible = false; LinkHub.live_forget(card.p.id) } }
+                            PillButton { id: keepIt; objectName: "liveforgetno:" + card.p.name; text: qsTr("Keep it"); onClicked: askRemove.visible = false }
                         }
                     }
                 }
@@ -443,14 +472,14 @@ Panel {
             Txt {
                 objectName: "liveawayoff"
                 visible: !home.awayOn
-                width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: home.t.faint
+                width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: home.t.faint
                 text: qsTr("While this is off, nothing from the internet is read and your router isn't asked to let anything in. PCs you paired over the internet stay in your list for when it's on.")
             }
             Txt {
                 objectName: "liverouter"
                 visible: home.awayOn
                 width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12
-                color: home.awayOn && (home.l.routerState === "refused" || home.l.routerState === "taken" || home.l.routerState === "shared") ? home.t.dim : home.t.text
+                color: home.awayOn && (home.l.routerState === "refused" || home.l.routerState === "silent" || home.l.routerState === "taken" || home.l.routerState === "shared") ? home.t.dim : home.t.text
                 text: home.awayOn ? home.routerText(home.l.routerState) : ""
             }
             Row {
@@ -474,7 +503,7 @@ Panel {
                     placeholderTextColor: home.t.faint
                     font.pixelSize: 14; font.family: Theme.font; color: home.t.text; selectByMouse: true
                     enabled: !home.l.reaching
-                    background: Rectangle { radius: Math.min(home.t.radius, 8); color: home.t.panel; border.color: awayAddr.activeFocus ? home.t.accent : home.t.border }
+                    background: Rectangle { radius: 8; color: home.t.panel; border.color: awayAddr.activeFocus ? home.t.accent : home.t.border }
                     onAccepted: awayGo.clicked()
                 }
                 PillButton { id: awayGo; objectName: "liveawayconnect"; visible: !home.l.reaching; text: qsTr("Connect"); primary: true
@@ -508,11 +537,28 @@ Panel {
         }
         Txt {
             objectName: "livelocknote"
-            width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11
+            width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12
             color: home.lockSound ? home.t.faint : home.t.dim
             text: home.lockSound
                 ? qsTr("Only the PCs you paired with can hear the sound. Pairing and the keys are always locked.")
                 : qsTr("Over the internet the sound is always locked. At home, locking the sound is an extra safety step we recommend, so we suggest leaving it on. With it off, the sound goes across unlocked only while both PCs are on your home network and both have this switch off. Pairing and the keys always stay locked.")
+        }
+        LinkFilesFolder { width: parent.width }
+        // Only where a card that can do it was found.
+        Toggle {
+            objectName: "livevideocard"
+            visible: home.on && home.l.videoCardThere === true
+            label: qsTr("Use the graphics card for video (Experimental)")
+            help: qsTr("Newer graphics cards can make AV1 video, which looks better at the same speed and leaves the processor free for games. Lantern Audio tests the card for a moment first and uses the processor when the test fails or the other PC can't show AV1. It's new and hasn't been tried on many cards, so turn it off if the video looks wrong.")
+            helpName: "livevideocard"
+            checked: home.on && home.l.videoCard === true
+            onToggled: (v) => home.videoCardPicked(v)
+        }
+        Txt {
+            objectName: "livevideocardnote"
+            visible: home.on && !!home.l.videoCardNote
+            width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: home.t.danger
+            text: home.on ? home.l.videoCardNote || "" : ""
         }
         Row {
             spacing: 12

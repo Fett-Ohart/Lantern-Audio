@@ -1,10 +1,22 @@
 # Before the first firmware update on real hardware
 
+**Done on December 26, 2026:** the first whole update of a real Beacn Mix went
+through, after six runs with writing locked. What follows is the plan from
+before it, kept for the next kind of device; the parts it calls missing are
+built.
+
 > **Newer than the text below (December 25, 2026):** both points under "Please
-> check these first" are settled in the code: a real update makes and checks a
-> backup first, and keeps its log when it fails. The real Mic, though, has no
-> standard way to give its firmware back, so there is no backup for it. The
-> backup page and the updater are both switched off in 0.9.
+> check these first" are settled in the code: a real update saves the device's
+> settings first, and keeps its log when it fails. There is no copy of the
+> firmware itself, because the real Mic has no standard way to give it back. The
+> backup page is switched off in 0.9 and 1.0, the updater was only in 0.9. Also solved
+> since then: the computer is kept awake during an update, and closing the
+> window doesn't end one.
+>
+> Newer still (December 26): the update runs Beacn's own app on a hidden screen
+> (src/fw_seamless.rs). Lantern Audio presses only in windows it knows
+> (src/fw_windows.rs), stops at anything else, and presses nothing more after
+> Continue. A real Mix was read through it with every writing request refused.
 
 Written on December 24, 2026 by a Claude from another of the owner's projects,
 because the owner asked for it. It comes from reading the code (commit 61599cd),

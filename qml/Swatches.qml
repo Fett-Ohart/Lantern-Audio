@@ -30,7 +30,7 @@ Row {
             MouseArea { anchors.fill: parent; anchors.margins: -2; cursorShape: Qt.PointingHandCursor; onClicked: sw.pick(parent.modelData) }
             activeFocusOnTab: true
             Accessible.role: Accessible.RadioButton
-            Accessible.name: sw.colourNames[swatch.index] + qsTr(", colour ") + (swatch.index + 1) + qsTr(" of ") + sw.colours.length
+            Accessible.name: sw.colourNames[swatch.index] + qsTr(", color ") + (swatch.index + 1) + qsTr(" of ") + sw.colours.length
             Accessible.checkable: true
             Accessible.checked: swatch.chosen
             Accessible.onPressAction: sw.pick(swatch.modelData)

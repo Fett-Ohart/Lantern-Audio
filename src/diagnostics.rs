@@ -22,6 +22,9 @@ pub mod qobject {
         #[qproperty(bool, selftest)]
         /// The self-test only looks at a translation (tools/lang/check.sh).
         #[qproperty(bool, lang_check)]
+        /// The self-test only looks at the Simple view (qml/easy/EasyChecks.qml).
+        #[qproperty(bool, simple_check)]
+        #[qproperty(QString, ending)]
         #[qproperty(QString, shot_dir)]
         type Diagnostics = super::DiagnosticsRust;
 
@@ -75,6 +78,15 @@ pub mod qobject {
         #[qinvokable]
         fn app_report(self: &Diagnostics, facts: &QString) -> QString;
 
+        /// This version, "1.0.0", with a test build's label.
+        #[qinvokable]
+        fn version(self: &Diagnostics) -> QString;
+
+        /// "Check for updates" (src/app_update.rs): "check", "install", or
+        /// "" to only ask. Answers {step, version, apt} as JSON.
+        #[qinvokable]
+        fn app_update(self: &Diagnostics, what: &QString) -> QString;
+
         /// The label of a test build ("Mic test 1"), or "" for a release.
         #[qinvokable]
         fn build_label(self: &Diagnostics) -> QString;
@@ -85,6 +97,15 @@ pub mod qobject {
         #[qinvokable]
         fn window_exposed(self: &Diagnostics) -> bool;
 
+        /// A small message from the desktop (not in the self-test).
+        #[qinvokable]
+        fn tell(self: &Diagnostics, title: &QString, text: &QString);
+
+        /// The same for a question: it stays until it's pressed or put
+        /// away. An empty title takes it away (cpp/waiting_notice.cpp).
+        #[qinvokable]
+        fn ask(self: &Diagnostics, title: &QString, text: &QString);
+
         /// Which tray icon the app uses: "own" (cpp/tray.cpp) or "qt".
         #[qinvokable]
         fn tray_kind(self: &Diagnostics) -> QString;
@@ -92,16 +113,26 @@ pub mod qobject {
         /// Whether the desktop's tray service is there right now (own tray).
         #[qinvokable]
         fn tray_host(self: &Diagnostics) -> bool;
+
+        /// Whether the person is logging out or shutting down, as far as the
+        /// desktop has said so.
+        #[qinvokable]
+        fn session_ending(self: &Diagnostics) -> bool;
     }
 }
 
 use cxx_qt_lib::QString;
 use std::io::Write;
 
+static PROGRAM: crate::app_update::Program =
+    crate::app_update::Program { package: "lantern-audio", repo: "Fett-Ohart/Lantern-Audio", tag: "v", version: env!("CARGO_PKG_VERSION") };
+
 pub struct DiagnosticsRust {
     fps_meter: bool,
     selftest: bool,
     lang_check: bool,
+    simple_check: bool,
+    ending: QString,
     shot_dir: QString,
 }
 
@@ -112,6 +143,12 @@ impl Default for DiagnosticsRust {
             fps_meter: on("LANTERN_FPS_METER"),
             selftest: on("LANTERN_SELFTEST"),
             lang_check: on("LANTERN_SELFTEST") && std::env::var_os("LANTERN_LANG_FILE").is_some(),
+            simple_check: on("LANTERN_SELFTEST") && std::env::var("LANTERN_SELFTEST_VIEW").is_ok_and(|v| v == "simple"),
+            ending: QString::from(match std::env::var("LANTERN_SELFTEST_VIEW").as_deref() {
+                Ok("ending-close") => "close",
+                Ok("ending-quit") => "quit",
+                _ => "",
+            }),
             shot_dir: QString::from(&std::env::var("LANTERN_SHOT_DIR").unwrap_or_default()),
         }
     }
@@ -121,6 +158,27 @@ impl qobject::Diagnostics {
     pub fn app_report(&self, facts: &QString) -> QString {
         let facts = serde_json::from_str(&facts.to_string()).unwrap_or_default();
         QString::from(&crate::app_report::compose(&crate::version_text(), &crate::app_report::Computer::read(), &facts))
+    }
+
+    pub fn version(&self) -> QString {
+        QString::from(&crate::version_text())
+    }
+
+    pub fn app_update(&self, what: &QString) -> QString {
+        use crate::app_update;
+        let what = what.to_string();
+        match what.as_str() {
+            // The self-test never goes online: "pretend 1.0.1".
+            _ if self.selftest => {
+                if let Some(v) = what.strip_prefix("pretend") {
+                    app_update::pretend(&PROGRAM, v.trim());
+                }
+            }
+            "check" => app_update::check(&PROGRAM),
+            "install" => app_update::install(&PROGRAM),
+            _ => {}
+        }
+        QString::from(&app_update::state(&PROGRAM))
     }
 
     pub fn build_label(&self) -> QString {
@@ -187,8 +245,26 @@ impl qobject::Diagnostics {
         crate::window_exposed()
     }
 
+    pub fn tell(&self, title: &QString, text: &QString) {
+        // Only the part that ends the app sends one, to a pretend desktop
+        // (tests/message_check.py).
+        if std::env::var("LANTERN_SELFTEST").is_err() || std::env::var("LANTERN_MESSAGE_CHECK").is_ok() {
+            crate::tell(&title.to_string(), &text.to_string());
+        }
+    }
+
+    pub fn ask(&self, title: &QString, text: &QString) {
+        if std::env::var("LANTERN_SELFTEST").is_err() || std::env::var("LANTERN_MESSAGE_CHECK").is_ok() {
+            crate::ask(&title.to_string(), &text.to_string());
+        }
+    }
+
     pub fn tray_kind(&self) -> QString {
         QString::from(crate::tray_kind())
+    }
+
+    pub fn session_ending(&self) -> bool {
+        crate::session_ending()
     }
 
     pub fn tray_host(&self) -> bool {

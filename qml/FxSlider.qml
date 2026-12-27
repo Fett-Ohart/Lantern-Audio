@@ -49,7 +49,7 @@ Item {
         x: s.labelWidth; width: 170; height: 4; radius: 2; anchors.verticalCenter: parent.verticalCenter; color: s.t.track
         readonly property real mid: isNaN(s.rest) ? 0 : width * (s.rest - s.from) / (s.to - s.from)
         Rectangle { height: parent.height; radius: 2; color: s.t.accent; x: Math.min(slot.mid, slot.width * s.pos); width: Math.abs(slot.width * s.pos - slot.mid) }
-        Rectangle { width: 8; height: 14; radius: s.t.capRadius; y: -5; x: slot.width * s.pos - 4; color: s.t.cap; border.color: s.t.border }
+        Rectangle { width: 8; height: 14; radius: 5; y: -5; x: slot.width * s.pos - 4; color: s.t.cap; border.color: s.t.border }
         MouseArea {
             anchors.fill: parent; anchors.margins: -8
             cursorShape: Qt.SizeHorCursor

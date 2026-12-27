@@ -14,6 +14,10 @@ Column {
     property real level: -1
     property bool muted: false
     readonly property var t: Theme.c
+    property int size: 12              // of the words
+    // What to do about it, in the page's own words.
+    property string more: qsTr("A bit quiet. Turn Input gain up, or sit closer.")
+    property string less: qsTr("Too loud. Turn Input gain down a little.")
     // Good peaks for a voice: about -20 to -6 dB.
     readonly property real low: 0.67
     readonly property real high: 0.90
@@ -45,13 +49,30 @@ Column {
         onTriggered: { guide.note(guide.muted ? 0 : Math.max(guide.since, guide.level)); guide.since = 0 }
     }
 
+    // The words stand above the picture, never on it.
+    Item {
+        width: parent.width; height: Math.max(aim.height, top.height)
+        Row {
+            id: aim
+            spacing: 6; width: parent.width - top.width - 8
+            Rectangle { width: 12; height: 12; radius: 3; color: Qt.alpha(guide.t.accent, 0.45); anchors.verticalCenter: parent.verticalCenter }
+            Txt { width: parent.width - 18; text: qsTr("Aim for this part"); font.pixelSize: guide.size; color: guide.t.dim; elide: Text.ElideRight }
+        }
+        Txt {
+            id: top
+            objectName: "voicepeak"
+            anchors.right: parent.right
+            text: guide.peak > 0.02 ? qsTr("Loudest %1 dB").arg(Math.round(guide.peak * 60 - 60)) : ""
+            font.pixelSize: guide.size; font.weight: Font.DemiBold
+            color: guide.word === "loud" ? guide.t.danger : guide.word === "good" ? guide.t.accent : guide.t.text
+        }
+    }
     Rectangle {
-        width: parent.width; height: 132; radius: Math.min(guide.t.radius, 8); color: guide.t.well; border.color: guide.t.border; clip: true
+        width: parent.width; height: 132; radius: 8; color: guide.t.well; border.color: guide.t.border; clip: true
         function yOf(v) { return height * (1 - v) }
         id: box
         Rectangle { width: parent.width; height: box.yOf(guide.high); color: Qt.alpha(guide.t.danger, 0.22) }
         Rectangle { y: box.yOf(guide.high); width: parent.width; height: box.yOf(guide.low) - y; color: Qt.alpha(guide.t.accent, 0.22) }
-        Txt { x: 8; y: box.yOf(guide.high) + 4; text: qsTr("Your voice here"); font.pixelSize: 11; color: guide.t.dim }
         Canvas {
             id: graph
             anchors.fill: parent
@@ -73,21 +94,14 @@ Column {
             }
         }
         Rectangle { visible: guide.peak > 0.02; y: box.yOf(Math.min(1, guide.peak)); width: parent.width; height: 1; color: Qt.alpha(guide.t.text, 0.6) }
-        Txt {
-            objectName: "voicepeak"
-            anchors.right: parent.right; anchors.rightMargin: 8; y: 5
-            text: guide.peak > 0.02 ? qsTr("Loudest %1 dB").arg(Math.round(guide.peak * 60 - 60)) : ""
-            font.pixelSize: 12; font.weight: Font.DemiBold
-            color: guide.word === "loud" ? guide.t.danger : guide.word === "good" ? guide.t.accent : guide.t.text
-        }
     }
     Txt {
         objectName: "voiceguide"
-        width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: guide.word === "loud" ? guide.t.danger : guide.t.dim
+        width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: guide.size; color: guide.word === "loud" ? guide.t.danger : guide.t.dim
         text: guide.muted ? qsTr("Your mic is muted.")
-            : guide.word === "quiet" ? qsTr("A bit quiet. Turn Input gain up, or sit closer.")
+            : guide.word === "quiet" ? guide.more
             : guide.word === "good" ? qsTr("Good. That's a comfortable level.")
-            : guide.word === "loud" ? qsTr("Too loud. Turn Input gain down a little.")
+            : guide.word === "loud" ? guide.less
             : qsTr("Talk normally, and aim for the marked part.")
     }
 }

@@ -118,6 +118,7 @@ fn set(p: &Params, l: &LaneSet) {
     for (to, v) in p.bands.iter().zip(l.eq) {
         to.set(v);
     }
+    p.trim.set(l.trim);
     p.surround.store(l.surround, std::sync::atomic::Ordering::Relaxed);
     p.clean.store(l.clean, std::sync::atomic::Ordering::Relaxed);
     // The number before the switch, so the sound thread never sees a gate
@@ -642,13 +643,13 @@ mod tests {
         let near = |a: f32, b: f32| (a - b).abs() < 1.0;
         // Chat's faders all the way up, so the tone reaches both mixes as
         // loud as it's played (-6 dB).
-        (m.you[2], m.stream[2]) = (1.0, 1.0);
+        (m.you[2], m.stream[2], m.you[0]) = (1.0, 1.0, 1.0);
         settle(&mut t, &m, "plain");
         let plain = level(&you);
         assert!(near(plain, -6.0) && near(level(&stream_mix), -6.0), "EXTRAS: the tone should be at -6 dB, not {plain}");
         // What turning each one on and off does to a steady tone, as the app
         // does it (each set so that it leaves the tone alone).
-        for (what, ch, limit) in [("EQ", Some(0), false), ("gate", Some(1), false), ("dip", Some(2), false), ("limiter", None, true)] {
+        for (what, ch, limit) in [("EQ", Some(0), false), ("gate", Some(1), false), ("dip", Some(2), false), ("limiter", None, true), ("sound for listening", Some(3), false)] {
             // First as someone who never used it, then as the app does from
             // then on, with its way through kept in place.
             for (turn, on) in [("first on", true), ("off", false), ("on", true), ("off again", false)] {
@@ -659,12 +660,14 @@ mod tests {
                     match ch {
                         Some(0) => m.fx.ch[2].eq[5] = -12.0,
                         Some(1) => (m.fx.ch[2].gate, m.fx.ch[2].gate_at) = (true, -50.0),
+                        // (It leaves the tone alone, in the headphones.)
+                        Some(3) => (m.fx.hear.sound, m.fx.hear.strength) = ("soft".into(), 1.0),
                         Some(_) => (m.fx.ch[2].duck, m.fx.ch[2].duck_by) = (true, 12.0),
                         None => {}
                     }
-                    *kept.borrow_mut() = vec![if limit { fx::STREAM } else { "chat" }.to_string()];
+                    *kept.borrow_mut() = vec![if limit { fx::STREAM } else if ch == Some(3) { fx::HEAR } else { "chat" }.to_string()];
                 }
-                let ears = Listen::start(if limit { &stream_mix } else { &you });
+                let ears = Listen::start(if limit { &stream_mix } else if ch == Some(3) { "pretend_headphones" } else { &you });
                 std::thread::sleep(Duration::from_millis(500));
                 settle(&mut t, &m, what);
                 std::thread::sleep(Duration::from_millis(700));
@@ -698,6 +701,17 @@ mod tests {
         settle(&mut t, &m, "EQ far away");
         let far = level(&you);
         assert!(near(far, plain), "EXTRAS: the top band alone moved the tone: {plain} to {far} dB");
+
+        // The sound picked for listening: in the headphones, not in Your mix.
+        m.fx = Default::default();
+        settle(&mut t, &m, "no sound picked");
+        let ears = level("pretend_headphones");
+        (m.fx.hear.sound, m.fx.hear.strength) = ("less-boom".into(), 1.0);
+        settle(&mut t, &m, "a sound picked");
+        std::thread::sleep(Duration::from_millis(500));
+        let (picked, mix) = (level("pretend_headphones"), level(&you));
+        println!("EXTRAS ok   a picked sound is heard ({ears:.1} to {picked:.1} dB) and Your mix stays at {mix:.1} dB");
+        assert!(near(ears, plain) && near(mix, plain) && picked < plain - 1.5 && picked > plain - 12.0, "EXTRAS: a picked sound: {ears} to {picked}, mix {mix} dB");
 
         // The gate, with the channel itself turned down to about -37 dB
         // (0.3 cubed) before its extras hear it.

@@ -19,13 +19,13 @@ Flickable {
         [qsTr("Second port"), qsTr("A second computer, console or phone on a Beacn Studio."), 4, "port"],
         [qsTr("Sound buttons"), qsTr("Eight sounds of your own on buttons, and a bleep to cover a word."), 8, "record"],
         [qsTr("Consoles and phones"), qsTr("A mode for devices that can't install Beacn's driver."), 3, "mic"],
-        [qsTr("Mix and Mix Create"), qsTr("Their knobs, buttons and screen."), 1, "mix"]
+        [qsTr("Mix Create"), qsTr("Its knobs, buttons, lights and screen. (The Mix works on real gear.)"), 1, "mix"]
     ]
 
     Column {
         id: col
-        x: 24; y: 24; spacing: 18; width: Math.min(page.width - 48, 900)
-        Txt { text: qsTr("Experimental"); font.pixelSize: 22; font.weight: Font.DemiBold }
+        x: 24; y: 14; spacing: 14; width: page.width - 48
+        Txt { bottomPadding: -14; text: qsTr("Experimental"); font.pixelSize: 26; font.weight: Font.Bold; Accessible.role: Accessible.Heading; Accessible.name: text }
         Txt {
             objectName: "experimentalabout"
             width: parent.width; wrapMode: Text.WordWrap; color: page.t.dim
@@ -36,15 +36,15 @@ Flickable {
             width: parent.width; height: sndCol.height + 32
             Column {
                 id: sndCol
-                x: 16; y: 16; width: parent.width - 32; spacing: 12
+                x: 20; y: 16; width: parent.width - 40; spacing: 12
                 Column {
                     visible: SoundHub.enabled; spacing: 4; width: parent.width
                     Row {
                         spacing: 8
-                        Txt { text: qsTr("Sound"); font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+                        Txt { text: qsTr("Sound"); font.pixelSize: 16; font.weight: Font.Bold; anchors.verticalCenter: parent.verticalCenter }
                     }
                     // On its own line, so it wraps in a narrow window.
-                    Txt { objectName: "expnote:soundextras"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; color: page.t.dim; text: qsTr("Only tried on a test sound system so far, so give it a listen before you go live.") }
+                    Txt { objectName: "expnote:soundextras"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim; text: qsTr("Only tried on a test sound system so far, so give it a listen before you go live.") }
                 }
                 Row {
                     visible: SoundHub.enabled; spacing: 10
@@ -59,7 +59,7 @@ Flickable {
                     Txt {
                         objectName: "keepdefaults:idle"
                         visible: SoundHub.keep_defaults && !SoundHub.default_outputs && !SoundHub.default_mic
-                        anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 11; color: page.t.dim
+                        anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12; color: page.t.dim
                         text: qsTr("(nothing to put back while both are off in Settings)")
                     }
                     Info {
@@ -103,7 +103,7 @@ Flickable {
                     }
                     Info {
                         name: "sortapps"; anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("Voice chat apps go to Chat, music players to Music, browsers to Browser and Windows games to Game, the first time each one plays sound. Apps you move yourself stay where you put them, and a channel you renamed is left alone. Lantern goes by the app's name, so it won't know every app.")
+                        text: qsTr("Voice chat apps go to Chat, music players to Music, browsers to Browser and Windows games to Game, the first time each one plays sound. Only into channels you have: add Chat, Music or Browser on the Mixer first. Apps you move yourself stay where you put them, and a channel you renamed is left alone. Lantern goes by the app's name, so it won't know every app.")
                     }
                 }
             }
@@ -112,17 +112,19 @@ Flickable {
             width: parent.width; height: gearCol.height + 32
             Column {
                 id: gearCol
-                x: 16; y: 16; width: parent.width - 32; spacing: 12
-                Txt { text: qsTr("Your Beacn gear"); font.weight: Font.DemiBold }
+                x: 20; y: 16; width: parent.width - 40; spacing: 12
+                Txt { text: qsTr("Your Beacn gear"); font.pixelSize: 16; font.weight: Font.Bold }
                 // Coming back after the computer sleeps (src/wake.rs). Nothing to
                 // set: it's said here because it changes the devices by itself.
                 Row {
                     spacing: 8
                     width: parent.width
                     Txt {
+                        id: wakeNote
                         objectName: "wakenote"
                         anchors.verticalCenter: parent.verticalCenter
-                        width: Math.min(parent.width - 40, 700)
+                        width: Math.min(parent.width - 40, Math.ceil(wakeSize.advanceWidth) + 4)
+                        TextMetrics { id: wakeSize; font: wakeNote.font; text: wakeNote.text }
                         wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.faint
                         text: qsTr("When your computer wakes from sleep, Lantern Audio puts your profile back on your Beacn gear by itself. Not tried on real gear yet.")
                     }
@@ -137,8 +139,8 @@ Flickable {
             width: parent.width; height: moreCol.height + 32
             Column {
                 id: moreCol
-                x: 16; y: 16; width: parent.width - 32; spacing: 14
-                Txt { text: qsTr("On other pages"); font.weight: Font.DemiBold }
+                x: 20; y: 16; width: parent.width - 40; spacing: 14
+                Txt { text: qsTr("On other pages"); font.pixelSize: 16; font.weight: Font.Bold }
                 Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.dim; text: qsTr("These belong to a channel or a device, so they stay next to it.") }
                 Repeater {
                     model: page.places
