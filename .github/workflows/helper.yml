@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Puts the helper together and makes a DRAFT release of it. The project owner
+# publishes it by hand. It's marked as a pre-release so it never shows as the
+# newest Lantern.
+name: Helper
+on:
+  push:
+    branches: [helper-1-files]
+permissions:
+  contents: read
+jobs:
+  draft:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Put it together and check it
+        run: |
+          cat parts/part-* > lantern-helper-1.cpio.gz
+          sha256sum -c SHA256SUMS
+      - name: Make the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view helper-1 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "helper-1 is there already."; exit 1
+          fi
+          gh release create helper-1 --draft --prerelease --latest=false --target main \
+            --title "Helper for firmware updates" --notes-file notes.md \
+            --repo "$GITHUB_REPOSITORY" \
+            lantern-helper-1.cpio.gz lantern-helper-1-source.tar.gz SHA256SUMS
