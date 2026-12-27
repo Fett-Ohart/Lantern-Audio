@@ -225,6 +225,8 @@ pub struct Settings {
     /// Percent for each step of a knob.
     pub step: i32,
     pub meters: bool,
+    /// The little lantern when it's plugged in (see `mix_greeting`).
+    pub greeting: bool,
 }
 
 impl Settings {
@@ -241,6 +243,7 @@ impl Settings {
             other: get("buttons.color") as u32,
             step: [1, 2, 4][(get("knobs.speed") as usize).min(2)],
             meters: get("display.meters") > 0.5,
+            greeting: get("display.greeting") > 0.5,
         }
     }
 }

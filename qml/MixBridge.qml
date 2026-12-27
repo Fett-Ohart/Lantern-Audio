@@ -87,6 +87,9 @@ Item {
     }
     Timer { interval: 40; repeat: true; running: MixDeck.holding; onTriggered: bridge.act(MixDeck.tick()) }
 
+    // The little scene a device greets you with (src/mix_greeting.rs).
+    Timer { interval: 50; repeat: true; running: MixDeck.greeting; onTriggered: bridge.act(MixDeck.tick()) }
+
     // ---- Level meters ---------------------------------------------------
     // Ten times a second is plenty for a small screen. While a page of the
     // window shows meters its own levels are used, so both read alike.

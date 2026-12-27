@@ -153,6 +153,11 @@ impl MixOut {
         (self.generation, self.rounds.load(Ordering::SeqCst))
     }
 
+    /// Pictures are still waiting to be sent.
+    pub fn busy(&self) -> bool {
+        !lock(&self.wanted).pictures.is_empty()
+    }
+
     /// Leave out a picture still waiting for this part.
     pub fn forget(&self, part: u8) {
         lock(&self.wanted).pictures.remove(&part);
