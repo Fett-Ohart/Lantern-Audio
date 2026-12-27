@@ -202,7 +202,7 @@ Column {
     Rectangle {
         id: bar
         objectName: "fwbar:" + fw.device.id
-        visible: fw.running
+        visible: fw.running && FirmwareUpdate.trouble === ""
         width: parent.width; height: 6; radius: 3; color: fw.t.track
         clip: true
         Accessible.role: Accessible.ProgressBar
@@ -225,7 +225,7 @@ Column {
     }
     Txt {
         objectName: "fwtext:" + fw.device.id
-        visible: fw.running
+        visible: fw.running && FirmwareUpdate.trouble === ""
         text: FirmwareUpdate.by_hand && (FirmwareUpdate.step === "start" || FirmwareUpdate.step === "update") ? qsTr("Beacn's app opens in its own window. Use the mouse there: No Thanks, then the X, then Continue. From your first press on, keep everything plugged in. When Beacn's app says it's done, close its window.") : FirmwareUpdate.text
         color: fw.t.dim; font.pixelSize: 12; width: parent.width; wrapMode: Text.WordWrap
     }
@@ -236,6 +236,20 @@ Column {
         text: FirmwareUpdate.showing ? qsTr("Hide it again") : qsTr("Show what's happening")
         Accessible.description: qsTr("Shows Beacn's app at work, only for looking")
         onClicked: FirmwareUpdate.show(!FirmwareUpdate.showing)
+    }
+    Column {
+        objectName: "fwtrouble:" + fw.device.id
+        visible: fw.running && FirmwareUpdate.trouble !== ""
+        width: parent.width; spacing: 6
+        Txt { objectName: "fwtroubletext:" + fw.device.id; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12
+            text: FirmwareUpdate.trouble === "ready"
+                  ? qsTr("Beacn's app says the update didn't work, and is ready to try again.")
+                  : qsTr("Beacn's app says the update didn't work. Unplug your %1, wait a few seconds and plug it in again. Keep Lantern Audio open.").arg(fw.device.model) }
+        Row {
+            spacing: 8
+            PillButton { objectName: "fwagain:" + fw.device.id; height: 28; primary: true; visible: FirmwareUpdate.trouble === "ready"; text: qsTr("Try again"); onClicked: FirmwareUpdate.try_again() }
+            PillButton { objectName: "fwgiveup:" + fw.device.id; height: 28; text: qsTr("Stop here"); onClicked: FirmwareUpdate.its_done() }
+        }
     }
     // By hand only the person can tell that it's over.
     Column {

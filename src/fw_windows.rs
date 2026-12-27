@@ -20,6 +20,14 @@ pub enum Window {
     /// It offers new firmware for one device, if Lantern knows which name is
     /// on it. Pressing starts it.
     Firmware(Option<DeviceKind>),
+    /// It's writing. This window closes by itself when it's done.
+    Updating,
+    /// It says that the update failed and the device has to be plugged in
+    /// again.
+    Failed,
+    /// After that: it's ready to try again. Pressing starts it once more,
+    /// which only the person decides.
+    Retry(DeviceKind),
     /// It says the update is over.
     Done,
 }
@@ -279,6 +287,9 @@ mod tests {
             put(&mut both, a, 0, 230);
         }
         assert_eq!(recognize(&both), None, "two at once is no answer");
+        for k in KNOWN {
+            assert_eq!(k.areas.len() == 1, matches!(k.window, Window::Updating | Window::Failed), "only those two are never pressed");
+        }
     }
 
     #[test]
@@ -286,7 +297,8 @@ mod tests {
         let empty = Picture { width: 1440, height: 830, rgb: vec![38; 1440 * 830 * 3] };
         assert_eq!(recognize(&empty), None);
         assert_eq!(recognize(&Picture { width: 10, height: 10, rgb: vec![0; 300] }), None);
-        for k in KNOWN {
+        // Those with only one line of words are read, never pressed.
+        for k in KNOWN.iter().filter(|k| k.areas.len() > 1) {
             for a in k.areas {
                 let mut p = drawn(k);
                 for y in a.y..a.y + a.h {
@@ -324,6 +336,9 @@ mod tests {
                     }
                 }
                 assert_eq!(recognize(&q), Some((k.window, (k.press.0 + dx, k.press.1 + dy))), "{:?} by {dx}, {dy}", k.window);
+                if k.areas.len() == 1 {
+                    continue;
+                }
                 // The button of a window that isn't there as a whole doesn't count.
                 let a = &k.areas[k.areas.len() - 1];
                 let (x, y) = ((a.x as i32 + dx) as usize, (a.y as i32 + dy) as usize);

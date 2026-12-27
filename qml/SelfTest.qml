@@ -3589,6 +3589,20 @@ step("", function () { check("the order is part of what's saved", MixState.snaps
             FirmwareUpdate.dismiss()
             check("after OK both are gone", !shown(find("fwreport:" + id)) && !shown(find("fwbyhand:" + id)))
         })
+        step("firmware update: Beacn's app says it failed", function () {
+            FirmwareUpdate.pretend("9.9.9.9", "trouble")
+            st.fwConsentAndGo(st.fwDev.id)
+        })
+        waitFor("it says so and asks to plug it in again", function () { return FirmwareUpdate.trouble === "failed" && shown(find("fwtroubletext:" + st.fwDev.id))
+                  && find("fwtroubletext:" + st.fwDev.id).text.indexOf("plug it in again") > 0 && !shown(find("fwagain:" + st.fwDev.id)) })
+        waitFor("then it offers to try again", function () { return FirmwareUpdate.trouble === "ready" && shown(find("fwagain:" + st.fwDev.id)) && shown(find("fwgiveup:" + st.fwDev.id)) })
+        shot("midnight-firmware-failed")
+        step("firmware update: try again", function () {
+            check("it no longer says that it's updating", !shown(find("fwtext:" + st.fwDev.id)) && !shown(find("fwbar:" + st.fwDev.id)))
+            find("fwagain:" + st.fwDev.id).clicked()
+        })
+        waitFor("trying again works", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome === "updated" && FirmwareUpdate.trouble === "" },
+                function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
         step("firmware update: the person's own download", function () {
             FirmwareUpdate.pretend("9.9.9.9", "")
             st.fwOwn = FirmwareUpdate.pretend_installer()

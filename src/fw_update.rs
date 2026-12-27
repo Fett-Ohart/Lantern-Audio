@@ -74,6 +74,7 @@ pub fn left_running() -> bool {
 pub fn look_for_left_running() {
     let prefix = cache_dir().join("lantern-audio/firmware-update/darling-prefix");
     if !prefix.exists() || crate::fw_darling::session_processes(&prefix).is_empty() {
+        sweep(&cache_dir());
         return;
     }
     log::warn!("a firmware update from before is still running, so devices are left alone");
@@ -83,8 +84,38 @@ pub fn look_for_left_running() {
             std::thread::sleep(Duration::from_secs(2));
         }
         log::info!("the firmware update from before has ended");
+        sweep(&cache_dir());
         LEFT_RUNNING.store(false, Ordering::SeqCst);
     });
+}
+
+/// Delete what an update left behind that never got to clean up, because
+/// Lantern or the computer was stopped in the middle. It's put aside first, so
+/// a new update can start meanwhile.
+fn sweep(cache: &Path) {
+    let old = cache.join("lantern-audio/old-firmware-update");
+    let gone = |p: &Path| match fs::symlink_metadata(p) {
+        Ok(m) if m.is_dir() => fs::remove_dir_all(p),
+        Ok(_) => fs::remove_file(p),
+        Err(_) => Ok(()),
+    };
+    let work = cache.join("lantern-audio/firmware-update");
+    if fs::symlink_metadata(&old).is_err() && fs::symlink_metadata(&work).is_err() {
+        return;
+    }
+    if let Err(e) = gone(&old).and_then(|_| if fs::symlink_metadata(&work).is_ok() { fs::rename(&work, &old) } else { Ok(()) }) {
+        log::warn!("couldn't clear what an old update left behind: {e}");
+        return;
+    }
+    let clear = move || match gone(&old) {
+        Ok(()) => log::info!("cleared what an old update left behind"),
+        Err(e) => log::warn!("couldn't clear what an old update left behind: {e}"),
+    };
+    if cfg!(test) {
+        clear();
+    } else {
+        let _ = std::thread::Builder::new().name("lantern-old-update".into()).spawn(clear);
+    }
 }
 
 /// For the window's stop signals: 1 while firmware may be being written.
@@ -618,6 +649,24 @@ pub enum DriverEnd {
     UpToDate,
 }
 
+/// What Beacn's app says went wrong while it was updating.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trouble {
+    /// It failed, and the device has to be plugged in again.
+    Failed,
+    /// It can try again.
+    Ready,
+}
+
+impl Trouble {
+    pub fn key(self) -> &'static str {
+        match self {
+            Trouble::Failed => "failed",
+            Trouble::Ready => "ready",
+        }
+    }
+}
+
 /// What a driver tells the window as it goes.
 pub trait Progress {
     fn step(&self, step: Step);
@@ -640,6 +689,12 @@ pub trait Progress {
     fn says_done(&self) -> bool {
         false
     }
+    /// Beacn's app says the update failed, or None again once it goes on.
+    fn trouble(&self, _what: Option<Trouble>) {}
+    /// The person wants it to try again. True once for each time they say so.
+    fn says_again(&self) -> bool {
+        false
+    }
     /// The hidden screen (a PNG) when Lantern had to stop.
     fn last_picture(&self, _png: &[u8]) {}
 }
@@ -655,6 +710,8 @@ pub trait Driver: Send {
 pub struct PretendDriver {
     pub new_firmware: Option<String>,
     pub fail: Option<Fail>,
+    /// Beacn's app says "failed" first and offers to try again.
+    pub trouble: bool,
     pub seen: Arc<std::sync::Mutex<Option<(String, String)>>>,
     pub step_time: Duration,
 }
@@ -672,6 +729,20 @@ impl Driver for PretendDriver {
             }
             ui.progress(Some(i as f64 / 5.0));
             std::thread::sleep(self.step_time);
+        }
+        if self.trouble {
+            // Beacn's app says it failed; then it's tried again, or not.
+            ui.step(Step::Update);
+            ui.trouble(Some(Trouble::Failed));
+            std::thread::sleep(self.step_time * 5);
+            ui.trouble(Some(Trouble::Ready));
+            while !ui.says_again() {
+                if ui.says_done() {
+                    return Ok(DriverEnd::Updated);
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            ui.trouble(None);
         }
         if let Some(f) = self.fail.clone() {
             return Err(Some(f));
@@ -754,6 +825,12 @@ impl Progress for Watch<'_> {
     }
     fn says_done(&self) -> bool {
         self.ui.says_done()
+    }
+    fn trouble(&self, what: Option<Trouble>) {
+        self.ui.trouble(what);
+    }
+    fn says_again(&self) -> bool {
+        self.ui.says_again()
     }
     fn last_picture(&self, png: &[u8]) {
         self.ui.last_picture(png);
@@ -1461,7 +1538,7 @@ mod tests {
             installer,
             own_installer: None,
             fetcher: Box::new(fetcher),
-            driver: Box::new(PretendDriver { new_firmware: new.map(String::from), fail, seen: seen.clone(), step_time: Duration::ZERO }),
+            driver: Box::new(PretendDriver { new_firmware: new.map(String::from), fail, trouble: false, seen: seen.clone(), step_time: Duration::ZERO }),
             seen: Box::new(PretendSeen { seen }),
             backup: BeforeUpdate::Skip(SkipBackup::for_tests()),
             back_within: Duration::from_millis(300),
@@ -1631,6 +1708,26 @@ mod tests {
         let cache = tmp("same");
         let out = run(job(&cache, None, None), &Recorder::default());
         assert_eq!(out, Outcome::UpToDate);
+        fs::remove_dir_all(&cache).unwrap();
+    }
+
+    #[test]
+    fn what_a_killed_update_left_is_cleared_and_links_not_followed() {
+        let cache = tmp("sweep");
+        sweep(&cache);
+        let work = WorkDir::fresh(&cache).unwrap();
+        fs::write(work.path.join("installer.pkg"), "x").unwrap();
+        // Killed: nothing is dropped.
+        std::mem::forget(work);
+        fs::create_dir_all(cache.join("lantern-audio/old-firmware-update/from/before")).unwrap();
+        sweep(&cache);
+        assert_eq!(fs::read_dir(cache.join("lantern-audio")).unwrap().count(), 0);
+        fs::create_dir(cache.join("theirs")).unwrap();
+        fs::write(cache.join("theirs/keep"), "x").unwrap();
+        std::os::unix::fs::symlink(cache.join("theirs"), cache.join("lantern-audio/firmware-update")).unwrap();
+        sweep(&cache);
+        assert_eq!(fs::read_dir(cache.join("lantern-audio")).unwrap().count(), 0);
+        assert!(cache.join("theirs/keep").exists());
         fs::remove_dir_all(&cache).unwrap();
     }
 
@@ -1872,7 +1969,7 @@ mod tests {
         let ui = Recorder::default();
         let mut j = job(&cache, Some("2"), None);
         let seen = Arc::new(Mutex::new(None));
-        j.driver = Box::new(PretendDriver { new_firmware: Some("2".into()), fail: None, seen: seen.clone(), step_time: Duration::ZERO });
+        j.driver = Box::new(PretendDriver { new_firmware: Some("2".into()), fail: None, trouble: false, seen: seen.clone(), step_time: Duration::ZERO });
         j.seen = Box::new(TwoNow(PretendSeen { seen: seen.clone() }));
         let out = run(j, &ui);
         failed_safely(&cache, &ui, &out, Fail::TwoAtOnce);
@@ -1887,7 +1984,7 @@ mod tests {
             let ui = Recorder::default();
             let mut j = job(&cache, Some("2"), None);
             let seen = Arc::new(Mutex::new(None));
-            j.driver = Box::new(PretendDriver { new_firmware: Some("2".into()), fail: None, seen: seen.clone(), step_time: Duration::ZERO });
+            j.driver = Box::new(PretendDriver { new_firmware: Some("2".into()), fail: None, trouble: false, seen: seen.clone(), step_time: Duration::ZERO });
             j.seen = Box::new(GoneAfter { looks: Default::default(), after, inner: PretendSeen { seen: seen.clone() } });
             let out = run(j, &ui);
             failed_safely(&cache, &ui, &out, Fail::Unplugged);

@@ -20,7 +20,7 @@
 use crate::device_api::DeviceKind;
 use crate::fw_darling::HiddenSession;
 use crate::fw_mirror::{Did, Mirror, Picture};
-use crate::fw_update::{Driver, DriverEnd, DriverEnv, Fail, Progress, Step};
+use crate::fw_update::{Trouble, Driver, DriverEnd, DriverEnv, Fail, Progress, Step};
 use crate::fw_windows::{Window, recognize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -63,6 +63,11 @@ pub struct Pace {
     pub back: Duration,
     /// After this long of writing they're asked too, and every time again.
     pub slow: Duration,
+    /// While Beacn's app itself says that it's updating, only after this long.
+    pub very_slow: Duration,
+    /// Beacn's window with the update has been gone for this long: it closes
+    /// it when it's done.
+    pub gone: Duration,
 }
 
 pub const PACE: Pace = Pace {
@@ -75,6 +80,8 @@ pub const PACE: Pace = Pace {
     stuck: Duration::from_secs(20),
     back: Duration::from_secs(45),
     slow: Duration::from_secs(180),
+    very_slow: Duration::from_secs(900),
+    gone: Duration::from_secs(10),
 };
 
 /// The hidden screen and the person's window, as `follow` uses them.
@@ -279,6 +286,11 @@ impl Seamless {
         // The device went away while writing, and came back.
         let (mut left, mut back) = (false, None);
         let mut stuck = false;
+        // Since Continue: what Beacn's app says is wrong, whether it says
+        // that it's updating, and since when that window is gone.
+        let mut trouble: Option<Trouble> = None;
+        let mut updating = false;
+        let mut gone: Option<Instant> = None;
         // Since the last question was answered (or the start), and since the
         // picture last changed.
         let mut since = Instant::now();
@@ -382,13 +394,17 @@ impl Seamless {
                 }
             }
             if let Some(from) = wrote
-                && (from.elapsed() > ask || back.is_some_and(|b| b.elapsed() > self.pace.back))
+                && trouble.is_none()
+                && (gone.is_some_and(|g| g.elapsed() > self.pace.gone)
+                    || from.elapsed() > ask && (!updating || gone.is_some() || from.elapsed() > self.pace.very_slow)
+                    || !updating && back.is_some_and(|b| b.elapsed() > self.pace.back))
             {
                 // Beacn's app may stay open when it's done, and only the
                 // person can read that.
                 self.note("asking whether it's done");
                 ask = from.elapsed() + self.pace.slow;
                 back = None;
+                (updating, gone) = (updating && gone.is_none(), None);
                 ui.asks_done();
                 if !self.by_hand {
                     ui.showing(true);
@@ -410,12 +426,55 @@ impl Seamless {
                 *last = Some(p.clone());
             }
             let still = changed.elapsed() >= self.pace.still;
-            let known = if still { *read.get_or_insert_with(|| recognize(&p)) } else { None };
+            // After Continue nothing is pressed by itself, so reading doesn't
+            // wait: something on it may keep moving.
+            let known = if still || wrote.is_some() { *read.get_or_insert_with(|| recognize(&p)) } else { None };
 
             if let Some(from) = wrote {
                 if !self.by_hand && let Some((Window::Done, _)) = known {
                     self.note("Beacn's app says it's done");
                     return Ok(DriverEnd::Updated);
+                }
+                if !self.by_hand {
+                    let says = match known {
+                        Some((Window::Updating, _)) => Some(None),
+                        Some((Window::Failed, _)) => Some(Some(Trouble::Failed)),
+                        Some((Window::Retry(k), _)) if k == kind => Some(Some(Trouble::Ready)),
+                        _ => None,
+                    };
+                    match says {
+                        Some(None) => (updating, gone) = (true, None),
+                        Some(_) => (updating, gone) = (false, None),
+                        None if updating => drop(gone.get_or_insert_with(Instant::now)),
+                        None => {}
+                    }
+                    if let Some(new) = says
+                        && new != trouble
+                    {
+                        self.note(match new {
+                            None => "Beacn's app is updating",
+                            Some(Trouble::Failed) => "Beacn's app says the update failed",
+                            Some(Trouble::Ready) => "Beacn's app can try again",
+                        });
+                        if new == Some(Trouble::Failed) {
+                            ui.last_picture(&png(&p));
+                        }
+                        trouble = new;
+                        ui.trouble(new);
+                    }
+                    if trouble == Some(Trouble::Ready)
+                        && still
+                        && let Some((Window::Retry(k), at)) = known
+                        && k == kind
+                        && ui.says_again()
+                    {
+                        self.note("the person wants to try again: pressing Continue");
+                        eye.press(at.0, at.1);
+                        wrote = Some(Instant::now());
+                        ask = self.pace.slow;
+                        (left, back) = (false, None);
+                        continue;
+                    }
                 }
                 // Lantern doesn't press Continue twice: by the time the press
                 // arrives there could be something else in that place.
@@ -524,7 +583,10 @@ mod tests {
     /// The microphone question with Continue sticking out below it.
     const M_OVER_F: &str = "microphone over firmware";
     const NEW: &str = "something new";
-    const BUSY: &str = "updating";
+    const BUSY: &str = "busy";
+    const UPDATING: &str = "updating";
+    const FAILED: &str = "failed";
+    const RETRY: &str = "ready to retry";
 
     fn shows(what: &str) -> Picture {
         match what {
@@ -549,6 +611,9 @@ mod tests {
                 }
                 p
             }
+            UPDATING => drawn(&[Window::Updating], (0, 0)),
+            FAILED => drawn(&[Window::Failed], (0, 0)),
+            RETRY => drawn(&[Window::Retry(DeviceKind::Mix)], (0, 0)),
             OTHER => drawn(&[Window::Firmware(None)], (0, 0)),
             other => {
                 let mut p = drawn(&[], (0, 0));
@@ -633,6 +698,10 @@ mod tests {
         look: AtomicBool,
         /// Says "yes, it's done" when asked.
         says_done: bool,
+        troubles: std::sync::Mutex<Vec<Option<Trouble>>>,
+        /// How often they'd like it to try again.
+        again: std::sync::atomic::AtomicU32,
+        stops: bool,
     }
     impl Progress for Told {
         fn step(&self, s: Step) {
@@ -654,7 +723,13 @@ mod tests {
             self.asked.store(true, Ordering::SeqCst);
         }
         fn says_done(&self) -> bool {
-            self.says_done && self.asked.load(Ordering::SeqCst)
+            self.says_done && self.asked.load(Ordering::SeqCst) || self.stops && self.troubles.lock().unwrap().last().is_some_and(|t| t.is_some())
+        }
+        fn trouble(&self, what: Option<Trouble>) {
+            self.troubles.lock().unwrap().push(what);
+        }
+        fn says_again(&self) -> bool {
+            self.again.load(Ordering::SeqCst) > 0 && self.again.fetch_sub(1, Ordering::SeqCst) > 0
         }
     }
     struct There;
@@ -669,6 +744,8 @@ mod tests {
         pressed: Vec<&'static str>,
         stray: usize,
         asked: bool,
+        troubles: Vec<Option<Trouble>>,
+        took: Duration,
     }
 
     const QUICK: Pace = Pace {
@@ -681,10 +758,15 @@ mod tests {
         stuck: Duration::from_millis(900),
         back: Duration::from_millis(600),
         slow: Duration::from_millis(1500),
+        very_slow: Duration::from_millis(4000),
+        gone: Duration::from_millis(300),
     };
 
     /// Beacn's app ends when the play shows "end".
     fn play(start: &'static str, later: &[(&'static str, u64, &'static str)], press: &[(&'static str, &'static str)], firmware: &str, helpful: bool) -> End {
+        play_told(start, later, press, firmware, helpful, Told { says_done: true, ..Told::default() })
+    }
+    fn play_told(start: &'static str, later: &[(&'static str, u64, &'static str)], press: &[(&'static str, &'static str)], firmware: &str, helpful: bool, told: Told) -> End {
         let stage = Arc::new(std::sync::Mutex::new(Play {
             now: start,
             at: Instant::now(),
@@ -695,7 +777,7 @@ mod tests {
             shown: None,
             helpful,
         }));
-        let told = Told { says_done: true, ..Told::default() };
+        let began = Instant::now();
         let target = crate::fw_update::Target { device_id: "mix".into(), kind: DeviceKind::Mix, serial: "S".into(), firmware: firmware.into() };
         let env = DriverEnv { work: Path::new("/nowhere"), kit: Path::new("/nowhere"), app: Path::new("/nowhere"), target: &target, seen: &There, writing: told.writing.clone() };
         let mut s = Seamless { pace: QUICK, on_usb: || vec![4], record: None, by_hand: false };
@@ -707,7 +789,7 @@ mod tests {
         };
         let end = s.follow(&mut running, &mut Stage(stage.clone()), &env, &told, &mut None);
         let p = stage.lock().unwrap();
-        End { end, pressed: p.pressed.clone(), stray: p.stray, asked: told.asked.load(Ordering::SeqCst) }
+        End { end, pressed: p.pressed.clone(), stray: p.stray, asked: told.asked.load(Ordering::SeqCst), troubles: told.troubles.lock().unwrap().clone(), took: began.elapsed() }
     }
     const OLD: &str = "1.2.0.83";
 
@@ -793,5 +875,35 @@ mod tests {
         let f = png(&p);
         assert!(f.starts_with(b"\x89PNG\r\n\x1a\n") && f.ends_with(b"IEND\xaeB`\x82"));
         assert_eq!(&f[16..24], [0, 0, 0, 3, 0, 0, 0, 2]);
+    }
+
+    #[test]
+    fn a_failed_update_is_told_and_tried_again_only_when_asked() {
+        let first = [(D, M), (M, F), (F, UPDATING)];
+        let (failed, ready) = (Some(Trouble::Failed), Some(Trouble::Ready));
+        // As the real app did it. Nobody asks for more: Lantern leaves it.
+        let e = play_told(D, &[(UPDATING, 200, FAILED), (FAILED, 200, RETRY), (RETRY, 2500, "end")], &first, OLD, false, Told::default());
+        assert_eq!((e.end, e.pressed, e.troubles, e.asked), (Ok(DriverEnd::Updated), vec![D, M, F], vec![failed, ready], false));
+        // They stop there.
+        let e = play_told(D, &[(UPDATING, 200, FAILED)], &first, OLD, false, Told { stops: true, ..Told::default() });
+        assert_eq!((e.end, e.pressed, e.troubles), (Ok(DriverEnd::Updated), vec![D, M, F], vec![failed]));
+        // They want it again, and this time it works.
+        let again = Told { again: 1.into(), ..Told::default() };
+        let press = [first[0], first[1], first[2], (RETRY, UPDATING)];
+        let e = play_told(D, &[(UPDATING, 200, FAILED), (FAILED, 200, RETRY), (UPDATING, 600, "end")], &press, OLD, false, again);
+        assert_eq!((e.end, e.pressed, e.stray, e.troubles), (Ok(DriverEnd::Updated), vec![D, M, F, RETRY], 0, vec![failed, ready, None]));
+    }
+
+    #[test]
+    fn it_asks_as_soon_as_the_window_with_the_update_is_gone() {
+        let first = [(D, M), (M, F), (F, UPDATING)];
+        for then in ["main window", M] {
+            let e = play(D, &[(UPDATING, 400, then)], &first, OLD, false);
+            assert_eq!((e.end, e.pressed, e.asked), (Ok(DriverEnd::Updated), vec![D, M, F], true));
+        }
+        // Not while it says that it's still updating.
+        let e = play(D, &[(UPDATING, 2500, "end")], &first, OLD, false);
+        assert_eq!((e.end, e.asked), (Ok(DriverEnd::Updated), false));
+        assert!(e.took > Duration::from_millis(2500));
     }
 }

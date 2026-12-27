@@ -48,6 +48,9 @@ pub mod qobject {
         #[qproperty(bool, by_hand)]
         /// By hand: time to ask whether Beacn's app says that it's done.
         #[qproperty(bool, asking_done)]
+        /// Beacn's app says the update failed ("failed"), or that it can try
+        /// again ("ready"). "" otherwise.
+        #[qproperty(QString, trouble)]
         /// Lantern stopped at a window it doesn't know, so doing it by hand
         /// is offered.
         #[qproperty(bool, offer_by_hand)]
@@ -69,7 +72,12 @@ pub mod qobject {
         #[qinvokable]
         fn show(self: Pin<&mut FirmwareUpdate>, on: bool);
 
-        /// By hand: Beacn's app says that the update is done.
+        /// After it failed: have Beacn's app try once more.
+        #[qinvokable]
+        fn try_again(self: Pin<&mut FirmwareUpdate>);
+
+        /// Beacn's app says that the update is done, or the person stops
+        /// after it failed.
         #[qinvokable]
         fn its_done(self: Pin<&mut FirmwareUpdate>);
 
@@ -216,6 +224,8 @@ pub struct FirmwareUpdateRust {
     showing: bool,
     by_hand: bool,
     asking_done: bool,
+    trouble: QString,
+    again: Arc<AtomicBool>,
     offer_by_hand: bool,
     report_folder: QString,
     own: Option<fw_update::OwnInstaller>,
@@ -247,6 +257,8 @@ impl Default for FirmwareUpdateRust {
             showing: false,
             by_hand: false,
             asking_done: false,
+            trouble: QString::default(),
+            again: Arc::default(),
             offer_by_hand: false,
             report_folder: QString::default(),
             own: None,
@@ -303,6 +315,7 @@ struct ToWindow {
     backed_up: Mutex<Option<PathBuf>>,
     kept: Mutex<Option<PathBuf>>,
     look: Arc<AtomicBool>,
+    again: Arc<AtomicBool>,
     done: Arc<AtomicBool>,
     /// Pictures are being kept for a report.
     recorded: bool,
@@ -330,6 +343,9 @@ impl Progress for ToWindow {
         let text = step.text(&self.device);
         let start = step.start();
         let _ = self.qt.queue(move |mut me| {
+            // Questions about Beacn's app end with its part.
+            me.as_mut().set_asking_done(false);
+            me.as_mut().set_trouble(QString::default());
             me.as_mut().set_step(QString::from(step.key()));
             me.as_mut().set_text(QString::from(&text));
             me.as_mut().set_can_cancel(step.can_cancel());
@@ -370,6 +386,19 @@ impl Progress for ToWindow {
 
     fn says_done(&self) -> bool {
         self.done.load(Ordering::SeqCst)
+    }
+
+    fn trouble(&self, what: Option<fw_update::Trouble>) {
+        // Said about an earlier state, so it doesn't count any more.
+        self.again.store(false, Ordering::SeqCst);
+        let _ = self.qt.queue(move |mut me| {
+            me.as_mut().set_asking_done(false);
+            me.as_mut().set_trouble(QString::from(what.map_or("", fw_update::Trouble::key)));
+        });
+    }
+
+    fn says_again(&self) -> bool {
+        self.again.swap(false, Ordering::SeqCst)
     }
 
     fn last_picture(&self, png: &[u8]) {
@@ -499,6 +528,7 @@ fn pretend_job(target: fw_update::Target, new: &str, fail: &str) -> Job {
                 "changed" => Some(Fail::Changed),
                 _ => None,
             },
+            trouble: fail == "trouble",
             seen: seen.clone(),
             step_time: Duration::from_millis(150),
         }),
@@ -528,9 +558,16 @@ impl qobject::FirmwareUpdate {
     }
 
     pub fn its_done(mut self: Pin<&mut Self>) {
-        if *self.asking_done() {
+        if *self.asking_done() || !self.trouble().is_empty() {
             self.rust().done.store(true, Ordering::SeqCst);
             self.as_mut().set_asking_done(false);
+            self.as_mut().set_trouble(QString::default());
+        }
+    }
+
+    pub fn try_again(self: Pin<&mut Self>) {
+        if self.trouble().to_string() == "ready" {
+            self.rust().again.store(true, Ordering::SeqCst);
         }
     }
 
@@ -588,8 +625,10 @@ impl qobject::FirmwareUpdate {
         self.rust().cancel.store(false, Ordering::SeqCst);
         self.rust().look.store(false, Ordering::SeqCst);
         self.rust().done.store(false, Ordering::SeqCst);
+        self.rust().again.store(false, Ordering::SeqCst);
         self.as_mut().set_showing(false);
         self.as_mut().set_asking_done(false);
+        self.as_mut().set_trouble(QString::default());
         // A picture from an earlier try mustn't end up in a new report.
         let _ = std::fs::remove_file(fw_update::log_dir().join("beacns-window.png"));
         self.as_mut().set_busy(true);
@@ -617,6 +656,7 @@ impl qobject::FirmwareUpdate {
             kept: Mutex::new(None),
             look: self.rust().look.clone(),
             done: self.rust().done.clone(),
+            again: self.rust().again.clone(),
             recorded: self.rust().record,
         };
         let qt = self.qt_thread();
@@ -645,6 +685,7 @@ impl qobject::FirmwareUpdate {
             let _ = qt.queue(move |mut me| {
                 me.as_mut().set_showing(false);
                 me.as_mut().set_asking_done(false);
+                me.as_mut().set_trouble(QString::default());
                 me.as_mut().set_offer_by_hand(offer);
                 if offer && let Some(own) = again {
                     // Their own file is used again if they try it themselves.

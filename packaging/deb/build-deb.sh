@@ -74,7 +74,7 @@ Version: $version
 Architecture: $arch
 Maintainer: Joshua C <107557387+Fett-Ohart@users.noreply.github.com>
 Installed-Size: $size
-Depends: $shlibs, $qml
+Depends: $shlibs, $qml, curl
 Recommends: pipewire, pipewire-bin, wireplumber, qt6-wayland, xdg-desktop-portal, pkexec | policykit-1
 Suggests: libva-drm2
 Section: sound
