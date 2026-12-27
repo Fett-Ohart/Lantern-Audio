@@ -1312,7 +1312,20 @@ pub fn load(path: &Path) -> SoundSaved {
     };
     // From before the row had an order (up to 0.9): everybody began with all
     // nine then.
-    if v.get("mixer").is_some_and(|m| m.is_object() && m.get("order").is_none()) { only_basics(saved) } else { saved }
+    let mut saved = if v.get("mixer").is_some_and(|m| m.is_object() && m.get("order").is_none()) { only_basics(saved) } else { saved };
+    // Once: a Mix's knobs nobody ever sorted go in the row's order, or its
+    // screen would show another one than the window.
+    if v.get("knobs_follow").is_none() {
+        // (Those that show first: only four fit on a Mix.)
+        let m = &saved.mixer;
+        let mut row = m.order.clone();
+        row.sort_by_key(|c| m.gone[usize::from(*c)] || m.hidden[usize::from(*c)]);
+        if !saved.mixer.deck_lock.contains(&true) && saved.mixer.deck.iter().copied().eq(0..9) {
+            saved.mixer.deck.clone_from(&row);
+        }
+        saved.setups.knobs_follow(&row);
+    }
+    saved
 }
 
 /// Leaves the basic channels in the row. The others are only hidden and keep
@@ -1345,7 +1358,7 @@ pub fn store(path: &Path, s: &SoundSaved) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let v = json!({ "mixer": s.mixer.to_json(), "listen_on": s.listen_on, "apps": s.apps,
+    let v = json!({ "mixer": s.mixer.to_json(), "knobs_follow": true, "listen_on": s.listen_on, "apps": s.apps,
                     "listen_second": s.listen_second, "listen_levels": s.listen_levels, "listen_level_of": s.listen_level_of,
                     "default_outputs": s.default_outputs, "outputs_wait": s.outputs_wait, "previous_default": s.previous_default,
                     "usual_output": s.usual_output,
@@ -3272,6 +3285,20 @@ mod tests {
         let new = load_or_new(&file, Some(&conf)).mixer;
         assert_eq!(here(&new), ["Main Out", "System", "Mic", "Game"]);
         assert_eq!(new.deck[..4], [0, 6, 1, 5], "the four knobs of a Mix");
+        // A mixer from before: knobs never sorted go along with the row, in
+        // its setups too, but only once.
+        let unsorted = json!([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+        let mut old = json!({ "mixer": { "deck": unsorted, "order": [0, 6, 1, 2, 5], "hidden": [false, false, true, true, true, false, false, true, true] }, "setups": { "list": [{ "name": "A", "mixer": { "deck": unsorted } }, { "name": "B", "mixer": { "deck": [3, 0] } }] } });
+        std::fs::write(&file, old.to_string()).unwrap();
+        let mut now = load(&file);
+        assert_eq!(now.mixer.deck, [0, 6, 1, 5, 2, 3, 4, 7, 8], "the ones that show come first");
+        let whole = now.mixer.clone();
+        assert_eq!(now.setups.switch("B", &whole).unwrap().deck, [3, 0], "sorted by hand stays");
+        assert_eq!(now.setups.switch("A", &whole).unwrap().deck, whole.deck);
+        old["knobs_follow"] = json!(true);
+        std::fs::write(&file, old.to_string()).unwrap();
+        assert!(load(&file).mixer.deck.into_iter().eq(0..9), "put that way by hand since");
+        std::fs::remove_file(&file).unwrap();
         assert_eq!(Mixer::from_json(&new.to_json()), new);
         // Sound devices of ours but no settings: nobody knows what was used.
         std::fs::write(&conf, "").unwrap();

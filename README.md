@@ -260,7 +260,8 @@ All screenshots are taken in demo mode, with pretend apps and gear.
   mix button picks which mix the knobs turn, the half-moon buttons show the
   next four channels, and the lights follow the channels' colors. The
   Devices page picks which channels are on the knobs, in what order, and
-  which stay put on every page. It works while the window is hidden in the
+  which stay put on every page; "Same as the Mixer page" puts them back in
+  that page's order. It works while the window is hidden in the
   tray. This has **only been tested on simulated devices**: if a real one's
   screen freezes, close Lantern Audio, unplug the device, plug it back in,
   and please send a bug report. Other apps for it can't use it while Lantern

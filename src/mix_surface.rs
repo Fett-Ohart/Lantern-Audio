@@ -111,7 +111,7 @@ impl Chan {
     fn muted_note(&self) -> Option<(&'static str, bool)> {
         let [_, stream, chat, rec] = self.quiet;
         if self.is_muted(Mute::All) {
-            return Some(("Muted", true));
+            return Some(("Muted for all", true));
         }
         if self.stream_muted {
             return Some(("Muted on stream", true));
@@ -120,7 +120,7 @@ impl Chan {
             (true, false, false) => Some(("Stream muted", true)),
             (false, true, false) => Some(("Chat muted", true)),
             (false, false, true) => Some(("Recording muted", true)),
-            (false, false, false) => self.you_muted.then_some(("Muted for you", false)),
+            (false, false, false) => self.you_muted.then_some(("Not in your ears", false)),
             _ => Some(("Partly muted", true)),
         }
     }
@@ -497,7 +497,7 @@ mod tests {
         assert!(m.chans[1].is_muted(Mute::All));
         // Main Out's covers only the Stream mix.
         assert!(!m.chans[0].is_muted(Mute::All));
-        assert_ne!(m.chans[0].muted_note(), Some(("Muted", true)));
+        assert_ne!(m.chans[0].muted_note(), Some(("Muted for all", true)));
         m.chans[0].quiet = [false, false, true, true];
         assert!(m.chans[0].is_muted(Mute::All));
         m.chans[0].quiet = [true, false, false, false];
@@ -676,12 +676,12 @@ mod tests {
         assert_eq!(s.look(&m).lights[0], Some([0x3f, 0xe0, 0xff]), "the channel's own colour");
         m.chans[0].quiet[0] = true;
         let col = &s.screen(&m)[0];
-        assert_eq!((&col["muted"], &col["strong"], &col["off"], &col["buttonOn"]), (&json!("Muted"), &json!(true), &json!(true), &json!(true)));
+        assert_eq!((&col["muted"], &col["strong"], &col["off"], &col["buttonOn"]), (&json!("Muted for all"), &json!(true), &json!(true), &json!(true)));
         assert_eq!(s.look(&m).lights[0], Some(RED));
         // Muted only for you: a quieter note, and the stream button stays lit.
         m.chans[1].you_muted = true;
         let col = &s.screen(&m)[1];
-        assert_eq!((&col["muted"], &col["strong"], &col["buttonOn"]), (&json!("Muted for you"), &json!(false), &json!(false)));
+        assert_eq!((&col["muted"], &col["strong"], &col["buttonOn"]), (&json!("Not in your ears"), &json!(false), &json!(false)));
         m.chans[2].quiet[2] = true;
         assert_eq!(s.screen(&m)[2]["muted"], "Chat muted");
         s.settings.follow = false;

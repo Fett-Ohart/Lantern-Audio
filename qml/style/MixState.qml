@@ -94,7 +94,7 @@ QtObject {
     property var quiet: ["0000", "0000", "0000", "0000", "0000", "0000", "0000", "0000", "0000"]
     // The channels on a Mix's or Mix Create's knobs, in order, and which of
     // them keep their knob on every page.
-    property var deck: [0, 1, 2, 3, 4, 5, 6, 7, 8]
+    property var deck: [0, 6, 1, 2, 3, 4, 5, 7, 8]
     property var deckLock: [false, false, false, false, false, false, false, false, false]
     readonly property int maxLocked: 3
     // Channels the person took away (never Main Out or Mic). Their settings
@@ -133,7 +133,7 @@ QtObject {
         const row = shown.filter((c) => c !== i)
         row.splice(to, 0, i)
         order = row.concat(order.filter((c) => gone[c] || hidden[c]))
-        if (same) deck = order.filter((c) => deck.indexOf(c) >= 0)
+        if (same) deck = rowDeck.filter((c) => deck.indexOf(c) >= 0)
         return true
     }
     function nudge(i, by) { return placeChannel(i, shown.indexOf(i) + by) }
@@ -428,6 +428,10 @@ QtObject {
 
     // The knobs' list: add or take out a channel, move it, lock it.
     function onDeck(i) { return deck.indexOf(i) >= 0 }
+    // Back to what the window shows: its channels, in its order.
+    readonly property var rowDeck: shown.concat(order.filter((i) => shown.indexOf(i) < 0))
+    readonly property bool deckAsRow: knobs.join() === rowDeck.filter((i) => !gone[i]).join() && lockedCount === 0
+    function followRow() { deck = rowDeck; deckLock = deckLock.map(() => false) }
     function setOnDeck(i, on) {
         if (on === onDeck(i)) return
         deck = on ? deck.concat([i]) : deck.filter((c) => c !== i)

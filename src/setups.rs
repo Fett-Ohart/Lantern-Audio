@@ -57,6 +57,15 @@ fn heard_in(m: &Mixer, mix: usize, ch: usize) -> bool {
 }
 
 impl Setups {
+    /// Setups whose knobs nobody ever sorted get this order.
+    pub fn knobs_follow(&mut self, row: &[u8]) {
+        for (_, m) in &mut self.list {
+            if m["deck"] == json!([0, 1, 2, 3, 4, 5, 6, 7, 8]) && m["deckLock"].as_array().is_none_or(|l| l.iter().all(|x| x == false)) {
+                m["deck"] = json!(row);
+            }
+        }
+    }
+
     pub fn from_json(v: &Value) -> Self {
         let mut s = Setups::default();
         for x in v.get("list").and_then(Value::as_array).into_iter().flatten() {

@@ -166,6 +166,8 @@ Column {
                         }
                     }
                 }
+                Item { width: 1; height: 4 }
+                PillButton { objectName: "deckrow"; enabled: !MixState.deckAsRow; text: qsTr("Same as the Mixer page"); onClicked: MixState.followRow() }
             }
         }
     }

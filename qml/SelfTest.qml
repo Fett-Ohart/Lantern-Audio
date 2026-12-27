@@ -284,9 +284,13 @@ Item {
         })
         step("which channels are on the knobs", function () {
             find("deckdown:0").clicked()
-            check("a channel can be moved down", MixState.deck[0] === 1 && MixState.deck[1] === 0, JSON.stringify(MixState.deck))
+            check("a channel can be moved down", MixState.deck[0] === 6 && MixState.deck[1] === 0, JSON.stringify(MixState.deck))
             find("deckon:0").toggled(false)
             check("a channel can be taken off the knobs", MixState.deck.indexOf(0) < 0, JSON.stringify(MixState.deck))
+            const was = MixState.deck, locks = MixState.deckLock
+            find("deckrow").clicked()
+            check("and all go back to the Mixer page's order", MixState.deckAsRow && MixState.knobs.slice(0, MixState.shown.length).join() === MixState.shown.join() && !find("deckrow").enabled, MixState.knobs)
+            MixState.deck = was; MixState.deckLock = locks
         })
         // The deck hears about it at the end of the turn, all changes at once.
         step("locked channels", function () {
