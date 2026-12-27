@@ -362,6 +362,16 @@ fn props_str(p: &Value, key: &str) -> String {
     p.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string()
 }
 
+/// An app's name without the number of its run: TeamSpeak 6 calls itself
+/// "TeamSpeak [264249]", with another number at every start. Apps are shown
+/// and remembered by this name.
+fn app_name(name: String) -> String {
+    match name.strip_suffix(']').and_then(|n| n.rsplit_once(" [")) {
+        Some((n, run)) if !n.trim().is_empty() && !run.is_empty() && run.bytes().all(|b| b.is_ascii_digit()) => n.trim_end().to_string(),
+        _ => name,
+    }
+}
+
 /// The objects pw-dump lists, or None if they don't read. When something
 /// changes while it looks (an app starts to play, say), it prints another
 /// list with what changed after the first one, sometimes several: what comes
@@ -435,7 +445,7 @@ pub fn parse(dump: &str) -> Graph {
                 name: props_str(p, "node.name"),
                 description: props_str(p, "node.description"),
                 class: props_str(p, "media.class"),
-                app: props_str(p, "application.name"),
+                app: app_name(props_str(p, "application.name")),
                 binary: props_str(p, "application.process.binary"),
                 resting: info.get("state").and_then(|s| s.as_str()).is_some_and(|s| s != "running"),
                 ..Node::default()
@@ -3003,6 +3013,19 @@ mod tests {
         // A PipeWire without serials falls back to the id.
         let g = parse(r#"[{"id":9,"type":"PipeWire:Interface:Node","info":{"props":{"node.name":"y"}}}]"#);
         assert_eq!(g.nodes[0].serial, 9);
+    }
+
+    #[test]
+    fn an_app_is_the_same_one_at_every_start() {
+        for (says, name) in [("TeamSpeak [264249]", "TeamSpeak"), ("TeamSpeak", "TeamSpeak"), ("Game [demo]", "Game [demo]"), ("Game []", "Game []"), ("[42]", "[42]"), (" [42]", " [42]"), ("Doom [2016] HD", "Doom [2016] HD"), ("", "")] {
+            assert_eq!(app_name(says.into()), name);
+        }
+        // Two running at once: moved together, like any app with two sounds.
+        let one = |id: u32, run: u32| format!(r#"{{"id":{id},"type":"PipeWire:Interface:Node","info":{{"props":{{"node.name":"x","media.class":"Stream/Output/Audio","application.name":"TeamSpeak [{run}]","object.serial":{id}}}}}}}"#);
+        let g = parse(&format!("[{},{}]", one(7, 100), one(8, 200)));
+        assert_eq!(g.apps().iter().map(|a| (a.id, a.app.as_str())).collect::<Vec<_>>(), [(7, "TeamSpeak"), (8, "TeamSpeak")]);
+        let moved = plan_apps(&g, &[("TeamSpeak".to_string(), 2)].into(), None, &mut Default::default());
+        assert_eq!(moved, [7, 8].map(|id| Change::Target { id, to: pw_config::channel_node(2) }));
     }
 
     #[test]
