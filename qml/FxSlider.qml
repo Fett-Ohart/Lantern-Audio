@@ -9,6 +9,7 @@ Item {
     id: s
     property string label: ""
     property real labelWidth: 110
+    property real trackWidth: 170
     property real from: 0
     property real to: 1
     property real step: 1
@@ -46,7 +47,7 @@ Item {
     Txt { text: s.label; font.pixelSize: 12; color: s.t.dim; anchors.verticalCenter: parent.verticalCenter; width: s.labelWidth - 6; elide: Text.ElideRight }
     Rectangle {
         id: slot
-        x: s.labelWidth; width: 170; height: 4; radius: 2; anchors.verticalCenter: parent.verticalCenter; color: s.t.track
+        x: s.labelWidth; width: s.trackWidth; height: 4; radius: 2; anchors.verticalCenter: parent.verticalCenter; color: s.t.track
         readonly property real mid: isNaN(s.rest) ? 0 : width * (s.rest - s.from) / (s.to - s.from)
         Rectangle { height: parent.height; radius: 2; color: s.t.accent; x: Math.min(slot.mid, slot.width * s.pos); width: Math.abs(slot.width * s.pos - slot.mid) }
         Rectangle { width: 8; height: 14; radius: 5; y: -5; x: slot.width * s.pos - 4; color: s.t.cap; border.color: s.t.border }

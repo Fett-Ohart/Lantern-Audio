@@ -334,8 +334,8 @@ Flickable {
                                 : page.recording && MicTest.filled === 0 ? qsTr("Waiting for your mic. Talk once the line starts to fill.")
                                 : page.recording ? qsTr("Recording. Talk the way you normally do.")
                                 : mic.ownMuted ? qsTr("Your mic is muted. Unmute it to record.")
-                                : page.playing && page.through && MixState.micOut < 0.01 ? qsTr("Your mic's volume is all the way down, so there's nothing to hear. Move it up.")
-                                : MicTest.takes > 0 && page.through && MixState.micOutMuted ? qsTr("Your mic is muted for other people now. You still hear your recording here.")
+                                : page.playing && page.through && MixState.micOut < 0.15 ? qsTr("Your mic's volume is almost all the way down, so there's hardly anything to hear. Move it up.")
+                                : page.playing && page.through && MixState.micOutMuted ? qsTr("Your mic is muted for other people now. You still hear your recording here.")
                                 : MicTest.takes === 0 ? qsTr("Record once, move the slider at the top, then record again. That way you can compare.")
                                 : MicTest.takes === 1 ? qsTr("Now move the slider at the top and record again to compare.")
                                 : qsTr("Press Before and Now to hear what changed.") }

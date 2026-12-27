@@ -154,7 +154,7 @@ Item {
             Section {
                 id: hearSec
                 title: qsTr("Hear yourself")
-                help: qsTr("Records up to 10 seconds of your mic with its own settings in it (EQ, noise gate and the rest), and plays it back where you choose: this computer's sound, or for example the headphones in your Beacn. Change a setting and record again to compare. The Mixer's Mic slider is in it too: move it while you listen until you like it. It's the one that sets how loud other people get your mic. Recordings are never saved or sent anywhere, and they're wiped when you leave this page.")
+                help: qsTr("Records up to 10 seconds of your mic with its own settings in it (EQ, noise gate and the rest), and plays it back where you choose: this computer's sound, or for example the headphones in your Beacn. Change a setting and record again to compare. If this mic goes through the Mixer, its Mic slider is here too: move it while you listen until you like it. It's the one that sets how loud other people get your mic. Recordings are never saved or sent anywhere, and they're wiped when you leave this page.")
                 span: 1
                 MicTestPanel { width: hearSec.width - 36; active: page.onScreen && page.tab === 0 && picker.ready; mine: DeviceHub.current_id.indexOf("demo:") === 0 || guide.heard }
             }

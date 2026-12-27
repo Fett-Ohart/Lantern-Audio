@@ -19,7 +19,7 @@ Column {
     Component.onDestruction: MicTest.forget()
     Connections { target: DeviceHub; function onCurrent_idChanged() { MicTest.forget() } }
     Connections { target: Qt.application; function onAboutToQuit() { MicTest.forget() } }
-    Timer { interval: 50; repeat: true; running: mt.recording || mt.playing; onTriggered: { if (mt.playing) mt.level(); MicTest.tick() } }
+    Timer { interval: 50; repeat: true; running: mt.active && (mt.recording || mt.playing); onTriggered: { if (mt.playing) mt.level(); MicTest.tick() } }
 
     // Where it plays: this computer's sound, unless another output is picked.
     readonly property var outputs: {
@@ -38,7 +38,7 @@ Column {
     // The Mixer's Mic slider is part of what others hear, so it's in it too.
     // (Another mic than the Mixer's own doesn't go through it.)
     readonly property bool through: DeviceHub.current_id.indexOf("demo:") === 0 || ({ o: SoundHub.mic_from, m: SoundHub.mics_json, v: MixState.micThrough(SoundHub.beacn_mic(DeviceHub.current_serial())) }).v
-    Connections { target: MixState; enabled: mt.playing; function onMicOutChanged() { mt.level() } }
+    Connections { target: MixState; enabled: mt.active && mt.playing; function onMicOutChanged() { mt.level() } }
     function play(which) { mt.level(); MicTest.play_on(mt.output); MicTest.play(which) }
     function record() { mt.level(); gainAt = gainNow; MicTest.record(SoundHub.beacn_mic(DeviceHub.current_serial()), mt.output, DeviceHub.current_id.indexOf("demo:") === 0) }
 
@@ -86,6 +86,7 @@ Column {
         objectName: "mictest:slider"
         visible: mt.through
         label: qsTr("Mic slider"); labelWidth: 80
+        trackWidth: Math.max(60, Math.min(170, mt.width - labelWidth - 56)); width: mt.width
         from: 0; to: 1; step: 0.01; value: MixState.micOut
         shows: Math.round(MixState.micOut * 100) + "%"
         dim: MixState.micOutMuted
@@ -130,9 +131,8 @@ Column {
             : mt.recording && MicTest.filled === 0 ? qsTr("Waiting for your mic. Talk once the bar starts to fill.")
             : mt.recording ? qsTr("Recording. Talk the way you normally would, for up to 10 seconds.")
             : mt.muted ? qsTr("Your mic is muted. Unmute it to record.")
+            : mt.playing && mt.through && MixState.micOut < 0.15 ? qsTr("The Mic slider is almost all the way down, so there's hardly anything to hear. Move it up.")
             : MicTest.takes > 0 && MicTest.suggest !== 0 && mt.gainNow !== mt.gainAt ? qsTr("You've changed the gain since. Record again to check.")
-            : mt.playing && mt.through && MixState.micOut < 0.01 ? qsTr("The Mic slider is all the way down, so there's nothing to hear. Move it up.")
-            : MicTest.takes > 0 && mt.through && MixState.micOutMuted ? qsTr("Your mic is muted on the Mixer, so other people don't hear it now. You still hear your recording here.")
             : MicTest.suggest > 0 && mt.gainAt >= mt.gain.max && MicTest.level !== "silent" ? qsTr("You're a bit quiet, and the gain is already at its most. Sit closer to the mic, then record again.")
             : MicTest.takes === 0 ? (mt.outputName !== "" ? qsTr("Talk normally for 10 seconds. It then plays on %1, and suggests your input gain.").arg(mt.outputName) : qsTr("Talk normally for 10 seconds. Lantern Audio then plays it back and suggests your input gain."))
             : MicTest.suggest > 0 && MicTest.level !== "silent" ? qsTr("You're a bit quiet. Turn the gain up, then record again to check.")
@@ -141,6 +141,7 @@ Column {
             : MicTest.level === "silent" ? qsTr("That one is silent. Check that nothing else has muted your mic.")
             : MicTest.level === "quiet" ? qsTr("That's very quiet. Try more input gain, or sit closer to the mic.")
             : MicTest.level === "loud" ? qsTr("That's too loud in places, which can sound harsh. Try less input gain.")
+            : mt.playing && mt.through && MixState.micOutMuted ? qsTr("Your mic is muted on the Mixer, so other people don't hear it now. You still hear your recording here.")
             : mt.playing ? (mt.outputName !== "" ? qsTr("Playing on %1, over and over.").arg(mt.outputName) : qsTr("Playing, over and over.")) : qsTr("That's a good level.")
     }
 }
