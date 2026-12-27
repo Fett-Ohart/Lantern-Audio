@@ -515,7 +515,10 @@ impl Seamless {
             }
 
             match known {
-                Some((Window::Firmware(k), at)) if pressed[0] > 0 && changed.elapsed() >= self.pace.sure * if pressed[1] > 0 { 1 } else { 2 } => {
+                // It has to stand there alone and unmoved, and longer when
+                // questions that usually come first weren't seen: on a busy PC
+                // it can cover them before Lantern gets to answer.
+                Some((Window::Firmware(k), at)) if changed.elapsed() >= self.pace.sure * pressed.iter().map(|&n| u32::from(n == 0)).sum::<u32>().saturating_add(1) => {
                     // A Mix has to be offered by name. For the others Lantern
                     // hasn't seen the window: the one device plugged in counts.
                     if k != Some(kind) && (k.is_some() || kind == DeviceKind::Mix) {
@@ -829,6 +832,9 @@ mod tests {
             ("the note comes on top of the update", D, &[(F, 400, M_OVER_F), to_end], &[(D, F), (M_OVER_F, F), (F, BUSY)], &[D, M_OVER_F, F]),
             ("no note at all", D, &[to_end], &[(D, F), (F, BUSY)], &[D, F]),
             ("the first question twice", D, &[to_end], &[(D, "gap"), (D, M), (M, F), (F, BUSY)], &[D, M, F]),
+            ("the update covers both questions", D, &[(D, 30, M), (M, 30, F), to_end], &[(F, BUSY)], &[F]),
+            ("nothing but the update", F, &[to_end], &[(F, BUSY)], &[F]),
+
             ("the first question late", "empty", &[("empty", 2000, D), to_end], &[(D, M), (M, F), (F, BUSY)], &[D, M, F]),
             ("a press that did nothing", M, &[(M, 40, D), to_end], &[(D, D), (D, M), (M, M), (M, F), (F, BUSY)], &[D, D, M, M, F]),
         ];
@@ -852,7 +858,8 @@ mod tests {
             ("something new after the first", D, &[], &[(D, NEW)]),
             ("something new over the update", D, &[(F, 100, NEW)], &[(D, M), (M, F)]),
             ("the update flashes by only", D, &[(F, 80, NEW)], &[(D, F)]),
-            ("the update without the first question", F, &[], &[]),
+            ("another device's without a question", OTHER, &[], &[]),
+            ("the update without a question, for a moment", F, &[(F, 400, NEW)], &[]),
             ("only the early one, which keeps its X", D, &[], &[(D, EARLY)]),
             ("another device's", D, &[], &[(D, M), (M, OTHER)]),
             ("the first question over and over", D, &[], &[]),

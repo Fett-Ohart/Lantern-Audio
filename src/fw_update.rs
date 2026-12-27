@@ -375,12 +375,18 @@ pub const BEACN_MAC_INSTALLER: Download = Download {
     sha256: Some("708f1c30029ad23a5869e75c2fbd787cf29c6cb1373f4b2b766a5f8a0fdb4cdf"),
 };
 
-/// Our helper kit. Not published yet: until it is, the button says updates
-/// aren't ready and changes nothing.
+/// Our helper kit: Darling and a hidden screen, with their licences and
+/// where the source is beside it on that release page.
 /// The installer, downloaded or given by the person, has to match
 /// `BEACN_MAC_INSTALLER`'s fingerprint, because it is run as this user.
-/// BEFORE THIS IS SET: one whole update on a real device.
-pub const HELPER_KIT: Option<Download> = None;
+/// One whole update on a real Beacn Mix came before this was set
+/// (December 26, 2026).
+pub const HELPER_KIT: Option<Download> = Some(Download {
+    url: "https://github.com/Fett-Ohart/Lantern-Audio/releases/download/helper-1/lantern-helper-1.cpio.gz",
+    min_size: 100 << 20,
+    max_size: 200 << 20,
+    sha256: Some("36354cabff4299da86dd2bdce96a8663c47ae8bf6b8c30684ec7366cb3f545f6"),
+});
 
 /// Fetches a download into a file.
 pub trait Fetcher: Send {
@@ -1755,7 +1761,9 @@ mod tests {
         let ui = Recorder::default();
         assert_eq!(run(j, &ui), Outcome::Failed(Fail::HelperNotReady));
         assert_eq!(ui.steps.lock().unwrap().clone(), vec![Step::Ready, Step::Clean]);
-        assert!(HELPER_KIT.is_none(), "publishing the helper is the project owner's decision");
+        let ours = HELPER_KIT.unwrap();
+        assert!(ours.sha256.is_some_and(|s| s.len() == 64), "only that very file is run");
+        assert!(ours.url.starts_with("https://github.com/Fett-Ohart/Lantern-Audio/releases/download/"));
         fs::remove_dir_all(&cache).unwrap();
     }
 
