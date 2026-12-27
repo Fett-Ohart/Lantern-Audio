@@ -249,6 +249,9 @@ pub enum Fail {
     BusyPc,
     /// Other Beacn devices are plugged in too.
     OthersIn,
+    /// Beacn's app offered firmware to a device that isn't known to have an
+    /// older one, so Lantern didn't press Continue.
+    NotNewer,
 }
 
 impl Fail {
@@ -272,6 +275,7 @@ impl Fail {
             Fail::Changed => format!("Lantern Audio stopped, because it can't go on safely: Beacn's app didn't show what it expected. Maybe Beacn has changed its update. Nothing was changed on your {device}."),
             Fail::BusyPc => format!("Your PC was very busy, so Beacn's app didn't show what Lantern Audio expected in time, and Lantern Audio stopped to be safe. Nothing was changed on your {device}. Close other programs, then start the update again."),
             Fail::OthersIn => format!("Unplug your other Beacn gear first, so that only your {device} is plugged in. Beacn's app changes the settings of everything it finds. Then try again. Nothing was changed."),
+            Fail::NotNewer => format!("Beacn's app offers firmware for your {device}, but Lantern Audio knows of none newer than what's on it. It could be the same one again, so Lantern Audio didn't press Continue. Nothing was changed on your {device}."),
             Fail::Unplugged => format!("Your {device} was unplugged, so the update stopped. Nothing was changed. Plug it back in and try again."),
             Fail::WrongModel => "Lantern Audio can't update this device, so it didn't start. Nothing was changed.".into(),
             Fail::TooOld => "Firmware updates need a newer version of Linux, from 2024 or later, such as Linux Mint 22 or Ubuntu 24.04. Nothing was changed.".into(),
@@ -309,6 +313,9 @@ pub enum Outcome {
     Updated(String),
     /// Beacn's app had nothing newer to offer.
     UpToDate,
+    /// The person pressed the buttons on a device that wasn't known to need
+    /// an update, and it has the same firmware as before.
+    Same(String),
     Cancelled,
     Failed(Fail),
 }
@@ -317,8 +324,10 @@ impl Outcome {
     pub fn key(&self) -> &'static str {
         match self {
             Outcome::Updated(_) => "updated",
-            Outcome::UpToDate => "uptodate",
+            Outcome::UpToDate | Outcome::Same(_) => "uptodate",
             Outcome::Cancelled => "cancelled",
+            // Nothing went wrong then, so it isn't shown as a failure.
+            Outcome::Failed(Fail::NotNewer) => "notnewer",
             Outcome::Failed(_) => "failed",
         }
     }
@@ -327,6 +336,7 @@ impl Outcome {
         match self {
             Outcome::Updated(v) => format!("Done. Your {device} now has firmware {v}."),
             Outcome::UpToDate => format!("Your {device} already has the newest firmware."),
+            Outcome::Same(v) => format!("Your {device} has firmware {v}, the same as before."),
             Outcome::Cancelled => "Stopped. Nothing was changed.".into(),
             Outcome::Failed(f) => f.message(device),
         }
@@ -788,6 +798,11 @@ pub trait SeenAfter {
         true
     }
 
+    /// The firmware this device said it has when it was last seen.
+    fn latest(&self, _serial: &str) -> Option<String> {
+        None
+    }
+
     /// More than one of this model is plugged in right now.
     fn two_of(&self, _model: &str) -> bool {
         false
@@ -873,6 +888,9 @@ impl SeenAfter for Steady<'_> {
     }
     fn present(&self, serial: &str) -> bool {
         self.writing.load(Ordering::SeqCst) || self.seen.present(serial)
+    }
+    fn latest(&self, serial: &str) -> Option<String> {
+        self.seen.latest(serial)
     }
     fn two_of(&self, model: &str) -> bool {
         self.seen.two_of(model)
@@ -1455,13 +1473,15 @@ fn run_in(job: Job, work: &Path, ui: &dyn Progress, serials: &mut Vec<String>) -
     }
     drop(_holding);
     // Nothing new is expected then, only a look at what it has now.
-    let back_within = if end == DriverEnd::Stopped { back_within.min(Duration::from_secs(20)) } else { back_within };
+    let needed = crate::firmware_news::newer_than(target.kind, &target.firmware).is_some();
+    let back_within = if end == DriverEnd::Stopped || !needed { back_within.min(Duration::from_secs(20)) } else { back_within };
 
     ui.step(Step::Check);
     ui.progress(None);
     // Past the point of stopping: the check always runs to the end.
     match seen.wait_for(&target.serial, &target.firmware, back_within, &|| false) {
         None => Outcome::Failed(Fail::NotBack),
+        Some(v) if v == target.firmware && !needed => Outcome::Same(v),
         Some(v) if v == target.firmware => Outcome::Failed(Fail::Unchanged(v)),
         Some(v) => Outcome::Updated(v),
     }
@@ -1799,6 +1819,11 @@ mod tests {
         let cache = tmp("unchanged");
         let out = run(job(&cache, Some("1.2.0.0"), None), &Recorder::default());
         assert_eq!(out, Outcome::Failed(Fail::Unchanged("1.2.0.0".into())));
+        // One that had the newest already: nothing went wrong.
+        let mut j = job(&cache, Some("9.0.0.0"), None);
+        j.target.firmware = "9.0.0.0".into();
+        let out = run(j, &Recorder::default());
+        assert_eq!((out.key(), out.message("Mic").as_str()), ("uptodate", "Your Mic has firmware 9.0.0.0, the same as before."));
         fs::remove_dir_all(&cache).unwrap();
     }
 

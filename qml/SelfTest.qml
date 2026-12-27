@@ -3613,6 +3613,32 @@ step("", function () { check("the order is part of what's saved", MixState.snaps
         waitFor("it says that the PC was too busy", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome === "failed" && FirmwareUpdate.message.indexOf("very busy") > 0 },
                 function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
         step("", function () { check("doing it yourself is offered then too", shown(find("fwtrymyself:" + st.fwDev.id))); FirmwareUpdate.dismiss() })
+        step("firmware update: other Beacn gear", function () {
+            FirmwareUpdate.pretend("9.9.9.9", "others")
+            find("fwupdate:" + st.fwDev.id).clicked()
+            check("with other Beacn gear plugged in the consent window doesn't open", !find("firmware:" + st.fwDev.id).consent.opened)
+            check("it says to unplug it before anything is downloaded", !FirmwareUpdate.busy && FirmwareUpdate.outcome === "failed" && FirmwareUpdate.message.indexOf("Unplug your other Beacn gear") === 0, FirmwareUpdate.message)
+            FirmwareUpdate.dismiss()
+        })
+        step("firmware update: the newest already", function () {
+            var panel = find("firmware:" + st.fwDev.id)
+            check("older firmware gets the button, not the words", shown(find("fwupdate:" + st.fwDev.id)) && !shown(find("fwuptodate:" + st.fwDev.id)))
+            panel.device = Object.assign({}, st.fwDev, { upToDate: true, newer: "" })
+            check("the newest firmware says so and shows no button", shown(find("fwuptodate:" + st.fwDev.id)) && !shown(find("fwupdate:" + st.fwDev.id)))
+            FirmwareUpdate.pretend("9.9.9.9", "notnewer")
+            panel.ask()
+            check("checking anyway explains itself first", panel.consent.opened && shown(findIn(panel.consent.contentItem, "fwconsent:uptodate")))
+            panel.consent.understood = true
+            findIn(panel.consent.contentItem, "fwconsent:continue").clicked()
+        })
+        waitFor("firmware that isn't newer isn't written", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome === "notnewer" && FirmwareUpdate.message.indexOf("didn't press Continue") > 0 },
+                function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
+        step("", function () {
+            check("doing it yourself is offered", shown(find("fwtrymyself:" + st.fwDev.id)))
+            FirmwareUpdate.dismiss()
+            var panel = find("firmware:" + st.fwDev.id)
+            panel.device = Qt.binding(function () { return win.devices.find((d) => d.serial === st.simFw) || st.fwDev })
+        })
         step("firmware update: the person's own download", function () {
             FirmwareUpdate.pretend("9.9.9.9", "")
             st.fwOwn = FirmwareUpdate.pretend_installer()

@@ -108,6 +108,8 @@ Flickable {
                                 objectName: "easymix:part:" + index
                                 x: part ? part.x : 0; y: part ? part.y : 0
                                 source: part ? part.url : ""
+                                // (Its own size would shrink on a screen set to 150 % or 200 %.)
+                                width: part ? part.w : 0; height: part ? part.h : 0
                                 cache: false; smooth: true
                             }
                         }
