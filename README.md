@@ -281,8 +281,9 @@ All screenshots are taken in demo mode, with pretend apps and gear.
   which stay put on every page; "Same as the Mixer page" puts them back in
   that page's order. On a Mix, which has no buttons for it, more than four
   channels make pages too: keys such as Ctrl+Alt+1, 2 and 3 turn them from any
-  program (set them beside the channel list on the Devices page or in Simple's
-  "My mixer"), and the screen says for a moment which page it is.
+  program, in the top row or on the number pad (set them beside the channel
+  list on the Devices page or in Simple's "My mixer"), and the screen says for
+  a moment which page it is.
   It works while the window is hidden in the
   tray. When Lantern Audio starts or the device is plugged in, a little lantern
   drops onto the screen, gulps down a flame, lights up and fades into the

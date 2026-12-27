@@ -199,6 +199,19 @@ fn write_own(own: &[Own]) -> String {
     json!(own.iter().map(|k| json!({ "id": k.id, "code": k.code, "held": k.held, "name": k.name })).collect::<Vec<_>>()).to_string()
 }
 
+/// The same digits on the number pad, for the keys that turn a Mix's pages:
+/// "Ctrl+Alt+2" is the 2 people reach for, and to the keyboard those are two
+/// keys. A pad key picked for something itself keeps doing that.
+fn on_pad(own: &[Own]) -> Vec<(String, i32, u32)> {
+    // The keyboard's own numbers, for 1 to 9 and 0: 10 to 19 in the top row.
+    const PAD: [i32; 10] = [87, 88, 89, 83, 84, 85, 79, 80, 81, 90];
+    own.iter()
+        .filter(|k| k.id.contains("page"))
+        .filter_map(|k| Some((k.id.clone(), *PAD.get(usize::try_from(k.code - 10).ok()?)?, k.held)))
+        .filter(|(_, code, held)| !own.iter().any(|o| (o.code, o.held) == (*code, *held)))
+        .collect()
+}
+
 // Qt's numbers for keys (Qt::Key) and for what's held (Qt::KeyboardModifier).
 const SHIFT: u32 = 0x0200_0000;
 const CTRL: u32 = 0x0400_0000;
@@ -316,12 +329,19 @@ impl qobject::ShortcutKeys {
         // SAFETY: main thread, as is everything on this object.
         unsafe { lantern_own_keys_clear() };
         let mut list = Vec::new();
-        for k in read_own(&self.own_json().to_string()) {
+        let own = read_own(&self.own_json().to_string());
+        for k in &own {
             let id = CString::new(k.id.as_str()).unwrap_or_default();
             // SAFETY: main thread; the id is copied, and on_pressed is
             // always there.
             let got = unsafe { lantern_own_keys_add(id.as_ptr(), k.code, k.held, on_pressed) };
             list.push(json!({ "id": k.id, "keys": k.name, "busy": !got }));
+        }
+        // An extra: one that another program has is simply left out.
+        for (id, code, held) in on_pad(&own) {
+            let id = CString::new(id).unwrap_or_default();
+            // SAFETY: as above.
+            unsafe { lantern_own_keys_add(id.as_ptr(), code, held, on_pressed) };
         }
         self.as_mut().set_keys_json(QString::from(&listed(&json!(list).to_string())));
     }
@@ -390,6 +410,18 @@ impl qobject::ShortcutKeys {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn page_keys_work_on_the_number_pad_too() {
+        let own = |id: &str, code, held| Own { id: id.into(), code, held, name: "x".into() };
+        let both = CTRL | ALT;
+        let all = [own("page1", 10, both), own("page2", 11, both), own("nextpage", 19, both), own("mic", 12, both), own("page3", 67, 0)];
+        assert_eq!(on_pad(&all), [("page1".to_string(), 87, both), ("page2".to_string(), 88, both), ("nextpage".to_string(), 90, both)], "digits only, pages only");
+        // One that's picked for something else stays that.
+        assert_eq!(on_pad(&[own("page1", 10, both), own("mic", 87, both)]), []);
+        assert_eq!(on_pad(&[own("page1", 10, both), own("mic", 87, CTRL | SHIFT)]).len(), 1);
+        assert_eq!(on_pad(&[own("page1", 8, 0), own("page2", 20, 0)]), []);
+    }
 
     #[test]
     fn keys_people_type_with_are_left_alone() {
