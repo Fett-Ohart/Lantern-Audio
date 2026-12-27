@@ -22,6 +22,7 @@ Item {
     function near(a, b, by) { return Math.abs(a - b) < (by || 0.011) }
     function ch(i, k) { return MixState.chans.get(i)[k] }
     function mixNow() { return JSON.stringify(MixState.snapshot()) }
+    property var mixKept: ({})         // the knobs before "My mixer" is tried
     // The page that's showing, and a control brought into sight on it.
     function pageNow() { return find(["easysoundpage", "easymicpage", "easypcspage", "easysettingspage", "easymixerpage"][win.easyPage]) }
     function show(it) {
@@ -421,13 +422,22 @@ Item {
         s(() => { win.easyPage = 1; ok("a mixer has its own page", st.shown(find("easynav:4"))); click(find("easynav:4")) })
         wait()
         s(() => {
-            const p = find("easymixerpage"), kept = MixState.deck.slice(), first = MixState.knobs[0], second = MixState.knobs[1], bright = DeviceHub.value("display.brightness")
+            const p = find("easymixerpage"), kept = MixState.deck.slice(), first = MixState.knobs[0], second = MixState.knobs[1]
             ok("it shows the mixer, not the mic", win.easyPage === 4 && p.picked !== null && DeviceHub.current_kind.indexOf("mix") === 0, DeviceHub.current_kind)
             ok("with a live copy of its screen", find("easymix:part:0").source.toString() !== "" && find("easymix:part:0").width > 0)
+            mixKept = { deck: kept, first: first, second: second }
             click(find("easymix:up:" + second)); ok("a knob's lantern moves", MixState.knobs[0] === second && MixState.knobs[1] === first, MixState.knobs)
-            click(find("easymix:down:" + second)); ok("and back", MixState.knobs[0] === first, MixState.knobs)
-            click(find("easymix:on:" + second)); ok("one comes off the knobs", MixState.knobs.indexOf(second) < 0); click(find("easymix:on:" + second)); ok("and on again, as the last", MixState.knobs[MixState.knobs.length - 1] === second)
-            MixState.deck = kept
+        })
+        wait()
+        s(() => { click(find("easymix:down:" + mixKept.second)); ok("and back", MixState.knobs[0] === mixKept.first, MixState.knobs) })
+        wait()
+        s(() => { click(find("easymix:on:" + mixKept.second)); ok("one comes off the knobs", MixState.knobs.indexOf(mixKept.second) < 0, MixState.knobs) })
+        wait()
+        s(() => { const on = find("easymix:on:" + mixKept.second); show(on); click(on); ok("and on again, as the last", MixState.knobs[MixState.knobs.length - 1] === mixKept.second, MixState.knobs) })
+        wait()
+        s(() => {
+            const bright = DeviceHub.value("display.brightness")
+            MixState.deck = mixKept.deck
             const b = find("easymix:display.brightness"); show(b); const y = b.height / 2; drag(b, b.width * 0.8, y, b.width * 0.3, y); ok("how bright its screen is", DeviceHub.value("display.brightness") < 60 && Math.abs(b.value - 0.3) < 0.06, DeviceHub.value("display.brightness"))
             DeviceHub.set_value("display.brightness", bright)
             const dim = find("easymix:display.dim_after"), was = dim.currentIndex; dim.activated(0); ok("when it dims", DeviceHub.value("display.dim_after") === 0 && dim.currentIndex === 0); dim.activated(was)
