@@ -428,7 +428,7 @@ Item {
         step("a Mix's pages", function () {
             var r = findIn(win.contentItem, "remotebridge")
             st.pagesBefore = MixState.snapshot()
-            check("a Mix has pages too", deck().pages === 3 && deck().page === 0 && shown(find("showpage:3")) && shown(find("pagekeys")), JSON.stringify([deck().page, deck().pages]))
+            check("a Mix has pages too", deck().pages === 3 && deck().page === 0 && shown(find("showpage:3")) && shown(find("pagekeys")) && shown(find("pagekeysnone")), JSON.stringify([deck().page, deck().pages]))
             check("a key turns the page", r.act(JSON.stringify({ do: "page", page: 2 })) === "ok Page 2" && JSON.stringify(deck().chans) === JSON.stringify(MixState.knobs.slice(4, 8)) && MixDeck.saying, JSON.stringify(deck().chans))
             check("a page that isn't there changes nothing", r.act(JSON.stringify({ do: "page", page: 7 })).indexOf("no There's no page 7") === 0 && deck().page === 1)
         })

@@ -73,12 +73,17 @@ Column {
             }
         }
     }
+    EasyText {
+        objectName: "pagekeysnone"
+        visible: button.visible; width: parent.width; wrapMode: Text.WordWrap; size: pg.size
+        text: qsTr("No keys turn the page yet. Press this to turn them on, or pick your own below.")
+    }
     EasyButton {
         id: button
         objectName: "pagekeys"
         visible: pg.pages > 1 && pg.none && pg.how !== "on" && !pg.noWay
         enabled: pg.how !== "asking"
-        height: Look.px(38); text: qsTr("Use Ctrl+Alt+1, 2 and 3"); onClicked: pg.suggest()
+        height: Look.px(38); text: qsTr("Turn on Ctrl+Alt+1, 2 and 3"); onClicked: pg.suggest()
     }
     EasyText {
         objectName: "pagekeyswrong"
