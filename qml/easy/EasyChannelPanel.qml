@@ -43,7 +43,7 @@ Popup {
     function rename() { const n = field.text.trim(); if (chan > 1 && n !== "" && n !== mixer.nameOf(chan)) MixState.rename(chan, n) }
     onAboutToHide: rename()
     // Past the next one that shows here.
-    function move(by) { const next = row[at + by]; if (next === undefined) return; moved = by; placed(); if (!MixState.placeChannel(chan, MixState.shown.indexOf(next))) moved = 0 }
+    function move(by) { const next = row[at + by]; if (next === undefined) return; rename(); moved = by; placed(); if (!MixState.placeChannel(chan, MixState.shown.indexOf(next))) moved = 0 }
     // Which way it was just moved: the panel comes back with that button.
     property int moved: 0
     signal placed()

@@ -149,7 +149,8 @@ Item {
         st.shot("easy-own-panel", true)
         s(() => {
             const own = find("easysoundpage").ownPanel
-            inOwn("easychan:later").clicked(); ok("moved with a button", MixState.shown.indexOf(4) > MixState.shown.indexOf(6), MixState.shown)
+            inOwn("easychan:name").text = "Films"
+            inOwn("easychan:later").clicked(); ok("a name typed before moving is kept", ch(4, "name") === "Films", ch(4, "name")); ok("moved with a button", MixState.shown.indexOf(4) > MixState.shown.indexOf(6), MixState.shown)
         })
         wait()
         s(() => {

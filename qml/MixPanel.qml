@@ -188,7 +188,7 @@ Column {
                         KeyDrop { key: "knobs.speed"; width: 160 } }
                 }
                 Toggle { key: "display.meters"; label: qsTr("Show sound levels"); helpName: "mixmeters"
-                    help: qsTr("Small moving meters on the device's screen. The Mic's only moves while the Mixer or Mic page is open here, so your desktop doesn't show the mic as in use all day.") }
+                    help: qsTr("Small moving meters on the device's screen. The Mic's only moves while a page with your mixer or mic is open here, so your desktop doesn't show the mic as in use all day.") }
             }
         }
         Section {

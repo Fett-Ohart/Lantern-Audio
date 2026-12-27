@@ -658,7 +658,7 @@ QtObject {
         fader.start()
         return true
     }
-    function endFade() { fader.stop(); fadeSteps = []; fadeTo = ""; fadeShown = null; fadeDown = 0; fadeDone = 0 }
+    function endFade() { fader.stop(); fadeSteps = []; fadeTo = ""; fadeShown = null; fadeDown = 0; fadeDone = 0; stillOn() }
     // Copy into `goal` whatever is different now from `mark`: a fader to
     // where it was put, one letter of a tick or mute at a time. True if
     // anything was.
@@ -755,6 +755,8 @@ QtObject {
         return m.routes[r].charAt(0) === "1" && !m.streamMuted[1] && !(r === 1 && m.streamMuted[0])
             && [0, 1].every((i) => m.quiet[i].charAt(0) !== "1" && m.quiet[i].charAt(r) !== "1")
     }
+    // (Not half-way through a crossfade, where the old setup's mutes last.)
+    function stillOn() { if (micCameOn && fadeTo === "") { const m = snapshot(); if (![1, 2].some((r) => micOn(m, r))) micCameOn = false } }
     function newSetup(text, before) {
         const o = JSON.parse(before), to = text === "" ? o : JSON.parse(text)
         const done = goToSetup(text, before)
@@ -769,7 +771,7 @@ QtObject {
     property bool ready: false
     property Timer sender: Timer { interval: 150; onTriggered: SoundHub.update_mixer(JSON.stringify(mix.snapshot())) }
     function changed() {
-        if (micCameOn && fadeTo === "") { const m = snapshot(); if (![1, 2].some((r) => micOn(m, r))) micCameOn = false }
+        stillOn()
         if (ready && !sender.running) sender.start()
     }
     property Connections chanWatch: Connections { target: mix.chans; function onDataChanged() { mix.names++; mix.changed() } }

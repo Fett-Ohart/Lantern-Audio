@@ -293,15 +293,16 @@ All screenshots are taken in demo mode, with pretend apps and gear.
   only while Lantern Audio is open.)
 - **Meters** show the real sound in each channel, the mic, Your mix and the
   Stream mix, and the Mic page's light ring preview follows your voice. They
-  only listen while the Mixer or Mic page is on screen, or while a Mix or Mix
-  Create shows them on its own screen (then without the mic, and you can turn
+  only listen while a page that shows them is on screen (Sound and My mic in
+  Simple; Mixer, Mic and the listening test in Advanced) and for a few seconds
+  after, or while a Mix or Mix Create shows them on its own screen (then without the mic, and you can turn
   that off on the Devices page). They only measure how loud the sound is, and
   keep or send nothing. Your desktop may show its "microphone in use" sign while
   they're on screen.
 - **Tray icon** like on Windows: closing or minimizing hides the window to the
   tray, and Quit is in the tray menu. Both can be changed in Settings, and
   Lantern Audio can start in the tray when you log in (off unless you turn it
-  on), so your settings are put back whenever a device is plugged in.
+  on, or say yes to the first question about sound), so your settings are put back whenever a device is plugged in.
 - **Demo mode** (off unless you turn it on in Settings, or start with
   `lantern-audio demo`) fills every screen with pretend devices and moving
   meters, so you can try everything without any hardware.
@@ -486,11 +487,11 @@ Help is welcome, and you don't need Beacn gear for most of it.
 A few ground rules:
 
 - Everything here is GPL-3.0-or-later, and anything you send is under the
-  same licence.
+  same license.
 - No code, artwork, icons, sounds, text or screenshots from Beacn's own apps,
   and nothing taken apart from them.
 - Outside libraries are kept inside this repo (vendored), so builds don't
-  download code. Please add new ones the same way and list their licences in
+  download code. Please add new ones the same way and list their licenses in
   [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - Use made-up names, addresses and codes in tests, examples and bug reports.
 
