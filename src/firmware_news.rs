@@ -32,6 +32,12 @@ pub fn newer_than(kind: DeviceKind, firmware: &str) -> Option<String> {
     (parse_version(firmware)? < new).then(|| new.to_string())
 }
 
+/// Whether this device has the newest firmware known, or a newer one. False
+/// when its version can't be read.
+pub fn up_to_date(kind: DeviceKind, firmware: &str) -> bool {
+    parse_version(firmware).is_some_and(|v| v >= newest(kind))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -42,10 +48,12 @@ mod tests {
             let new = newest(kind).to_string();
             assert_eq!(parse_version(&new), Some(newest(kind)), "{new} reads back");
             assert_eq!(newer_than(kind, &new), None);
+            assert!(up_to_date(kind, &new) && up_to_date(kind, "9.0.0.0") && !up_to_date(kind, "1.0.0.1"));
             assert_eq!(newer_than(kind, "1.0.0.1"), Some(new));
             assert_eq!(newer_than(kind, "9.0.0.0"), None, "newer than this list says nothing");
             for odd in ["", "unknown", "1.2", "1.2.x.4", "99999999999.0.0.0"] {
                 assert_eq!(newer_than(kind, odd), None, "{odd}");
+                assert!(!up_to_date(kind, odd), "{odd}: nobody knows");
             }
         }
         // Compared as numbers, not letters.

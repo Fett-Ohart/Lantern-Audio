@@ -424,7 +424,7 @@ Item {
         s(() => {
             const p = find("easymixerpage"), kept = MixState.deck.slice(), first = MixState.knobs[0], second = MixState.knobs[1]
             ok("it shows the mixer, not the mic", win.easyPage === 4 && p.picked !== null && DeviceHub.current_kind.indexOf("mix") === 0, DeviceHub.current_kind)
-            ok("with a live copy of its screen", find("easymix:part:0").source.toString() !== "" && find("easymix:part:0").width > 0)
+            ok("with a live copy of its screen", find("easymix:part:0").source.toString() !== "" && find("easymix:part:0").width === 200 && find("easymix:part:4").width === 800)
             mixKept = { deck: kept, first: first, second: second }
             click(find("easymix:up:" + second)); ok("a knob's lantern moves", MixState.knobs[0] === second && MixState.knobs[1] === first, MixState.knobs)
         })
