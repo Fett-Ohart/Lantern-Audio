@@ -769,7 +769,7 @@ QtObject {
     property bool ready: false
     property Timer sender: Timer { interval: 150; onTriggered: SoundHub.update_mixer(JSON.stringify(mix.snapshot())) }
     function changed() {
-        if (micCameOn) { const m = snapshot(); if (![1, 2].some((r) => micOn(m, r))) micCameOn = false }
+        if (micCameOn && fadeTo === "") { const m = snapshot(); if (![1, 2].some((r) => micOn(m, r))) micCameOn = false }
         if (ready && !sender.running) sender.start()
     }
     property Connections chanWatch: Connections { target: mix.chans; function onDataChanged() { mix.names++; mix.changed() } }

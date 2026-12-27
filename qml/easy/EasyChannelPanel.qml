@@ -96,6 +96,7 @@ Popup {
                     required property var modelData
                     objectName: "easychan:add:" + modelData.name
                     color: Look.c.panel; icon: "plus"; text: modelData.name
+                    width: Math.min(implicitWidth, parent.width)
                     Accessible.name: qsTr("Add %1").arg(modelData.name)
                     onClicked: p.put(modelData.key, p.chan)
                 }

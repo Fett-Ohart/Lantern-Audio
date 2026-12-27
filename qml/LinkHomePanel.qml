@@ -100,7 +100,8 @@ Panel {
                 label: qsTr("Link with my PCs at home")
                 help: qsTr("Lets this PC find your other PCs with Lantern Audio or the Lantern Link app on your home network, so you can pair them and share sound, your screen and files.")
                 helpName: "livetoggle"
-                checked: home.on
+                // (Also on while it waits for its port, so it can be put off.)
+                checked: home.on || LinkHub.home_wanted && LinkHub.live_port_taken
                 onToggled: (v) => { LinkHub.home_wanted = v; if (v) LinkHub.live_start(); else LinkHub.live_stop() }
             }
             PillButton { objectName: "livefind"; visible: home.on; text: qsTr("Look again"); onClicked: LinkHub.live_find_now() }
@@ -224,13 +225,14 @@ Panel {
                 required property string pid
                 readonly property var p: home.pcs.find((p) => p.id === pid) || ({ id: pid, name: "", short: "", state: "found", code: "", here: false, saved: false, way: "send", mix: "stream", mixName: "", address: "", locked: true, playing: false, theyPlay: false })
                 objectName: "livepc:" + p.name
+                readonly property bool barsShown: p.state === "paired" && p.here && p.way !== "off"
                 inset: true
                 width: body.width
                 height: cardCol.y + cardCol.height + 14
                 Icon { x: 16; y: 16; name: "stream"; width: 24; height: 24; color: card.p.state === "paired" && card.p.here ? home.t.accent : home.t.dim }
                 Column {
                     objectName: "livebars:" + card.p.name
-                    visible: card.p.state === "paired" && card.p.here && card.p.way !== "off"
+                    visible: card.barsShown
                     x: card.width - width - 18; y: 22; spacing: 5
                     readonly property var now: home.bars[card.p.id] || [0, 0]
                     Repeater {
@@ -248,10 +250,10 @@ Panel {
                     x: 52; y: 14; width: card.width - 68; spacing: 8
                     Row {
                         spacing: 10
-                        Txt { text: card.p.name; font.weight: Font.DemiBold; elide: Text.ElideRight; width: Math.min(implicitWidth, 360) }
-                        Txt { text: card.p.short; color: home.t.faint; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
-                        Txt { objectName: "livestate:" + card.p.name; text: home.stateText(card.p); color: home.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
-                        Txt { objectName: "livedelay:" + card.p.name; visible: card.p.state === "paired" && card.p.here && card.p.delayMs > 0; text: qsTr("%1 ms delay").arg(Math.round(card.p.delayMs)); color: home.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+                        Txt { text: card.p.name; font.weight: Font.DemiBold; elide: Text.ElideRight; width: Math.min(implicitWidth, 360, card.barsShown ? Math.max(80, cardCol.width - 236 - shortId.width - stateLine.width - (delayLine.visible ? delayLine.width + 10 : 0)) : 360) }
+                        Txt { id: shortId; text: card.p.short; color: home.t.faint; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+                        Txt { id: stateLine; objectName: "livestate:" + card.p.name; text: home.stateText(card.p); color: home.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+                        Txt { id: delayLine; objectName: "livedelay:" + card.p.name; visible: card.p.state === "paired" && card.p.here && card.p.delayMs > 0; text: qsTr("%1 ms delay").arg(Math.round(card.p.delayMs)); color: home.t.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
                         Txt { objectName: "livecode:" + card.p.name; visible: card.p.state === "showing"; text: card.p.code; font.pixelSize: 20; font.letterSpacing: 3; font.weight: Font.Bold; color: home.t.accent; anchors.verticalCenter: parent.verticalCenter }
                     }
                     LinkFilesPart { objectName: "livefilesin:" + card.p.name; incoming: true; visible: some; peer: card.p; roomW: cardCol.width; dropOn: card }

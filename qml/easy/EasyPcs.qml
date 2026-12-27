@@ -70,7 +70,7 @@ Flickable {
                 EasyText { text: qsTr("Other PCs"); size: 26; font.weight: Font.ExtraBold; Accessible.role: Accessible.Heading; Accessible.name: text }
                 EasyText { width: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim; text: qsTr("Share sound, your screen and files with another PC of yours. No extra cables.") }
             }
-            EasySwitch { id: link; objectName: "easypcs:on"; width: implicitWidth; text: qsTr("Link my PCs"); checked: page.on; onToggled: (v) => page.turn(v) }
+            EasySwitch { id: link; objectName: "easypcs:on"; width: implicitWidth; text: qsTr("Link my PCs"); checked: page.on || (!page.demo && LinkHub.home_wanted && LinkHub.live_port_taken); onToggled: (v) => page.turn(v) }
         }
 
         EasyCard {
@@ -100,7 +100,7 @@ Flickable {
                     EasyText { width: parent.width - Look.px(42); wrapMode: Text.WordWrap; text: how.modelData; anchors.verticalCenter: parent.verticalCenter }
                 }
             }
-            EasyButton { objectName: "easypcs:turnon"; visible: !page.on; kind: "main"; text: qsTr("Link my PCs"); onClicked: page.turn(true) }
+            EasyButton { objectName: "easypcs:turnon"; visible: !link.checked; kind: "main"; text: qsTr("Link my PCs"); onClicked: page.turn(true) }
             EasyButton { objectName: "easypcs:again"; visible: page.on; text: qsTr("Look again"); onClicked: LinkHub.live_find_now() }
         }
 

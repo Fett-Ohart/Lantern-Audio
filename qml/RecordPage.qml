@@ -28,18 +28,22 @@ Flickable {
 
     // Channels muted on the stream or for recordings are silent in their files too, whether
     // this page is showing or not.
-    function mutes() {
+    function mutes(bleep) {
         if (streamMuted()) return 0x3fe
-        let m = SoundHub.bleeping ? 2 : 0
+        if (MixState.isQuiet(0, 3)) return 0x1fe
+        let m = SoundHub.bleeping && bleep !== false ? 2 : 0
         for (let i = 1; i < 9; i++) if (MixState.mutedIn(i, "stream") || MixState.isQuiet(i, 1) || MixState.isQuiet(i, 3)) m |= 1 << i
         return m
     }
     // Everything others hear, muted on Main Out.
     function streamMuted() { return MixState.mutedIn(0, "stream") || MixState.isQuiet(0, 1) }
+    // The picked channels that stay silent, in words.
+    readonly property string silent: { MixState.names; MixState.quiet; const m = quietNow; return picked.filter((x) => x.id > 0 && x.id < 9 && (m >> x.id) & 1).map((x) => x.name).join(", ") }
+    property int quietNow: 0
     // (Also between asking for the replay and its first news, so a mute
     // pressed then reaches it.)
     property bool keeping: false
-    function sendMutes() { allMuted = streamMuted(); if (Recording.recording || Recording.replaying || keeping) Recording.set_mutes(mutes()) }
+    function sendMutes() { allMuted = streamMuted(); quietNow = mutes(false); if (Recording.recording || Recording.replaying || keeping) Recording.set_mutes(mutes()) }
     property bool allMuted: false
     Component.onCompleted: sendMutes()
     Connections { target: MixState.chans; function onDataChanged() { page.sendMutes() } }
@@ -99,7 +103,8 @@ Flickable {
                     objectName: "record:note"
                     visible: text !== ""; width: parent.width; wrapMode: Text.WordWrap; color: page.t.accent
                     text: !page.ready ? "" : page.allMuted ? qsTr("The stream is muted on Main Out, so everything except Your mix is silent in the files and the replay.")
-                        : SoundHub.mic_from === "" ? qsTr("Your Beacn mic isn't plugged in, so it can't be recorded right now.") : ""
+                        : SoundHub.mic_from === "" ? qsTr("Your Beacn mic isn't plugged in, so it can't be recorded right now.")
+                        : page.silent !== "" ? qsTr("Muted on the stream or for recordings, so silent in the files: ") + page.silent : ""
                 }
                 Row {
                     spacing: 14

@@ -1252,7 +1252,7 @@ pub fn load(path: &Path) -> SoundSaved {
     let name = |key: &str| v.get(key).and_then(|v| v.as_str()).filter(|s| pw_config::usable_node_name(s)).map(String::from);
     let mut apps = BTreeMap::new();
     if let Some(o) = v.get("apps").and_then(|v| v.as_object()) {
-        for (k, c) in o.iter().take(200) {
+        for (k, c) in o.iter().take(5000) {
             if let Some(c) = c.as_u64().map(|c| c as usize).filter(|c| (1..CHANNELS.len()).contains(c))
                 && !k.is_empty()
                 && k.chars().count() <= 100

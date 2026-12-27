@@ -28,7 +28,9 @@ Item {
         : SoundHub.state === "starting" || SoundHub.state === "restarting" ? qsTr("Starting the sound…")
         : qsTr("Turn on sound devices in Lantern Audio's Settings")
 
-    // The mic's own mute shows on its column too, and its button takes it off.
+    // The mic's own mute shows on its column too. A button that mutes it for
+    // everyone or for the stream takes it off; one for a single part (my own
+    // ears, chat, recordings) never opens the mic for the others.
     readonly property bool micMuted: !demo && DeviceHub.real_mic_mute === 1
     onMicMutedChanged: later()
     // The mixer as the device shows it (src/mix_surface.rs reads this).
@@ -71,7 +73,7 @@ Item {
                 MixState.setLevel(a.chan, which, Math.round(MixState.chans.get(a.chan)[which] * 100 + a.by) / 100)
             }
             else if (a.do === "mute") {
-                if (a.chan === 1 && micMuted) { if (DeviceHub.mute_mics(0) !== 0 || !MixState.mutedIn(1, "stream")) continue }
+                if (a.chan === 1 && micMuted && a.what < 2) { if (DeviceHub.mute_mics(0) !== 0 || !MixState.mutedIn(1, "stream")) continue }
                 MixState.pressMute(a.chan, a.what)
             }
             else if (a.do === "swap") MixState.swapListening(bridge.demo)

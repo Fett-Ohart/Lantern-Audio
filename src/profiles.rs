@@ -334,8 +334,8 @@ fn read_json(path: &Path) -> Result<Value, &'static str> {
     if meta.len() > MAX_FILE_BYTES {
         return Err(msg::TOO_BIG);
     }
-    let text = std::fs::read_to_string(path).map_err(|_| msg::UNREADABLE)?;
-    serde_json::from_str(&text).map_err(|_| msg::NOT_A_BACKUP)
+    let bytes = std::fs::read(path).map_err(|_| msg::UNREADABLE)?;
+    serde_json::from_slice(&bytes).map_err(|_| msg::NOT_A_BACKUP)
 }
 
 /// Keep a settings file that can't be used beside the new one that will be
@@ -1310,6 +1310,11 @@ mod tests {
         let s = ProfileStore::load(path.clone());
         assert_eq!(s.names(), vec![FIRST_PROFILE]);
         assert_eq!(std::fs::read_to_string(path.with_extension("json.broken")).unwrap(), "{ half a file");
+        // One with bytes that aren't text (a bad disk) as well: what's made
+        // from here on is saved.
+        std::fs::write(&path, [b'{', 0xff, 0xfe]).unwrap();
+        assert!(ProfileStore::load(path.clone()).path.is_some());
+        assert_eq!(std::fs::read(path.with_extension("json.broken-2")).unwrap(), [b'{', 0xff, 0xfe]);
     }
 
     #[test]

@@ -27,14 +27,17 @@ Panel {
 
     // The title wraps before it, and what stands behind it, reach Reset.
     readonly property real titleRoom: Math.max(60, width - 36 - (group !== "" ? resetText.width + 14 : 0) - (onKey !== "" ? sw.width + 10 : 0) - (experimental ? expBox.width + 10 : 0) - (help !== "" ? 28 : 0))
+    // (Asking a wrapped text itself how wide it wants to be goes in a circle.)
+    TextMetrics { id: titleSize; font: titleText.font; text: titleText.text }
+    TextMetrics { id: knownSize; font: knownText.font; text: knownText.text }
     Row {
         id: head
         x: 18; y: 14; spacing: 10
         Toggle { id: sw; visible: sec.onKey !== ""; key: sec.onKey; anchors.verticalCenter: parent.verticalCenter; Accessible.name: sec.title }
         Column {
             anchors.verticalCenter: parent.verticalCenter
-            Txt { width: Math.min(implicitWidth, sec.titleRoom); wrapMode: Text.WordWrap; text: sec.title; font.pixelSize: 16; font.weight: Font.Bold; Accessible.role: Accessible.Heading; Accessible.name: text }
-            Txt { width: Math.min(implicitWidth, sec.titleRoom); wrapMode: Text.WordWrap; visible: sec.known !== ""; text: sec.known; font.pixelSize: 12; color: sec.t.dim }
+            Txt { id: titleText; width: Math.min(Math.ceil(titleSize.advanceWidth) + 1, sec.titleRoom); wrapMode: Text.WordWrap; text: sec.title; font.pixelSize: 16; font.weight: Font.Bold; Accessible.role: Accessible.Heading; Accessible.name: text }
+            Txt { id: knownText; width: Math.min(Math.ceil(knownSize.advanceWidth) + 1, sec.titleRoom); wrapMode: Text.WordWrap; visible: sec.known !== ""; text: sec.known; font.pixelSize: 12; color: sec.t.dim }
         }
         Rectangle {
             id: expBox
