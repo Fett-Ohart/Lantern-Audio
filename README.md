@@ -25,6 +25,8 @@ to turn things up and down, with everything else one press away.
   settings you can keep or undo.
 - **Video and files between your PCs**, next to the sound.
 - **The Beacn Mix is confirmed on a real one**, after the Beacn Mic.
+- **Update your Beacn device's firmware from Linux.** Done for real on a Beacn
+  Mix (see [Firmware updates](#firmware-updates)).
 
 <p align="center">
   <img src="docs/images/screenshots/simple-sound.png" alt="The Simple view: a lantern for every kind of sound, with the apps playing under it" width="85%">
@@ -362,8 +364,12 @@ If anything looks different than it should, it stops before the update, and you
 can press the buttons yourself instead. Nothing is sent to us: there's a report
 you can look through and send if you like.
 
-- **Done for real on a Beacn Mix so far.** On a Mic, Studio or Mix Create
+- **Done for real on a Beacn Mix so far** (December 26, 2026, firmware 1.2.0.83
+  to 1.2.1.84, about two minutes). On a Mic, Studio or Mix Create
   nobody has tried it yet, and Lantern Audio says so first.
+- **It usually takes about 2 minutes,** and the writing itself only a few
+  seconds (measured on a Beacn Mix). The download comes on top, about 410 MB
+  with Beacn's app.
 - **There's no way back to the old firmware,** and an update that goes wrong can
   leave a device without working firmware. Beacn's own app on Windows is the
   way to repair that.
@@ -371,14 +377,16 @@ you can look through and send if you like.
   put back.
 - Beacn's app and its firmware files are never shipped here. The part that runs
   a Mac program on Linux is [Darling](https://www.darlinghq.org), free software,
-  downloaded when you first need it (about 170 MB).
+  downloaded when you need it and
+  deleted afterwards. Its [own release page](https://github.com/Fett-Ohart/Lantern-Audio/releases/tag/helper-1)
+  has the licenses and the source.
 
 ## Known issues
 
 - **Only partly checked on real Beacn gear.** On a real Mic (firmware
   1.2.0.177 and 1.3.2.199) reading, changing and keeping the settings works,
   and so do two of the light styles. On a real
-  Mix (firmware 1.2.0.83) the screen, the knobs and their mutes work. The
+  Mix (firmware 1.2.0.83 and 1.2.1.84) the screen, the knobs and their mutes work. The
   Studio and Mix Create have been tested as simulated devices only.
   Still to check on real gear: everything about the Mix Create's
   knobs, buttons, screen and lights, the headphone "fx" and "Deep bass" settings,

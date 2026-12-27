@@ -292,6 +292,9 @@ impl Seamless {
         let mut updating = false;
         let mut gone: Option<Instant> = None;
         let mut asked = false;
+        // Since when it says that the update is complete. That window stays
+        // for less than a second.
+        let mut complete: Option<Instant> = None;
         // When the person had it try again.
         let mut retried: Option<Instant> = None;
         // Since the last question was answered (or the start), and since the
@@ -397,8 +400,21 @@ impl Seamless {
                     return Ok(DriverEnd::Updated);
                 }
             }
+            // It said so, or the device restarted and its update window closed
+            // without a word of trouble. The firmware is read afterwards.
+            if wrote.is_some()
+                && !self.by_hand
+                && trouble.is_none()
+                && !usb.is_empty()
+                && (complete.is_some_and(|c| c.elapsed() > self.pace.sure)
+                    || gone.is_some_and(|g| g.elapsed() > self.pace.gone) && back.is_some_and(|b| b.elapsed() > self.pace.gone))
+            {
+                self.note(if complete.is_some() { "Beacn's app is done" } else { "the device is back and Beacn's update window is gone" });
+                return Ok(DriverEnd::Updated);
+            }
             if let Some(from) = wrote
                 && trouble.is_none()
+                && complete.is_none()
                 && (gone.is_some_and(|g| g.elapsed() > self.pace.gone)
                     || from.elapsed() > ask && (!updating || gone.is_some() || from.elapsed() > self.pace.very_slow)
                     || !updating && back.is_some_and(|b| b.elapsed() > self.pace.back))
@@ -412,9 +428,6 @@ impl Seamless {
                 // Still seen updating: that alone doesn't take the question back.
                 asked = !updating;
                 ui.asks_done();
-                if !self.by_hand {
-                    ui.showing(true);
-                }
             }
 
             let Some(p) = eye.picture() else {
@@ -437,9 +450,9 @@ impl Seamless {
             let known = if still || wrote.is_some() { *read.get_or_insert_with(|| recognize(&p)) } else { None };
 
             if let Some(from) = wrote {
-                if !self.by_hand && let Some((Window::Done, _)) = known {
-                    self.note("Beacn's app says it's done");
-                    return Ok(DriverEnd::Updated);
+                if !self.by_hand && complete.is_none() && let Some((Window::Done, _)) = known {
+                    self.note("Beacn's app says it's complete");
+                    complete = Some(Instant::now());
                 }
                 if !self.by_hand {
                     let says = match known {
@@ -450,8 +463,8 @@ impl Seamless {
                         _ => None,
                     };
                     match says {
-                        Some(None) => (updating, gone) = (true, None),
-                        Some(_) => (updating, gone) = (false, None),
+                        Some(None) => (updating, gone, complete) = (true, None, None),
+                        Some(_) => (updating, gone, complete) = (false, None, None),
                         None if updating => drop(gone.get_or_insert_with(Instant::now)),
                         None => {}
                     }
@@ -622,6 +635,7 @@ mod tests {
     const NEW: &str = "something new";
     const BUSY: &str = "busy";
     const UPDATING: &str = "updating";
+    const COMPLETE: &str = "complete";
     const FAILED: &str = "failed";
     const RETRY: &str = "ready to retry";
 
@@ -649,6 +663,7 @@ mod tests {
                 p
             }
             UPDATING => drawn(&[Window::Updating], (0, 0)),
+            COMPLETE => drawn(&[Window::Done], (0, 0)),
             FAILED => drawn(&[Window::Failed], (0, 0)),
             RETRY => drawn(&[Window::Retry(DeviceKind::Mix)], (0, 0)),
             OTHER => drawn(&[Window::Firmware(None)], (0, 0)),
@@ -739,6 +754,8 @@ mod tests {
         /// How often they'd like it to try again.
         again: std::sync::atomic::AtomicU32,
         stops: bool,
+        /// What's on USB; one Mix all along if not said.
+        on_usb: Option<fn() -> Vec<u16>>,
     }
     impl Progress for Told {
         fn step(&self, s: Step) {
@@ -820,7 +837,7 @@ mod tests {
         let began = Instant::now();
         let target = crate::fw_update::Target { device_id: "mix".into(), kind: DeviceKind::Mix, serial: "S".into(), firmware: firmware.into() };
         let env = DriverEnv { work: Path::new("/nowhere"), kit: Path::new("/nowhere"), app: Path::new("/nowhere"), target: &target, seen: &There, writing: told.writing.clone() };
-        let mut s = Seamless { pace: QUICK, on_usb: || vec![4], record: None, by_hand: false };
+        let mut s = Seamless { pace: QUICK, on_usb: told.on_usb.unwrap_or(|| vec![4]), record: None, by_hand: false };
         let watched = stage.clone();
         let mut running = move || {
             let mut p = watched.lock().unwrap();
@@ -958,6 +975,35 @@ mod tests {
         let e = play(D, &[(UPDATING, 2500, "end")], &first, OLD, false);
         assert_eq!((e.end, e.asked), (Ok(DriverEnd::Updated), false));
         assert!(e.took > Duration::from_millis(2500));
+    }
+
+    thread_local! {
+        static STARTED: Instant = Instant::now();
+    }
+    /// The device restarts between these many ms after the play began.
+    fn restarts() -> Vec<u16> {
+        let at = STARTED.with(|s| s.elapsed().as_millis());
+        if (3000..3300).contains(&at) { vec![] } else { vec![4] }
+    }
+
+    #[test]
+    fn it_ends_by_itself_when_the_update_is_complete() {
+        let press = [(D, M), (M, F), (F, UPDATING)];
+        let play = |later: &[(&'static str, u64, &'static str)], on_usb: fn() -> Vec<u16>| play_told(D, later, &press, OLD, false, Told { on_usb: Some(on_usb), ..Told::default() });
+        // As the real one did it: nobody is asked and nothing is shown.
+        let e = play(&[(UPDATING, 400, COMPLETE), (COMPLETE, 700, "main window")], || vec![4]);
+        assert_eq!((e.end, e.pressed, e.asked, e.troubles), (Ok(DriverEnd::Updated), vec![D, M, F], false, vec![]));
+        // It goes on with another one after all: not over yet.
+        let e = play(&[(UPDATING, 400, COMPLETE), (COMPLETE, 700, UPDATING), (UPDATING, 1200, "end")], || vec![4]);
+        assert!(e.end == Ok(DriverEnd::Updated) && !e.asked && e.took > Duration::from_millis(1700), "{:?}", e.took);
+    }
+
+    #[test]
+    fn it_ends_by_itself_when_the_device_restarted_and_the_window_is_gone() {
+        let press = [(D, M), (M, F), (F, UPDATING)];
+        STARTED.with(|_| ());
+        let e = play_told(D, &[(UPDATING, 3500, "main window")], &press, OLD, false, Told { on_usb: Some(restarts), ..Told::default() });
+        assert_eq!((e.end, e.pressed, e.asked), (Ok(DriverEnd::Updated), vec![D, M, F], false));
     }
 
     #[test]

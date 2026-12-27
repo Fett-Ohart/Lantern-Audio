@@ -1,10 +1,15 @@
 # Before the first firmware update on real hardware
 
+**Done on December 26, 2026:** the first whole update of a real Beacn Mix went
+through, after six runs with writing locked. What follows is the plan from
+before it, kept for the next kind of device; the parts it calls missing are
+built.
+
 > **Newer than the text below (December 25, 2026):** both points under "Please
 > check these first" are settled in the code: a real update saves the device's
 > settings first, and keeps its log when it fails. There is no copy of the
 > firmware itself, because the real Mic has no standard way to give it back. The
-> backup page and the updater are both switched off in 0.9 and 1.0. Also solved
+> backup page is switched off in 0.9 and 1.0, the updater was only in 0.9. Also solved
 > since then: the computer is kept awake during an update, and closing the
 > window doesn't end one.
 >

@@ -28,7 +28,7 @@ pub enum Window {
     /// After that: it's ready to try again. Pressing starts it once more,
     /// which only the person decides.
     Retry(DeviceKind),
-    /// It says the update is over.
+    /// It says that every update is complete, just before it closes.
     Done,
 }
 
@@ -288,7 +288,7 @@ mod tests {
         }
         assert_eq!(recognize(&both), None, "two at once is no answer");
         for k in KNOWN {
-            assert_eq!(k.areas.len() == 1, matches!(k.window, Window::Updating | Window::Failed), "only those two are never pressed");
+            assert_eq!(k.areas.len() == 1, matches!(k.window, Window::Updating | Window::Failed), "only those two have one place");
         }
     }
 

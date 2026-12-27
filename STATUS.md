@@ -5,7 +5,7 @@ Written December 26, 2026, for 1.0. A short note for picking the work back up. T
 
 **The Beacn Mic and the Beacn Mix are the only devices tried for real so far**
 (December 25 and 26, 2026, one Mic and one Mix on one Linux Mint PC, Mic
-firmware 1.2.0.177 and 1.3.2.199, Mix firmware 1.2.0.83, with the
+firmware 1.2.0.177 and 1.3.2.199, Mix firmware 1.2.0.83 and 1.2.1.84, with the
 `mic-test-6`, 0.9 and 1.0 test builds). Everything not listed under "On
 a real Mic" or "On a real Mix" below passes its tests on simulated devices and a test sound
 system only.
@@ -106,9 +106,11 @@ Still open everywhere:
   backup of it isn't possible. The backup page is left out since 0.9; its code
   is still here.
 - The firmware updater (src/fw_seamless.rs) recognized every window of Beacn's
-  app on a real Mix, up to Continue, with writing locked. A whole update on a
-  real device hasn't been done yet, and it stays switched off until then
-  (`HELPER_KIT` in src/fw_update.rs).
+  app on a real Mix and updated it from 1.2.0.83 to 1.2.1.84 on December 26,
+  2026: 410 pieces in 3.5 seconds, no error, back by itself. Not tried on a
+  Mic, Studio or Mix Create. Its helper is the release `helper-1`
+  (`HELPER_KIT` in src/fw_update.rs), and how to make it is in that release's
+  source file.
 - Not built, because they need real gear to work out: the Studio's knob hold,
   Mic sleep, the Mix Create's monitor knob, and Beacn Headset support.
 - A muted word's bleep can run on for a moment in chat and recordings.
@@ -120,7 +122,7 @@ Still open everywhere:
 
 1. Try this build on the real Mic: unplugging while in use, and sleep.
 2. A longer try of a real Mix: sleep, unplugging in use, holding a knob.
-3. Find out whether Beacn's app sees a real device through the updater's helper.
+3. A firmware update of a real Mic, Studio or Mix Create through Lantern.
 4. Sending files between two real PCs, and video on a real graphics card.
 5. Find someone with a Studio and someone with a Mix Create to test.
 

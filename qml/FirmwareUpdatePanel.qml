@@ -154,7 +154,7 @@ Column {
             }
             Txt {
                 width: parent.width; wrapMode: Text.WordWrap; color: fw.t.dim; font.pixelSize: 12
-                text: qsTr("This is experimental. Unplug your other Beacn gear first, and keep your ") + fw.device.model + qsTr(" plugged in until it's done.")
+                text: (fw.untried ? qsTr("This is experimental.") + " " : "") + qsTr("Unplug your other Beacn gear first, and keep your ") + fw.device.model + qsTr(" plugged in until it's done.")
             }
             Txt {
                 objectName: "fwconsent:untried"
@@ -171,6 +171,11 @@ Column {
                 objectName: "fwconsent:answers"
                 width: parent.width; wrapMode: Text.WordWrap; color: fw.t.dim; font.pixelSize: 12
                 text: qsTr("Beacn's app asks a few things on the way. Lantern Audio answers for you: no to sending reports to Beacn, no to the microphone, and yes to the update. If anything looks different than expected, it stops before the update.")
+            }
+            Txt {
+                objectName: "fwconsent:time"
+                width: parent.width; wrapMode: Text.WordWrap; color: fw.t.dim; font.pixelSize: 12
+                text: qsTr("It usually takes about 2 minutes, and the writing itself only a few seconds (measured on a Beacn Mix). The download comes on top, about %1 MB, and is deleted afterwards.").arg(consent.ownWay ? 160 : 410)
             }
             Txt {
                 objectName: "fwconsent:sound"
@@ -259,7 +264,7 @@ Column {
         visible: fw.running && FirmwareUpdate.asking_done
         width: parent.width; spacing: 6
         Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12
-            text: qsTr("Beacn's app closes its update window when the update is done. Look at it now: is that window gone? If it still says it's updating, leave it alone: stopping now could leave your device without working firmware.") }
+            text: (FirmwareUpdate.by_hand || FirmwareUpdate.showing ? "" : qsTr("Press \"Show what's happening\" and look at Beacn's app.") + " ") + qsTr("It closes its update window when the update is done. Is that window gone? If it still says it's updating, leave it alone: stopping now could leave your device without working firmware.") }
         Row {
             spacing: 8
             PillButton { objectName: "fwitsdone:" + fw.device.id; height: 28; text: qsTr("Yes, it's gone"); onClicked: FirmwareUpdate.its_done() }
