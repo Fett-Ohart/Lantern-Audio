@@ -76,7 +76,7 @@ pub const PACE: Pace = Pace {
     sure: Duration::from_secs(5),
     first: Duration::from_secs(120),
     next: Duration::from_secs(45),
-    again: Duration::from_secs(4),
+    again: Duration::from_secs(20),
     stuck: Duration::from_secs(20),
     back: Duration::from_secs(45),
     slow: Duration::from_secs(180),
@@ -409,7 +409,8 @@ impl Seamless {
                 ask = from.elapsed() + self.pace.slow;
                 back = None;
                 (updating, gone) = (updating && gone.is_none(), None);
-                asked = true;
+                // Still seen updating: that alone doesn't take the question back.
+                asked = !updating;
                 ui.asks_done();
                 if !self.by_hand {
                     ui.showing(true);
@@ -938,5 +939,12 @@ mod tests {
         let e = play(D, &[(UPDATING, 2500, "end")], &first, OLD, false);
         assert_eq!((e.end, e.asked), (Ok(DriverEnd::Updated), false));
         assert!(e.took > Duration::from_millis(2500));
+    }
+
+    #[test]
+    fn a_question_about_a_window_that_hangs_stays() {
+        let e = play(D, &[(UPDATING, 20000, "end")], &[(D, M), (M, F), (F, UPDATING)], OLD, false);
+        assert_eq!((e.end, e.asked, e.troubles), (Ok(DriverEnd::Updated), true, vec![]), "nothing takes the question back");
+        assert!(e.took < Duration::from_secs(15));
     }
 }

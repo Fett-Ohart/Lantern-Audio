@@ -789,7 +789,9 @@ impl qobject::FirmwareUpdate {
         self.rust().seen.lock().unwrap().take_list(&list.to_string());
     }
 
+    /// What was said about the last device is over.
     fn forget_report(mut self: Pin<&mut Self>) {
+        self.as_mut().set_device_serial(QString::default());
         self.as_mut().set_offer_by_hand(false);
         self.as_mut().set_report_folder(QString::default());
     }
