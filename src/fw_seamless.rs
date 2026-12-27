@@ -291,6 +291,9 @@ impl Seamless {
         let mut trouble: Option<Trouble> = None;
         let mut updating = false;
         let mut gone: Option<Instant> = None;
+        let mut asked = false;
+        // When the person had it try again.
+        let mut retried: Option<Instant> = None;
         // Since the last question was answered (or the start), and since the
         // picture last changed.
         let mut since = Instant::now();
@@ -383,8 +386,9 @@ impl Seamless {
                 return Ok(DriverEnd::Updated);
             }
 
-            if wrote.is_some() {
-                if ui.says_done() {
+            if let Some(from) = wrote {
+                // Not while Beacn's app itself says that it's updating.
+                if (!updating || gone.is_some() || from.elapsed() > self.pace.very_slow) && ui.says_done() {
                     self.note("the person says it's done");
                     return Ok(DriverEnd::Updated);
                 }
@@ -405,6 +409,7 @@ impl Seamless {
                 ask = from.elapsed() + self.pace.slow;
                 back = None;
                 (updating, gone) = (updating && gone.is_none(), None);
+                asked = true;
                 ui.asks_done();
                 if !self.by_hand {
                     ui.showing(true);
@@ -439,7 +444,8 @@ impl Seamless {
                     let says = match known {
                         Some((Window::Updating, _)) => Some(None),
                         Some((Window::Failed, _)) => Some(Some(Trouble::Failed)),
-                        Some((Window::Retry(k), _)) if k == kind => Some(Some(Trouble::Ready)),
+                        // Right after pressing it's still there for a moment.
+                        Some((Window::Retry(k), _)) if k == kind && retried.is_none_or(|r| r.elapsed() > self.pace.again) => Some(Some(Trouble::Ready)),
                         _ => None,
                     };
                     match says {
@@ -449,12 +455,13 @@ impl Seamless {
                         None => {}
                     }
                     if let Some(new) = says
-                        && new != trouble
+                        && (new != trouble || asked)
                     {
+                        asked = false;
                         self.note(match new {
                             None => "Beacn's app is updating",
                             Some(Trouble::Failed) => "Beacn's app says the update failed",
-                            Some(Trouble::Ready) => "Beacn's app can try again",
+                            Some(_) => "Beacn's app can try again",
                         });
                         if new == Some(Trouble::Failed) {
                             ui.last_picture(&png(&p));
@@ -462,15 +469,29 @@ impl Seamless {
                         trouble = new;
                         ui.trouble(new);
                     }
+                    // Beacn's app waits, so ending it here stops nothing.
+                    if trouble.is_some() && ui.says_stop() {
+                        self.note("the person stops after it failed");
+                        return Ok(DriverEnd::Updated);
+                    }
                     if trouble == Some(Trouble::Ready)
                         && still
                         && let Some((Window::Retry(k), at)) = known
                         && k == kind
                         && ui.says_again()
                     {
+                        if self.alone(kind).is_err() {
+                            self.note("the person wants to try again, but the device isn't in, or not alone");
+                            ui.trouble(Some(Trouble::Plug));
+                            continue;
+                        }
                         self.note("the person wants to try again: pressing Continue");
+                        // From here on nothing stops it any more.
+                        trouble = None;
+                        ui.trouble(None);
                         eye.press(at.0, at.1);
-                        wrote = Some(Instant::now());
+                        retried = Some(Instant::now());
+                        wrote = retried;
                         ask = self.pace.slow;
                         (left, back) = (false, None);
                         continue;
@@ -723,7 +744,10 @@ mod tests {
             self.asked.store(true, Ordering::SeqCst);
         }
         fn says_done(&self) -> bool {
-            self.says_done && self.asked.load(Ordering::SeqCst) || self.stops && self.troubles.lock().unwrap().last().is_some_and(|t| t.is_some())
+            self.says_done && self.asked.load(Ordering::SeqCst)
+        }
+        fn says_stop(&self) -> bool {
+            self.stops
         }
         fn trouble(&self, what: Option<Trouble>) {
             self.troubles.lock().unwrap().push(what);
@@ -892,6 +916,15 @@ mod tests {
         let press = [first[0], first[1], first[2], (RETRY, UPDATING)];
         let e = play_told(D, &[(UPDATING, 200, FAILED), (FAILED, 200, RETRY), (UPDATING, 600, "end")], &press, OLD, false, again);
         assert_eq!((e.end, e.pressed, e.stray, e.troubles), (Ok(DriverEnd::Updated), vec![D, M, F, RETRY], 0, vec![failed, ready, None]));
+        // Twice asked for is once pressed, also when the window stays for a moment.
+        let twice = Told { again: 5.into(), ..Told::default() };
+        let e = play_told(D, &[(UPDATING, 200, FAILED), (FAILED, 200, RETRY), (RETRY, 900, "end")], &first, OLD, false, twice);
+        assert_eq!(e.pressed.iter().filter(|p| **p == RETRY).count(), 1, "{:?}", e.pressed);
+        // "Stop here" doesn't count once it's trying again.
+        let late = Told { again: 1.into(), stops: true, ..Told::default() };
+        let e = play_told(D, &[(UPDATING, 700, "end")], &first, OLD, false, late);
+        assert_eq!((e.end, e.troubles.len()), (Ok(DriverEnd::Updated), 0));
+        assert!(e.took > Duration::from_millis(700));
     }
 
     #[test]

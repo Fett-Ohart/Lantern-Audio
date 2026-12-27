@@ -50,6 +50,7 @@ fn main() {
                 "qml/SoundOffer.qml",
                 "qml/VoiceCurve.qml",
                 "qml/AppLevel.qml",
+                "qml/AppNews.qml",
                 "qml/ExperimentalPage.qml",
                 "qml/Txt.qml",
                 "qml/Drop.qml",

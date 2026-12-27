@@ -78,6 +78,15 @@ pub mod qobject {
         #[qinvokable]
         fn app_report(self: &Diagnostics, facts: &QString) -> QString;
 
+        /// This version, "1.0.0", with a test build's label.
+        #[qinvokable]
+        fn version(self: &Diagnostics) -> QString;
+
+        /// "Check for updates" (src/app_update.rs): "check", "install", or
+        /// "" to only ask. Answers {step, version, apt} as JSON.
+        #[qinvokable]
+        fn app_update(self: &Diagnostics, what: &QString) -> QString;
+
         /// The label of a test build ("Mic test 1"), or "" for a release.
         #[qinvokable]
         fn build_label(self: &Diagnostics) -> QString;
@@ -115,6 +124,9 @@ pub mod qobject {
 use cxx_qt_lib::QString;
 use std::io::Write;
 
+static PROGRAM: crate::app_update::Program =
+    crate::app_update::Program { package: "lantern-audio", repo: "Fett-Ohart/Lantern-Audio", tag: "v", version: env!("CARGO_PKG_VERSION") };
+
 pub struct DiagnosticsRust {
     fps_meter: bool,
     selftest: bool,
@@ -146,6 +158,27 @@ impl qobject::Diagnostics {
     pub fn app_report(&self, facts: &QString) -> QString {
         let facts = serde_json::from_str(&facts.to_string()).unwrap_or_default();
         QString::from(&crate::app_report::compose(&crate::version_text(), &crate::app_report::Computer::read(), &facts))
+    }
+
+    pub fn version(&self) -> QString {
+        QString::from(&crate::version_text())
+    }
+
+    pub fn app_update(&self, what: &QString) -> QString {
+        use crate::app_update;
+        let what = what.to_string();
+        match what.as_str() {
+            // The self-test never goes online: "pretend 1.0.1".
+            _ if self.selftest => {
+                if let Some(v) = what.strip_prefix("pretend") {
+                    app_update::pretend(&PROGRAM, v.trim());
+                }
+            }
+            "check" => app_update::check(&PROGRAM),
+            "install" => app_update::install(&PROGRAM),
+            _ => {}
+        }
+        QString::from(&app_update::state(&PROGRAM))
     }
 
     pub fn build_label(&self) -> QString {

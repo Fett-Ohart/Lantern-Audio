@@ -23,6 +23,14 @@ Flickable {
     // this page sees.
     // The whole list goes at once, so a device missing from it reads as
     // unplugged.
+    // The device being updated keeps its card while it's off USB for a moment,
+    // or unplugged because Beacn's app asked for it: what to do stands there.
+    property var updated: null
+    readonly property var cards: updated !== null && (FirmwareUpdate.busy || FirmwareUpdate.outcome !== "") && !devices.some((d) => d.serial === updated.serial) ? devices.concat([updated]) : devices
+    Connections {
+        target: FirmwareUpdate
+        function onBusyChanged() { if (FirmwareUpdate.busy) page.updated = page.devices.find((d) => d.serial !== "" && d.serial === FirmwareUpdate.device_serial) || page.updated }
+    }
     onDevicesChanged: FirmwareUpdate.seen_all(devices.filter((d) => d.demo !== true).map((d) => d.serial + "\t" + (d.firmware || "") + "\t" + d.model).join("\n"))
     // A pretend Mix's knob or button was used on this page.
     signal mixInput(string id, bool turn, int index, int value)
@@ -89,7 +97,7 @@ Flickable {
 
     Column {
         id: content
-        visible: page.devices.length > 0
+        visible: page.cards.length > 0
         x: 24; y: 14; spacing: 16; width: page.width - 48
         Item {
             width: parent.width; height: 58
@@ -106,7 +114,7 @@ Flickable {
         Flow {
             width: parent.width; spacing: 16
             Repeater {
-                model: page.devices
+                model: page.cards
                 Panel {
                     id: card
                     required property var modelData
@@ -254,7 +262,7 @@ Flickable {
     }
 
     Column {
-        visible: page.devices.length === 0
+        visible: page.cards.length === 0
         objectName: "nodevices"
         anchors.centerIn: parent; spacing: 14; width: Math.min(page.width - 64, 520)
         Txt { width: parent.width; horizontalAlignment: Text.AlignHCenter; font.pixelSize: 20

@@ -23,6 +23,7 @@ Flickable {
     signal reportAsked()
     signal showTour()
     signal advanced()
+    AppNews { id: news; objectName: "easynews"; seen: page.visible }
 
     readonly property real edge: Look.px(28)
     readonly property real inner: width - 2 * edge
@@ -166,6 +167,11 @@ Flickable {
             }
         }
 
+        EasyCard {
+            width: parent.width; title: "Lantern Audio " + diagnostics.version()
+            EasyText { objectName: "easynews:says"; width: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim; text: news.says }
+            EasyButton { objectName: "easynews:press"; visible: news.button !== ""; enabled: !news.busy; text: news.button; onClicked: news.press() }
+        }
         EasyCard {
             width: parent.width; title: qsTr("Something not right?")
             EasyText { width: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim

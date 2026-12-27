@@ -3589,20 +3589,6 @@ step("", function () { check("the order is part of what's saved", MixState.snaps
             FirmwareUpdate.dismiss()
             check("after OK both are gone", !shown(find("fwreport:" + id)) && !shown(find("fwbyhand:" + id)))
         })
-        step("firmware update: Beacn's app says it failed", function () {
-            FirmwareUpdate.pretend("9.9.9.9", "trouble")
-            st.fwConsentAndGo(st.fwDev.id)
-        })
-        waitFor("it says so and asks to plug it in again", function () { return FirmwareUpdate.trouble === "failed" && shown(find("fwtroubletext:" + st.fwDev.id))
-                  && find("fwtroubletext:" + st.fwDev.id).text.indexOf("plug it in again") > 0 && !shown(find("fwagain:" + st.fwDev.id)) })
-        waitFor("then it offers to try again", function () { return FirmwareUpdate.trouble === "ready" && shown(find("fwagain:" + st.fwDev.id)) && shown(find("fwgiveup:" + st.fwDev.id)) })
-        shot("midnight-firmware-failed")
-        step("firmware update: try again", function () {
-            check("it no longer says that it's updating", !shown(find("fwtext:" + st.fwDev.id)) && !shown(find("fwbar:" + st.fwDev.id)))
-            find("fwagain:" + st.fwDev.id).clicked()
-        })
-        waitFor("trying again works", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome === "updated" && FirmwareUpdate.trouble === "" },
-                function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
         step("firmware update: the person's own download", function () {
             FirmwareUpdate.pretend("9.9.9.9", "")
             st.fwOwn = FirmwareUpdate.pretend_installer()
@@ -3632,8 +3618,30 @@ step("", function () { check("the order is part of what's saved", MixState.snaps
         step("firmware update: finished", function () {
             check("the file is gone, as it said", !FirmwareUpdate.pretend_exists(st.fwOwn))
             FirmwareUpdate.dismiss()
-            pageItem(1).firmwareUpdate = FirmwareUpdate.offered()
+        })
+        step("firmware update: Beacn's app says it failed", function () {
+            FirmwareUpdate.pretend("9.9.9.9", "trouble")
+            st.fwConsentAndGo(st.fwDev.id)
+        })
+        waitFor("it says so and asks to plug it in again", function () { return FirmwareUpdate.trouble === "failed" && shown(find("fwtroubletext:" + st.fwDev.id))
+                  && find("fwtroubletext:" + st.fwDev.id).text.indexOf("plug it in again") > 0 && !shown(find("fwagain:" + st.fwDev.id)) })
+        waitFor("then it offers to try again", function () { return FirmwareUpdate.trouble === "ready" && shown(find("fwagain:" + st.fwDev.id)) && shown(find("fwgiveup:" + st.fwDev.id)) })
+        shot("midnight-firmware-failed")
+        step("firmware update: unplugged, as asked", function () {
             check("the Mic can be unplugged", DeviceHub.sim_unplug(st.simFw))
+        })
+        waitFor("its card stays, with what to do", function () { return !win.devices.some((d) => d.serial === st.simFw) && shown(find("fwtroubletext:" + st.fwDev.id)) && shown(find("fwagain:" + st.fwDev.id)) })
+        step("firmware update: try again", function () {
+            check("it no longer says that it's updating", !shown(find("fwtext:" + st.fwDev.id)) && !shown(find("fwbar:" + st.fwDev.id)))
+            find("fwagain:" + st.fwDev.id).clicked()
+        })
+        waitFor("trying again works", function () { return !FirmwareUpdate.busy && FirmwareUpdate.outcome === "updated" && FirmwareUpdate.trouble === "" },
+                function () { return FirmwareUpdate.outcome + " " + FirmwareUpdate.message })
+        step("firmware update: over", function () {
+            check("how it ended still shows without the Mic", shown(find("fwmessage:" + st.fwDev.id)))
+            FirmwareUpdate.dismiss()
+            check("then its card goes", find("fwmessage:" + st.fwDev.id) === null || !shown(find("fwmessage:" + st.fwDev.id)))
+            pageItem(1).firmwareUpdate = FirmwareUpdate.offered()
             st.simMic = DeviceHub.sim_plug("mic:busy")
         })
         // ---- The welcome tour, and a bug report for the whole app -------
@@ -3664,6 +3672,20 @@ step("", function () { check("the order is part of what's saved", MixState.snaps
             check("and closes it for good", !shown(find("tour")) && settings.welcome_done)
         })
         wait()
+        step("check for updates", function () {
+            win.page = 6
+            check("Settings shows the version", diagnostics.version().indexOf("1.") === 0 && shown(find("appnews:says")))
+            diagnostics.app_update("pretend 99.0.0"); find("appnews").look()
+            check("a newer version is offered", find("appnews:says").text.indexOf("99.0.0") > 0 && (find("appnews").s.apt || find("appnews:press").text === "Open the download page"), find("appnews:says").text)
+            if (!find("appnews").s.apt) {
+                find("appnews:press").clicked()
+                check("the button opens the download page", find("appnews").openedLink.indexOf("/Lantern-Audio/releases/latest") > 0)
+            }
+            diagnostics.app_update("pretend 0.0.1"); find("appnews").look()
+            check("nothing newer says so", find("appnews:says").text === "You have the newest version.")
+            diagnostics.app_update("pretend"); find("appnews").look()
+            check("no answer says so", find("appnews:says").text.indexOf("Couldn't check") === 0 && find("appnews:press").text === "Check for updates")
+        })
         step("a bug report", function () {
             check("seeing the tour is saved", JSON.parse(diagnostics.saved_settings()).welcome_done === true)
             win.page = 6

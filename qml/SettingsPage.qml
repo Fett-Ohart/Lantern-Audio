@@ -367,6 +367,12 @@ Flickable {
                 PillButton { objectName: "settings:light"; text: qsTr("Pick the light's color"); onClicked: page.openLight() }
             }
             Card {
+                title: "Lantern Audio " + diagnostics.version(); span: 2
+                AppNews { id: news; objectName: "appnews"; seen: page.visible }
+                Txt { objectName: "appnews:says"; width: parent.width; wrapMode: Text.WordWrap; color: page.t.dim; text: news.says }
+                PillButton { objectName: "appnews:press"; visible: news.button !== ""; enabled: !news.busy; text: news.button; onClicked: news.press() }
+            }
+            Card {
                 title: qsTr("Something not right?"); span: 2
                 Txt { width: parent.width; wrapMode: Text.WordWrap; color: page.t.dim
                     text: qsTr("Something not working? Make a report, copy it, and paste it on the bug page. It lists your versions, your gear and which switches are on. Nothing is sent by itself, and you see all of it first.") }

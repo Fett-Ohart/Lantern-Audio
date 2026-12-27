@@ -14,7 +14,7 @@ Column {
     id: fw
     required property var device
     readonly property var t: Theme.c
-    readonly property bool mine: FirmwareUpdate.device_id === device.id
+    readonly property bool mine: FirmwareUpdate.device_id === device.id || (device.serial !== "" && FirmwareUpdate.device_serial === device.serial)
     readonly property bool running: FirmwareUpdate.busy && mine
     readonly property bool done: !FirmwareUpdate.busy && mine && FirmwareUpdate.outcome !== ""
     objectName: "firmware:" + device.id
@@ -226,7 +226,7 @@ Column {
     Txt {
         objectName: "fwtext:" + fw.device.id
         visible: fw.running && FirmwareUpdate.trouble === ""
-        text: FirmwareUpdate.by_hand && (FirmwareUpdate.step === "start" || FirmwareUpdate.step === "update") ? qsTr("Beacn's app opens in its own window. Use the mouse there: No Thanks, then the X, then Continue. From your first press on, keep everything plugged in. When Beacn's app says it's done, close its window.") : FirmwareUpdate.text
+        text: FirmwareUpdate.by_hand && (FirmwareUpdate.step === "start" || FirmwareUpdate.step === "update") ? qsTr("Beacn's app opens in its own window. Use the mouse there: No Thanks, then the X, then Continue. From your first press on, keep everything plugged in. When the box about the update has gone, it's done: then close the window.") : FirmwareUpdate.text
         color: fw.t.dim; font.pixelSize: 12; width: parent.width; wrapMode: Text.WordWrap
     }
     PillButton {
@@ -242,13 +242,15 @@ Column {
         visible: fw.running && FirmwareUpdate.trouble !== ""
         width: parent.width; spacing: 6
         Txt { objectName: "fwtroubletext:" + fw.device.id; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12
-            text: FirmwareUpdate.trouble === "ready"
+            text: FirmwareUpdate.trouble === "plug"
+                  ? qsTr("Plug in your %1, and no other Beacn gear. Then press Try again.").arg(fw.device.model)
+                  : FirmwareUpdate.trouble === "ready"
                   ? qsTr("Beacn's app says the update didn't work, and is ready to try again.")
                   : qsTr("Beacn's app says the update didn't work. Unplug your %1, wait a few seconds and plug it in again. Keep Lantern Audio open.").arg(fw.device.model) }
         Row {
             spacing: 8
-            PillButton { objectName: "fwagain:" + fw.device.id; height: 28; primary: true; visible: FirmwareUpdate.trouble === "ready"; text: qsTr("Try again"); onClicked: FirmwareUpdate.try_again() }
-            PillButton { objectName: "fwgiveup:" + fw.device.id; height: 28; text: qsTr("Stop here"); onClicked: FirmwareUpdate.its_done() }
+            PillButton { objectName: "fwagain:" + fw.device.id; height: 28; primary: true; visible: FirmwareUpdate.trouble !== "failed"; text: qsTr("Try again"); onClicked: FirmwareUpdate.try_again() }
+            PillButton { objectName: "fwgiveup:" + fw.device.id; height: 28; text: qsTr("Stop here"); onClicked: FirmwareUpdate.stop_here() }
         }
     }
     // By hand only the person can tell that it's over.
@@ -257,11 +259,11 @@ Column {
         visible: fw.running && FirmwareUpdate.asking_done
         width: parent.width; spacing: 6
         Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12
-            text: qsTr("Does Beacn's app say that the update is done? If it's still working, leave it alone: stopping now could leave your device without working firmware.") }
+            text: qsTr("Beacn's app closes its update window when the update is done. Look at it now: is that window gone? If it still says it's updating, leave it alone: stopping now could leave your device without working firmware.") }
         Row {
             spacing: 8
-            PillButton { objectName: "fwitsdone:" + fw.device.id; height: 28; text: qsTr("Yes, it says it's done"); onClicked: FirmwareUpdate.its_done() }
-            PillButton { objectName: "fwnotyet:" + fw.device.id; height: 28; primary: true; text: qsTr("Not yet"); onClicked: FirmwareUpdate.not_yet() }
+            PillButton { objectName: "fwitsdone:" + fw.device.id; height: 28; text: qsTr("Yes, it's gone"); onClicked: FirmwareUpdate.its_done() }
+            PillButton { objectName: "fwnotyet:" + fw.device.id; height: 28; primary: true; text: qsTr("No, still updating"); onClicked: FirmwareUpdate.not_yet() }
         }
     }
     Txt {

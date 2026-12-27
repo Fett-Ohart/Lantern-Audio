@@ -13,6 +13,7 @@ mod app_instance;
 mod app_report;
 mod app_settings;
 mod app_sort;
+mod app_update;
 mod autostart;
 mod beacn_model;
 mod before_update;

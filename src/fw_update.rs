@@ -656,6 +656,8 @@ pub enum Trouble {
     Failed,
     /// It can try again.
     Ready,
+    /// It could, but the device isn't in, or not alone.
+    Plug,
 }
 
 impl Trouble {
@@ -663,6 +665,7 @@ impl Trouble {
         match self {
             Trouble::Failed => "failed",
             Trouble::Ready => "ready",
+            Trouble::Plug => "plug",
         }
     }
 }
@@ -690,7 +693,12 @@ pub trait Progress {
         false
     }
     /// Beacn's app says the update failed, or None again once it goes on.
+    /// Either way, questions and answers from before don't count any more.
     fn trouble(&self, _what: Option<Trouble>) {}
+    /// After it failed, the person wants to stop there.
+    fn says_stop(&self) -> bool {
+        false
+    }
     /// The person wants it to try again. True once for each time they say so.
     fn says_again(&self) -> bool {
         false
@@ -737,7 +745,7 @@ impl Driver for PretendDriver {
             std::thread::sleep(self.step_time * 5);
             ui.trouble(Some(Trouble::Ready));
             while !ui.says_again() {
-                if ui.says_done() {
+                if ui.says_stop() {
                     return Ok(DriverEnd::Updated);
                 }
                 std::thread::sleep(Duration::from_millis(20));
@@ -831,6 +839,9 @@ impl Progress for Watch<'_> {
     }
     fn says_again(&self) -> bool {
         self.ui.says_again()
+    }
+    fn says_stop(&self) -> bool {
+        self.ui.says_stop()
     }
     fn last_picture(&self, png: &[u8]) {
         self.ui.last_picture(png);
