@@ -432,6 +432,7 @@ Item {
             check("a key turns the page", r.act(JSON.stringify({ do: "page", page: 2 })) === "ok Page 2" && JSON.stringify(deck().chans) === JSON.stringify(MixState.knobs.slice(4, 8)) && MixDeck.saying, JSON.stringify(deck().chans))
             check("a page that isn't there changes nothing", r.act(JSON.stringify({ do: "page", page: 7 })).indexOf("no There's no page 7") === 0 && deck().page === 1)
         })
+        shot("only-mix-second-page")
         waitFor("its screen shows the next four", function () { return [0, 1, 2, 3].every((k) => closeTo(simState().bands[k], chanColor(MixState.knobs[4 + k]))) }, function () { return JSON.stringify(simState().bands) })
         step("", function () { st.levelBefore = MixState.chans.get(MixState.knobs[5]).you; st.levelOther = MixState.chans.get(MixState.knobs[1]).you; mixIn(true, 1, -3) })
         waitFor("and its knobs turn only those", function () { return near(MixState.chans.get(MixState.knobs[5]).you, Math.round(st.levelBefore * 100 - 3) / 100) && near(MixState.chans.get(MixState.knobs[1]).you, st.levelOther) })
