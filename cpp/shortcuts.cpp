@@ -298,6 +298,10 @@ void lantern_keys_start(const char* const* ids, const char* const* about, int co
     g_keys.clear();
     for (int i = 0; i < count; i++)
         g_keys.append({ QString::fromUtf8(ids[i]), { { QStringLiteral("description"), QString::fromUtf8(about[i]) } } });
+    // Only a suggestion: the person still picks, in the desktop's own window.
+    for (PortalKey& k : g_keys)
+        if (k.id.size() == 5 && k.id.startsWith(QLatin1String("page")))
+            k.about.insert(QStringLiteral("preferred_trigger"), QStringLiteral("CTRL+ALT+") + k.id.back());
     if (!g_portal)
         g_portal = new ShortcutPortal(qApp);
     g_portal->start();

@@ -174,6 +174,15 @@ void drawFoot(QPainter& g, const QJsonObject& o, const Palette& p)
         line(g, font(p, 18, QFont::DemiBold), p.accent2, QRectF(20, 10, 760, 44), Qt::AlignHCenter, note);
         return;
     }
+    // The page just turned to, for a moment.
+    const QString say = o.value(QLatin1String("say")).toString();
+    if (!say.isEmpty()) {
+        const QFont f = font(p, 22, QFont::Bold);
+        const double w = qMin(760.0, QFontMetricsF(f).horizontalAdvance(say) + 60);
+        pill(g, QRectF(400 - w / 2, 10, w, 44), p.accent, QColor());
+        line(g, f, ink(p.accent), QRectF(420 - w / 2, 10, w - 40, 44), Qt::AlignHCenter, say);
+        return;
+    }
     line(g, font(p, 18, QFont::Medium), p.dim, QRectF(20, 10, 300, 44), Qt::AlignLeft, left);
     if (pages > 1) {
         const double start = 400 - (pages - 1) * 11.0;

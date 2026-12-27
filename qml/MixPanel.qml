@@ -71,7 +71,7 @@ Column {
             title: qsTr("Its screen now")
             help: panel.create
                 ? qsTr("A live copy of the device's screen. Turn a knob for volume. Press it to mute, or hold it for half a second to swap your two listening devices. The button under each knob mutes too. The mix button switches between turning Your mix and the Stream mix, and the half-moon buttons go to the next four channels.")
-                : qsTr("A live copy of the device's screen. Turn a knob for volume. Press it to mute, or hold it for half a second to swap your two listening devices. A Mix has four knobs, so it shows the first four channels in the list.")
+                : qsTr("A live copy of the device's screen. Turn a knob for volume. Press it to mute, or hold it for half a second to swap your two listening devices. A Mix has four knobs, so it shows four channels at a time. More of them make pages: a shortcut key turns them, see Channels on the knobs.")
             Column {
                 spacing: 8
                 Rectangle {
@@ -138,7 +138,7 @@ Column {
         // ---- Which channels are on the knobs ----------------------------
         Section {
             title: qsTr("Channels on the knobs")
-            help: qsTr("Tick the channels you want on the knobs and put them in order. Four fit at a time") + (panel.create ? qsTr("; the half-moon buttons go to the next four") : "") + qsTr(". A locked channel keeps its knob on every page (three at most). Main Out can have a knob too: it turns Main Out in the mix the device is showing") + (panel.create ? qsTr(", Your mix or the Stream mix, and both while its two faders are linked.") : qsTr(", Your mix."))
+            help: qsTr("Tick the channels you want on the knobs and put them in order. Four fit at a time") + (panel.create ? qsTr("; the half-moon buttons go to the next four") : qsTr("; a key or the numbers below go to the others")) + qsTr(". A locked channel keeps its knob on every page (three at most). Main Out can have a knob too: it turns Main Out in the mix the device is showing") + (panel.create ? qsTr(", Your mix or the Stream mix, and both while its two faders are linked.") : qsTr(", Your mix."))
             Column {
                 spacing: 4
                 Repeater {
@@ -159,7 +159,7 @@ Column {
                         Small { text: "↑"; name: qsTr("Move %1 up").arg(deckName.text); objectName: "deckup:" + deckRow.modelData; enabled: deckRow.on && deckRow.index > 0; onClicked: MixState.moveOnDeck(deckRow.modelData, -1) }
                         Small { text: "↓"; name: qsTr("Move %1 down").arg(deckName.text); objectName: "deckdown:" + deckRow.modelData; enabled: deckRow.on && deckRow.index + 1 < MixState.knobs.length; onClicked: MixState.moveOnDeck(deckRow.modelData, 1) }
                         Small {
-                            visible: panel.create
+                            visible: panel.create || deckRow.locked || MixState.knobs.length > 4
                             name: (deckRow.locked ? qsTr("Unlock ") : qsTr("Lock ")) + deckName.text; objectName: "decklock:" + deckRow.modelData
                             enabled: deckRow.on && (deckRow.locked || MixState.lockedCount < MixState.maxLocked)
                             onClicked: MixState.setDeckLock(deckRow.modelData, !deckRow.locked)
@@ -169,6 +169,7 @@ Column {
                 }
                 Item { width: 1; height: 4 }
                 PillButton { objectName: "deckrow"; enabled: !MixState.deckAsRow; text: qsTr("Same as the Mixer page"); onClicked: MixState.followRow() }
+                PageKeys { width: 340; device: panel.id; deck: panel.deck; create: panel.create }
             }
         }
     }

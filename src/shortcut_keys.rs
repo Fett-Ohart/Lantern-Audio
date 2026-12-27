@@ -89,6 +89,7 @@ const LISTENING: &str = "Mic and listening";
 const CHANNELS: &str = "Mixer channels";
 const PROFILES: &str = "Profiles";
 const SOUNDS: &str = "Sound buttons";
+const PAGES: &str = "Mix and Mix Create";
 const MIX_CREATE: &str = "Mix Create";
 const LINK: &str = "Lantern Link";
 
@@ -134,6 +135,10 @@ pub fn keys() -> &'static [Key] {
             key("sound3", "Press sound button 3", SOUNDS, &["sound", "3"]),
             key("sound4", "Press sound button 4", SOUNDS, &["sound", "4"]),
             key("replay", "Save the instant replay", SOUNDS, &["replay"]),
+            key("page1", "Knobs: the first four channels", PAGES, &["page", "1"]),
+            key("page2", "Knobs: the second four channels", PAGES, &["page", "2"]),
+            key("page3", "Knobs: the third four channels", PAGES, &["page", "3"]),
+            key("nextpage", "Knobs: the next four channels", PAGES, &["page", "next"]),
             key("view", "Switch the knobs between Your mix and the Stream mix", MIX_CREATE, &["view", "toggle"]),
             key("linksend", "Mute or unmute what this PC sends to your other PCs", LINK, &["link", "toggle", "send"]),
             key("linkreceive", "Mute or unmute what this PC plays from your other PCs", LINK, &["link", "toggle", "receive"]),
@@ -425,6 +430,8 @@ mod tests {
         assert!(act_for("mute9").is_none());
         assert_eq!(act_for("profile2").unwrap(), json!({ "do": "profileat", "place": 2 }));
         assert_eq!(act_for("nextprofile").unwrap(), json!({ "do": "nextprofile" }));
+        assert_eq!(act_for("page3").unwrap(), json!({ "do": "page", "page": 3 }));
+        assert_eq!(act_for("nextpage").unwrap()["page"], 0);
         assert_eq!(act_for("view").unwrap(), json!({ "do": "view", "how": "toggle" }));
         assert_eq!(act_for("linksend").unwrap(), json!({ "do": "link", "how": "toggle", "way": "send" }));
         assert_eq!(act_for("linkreceive").unwrap()["way"], "receive");

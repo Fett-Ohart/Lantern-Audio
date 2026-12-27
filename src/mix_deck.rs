@@ -25,6 +25,9 @@ pub mod qobject {
         #[qproperty(i32, revision)]
         /// A knob is pushed in: call `tick` often so a hold is noticed.
         #[qproperty(bool, holding)]
+        /// A screen says something for a moment: call `tick` now and then
+        /// until it's gone.
+        #[qproperty(bool, saying)]
         /// A plugged-in device shows level meters.
         #[qproperty(bool, wants_levels)]
         type MixDeck = super::MixDeckRust;
@@ -47,7 +50,13 @@ pub mod qobject {
         #[qinvokable]
         fn input(self: Pin<&mut MixDeck>, id: &QString, turn: bool, index: i32, value: i32) -> QString;
 
-        /// Time passed while `holding`. Answers like `input`.
+        /// Turn a device's knobs to another page of four channels (from 1),
+        /// or the next one (0), and say so on its screen. Gives the page it
+        /// shows now, or 0 when there's no such page or device.
+        #[qinvokable]
+        fn show_page(self: Pin<&mut MixDeck>, id: &QString, page: i32) -> i32;
+
+        /// Time passed while `holding` or `saying`. Answers like `input`.
         #[qinvokable]
         fn tick(self: Pin<&mut MixDeck>) -> QString;
 
@@ -61,7 +70,7 @@ pub mod qobject {
 
 use crate::device_api::DeviceKind;
 use crate::mix_link::{self, Look, MixInput, Picture};
-use crate::mix_surface::{Act, Mixer, PARTS, Settings, Surface, part_at};
+use crate::mix_surface::{Act, Mixer, PARTS, Settings, Surface, Turn, part_at};
 use core::pin::Pin;
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::QString;
@@ -92,6 +101,7 @@ struct Deck {
 pub struct MixDeckRust {
     revision: i32,
     holding: bool,
+    saying: bool,
     wants_levels: bool,
     mixer: Mixer,
     levels: Vec<f64>,
@@ -199,7 +209,9 @@ impl qobject::MixDeck {
             changed |= deck.refresh(id, &me.mixer, &me.levels);
         }
         let holding = me.decks.values().any(|d| d.surface.holding());
+        let saying = me.decks.values().any(|d| d.surface.saying());
         self.as_mut().set_holding(holding);
+        self.as_mut().set_saying(saying);
         if changed {
             let r = *self.revision();
             self.as_mut().set_revision(r.wrapping_add(1));
@@ -269,6 +281,23 @@ impl qobject::MixDeck {
         let acts = deck.surface.input(i, Instant::now(), &me.mixer);
         self.refresh();
         acts_json(&acts)
+    }
+
+    pub fn show_page(mut self: Pin<&mut Self>, id: &QString, page: i32) -> i32 {
+        let turn = match usize::try_from(page) {
+            Ok(0) => Turn::Next,
+            Ok(p) => Turn::To(p - 1),
+            Err(_) => return 0,
+        };
+        let id = id.to_string();
+        let me = self.as_mut().rs();
+        let Some(deck) = me.decks.get_mut(&id) else { return 0 };
+        let now = deck.surface.turn_to(turn, Instant::now(), &me.mixer);
+        if let Some(out) = mix_link::out(&id) {
+            out.wake_screen();
+        }
+        self.refresh();
+        now.map_or(0, |p| p as i32 + 1)
     }
 
     pub fn tick(mut self: Pin<&mut Self>) -> QString {
