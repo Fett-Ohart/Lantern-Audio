@@ -461,6 +461,29 @@ sudo apt-get update
 sudo apt-get install lantern-audio
 ```
 
+**Arch Linux** (not SteamOS: take the AppImage there). There's no ready-made
+package yet, so your PC builds one from the newest published version. That took
+about 15 minutes on a PC with 4 processor cores. Copy this into a terminal, as
+yourself and not as root:
+
+```
+sudo pacman -Syu --needed base-devel
+mkdir -p ~/lantern-audio
+cd ~/lantern-audio
+curl -fLO https://raw.githubusercontent.com/Fett-Ohart/Lantern-Audio/main/packaging/arch/PKGBUILD
+curl -fLO https://raw.githubusercontent.com/Fett-Ohart/Lantern-Audio/main/packaging/arch/lantern-audio.install
+makepkg -sic
+```
+
+It asks for your password for the parts the build needs, and again at the end
+to install Lantern Audio. Then it's in your app menu. If your Beacn gear was
+plugged in already, unplug it and plug it back in once.
+
+- **Update:** quit Lantern Audio from its tray icon and run the same lines again.
+  `pacman -Syu` alone doesn't bring new versions of it.
+- **Remove:** `sudo pacman -R lantern-audio`. That also puts your computer's sound
+  back as it was before.
+
 **The AppImage** (SteamOS and most other desktops): download the file, then
 right-click it and choose Properties. Under Permissions, tick "Allow
 executing file as program" (in KDE and on SteamOS it's called "Is

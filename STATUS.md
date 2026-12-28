@@ -1,6 +1,6 @@
 # Where Lantern Audio stands
 
-Written December 26, 2026, for 1.0. A short note for picking the work back up. The
+Written December 28, 2026, for 1.0.2. A short note for picking the work back up. The
 [README](README.md) has the full picture.
 
 **The Beacn Mic and the Beacn Mix are the only devices tried for real so far**
@@ -15,12 +15,14 @@ system only.
 | Branch | What it is |
 | --- | --- |
 | `main` | **Start here.** Everything joined together. |
-| `next-build` | Joined into `main`. Can be deleted. |
-| `mic-test-6` | `main` as of December 24 plus sound safety fixes and the pairing fix. The build for the first test with a real Mic. All its fixes are in `main` too. |
+| `release` | A push here makes the draft of a download. |
+| `helper-1-files` | The parts and the source of the updater's helper, which is the release `helper-1`. |
 | `temp-usb-test-kit` | A kit for the firmware updater's USB tests. Kept to look at later, not to be merged. |
 
-`mic-test-4` is already merged into `main`. It, `downloads-temp` and
-`release-setup` are leftovers that can be deleted.
+All others are leftovers that can be deleted: `next-build`, `mic-test-4` and the
+`claude/` branches are merged, the fixes of `mic-test-6` are in `main` too,
+`downloads-temp` holds the published 0.1.0 and `release-setup` first tries of the
+release build.
 
 ## What works
 
@@ -82,7 +84,7 @@ On simulated devices:
 
 ## What's broken or not finished
 
-In the v0.1.1-early download, fixed on `main` (v0.1.0-early has these too, and
+In the v0.1.1-early download, fixed since 1.0 (v0.1.0-early has these too, and
 in that one switching the channels on can stop all sound: update it):
 
 - With a lot going on in the sound system, moving a program to a channel can
@@ -91,14 +93,12 @@ in that one switching the channels on can stop all sound: update it):
   Your voice stays live. Mute the Mic channel on the Mixer page instead.
 - **A bug report's log can show your PC's user name.** Look through it before
   you post it.
-- **Pairing in Lantern Link is weaker than it should be.** Until a new download
-  is out, only pair PCs on a home network where you trust everyone.
+- **Pairing in Lantern Link is weaker than it should be.** With that version,
+  only pair PCs on a home network where you trust everyone.
 - The sound can come back too suddenly after a device is plugged back in. Keep
   headphones off your ears for that.
 - If the device you listen on is unplugged, the sound can play on another output
   for a few seconds.
-
-`mic-test-6` has the fixes for all of these except the first two.
 
 Still open everywhere:
 
@@ -120,7 +120,8 @@ Still open everywhere:
 
 ## What's next
 
-1. Try this build on the real Mic: unplugging while in use, and sleep.
+1. Try 1.0.2 on the real Mic: "Hear yourself" at the Mic slider's volume, the
+   light when muted, unplugging while in use, and sleep.
 2. A longer try of a real Mix: sleep, unplugging in use, holding a knob.
 3. A firmware update of a real Mic, Studio or Mix Create through Lantern.
 4. Sending files between two real PCs, and video on a real graphics card.

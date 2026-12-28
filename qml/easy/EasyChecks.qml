@@ -34,7 +34,10 @@ Item {
         }
     }
     function drag(it, x1, y1, x2, y2) { show(it); const a = it.mapToItem(null, x1, y1), b = it.mapToItem(null, x2, y2); d.drag(a.x, a.y, b.x, b.y, 8) }
-    function click(it) { show(it); const a = it.mapToItem(null, it.width / 2, it.height / 2); d.drag(a.x, a.y, a.x, a.y, 1) }
+    // What has just appeared gets its place only with the next frame in newer
+    // versions of Qt (seen with 6.12), so rows and columns are laid out first.
+    function click(it) { for (let p = it.parent; p; p = p.parent) if (typeof p.forceLayout === "function") p.forceLayout()
+        show(it); const a = it.mapToItem(null, it.width / 2, it.height / 2); d.drag(a.x, a.y, a.x, a.y, 1) }
     // Words that are cut off, and controls outside the page.
     function wrong() {
         const f = pageNow(), out = []
