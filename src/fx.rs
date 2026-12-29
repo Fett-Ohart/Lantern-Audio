@@ -22,6 +22,10 @@
 //!   helper plays Your mix with that EQ. Only what the person hears: a
 //!   recording of Your mix, or Lantern Link sending it, stays as it was.
 //!
+//! - a mic that isn't Beacn's has its voice work done by the helper: the
+//!   mic's routes listen to `lantern_audio.fx.mic`, where the helper plays
+//!   the voice, or to the mic itself while the helper isn't there.
+//!
 //! Sound is only ever sent that way once the helper is seen to be linked at
 //! both ends, and it's sent straight again whenever it isn't. The device
 //! file always has the straight way, so a restart of PipeWire or a computer
@@ -30,11 +34,15 @@
 use crate::dsp::{BANDS, EQ_MAX, EQ_MIN};
 use crate::pw_config::{self, CHANNELS, PREFIX};
 use crate::sound_graph::Graph;
+use crate::voice::VoiceSet;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 pub const STREAM: &str = "stream";
+/// The lane that does the voice work for a mic that isn't Beacn's
+/// (src/voice.rs).
+pub const MIC: &str = CHANNELS[0];
 /// The lane that turns the surround output's eight channels into two.
 pub const SURROUND: &str = "surround";
 /// The lane between Your mix and the listening device.
@@ -117,7 +125,7 @@ impl Hear {
 }
 
 /// Every channel's extras, Main Out first (it has only the limiter, and the
-/// mic none: the device itself does the mic's).
+/// mic none: a Beacn mic does its own work, and any other has `voice`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fx {
     pub ch: Vec<ChannelFx>,
@@ -129,11 +137,14 @@ pub struct Fx {
     /// The sound picked for listening. (Saved beside the mixer, src/
     /// sound_graph.rs, as it's the same in every setup.)
     pub hear: Hear,
+    /// The voice work for the mixer's mic, when it isn't Beacn's. (Saved in
+    /// the profiles, src/hub.rs, like a Beacn mic's own settings.)
+    pub voice: Option<VoiceSet>,
 }
 
 impl Default for Fx {
     fn default() -> Self {
-        Fx { ch: vec![ChannelFx::default(); CHANNELS.len() + 1], limit: false, limit_at: -6.0, surround: false, hear: Hear::default() }
+        Fx { ch: vec![ChannelFx::default(); CHANNELS.len() + 1], limit: false, limit_at: -6.0, surround: false, hear: Hear::default(), voice: None }
     }
 }
 
@@ -183,6 +194,9 @@ impl Fx {
         if self.surround {
             out.insert(SURROUND.into(), LaneSet { surround: true, ..LaneSet::default() });
         }
+        if let Some(v) = &self.voice {
+            out.insert(MIC.into(), LaneSet { voice: Some(v.clone()), ..LaneSet::default() });
+        }
         if let Some(l) = self.hear.lane() {
             out.insert(HEAR.into(), l);
         }
@@ -208,6 +222,9 @@ pub struct LaneSet {
     pub limit: Option<f32>,
     /// All of it quieter by this much (dB, 0 or below).
     pub trim: f32,
+    /// Only on the mic's lane: its voice work, and the mic it comes from.
+    pub voice: Option<VoiceSet>,
+    pub from: Option<String>,
 }
 
 impl LaneSet {
@@ -221,7 +238,7 @@ impl LaneSet {
     /// The same lane doing nothing: what it starts and ends with, so sound
     /// moves over to it, and back, without a change in loudness.
     fn flat(&self) -> LaneSet {
-        LaneSet { limit: self.limit.map(|_| 0.0), ..LaneSet::default() }
+        LaneSet { limit: self.limit.map(|_| 0.0), voice: self.voice.as_ref().map(|_| VoiceSet::flat()), from: self.from.clone(), ..LaneSet::default() }
     }
 }
 
@@ -239,7 +256,7 @@ impl Orders {
         Orders { lanes: self.lanes.iter().map(|(id, l)| (id.clone(), l.flat())).collect(), mic: None }
     }
     pub fn to_line(&self) -> String {
-        let lanes: Vec<Value> = self.lanes.iter().map(|(id, l)| json!({ "id": id, "surround": l.surround, "clean": l.clean, "eq": l.eq, "gate": l.gate, "duck": l.duck, "limit": l.limit, "trim": l.trim })).collect();
+        let lanes: Vec<Value> = self.lanes.iter().map(|(id, l)| json!({ "id": id, "surround": l.surround, "clean": l.clean, "eq": l.eq, "gate": l.gate, "duck": l.duck, "limit": l.limit, "trim": l.trim, "voice": l.voice.as_ref().map(VoiceSet::to_json), "from": l.from })).collect();
         json!({ "lanes": lanes, "mic": self.mic }).to_string()
     }
     /// None for anything that isn't a whole, sound order.
@@ -247,18 +264,26 @@ impl Orders {
         let v: Value = serde_json::from_str(line).ok()?;
         let mut lanes = BTreeMap::new();
         for l in v.get("lanes")?.as_array()? {
-            let id = l.get("id")?.as_str().filter(|i| *i == STREAM || *i == SURROUND || *i == HEAR || CHANNELS[1..].contains(i))?;
+            let id = l.get("id")?.as_str().filter(|i| *i == STREAM || *i == SURROUND || *i == HEAR || *i == MIC || CHANNELS[1..].contains(i))?;
             let flag = |key: &str| l.get(key).and_then(Value::as_bool).unwrap_or(false);
             let part = |key: &str, range| l.get(key).filter(|v| v.is_number()).map(|v| number(Some(v), range, range.0));
             let mut eq = [0.0; BANDS];
             for (b, x) in eq.iter_mut().zip(l.get("eq")?.as_array()?) {
                 *b = number(Some(x), (EQ_MIN, EQ_MAX), 0.0);
             }
-            lanes.insert(id.to_string(), LaneSet { surround: flag("surround"), clean: flag("clean"), eq, gate: part("gate", GATE_RANGE), duck: part("duck", (0.0, DUCK_RANGE.1)), limit: part("limit", (LIMIT_RANGE.0, 0.0)), trim: number(l.get("trim"), (EQ_MIN, 0.0), 0.0) });
+            let node = |v: &Value| v.as_str().filter(|m| pw_config::usable_node_name(m)).map(String::from);
+            let (voice, from) = if id == MIC { (Some(VoiceSet::from_json(l.get("voice")?)?), Some(node(l.get("from")?)?)) } else { (None, None) };
+            lanes.insert(id.to_string(), LaneSet { voice, from, surround: flag("surround"), clean: flag("clean"), eq, gate: part("gate", GATE_RANGE), duck: part("duck", (0.0, DUCK_RANGE.1)), limit: part("limit", (LIMIT_RANGE.0, 0.0)), trim: number(l.get("trim"), (EQ_MIN, 0.0), 0.0) });
         }
         let mic = v.get("mic").and_then(Value::as_str).filter(|m| pw_config::usable_node_name(m)).map(String::from);
         Some(Orders { lanes, mic })
     }
+}
+
+/// Whether that node is one of those sinks, so what's played there is what's
+/// heard.
+pub fn is_sink(node: &str) -> bool {
+    all_ids().any(|id| node == sink(id))
 }
 
 /// Lantern Audio's own sink for a lane: where a channel's worked-on sound
@@ -279,8 +304,12 @@ pub fn ear() -> String {
     format!("{PREFIX}fxrun.ear.in")
 }
 
-/// Where a lane's sound comes from and where the helper plays it.
-pub fn way(id: &str) -> (String, String) {
+/// Where a lane's sound comes from and where the helper plays it. (`mic`: the
+/// mic of the mic's own lane.)
+pub fn way(id: &str, mic: Option<&str>) -> (String, String) {
+    if id == MIC {
+        return (mic.map(String::from).unwrap_or_else(pw_config::no_mic_node), sink(id));
+    }
     match CHANNELS.iter().position(|c| *c == id) {
         Some(i) => (pw_config::channel_node(i), sink(id)),
         None if id == SURROUND => (pw_config::surround_node(), sink(id)),
@@ -291,7 +320,7 @@ pub fn way(id: &str) -> (String, String) {
 
 /// Lantern's sinks for every lane, for the device file.
 pub fn all_ids() -> impl Iterator<Item = &'static str> {
-    CHANNELS[1..].iter().copied().chain([STREAM, SURROUND, HEAR])
+    CHANNELS[1..].iter().copied().chain([STREAM, SURROUND, HEAR, MIC])
 }
 
 /// The end of the way to the listening device that Your mix goes into.
@@ -304,8 +333,8 @@ fn sends(g: &Graph, from: &str, to: &str) -> bool {
 }
 
 /// The helper is linked at both ends of this lane.
-fn ready(g: &Graph, id: &str) -> bool {
-    let (from, to) = way(id);
+fn ready(g: &Graph, id: &str, mic: Option<&str>) -> bool {
+    let (from, to) = way(id, mic);
     sends(g, &from, &end_in(id)) && sends(g, &end_out(id), &to)
 }
 
@@ -410,26 +439,38 @@ impl Runner {
         // Without its sink (a device file from before the extras) a lane
         // has to wait for the next sound restart, and so does one whose
         // channel was added back and isn't loaded yet.
-        wanted.retain(|id, _| g.by_name(&sink(id)).is_some() && g.by_name(&way(id).0).is_some());
+        // The mic's own lane is only for one that isn't Beacn's, and goes
+        // with it.
+        let other = g.other_mic().map(|n| n.name.clone());
+        if let Some(l) = wanted.get_mut(MIC) {
+            l.from.clone_from(&other);
+        }
+        wanted.retain(|id, l| g.by_name(&sink(id)).is_some() && (id != MIC || l.voice.is_some() && l.from.is_some()) && g.by_name(&way(id, l.from.as_deref()).0).is_some());
         for (id, set) in &wanted {
             let l = self.lanes.entry(id.clone()).or_insert_with(|| Lane { set: set.clone(), live: false, sent: false, leaving: None, since: now });
+            if l.set.from != set.from {
+                // Another mic: from the start.
+                (l.live, l.sent, l.since) = (false, false, now);
+            }
             l.set = set.clone();
             l.leaving = None;
         }
         let mut out = Look::default();
         self.broke = self.broke.filter(|t| now.saturating_duration_since(*t) < AFTER_BREAK);
         let hold = hold || self.broke.is_some();
-        let mic = g.beacn_mic().map(|n| n.name.clone());
+        let mic = g.my_mic().map(|n| n.name.clone());
         #[cfg(test)]
         let mic = self.ear_on.clone().or(mic);
         self.lanes.retain(|id, l| {
             let used = used(g, id);
-            let ready = ready(g, id);
+            let ready = ready(g, id, l.set.from.as_deref());
             if !wanted.contains_key(id) {
                 l.set = l.set.flat();
                 let since = *l.leaving.get_or_insert(now);
                 // Gone once nothing takes it (at once if it never did).
-                if !used && (!l.live || now.duration_since(since) >= EASE_OFF) {
+                // (A mic that was unplugged, or isn't the mixer's any more,
+                // has nothing to ease back.)
+                if id == MIC || !used && (!l.live || now.duration_since(since) >= EASE_OFF) {
                     return false;
                 }
                 out.soon = true;
@@ -443,7 +484,7 @@ impl Runner {
                 // The ear is opened now, not once the sound is there.
                 out.orders.mic.clone_from(&mic);
             }
-            if l.live && !ready {
+            if l.live && !ready && id != MIC {
                 out.lost.push(id.clone());
             }
             l.live = through && used;
@@ -482,14 +523,21 @@ impl Runner {
 }
 
 /// The changes that send everything straight again, whatever the settings:
-/// the helper's last act when Lantern Audio itself has gone.
-pub fn straighten(g: &Graph) -> Vec<crate::sound_graph::Change> {
+/// the helper's last act when Lantern Audio itself has gone. `mic`: the one
+/// the mic's lane worked on.
+pub fn straighten(g: &Graph, mic: Option<&str>) -> Vec<crate::sound_graph::Change> {
     use crate::sound_graph::Change;
     let mut out = Vec::new();
     for (i, name) in CHANNELS.iter().enumerate().skip(1) {
         let Some(s) = g.by_name(&sink(name)) else { continue };
         for t in s.sends_to.iter().filter(|t| t.starts_with(&format!("{PREFIX}route."))) {
             out.extend(g.by_name(t).map(|n| Change::Target { id: n.id, to: pw_config::channel_node(i) }));
+        }
+    }
+    if let Some(s) = g.by_name(&sink(MIC)) {
+        let to = mic.filter(|m| g.by_name(m).is_some()).map(String::from).unwrap_or_else(pw_config::no_mic_node);
+        for t in s.sends_to.iter().filter(|t| t.starts_with(&format!("{PREFIX}route."))) {
+            out.extend(g.by_name(t).map(|n| Change::Target { id: n.id, to: to.clone() }));
         }
     }
     let end = format!("{}.in", pw_config::surround_route());
@@ -534,7 +582,7 @@ mod tests {
         let look = r.look(&g, &m.fx, &[], false, now);
         let _ = p.extras(&look.orders);
         g.through = look.through.clone();
-        let mic = g.beacn_mic().map(|n| n.name.clone());
+        let mic = g.my_mic().map(|n| n.name.clone());
         for c in plan(&g, m, mic.as_deref(), None) {
             p.apply(&c).unwrap();
         }
@@ -693,7 +741,7 @@ mod tests {
             let look = r.look(&g, &m.fx, &kept, false, t + EASE_OFF * 9);
             p.extras(&look.orders).unwrap();
             g.through = look.through.clone();
-            let c = plan(&g, m, g.beacn_mic().map(|n| n.name.clone()).as_deref(), None);
+            let c = plan(&g, m, g.my_mic().map(|n| n.name.clone()).as_deref(), None);
             for c in &c {
                 p.apply(c).unwrap();
             }
@@ -851,13 +899,13 @@ mod tests {
         for _ in 0..3 {
             go(&mut p, &mut r, &m, t);
         }
-        assert!(all_ids().all(|id| heard_through(&mut p, id)));
+        assert!(all_ids().filter(|id| *id != MIC).all(|id| heard_through(&mut p, id)));
         assert_ne!(plain(&mut p), before);
-        for c in straighten(&parse(&p.dump().unwrap())) {
+        for c in straighten(&parse(&p.dump().unwrap()), None) {
             p.apply(&c).unwrap();
         }
         assert_eq!(plain(&mut p), before);
-        assert!(straighten(&parse(&p.dump().unwrap())).is_empty());
+        assert!(straighten(&parse(&p.dump().unwrap()), None).is_empty());
     }
 
     #[test]
@@ -867,5 +915,110 @@ mod tests {
         m.fx.limit = true;
         m.fx.ch[2].gate = true;
         assert_eq!(go(&mut p, &mut r, &m, Instant::now()), Look::default());
+    }
+
+    const RAZER: &str = "alsa_input.usb-1532_Razer_Barracuda_X_2.4-00.mono-fallback";
+
+    /// The same as `go`, with the person's pick of a mic.
+    fn go_with(p: &mut Pretend, r: &mut Runner, m: &Mixer, pick: Option<&str>, now: Instant) -> (Look, Graph) {
+        let read = |p: &mut Pretend| Graph { mic_pick: pick.map(String::from), ..parse(&p.dump().unwrap()) };
+        let mut g = read(p);
+        let look = r.look(&g, &m.fx, &[], false, now);
+        let _ = p.extras(&look.orders);
+        g.through = look.through.clone();
+        let mic = g.my_mic().map(|n| n.name.clone());
+        for c in plan(&g, m, mic.as_deref(), None) {
+            p.apply(&c).unwrap();
+        }
+        let g = Graph { through: look.through.clone(), ..read(p) };
+        (look, g)
+    }
+    /// What the ways from the mic into the mixes listen to.
+    fn mic_ways(g: &Graph) -> Vec<String> {
+        let ends: Vec<_> = g.nodes.iter().filter(|n| n.name.starts_with("lantern_audio.route.mic.") && n.name.ends_with(".in")).map(|n| n.name.clone()).collect();
+        assert!(!ends.is_empty(), "no ways from the mic: {:?}", g.nodes.iter().map(|n| &n.name).collect::<Vec<_>>());
+        ends.iter().map(|e| g.nodes.iter().find(|n| n.sends_to.contains(e)).map(|n| n.name.clone()).unwrap_or_default()).collect()
+    }
+
+    #[test]
+    fn another_mic_is_only_heard_once_its_picked_and_then_with_its_voice_work() {
+        let (mut p, mut r, mut m) = (loaded("voice"), Runner::default(), Mixer::default());
+        p.graph.nodes.retain(|n| n.class != "Audio/Source" || !crate::sound_graph::is_beacn(n));
+        p.add(RAZER, "Razer Barracuda X 2.4 Mono", "Audio/Source", "");
+        let t = Instant::now();
+        let at = |s: u64| t + Duration::from_secs(s);
+        // Not picked: nothing hears it and nothing touches it.
+        m.fx.voice = Some(VoiceSet::default());
+        let (look, g) = go_with(&mut p, &mut r, &m, None, at(0));
+        assert!(look.orders.lanes.is_empty() && g.my_mic().is_none());
+        assert!(mic_ways(&g).iter().all(|w| w != RAZER));
+        // Picked: straight at first, through its work once that runs.
+        for s in 1..12 {
+            go_with(&mut p, &mut r, &m, Some(RAZER), at(s));
+        }
+        let (look, g) = go_with(&mut p, &mut r, &m, Some(RAZER), at(12));
+        assert_eq!(look.orders.lanes[MIC].from.as_deref(), Some(RAZER));
+        assert_eq!(look.orders.lanes[MIC].voice, m.fx.voice);
+        assert!(mic_ways(&g).iter().all(|w| *w == sink(MIC)), "{:?}", mic_ways(&g));
+        assert_eq!(g.mic_heard(), Some((sink(MIC), true)));
+        // Unplugged: no work, no mic, and the others' extras aren't stopped.
+        m.fx.ch[2].clean = true;
+        for s in 13..20 {
+            go_with(&mut p, &mut r, &m, Some(RAZER), at(s));
+        }
+        p.graph.nodes.retain(|n| n.name != RAZER);
+        let (look, g) = go_with(&mut p, &mut r, &m, Some(RAZER), at(20));
+        assert!(!look.orders.lanes.contains_key(MIC) && look.orders.lanes.contains_key("chat"), "{:?}", look.orders);
+        assert!(look.through.iter().any(|x| x == "chat"));
+        assert!(g.mic_heard().is_none() && mic_ways(&g).iter().all(|w| *w != RAZER && *w != sink(MIC)));
+    }
+
+    #[test]
+    fn when_the_helper_goes_a_picked_mic_is_heard_straight() {
+        let (mut p, mut r, mut m) = (loaded("voice-gone"), Runner::default(), Mixer::default());
+        p.add(RAZER, "Razer", "Audio/Source", "");
+        m.fx.voice = Some(VoiceSet::default());
+        let t = Instant::now();
+        for s in 0..12 {
+            go_with(&mut p, &mut r, &m, Some(RAZER), t + Duration::from_secs(s));
+        }
+        let g = parse(&p.dump().unwrap());
+        // The helper's own last act.
+        for c in straighten(&g, Some(RAZER)) {
+            p.apply(&c).unwrap();
+        }
+        assert!(mic_ways(&parse(&p.dump().unwrap())).iter().all(|w| w == RAZER));
+        for c in straighten(&g, Some("alsa_input.not-there")) {
+            p.apply(&c).unwrap();
+        }
+        assert!(mic_ways(&parse(&p.dump().unwrap())).iter().all(|w| w != RAZER && *w != sink(MIC)));
+        // Or Lantern's next look, when it couldn't do that.
+        p.helper_fails = true;
+        for s in 12..15 {
+            go_with(&mut p, &mut r, &m, Some(RAZER), t + Duration::from_secs(s));
+        }
+        assert!(mic_ways(&parse(&p.dump().unwrap())).iter().all(|w| w == RAZER));
+    }
+
+    #[test]
+    fn a_beacn_mic_does_its_own_work() {
+        let (mut p, mut r, mut m) = (loaded("voice-beacn"), Runner::default(), Mixer::default());
+        m.fx.voice = Some(VoiceSet::default());
+        for s in 0..5 {
+            let (look, g) = go_with(&mut p, &mut r, &m, None, Instant::now() + Duration::from_secs(s));
+            assert!(look.orders.lanes.is_empty());
+            assert_eq!(g.mic_heard().map(|h| h.1), Some(false));
+        }
+    }
+
+    #[test]
+    fn the_mics_orders_survive_the_trip() {
+        let mut o = Orders::default();
+        o.lanes.insert(MIC.into(), LaneSet { voice: Some(VoiceSet::default()), from: Some(RAZER.into()), ..LaneSet::default() });
+        assert_eq!(Orders::from_line(&o.to_line()).as_ref(), Some(&o));
+        let flat = o.flat();
+        assert_eq!((flat.lanes[MIC].voice.clone(), flat.lanes[MIC].from.as_deref()), (Some(VoiceSet::flat()), Some(RAZER)));
+        o.lanes.get_mut(MIC).unwrap().from = Some("lantern_audio.mix.you".into());
+        assert_eq!(Orders::from_line(&o.to_line()), None);
     }
 }

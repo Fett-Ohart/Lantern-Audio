@@ -481,6 +481,30 @@ QtObject {
     // The Mic channel's fader for other people, and its mute there.
     readonly property real micOut: ({ n: names, v: chans.count > 1 ? chans.get(1).stream : 1 }).v
     readonly property bool micOutMuted: ({ n: names, q: quiet, v: chans.count > 1 && mutedIn(1, "stream") }).v
+    // Every mic the computer has; Beacn's come first, `other` marks the rest.
+    readonly property var mics: { try { return JSON.parse(SoundHub.mics_json || "[]") } catch (e) { return [] } }
+    readonly property var otherMics: mics.filter((m) => m.other === true)
+    readonly property bool otherPicked: SoundHub.other_mic !== ""
+    // Whether the mixer's mic is the one of the device with this serial (its
+    // level says nothing about any other).
+    function micIsMine(serial) {
+        if (mics.length - otherMics.length < 2 && !otherPicked && !SoundHub.mic_gone) return true
+        return serial !== "" && SoundHub.mic_from !== "" && SoundHub.beacn_mic(serial) === SoundHub.mic_from
+    }
+    // The person picked a mic for the mixer ("" for none that isn't Beacn's).
+    // One that isn't Beacn's is a device from then on, and the pages show it.
+    function pickMic(name) {
+        SoundHub.pick_mic(name)
+        if (otherPicked && name === SoundHub.mic_from) DeviceHub.select("other:mic")
+    }
+    property Connections otherWatch: Connections {
+        target: SoundHub
+        function onOther_micChanged() { DeviceHub.other_mic_is(SoundHub.other_mic) }
+    }
+    property Connections voiceWatch: Connections {
+        target: DeviceHub
+        function onRevisionChanged() { SoundHub.set_voice(DeviceHub.other_voice()) }
+    }
     // Whether this mic (a PipeWire node name) goes through the Mixer.
     function micThrough(node) { return SoundHub.state === "on" && node !== "" && node === SoundHub.mic_from }
 

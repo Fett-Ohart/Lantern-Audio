@@ -106,6 +106,8 @@ pub fn device_type(kind: DeviceKind) -> DeviceType {
         DeviceKind::Studio => DeviceType::BeacnStudio,
         DeviceKind::Mix => DeviceType::BeacnMix,
         DeviceKind::MixCreate => DeviceType::BeacnMixCreate,
+        // Never asked: nothing is ever sent to another mic.
+        DeviceKind::Other => DeviceType::BeacnMixCreate,
     }
 }
 

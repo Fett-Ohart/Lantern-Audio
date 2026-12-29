@@ -112,6 +112,7 @@ fn main() {
                 "qml/EarTestBox.qml",
                 "qml/EqPresets.qml",
                 "qml/DevicePicker.qml",
+                "qml/MixerMicDrop.qml",
                 "qml/EmptyState.qml",
                 "qml/LightRing.qml",
                 "qml/SelfTest.qml",

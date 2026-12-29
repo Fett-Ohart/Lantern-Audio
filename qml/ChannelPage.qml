@@ -327,7 +327,7 @@ Flickable {
                 Row {
                     spacing: 8
                     Txt { text: qsTr("Also plays an input"); font.pixelSize: 16; font.weight: Font.Bold }
-                    Info { name: "inputpick"; text: qsTr("Puts a capture card, a second mic or anything else plugged in as an input on this channel. Up to two channels can have one. If it's a mic and you listen on speakers, mute this channel in your mix, or the speakers can squeal. \"Mute the mic\" only mutes a Beacn mic, so mute this channel to silence another one. Experimental: only tried on a test sound system so far.") }
+                    Info { name: "inputpick"; text: qsTr("Puts a capture card, a second mic or anything else plugged in as an input on this channel. Up to two channels can have one. If it's a mic and you listen on speakers, mute this channel in your mix, or the speakers can squeal. \"Mute the mic\" only mutes the mic you talk into (and every Beacn one), so mute this channel to silence another one. Experimental: only tried on a test sound system so far.") }
                     Exp { objectName: "exp:inputs" }
                 }
                 Drop {

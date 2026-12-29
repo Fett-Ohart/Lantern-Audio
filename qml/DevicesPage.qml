@@ -52,13 +52,6 @@ Flickable {
     clip: true; boundsBehavior: Flickable.StopAtBounds
     ScrollBar.vertical: ScrollBar { policy: page.contentHeight > page.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
 
-    readonly property var mics: SoundHub.mics_json ? JSON.parse(SoundHub.mics_json) : []
-    // Two Mics have the same label in the sound settings, so name them as
-    // the cards do. The sound device's own name holds the serial number.
-    function micLabel(m) {
-        var d = page.devices.find((d) => d.demo !== true && d.serial !== "" && m.name.indexOf(d.serial) >= 0)
-        return d ? d.title : m.label
-    }
     // A small word to press on a card.
     component CardLink: Txt {
         id: link
@@ -103,7 +96,7 @@ Flickable {
             width: parent.width; height: 58
             Txt { id: head; text: qsTr("Devices"); font.pixelSize: 26; font.weight: Font.Bold; Accessible.role: Accessible.Heading; Accessible.name: text }
             Txt { anchors.top: head.bottom; anchors.topMargin: 3; width: parent.width - 160; elide: Text.ElideRight; font.pixelSize: 14; color: page.t.dim
-                text: page.demo ? qsTr("Pretend gear to look around with. What you change here goes nowhere.") : qsTr("Your Beacn gear shows up here by itself when you plug it in. Press one to pick it.") }
+                text: page.demo ? qsTr("Pretend gear to look around with. What you change here goes nowhere.") : qsTr("Your Beacn gear shows up here by itself when you plug it in, and so does any other mic once you've picked it. Press one to pick it.") }
             PillButton { objectName: "lookagain"; visible: page.devices.some((d) => !d.demo); anchors.right: parent.right; y: 8; text: page.scanning ? qsTr("Looking…") : qsTr("Look again"); enabled: !page.scanning; onClicked: page.rescan() }
         }
         AccessPanel {
@@ -129,7 +122,8 @@ Flickable {
                     activeFocusOnTab: true
                     Accessible.role: Accessible.Button
                     Accessible.name: (card.modelData.name !== "" ? card.modelData.name + ", " : "") + (card.modelData.name !== "" ? card.modelData.model : card.modelData.title) + (card.picked ? qsTr(", picked") : "")
-                    Accessible.description: card.modelData.error !== "" ? card.modelData.error : qsTr("Serial ") + card.modelData.serial
+                    readonly property bool isOther: modelData.kind === "other"
+                    Accessible.description: isOther ? otherSays.text : card.modelData.error !== "" ? card.modelData.error : qsTr("Serial ") + card.modelData.serial
                     Accessible.onPressAction: DeviceHub.select(card.modelData.id)
                     Keys.onSpacePressed: DeviceHub.select(card.modelData.id)
                     Keys.onReturnPressed: DeviceHub.select(card.modelData.id)
@@ -145,11 +139,12 @@ Flickable {
                         x: 68; y: 16; spacing: 4; width: parent.width - 84
                         Txt { objectName: "devicename:" + card.modelData.id; text: card.modelData.name !== "" ? card.modelData.name : card.modelData.title; font.pixelSize: 18; font.weight: Font.Bold; width: parent.width; elide: Text.ElideRight }
                         Txt { visible: card.modelData.name !== ""; text: card.modelData.model; color: page.t.dim; font.pixelSize: 12 }
-                        Txt { visible: card.modelData.error === ""; text: qsTr("Serial ") + (card.modelData.serial !== "" ? card.modelData.serial : "unreadable"); color: page.t.dim; font.pixelSize: 12 }
-                        Txt { visible: card.modelData.error === ""; text: qsTr("Firmware ") + card.modelData.firmware; color: page.t.dim; font.pixelSize: 12 }
+                        Txt { id: otherSays; visible: card.isOther; width: parent.width; wrapMode: Text.WordWrap; text: qsTr("Your computer does the work on your voice for this one."); color: page.t.dim; font.pixelSize: 12 }
+                        Txt { visible: card.modelData.error === "" && !card.isOther; text: qsTr("Serial ") + (card.modelData.serial !== "" ? card.modelData.serial : "unreadable"); color: page.t.dim; font.pixelSize: 12 }
+                        Txt { visible: card.modelData.error === "" && !card.isOther; text: qsTr("Firmware ") + card.modelData.firmware; color: page.t.dim; font.pixelSize: 12 }
                         FirmwareNews { device: card.modelData }
                         FirmwareUpdatePanel {
-                            visible: page.firmwareUpdate && card.modelData.error === "" && card.modelData.demo !== true && card.modelData.serial !== ""
+                            visible: page.firmwareUpdate && !card.isOther && card.modelData.error === "" && card.modelData.demo !== true && card.modelData.serial !== ""
                             device: card.modelData
                         }
                         Txt { visible: card.modelData.error !== ""; objectName: "problem:" + card.modelData.id; text: card.modelData.error; color: page.t.danger; font.pixelSize: 12; width: parent.width; wrapMode: Text.WordWrap }
@@ -199,28 +194,22 @@ Flickable {
             Info { name: "twins"; anchors.verticalCenter: parent.verticalCenter
                 text: qsTr("Lantern Audio tells them apart by a scrambled code made from their serial numbers, kept only on this PC. The numbers after their names stay the same whichever port you use. If they're the wrong way round, Make this number 1 swaps their numbers and settings. Pick one here, or at the top of the Mic and Headphones pages, to change its settings.") }
         }
-        // More than one Beacn mic: which one the mixer's Mic channel hears.
+        // More than one mic: which one the mixer's Mic channel hears.
         Row {
             objectName: "mixermic"
-            visible: !page.demo && page.mics.length > 1
+            visible: !page.demo && (MixState.mics.length > 1 || MixState.otherMics.length > 0)
             spacing: 10
             Txt { text: qsTr("Mic in the mixer"); color: page.t.dim; anchors.verticalCenter: parent.verticalCenter }
-            Drop {
-                objectName: "mixermicpick"
-                width: 260; implicitHeight: 30; size: 12; textColor: page.t.text
-                model: page.mics.map((m) => page.micLabel(m))
-                currentIndex: page.mics.findIndex((m) => m.name === SoundHub.mic_from)
-                onActivated: (i) => SoundHub.pick_mic(page.mics[i].name)
-            }
+            MixerMicDrop { objectName: "mixermicpick"; devices: page.devices }
             Info { name: "mixermic"; anchors.verticalCenter: parent.verticalCenter
-                text: qsTr("You have more than one Beacn mic plugged in. The mixer's Mic channel, your mixes and your stream use this one.") }
+                text: qsTr("The mixer's Mic channel, your mixes and your stream use this one. It can be any mic or headset your computer has. With one that isn't Beacn's, your computer does the work on your voice, and Lantern only listens to it once you've picked it here.") }
         }
         Row {
             visible: page.demo
             spacing: 10
             Txt { text: qsTr("Plug in a pretend"); color: page.t.dim; anchors.verticalCenter: parent.verticalCenter }
             Repeater {
-                model: [["mic", qsTr("Mic")], ["studio", qsTr("Studio")], ["mix", qsTr("Mix")], ["mixcreate", qsTr("Mix Create")]]
+                model: [["mic", qsTr("Mic")], ["studio", qsTr("Studio")], ["mix", qsTr("Mix")], ["mixcreate", qsTr("Mix Create")], ["other", qsTr("Other mic")]]
                 PillButton { required property var modelData; objectName: "plug:" + modelData[0]; text: modelData[1]; onClicked: DeviceHub.demo_plug(modelData[0]) }
             }
         }
@@ -257,7 +246,7 @@ Flickable {
             visible: !page.mixPicked && DeviceHub.current_kind !== ""
             spacing: 10
             PillButton { objectName: "devices:mic"; primary: true; text: qsTr("Mic settings"); onClicked: page.openPage(3) }
-            PillButton { objectName: "devices:headphones"; text: qsTr("Headphones in it"); onClicked: page.openPage(4) }
+            PillButton { objectName: "devices:headphones"; visible: DeviceHub.current_kind !== "other"; text: qsTr("Headphones in it"); onClicked: page.openPage(4) }
         }
     }
 
@@ -270,6 +259,8 @@ Flickable {
         Txt { visible: !page.scanning; width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; color: page.t.dim
             text: page.demo ? qsTr("Plug in a Beacn Mic, Studio, Mix or Mix Create, or bring back the pretend devices.")
                             : qsTr("Plug in a Beacn Mic, Studio, Mix or Mix Create. To look around without any hardware, try demo mode.") }
+        Txt { visible: anyMic.visible; width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; color: page.t.dim; text: qsTr("Or use another mic you have. Lantern doesn't listen to any of them before you pick one.") }
+        MixerMicDrop { id: anyMic; objectName: "anymic"; visible: !page.scanning && !page.demo && MixState.otherMics.length > 0; anchors.horizontalCenter: parent.horizontalCenter }
         Row {
             anchors.horizontalCenter: parent.horizontalCenter; spacing: 10; visible: !page.scanning
             PillButton { text: qsTr("Look again"); onClicked: page.rescan() }

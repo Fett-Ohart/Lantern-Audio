@@ -25,8 +25,8 @@ pub const EQ_MIN: f32 = -12.0;
 pub const EQ_MAX: f32 = 6.0;
 
 /// Settings that ease up do so this fast (dB a second), and down this fast.
-const UP_DB_S: f32 = 3.0 / 0.12;
-const DOWN_DB_S: f32 = 300.0;
+pub const UP_DB_S: f32 = 3.0 / 0.12;
+pub const DOWN_DB_S: f32 = 300.0;
 /// Settings are looked at every this many frames.
 const STEP: usize = 32;
 /// The limiter looks this far ahead.
@@ -283,7 +283,7 @@ pub fn louder_by(eq: &[f32; BANDS]) -> f32 {
 
 /// Nothing leaves louder than the limit. It looks a few milliseconds ahead,
 /// so it turns down smoothly before a loud sound instead of cutting into it.
-struct Limiter {
+pub struct Limiter {
     look: usize,
     at: usize,
     delay: [[f32; 2]; LOOK_MAX],
@@ -295,11 +295,11 @@ struct Limiter {
 }
 
 impl Limiter {
-    fn new(rate: f32) -> Self {
+    pub fn new(rate: f32) -> Self {
         let look = ((LOOK_S * rate) as usize).clamp(1, LOOK_MAX);
         Limiter { look, at: 0, delay: [[0.0; 2]; LOOK_MAX], need: [1.0; LOOK_MAX], held: 1.0, smooth: [1.0; LOOK_MAX], sum: look as f64 }
     }
-    fn run(&mut self, x: [f32; 2], ceiling: f32, back: f32) -> [f32; 2] {
+    pub fn run(&mut self, x: [f32; 2], ceiling: f32, back: f32) -> [f32; 2] {
         let peak = x[0].abs().max(x[1].abs());
         let i = self.at;
         self.need[i] = if peak > ceiling { ceiling / peak } else { 1.0 };

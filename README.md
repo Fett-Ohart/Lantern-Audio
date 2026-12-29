@@ -7,7 +7,8 @@
 A free, native Linux app for Beacn audio gear: the **Beacn Mic**, **Beacn
 Studio**, **Beacn Mix** and **Beacn Mix Create**. It is built with Qt 6 and
 Rust, made for KDE Plasma and other Linux desktops on Wayland or X11 (SteamOS
-desktop mode included). It opens in a simple view for anyone who just wants
+desktop mode included). It works with [any other mic or headset](#any-mic-or-headset)
+too. It opens in a simple view for anyone who just wants
 to turn things up and down, with everything else one press away.
 
 > **Still on the 0.1.0 download?** Please update to
@@ -47,12 +48,35 @@ install on Linux.
 > If something doesn't, [open an issue](https://github.com/Fett-Ohart/Lantern-Audio/issues)
 > or [write to us](https://runepaw.games/contact/) and we'll fix it.
 > **Not tried yet:** the new Beacn Headset. Lantern doesn't know its special
-> settings. It should still play and pick up sound like any other headset, but
-> we haven't tried that.
+> settings. It should still play, and work as [any other mic](#any-mic-or-headset)
+> does, but we haven't tried that.
 > Got $1,000 lying around? We'll happily buy the rest and test them ourselves.
 
 Every screen works in demo mode too, without any gear. See [Known issues](#known-issues) for what's still
 open, and [How to help](#how-to-help) if you'd like to pitch in.
+
+## Any mic or headset
+
+You don't need Beacn gear to use Lantern Audio. Every headset, speaker or
+sound card your computer plays to works with the mixer, and since 1.1 any
+microphone your computer has can be your mic: a wireless headset's, a USB mic,
+a webcam's.
+
+- **Pick it once** under "My mic" (or on the Mic or Devices page). Lantern
+  doesn't listen to any mic before you pick it, and never swaps to another by
+  itself when yours is unplugged.
+- **The same help and the same settings:** "Check my mic for me", background
+  noise removal, noise gate, a nine-band equalizer, compressor, softer S
+  sounds, warmth and sparkle, profiles, mute keys, and hearing it back.
+- **Your computer does the work** on your voice, where a Beacn Mic or Studio
+  does it inside. So it only happens while Lantern Audio is running; without
+  it your voice comes through plain. If you hear yourself live, it's a tiny
+  bit late.
+- **If your mic is muted in the computer's own sound settings,** Lantern says
+  so and can turn it on.
+- **What it can't do:** a headset's own lights, buttons, battery and special
+  modes. Those need each maker's own way of talking to it, so we'd add them
+  only for gear we can try.
 
 ## Handy extras
 

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Lantern Audio contributors
 // The Mic page: voice processing (EQ, gate, compressor and the rest) and
-// the light ring, for a Beacn Mic or Studio. Every control is tied to a
+// the light ring, for a Beacn Mic or Studio, and the voice part for any
+// other mic the person picked. Every control is tied to a
 // setting of the device interface by its key, so the same page works for
 // pretend devices now and real ones later.
 import QtQuick
@@ -23,6 +24,10 @@ Item {
     // Keys mustn't reach a control on the tab just hidden.
     onTabChanged: Qt.callLater(page.dropHiddenFocus)
     function dropHiddenFocus() { if (Window.activeFocusItem !== null && !Window.activeFocusItem.visible) page.forceActiveFocus() }
+    // Not Beacn's: no lights and no headphones in it, and the computer does
+    // the voice work.
+    readonly property bool isOther: DeviceHub.current_kind === "other"
+    onIsOtherChanged: if (isOther) tab = 0
     readonly property bool studio: DeviceHub.current_kind === "studio"
     // The Mic's no-driver mode (USB compliance mode), for consoles and
     // phones. Firmware 1.2.0.188 and newer has it.
@@ -32,15 +37,15 @@ Item {
     onVisibleChanged: if (!visible) askNoDriver = -1
     Connections { target: DeviceHub; function onCurrent_idChanged() { page.askNoDriver = -1 } }
 
-    DevicePicker { id: picker; title: qsTr("Mic"); kinds: ["mic", "studio"]; devices: page.devices }
+    DevicePicker { id: picker; title: qsTr("Mic"); kinds: ["mic", "studio", "other"]; devices: page.devices }
 
-    EmptyState { visible: !picker.ready; devices: page.devices; anchors.centerIn: parent; onTryDemo: page.tryDemo(); onOpenDevices: page.openDevices() }
+    EmptyState { visible: !picker.ready; pickOther: true; devices: page.devices; anchors.centerIn: parent; onTryDemo: page.tryDemo(); onOpenDevices: page.openDevices() }
 
     Row {
         visible: picker.ready
         x: 26; y: 66; spacing: 22
         Repeater {
-            model: [qsTr("Voice"), qsTr("Light color")]
+            model: page.isOther ? [qsTr("Voice")] : [qsTr("Voice"), qsTr("Light color")]
             Column {
                 id: micTab
                 required property var modelData; required property int index
@@ -87,7 +92,7 @@ Item {
                 id: micSec
                 span: 2
                 title: qsTr("How loud you are"); known: qsTr("Mic level"); group: "mic"
-                help: qsTr("Input gain is how much sound the mic picks up. To computer is how loud your voice goes to your computer. Hear your mic is how loud you hear your own voice in the mic's headphones.")
+                help: qsTr("Input gain is how much sound the mic picks up. To computer is how loud your voice goes to your computer. Hear your mic is how loud you hear your own voice in the mic's headphones.") + (page.isOther ? qsTr(" With a mic that isn't Beacn's, your computer does the work on your voice, so if you hear yourself live, it's a tiny bit late.") : "")
                 Column {
                     spacing: 10
                     Row {
@@ -96,7 +101,7 @@ Item {
                         Knob { key: "mic.gain" }
                         Knob { key: "mic.output_gain"; label: qsTr("To computer") }
                         // The same setting as on the Headphones page.
-                        Knob { key: "headphones.monitor" }
+                        Knob { visible: !page.isOther; key: "headphones.monitor" }
                     }
                     // (Nothing to hear on a pretend mic, so it makes some up.)
                     PretendVoice { id: made; running: page.onScreen && DeviceHub.current_id.indexOf("demo:") === 0 }
@@ -106,15 +111,21 @@ Item {
                         width: micSec.width - 36
                         // With two mics the meter hears the mixer's one, so
                         // it can't say anything about the other.
-                        readonly property var mics: JSON.parse(SoundHub.mics_json || "[]")
                         readonly property string serial: { const d = page.devices.find((d) => d.id === DeviceHub.current_id); return d ? d.serial : "" }
-                        readonly property bool heard: (mics.length < 2 && !SoundHub.mic_gone) || (serial !== "" && SoundHub.mic_from.indexOf(serial) >= 0)
+                        readonly property bool heard: ({ o: SoundHub.mic_from, g: SoundHub.mic_gone, a: SoundHub.other_mic, m: MixState.mics, v: MixState.micIsMine(serial) }).v
                         level: made.running ? made.level : heard ? page.micLevel : -1
                         muted: ({ r: DeviceHub.revision, v: DeviceHub.value("mic.mute") === 1 }).v
                     }
                     Toggle { key: "mic.mute"; label: qsTr("Mute the mic"); helpName: "mute"
                         help: qsTr("While this is on, your computer gets only silence from the mic, so no app and none of Lantern's mixes can hear you. If Lantern Audio is closed while it's on, the mic stays muted until it's plugged in again, you log out, or the computer or its sound restarts.") }
                     Row { spacing: 10; Txt { y: 9; text: qsTr("With a key"); color: page.t.dim } KeyPick { action: "mic"; what: qsTr("Mute the mic"); width: micSec.width - 130 } }
+                    Column {
+                        objectName: "mic:shut"
+                        visible: SoundHub.mic_shut && guide.heard && DeviceHub.current_id.indexOf("demo:") !== 0
+                        width: micSec.width - 36; spacing: 8
+                        Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.danger; text: qsTr("This mic is muted, or turned all the way down, in your computer's own sound settings, so nobody hears you.") }
+                        PillButton { objectName: "mic:open"; text: qsTr("Turn it on"); onClicked: SoundHub.open_mic() }
+                    }
                     // The mute is made in PipeWire, so without it there's none.
                     Txt {
                         objectName: "mic:mutenote"
@@ -143,7 +154,7 @@ Item {
                         }
                         Info {
                             name: "miclevellock"; anchors.verticalCenter: parent.verticalCenter
-                            text: qsTr("Some voice chat apps turn your mic up and down by themselves. While this is on, Lantern Audio puts your Beacn mic back to the level it has now in your computer's sound settings, within a few seconds. A mic turned all the way down stays down.")
+                            text: qsTr("Some voice chat apps turn your mic up and down by themselves. While this is on, Lantern Audio puts your mic back to the level it has now in your computer's sound settings, within a few seconds. A mic turned all the way down stays down.")
                         }
                     }
                     Toggle { visible: page.studio; key: "studio.phantom"; label: qsTr("Phantom power (48 V)"); helpName: "phantom"
@@ -204,12 +215,13 @@ Item {
                     spacing: 8
                     Knob { key: "suppressor.amount" }
                     Column {
+                        visible: !page.isOther
                         spacing: 8; anchors.verticalCenter: parent.verticalCenter
                         Txt { text: qsTr("Style"); font.pixelSize: 12; color: page.t.dim }
                         KeyDrop { key: "suppressor.style"; width: 130 }
                     }
-                    Knob { key: "suppressor.sensitivity" }
-                    Knob { key: "suppressor.adapt" }
+                    Knob { visible: !page.isOther; key: "suppressor.sensitivity" }
+                    Knob { visible: !page.isOther; key: "suppressor.adapt" }
                 }
             }
             Section {

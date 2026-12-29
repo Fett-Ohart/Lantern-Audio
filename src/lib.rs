@@ -92,6 +92,7 @@ mod usb_access;
 mod usb_backend;
 mod video;
 mod video_linux;
+mod voice;
 mod voice_graph;
 mod wake;
 mod x11;

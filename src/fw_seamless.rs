@@ -208,6 +208,7 @@ fn products(kind: DeviceKind) -> &'static [u16] {
         DeviceKind::Studio => &[0x0003],
         DeviceKind::Mix => &[0x0004],
         DeviceKind::MixCreate => &[0x0007],
+        DeviceKind::Other => &[],
     }
 }
 

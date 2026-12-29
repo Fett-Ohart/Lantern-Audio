@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Lantern Audio contributors
 // Shown over every page while the mixer's mic is unplugged and another
-// Beacn mic is there. The other one never goes live by itself: that's the
+// one is there (Beacn's first). The other one never goes live by itself: that's the
 // person's choice, made here (or on the Devices page).
 import QtQuick
 import LanternAudio
@@ -26,7 +26,7 @@ Rectangle {
         PillButton {
             objectName: "micgone:use"
             text: gone.other ? qsTr("Use %1").arg(gone.other.label) : ""
-            onClicked: if (gone.other) SoundHub.pick_mic(gone.other.name)
+            onClicked: if (gone.other) MixState.pickMic(gone.other.name)
         }
     }
 }

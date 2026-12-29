@@ -21,7 +21,7 @@ for t in pipewire wireplumber pw-dump dbus-run-session python3; do
 done
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
-trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/meters.txt "$work"/ownmeter.txt "$work"/churn.txt "$work"/linkmic.txt "$work"/linksound.txt "$work"/linkhear.txt "$work"/pages.txt "$work"/bars.txt "$work"/notice.txt "$work"/voice.txt "$work"/capture.txt "$work"/player.txt "$work"/mictest.txt "$work"/extras.txt "$work"/busy.txt "$work"/surround.txt "$work"/record.txt "$work"/sounds.txt "$work"/dump.json "$work"/gone.json "$work"/nothing.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
+trap '[ -n "${LANTERN_PW_KEEP:-}" ] && cp "$work"/live.txt "$work"/meters.txt "$work"/ownmeter.txt "$work"/churn.txt "$work"/linkmic.txt "$work"/linksound.txt "$work"/linkhear.txt "$work"/pages.txt "$work"/bars.txt "$work"/notice.txt "$work"/voice.txt "$work"/capture.txt "$work"/player.txt "$work"/mictest.txt "$work"/extras.txt "$work"/busy.txt "$work"/surround.txt "$work"/record.txt "$work"/sounds.txt "$work"/anymic.txt "$work"/dump.json "$work"/gone.json "$work"/nothing.json "$LANTERN_PW_KEEP"/ 2>/dev/null; rm -rf "$work"' EXIT
 mkdir -p "$work/run" "$work/cfg/pipewire/pipewire.conf.d" "$work/cfg/wireplumber"
 chmod 700 "$work/run"
 # A PipeWire with nothing of Lantern's in it.
@@ -72,6 +72,8 @@ tone = [int(16384 * math.sin(2 * math.pi * 440 * i / 48000)) for i in range(4800
 for place in (0, 2, 3, 5, 6):
     a = array.array("h", bytes(len(tone) * 16)); a[place::8] = array.array("h", tone); save("speaker%d.wav" % place, 8, a)
 random.seed(1)
+# What somebody says into a headset, for two minutes.
+save("monotone.wav", 1, [v // 4 for v in tone] * 3)
 save("hiss.wav", 2, [v for _ in range(48000 * 60) for v in [int(random.uniform(-2000, 2000))] * 2])
 PY
 cat > "$work/idof.py" <<'PY'
@@ -176,6 +178,8 @@ timeout 1200 dbus-run-session -- sh -c '
         kill $T 2>/dev/null || true
         sleep 1
         "$LIVE" --ignored --exact --nocapture record_hub::tests::live_sounds_on_a_real_pipewire > sounds.txt 2>&1 || true
+        # A mic that isn'"'"'t Beacn'"'"'s, with its voice work.
+        LANTERN_FX_PROGRAM="$APP" "$LIVE" --ignored --exact --nocapture fx_engine::tests::live_any_mic_on_a_real_pipewire > anymic.txt 2>&1 || true
         # The tone is off by now: it plays in the headphones too, through
         # Your mix, and would be heard along with the beep.
         "$LIVE" --ignored --exact --nocapture player::tests::live_player_on_a_real_pipewire > player.txt 2>&1 || true
@@ -338,6 +342,7 @@ for f, mark, what in [("churn.txt", "CHURN PASSED", "streams of every kind open 
                       ("ownmeter.txt", "OWNMETER PASSED", "a meter shows only its own node, and finds it again by itself"),
                       ("capture.txt", "CAPTURE PASSED", "a capture keeps sound only from its own node, and ends if it's linked elsewhere"),
                       ("player.txt", "PLAYER PASSED", "a listening-test beep reaches the left ear only, and never moves to another output"),
+                      ("anymic.txt", "ANYMIC PASSED", "a mic that isn't Beacn's: only heard once picked, with its voice work, and back after a replug"),
                       ("extras.txt", "EXTRAS PASSED", "the channels' extras: an EQ, a limiter, and straight sound when their helper stops"),
                       ("busy.txt", "BUSY PASSED", "sound without holes while every processor core is busy"),
                       ("surround.txt", "SURROUND PASSED", "surround sound for two ears, a plain mixdown without it, and noise removal"),
@@ -349,7 +354,7 @@ for f, mark, what in [("churn.txt", "CHURN PASSED", "streams of every kind open 
         continue
     m = open(f).read() if os.path.exists(f) else ""
     for line in m.splitlines():
-        if line.startswith(("EXTRAS gap", "EXTRAS steady", "EXTRAS burst", "EXTRAS closing", "SURROUND ok")):
+        if line.startswith(("EXTRAS gap", "EXTRAS steady", "EXTRAS burst", "EXTRAS closing", "SURROUND ok", "ANYMIC ok")):
             print("PIPEWIRE note  " + line.split(None, 1)[1])
     check(what, mark in m, m.splitlines()[-6:])
 if os.path.exists("gone.json"):

@@ -1150,9 +1150,9 @@ mod tests {
             assert!(t.contains(&format!("node.name = \"{}\"", channel_node(i))));
         }
         assert!(!t.contains("lantern_audio.channel.mic\""), "the mic channel is the mic itself");
-        assert_eq!(count(&t, "factory.name = support.null-audio-sink"), 7 + 5 + 3 + 9, "with the extras' nine");
+        assert_eq!(count(&t, "factory.name = support.null-audio-sink"), 7 + 5 + 3 + 10, "with the extras' ten");
         assert_eq!(count(&t, "media.class = Audio/Sink\n"), 7 + 1, "the channels and the no-output stand-in are outputs");
-        assert_eq!(count(&t, "media.class = Audio/Sink/Internal"), 6 + 9, "mixes and the off sink stay out of the output list");
+        assert_eq!(count(&t, "media.class = Audio/Sink/Internal"), 6 + 10, "mixes and the off sink stay out of the output list");
         assert_eq!(count(&t, "media.class = Audio/Source/Internal"), 0);
         assert_eq!(count(&t, "media.class = Audio/Source/Virtual"), 1, "the no-mic stand-in");
         assert_eq!(count(&t, "media.class = Audio/Source\n"), 4, "four mixes show up as mics");

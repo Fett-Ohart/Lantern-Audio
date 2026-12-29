@@ -10,6 +10,7 @@
 //   lane adds one beat of delay at most.
 //   The surround output's lane reads eight channels; the maths leaves two at
 //   the start of the piece it's given.
+//   The mic's lane reads a mic instead, and ends with it.
 // - An ear only listens (to the mic, for "is someone talking?"). Nothing it
 //   hears is kept or played.
 //
@@ -24,7 +25,7 @@ extern "C" {
 using lantern_fx_run = void (*)(void *ctx, float *samples, std::size_t frames, std::uint32_t rate);
 void *lantern_fx_new();
 void lantern_fx_free(void *fx);
-void *lantern_fx_lane(void *fx, const char *id, const char *from, const char *to, std::uint32_t channels, lantern_fx_run run, void *ctx);
+void *lantern_fx_lane(void *fx, const char *id, const char *from, const char *to, std::uint32_t channels, int from_sink, lantern_fx_run run, void *ctx);
 void *lantern_fx_ear(void *fx, const char *from, lantern_fx_run hear, void *ctx);
 int lantern_fx_alive(void *piece);
 void lantern_fx_drop(void *fx, void *piece);
@@ -96,7 +97,7 @@ void lantern_fx_store_free(void *s) { delete static_cast<Ring *>(s); }
 
 void *lantern_fx_new() { return nullptr; }
 void lantern_fx_free(void *) {}
-void *lantern_fx_lane(void *, const char *, const char *, const char *, std::uint32_t, lantern_fx_run, void *) { return nullptr; }
+void *lantern_fx_lane(void *, const char *, const char *, const char *, std::uint32_t, int, lantern_fx_run, void *) { return nullptr; }
 void *lantern_fx_ear(void *, const char *, lantern_fx_run, void *) { return nullptr; }
 int lantern_fx_alive(void *) { return 0; }
 void lantern_fx_drop(void *, void *) {}
@@ -213,7 +214,7 @@ pw_stream *open_end(Fx *fx, Piece *p, const std::string &group, const std::strin
         // Stream mix moves over, and waking up then would leave a gap.
         PW_KEY_NODE_PASSIVE, reads && !wakes ? "true" : "false",
         PW_KEY_STREAM_CAPTURE_SINK, reads && sink ? "true" : "false",
-        // The mic's ear ends with its mic, rather than hear another one.
+        // What listens to a mic ends with it, rather than hear another one.
         PW_KEY_NODE_DONT_RECONNECT, sink ? "false" : "true",
         nullptr);
     if (!props) return nullptr;
@@ -277,7 +278,7 @@ void lantern_fx_free(void *handle) {
     delete fx;
 }
 
-void *lantern_fx_lane(void *handle, const char *id, const char *from, const char *to, std::uint32_t channels, lantern_fx_run run, void *ctx) {
+void *lantern_fx_lane(void *handle, const char *id, const char *from, const char *to, std::uint32_t channels, int from_sink, lantern_fx_run run, void *ctx) {
     auto *fx = static_cast<Fx *>(handle);
     if (!fx || !id || !from || !to || !run || (channels != kChannels && channels != kSurround)) return nullptr;
     auto &a = api();
@@ -290,7 +291,7 @@ void *lantern_fx_lane(void *handle, const char *id, const char *from, const char
     a.lock(fx->loop);
     // The playing end first: the reading end hands its sound to it.
     p->plays = open_end(fx, p, group, group + ".out", "Channel extras (Lantern Audio)", to, false, true);
-    if (p->plays) p->reads = open_end(fx, p, group, group + ".in", "Channel extras (Lantern Audio)", from, true, true, std::strcmp(id, "stream") == 0);
+    if (p->plays) p->reads = open_end(fx, p, group, group + ".in", "Channel extras (Lantern Audio)", from, true, from_sink != 0, std::strcmp(id, "stream") == 0);
     bool ok = p->plays && p->reads;
     if (!ok) close_ends(p);
     a.unlock(fx->loop);
