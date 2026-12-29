@@ -255,7 +255,7 @@ fn tracks(list: &str, mic: &str) -> Vec<What> {
         let (Some(id), Some(name)) = (t["id"].as_u64().map(|i| i as usize), t["name"].as_str()) else { continue };
         let (node, sink, chan) = match id {
             0 => (pw_config::mix_node(0), true, None),
-            1 if pw_config::usable_node_name(mic) => (mic.to_string(), crate::fx::is_sink(mic), Some(1)),
+            1 if pw_config::usable_node_name(mic) => (mic.to_string(), false, Some(1)),
             9 => (pw_config::mix_node(1), true, Some(recorder::STREAM)),
             i if (2..=CHANNELS.len()).contains(&i) => (pw_config::channel_node(i - 1), true, Some(i)),
             _ => continue,

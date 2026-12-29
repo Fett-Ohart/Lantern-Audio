@@ -128,7 +128,7 @@ fn next(got: usize, alive: bool, tries: u32, since: Duration) -> Next {
 }
 
 fn listen(mic: &str) -> Option<Capture> {
-    if mic.is_empty() { None } else { Capture::named(mic, crate::fx::is_sink(mic), HEAR_YOURSELF) }
+    if mic.is_empty() { None } else { Capture::named(mic, false, HEAR_YOURSELF) }
 }
 
 /// The recordings, newest first: two at most, so a change can be compared

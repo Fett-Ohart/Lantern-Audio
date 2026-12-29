@@ -165,7 +165,7 @@ impl Drop for VoiceGraph {
 
 /// Listens until told to stop, aimed at another mic, or cut off.
 fn listen(name: &str, wanted: &Mutex<String>, shown: &Mutex<Shown>, stop: &AtomicBool) {
-    let Some(mut cap) = Capture::named(name, crate::fx::is_sink(name), WHO) else { return };
+    let Some(mut cap) = Capture::named(name, false, WHO) else { return };
     let mut heard: Vec<f32> = vec![0.0; SIZE];
     let (mut fresh, mut came, mut loud_at, mut drawn) = (0, Instant::now(), None::<Instant>, Instant::now());
     let mut held = vec![FLOOR; POINTS];

@@ -10,7 +10,8 @@
 //   lane adds one beat of delay at most.
 //   The surround output's lane reads eight channels; the maths leaves two at
 //   the start of the piece it's given.
-//   The mic's lane reads a mic instead, and ends with it.
+//   The mic's lane reads a mic instead, ends with it, and is itself the mic
+//   that the finished voice comes out of.
 // - An ear only listens (to the mic, for "is someone talking?"). Nothing it
 //   hears is kept or played.
 //
@@ -192,6 +193,7 @@ const pw_stream_events &events(bool reads) {
 
 // One end of a piece. Hold the loop's lock.
 pw_stream *open_end(Fx *fx, Piece *p, const std::string &group, const std::string &name, const char *what, const char *target, bool reads, bool sink, bool wakes = false) {
+    bool mic = !target;
     auto &a = api();
     pw_properties *props = a.props_new(
         PW_KEY_MEDIA_TYPE, "Audio",
@@ -200,7 +202,6 @@ pw_stream *open_end(Fx *fx, Piece *p, const std::string &group, const std::strin
         PW_KEY_APP_NAME, "Lantern Audio",
         PW_KEY_NODE_NAME, name.c_str(),
         PW_KEY_NODE_DESCRIPTION, what,
-        PW_KEY_TARGET_OBJECT, target,
         // Never anywhere but where it's told (WirePlumber 0.5), and with no
         // volume or place remembered from before.
         "node.dont-fallback", "true",
@@ -218,6 +219,10 @@ pw_stream *open_end(Fx *fx, Piece *p, const std::string &group, const std::strin
         PW_KEY_NODE_DONT_RECONNECT, sink ? "false" : "true",
         nullptr);
     if (!props) return nullptr;
+    if (target) a.props_set(props, PW_KEY_TARGET_OBJECT, target);
+    // (Internal: only Lantern's own routes look for it, so it isn't in the
+    // desktop's list of mics and never becomes the default one.)
+    if (mic) a.props_set(props, PW_KEY_MEDIA_CLASS, "Audio/Source/Internal");
     pw_stream *s = a.stream_new(a.get_loop(fx->loop), name.c_str(), props, &events(reads), p);
     if (!s) return nullptr;
     std::uint8_t mem[1024];
@@ -239,7 +244,7 @@ pw_stream *open_end(Fx *fx, Piece *p, const std::string &group, const std::strin
         info.position[0] = SPA_AUDIO_CHANNEL_MONO;
     }
     const spa_pod *params[1] = {spa_format_audio_raw_build(&b, SPA_PARAM_EnumFormat, &info)};
-    auto flags = static_cast<pw_stream_flags>(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS | PW_STREAM_FLAG_RT_PROCESS);
+    auto flags = static_cast<pw_stream_flags>((mic ? 0 : PW_STREAM_FLAG_AUTOCONNECT) | PW_STREAM_FLAG_MAP_BUFFERS | PW_STREAM_FLAG_RT_PROCESS);
     if (a.stream_connect(s, reads ? PW_DIRECTION_INPUT : PW_DIRECTION_OUTPUT, PW_ID_ANY, flags, params, 1) < 0) {
         a.stream_destroy(s);
         return nullptr;
@@ -290,7 +295,7 @@ void *lantern_fx_lane(void *handle, const char *id, const char *from, const char
     std::string group = std::string("lantern_audio.fxrun.") + id;
     a.lock(fx->loop);
     // The playing end first: the reading end hands its sound to it.
-    p->plays = open_end(fx, p, group, group + ".out", "Channel extras (Lantern Audio)", to, false, true);
+    p->plays = from_sink ? open_end(fx, p, group, group + ".out", "Channel extras (Lantern Audio)", to, false, true) : open_end(fx, p, group, to, "Your voice (Lantern Audio)", nullptr, false, true);
     if (p->plays) p->reads = open_end(fx, p, group, group + ".in", "Channel extras (Lantern Audio)", from, true, from_sink != 0, std::strcmp(id, "stream") == 0);
     bool ok = p->plays && p->reads;
     if (!ok) close_ends(p);

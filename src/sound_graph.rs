@@ -323,7 +323,8 @@ impl Graph {
         self.my_mic().filter(|n| !is_beacn(n))
     }
     /// Where the mixer's mic is heard with its voice work in it, and whether
-    /// that's a sink. A Beacn mic does its own, so that's the mic itself.
+    /// that's the helper's doing. A Beacn mic does its own, so that's the mic
+    /// itself.
     pub fn mic_heard(&self) -> Option<(String, bool)> {
         let mic = self.my_mic()?;
         let worked = !is_beacn(mic) && self.through.iter().any(|t| t == crate::fx::MIC);
@@ -2468,8 +2469,9 @@ impl Tools for Pretend {
         use crate::fx::{end_in, end_out, way};
         self.orders = if self.helper_fails { Default::default() } else { orders.clone() };
         let ours = format!("{PREFIX}fxrun.");
+        let mine = |n: &str| n.starts_with(&ours) || n == crate::fx::sink(crate::fx::MIC);
         let keep: Vec<String> = self.orders.lanes.keys().flat_map(|id| [end_in(id), end_out(id)]).chain(self.orders.mic.iter().map(|_| crate::fx::ear())).collect();
-        self.graph.nodes.retain(|n| !n.name.starts_with(&ours) || keep.contains(&n.name));
+        self.graph.nodes.retain(|n| !mine(&n.name) || keep.contains(&n.name));
         for n in &mut self.graph.nodes {
             n.sends_to.retain(|t| !t.starts_with(&ours) || keep.contains(t));
         }
@@ -2485,11 +2487,11 @@ impl Tools for Pretend {
                 continue;
             }
             self.add(&end_in(&id), "", "Stream/Input/Audio", "");
-            self.add(&end_out(&id), "", "Stream/Output/Audio", "");
+            self.add(&end_out(&id), "", if id == crate::fx::MIC { "Audio/Source/Internal" } else { "Stream/Output/Audio" }, "");
             if let Some(n) = self.graph.nodes.iter_mut().find(|n| n.name == from) {
                 n.sends_to.push(end_in(&id));
             }
-            if let Some(n) = self.graph.nodes.iter_mut().find(|n| n.name == end_out(&id)) {
+            if let Some(n) = self.graph.nodes.iter_mut().find(|n| id != crate::fx::MIC && n.name == end_out(&id)) {
                 n.sends_to = vec![to];
             }
         }

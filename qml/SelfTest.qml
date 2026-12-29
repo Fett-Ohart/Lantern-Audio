@@ -1044,6 +1044,27 @@ Item {
             check("the other one is used only when picked", !SoundHub.mic_gone && SoundHub.mic_from.indexOf("Beacn_Studio") > 0 && !find("micgone").visible, SoundHub.mic_from)
             find("micgone").demo = true
         })
+        // Any other mic (here a capture card) can be the mixer's.
+        step("another mic", function () {
+            st.beacnMic = SoundHub.mic_from
+            st.device = DeviceHub.current_id
+            check("the computer's other mics can be picked, Beacn's come first", MixState.mics.length === 2 && MixState.mics[0].other !== true && MixState.otherMics.length === 1, SoundHub.mics_json)
+            check("nobody picked one yet", !MixState.otherPicked && !win.devices.some((d) => d.kind === "other") && DeviceHub.other_voice() === "")
+            MixState.pickMic(MixState.otherMics[0].name)
+            var d = win.devices.find((d) => d.kind === "other")
+            check("once picked it's a device with its own name", SoundHub.mic_from.indexOf("Capture_Card") > 0 && !!d && d.title === "Capture card" && DeviceHub.current_id === d.id, JSON.stringify(d || null))
+            check("and has no serial number to show", !!d && SoundHub.mic_from.indexOf(d.serial) < 0)
+            check("its level is its own", MixState.micIsMine(DeviceHub.current_serial()))
+            DeviceHub.set_value("mic.gain", 6)
+        })
+        waitFor("the computer does its voice work", function () { return SoundHub.extras === "mic" && SoundHub.mic_heard === "lantern_audio.fx.mic" }, function () { return SoundHub.extras + " " + SoundHub.mic_heard })
+        step("", function () { MixState.pickMic("") })
+        step("letting go of it", function () {
+            check("then it's a Beacn mic again, or none", !MixState.otherPicked && !win.devices.some((d) => d.kind === "other") && SoundHub.mic_from.indexOf("Capture_Card") < 0, SoundHub.mic_from)
+            MixState.pickMic(st.beacnMic)
+            DeviceHub.select(st.device)
+        })
+        waitFor("and its voice work ends", function () { return SoundHub.extras === "" && SoundHub.mic_from === st.beacnMic }, function () { return SoundHub.extras + " " + SoundHub.mic_from })
         step("second port routing", function () {
             check("Who hears what offers the Studio's second port on either computer", find("whoport").found && find("whoport:out") !== null)
             var p = JSON.parse(SoundHub.port_json)

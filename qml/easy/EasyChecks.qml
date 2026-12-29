@@ -419,6 +419,13 @@ Item {
         s(() => { const x = win.devices.find((q) => q.kind === "studio" && q.error === ""); ok("a pretend Studio is there", !!x); if (x) DeviceHub.select(x.id) })
         wait()
         s(() => fixes("studio"))
+        s(() => { t.back = DeviceHub.current_id; ok("a mic that isn't Beacn's can be plugged in", DeviceHub.select(DeviceHub.demo_plug("other")) && DeviceHub.current_kind === "other", DeviceHub.current_kind) })
+        wait()
+        s(() => {
+            ok("it has no lights to set", !st.shown(find("mymic:light")) && !find("easylight").visible)
+            fixes("other")
+        })
+        s(() => { DeviceHub.demo_unplug(DeviceHub.current_id); DeviceHub.select(t.back) })
         s(() => {
             const p = find("easymicpage"); p.start(1); win.showView(true); DeviceHub.set_value("gate.threshold", -40); win.showView(false); win.easyPage = 1
             ok("a change made in Advanced isn't undone here", !p.dirty)

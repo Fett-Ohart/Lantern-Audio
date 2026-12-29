@@ -617,8 +617,7 @@ fn alone_on(apps: &[&sg::Node], a: &sg::Node) -> Option<usize> {
 
 /// The mixer's mic, with its voice work in it.
 fn mic_target(g: &Graph) -> Target {
-    let (node, sink) = g.mic_heard().unwrap_or_default();
-    Target { node, sink, awake: g.has_lantern() }
+    Target { node: g.mic_heard().unwrap_or_default().0, sink: false, awake: g.has_lantern() }
 }
 
 /// What each meter listens to, in the order `levels` gives them. Only
@@ -1344,7 +1343,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             }
             if wait {
                 // What it has sent straight already isn't sent back to it.
-                mix_changes.retain(|c| !matches!(c, Change::Target { to, .. } if crate::fx::all_ids().any(|id| *to == crate::fx::sink(id))));
+                mix_changes.retain(|c| !matches!(c, Change::Target { to, .. } if crate::fx::lanes().any(|id| *to == crate::fx::sink(id))));
             }
             // Only a climb that has got there ends one, never the clock: a
             // slow or failed read in the middle must not let it all go.
@@ -1815,7 +1814,6 @@ impl qobject::SoundHub {
         } else if (g.by_name(&format!("{}.out", pw_config::port_out_name())).is_none()
             || !self.rust().saved.inputs.is_empty() && g.by_name(&format!("{}.out", pw_config::input_name(0))).is_none()
             || self.rust().saved.in_use().fx.any() && g.by_name(&crate::fx::sink(crate::fx::STREAM)).is_none()
-            || self.rust().saved.in_use().fx.lanes().contains_key(crate::fx::MIC) && g.by_name(&crate::fx::sink(crate::fx::MIC)).is_none()
             || self.rust().saved.in_use().fx.lanes().contains_key(crate::fx::HEAR) && g.by_name(&crate::fx::sink(crate::fx::HEAR)).is_none())
             && !*self.update_pending()
         {

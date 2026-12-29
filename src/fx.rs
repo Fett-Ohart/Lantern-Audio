@@ -23,8 +23,8 @@
 //!   recording of Your mix, or Lantern Link sending it, stays as it was.
 //!
 //! - a mic that isn't Beacn's has its voice work done by the helper: the
-//!   mic's routes listen to `lantern_audio.fx.mic`, where the helper plays
-//!   the voice, or to the mic itself while the helper isn't there.
+//!   mic's routes listen to `lantern_audio.fx.mic`, a mic the helper makes
+//!   for the finished voice, or to the real one while the helper isn't there.
 //!
 //! Sound is only ever sent that way once the helper is seen to be linked at
 //! both ends, and it's sent straight again whenever it isn't. The device
@@ -280,12 +280,6 @@ impl Orders {
     }
 }
 
-/// Whether that node is one of those sinks, so what's played there is what's
-/// heard.
-pub fn is_sink(node: &str) -> bool {
-    all_ids().any(|id| node == sink(id))
-}
-
 /// Lantern Audio's own sink for a lane: where a channel's worked-on sound
 /// comes out, and where sound for the Stream mix goes in.
 pub fn sink(id: &str) -> String {
@@ -296,6 +290,11 @@ pub fn end_in(id: &str) -> String {
     format!("{PREFIX}fxrun.{id}.in")
 }
 pub fn end_out(id: &str) -> String {
+    // (The mic's lane plays into nothing: it's a mic of its own, which the
+    // mixer's mic routes listen to in place of the real one.)
+    if id == MIC {
+        return sink(id);
+    }
     format!("{PREFIX}fxrun.{id}.out")
 }
 
@@ -320,7 +319,12 @@ pub fn way(id: &str, mic: Option<&str>) -> (String, String) {
 
 /// Lantern's sinks for every lane, for the device file.
 pub fn all_ids() -> impl Iterator<Item = &'static str> {
-    CHANNELS[1..].iter().copied().chain([STREAM, SURROUND, HEAR, MIC])
+    CHANNELS[1..].iter().copied().chain([STREAM, SURROUND, HEAR])
+}
+
+/// Every lane there can be: those, and the mic's, which needs no sink.
+pub fn lanes() -> impl Iterator<Item = &'static str> {
+    all_ids().chain([MIC])
 }
 
 /// The end of the way to the listening device that Your mix goes into.
@@ -335,7 +339,7 @@ fn sends(g: &Graph, from: &str, to: &str) -> bool {
 /// The helper is linked at both ends of this lane.
 fn ready(g: &Graph, id: &str, mic: Option<&str>) -> bool {
     let (from, to) = way(id, mic);
-    sends(g, &from, &end_in(id)) && sends(g, &end_out(id), &to)
+    sends(g, &from, &end_in(id)) && if id == MIC { g.by_name(&to).is_some() } else { sends(g, &end_out(id), &to) }
 }
 
 /// Sound already runs all the way through it (and to its ear), so moving the
@@ -362,7 +366,7 @@ fn used(g: &Graph, id: &str) -> bool {
 
 /// The lanes the mixer's sound takes now, whoever's helper does them.
 pub fn taken(g: &Graph) -> Vec<String> {
-    all_ids().filter(|id| used(g, id)).map(String::from).collect()
+    lanes().filter(|id| used(g, id)).map(String::from).collect()
 }
 
 /// The lanes that sound still goes to with no helper there to pass it on.
@@ -445,7 +449,7 @@ impl Runner {
         if let Some(l) = wanted.get_mut(MIC) {
             l.from.clone_from(&other);
         }
-        wanted.retain(|id, l| g.by_name(&sink(id)).is_some() && (id != MIC || l.voice.is_some() && l.from.is_some()) && g.by_name(&way(id, l.from.as_deref()).0).is_some());
+        wanted.retain(|id, l| (if id == MIC { l.voice.is_some() && l.from.is_some() } else { g.by_name(&sink(id)).is_some() }) && g.by_name(&way(id, l.from.as_deref()).0).is_some());
         for (id, set) in &wanted {
             let l = self.lanes.entry(id.clone()).or_insert_with(|| Lane { set: set.clone(), live: false, sent: false, leaving: None, since: now });
             if l.set.from != set.from {
@@ -477,7 +481,8 @@ impl Runner {
             }
             // It moves over once the way through runs, and then stays.
             let ear = mic.as_deref().filter(|_| l.set.duck.is_some());
-            let moves = l.sent || !hold && (warm(g, id, ear) || now.saturating_duration_since(l.since) >= WARM_UP);
+            // (A mic has nothing to run for before somebody listens.)
+            let moves = l.sent || !hold && (id == MIC || warm(g, id, ear) || now.saturating_duration_since(l.since) >= WARM_UP);
             let through = ready && moves && l.leaving.is_none_or(|t| now.duration_since(t) < EASE_OFF);
             l.sent = through;
             if ear.is_some() {
@@ -899,7 +904,7 @@ mod tests {
         for _ in 0..3 {
             go(&mut p, &mut r, &m, t);
         }
-        assert!(all_ids().filter(|id| *id != MIC).all(|id| heard_through(&mut p, id)));
+        assert!(all_ids().all(|id| heard_through(&mut p, id)));
         assert_ne!(plain(&mut p), before);
         for c in straighten(&parse(&p.dump().unwrap()), None) {
             p.apply(&c).unwrap();
