@@ -58,7 +58,7 @@ open, and [How to help](#how-to-help) if you'd like to pitch in.
 ## Any mic or headset
 
 You don't need Beacn gear to use Lantern Audio. Every headset, speaker or
-sound card your computer plays to works with the mixer, and since 1.1 any
+sound card your computer plays to works with the mixer, and from 1.1 on any
 microphone your computer has can be your mic: a wireless headset's, a USB mic,
 a webcam's.
 

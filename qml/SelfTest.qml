@@ -1071,7 +1071,7 @@ Item {
         shot("midnight-other-mic-devices")
         step("", function () { win.page = st.pageWas })
         waitFor("the computer does its voice work", function () { return SoundHub.extras === "mic" && SoundHub.mic_heard === "lantern_audio.fx.mic" }, function () { return SoundHub.extras + " " + SoundHub.mic_heard })
-        step("", function () { MixState.pickMic("") })
+        step("", function () { check("\"None\" isn't offered while a Beacn mic would take over", !MixState.canLetGo); MixState.pickMic("") })
         step("letting go of it", function () {
             check("then it's a Beacn mic again, or none", !MixState.otherPicked && !win.devices.some((d) => d.kind === "other") && SoundHub.mic_from.indexOf("Capture_Card") < 0, SoundHub.mic_from)
             MixState.pickMic(st.beacnMic)

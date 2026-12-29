@@ -485,6 +485,8 @@ QtObject {
     readonly property var mics: { try { return JSON.parse(SoundHub.mics_json || "[]") } catch (e) { return [] } }
     readonly property var otherMics: mics.filter((m) => m.other === true)
     readonly property bool otherPicked: SoundHub.other_mic !== ""
+    // "None of these" has to mean none, so it's only offered where it does.
+    readonly property bool canLetGo: otherPicked && mics.length === otherMics.length
     // Whether the mixer's mic is the one of the device with this serial (its
     // level says nothing about any other).
     function micIsMine(serial) {

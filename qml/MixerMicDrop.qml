@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Lantern Audio contributors
 // Which mic the mixer's Mic channel hears: Beacn's first, then every other
 // one the computer has. None of the others is listened to before it's picked
-// here, and the last line lets go of it again.
+// here, and the last line lets go of it again. (With a Beacn mic there,
+// picking that one does: it would be the mixer's mic at once.)
 import QtQuick
 import LanternAudio
 
@@ -10,7 +11,7 @@ Drop {
     id: d
     property var devices: []
     readonly property var none: ({ name: "", label: qsTr("None of these") })
-    readonly property var list: MixState.otherPicked ? MixState.mics.concat([none]) : MixState.mics
+    readonly property var list: MixState.canLetGo ? MixState.mics.concat([none]) : MixState.mics
     // Two Mics have the same label in the sound settings, so name them as
     // the cards do.
     function label(m) {

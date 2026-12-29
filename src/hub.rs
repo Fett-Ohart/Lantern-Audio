@@ -385,6 +385,8 @@ pub struct Hub {
     demo_tunings: Tunings,
     /// What the computer calls the picked mic that isn't Beacn's.
     other_label: String,
+    /// The last one was muted when it went.
+    other_muted: bool,
     /// What the person calls their devices (src/device_names.rs).
     names: DeviceNames,
     demo_names: DeviceNames,
@@ -651,7 +653,7 @@ impl Hub {
             .filter_map(|d| self.places.get(&d.id).cloned())
             .collect();
         let twins = if dev.pretend { &mut self.demo_twins } else { &mut self.twins };
-        let nth = twins.place(dev.kind, &dev.serial, &there);
+        let nth = if dev.kind == DeviceKind::Other { twins.place_of_its_own(dev.kind, &dev.serial) } else { twins.place(dev.kind, &dev.serial, &there) };
         self.places.insert(dev.id.clone(), (dev.serial.clone(), nth));
         Place { kind: dev.kind, nth }
     }
@@ -717,11 +719,20 @@ impl Hub {
         if now.as_deref() == mic.map(|(code, _)| code) {
             return;
         }
+        // Muted when the one before went: the next one doesn't go live by
+        // itself, whatever its own settings say.
+        let muted = self.devices().iter().any(|d| !d.pretend && d.kind.has_mic() && self.read(&d.id, MUTE).is_ok_and(|v| v > 0.5));
         if now.is_some() {
+            self.other_muted = muted;
             self.usb_gone_at(OTHER_MIC, Instant::now());
         }
         if let Some((code, _)) = mic {
             self.usb_found(DeviceInfo { id: OTHER_MIC.into(), kind: DeviceKind::Other, serial: code.into(), firmware: String::new(), pretend: false, writable: true, problem: None }, None);
+            if (muted || self.other_muted)
+                && let Err(e) = self.put_just_one(OTHER_MIC, MUTE, 1.0)
+            {
+                log::warn!("muting the picked mic: {e}");
+            }
         }
     }
 
@@ -5956,8 +5967,21 @@ mod tests {
         // Unplugged and back, or another one: the profile's settings.
         h.other_is(None);
         assert!(h.devices().is_empty() && h.other_voice().is_none());
-        h.other_is(Some(("fedcba9876543210", "")));
+        h.other_is(Some(("0123456789abcdef", "")));
         assert_eq!(h.other_voice(), set);
+        h.other_is(Some(("fedcba9876543210", "")));
+        assert_eq!(h.other_voice(), Some(crate::voice::VoiceSet::default()), "another mic starts with settings of its own");
+        // Muted: the next one doesn't go live by itself.
+        h.write(OTHER_MIC, "mic.mute", 1.0).unwrap();
+        h.other_is(Some(("0123456789abcdef", "")));
+        assert_eq!((h.other_voice(), h.read(OTHER_MIC, "mic.mute")), (set, Ok(1.0)));
+        h.other_is(None);
+        h.other_is(Some(("00000000000000aa", "")));
+        assert_eq!(h.read(OTHER_MIC, "mic.mute"), Ok(1.0));
+        h.write(OTHER_MIC, "mic.mute", 0.0).unwrap();
+        h.other_is(None);
+        h.other_is(Some(("00000000000000ab", "")));
+        assert_eq!(h.read(OTHER_MIC, "mic.mute"), Ok(0.0));
         // Nothing is ever sent to it.
         assert!(h.take_outbox().is_empty());
         // The mute reaches a Beacn mic too, and the other way round.

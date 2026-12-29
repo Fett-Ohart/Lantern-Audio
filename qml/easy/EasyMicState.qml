@@ -42,7 +42,7 @@ Item {
     readonly property bool chatOnly: mixes && chatPut
     readonly property bool viewersOnly: mixes && viewersPut
     // Muted or all the way down in the computer's own sound settings.
-    readonly property bool shut: there && !demo && SoundHub.mic_shut
+    readonly property bool shut: there && !demo && SoundHub.mic_shut && (every || ({ o: SoundHub.mic_from, m: MixState.mics, d: DeviceHub.current_id, v: MixState.micIsMine(DeviceHub.current_serial()) }).v)
     readonly property bool isOther: DeviceHub.current_kind === "other"
     // The mic itself is muted, for every program. The mixer's mutes only
     // reach the ones that hear it through Lantern.

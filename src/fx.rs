@@ -450,16 +450,18 @@ impl Runner {
             l.from.clone_from(&other);
         }
         wanted.retain(|id, l| (if id == MIC { l.voice.is_some() && l.from.is_some() } else { g.by_name(&sink(id)).is_some() }) && g.by_name(&way(id, l.from.as_deref()).0).is_some());
+        // Another mic was picked: the ways let go of the one before first (see
+        // below), then the new one starts from the beginning.
+        let swaps = self.lanes.get(MIC).is_some_and(|l| wanted.get(MIC).is_some_and(|w| w.from != l.set.from));
+        if swaps {
+            wanted.remove(MIC);
+        }
         for (id, set) in &wanted {
             let l = self.lanes.entry(id.clone()).or_insert_with(|| Lane { set: set.clone(), live: false, sent: false, leaving: None, since: now });
-            if l.set.from != set.from {
-                // Another mic: from the start.
-                (l.live, l.sent, l.since) = (false, false, now);
-            }
             l.set = set.clone();
             l.leaving = None;
         }
-        let mut out = Look::default();
+        let mut out = Look { soon: swaps, ..Look::default() };
         self.broke = self.broke.filter(|t| now.saturating_duration_since(*t) < AFTER_BREAK);
         let hold = hold || self.broke.is_some();
         let mic = g.my_mic().map(|n| n.name.clone());
@@ -472,9 +474,16 @@ impl Runner {
                 l.set = l.set.flat();
                 let since = *l.leaving.get_or_insert(now);
                 // Gone once nothing takes it (at once if it never did).
-                // (A mic that was unplugged, or isn't the mixer's any more,
-                // has nothing to ease back.)
-                if id == MIC || !used && (!l.live || now.duration_since(since) >= EASE_OFF) {
+                let eased = now.duration_since(since) >= EASE_OFF;
+                let goes = if id == MIC {
+                    // The mixer moves off it first, and it goes at a later
+                    // look: letting go of it while it's heard would take the
+                    // helper seconds. (At once if the mic was unplugged.)
+                    !used || eased || l.set.from.as_deref().is_none_or(|m| g.by_name(m).is_none())
+                } else {
+                    !used && (!l.live || eased)
+                };
+                if goes {
                     return false;
                 }
                 out.soon = true;
@@ -483,7 +492,7 @@ impl Runner {
             let ear = mic.as_deref().filter(|_| l.set.duck.is_some());
             // (A mic has nothing to run for before somebody listens.)
             let moves = l.sent || !hold && (id == MIC || warm(g, id, ear) || now.saturating_duration_since(l.since) >= WARM_UP);
-            let through = ready && moves && l.leaving.is_none_or(|t| now.duration_since(t) < EASE_OFF);
+            let through = ready && moves && l.leaving.is_none_or(|t| id != MIC && now.duration_since(t) < EASE_OFF);
             l.sent = through;
             if ear.is_some() {
                 // The ear is opened now, not once the sound is there.
@@ -929,8 +938,10 @@ mod tests {
         let read = |p: &mut Pretend| Graph { mic_pick: pick.map(String::from), ..parse(&p.dump().unwrap()) };
         let mut g = read(p);
         let look = r.look(&g, &m.fx, &[], false, now);
-        let _ = p.extras(&look.orders);
+        let helped = p.extras(&look.orders).is_ok();
         g.through = look.through.clone();
+        // (As the worker does.)
+        g.through.retain(|t| helped || t != MIC);
         let mic = g.my_mic().map(|n| n.name.clone());
         for c in plan(&g, m, mic.as_deref(), None) {
             p.apply(&c).unwrap();
@@ -976,6 +987,39 @@ mod tests {
         assert!(!look.orders.lanes.contains_key(MIC) && look.orders.lanes.contains_key("chat"), "{:?}", look.orders);
         assert!(look.through.iter().any(|x| x == "chat"));
         assert!(g.mic_heard().is_none() && mic_ways(&g).iter().all(|w| *w != RAZER && *w != sink(MIC)));
+    }
+
+    #[test]
+    fn a_mic_thats_let_go_of_is_left_before_its_work_stops() {
+        let (mut p, mut r, mut m) = (loaded("voice-swap"), Runner::default(), Mixer::default());
+        p.graph.nodes.retain(|n| n.class != "Audio/Source" || !crate::sound_graph::is_beacn(n));
+        let webcam = "alsa_input.usb-Webcam-00.mono-fallback";
+        p.add(RAZER, "Razer", "Audio/Source", "");
+        p.add(webcam, "Webcam", "Audio/Source", "");
+        m.fx.voice = Some(VoiceSet::default());
+        let t = Instant::now();
+        let at = |s: u64| t + Duration::from_secs(s);
+        for s in 0..12 {
+            go_with(&mut p, &mut r, &m, Some(RAZER), at(s));
+        }
+        // Another one is picked: nobody hears the first from this look on,
+        // and the helper isn't told to drop what is still heard.
+        let (look, g) = go_with(&mut p, &mut r, &m, Some(webcam), at(12));
+        assert_eq!(look.orders.lanes[MIC].from.as_deref(), Some(RAZER));
+        assert!(look.soon && mic_ways(&g).iter().all(|w| w == webcam), "{:?}", mic_ways(&g));
+        for s in 13..26 {
+            let (look, _) = go_with(&mut p, &mut r, &m, Some(webcam), at(s));
+            assert!(look.orders.lanes.get(MIC).is_none_or(|l| l.from.as_deref() == Some(webcam)));
+        }
+        let (look, g) = go_with(&mut p, &mut r, &m, Some(webcam), at(26));
+        assert_eq!(look.orders.lanes[MIC].voice, m.fx.voice);
+        assert!(mic_ways(&g).iter().all(|w| *w == sink(MIC)));
+        // None of these: the same way.
+        let (look, g) = go_with(&mut p, &mut r, &m, None, at(27));
+        assert!(look.orders.lanes.contains_key(MIC) && !look.through.iter().any(|x| x == MIC));
+        assert!(mic_ways(&g).iter().all(|w| w != webcam && w != RAZER && *w != sink(MIC)), "{:?}", mic_ways(&g));
+        let (look, _) = go_with(&mut p, &mut r, &m, None, at(28));
+        assert!(!look.orders.lanes.contains_key(MIC));
     }
 
     #[test]

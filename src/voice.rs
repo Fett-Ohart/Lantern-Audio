@@ -358,9 +358,13 @@ pub struct Voice {
     after: f32,
 }
 
+fn safe_rate(rate: f32) -> f32 {
+    if rate.is_finite() { rate.clamp(8000.0, 192_000.0) } else { 48000.0 }
+}
+
 impl Voice {
     pub fn new(rate: f32) -> Self {
-        let rate = if rate.is_finite() { rate.clamp(8000.0, 192_000.0) } else { 48000.0 };
+        let rate = safe_rate(rate);
         let mut v = Voice {
             rate,
             cleaner: Cleaner::default(),
@@ -400,17 +404,20 @@ impl Voice {
 
     /// The same work at another sample rate: how far things were turned up
     /// or down stays, so nothing jumps.
+    /// (On the sound thread, so nothing new is made for it.)
     pub fn set_rate(&mut self, rate: f32) {
-        let mut v = Voice::new(rate);
-        (v.gain, v.gate, v.open, v.makeup, v.out, v.shine) = (self.gain, self.gate, self.open, self.makeup, self.out, self.shine);
-        (v.squeeze, v.before, v.after) = (self.squeeze, self.before, self.after);
-        for (n, o) in v.bands.iter_mut().chain([&mut v.low, &mut v.deep]).zip(self.bands.iter().chain([&self.low, &self.deep])) {
-            (n.set, n.gain, n.wet) = (o.set, o.gain, o.wet);
-            n.filter.set(o.set.shape, o.set.freq, o.gain, o.set.q, v.rate);
+        self.rate = safe_rate(rate);
+        self.cleaner.set_rate(self.rate);
+        for b in self.bands.iter_mut().chain([&mut self.low, &mut self.deep]) {
+            b.filter = Filter::default();
+            b.filter.set(b.set.shape, b.set.freq, b.gain, b.set.q, self.rate);
         }
-        std::mem::swap(&mut v.cleaner, &mut self.cleaner);
-        v.cleaner.set_rate(v.rate);
-        *self = v;
+        self.ess = Filter::default();
+        self.ess.set(LOW_CUT, S_FROM, 0.0, 0.7, self.rate);
+        self.ess_shelf = Filter::default();
+        (self.ess_loud, self.all_loud, self.ess_gain, self.loud) = (0.0, 0.0, 0.0, 0.0);
+        (self.shine_in, self.shine_out, self.shine_from) = (Filter::default(), Filter::default(), 0.0);
+        self.limiter = Limiter::new(self.rate);
     }
 
     /// Work on stereo frames in place (left and right taking turns). The
