@@ -453,8 +453,9 @@ Item {
         wait()
         s(() => ok("My mic is about the mic again", DeviceHub.current_kind.indexOf("mix") < 0, DeviceHub.current_kind))
         // ---- Settings ----------------------------------------------------
-        s(() => { win.easyPage = 3 })
-        wait()
+        s(() => { win.easyPage = 3; const f = find("easydash").flick; f.contentY = f.contentHeight - f.height })
+        st.waitFor("Simple: Dash waves at the end of Settings", () => find("easydash").seen && find("easydash").turn < -5)
+        s(() => { find("easydash").flick.contentY = 0; ok("and rests out of view", find("easydash").turn === 0) })
         s(() => {
             click(find("easylook:ember")); ok("a look can be picked and is saved", Theme.name === "ember" && JSON.parse(d.saved_settings()).theme === "ember"); click(find("easylook:lantern"))
             click(find("easytext:2")); ok("the largest words", Look.size === 1.3 && JSON.parse(d.saved_settings()).text_size === "largest", Look.size); click(find("easytext:0")); ok("and normal again", Look.size === 1)

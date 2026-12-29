@@ -4415,7 +4415,15 @@ step("", function () { check("the order is part of what's saved", MixState.snaps
             check("and so do the surround sound's and noise removal's", credit.text.indexOf("Surround sound: the SADIE II Database, University of York, Apache License 2.0.") >= 0
                   && credit.text.indexOf("Noise removal: nnnoiseless, from Xiph's RNNoise, BSD-3-Clause.") >= 0, credit.text)
             check("the icon and font trial choices are gone from Settings", !find("iconset") && !find("fontchoice"))
-            win.page = 0
+            var dash = find("settingsdash")
+            check("Dash stands beside the credits, not on them", dash && shown(dash) && credit.mapToItem(null, credit.width, 0).x < dash.mapToItem(null, 0, 0).x)
+            check("and keeps his hand still while he's out of view", !dash.seen && dash.turn === 0)
+            dash.flick.contentY = dash.flick.contentHeight - dash.flick.height
+        })
+        waitFor("Dash waves at the end of the page", function () { return find("settingsdash").seen && find("settingsdash").turn < -5 })
+        step("", function () {
+            find("settingsdash").flick.contentY = 0; win.page = 0
+            check("and stops when the page is left", find("settingsdash").turn === 0)
         })
 
         // Device cards are buttons that Tab reaches (the only way to pick a Mix).
