@@ -16,6 +16,7 @@ Item {
     property string code: ""
     property string lockedMic: ""
     property int listWas: 0
+    property string back: ""
 
     function find(n) { return st.find(n) }
     function ok(name, is, more) { st.check("Simple: " + name, is, more) }

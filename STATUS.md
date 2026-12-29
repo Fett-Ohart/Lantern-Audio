@@ -37,6 +37,13 @@ On a real Mic:
   and the instant replay, on one Linux Mint PC
 - Lantern Link both ways at once with a Windows laptop, 15 to 28 ms
 
+Any other mic or headset (in main, not in a release yet): picked by hand, it
+becomes a device of its own (kind "other") whose settings the app keeps, and
+the extras' helper does its voice work (src/voice.rs) and gives the finished
+voice out as `lantern_audio.fx.mic`, which the mixer's mic routes listen to.
+Checked with a pretend headset on a real PipeWire (tests/pipewire_check.sh),
+not yet with a real one.
+
 On a real Mix:
 
 - The screen with four channels, their levels, mutes and meters

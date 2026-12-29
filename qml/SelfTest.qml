@@ -33,6 +33,9 @@ Item {
 
     property string remoteBefore: ""
     property real twinGain: 0
+    property string beacnMic: ""
+    property string device: ""
+    property int pageWas: 0
     property string fwOwn: ""
     property string fwSound: ""
     property string simMic: ""
@@ -1057,6 +1060,16 @@ Item {
             check("its level is its own", MixState.micIsMine(DeviceHub.current_serial()))
             DeviceHub.set_value("mic.gain", 6)
         })
+        step("", function () { st.pageWas = win.page; win.page = 3 })
+        wait()
+        step("its Mic page", function () {
+            check("the Mic page is about it, without lights", shown(find("mictab:0")) && find("mictab:1") === null && !shown(find("section:nodriver")) && !shown(find("knob:headphones.monitor")) && shown(find("knob:mic.gain")))
+        })
+        shot("midnight-other-mic")
+        step("", function () { win.page = 1 })
+        wait()
+        shot("midnight-other-mic-devices")
+        step("", function () { win.page = st.pageWas })
         waitFor("the computer does its voice work", function () { return SoundHub.extras === "mic" && SoundHub.mic_heard === "lantern_audio.fx.mic" }, function () { return SoundHub.extras + " " + SoundHub.mic_heard })
         step("", function () { MixState.pickMic("") })
         step("letting go of it", function () {
