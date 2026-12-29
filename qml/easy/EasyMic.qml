@@ -43,7 +43,9 @@ Flickable {
         const own = mic.mics.map((d) => ({ text: d.name !== "" ? d.name : d.title, id: d.id, node: "" }))
         if (demo) return own
         const more = MixState.otherMics.filter((m) => m.name !== SoundHub.mic_from).map((m) => ({ text: m.label, id: "", node: m.name }))
-        return own.concat(more, MixState.canLetGo ? [{ text: qsTr("None of these"), id: "", node: "" }] : [])
+        // (A Beacn mic the computer hears but Lantern can't reach.)
+        const plain = MixState.otherPicked ? mixerMics.filter((m) => !m.other && !mic.mics.some((d) => SoundHub.beacn_mic(d.serial) === m.name)).map((m) => ({ text: m.label, id: "", node: m.name })) : []
+        return own.concat(plain, more, MixState.canLetGo ? [{ text: qsTr("None of these"), id: "", node: "" }] : [])
     }
     function choose(c) { if (c.id !== "") DeviceHub.select(c.id); else MixState.pickMic(c.node) }
     signal lookAgain()

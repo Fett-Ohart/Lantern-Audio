@@ -62,6 +62,9 @@ pub mod qobject {
         /// The mixer's mic is unplugged and another Beacn mic is there: the
         /// mixer hears neither until the person picks it.
         #[qproperty(bool, mic_gone)]
+        /// The mixer has no mic, and one that was let go of is still muted for
+        /// every app.
+        #[qproperty(bool, mic_left_muted)]
         /// The picked listening device is unplugged: Your mix is silent
         /// until it's back or another one is picked.
         #[qproperty(bool, listen_gone)]
@@ -454,10 +457,11 @@ use std::time::{Duration, Instant};
 /// The mic's way into a mix that other people hear.
 /// The mixer's mic is unplugged and there are others to pick from. (One that
 /// isn't Beacn's may be missed with any other left. With Beacn's gone, a
-/// webcam is no reason to ask.)
+/// webcam is no reason to ask. A Beacn Headset is: up to 1.0.2 it was the
+/// mixer's mic without being picked.)
 fn mic_gone(g: &Graph, picked: Option<&str>) -> bool {
     let other = picked.is_some_and(|p| !sg::is_beacn_mic(p));
-    g.my_mic().is_none() && g.nodes.iter().any(|n| sg::could_be_my_mic(n) && (other || sg::is_beacn_mic(&n.name)))
+    g.my_mic().is_none() && g.nodes.iter().any(|n| sg::could_be_my_mic(n) && (other || sg::is_beacn(n)))
 }
 
 fn is_mic_out(name: &str) -> bool {
@@ -712,6 +716,7 @@ pub struct SoundHubRust {
     hear_strength: f32,
     hear_on: bool,
     mic_gone: bool,
+    mic_left_muted: bool,
     listen_gone: bool,
     listen_instead: bool,
     setups_json: QString,
@@ -795,6 +800,7 @@ impl Default for SoundHubRust {
             hear_strength: saved.hear.strength,
             hear_on: saved.hear.on,
             mic_gone: false,
+            mic_left_muted: false,
             listen_gone: false,
             listen_instead: false,
             setups_json: QString::from(&json!(saved.setups.names()).to_string()),
@@ -1809,7 +1815,7 @@ impl qobject::SoundHub {
             "level": a.level.unwrap_or(1.0), "muted": a.muted.unwrap_or(false) })).collect();
         // Beacn's first, then every other one the person could pick.
         let mut mics: Vec<_> = g.nodes.iter().filter(|n| sg::could_be_my_mic(n)).collect();
-        mics.sort_by_key(|n| !sg::is_beacn_mic(&n.name));
+        mics.sort_by_key(|n| (!sg::is_beacn_mic(&n.name), !sg::is_beacn(n)));
         let mics: Vec<_> = mics.iter().map(|n| json!({ "name": n.name, "label": if n.description.is_empty() { &n.name } else { &n.description }, "other": !sg::is_beacn_mic(&n.name) })).collect();
         let mic_gone = mic_gone(g, self.rust().saved.mic_from.as_deref());
         // Twice in a row, so a change that's still on its way isn't told.
@@ -1852,7 +1858,7 @@ impl qobject::SoundHub {
         self.as_mut().set_listen_on(QString::from(listen.as_deref().unwrap_or("")));
         self.as_mut().set_mics_json(QString::from(&serde_json::Value::Array(mics).to_string()));
         self.as_mut().set_mic_gone(mic_gone);
-        self.as_mut().free_left();
+        self.as_mut().tend_left();
         self.as_mut().tell_mic();
         self.as_mut().rs().shut_before = shut_now;
         self.as_mut().set_mic_shut(shut);
@@ -2125,15 +2131,20 @@ impl qobject::SoundHub {
         self.send(job);
     }
 
-    /// Unmute the mics that were left muted, now that the mute is off.
-    fn free_left(mut self: Pin<&mut Self>) {
+    /// The mics that were left muted stay that way while the mute is on, and
+    /// are unmuted once it's off.
+    fn tend_left(mut self: Pin<&mut Self>) {
         let me = self.as_mut().rs();
         let before = me.saved.muted_left.len();
-        let free = me.saved.free_left(&me.graph);
-        if me.saved.muted_left.len() != before {
-            for c in free {
-                self.as_mut().send(Job::Change(c));
-            }
+        let changes = me.saved.tend_left(&me.graph);
+        let fewer = me.saved.muted_left.len() != before;
+        // With no mic in the mixer there's no mute button either.
+        let left = me.saved.mic_muted && me.graph.my_mic().is_none() && me.saved.left_there(&me.graph).next().is_some();
+        self.as_mut().set_mic_left_muted(left);
+        for c in changes {
+            self.as_mut().send(Job::Change(c));
+        }
+        if fewer {
             self.save();
         }
     }
@@ -2640,7 +2651,7 @@ impl qobject::SoundHub {
         self.save();
         let job = self.sync_job();
         self.as_mut().send(job);
-        self.free_left();
+        self.tend_left();
     }
 
     pub fn set_default_outputs_by_user(mut self: Pin<&mut Self>, on: bool) {
@@ -3825,6 +3836,7 @@ mod tests {
         assert!(!there(&[cam], None) && !there(&[], Some(razer)));
         assert!(there(&[cam], Some(razer)));
         assert!(!there(&[cam, razer], Some(razer)));
+        assert!(there(&["alsa_input.usb-BEACN_Headset_1-00.mono-fallback"], None));
     }
 
     #[test]

@@ -1040,7 +1040,7 @@ pub struct SoundSaved {
     /// Which Beacn mic goes into the mixer when there's more than one (a
     /// node name).
     pub mic_from: Option<String>,
-    /// Mics that aren't Beacn's and were muted here when the person let go of
+    /// Mics that were muted here when the person let go of
     /// them or they were unplugged ([`mic_code`]): unmuted along with the one
     /// in use, so none stays silent for every other app.
     pub muted_left: Vec<String>,
@@ -1063,7 +1063,7 @@ impl SoundSaved {
     /// The picked mic isn't looked after from here on (another is picked, or
     /// it's unplugged): if it's muted here, that's remembered.
     pub fn leave_muted(&mut self) {
-        if let Some(p) = self.mic_from.as_deref().filter(|p| self.mic_muted && !is_beacn_mic(p)) {
+        if let Some(p) = self.mic_from.as_deref().filter(|_| self.mic_muted) {
             let code = other_code(p);
             if !self.muted_left.contains(&code) && self.muted_left.len() < MAX_LEFT {
                 self.muted_left.push(code);
@@ -1078,11 +1078,14 @@ impl SoundSaved {
         }
     }
 
-    /// What unmutes the mics that were left muted, once the mute is off. One
-    /// that isn't plugged in has its turn when it is.
-    pub fn free_left(&mut self, g: &Graph) -> Vec<Change> {
+    /// What keeps the mics that were left muted that way while the mute is on
+    /// (one may be open again after it was unplugged), and unmutes them once
+    /// it's off. One that isn't plugged in has its turn when it is.
+    pub fn tend_left(&mut self, g: &Graph) -> Vec<Change> {
         let mut free = Vec::new();
-        if !self.mic_muted {
+        if self.mic_muted {
+            free.extend(self.left_there(g).filter(|n| n.muted == Some(false)).map(|n| Change::SourceMute { id: n.id, on: true }));
+        } else {
             for n in g.nodes.iter().filter(|n| could_be_my_mic(n)) {
                 let before = self.muted_left.len();
                 self.muted_left.retain(|c| *c != other_code(&n.name));
@@ -1092,6 +1095,11 @@ impl SoundSaved {
             }
         }
         free
+    }
+
+    /// The mics that were left muted and are plugged in.
+    pub fn left_there<'a>(&'a self, g: &'a Graph) -> impl Iterator<Item = &'a Node> {
+        g.nodes.iter().filter(|n| could_be_my_mic(n) && self.muted_left.contains(&other_code(&n.name)))
     }
 
     /// The second port's routes, with the Studio's own nodes from the
@@ -2535,11 +2543,20 @@ impl Tools for Pretend {
     /// The helper's streams come and go with its orders, linked at once.
     fn extras(&mut self, orders: &crate::fx::Orders) -> Result<(), String> {
         use crate::fx::{end_in, end_out, way};
+        let mic_was = self.orders.lanes.get(crate::fx::MIC).and_then(|l| l.from.clone());
         self.orders = if self.helper_fails { Default::default() } else { orders.clone() };
         let ours = format!("{PREFIX}fxrun.");
         let mine = |n: &str| n.starts_with(&ours) || n == crate::fx::sink(crate::fx::MIC);
         let keep: Vec<String> = self.orders.lanes.keys().flat_map(|id| [end_in(id), end_out(id)]).chain(self.orders.mic.iter().map(|_| crate::fx::ear())).collect();
         self.graph.nodes.retain(|n| !mine(&n.name) || keep.contains(&n.name));
+        // (Another mic: its lane is made anew.)
+        if mic_was != self.orders.lanes.get(crate::fx::MIC).and_then(|l| l.from.clone()) {
+            let mic = [end_in(crate::fx::MIC), end_out(crate::fx::MIC)];
+            self.graph.nodes.retain(|n| !mic.contains(&n.name));
+            for n in &mut self.graph.nodes {
+                n.sends_to.retain(|t| !mic.contains(t));
+            }
+        }
         for n in &mut self.graph.nodes {
             n.sends_to.retain(|t| !t.starts_with(&ours) || keep.contains(t));
         }
@@ -4681,16 +4698,20 @@ mod tests {
         s.leave_muted();
         s.mic_from = Some(cam.into());
         s.take_back();
-        assert!(s.free_left(&g).is_empty() && s.muted_left == [other_code(razer)]);
+        assert!(s.tend_left(&g).is_empty() && s.muted_left == [other_code(razer)]);
         // Kept over a start of Lantern.
         let file = std::env::temp_dir().join(format!("lantern-left-{}.json", std::process::id()));
         store(&file, &s).unwrap();
         assert_eq!(load(&file).muted_left, s.muted_left);
         let _ = std::fs::remove_file(&file);
+        // Unplugged and open again when it's back: muted again.
+        let mut open = g.clone();
+        open.nodes[0].muted = Some(false);
+        assert_eq!(s.tend_left(&open), [Change::SourceMute { id: 1, on: true }]);
         s.mic_muted = false;
-        assert!(s.free_left(&Graph::default()).is_empty() && s.muted_left.len() == 1, "unplugged: its turn comes later");
-        assert_eq!(s.free_left(&g), [Change::SourceMute { id: 1, on: false }], "only the one that was muted here");
-        assert!(s.muted_left.is_empty() && s.free_left(&g).is_empty(), "once");
+        assert!(s.tend_left(&Graph::default()).is_empty() && s.muted_left.len() == 1, "unplugged: its turn comes later");
+        assert_eq!(s.tend_left(&g), [Change::SourceMute { id: 1, on: false }], "only the one that was muted here");
+        assert!(s.muted_left.is_empty() && s.tend_left(&g).is_empty(), "once");
         // Picked again before that: the mixer looks after it itself.
         (s.mic_from, s.mic_muted) = (Some(razer.into()), true);
         s.leave_muted();

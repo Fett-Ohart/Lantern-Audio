@@ -1043,6 +1043,11 @@ Item {
         })
         shot("midnight-mic-gone")
         step("", function () {
+            SoundHub.mic_gone = false
+            SoundHub.mic_left_muted = true
+            check("a mic left muted can be unmuted there", shown(find("micgone:text")) && find("micgone:use").text === "Unmute it", find("micgone:use").text)
+            SoundHub.mic_left_muted = false
+            SoundHub.mic_gone = true
             find("micgone:use").clicked()
             check("the other one is used only when picked", !SoundHub.mic_gone && SoundHub.mic_from.indexOf("Beacn_Studio") > 0 && !find("micgone").visible, SoundHub.mic_from)
             find("micgone").demo = true
@@ -2690,7 +2695,7 @@ step("", function () { check("the order is part of what's saved", MixState.snaps
             win.page = 0
             check("leaving the page stops it and wipes the recordings", MicTest.state === "idle" && MicTest.takes === 0, MicTest.state + " " + MicTest.takes)
             check("a mic or headphones that aren't there are refused in plain words", !MicTest.record("", "", false) && MicTest.problem.indexOf("Play it on") > 0
-                  && !MicTest.record("", "x", false) && MicTest.problem.indexOf("Beacn mic") > 0, MicTest.problem)
+                  && !MicTest.record("", "x", false) && MicTest.problem.indexOf("your mic") > 0, MicTest.problem)
             MicTest.forget()
         })
 

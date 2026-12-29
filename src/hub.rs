@@ -385,8 +385,6 @@ pub struct Hub {
     demo_tunings: Tunings,
     /// What the computer calls the picked mic that isn't Beacn's.
     other_label: String,
-    /// The last one was muted when it went.
-    other_muted: bool,
     /// What the person calls their devices (src/device_names.rs).
     names: DeviceNames,
     demo_names: DeviceNames,
@@ -719,16 +717,15 @@ impl Hub {
         if now.as_deref() == mic.map(|(code, _)| code) {
             return;
         }
-        // Muted when the one before went: the next one doesn't go live by
-        // itself, whatever its own settings say.
+        // Muted now: the next one doesn't go live by itself, whatever its own
+        // settings say. (The profile remembers it while there's none.)
         let muted = self.devices().iter().any(|d| !d.pretend && d.kind.has_mic() && self.read(&d.id, MUTE).is_ok_and(|v| v > 0.5));
         if now.is_some() {
-            self.other_muted = muted;
             self.usb_gone_at(OTHER_MIC, Instant::now());
         }
         if let Some((code, _)) = mic {
             self.usb_found(DeviceInfo { id: OTHER_MIC.into(), kind: DeviceKind::Other, serial: code.into(), firmware: String::new(), pretend: false, writable: true, problem: None }, None);
-            if (muted || self.other_muted)
+            if muted
                 && let Err(e) = self.put_just_one(OTHER_MIC, MUTE, 1.0)
             {
                 log::warn!("muting the picked mic: {e}");

@@ -956,8 +956,8 @@ mod tests {
         use std::process::{Child, Command, Stdio};
         const MIC: &str = "alsa_input.pretend_headset";
         /// A headset's mic with somebody saying one long note into it.
-        fn plug() -> Child {
-            let props = format!("{{ media.class = Audio/Source node.name = {MIC} node.description = Headset }}");
+        fn plug(name: &str) -> Child {
+            let props = format!("{{ media.class = Audio/Source node.name = {name} node.description = Headset }}");
             Command::new("pw-play").args(["-P", &props, "--target", "0", "monotone.wav"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("ANYMIC: pw-play")
         }
         let mut t = sg::Real::default();
@@ -994,7 +994,7 @@ mod tests {
             let end = &all[all.len() / 2..];
             crate::dsp::db((end.iter().map(|x| x * x).sum::<f32>() / end.len().max(1) as f32).sqrt())
         };
-        let mut mic = plug();
+        let mut mic = plug(MIC);
         let there = |g: &sg::Graph| g.by_name(MIC).is_some();
         m.fx.voice = Some(crate::voice::VoiceSet::flat());
         let g = go(&mut t, &m, None, &there, "not picked");
@@ -1016,12 +1016,25 @@ mod tests {
         let up = level(&stream, true);
         println!("ANYMIC ok   the stream gets {plain:.1} dB, and {up:.1} dB with 6 dB of gain");
         assert!((up - plain - 6.0).abs() < 1.0, "ANYMIC: the gain");
+        // Another one is picked, and the first again.
+        const SECOND: &str = "alsa_input.pretend_webcam";
+        let mut second = plug(SECOND);
+        go(&mut t, &m, Some(MIC), &|g| g.by_name(SECOND).is_some(), "a second one plugged in");
+        for (name, what) in [(SECOND, "the second picked"), (MIC, "the first again")] {
+            go(&mut t, &m, Some(name), &|g| worked(g) && g.my_mic().is_some_and(|n| n.name == name), what);
+            std::thread::sleep(Duration::from_millis(800));
+            let now = level(&stream, true);
+            println!("ANYMIC ok   {what}: {now:.1} dB");
+            assert!((now - up).abs() < 1.0, "ANYMIC: {what}");
+        }
+        let _ = second.kill();
+        let _ = second.wait();
         // Unplugged, with nothing left of it, and plugged in again.
         let _ = mic.kill();
         let _ = mic.wait();
         go(&mut t, &m, Some(MIC), &|g| g.by_name(MIC).is_none() && g.mic_heard().is_none(), "unplugged");
         assert!(level(&stream, true) < -70.0);
-        mic = plug();
+        mic = plug(MIC);
         go(&mut t, &m, Some(MIC), &worked, "plugged in again");
         std::thread::sleep(Duration::from_millis(800));
         let back = level(&stream, true);

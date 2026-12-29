@@ -451,10 +451,19 @@ impl Runner {
         }
         wanted.retain(|id, l| (if id == MIC { l.voice.is_some() && l.from.is_some() } else { g.by_name(&sink(id)).is_some() }) && g.by_name(&way(id, l.from.as_deref()).0).is_some());
         // Another mic was picked: the ways let go of the one before first (see
-        // below), then the new one starts from the beginning.
-        let swaps = self.lanes.get(MIC).is_some_and(|l| wanted.get(MIC).is_some_and(|w| w.from != l.set.from));
-        if swaps {
-            wanted.remove(MIC);
+        // below), then the new one takes its place from the beginning, in the
+        // same look, so the helper always has something to do and stays.
+        let gone = |l: &Lane| l.set.from.as_deref().is_none_or(|m| g.by_name(m).is_none());
+        let mut swaps = false;
+        if let Some(l) = self.lanes.get(MIC)
+            && wanted.get(MIC).is_some_and(|w| w.from != l.set.from)
+        {
+            if !used(g, MIC) || gone(l) || l.leaving.is_some_and(|t| now.duration_since(t) >= EASE_OFF) {
+                self.lanes.remove(MIC);
+            } else {
+                wanted.remove(MIC);
+                swaps = true;
+            }
         }
         for (id, set) in &wanted {
             let l = self.lanes.entry(id.clone()).or_insert_with(|| Lane { set: set.clone(), live: false, sent: false, leaving: None, since: now });
@@ -479,7 +488,7 @@ impl Runner {
                     // The mixer moves off it first, and it goes at a later
                     // look: letting go of it while it's heard would take the
                     // helper seconds. (At once if the mic was unplugged.)
-                    !used || eased || l.set.from.as_deref().is_none_or(|m| g.by_name(m).is_none())
+                    !used || eased || gone(l)
                 } else {
                     !used && (!l.live || eased)
                 };
@@ -1009,7 +1018,7 @@ mod tests {
         assert!(look.soon && mic_ways(&g).iter().all(|w| w == webcam), "{:?}", mic_ways(&g));
         for s in 13..26 {
             let (look, _) = go_with(&mut p, &mut r, &m, Some(webcam), at(s));
-            assert!(look.orders.lanes.get(MIC).is_none_or(|l| l.from.as_deref() == Some(webcam)));
+            assert_eq!(look.orders.lanes[MIC].from.as_deref(), Some(webcam), "the helper always has something to do");
         }
         let (look, g) = go_with(&mut p, &mut r, &m, Some(webcam), at(26));
         assert_eq!(look.orders.lanes[MIC].voice, m.fx.voice);
