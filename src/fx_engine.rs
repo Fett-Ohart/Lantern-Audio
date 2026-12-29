@@ -14,6 +14,7 @@ use crate::dsp::{Hears, Lane, Params, Talk, Talking};
 use crate::fx::{self, LaneSet, Orders};
 use crate::sound_graph::{self as sg, Tools};
 use crate::surround::{self, Surround};
+use crate::voice::{Voice, VoiceParams};
 use std::collections::BTreeMap;
 use std::ffi::{CString, c_char, c_void};
 use std::io::{BufRead, Write};
@@ -27,7 +28,7 @@ type Run = unsafe extern "C" fn(*mut c_void, *mut f32, usize, u32);
 unsafe extern "C" {
     fn lantern_fx_new() -> *mut c_void;
     fn lantern_fx_free(fx: *mut c_void);
-    fn lantern_fx_lane(fx: *mut c_void, id: *const c_char, from: *const c_char, to: *const c_char, channels: u32, run: Run, ctx: *mut c_void) -> *mut c_void;
+    fn lantern_fx_lane(fx: *mut c_void, id: *const c_char, from: *const c_char, to: *const c_char, channels: u32, from_sink: i32, run: Run, ctx: *mut c_void) -> *mut c_void;
     fn lantern_fx_ear(fx: *mut c_void, from: *const c_char, hear: Run, ctx: *mut c_void) -> *mut c_void;
     fn lantern_fx_alive(piece: *mut c_void) -> i32;
     fn lantern_fx_drop(fx: *mut c_void, piece: *mut c_void);
@@ -42,6 +43,11 @@ struct LaneCtx {
     params: Arc<Params>,
     talking: Arc<Talking>,
     hears: Hears,
+}
+/// The same for the mic's own lane.
+struct VoiceCtx {
+    voice: Voice,
+    params: Arc<VoiceParams>,
 }
 struct EarCtx {
     talk: Talk,
@@ -83,6 +89,18 @@ unsafe extern "C" fn run_ear(ctx: *mut c_void, samples: *mut f32, frames: usize,
     c.talking.tell(&mut c.talk, sound, rate as f32);
 }
 
+/// # Safety
+/// `ctx` is a live `VoiceCtx` only this thread uses, and `samples` holds
+/// `frames` stereo frames.
+unsafe extern "C" fn run_voice(ctx: *mut c_void, samples: *mut f32, frames: usize, rate: u32) {
+    // SAFETY: as above.
+    let (c, sound) = unsafe { (&mut *ctx.cast::<VoiceCtx>(), std::slice::from_raw_parts_mut(samples, frames * 2)) };
+    if c.voice.rate() != (rate as f32).clamp(8000.0, 192_000.0) {
+        c.voice.set_rate(rate as f32);
+    }
+    c.voice.run(sound, &c.params);
+}
+
 /// A lane or an ear: its streams, and what they work with.
 struct Piece<T> {
     fx: *mut c_void,
@@ -111,6 +129,8 @@ struct Engine {
     fx: *mut c_void,
     lanes: BTreeMap<String, (Piece<LaneCtx>, Arc<Params>)>,
     ear: Option<(String, Piece<EarCtx>)>,
+    /// The mic's own lane, and the mic it works on.
+    voice: Option<(String, Piece<VoiceCtx>, Arc<VoiceParams>)>,
     talking: Arc<Talking>,
 }
 
@@ -135,25 +155,26 @@ impl Engine {
     fn new() -> Option<Self> {
         // SAFETY: gives null or a handle we own.
         let fx = unsafe { lantern_fx_new() };
-        (!fx.is_null()).then(|| Engine { fx, lanes: BTreeMap::new(), ear: None, talking: Arc::default() })
+        (!fx.is_null()).then(|| Engine { fx, lanes: BTreeMap::new(), ear: None, voice: None, talking: Arc::default() })
     }
 
     /// Do as told. False when PipeWire wouldn't have it.
     fn obey(&mut self, o: &Orders) -> bool {
         self.lanes.retain(|id, _| o.lanes.contains_key(id));
-        for (id, l) in &o.lanes {
+        self.obey_voice(o.lanes.get(fx::MIC));
+        for (id, l) in o.lanes.iter().filter(|(id, _)| *id != fx::MIC) {
             if let Some((_, p)) = self.lanes.get(id) {
                 set(p, l);
                 continue;
             }
             let params = Arc::new(Params::default());
             set(&params, l);
-            let (from, to) = fx::way(id);
+            let (from, to) = fx::way(id, None);
             let (Ok(name), Ok(from), Ok(to)) = (CString::new(id.as_str()), CString::new(from), CString::new(to)) else { return false };
             let ctx = Box::into_raw(Box::new(LaneCtx { surround: (id == fx::SURROUND).then(Surround::default), cleaner: Cleaner::default(), lane: Lane::new(48000.0), params: params.clone(), talking: self.talking.clone(), hears: Hears::default() }));
             let channels = if id == fx::SURROUND { surround::CHANNELS as u32 } else { 2 };
             // SAFETY: valid C strings, and a context that outlives the streams.
-            let handle = unsafe { lantern_fx_lane(self.fx, name.as_ptr(), from.as_ptr(), to.as_ptr(), channels, run_lane, ctx.cast()) };
+            let handle = unsafe { lantern_fx_lane(self.fx, name.as_ptr(), from.as_ptr(), to.as_ptr(), channels, 1, run_lane, ctx.cast()) };
             if handle.is_null() {
                 // SAFETY: nothing took it.
                 drop(unsafe { Box::from_raw(ctx) });
@@ -183,6 +204,33 @@ impl Engine {
         true
     }
 
+    /// The mic's own lane. A mic can be unplugged at any time, so one that
+    /// ended is let go of, and tried again while it's asked for: never a
+    /// reason for the whole helper to stop.
+    fn obey_voice(&mut self, l: Option<&LaneSet>) {
+        let want = l.and_then(|l| Some((l.from.as_deref()?, l.voice.as_ref()?)));
+        if self.voice.as_ref().is_some_and(|(m, p, _)| want.is_none_or(|(w, _)| w != m) || !p.alive()) {
+            self.voice = None;
+        }
+        let Some((mic, v)) = want else { return };
+        if let Some((_, _, p)) = &self.voice {
+            p.set(v);
+            return;
+        }
+        let params = Arc::new(VoiceParams::new(v));
+        let (from, to) = fx::way(fx::MIC, Some(mic));
+        let (Ok(name), Ok(from), Ok(to)) = (CString::new(fx::MIC), CString::new(from), CString::new(to)) else { return };
+        let ctx = Box::into_raw(Box::new(VoiceCtx { voice: Voice::new(48000.0), params: params.clone() }));
+        // SAFETY: valid C strings, and a context that outlives the streams.
+        let handle = unsafe { lantern_fx_lane(self.fx, name.as_ptr(), from.as_ptr(), to.as_ptr(), 2, 0, run_voice, ctx.cast()) };
+        if handle.is_null() {
+            // SAFETY: nothing took it.
+            drop(unsafe { Box::from_raw(ctx) });
+        } else {
+            self.voice = Some((mic.to_string(), Piece { fx: self.fx, handle, ctx }, params));
+        }
+    }
+
     fn alive(&self) -> bool {
         self.lanes.values().all(|(p, _)| p.alive())
     }
@@ -191,6 +239,9 @@ impl Engine {
     fn let_go(&mut self, flat: &Orders) {
         self.ear = None;
         self.talking.hush();
+        if let (Some((_, _, p)), Some(v)) = (&self.voice, flat.lanes.get(fx::MIC).and_then(|l| l.voice.as_ref())) {
+            p.set(v);
+        }
         for (id, (_, p)) in &self.lanes {
             if let Some(l) = flat.lanes.get(id) {
                 set(p, l);
@@ -198,13 +249,14 @@ impl Engine {
         }
     }
     fn any_alive(&self) -> bool {
-        self.lanes.values().any(|(p, _)| p.alive())
+        self.lanes.values().any(|(p, _)| p.alive()) || self.voice.as_ref().is_some_and(|(_, p, _)| p.alive())
     }
 }
 
 impl Drop for Engine {
     fn drop(&mut self) {
         self.lanes.clear();
+        self.voice = None;
         self.ear = None;
         // SAFETY: every piece is gone.
         unsafe { lantern_fx_free(self.fx) }
@@ -212,14 +264,14 @@ impl Drop for Engine {
 }
 
 /// Send everything straight again, as far as PipeWire answers.
-pub fn straighten(tools: &mut dyn Tools) {
+pub fn straighten(tools: &mut dyn Tools, mic: Option<&str>) {
     for _ in 0..5 {
         let Ok(text) = tools.dump() else {
             std::thread::sleep(Duration::from_millis(200));
             continue;
         };
         let g = sg::parse(&text);
-        let changes = fx::straighten(&g);
+        let changes = fx::straighten(&g, mic);
         if changes.is_empty() && !g.nodes.is_empty() {
             return;
         }
@@ -313,7 +365,7 @@ pub fn run() -> i32 {
         }
     }
     // The lanes keep working until nothing goes through them.
-    straighten(&mut sg::Real::default());
+    straighten(&mut sg::Real::default(), orders.lanes.get(fx::MIC).and_then(|l| l.from.as_deref()));
     code
 }
 
@@ -849,7 +901,7 @@ mod tests {
         assert!(near(heard[0], -20.0) && near(heard[heard.len() - 1], -6.0) && step < 5.0, "EXTRAS: closing jumps by {step} dB");
         let mut t = sg::Real::default();
         std::thread::sleep(Duration::from_secs(1));
-        assert!(fx::straighten(&read(&mut t)).is_empty(), "EXTRAS: the helper left without putting the sound straight");
+        assert!(fx::straighten(&read(&mut t), None).is_empty(), "EXTRAS: the helper left without putting the sound straight");
         println!("EXTRAS ok   when Lantern Audio stops, the sound goes straight by itself");
         println!("EXTRAS PASSED");
     }
@@ -895,6 +947,111 @@ mod tests {
     /// straight to the headphones, through the channels, and through an EQ in
     /// the helper. (Needs a system that lets sound threads go first, as
     /// desktops do; it says so and only shows the numbers where it doesn't.)
+    /// Any mic, on a real PipeWire: nothing hears it before it's picked, then
+    /// its voice work is in what the mixes get, it goes when it's unplugged
+    /// and comes back with it, and it's heard straight without the helper.
+    #[test]
+    #[ignore = "needs PipeWire; run by tests/pipewire_check.sh"]
+    fn live_any_mic_on_a_real_pipewire() {
+        use std::process::{Child, Command, Stdio};
+        const MIC: &str = "alsa_input.pretend_headset";
+        /// A headset's mic with somebody saying one long note into it.
+        fn plug(name: &str) -> Child {
+            let props = format!("{{ media.class = Audio/Source node.name = {name} node.description = Headset }}");
+            Command::new("pw-play").args(["-P", &props, "--target", "0", "monotone.wav"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("ANYMIC: pw-play")
+        }
+        let mut t = sg::Real::default();
+        let mut r = fx::Runner::default();
+        let mut m = sg::Mixer::default();
+        (m.stream[1], m.stream[0]) = (1.0, 1.0);
+        let stream = crate::pw_config::mix_node(1);
+        // The worker's round, with the person's pick.
+        let mut go = |t: &mut sg::Real, m: &sg::Mixer, pick: Option<&str>, done: &dyn Fn(&sg::Graph) -> bool, what: &str| {
+            let from = Instant::now();
+            loop {
+                let mut g = sg::Graph { mic_pick: pick.map(String::from), ..read(t) };
+                let look = r.look(&g, &m.fx, &[], false, Instant::now());
+                let e = t.extras(&look.orders);
+                g.through = look.through.clone();
+                let c = sg::plan(&g, m, g.my_mic().map(|n| n.name.clone()).as_deref(), Some("pretend_headphones"));
+                for x in &c {
+                    let _ = t.apply(x);
+                }
+                if c.is_empty() && !look.soon && done(&g) {
+                    return g;
+                }
+                assert!(from.elapsed() < Duration::from_secs(20), "ANYMIC: never settled ({what}): {e:?} {:?} {c:?}", look.orders);
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        };
+        let level = |node: &str, sink: bool| {
+            let mut c = crate::link_audio::Capture::opened(node, sink);
+            std::thread::sleep(Duration::from_millis(1800));
+            let mut all = Vec::new();
+            while let Some(b) = c.take_block() {
+                all.extend(b.iter().map(|s| f32::from(*s) / 32768.0));
+            }
+            let end = &all[all.len() / 2..];
+            crate::dsp::db((end.iter().map(|x| x * x).sum::<f32>() / end.len().max(1) as f32).sqrt())
+        };
+        let mut mic = plug(MIC);
+        let there = |g: &sg::Graph| g.by_name(MIC).is_some();
+        m.fx.voice = Some(crate::voice::VoiceSet::flat());
+        let g = go(&mut t, &m, None, &there, "not picked");
+        assert!(g.my_mic().is_none() && level(&stream, true) < -70.0, "ANYMIC: a mic nobody picked is heard");
+        println!("ANYMIC ok   nothing hears it before it's picked");
+        let worked = |g: &sg::Graph| g.mic_heard().is_some_and(|h| h.1);
+        go(&mut t, &m, Some(MIC), &worked, "picked");
+        std::thread::sleep(Duration::from_millis(500));
+        let plain = level(&stream, true);
+        assert!(plain > -30.0, "ANYMIC: picked, but the stream gets {plain:.1} dB");
+        let gain = |db: f64| crate::voice::VoiceSet::read(|k| match k {
+            "mic.gain" => Some(db),
+            k if k.ends_with(".on") => Some(0.0),
+            _ => None,
+        });
+        m.fx.voice = Some(gain(6.0));
+        go(&mut t, &m, Some(MIC), &worked, "turned up");
+        std::thread::sleep(Duration::from_millis(800));
+        let up = level(&stream, true);
+        println!("ANYMIC ok   the stream gets {plain:.1} dB, and {up:.1} dB with 6 dB of gain");
+        assert!((up - plain - 6.0).abs() < 1.0, "ANYMIC: the gain");
+        // Another one is picked, and the first again.
+        const SECOND: &str = "alsa_input.pretend_webcam";
+        let mut second = plug(SECOND);
+        go(&mut t, &m, Some(MIC), &|g| g.by_name(SECOND).is_some(), "a second one plugged in");
+        for (name, what) in [(SECOND, "the second picked"), (MIC, "the first again")] {
+            go(&mut t, &m, Some(name), &|g| worked(g) && g.my_mic().is_some_and(|n| n.name == name), what);
+            std::thread::sleep(Duration::from_millis(800));
+            let now = level(&stream, true);
+            println!("ANYMIC ok   {what}: {now:.1} dB");
+            assert!((now - up).abs() < 1.0, "ANYMIC: {what}");
+        }
+        let _ = second.kill();
+        let _ = second.wait();
+        // Unplugged, with nothing left of it, and plugged in again.
+        let _ = mic.kill();
+        let _ = mic.wait();
+        go(&mut t, &m, Some(MIC), &|g| g.by_name(MIC).is_none() && g.mic_heard().is_none(), "unplugged");
+        assert!(level(&stream, true) < -70.0);
+        mic = plug(MIC);
+        go(&mut t, &m, Some(MIC), &worked, "plugged in again");
+        std::thread::sleep(Duration::from_millis(800));
+        let back = level(&stream, true);
+        println!("ANYMIC ok   unplugged and back: {back:.1} dB");
+        assert!((back - up).abs() < 1.0, "ANYMIC: plugged in again");
+        // Without the helper it's heard straight.
+        m.fx.voice = None;
+        go(&mut t, &m, Some(MIC), &|g| g.mic_heard().is_some_and(|h| !h.1), "without voice work");
+        std::thread::sleep(Duration::from_millis(500));
+        let raw = level(&stream, true);
+        println!("ANYMIC ok   straight: {raw:.1} dB");
+        assert!((raw - plain).abs() < 1.5, "ANYMIC: straight");
+        let _ = mic.kill();
+        let _ = mic.wait();
+        println!("ANYMIC PASSED");
+    }
+
     #[test]
     #[ignore = "needs PipeWire; run by tests/pipewire_check.sh"]
     fn live_a_busy_computer_on_a_real_pipewire() {

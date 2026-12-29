@@ -210,7 +210,7 @@ fn mine() -> Result<(), String> {
     // (Never unmuted by itself: that would put a mic live.)
     if let Some(saved) = sg::sound_path().filter(|p| p.exists()).map(|p| sg::load(&p)) {
         if saved.mic_muted {
-            println!("Your Beacn mic is still muted, the way you left it. You can unmute it in your computer's sound settings.");
+            println!("Your mic is still muted, the way you left it. You can unmute it in your computer's sound settings.");
         } else if muted_in_mixer(&saved.mixer) {
             println!("Your mic was muted in Lantern's mixer. That mute ends now, so other programs can hear your mic.");
         }

@@ -135,6 +135,13 @@ impl Cleaner {
 
     /// Work on stereo frames in place. `on` is whether the noise should go.
     pub fn run(&mut self, sound: &mut [f32], on: bool) {
+        self.run_down_to(sound, on, GONE);
+    }
+
+    /// The same, with some of the noise left: `least` is how quiet the
+    /// untouched sound gets (dB; at `GONE` it's gone).
+    pub fn run_down_to(&mut self, sound: &mut [f32], on: bool, least: f32) {
+        let least = if least.is_finite() { least.clamp(GONE, 0.0) } else { GONE };
         if !on && !self.used {
             return;
         }
@@ -156,7 +163,7 @@ impl Cleaner {
             // The model is heard once it has listened for a while, and the
             // delayed sound once all of the delay has something in it.
             let ready = self.heard >= WARM;
-            self.keep = ease(self.keep, if on && ready { GONE } else { 0.0 }, 25.0 * secs, 200.0 * secs);
+            self.keep = ease(self.keep, if on && ready { least } else { 0.0 }, 25.0 * secs, 200.0 * secs);
             if on && ready || self.late > 0.0 {
                 self.late = (self.late + secs / 0.02).min(1.0);
             }

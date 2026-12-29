@@ -310,6 +310,28 @@ fn mix_specs(create: bool) -> Vec<SettingSpec> {
     v
 }
 
+/// Any other mic (a headset's, say): the computer does the voice work itself
+/// (src/voice.rs), so these are the Mic's settings without what only Beacn's
+/// hardware has. The app keeps them, and nothing is ever sent to the mic.
+fn other_specs() -> Vec<SettingSpec> {
+    const PARTS: [&str; 8] = ["mic", "eq", "gate", "compressor", "deesser", "exciter", "bass", "subwoofer"];
+    const NOISE: [&str; 2] = ["suppressor.on", "suppressor.amount"];
+    let mut v: Vec<SettingSpec> = voice_specs(false).into_iter().filter(|s| PARTS.contains(&s.group) || NOISE.contains(&s.key)).collect();
+    for s in &mut v {
+        match s.key {
+            // Made by the computer, on top of the level in the desktop's own
+            // sound settings. Headsets are often far too quiet.
+            "mic.gain" => (s.kind, s.default) = (SpecKind::Float { min: 0.0, max: 30.0, step: 1.0, unit: "dB" }, 0.0),
+            // How loud the mic is isn't known yet, and a gate set too high
+            // swallows words. The noise removal does its work already.
+            "gate.on" => s.default = 0.0,
+            _ => {}
+        }
+    }
+    v
+}
+
+static OTHER: LazyLock<Vec<SettingSpec>> = LazyLock::new(other_specs);
 static MIC: LazyLock<Vec<SettingSpec>> = LazyLock::new(|| voice_specs(false));
 static STUDIO: LazyLock<Vec<SettingSpec>> = LazyLock::new(|| voice_specs(true));
 static MIX: LazyLock<Vec<SettingSpec>> = LazyLock::new(|| mix_specs(false));
@@ -322,6 +344,7 @@ pub fn specs_for(kind: DeviceKind) -> &'static [SettingSpec] {
         DeviceKind::Studio => &STUDIO,
         DeviceKind::Mix => &MIX,
         DeviceKind::MixCreate => &MIX_CREATE,
+        DeviceKind::Other => &OTHER,
     }
 }
 

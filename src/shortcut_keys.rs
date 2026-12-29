@@ -120,7 +120,7 @@ fn channel_keys() -> Vec<Key> {
 pub fn keys() -> &'static [Key] {
     static KEYS: std::sync::LazyLock<Vec<Key>> = std::sync::LazyLock::new(|| {
         vec![
-            key("mic", "Mute or unmute your Beacn mic", LISTENING, &["mic", "toggle"]),
+            key("mic", "Mute or unmute your mic", LISTENING, &["mic", "toggle"]),
             key("bleep", "Bleep your mic for a second", LISTENING, &["bleep"]),
             key("louder", "Turn your listening volume up", LISTENING, &["volume", "#0", "+5"]),
             key("quieter", "Turn your listening volume down", LISTENING, &["volume", "#0", "-5"]),

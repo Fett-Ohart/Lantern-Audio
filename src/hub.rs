@@ -188,7 +188,7 @@ impl ScanBackend {
         // while the device can't be reached over USB too (the person must
         // always be able to mute).
         if let Some(p) = &dev.problem
-            && !(key == MUTE && dev.kind.has_audio())
+            && !(key == MUTE && dev.kind.has_mic())
         {
             return Err(DeviceError::Unsupported(p.clone()));
         }
@@ -383,6 +383,8 @@ pub struct Hub {
     /// pretend devices (kept only while demo mode is on).
     tunings: Tunings,
     demo_tunings: Tunings,
+    /// What the computer calls the picked mic that isn't Beacn's.
+    other_label: String,
     /// What the person calls their devices (src/device_names.rs).
     names: DeviceNames,
     demo_names: DeviceNames,
@@ -478,6 +480,8 @@ const MUTE: &str = "mic.mute";
 /// A profile picked by hand has the mic on, and it was muted.
 const MIC_ON: &str = "Your mic is on now. It was muted, but this profile has it on.";
 /// Simple or Advanced view of a part that has both.
+/// The id of the picked mic that isn't Beacn's (there's only ever one).
+pub const OTHER_MIC: &str = "other:mic";
 const VIEWS: [&str; 3] = ["eq.mode", "gate.mode", "compressor.mode"];
 /// The light ring's brightness on a Mic or Studio.
 const LIGHT: &str = "light.brightness";
@@ -647,7 +651,7 @@ impl Hub {
             .filter_map(|d| self.places.get(&d.id).cloned())
             .collect();
         let twins = if dev.pretend { &mut self.demo_twins } else { &mut self.twins };
-        let nth = twins.place(dev.kind, &dev.serial, &there);
+        let nth = if dev.kind == DeviceKind::Other { twins.place_of_its_own(dev.kind, &dev.serial) } else { twins.place(dev.kind, &dev.serial, &there) };
         self.places.insert(dev.id.clone(), (dev.serial.clone(), nth));
         Place { kind: dev.kind, nth }
     }
@@ -694,10 +698,44 @@ impl Hub {
         self.demo.as_mut()
     }
 
-    pub fn set_scanned(&mut self, devices: Vec<DeviceInfo>) {
+    pub fn set_scanned(&mut self, mut devices: Vec<DeviceInfo>) {
+        // (The picked mic that isn't Beacn's doesn't come from the USB
+        // watcher, so a new look there says nothing about it.)
+        devices.extend(self.scan.device(OTHER_MIC));
         self.ports.retain(|id, _| devices.iter().any(|d| &d.id == id));
         self.scan.set_devices(devices);
         self.fix_current();
+    }
+
+    /// The mixer's mic when it isn't Beacn's: a code that says which one, and
+    /// what the computer calls it. None while there's none. It's a device
+    /// like any other from then on, whose settings the app keeps itself and
+    /// in the profiles; src/voice.rs does what they say.
+    pub fn other_is(&mut self, mic: Option<(&str, &str)>) {
+        let now = self.scan.device(OTHER_MIC).map(|d| d.serial);
+        self.other_label = mic.map(|(_, label)| label.to_string()).unwrap_or_default();
+        if now.as_deref() == mic.map(|(code, _)| code) {
+            return;
+        }
+        // Muted now: the next one doesn't go live by itself, whatever its own
+        // settings say. (The profile remembers it while there's none.)
+        let muted = self.devices().iter().any(|d| !d.pretend && d.kind.has_mic() && self.read(&d.id, MUTE).is_ok_and(|v| v > 0.5));
+        if now.is_some() {
+            self.usb_gone_at(OTHER_MIC, Instant::now());
+        }
+        if let Some((code, _)) = mic {
+            self.usb_found(DeviceInfo { id: OTHER_MIC.into(), kind: DeviceKind::Other, serial: code.into(), firmware: String::new(), pretend: false, writable: true, problem: None }, None);
+            if muted
+                && let Err(e) = self.put_just_one(OTHER_MIC, MUTE, 1.0)
+            {
+                log::warn!("muting the picked mic: {e}");
+            }
+        }
+    }
+
+    /// The voice work that mic is to have, as src/voice.rs takes it.
+    pub fn other_voice(&self) -> Option<crate::voice::VoiceSet> {
+        self.scan.device(OTHER_MIC).map(|_| crate::voice::VoiceSet::read(|k| self.read(OTHER_MIC, k).ok()))
     }
 
     /// A device the live watcher found or read again.
@@ -1261,7 +1299,7 @@ impl Hub {
     /// or Studio, since most pages are about them.
     fn fix_current(&mut self) {
         let devs = self.devices();
-        let best = |d: &&DeviceInfo| d.kind.has_audio() && d.problem.is_none();
+        let best = |d: &&DeviceInfo| d.kind.has_mic() && d.problem.is_none();
         match self.current.as_ref().and_then(|c| devs.iter().find(|d| &d.id == c)) {
             // The person's own pick stays while it's plugged in.
             Some(_) if self.picked_by_hand => return,
@@ -1448,7 +1486,7 @@ impl Hub {
             let Some(me) = self.devices().into_iter().find(|d| d.id == id) else { return Ok(stored) };
             for d in self.devices() {
                 // (One that can't be reached over USB too: see `value`.)
-                let other = d.id != id && d.kind.has_audio() && d.pretend == me.pretend;
+                let other = d.id != id && d.kind.has_mic() && d.pretend == me.pretend;
                 if other && let Err(e) = self.put_just_one(&d.id, key, value) {
                     log::warn!("muting {}: {e}", d.id);
                 }
@@ -2356,7 +2394,7 @@ impl Hub {
         let p = self.shown_profiles_mut().switch(name)?.clone();
         self.apply(&p, demo);
         // (Said, so nobody talks into a mic they think is muted.)
-        if muted && p.muted() == Some(false) && self.devices().iter().any(|d| d.pretend == demo && d.kind.has_audio()) {
+        if muted && p.muted() == Some(false) && self.devices().iter().any(|d| d.pretend == demo && d.kind.has_mic()) {
             self.scan.notice = Some(MIC_ON.into());
         }
         Ok(())
@@ -2558,7 +2596,7 @@ impl Hub {
                     && d.problem.is_none()
                     && all.iter().any(|o| o.kind == d.kind && o.pretend == d.pretend && o.problem.is_none() && !o.serial.is_empty() && self.places.get(&o.id).is_some_and(|(_, n)| *n == 1));
                 let name = if d.pretend { self.demo_names.get(&d.serial) } else { self.names.get(&d.serial) };
-                let title = if !name.is_empty() { name.to_string() } else if twin && self.places.contains_key(&d.id) { format!("{} {nth}", d.kind.label()) } else { d.kind.label().to_string() };
+                let title = if !name.is_empty() { name.to_string() } else if twin && self.places.contains_key(&d.id) { format!("{} {nth}", d.kind.label()) } else if d.id == OTHER_MIC && !self.other_label.is_empty() { self.other_label.clone() } else { d.kind.label().to_string() };
                 let newer = if d.pretend { None } else { crate::firmware_news::newer_than(d.kind, &d.firmware) };
                 serde_json::json!({
                     "newer": newer.unwrap_or_default(), "newerAsOf": crate::firmware_news::AS_OF,
@@ -2578,7 +2616,7 @@ impl Hub {
         let list: Vec<_> = self
             .devices()
             .into_iter()
-            .filter(|d| !d.kind.has_audio() && d.problem.is_none())
+            .filter(|d| matches!(d.kind, DeviceKind::Mix | DeviceKind::MixCreate) && d.problem.is_none())
             .map(|d| {
                 let settings: serde_json::Map<String, Value> =
                     specs_for(d.kind).iter().filter_map(|s| Some((s.key.to_string(), self.read(&d.id, s.key).ok()?.into()))).collect();
@@ -5905,5 +5943,49 @@ mod tests {
         h.set_demo(true);
         assert_eq!(name(&h, true), "");
         assert!(h.name_device("usb:9-9", "x").is_err());
+    }
+
+    #[test]
+    fn another_mic_is_a_device_whose_settings_the_profiles_keep() {
+        let mut h = Hub::default();
+        assert_eq!(h.other_voice(), None);
+        h.other_is(Some(("0123456789abcdef", "Razer Barracuda X")));
+        assert!(h.current().is_some_and(|d| d.id == OTHER_MIC && d.writable));
+        let j: Value = serde_json::from_str(&h.devices_json()).unwrap();
+        assert_eq!((j[0]["title"].as_str(), j[0]["kind"].as_str()), (Some("Razer Barracuda X"), Some("other")));
+        assert_eq!(h.other_voice(), Some(crate::voice::VoiceSet::default()));
+        h.write(OTHER_MIC, "mic.gain", 9.0).unwrap();
+        h.write(OTHER_MIC, "gate.on", 1.0).unwrap();
+        let set = h.other_voice();
+        assert_ne!(set, Some(crate::voice::VoiceSet::default()));
+        // Looking for Beacn devices again says nothing about it.
+        h.set_scanned(vec![]);
+        assert_eq!(h.other_voice(), set);
+        // Unplugged and back, or another one: the profile's settings.
+        h.other_is(None);
+        assert!(h.devices().is_empty() && h.other_voice().is_none());
+        h.other_is(Some(("0123456789abcdef", "")));
+        assert_eq!(h.other_voice(), set);
+        h.other_is(Some(("fedcba9876543210", "")));
+        assert_eq!(h.other_voice(), Some(crate::voice::VoiceSet::default()), "another mic starts with settings of its own");
+        // Muted: the next one doesn't go live by itself.
+        h.write(OTHER_MIC, "mic.mute", 1.0).unwrap();
+        h.other_is(Some(("0123456789abcdef", "")));
+        assert_eq!((h.other_voice(), h.read(OTHER_MIC, "mic.mute")), (set, Ok(1.0)));
+        h.other_is(None);
+        h.other_is(Some(("00000000000000aa", "")));
+        assert_eq!(h.read(OTHER_MIC, "mic.mute"), Ok(1.0));
+        h.write(OTHER_MIC, "mic.mute", 0.0).unwrap();
+        h.other_is(None);
+        h.other_is(Some(("00000000000000ab", "")));
+        assert_eq!(h.read(OTHER_MIC, "mic.mute"), Ok(0.0));
+        // Nothing is ever sent to it.
+        assert!(h.take_outbox().is_empty());
+        // The mute reaches a Beacn mic too, and the other way round.
+        h.usb_found(real("1-2", DeviceKind::Mic), Some(mic_settings()));
+        h.write(OTHER_MIC, "mic.mute", 1.0).unwrap();
+        assert_eq!(h.read("usb:1-2", "mic.mute"), Ok(1.0));
+        h.write("usb:1-2", "mic.mute", 0.0).unwrap();
+        assert_eq!(h.read(OTHER_MIC, "mic.mute"), Ok(0.0));
     }
 }

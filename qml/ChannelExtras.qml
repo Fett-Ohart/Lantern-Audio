@@ -129,7 +129,7 @@ Panel {
             Toggle {
                 objectName: "fx:duck"
                 label: qsTr("Quieter while you talk"); checked: box.f.duck
-                help: qsTr("Turns this channel down while you talk into your Beacn mic, and back up when you stop. Lantern Audio only checks how loud the mic is; nothing is kept or sent. Your desktop may show its microphone sign while this is on."); helpName: "duck"
+                help: qsTr("Turns this channel down while you talk into your mic, and back up when you stop. Lantern Audio only checks how loud the mic is; nothing is kept or sent. Your desktop may show its microphone sign while this is on."); helpName: "duck"
                 onToggled: (on) => MixState.setFx(box.chan, "duck", on)
             }
             FxSlider {

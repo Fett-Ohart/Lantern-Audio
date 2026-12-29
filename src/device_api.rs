@@ -22,17 +22,20 @@
 
 use std::fmt;
 
-/// The four kinds of Beacn hardware.
+/// The four kinds of Beacn hardware, and any other mic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DeviceKind {
     Mic,
     Studio,
     Mix,
     MixCreate,
+    /// A mic that isn't Beacn's, once the person picked it for the mixer.
+    /// The computer does its voice work (src/voice.rs).
+    Other,
 }
 
 impl DeviceKind {
-    pub const ALL: [DeviceKind; 4] = [DeviceKind::Mic, DeviceKind::Studio, DeviceKind::Mix, DeviceKind::MixCreate];
+    pub const ALL: [DeviceKind; 5] = [DeviceKind::Mic, DeviceKind::Studio, DeviceKind::Mix, DeviceKind::MixCreate, DeviceKind::Other];
 
     /// Name shown in the window. "Beacn" only describes the hardware.
     pub fn label(self) -> &'static str {
@@ -41,6 +44,7 @@ impl DeviceKind {
             DeviceKind::Studio => "Beacn Studio",
             DeviceKind::Mix => "Beacn Mix",
             DeviceKind::MixCreate => "Beacn Mix Create",
+            DeviceKind::Other => "Other mic",
         }
     }
 
@@ -51,7 +55,13 @@ impl DeviceKind {
             DeviceKind::Studio => "studio",
             DeviceKind::Mix => "mix",
             DeviceKind::MixCreate => "mixcreate",
+            DeviceKind::Other => "other",
         }
+    }
+
+    /// Anything the person talks into.
+    pub fn has_mic(self) -> bool {
+        self.has_audio() || self == DeviceKind::Other
     }
 
     /// Mic and Studio carry the voice processing, headphones and lighting.

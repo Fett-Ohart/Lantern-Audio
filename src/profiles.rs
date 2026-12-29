@@ -58,8 +58,8 @@ type Kinds = BTreeMap<String, BTreeMap<String, f64>>;
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Profile {
     pub name: String,
-    /// Kind code ("mic", "studio", "mix", "mixcreate"; "mic#2" for a second
-    /// Mic) to setting values.
+    /// Kind code ("mic", "studio", "mix", "mixcreate", "other"; "mic#2" for a
+    /// second Mic) to setting values.
     pub kinds: Kinds,
     /// Saved moments of this profile to go back to, oldest first.
     pub snapshots: Vec<Snapshot>,
@@ -99,7 +99,7 @@ impl Profile {
         let mut v: Vec<(String, f64)> =
             self.kinds.get(&place.code()).map(|m| m.iter().map(|(k, x)| (k.clone(), *x)).collect()).unwrap_or_default();
         // The mute is the whole profile's (see `muted`).
-        if let Some(on) = self.muted().filter(|_| place.kind.has_audio() && !v.is_empty()) {
+        if let Some(on) = self.muted().filter(|_| place.kind.has_mic() && !v.is_empty()) {
             v.retain(|(k, _)| k != "mic.mute");
             v.push(("mic.mute".into(), f64::from(u8::from(on))));
         }

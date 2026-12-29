@@ -94,11 +94,11 @@ const MOST: usize = LONGEST * RATE * 2;
 /// Shorter than this (a third of a second) there's nothing to hear.
 const LEAST: usize = RATE * 2 / 3;
 
-const NO_MIC: &str = "Lantern Audio can't find your Beacn mic in this computer's sound. Check that the device is plugged in, then try again.";
+const NO_MIC: &str = "Lantern Audio can't find your mic in this computer's sound. Check that the device is plugged in, then try again.";
 const NO_OUTPUT: &str = "There's nothing to play your recording on. Pick another under \"Play it on\", then try again.";
 const OUTPUT_GONE: &str = "What it was playing on went away. Pick another under \"Play it on\", then press Play.";
-const LOST: &str = "Lantern Audio lost touch with your Beacn mic, so the recording stopped. Check that it's plugged in, then try again.";
-const NOT_JOINED: &str = "This computer's sound wouldn't let Lantern Audio listen to your Beacn mic, so nothing was recorded. Unplug the mic, plug it back in, and try again.";
+const LOST: &str = "Lantern Audio lost touch with your mic, so the recording stopped. Check that it's plugged in, then try again.";
+const NOT_JOINED: &str = "This computer's sound wouldn't let Lantern Audio listen to your mic, so nothing was recorded. Unplug the mic, plug it back in, and try again.";
 const NOTHING: &str = "No sound came from the mic. Try again, and if it stays like this, unplug the mic and plug it back in.";
 
 /// How often the mic is asked for before saying it can't be reached. Each

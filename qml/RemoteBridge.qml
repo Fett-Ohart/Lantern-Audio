@@ -160,12 +160,13 @@ Item {
             const clear = there && (!m.really || m.mostPut), off = there && (m.nobody || (m.chatOnly && m.viewersOnly))
             const now = DeviceHub.mute_mics(a.how === "toggle" ? (off ? 0 : -1) : a.how === "mute" ? 1 : 0)
             if (now === 0 && clear) m.clearMixer()
+            if (now === 0 && there && m.shut) SoundHub.open_mic()
             if (now === 0 && there && m.muted) return "ok " + (m.nobody ? "Still muted in Lantern" : m.says)
             // The mute is made in PipeWire: while that doesn't answer, it's
             // remembered and done as soon as it does.
-            if (now >= 0 && SoundHub.state === "missing" && bridge.devices.some((d) => !d.demo && (d.kind === "mic" || d.kind === "studio")))
+            if (now >= 0 && SoundHub.state === "missing" && bridge.devices.some((d) => !d.demo && (d.kind === "mic" || d.kind === "studio" || d.kind === "other")))
                 return "no PipeWire isn't answering yet. The mic will be " + (now === 1 ? "muted" : "unmuted") + " as soon as it does."
-            return now < 0 ? "no There's no Beacn mic to mute right now." : now === 1 ? "ok Muted" : "ok Unmuted"
+            return now < 0 ? "no There's no mic for Lantern to mute right now." : now === 1 ? "ok Muted" : "ok Unmuted"
         }
         if (a.do === "bleep") {
             if (bridge.demo || !SoundHub.bleep(2, true)) return "no There's no live mic to bleep right now."

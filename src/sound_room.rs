@@ -217,7 +217,7 @@ mod tests {
         let mut real = crate::sound_graph::Real::default();
         let g = crate::sound_graph::parse(&real.dump().unwrap());
         let listen = crate::sound_graph::listening_device(&g, None);
-        let mic = g.beacn_mic().map(|n| n.name.clone());
+        let mic = g.my_mic().map(|n| n.name.clone());
         crate::pw_config::write_at(&file, &crate::sound_graph::Mixer::default().layout(mic, listen)).unwrap();
         real.restart().unwrap();
         std::thread::sleep(Duration::from_secs(8));

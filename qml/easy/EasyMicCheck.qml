@@ -49,7 +49,7 @@ Popup {
     function fail(why) { MicTest.forget(); putBack(); trouble = why; step = "problem" }
 
     function start() {
-        if (state_.ownMuted) { fail(qsTr("Your mic is muted. Unmute it and try again.")); return }
+        if (state_.ownMuted || state_.shut) { fail(qsTr("Your mic is muted. Unmute it and try again.")); return }
         if (!heard_) { fail(other ? qsTr("Your apps hear the other mic right now, so I can't listen to this one. Close this, press \"Let them hear this one\", then try again.") : qsTr("I can't listen to this mic right now. Unplug it, plug it in again, and try once more.")); return }
         heard = { quiet: [], type: [], talk: [] }
         device = DeviceHub.current_id
@@ -65,7 +65,7 @@ Popup {
             // Mixer's slider is at.
             MicTest.mixer_level(1)
             MicTest.listening_level(SoundHub.level_on(out))
-            if (!MicTest.record(SoundHub.beacn_mic(DeviceHub.current_serial()), out, demo)) { fail(MicTest.problem); return }
+            if (!MicTest.record(SoundHub.mic_sound(SoundHub.beacn_mic(DeviceHub.current_serial())), out, demo)) { fail(MicTest.problem); return }
         }
     }
     function done() {

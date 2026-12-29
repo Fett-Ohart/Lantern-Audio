@@ -53,8 +53,8 @@ pub struct Graph {
     /// starts), when pw-dump gave it. A new cookie means PipeWire restarted,
     /// even if nothing here asked it to.
     pub cookie: Option<u64>,
-    /// With more than one Beacn mic plugged in, the one the person picked
-    /// for the mixer. Not read from PipeWire: set by src/sound_hub.rs.
+    /// The mic the person picked for the mixer: one of more than one Beacn
+    /// mic, or any other mic there is. Not read from PipeWire: set by src/sound_hub.rs.
     pub mic_pick: Option<String>,
     /// The channels' extras the mixer's sound should go through now (see
     /// src/fx.rs). Not read from PipeWire: set by src/sound_hub.rs.
@@ -252,6 +252,14 @@ pub fn is_beacn(n: &Node) -> bool {
     n.name.to_ascii_lowercase().contains("beacn")
 }
 
+/// A mic that does its own voice work and has settings Lantern knows: a
+/// Beacn Mic or Studio. (The Beacn Headset isn't known, so it's a mic like
+/// any other: picked by hand, with the voice work done here.)
+pub fn is_beacn_mic(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.contains("beacn") && !name.contains("headset") && !name.contains("headphone")
+}
+
 /// PipeWire restarted between these two reads (its cookie changed): the
 /// meters' listeners and the apps' serials from before belong to the old
 /// one. False when either read has no cookie.
@@ -305,17 +313,29 @@ impl Graph {
             .filter(|n| n.class == "Audio/Sink" && !n.name.starts_with(PREFIX) && !is_link_node(n) && pw_config::usable_node_name(&n.name))
             .collect()
     }
-    /// The Beacn mic (a Mic, or a Studio's own mic input) the mixer uses:
-    /// the one the person picked, or the only one. While the picked one is
-    /// unplugged there's none, even with another Beacn mic there: a mic never
-    /// goes live without the person choosing it (the window offers it).
-    /// Never one of the Studio's second-port inputs.
-    pub fn beacn_mic(&self) -> Option<&Node> {
-        let mut mics = beacn_mics(self);
-        match self.mic_pick.as_deref().filter(|p| p.to_ascii_lowercase().contains("beacn")) {
-            Some(p) => mics.find(|n| same_mic(&n.name, p)),
-            None => mics.next(),
+    /// The mic the mixer uses: the one the person picked, Beacn's or not, or
+    /// the only Beacn one (a Mic, or a Studio's own mic input). While the
+    /// picked one is unplugged there's none, even with another mic there: a
+    /// mic never goes live without the person choosing it (the window offers
+    /// it). Never one of the Studio's second-port inputs.
+    pub fn my_mic(&self) -> Option<&Node> {
+        match self.mic_pick.as_deref() {
+            Some(p) => picked_mic(self, p),
+            None => my_mics(self).next(),
         }
+    }
+    /// The mixer's mic when it isn't Beacn's: the computer does its voice
+    /// work (src/voice.rs).
+    pub fn other_mic(&self) -> Option<&Node> {
+        self.my_mic().filter(|n| !is_beacn_mic(&n.name))
+    }
+    /// Where the mixer's mic is heard with its voice work in it, and whether
+    /// that's the helper's doing. A Beacn mic does its own, so that's the mic
+    /// itself.
+    pub fn mic_heard(&self) -> Option<(String, bool)> {
+        let mic = self.my_mic()?;
+        let worked = !is_beacn_mic(&mic.name) && self.through.iter().any(|t| t == crate::fx::MIC);
+        Some(if worked { (crate::fx::sink(crate::fx::MIC), true) } else { (mic.name.clone(), false) })
     }
 
     /// The Beacn headphone output, if one is plugged in. Never one of the
@@ -327,11 +347,22 @@ impl Graph {
     /// The headphones, or the mic, of the Beacn device with this serial. With
     /// only one Beacn device in the sound system it's that one, whatever its
     /// name says; with more and no match, none, rather than the wrong one.
+    ///
+    /// Any other mic goes by its [`mic_code`]; its output is the one of the
+    /// same headset, if it has one.
     pub fn output_of(&self, serial: &str) -> Option<&Node> {
+        if let Some(mic) = self.other_of(serial) {
+            let usb = |name: &str| name.split_once('.').and_then(|(_, n)| n.rsplit_once('.')).map(|(d, _)| d.to_string());
+            let mine = usb(&mic.name)?;
+            return self.outputs().into_iter().find(|n| usb(&n.name).as_ref() == Some(&mine));
+        }
         one_of(self.outputs().into_iter().filter(|n| n.name.starts_with("alsa_output.") && is_beacn(n)).collect(), serial)
     }
     pub fn mic_of(&self, serial: &str) -> Option<&Node> {
-        one_of(beacn_mics(self).collect(), serial)
+        self.other_of(serial).or_else(|| one_of(my_mics(self).filter(|n| is_beacn_mic(&n.name)).collect(), serial))
+    }
+    fn other_of(&self, code: &str) -> Option<&Node> {
+        self.nodes.iter().find(|n| could_be_my_mic(n) && !is_beacn_mic(&n.name) && other_code(&n.name) == code)
     }
     /// The Studio's second-port output (`out` true) or input for a Link
     /// channel (1 to 4).
@@ -344,11 +375,33 @@ impl Graph {
     }
 }
 
-/// Whether two node names are one device: they may end differently when its
-/// sound setup ("mono-fallback", say) was changed.
-fn same_mic(a: &str, b: &str) -> bool {
-    let device = |n: &str| n.rsplit_once('.').map_or(n, |(d, _)| d).to_string();
-    device(a) == device(b)
+/// The part of a node's name that stays when the device's sound setup
+/// ("mono-fallback", say) is changed. Only for the setups the sound system
+/// itself names: what comes last in any other name can be which of a sound
+/// card's mics it is ("HiFi__Mic1__source"), or a Bluetooth address.
+fn device_part(name: &str) -> &str {
+    const SETUPS: [&str; 6] = ["mono-", "stereo-", "multichannel-", "analog-", "iec958-", "pro-input-"];
+    match name.rsplit_once('.') {
+        Some((device, setup)) if is_beacn_mic(name) || SETUPS.iter().any(|s| setup.starts_with(s)) => device,
+        _ => name,
+    }
+}
+
+/// The mic that was picked: that very one, or else the same device with
+/// another sound setup. Never a guess: with two that could be it, none is.
+fn picked_mic<'a>(g: &'a Graph, pick: &str) -> Option<&'a Node> {
+    let mics = || g.nodes.iter().filter(|n| could_be_my_mic(n) && (!is_beacn_mic(pick) || n.name.starts_with("alsa_input.")));
+    if let Some(n) = mics().find(|n| n.name == pick) {
+        return Some(n);
+    }
+    let mut same = mics().filter(|n| device_part(&n.name) == device_part(pick));
+    same.next().filter(|_| is_beacn_mic(pick) || same.next().is_none())
+}
+
+/// What the device made of another mic goes by: the same one whatever its
+/// sound setup, as far as there's only one of it.
+pub fn other_code(name: &str) -> String {
+    mic_code(if name.contains(".pro-input-") { name } else { device_part(name) })
 }
 
 fn one_of<'a>(nodes: Vec<&'a Node>, serial: &str) -> Option<&'a Node> {
@@ -556,12 +609,12 @@ pub trait Tools: Send {
     /// The same with the mic muted here: it comes back open unless the sound
     /// system had saved the mute, so it's looked for all the while and muted
     /// as soon as it's there. Gives up looking `HUSH_FOR` after the restart.
-    fn restart_muted(&mut self) -> Result<(), String> {
+    fn restart_muted(&mut self, pick: Option<&str>) -> Result<(), String> {
         let done = self.restart();
         let from = Instant::now();
         let mut calm = 0;
         while calm < HUSH_CALM && from.elapsed() < HUSH_FOR {
-            let was = self.dump().map(|t| parse(&t)).unwrap_or_default();
+            let was = Graph { mic_pick: pick.map(String::from), ..self.dump().map(|t| parse(&t)).unwrap_or_default() };
             for c in plan_mic_mute(&was, true, false) {
                 let _ = self.apply(&c);
             }
@@ -987,6 +1040,13 @@ pub struct SoundSaved {
     /// Which Beacn mic goes into the mixer when there's more than one (a
     /// node name).
     pub mic_from: Option<String>,
+    /// Mics that were muted here when the person let go of
+    /// them or they were unplugged ([`mic_code`]): unmuted along with the one
+    /// in use, so none stays silent for every other app.
+    pub muted_left: Vec<String>,
+    /// The voice work of a picked mic that isn't Beacn's, as the profiles
+    /// have it (src/hub.rs). Never saved here.
+    pub voice: Option<crate::voice::VoiceSet>,
     /// The Studio's second port: which mix goes out of it (a place in
     /// `MIXES`) and which channel its sound plays into (the device file's
     /// numbering, 1 = Chat to 7 = Extra 2). Experimental.
@@ -1000,6 +1060,48 @@ pub struct SoundSaved {
 }
 
 impl SoundSaved {
+    /// The picked mic isn't looked after from here on (another is picked, or
+    /// it's unplugged): if it's muted here, that's remembered.
+    pub fn leave_muted(&mut self) {
+        if let Some(p) = self.mic_from.as_deref().filter(|_| self.mic_muted) {
+            let code = other_code(p);
+            if !self.muted_left.contains(&code) && self.muted_left.len() < MAX_LEFT {
+                self.muted_left.push(code);
+            }
+        }
+    }
+
+    /// The picked mic is looked after again.
+    pub fn take_back(&mut self) {
+        if let Some(code) = self.mic_from.as_deref().map(other_code) {
+            self.muted_left.retain(|c| *c != code);
+        }
+    }
+
+    /// What keeps the mics that were left muted that way while the mute is on
+    /// (one may be open again after it was unplugged), and unmutes them once
+    /// it's off. One that isn't plugged in has its turn when it is.
+    pub fn tend_left(&mut self, g: &Graph) -> Vec<Change> {
+        let mut free = Vec::new();
+        if self.mic_muted {
+            free.extend(self.left_there(g).filter(|n| n.muted == Some(false)).map(|n| Change::SourceMute { id: n.id, on: true }));
+        } else {
+            for n in g.nodes.iter().filter(|n| could_be_my_mic(n)) {
+                let before = self.muted_left.len();
+                self.muted_left.retain(|c| *c != other_code(&n.name));
+                if self.muted_left.len() != before && n.muted == Some(true) {
+                    free.push(Change::SourceMute { id: n.id, on: false });
+                }
+            }
+        }
+        free
+    }
+
+    /// The mics that were left muted and are plugged in.
+    pub fn left_there<'a>(&'a self, g: &'a Graph) -> impl Iterator<Item = &'a Node> {
+        g.nodes.iter().filter(|n| could_be_my_mic(n) && self.muted_left.contains(&other_code(&n.name)))
+    }
+
     /// The second port's routes, with the Studio's own nodes from the
     /// running graph (Link 1 each way).
     pub fn port_routes(&self, g: &Graph) -> pw_config::PortRoutes {
@@ -1019,12 +1121,13 @@ impl SoundSaved {
     pub fn in_use(&self) -> Mixer {
         let mut m = self.mixer.in_use();
         m.fx.hear = self.hear.clone();
+        m.fx.voice = self.voice.clone().filter(|_| self.mic_from.as_ref().is_some_and(|m| !is_beacn_mic(m)));
         m
     }
 
     /// Remember the ways the extras in use need. True when that's news.
     pub fn keep_ways(&mut self) -> bool {
-        let new: Vec<String> = self.in_use().fx.lanes().into_keys().filter(|id| !self.fx_kept.contains(id)).collect();
+        let new: Vec<String> = self.in_use().fx.lanes().into_keys().filter(|id| id != crate::fx::MIC && !self.fx_kept.contains(id)).collect();
         self.fx_kept.extend_from_slice(&new);
         !new.is_empty()
     }
@@ -1059,7 +1162,7 @@ impl SoundSaved {
 /// the Mic channel has (it would be heard twice, and past its mutes), nor
 /// the Studio's second port, which has its own setting.
 pub fn inputs(g: &Graph) -> Vec<&Node> {
-    let mic = g.beacn_mic().map(|n| n.id);
+    let mic = g.my_mic().map(|n| n.id);
     g.nodes
         .iter()
         .filter(|n| n.class == "Audio/Source" && !n.name.starts_with(PREFIX) && Some(n.id) != mic && !is_link_node(n) && pw_config::usable_node_name(&n.name))
@@ -1300,6 +1403,8 @@ pub fn load(path: &Path) -> SoundSaved {
         mic_lights: v.get("mic_lights").and_then(|v| v.as_bool()).unwrap_or(false),
         mic_muted: v.get("mic_muted").and_then(|v| v.as_bool()).unwrap_or(false),
         mic_from: name("mic_from"),
+        muted_left: v.get("muted_left").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|c| c.as_str()).filter(|c| c.len() == 16).map(String::from).take(MAX_LEFT).collect(),
+        voice: None,
         mic_levels: v
             .get("mic_levels")
             .and_then(|v| v.as_object())
@@ -1376,7 +1481,7 @@ pub fn store(path: &Path, s: &SoundSaved) -> std::io::Result<()> {
                     "usual_output": s.usual_output,
                     "default_mic": s.default_mic, "previous_mic": s.previous_mic, "keep_defaults": s.keep_defaults, "mic_lights": s.mic_lights,
                     "mic_muted": s.mic_muted, "port_out_mix": s.port_out_mix, "port_in_channel": s.port_in_channel, "inputs": s.inputs,
-                    "rate": s.rate.code(), "mic_from": s.mic_from,
+                    "rate": s.rate.code(), "mic_from": s.mic_from, "muted_left": s.muted_left,
                     "mic_level_lock": s.mic_level_lock, "mic_levels": s.mic_levels, "sort_apps": s.sort_apps, "apps_left": s.apps_left,
                     "setups": s.setups.to_json(), "fx_kept": s.fx_kept, "hear": s.hear.to_json(), "fade": s.fade, "crossfade": s.crossfade });
     // Device names in it hold serial numbers, so only this user can read it.
@@ -1465,11 +1570,16 @@ pub fn plan(g: &Graph, m: &Mixer, mic: Option<&str>, listen: Option<&str>) -> Ve
                     out.push(Change::Target { id: n.id, to: if want { after } else { pw_config::channel_node(ch) } });
                 }
             }
-            // The mic routes listen to the Beacn mic, or to nothing.
+            // The mic routes listen to the mixer's mic, or to nothing.
             if ch == 0
                 && let Some(n) = g.by_name(&format!("{base}.in"))
             {
-                let from = mic.map(String::from).unwrap_or_else(pw_config::no_mic_node);
+                // (Any other mic is heard after its voice work, or straight.)
+                let from = match mic {
+                    Some(_) if g.through.iter().any(|t| t == crate::fx::MIC) => crate::fx::sink(crate::fx::MIC),
+                    Some(m) => m.to_string(),
+                    None => pw_config::no_mic_node(),
+                };
                 if !g.nodes.iter().any(|s| s.name == from && s.sends_to.contains(&n.name)) {
                     out.push(Change::Target { id: n.id, to: from });
                 }
@@ -1894,13 +2004,35 @@ pub fn port_rising(g: &Graph, m: &Mixer, out_mix: Option<usize>) -> bool {
     plan_port_level(g, m, out_mix).iter().any(|c| matches!(c, Change::Level { id, level } if g.nodes.iter().any(|n| n.id == *id && n.level.is_some_and(|l| *level > l + 1e-4))))
 }
 
-/// Every Beacn mic in the graph (a Mic or a Studio's own mic input).
+/// Every mic Lantern looks after: all of Beacn's (a Mic or a Studio's own
+/// mic input), and the one the person picked when that's another. Any other
+/// mic there is stays out of it: never heard, muted or changed.
 /// Never the Studio's second-port inputs: muting the mic must not mute the
 /// second computer.
-pub fn beacn_mics(g: &Graph) -> impl Iterator<Item = &Node> {
-    g.nodes.iter().filter(|n| {
-        n.class == "Audio/Source" && n.name.starts_with("alsa_input.") && is_beacn(n) && !is_link_node(n) && pw_config::usable_node_name(&n.name)
-    })
+pub fn my_mics(g: &Graph) -> impl Iterator<Item = &Node> {
+    let picked = g.mic_pick.as_deref().and_then(|p| picked_mic(g, p)).map(|n| n.id);
+    g.nodes.iter().filter(move |n| could_be_my_mic(n) && (is_beacn_mic(&n.name) && n.name.starts_with("alsa_input.") || picked == Some(n.id)))
+}
+
+/// A mic the person can pick for the mixer: a real one, never one of
+/// Lantern's own nor the Studio's second port.
+pub fn could_be_my_mic(n: &Node) -> bool {
+    n.class == "Audio/Source" && !n.name.starts_with(PREFIX) && !is_link_node(n) && pw_config::usable_node_name(&n.name)
+}
+
+/// The mic is muted or turned all the way down in the computer's own sound
+/// settings, though not here: nobody hears it, and nothing here would show.
+/// Gives what turns it on.
+pub fn mic_shut(g: &Graph, muted_here: bool) -> Vec<Change> {
+    let Some(n) = g.my_mic().filter(|_| !muted_here) else { return Vec::new() };
+    let mut out = Vec::new();
+    if n.muted == Some(true) {
+        out.push(Change::SourceMute { id: n.id, on: false });
+    }
+    if n.level.is_some_and(|l| l <= SILENT) {
+        out.push(Change::Level { id: n.id, level: 1.0 });
+    }
+    out
 }
 
 /// How long and how often a muted mic is looked for after a restart of the
@@ -1911,27 +2043,27 @@ const HUSH_STEP: Duration = Duration::from_millis(30);
 const HUSH_CALM: u32 = 10;
 
 fn still_calm(g: &Graph, before: u32) -> u32 {
-    let there = beacn_mics(g).next().is_some();
+    let there = my_mics(g).next().is_some();
     if there && plan_mic_mute(g, true, false).is_empty() { before + 1 } else { 0 }
 }
 
-/// "Mute the mic": every Beacn mic is kept muted in PipeWire while it's on
+/// "Mute the mic": every mic of [`my_mics`] is kept muted in PipeWire while it's on
 /// (a mic plugged in again is muted again), so nothing of the voice reaches
 /// the computer, Lantern's own mic routes included. Turning it off unmutes
 /// them once (`unmute`), so a mute made elsewhere (say in the desktop's
 /// sound settings) is otherwise left alone.
 pub fn plan_mic_mute(g: &Graph, muted: bool, unmute: bool) -> Vec<Change> {
-    beacn_mics(g)
+    my_mics(g)
         .filter(|n| if muted { n.muted != Some(true) } else { unmute && n.muted == Some(true) })
         .map(|n| Change::SourceMute { id: n.id, on: muted })
         .collect()
 }
 
-/// Whether no Beacn mic is muted (any more), nor its way into a mix other
+/// Whether none of [`my_mics`] is muted (any more), nor its way into a mix other
 /// people hear where the mixer has it on. False for a graph that wasn't read.
 pub fn mic_open(g: &Graph, m: &Mixer) -> bool {
     !g.nodes.is_empty()
-        && beacn_mics(g).all(|n| n.muted != Some(true))
+        && my_mics(g).all(|n| n.muted != Some(true))
         && MIXES.iter().enumerate().skip(1).all(|(mix, name)| {
             m.route_level(1, mix).1 || g.by_name(&format!("{PREFIX}route.mic.{name}.out")).is_none_or(|n| n.muted != Some(true))
         })
@@ -1954,7 +2086,7 @@ pub fn mic_code(name: &str) -> String {
 /// that added any.
 pub fn learn_mic_levels(g: &Graph, levels: &mut BTreeMap<String, f32>) -> bool {
     let before = levels.len();
-    for (n, l) in beacn_mics(g).filter_map(|n| Some((n, n.level.filter(|l| *l > SILENT && l.is_finite())?))) {
+    for (n, l) in my_mics(g).filter_map(|n| Some((n, n.level.filter(|l| *l > SILENT && l.is_finite())?))) {
         if levels.len() < MAX_MIC_LEVELS {
             levels.entry(mic_code(&n.name)).or_insert(l);
         }
@@ -1964,7 +2096,7 @@ pub fn learn_mic_levels(g: &Graph, levels: &mut BTreeMap<String, f32>) -> bool {
 
 /// "Keep my mic's level": other apps (voice chat's automatic gain, say) turn
 /// the mic up and down in the computer's sound settings; this puts every
-/// Beacn mic back to the level it had when the person turned this on. A mic
+/// one of [`my_mics`] back to the level it had when the person turned this on. A mic
 /// turned all the way down is left alone: that's a mute, and never undone.
 /// One that was above 100% goes back to 100%, the most Lantern sets.
 #[derive(Debug, Default)]
@@ -1981,7 +2113,7 @@ impl MicLevelLock {
             return Vec::new();
         };
         let mut out = Vec::new();
-        for n in beacn_mics(g) {
+        for n in my_mics(g) {
             let keep = levels.get(&mic_code(&n.name)).copied();
             let to = keep.map_or(1.0, |k| k.min(1.0));
             let Some(level) = n.level.filter(|l| !close(keep, *l) && !close(Some(*l), to) && *l > SILENT && keep.is_some()) else {
@@ -2164,7 +2296,7 @@ impl Tools for Real {
         let _ = run("systemctl", &["--user", "try-restart", "pipewire-pulse.service"], Duration::from_secs(20));
         Ok(())
     }
-    fn restart_muted(&mut self) -> Result<(), String> {
+    fn restart_muted(&mut self, pick: Option<&str>) -> Result<(), String> {
         // Beside the restart, not after it: the mic is back before the last
         // service is.
         let over = std::sync::Mutex::new(None::<Instant>);
@@ -2172,7 +2304,7 @@ impl Tools for Real {
             s.spawn(|| {
                 let mut calm = 0;
                 loop {
-                    let g = run("pw-dump", &[], Duration::from_secs(2)).map(|t| parse(&t)).unwrap_or_default();
+                    let g = Graph { mic_pick: pick.map(String::from), ..run("pw-dump", &[], Duration::from_secs(2)).map(|t| parse(&t)).unwrap_or_default() };
                     for c in plan_mic_mute(&g, true, false) {
                         let _ = apply(&c);
                     }
@@ -2269,7 +2401,7 @@ impl Pretend {
         p
     }
 
-    fn add(&mut self, name: &str, description: &str, class: &str, app: &str) -> u32 {
+    pub fn add(&mut self, name: &str, description: &str, class: &str, app: &str) -> u32 {
         self.next += 1;
         self.graph.nodes.push(Node { id: self.next, serial: self.next as u64, name: name.into(), description: description.into(), class: class.into(), app: app.into(), ..Node::default() });
         self.next
@@ -2411,10 +2543,20 @@ impl Tools for Pretend {
     /// The helper's streams come and go with its orders, linked at once.
     fn extras(&mut self, orders: &crate::fx::Orders) -> Result<(), String> {
         use crate::fx::{end_in, end_out, way};
+        let mic_was = self.orders.lanes.get(crate::fx::MIC).and_then(|l| l.from.clone());
         self.orders = if self.helper_fails { Default::default() } else { orders.clone() };
         let ours = format!("{PREFIX}fxrun.");
+        let mine = |n: &str| n.starts_with(&ours) || n == crate::fx::sink(crate::fx::MIC);
         let keep: Vec<String> = self.orders.lanes.keys().flat_map(|id| [end_in(id), end_out(id)]).chain(self.orders.mic.iter().map(|_| crate::fx::ear())).collect();
-        self.graph.nodes.retain(|n| !n.name.starts_with(&ours) || keep.contains(&n.name));
+        self.graph.nodes.retain(|n| !mine(&n.name) || keep.contains(&n.name));
+        // (Another mic: its lane is made anew.)
+        if mic_was != self.orders.lanes.get(crate::fx::MIC).and_then(|l| l.from.clone()) {
+            let mic = [end_in(crate::fx::MIC), end_out(crate::fx::MIC)];
+            self.graph.nodes.retain(|n| !mic.contains(&n.name));
+            for n in &mut self.graph.nodes {
+                n.sends_to.retain(|t| !mic.contains(t));
+            }
+        }
         for n in &mut self.graph.nodes {
             n.sends_to.retain(|t| !t.starts_with(&ours) || keep.contains(t));
         }
@@ -2425,16 +2567,16 @@ impl Tools for Pretend {
             }
         }
         for id in self.orders.lanes.keys().cloned().collect::<Vec<_>>() {
-            let (from, to) = way(&id);
+            let (from, to) = way(&id, self.orders.lanes[&id].from.as_deref());
             if self.graph.by_name(&end_out(&id)).is_some() || self.graph.by_name(&from).is_none() {
                 continue;
             }
             self.add(&end_in(&id), "", "Stream/Input/Audio", "");
-            self.add(&end_out(&id), "", "Stream/Output/Audio", "");
+            self.add(&end_out(&id), "", if id == crate::fx::MIC { "Audio/Source/Internal" } else { "Stream/Output/Audio" }, "");
             if let Some(n) = self.graph.nodes.iter_mut().find(|n| n.name == from) {
                 n.sends_to.push(end_in(&id));
             }
-            if let Some(n) = self.graph.nodes.iter_mut().find(|n| n.name == end_out(&id)) {
+            if let Some(n) = self.graph.nodes.iter_mut().find(|n| id != crate::fx::MIC && n.name == end_out(&id)) {
                 n.sends_to = vec![to];
             }
         }
@@ -2532,7 +2674,7 @@ mod tests {
         assert!(!pipewire_restarted(&Graph::default(), &b));
         assert!(!pipewire_restarted(&a, &Graph::default()));
         // The Beacn mic is found whatever the case of "Beacn" in its name.
-        assert_eq!(a.beacn_mic().map(|n| n.name.as_str()), Some("alsa_input.usb-BEACN_Mic_X-00.mono-fallback"));
+        assert_eq!(a.my_mic().map(|n| n.name.as_str()), Some("alsa_input.usb-BEACN_Mic_X-00.mono-fallback"));
         assert_eq!(plan_mic_mute(&a, true, false).len(), 1, "an upper-case BEACN mic is muted too");
     }
 
@@ -2550,7 +2692,7 @@ mod tests {
         let m = Mixer::default();
         let mut p = Pretend::new(Some(conf.clone()));
         let g = parse(&p.dump().unwrap());
-        let mic = g.beacn_mic().map(|n| n.name.clone());
+        let mic = g.my_mic().map(|n| n.name.clone());
         let listen = listening_device(&g, None);
         pw_config::write_at(&conf, &m.layout(mic, listen)).unwrap();
         p.restart().unwrap();
@@ -2565,7 +2707,7 @@ mod tests {
 
     fn sync(p: &mut Pretend, m: &Mixer) -> Vec<Change> {
         let g = parse(&p.dump().unwrap());
-        let mic = g.beacn_mic().map(|n| n.name.clone());
+        let mic = g.my_mic().map(|n| n.name.clone());
         let listen = listening_device(&g, None);
         let c = plan(&g, m, mic.as_deref(), listen.as_deref());
         apply_all(p, &c);
@@ -2658,7 +2800,7 @@ mod tests {
         let (mut p, _) = loaded("parse");
         let g = parse(&p.dump().unwrap());
         assert!(g.has_lantern());
-        assert_eq!(g.beacn_mic().unwrap().name, "alsa_input.usb-Beacn_Studio_LA0001-00.mono-fallback");
+        assert_eq!(g.my_mic().unwrap().name, "alsa_input.usb-Beacn_Studio_LA0001-00.mono-fallback");
         assert_eq!(g.outputs().len(), 2, "only real outputs, never Lantern's channels");
         assert_eq!(listening_device(&g, None).as_deref(), Some("alsa_output.usb-Beacn_Studio_LA0001-00.analog-stereo"));
         assert_eq!(listening_device(&g, Some("alsa_output.pci-0000_00_1f.3.analog-stereo")).as_deref(), Some("alsa_output.pci-0000_00_1f.3.analog-stereo"));
@@ -2682,7 +2824,7 @@ mod tests {
         assert!((r.level.unwrap() - 0.55).abs() < 0.01);
         let unticked = g.by_name("lantern_audio.route.mic.you.out").unwrap();
         assert_eq!(unticked.sends_to, [pw_config::off_node()], "an unticked route goes nowhere");
-        let mic = g.beacn_mic().unwrap();
+        let mic = g.my_mic().unwrap();
         assert!(mic.sends_to.contains(&"lantern_audio.route.mic.stream.in".to_string()));
     }
 
@@ -2866,10 +3008,10 @@ mod tests {
         let g = parse(&p.dump().unwrap());
         let other = g.outputs().iter().map(|n| n.name.clone()).find(|n| Some(n) != listening_device(&g, None).as_ref()).unwrap();
         m.you[0] = 0.2;
-        let c = plan(&g, &m, g.beacn_mic().map(|n| n.name.as_str()), Some(&other));
+        let c = plan(&g, &m, g.my_mic().map(|n| n.name.as_str()), Some(&other));
         assert!(matches!(c[..], [Change::Level { .. }, Change::Target { .. }]), "{c:?}");
         m.you[0] = 0.95;
-        let c = plan(&g, &m, g.beacn_mic().map(|n| n.name.as_str()), Some(&other));
+        let c = plan(&g, &m, g.my_mic().map(|n| n.name.as_str()), Some(&other));
         assert!(matches!(c[..], [Change::Target { .. }, Change::Level { .. }]), "{c:?}");
     }
 
@@ -3115,7 +3257,7 @@ mod tests {
     fn with_two_mics_the_picked_one_goes_into_the_mixer() {
         let mic = |id: u32, name: &str| Node { id, name: format!("alsa_input.usb-BEACN_Mic_{name}-00.mono-fallback"), class: "Audio/Source".into(), ..Node::default() };
         let mut g = Graph { nodes: vec![mic(1, "A"), mic(2, "B")], ..Graph::default() };
-        let name = |g: &Graph| g.beacn_mic().map(|n| n.id);
+        let name = |g: &Graph| g.my_mic().map(|n| n.id);
         assert_eq!(name(&g), Some(1));
         g.mic_pick = Some(g.nodes[1].name.clone());
         assert_eq!(name(&g), Some(2));
@@ -3125,7 +3267,7 @@ mod tests {
         assert_eq!(name(&g), Some(9), "back, even with another sound setup");
         g.mic_pick = Some("alsa_input.pci-0000.analog-stereo".into());
         g.nodes.push(Node { id: 3, name: "alsa_input.pci-0000.analog-stereo".into(), class: "Audio/Source".into(), ..Node::default() });
-        assert_eq!(name(&g), Some(1), "only a Beacn mic can be picked");
+        assert_eq!(name(&g), Some(3), "any other mic can be picked too");
         g.nodes.clear();
         assert_eq!(name(&g), None);
         // And it's remembered.
@@ -3209,7 +3351,7 @@ mod tests {
         };
         for turn in 0..60 {
             let g = parse(&p.dump().unwrap());
-            let mic = g.beacn_mic().map(|n| n.name.clone());
+            let mic = g.my_mic().map(|n| n.name.clone());
             let mut c = plan(&g, &m, mic.as_deref(), listening_device(&g, None).as_deref());
             let more = climb(&g, &mut c, &std::mem::take(&mut silent), &[], false);
             quieter_first(&g, &mut c);
@@ -3282,7 +3424,7 @@ mod tests {
         let mut silent = vec!["stream".to_string(), "music".to_string()];
         for turn in 0..30 {
             let g = parse(&p.dump().unwrap());
-            let mut c = plan(&g, &m, g.beacn_mic().map(|n| n.name.clone()).as_deref(), listening_device(&g, None).as_deref());
+            let mut c = plan(&g, &m, g.my_mic().map(|n| n.name.clone()).as_deref(), listening_device(&g, None).as_deref());
             let more = climb(&g, &mut c, &std::mem::take(&mut silent), &[], true);
             for x in &c {
                 p.apply(x).unwrap();
@@ -3396,7 +3538,7 @@ mod tests {
         sync(&mut p, &m);
         let look = |p: &mut Pretend, m: &Mixer| {
             let g = parse(&p.dump().unwrap());
-            let mut c = plan(&g, m, g.beacn_mic().map(|n| n.name.clone()).as_deref(), listening_device(&g, None).as_deref());
+            let mut c = plan(&g, m, g.my_mic().map(|n| n.name.clone()).as_deref(), listening_device(&g, None).as_deref());
             let f = fades(&g, &mut c);
             (g, c, f)
         };
@@ -3766,7 +3908,7 @@ mod tests {
         s.mixer.fx.surround = true;
         let mut p = Pretend::new(Some(conf.clone()));
         let g = parse(&p.dump().unwrap());
-        pw_config::write_at(&conf, &s.mixer.layout(g.beacn_mic().map(|n| n.name.clone()), listening_device(&g, None))).unwrap();
+        pw_config::write_at(&conf, &s.mixer.layout(g.my_mic().map(|n| n.name.clone()), listening_device(&g, None))).unwrap();
         p.restart().unwrap();
         let graph = |p: &mut Pretend| parse(&p.dump().unwrap());
         assert!(graph(&mut p).by_name(&pw_config::surround_node()).is_some(), "the surround output is there");
@@ -3859,13 +4001,13 @@ mod tests {
     fn mute_the_mic_mutes_every_beacn_mic_and_unmutes_once() {
         let mut p = Pretend::new(None);
         let g = parse(&p.dump().unwrap());
-        let mic = g.beacn_mic().unwrap().id;
+        let mic = g.my_mic().unwrap().id;
         assert!(plan_mic_mute(&g, false, false).is_empty(), "nothing to do while it's off");
         let c = plan_mic_mute(&g, true, false);
         assert_eq!(c, vec![Change::SourceMute { id: mic, on: true }], "only the Beacn mic, never another node");
         apply_all(&mut p, &c);
         let g = parse(&p.dump().unwrap());
-        assert_eq!(g.beacn_mic().unwrap().muted, Some(true));
+        assert_eq!(g.my_mic().unwrap().muted, Some(true));
         assert!(plan_mic_mute(&g, true, false).is_empty(), "already muted");
         assert!(!mic_open(&g, &Mixer::default()) && !mic_open(&Graph::default(), &Mixer::default()), "muted, and one that wasn't read");
         let mut on = g.clone();
@@ -3930,7 +4072,7 @@ mod tests {
     fn the_second_port_is_never_taken_for_the_headphones_or_the_mic() {
         let mut p = Pretend::new(None);
         let g = parse(&p.dump().unwrap());
-        assert_eq!(g.beacn_mic().unwrap().name, "alsa_input.usb-Beacn_Studio_LA0001-00.mono-fallback");
+        assert_eq!(g.my_mic().unwrap().name, "alsa_input.usb-Beacn_Studio_LA0001-00.mono-fallback");
         assert_eq!(g.beacn_output().unwrap().name, "alsa_output.usb-Beacn_Studio_LA0001-00.analog-stereo");
         assert!(g.outputs().iter().all(|n| !is_link_node(n)), "the second port is no listening device");
         assert_eq!(g.studio_link(true, 1).unwrap().name, "alsa_output.usb-Beacn_Studio_LA0001-00.Link__Line4__sink");
@@ -3938,7 +4080,7 @@ mod tests {
         // Even when the second port's devices come first in PipeWire's list.
         let mut g2 = g.clone();
         g2.nodes.sort_by_key(|n| !is_link_node(n));
-        assert!(!is_link_node(g2.beacn_mic().unwrap()) && !is_link_node(g2.beacn_output().unwrap()));
+        assert!(!is_link_node(g2.my_mic().unwrap()) && !is_link_node(g2.beacn_output().unwrap()));
         // Muting the mic never mutes the second computer.
         let c = plan_mic_mute(&g2, true, false);
         assert_eq!(c.len(), 1);
@@ -3952,7 +4094,7 @@ mod tests {
         let mut p = Pretend::new(Some(conf.clone()));
         let g = parse(&p.dump().unwrap());
         let saved = SoundSaved { port_out_mix: Some(1), port_in_channel: Some(7), ..SoundSaved::default() };
-        let mut l = Mixer::default().layout(g.beacn_mic().map(|n| n.name.clone()), listening_device(&g, None));
+        let mut l = Mixer::default().layout(g.my_mic().map(|n| n.name.clone()), listening_device(&g, None));
         l.port = saved.port_routes(&g);
         pw_config::write_at(&conf, &l).unwrap();
         p.restart().unwrap();
@@ -3986,7 +4128,7 @@ mod tests {
         let mut p = Pretend::new(Some(conf.clone()));
         let g = parse(&p.dump().unwrap());
         let saved = SoundSaved { port_out_mix: Some(1), ..SoundSaved::default() };
-        let mut l = Mixer::default().layout(g.beacn_mic().map(|n| n.name.clone()), listening_device(&g, None));
+        let mut l = Mixer::default().layout(g.my_mic().map(|n| n.name.clone()), listening_device(&g, None));
         l.port = saved.port_routes(&g);
         pw_config::write_at(&conf, &l).unwrap();
         p.restart().unwrap();
@@ -4483,5 +4625,97 @@ mod tests {
         assert!(muted(&mut t, false), "LIVE: the mic didn't unmute");
         println!("LIVE ok   the mic can be muted and unmuted in PipeWire");
         println!("LIVE PASSED");
+    }
+
+    #[test]
+    fn a_picked_mic_is_looked_after_and_no_other() {
+        let (mut p, _) = loaded("any-mic");
+        p.add("alsa_input.usb-1532_Razer_Barracuda_X_2.4-00.mono-fallback", "Razer", "Audio/Source", "");
+        p.add("alsa_output.usb-1532_Razer_Barracuda_X_2.4-00.analog-stereo", "Razer out", "Audio/Sink", "");
+        p.add("bluez_input.AA_BB.0", "Earbuds", "Audio/Source", "");
+        let razer = "alsa_input.usb-1532_Razer_Barracuda_X_2.4-00.mono-fallback";
+        let mut g = parse(&p.dump().unwrap());
+        assert!(is_beacn(g.my_mic().unwrap()) && g.other_mic().is_none());
+        assert!(plan_mic_mute(&g, true, false).iter().all(|c| !matches!(c, Change::SourceMute { id, .. } if Some(*id) == g.by_name(razer).map(|n| n.id))), "a mic nobody picked is left alone");
+        g.mic_pick = Some(razer.into());
+        assert_eq!((g.my_mic().unwrap().name.as_str(), g.other_mic().unwrap().name.as_str()), (razer, razer));
+        assert_eq!(plan_mic_mute(&g, true, false).iter().filter(|c| matches!(c, Change::SourceMute { on: true, .. })).count(), 2, "muted, and so is the Beacn mic");
+        assert_eq!(g.output_of(&other_code(razer)).map(|n| n.name.as_str()), Some("alsa_output.usb-1532_Razer_Barracuda_X_2.4-00.analog-stereo"));
+        assert_eq!(g.mic_of(&other_code(razer)).map(|n| n.name.as_str()), Some(razer));
+        g.mic_pick = Some("bluez_input.AA_BB.0".into());
+        assert_eq!(g.my_mic().unwrap().name, "bluez_input.AA_BB.0");
+        // Unplugged: no mic at all rather than another one.
+        g.mic_pick = Some("alsa_input.usb-Other-00.mono-fallback".into());
+        assert!(g.my_mic().is_none());
+        // Never one of Lantern's own.
+        assert!(g.nodes.iter().filter(|n| n.name.starts_with(PREFIX)).all(|n| !could_be_my_mic(n)));
+    }
+
+    #[test]
+    fn a_mic_muted_in_the_computers_settings_is_told_and_turned_on() {
+        let (p, _) = loaded("shut-mic");
+        let mut g = p.graph.clone();
+        g.mic_pick = None;
+        assert!(mic_shut(&g, false).is_empty());
+        let id = g.my_mic().unwrap().id;
+        let n = g.nodes.iter_mut().find(|n| n.id == id).unwrap();
+        (n.muted, n.level) = (Some(true), Some(0.0));
+        assert_eq!(mic_shut(&g, false), [Change::SourceMute { id, on: false }, Change::Level { id, level: 1.0 }]);
+        assert!(mic_shut(&g, true).is_empty(), "muted here: that's told already");
+    }
+
+    #[test]
+    fn two_mics_on_one_card_and_two_bluetooth_headsets_are_never_mixed_up() {
+        let mic = |id: u32, name: &str| Node { id, name: name.into(), class: "Audio/Source".into(), ..Node::default() };
+        let (one, two) = ("alsa_input.pci-0000_00_1f.3-platform-skl.HiFi__Mic1__source", "alsa_input.pci-0000_00_1f.3-platform-skl.HiFi__Mic2__source");
+        let mut g = Graph { nodes: vec![mic(1, one), mic(2, two)], mic_pick: Some(two.into()), ..Graph::default() };
+        assert_eq!(g.my_mic().map(|n| n.id), Some(2));
+        assert_eq!(my_mics(&g).map(|n| n.id).collect::<Vec<_>>(), [2], "the built-in one isn't touched");
+        assert_ne!(other_code(one), other_code(two));
+        g.nodes.remove(1);
+        assert!(g.my_mic().is_none(), "unplugged: the built-in one doesn't go live");
+        let mut g = Graph { nodes: vec![mic(1, "bluez_input.AA:BB:CC:DD:EE:01")], mic_pick: Some("bluez_input.AA:BB:CC:DD:EE:02".into()), ..Graph::default() };
+        assert!(g.my_mic().is_none() && my_mics(&g).next().is_none());
+        // The same headset with another sound setup is still the same, but
+        // with two that could be it, nobody guesses.
+        g.mic_pick = Some("alsa_input.usb-Razer-00.mono-fallback".into());
+        g.nodes = vec![mic(1, "alsa_input.usb-Razer-00.analog-stereo")];
+        assert_eq!(g.my_mic().map(|n| n.id), Some(1));
+        g.nodes = vec![mic(1, "alsa_input.usb-Razer-00.pro-input-0"), mic(2, "alsa_input.usb-Razer-00.pro-input-1")];
+        assert!(g.my_mic().is_none());
+        // A Beacn Headset is a mic like any other.
+        let g = Graph { nodes: vec![mic(1, "alsa_input.usb-BEACN_Headset_1-00.mono-fallback")], ..Graph::default() };
+        assert!(g.my_mic().is_none() && could_be_my_mic(&g.nodes[0]));
+    }
+
+    #[test]
+    fn a_mic_muted_here_doesnt_stay_silent_for_every_other_app() {
+        let mic = |id: u32, name: &str| Node { id, name: name.into(), class: "Audio/Source".into(), muted: Some(true), ..Node::default() };
+        let (razer, cam) = ("alsa_input.usb-Razer-00.mono-fallback", "alsa_input.usb-Webcam-00.mono-fallback");
+        let g = Graph { nodes: vec![mic(1, razer), mic(2, cam)], ..Graph::default() };
+        // Muted, then another is picked: muted as long as the mute is on.
+        let mut s = SoundSaved { mic_from: Some(razer.into()), mic_muted: true, ..SoundSaved::default() };
+        s.leave_muted();
+        s.mic_from = Some(cam.into());
+        s.take_back();
+        assert!(s.tend_left(&g).is_empty() && s.muted_left == [other_code(razer)]);
+        // Kept over a start of Lantern.
+        let file = std::env::temp_dir().join(format!("lantern-left-{}.json", std::process::id()));
+        store(&file, &s).unwrap();
+        assert_eq!(load(&file).muted_left, s.muted_left);
+        let _ = std::fs::remove_file(&file);
+        // Unplugged and open again when it's back: muted again.
+        let mut open = g.clone();
+        open.nodes[0].muted = Some(false);
+        assert_eq!(s.tend_left(&open), [Change::SourceMute { id: 1, on: true }]);
+        s.mic_muted = false;
+        assert!(s.tend_left(&Graph::default()).is_empty() && s.muted_left.len() == 1, "unplugged: its turn comes later");
+        assert_eq!(s.tend_left(&g), [Change::SourceMute { id: 1, on: false }], "only the one that was muted here");
+        assert!(s.muted_left.is_empty() && s.tend_left(&g).is_empty(), "once");
+        // Picked again before that: the mixer looks after it itself.
+        (s.mic_from, s.mic_muted) = (Some(razer.into()), true);
+        s.leave_muted();
+        s.take_back();
+        assert!(s.muted_left.is_empty());
     }
 }

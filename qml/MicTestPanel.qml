@@ -40,7 +40,7 @@ Column {
     readonly property bool through: DeviceHub.current_id.indexOf("demo:") === 0 || ({ o: SoundHub.mic_from, m: SoundHub.mics_json, v: MixState.micThrough(SoundHub.beacn_mic(DeviceHub.current_serial())) }).v
     Connections { target: MixState; enabled: mt.active && mt.playing; function onMicOutChanged() { mt.level() } }
     function play(which) { mt.level(); MicTest.play_on(mt.output); MicTest.play(which) }
-    function record() { mt.level(); gainAt = gainNow; MicTest.record(SoundHub.beacn_mic(DeviceHub.current_serial()), mt.output, DeviceHub.current_id.indexOf("demo:") === 0) }
+    function record() { mt.level(); gainAt = gainNow; MicTest.record(SoundHub.mic_sound(SoundHub.beacn_mic(DeviceHub.current_serial())), mt.output, DeviceHub.current_id.indexOf("demo:") === 0) }
 
     Flow {
         width: parent.width; spacing: 8

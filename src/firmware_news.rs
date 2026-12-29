@@ -22,6 +22,8 @@ pub fn newest(kind: DeviceKind) -> VersionNumber {
         DeviceKind::Mic => VersionNumber(1, 3, 2, 199),
         DeviceKind::Studio => VersionNumber(1, 3, 2, 125),
         DeviceKind::Mix | DeviceKind::MixCreate => VersionNumber(1, 2, 1, 84),
+        // (No firmware of its own that Lantern knows of.)
+        DeviceKind::Other => VersionNumber(0, 0, 0, 0),
     }
 }
 
@@ -44,7 +46,8 @@ mod tests {
 
     #[test]
     fn only_older_firmware_gets_a_note() {
-        for kind in DeviceKind::ALL {
+        // (Another mic has none of its own.)
+        for kind in DeviceKind::ALL.into_iter().filter(|k| *k != DeviceKind::Other) {
             let new = newest(kind).to_string();
             assert_eq!(parse_version(&new), Some(newest(kind)), "{new} reads back");
             assert_eq!(newer_than(kind, &new), None);

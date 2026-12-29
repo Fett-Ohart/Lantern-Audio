@@ -62,6 +62,9 @@ pub mod qobject {
         /// The mixer's mic is unplugged and another Beacn mic is there: the
         /// mixer hears neither until the person picks it.
         #[qproperty(bool, mic_gone)]
+        /// The mixer has no mic, and one that was let go of is still muted for
+        /// every app.
+        #[qproperty(bool, mic_left_muted)]
         /// The picked listening device is unplugged: Your mix is silent
         /// until it's back or another one is picked.
         #[qproperty(bool, listen_gone)]
@@ -91,6 +94,14 @@ pub mod qobject {
         #[qproperty(QString, apps_json)]
         /// The Beacn mics PipeWire has: node name and label, as JSON.
         #[qproperty(QString, mics_json)]
+        /// The mixer's mic when it isn't Beacn's: its code and what the
+        /// computer calls it, as JSON; empty while there's none.
+        #[qproperty(QString, other_mic)]
+        /// Where the mixer's mic is heard with its voice work in it.
+        #[qproperty(QString, mic_heard)]
+        /// The mixer's mic is muted, or all the way down, in the computer's
+        /// own sound settings, and not here.
+        #[qproperty(bool, mic_shut)]
         /// The node name of the one that goes into the mixer.
         #[qproperty(QString, mic_from)]
         /// The saved mixer, for the pages to start from.
@@ -135,7 +146,22 @@ pub mod qobject {
         #[qinvokable]
         fn pick_listening(self: Pin<&mut SoundHub>, name: &QString);
 
-        /// Use this Beacn mic (a node name from `mics_json`) for the mixer's
+        /// Turn on the mixer's mic where the computer's own sound settings
+        /// have it muted or all the way down (see `mic_shut`).
+        #[qinvokable]
+        fn open_mic(self: Pin<&mut SoundHub>);
+
+        /// The voice work of the picked mic that isn't Beacn's, from
+        /// `DeviceHub.other_voice` (empty: none).
+        #[qinvokable]
+        fn set_voice(self: Pin<&mut SoundHub>, json: &QString);
+
+        /// Where this mic (a node name) is heard with its voice work in it,
+        /// for a recording: the mic itself for Beacn's, which do their own.
+        #[qinvokable]
+        fn mic_sound(self: &SoundHub, mic: &QString) -> QString;
+
+        /// Use this mic (a node name from `mics_json`) for the mixer's
         /// Mic channel.
         #[qinvokable]
         fn pick_mic(self: Pin<&mut SoundHub>, name: &QString);
@@ -429,6 +455,15 @@ use std::time::{Duration, Instant};
 
 /// The mixer as the window sends it.
 /// The mic's way into a mix that other people hear.
+/// The mixer's mic is unplugged and there are others to pick from. (One that
+/// isn't Beacn's may be missed with any other left. With Beacn's gone, a
+/// webcam is no reason to ask. A Beacn Headset is: up to 1.0.2 it was the
+/// mixer's mic without being picked.)
+fn mic_gone(g: &Graph, picked: Option<&str>) -> bool {
+    let other = picked.is_some_and(|p| !sg::is_beacn_mic(p));
+    g.my_mic().is_none() && g.nodes.iter().any(|n| sg::could_be_my_mic(n) && (other || sg::is_beacn(n)))
+}
+
 fn is_mic_out(name: &str) -> bool {
     pw_config::MIXES[1..].iter().any(|m| name == format!("{}route.mic.{m}.out", pw_config::PREFIX))
 }
@@ -592,13 +627,18 @@ fn alone_on(apps: &[&sg::Node], a: &sg::Node) -> Option<usize> {
     (apps.iter().filter(|b| sg::app_channel(b) == Some(c)).count() == 1).then_some(c)
 }
 
+/// The mixer's mic, with its voice work in it.
+fn mic_target(g: &Graph) -> Target {
+    Target { node: g.mic_heard().unwrap_or_default().0, sink: false, awake: g.has_lantern() }
+}
+
 /// What each meter listens to, in the order `levels` gives them. Only
 /// nodes that are there now; the rest get no listener.
 fn meter_targets(g: &Graph) -> Vec<Target> {
     let sink = |name: String| Target { sink: true, awake: false, node: if g.by_name(&name).is_some() { name } else { String::new() } };
     let mut out = Vec::with_capacity(METERS);
     out.push(sink(pw_config::mix_node(0)));
-    out.push(Target { node: g.beacn_mic().map(|n| n.name.clone()).unwrap_or_default(), sink: false, awake: g.has_lantern() });
+    out.push(mic_target(g));
     for i in 1..pw_config::CHANNELS.len() {
         out.push(sink(pw_config::channel_node(i)));
     }
@@ -647,7 +687,7 @@ const VOICE_CHAT: usize = 2;
 
 const NOT_FOUND: &str = "Lantern Audio couldn't find PipeWire, the sound system it works with. Most Linux desktops have it; if yours doesn't, sound devices can't be used.";
 const RESTART_FAILED: &str = "Your computer's sound couldn't be restarted from here. Log out and back in, and the change takes effect.";
-const EXTRAS_FAILED: &str = "The channels' EQ and other extras stopped working, so your sound goes straight through without them. Lantern Audio tries again in a minute.";
+const EXTRAS_FAILED: &str = "The channels' EQ and other extras stopped working, and so did the work on your voice if your mic isn't a Beacn, so your sound goes straight through without them. Lantern Audio tries again in a minute.";
 const UNDONE: &str = "Your computer's sound didn't start with Lantern Audio's channels, so Lantern Audio took them away again and started your sound without them.";
 const NO_ROOM: &str = "Your computer's sound system doesn't have room for Lantern Audio's channels, so they weren't added. Your sound stays as it was.";
 const NOT_WRITTEN: &str = "Lantern Audio couldn't save its sound-device file in your home folder.";
@@ -676,6 +716,7 @@ pub struct SoundHubRust {
     hear_strength: f32,
     hear_on: bool,
     mic_gone: bool,
+    mic_left_muted: bool,
     listen_gone: bool,
     listen_instead: bool,
     setups_json: QString,
@@ -689,6 +730,10 @@ pub struct SoundHubRust {
     outputs_json: QString,
     listen_on: QString,
     mics_json: QString,
+    other_mic: QString,
+    mic_heard: QString,
+    mic_shut: bool,
+    shut_before: bool,
     mic_from: QString,
     listen_second: QString,
     apps_json: QString,
@@ -755,6 +800,7 @@ impl Default for SoundHubRust {
             hear_strength: saved.hear.strength,
             hear_on: saved.hear.on,
             mic_gone: false,
+            mic_left_muted: false,
             listen_gone: false,
             listen_instead: false,
             setups_json: QString::from(&json!(saved.setups.names()).to_string()),
@@ -769,6 +815,10 @@ impl Default for SoundHubRust {
             listen_second: QString::from(saved.listen_second.as_deref().unwrap_or("")),
             apps_json: QString::from("[]"),
             mics_json: QString::from("[]"),
+            other_mic: QString::default(),
+            mic_heard: QString::default(),
+            mic_shut: false,
+            shut_before: false,
             mic_from: QString::default(),
             mixer_json: QString::from(&saved.mixer.to_json().to_string()),
             port_json: QString::from(&port_json(&Graph::default(), &saved)),
@@ -1006,6 +1056,10 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                     rate_hold.afresh(false);
                 }
                 rate = r;
+                if mic_pick.is_some() && mic_from.is_none() {
+                    // Let go of on purpose: not the one to stay with.
+                    mic_used = None;
+                }
                 mic_pick = mic_from;
                 unmute = !m && (unmute || mic_muted);
                 mic_muted = m;
@@ -1034,7 +1088,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
                 if let Some(t) = muted_at.filter(|_| mic_muted && !selftest()) {
                     std::thread::sleep(MUTE_SAVED.saturating_sub(t.elapsed()));
                 }
-                match if mic_muted { tools.restart_muted() } else { tools.restart() } {
+                match if mic_muted { tools.restart_muted(mic_pick.as_deref().or(mic_used.as_deref())) } else { tools.restart() } {
                     Ok(()) => {
                         restarted = true;
                         restarted_at = Some(Instant::now());
@@ -1122,7 +1176,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
         // Nothing picked: stay with the one already in use, so another one
         // plugged in never takes over (PipeWire's order isn't theirs).
         graph.mic_pick = mic_pick.clone().or(mic_used.clone());
-        mic_used = graph.beacn_mic().map(|n| n.name.clone()).or(mic_used);
+        mic_used = graph.my_mic().map(|n| n.name.clone()).or(mic_used);
         // PipeWire restarted since the last read, even from outside (say
         // `systemctl --user restart pipewire`): its serials start again, so
         // a new app could have the serial of one handled before and be
@@ -1148,7 +1202,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
         // after a restart, or while it's not there), so it's muted again
         // within a moment; one that's there and muted needs no more than
         // the usual look.
-        let mic_away = sg::beacn_mics(&graph).next().is_none();
+        let mic_away = sg::my_mics(&graph).next().is_none();
         every = if mic_muted && settling {
             Duration::from_millis(500)
         } else if mic_muted && mic_away {
@@ -1170,6 +1224,16 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
         if mic_muted && !changes.is_empty() {
             muted_at = Some(Instant::now());
         }
+        // A mute comes before everything else in this look: letting go of the
+        // extras' helper below can take it a moment.
+        changes.retain(|c| {
+            let now = matches!(c, Change::SourceMute { on: true, .. });
+            if now && let Err(e) = tools.apply(c) {
+                log::warn!("sound change ({}): {e}", c.kind());
+                return true;
+            }
+            !now
+        });
         changes.extend(level_lock.plan(&graph, mic_lock.as_ref()));
         // The sample rate holds whether or not Lantern's devices are on: a
         // Studio's second port needs 96 kHz either way.
@@ -1221,6 +1285,11 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             every = Duration::from_millis(300);
         }
         graph.through = look.through;
+        // (The mic's lane is made by the helper itself: without one there's
+        // nothing to listen to, so the mic is heard straight.)
+        if extras_trouble.is_some() {
+            graph.through.retain(|t| t != crate::fx::MIC);
+        }
         // (Also when it was lost before this app opened.)
         let stranded = crate::fx::stranded(&graph);
         if !look.lost.is_empty() || !stranded.is_empty() {
@@ -1243,7 +1312,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
         if let Some((mixer, listen, apps, port)) = &want
             && graph.has_lantern()
         {
-            let mic = graph.beacn_mic().map(|n| n.name.clone());
+            let mic = graph.my_mic().map(|n| n.name.clone());
             let picked = listen.on.clone();
             let usual = listen.usual.clone();
             let device = sg::listening_device_or(&graph, picked.as_deref(), usual.as_deref());
@@ -1303,7 +1372,7 @@ fn worker(mut tools: Box<dyn Tools>, jobs: mpsc::Receiver<Job>, report: impl Fn(
             }
             if wait {
                 // What it has sent straight already isn't sent back to it.
-                mix_changes.retain(|c| !matches!(c, Change::Target { to, .. } if crate::fx::all_ids().any(|id| *to == crate::fx::sink(id))));
+                mix_changes.retain(|c| !matches!(c, Change::Target { to, .. } if crate::fx::lanes().any(|id| *to == crate::fx::sink(id))));
             }
             // Only a climb that has got there ends one, never the clock: a
             // slow or failed read in the middle must not let it all go.
@@ -1620,7 +1689,7 @@ impl qobject::SoundHub {
             }
         }
         let g = &self.rust().graph;
-        let mic = g.beacn_mic().map(|n| n.name.clone());
+        let mic = g.my_mic().map(|n| n.name.clone());
         let listen = self.rust().saved.listening_device(g);
         let mut layout = self.rust().saved.mixer.layout(mic, listen);
         layout.port = self.rust().saved.port_routes(g);
@@ -1689,7 +1758,7 @@ impl qobject::SoundHub {
             // the meters' listeners were on the old one.
             self.as_mut().rs().remeter = true;
         }
-        let mic_before = self.rust().graph.beacn_mic().map(|n| n.name.clone());
+        let mic_before = self.rust().graph.my_mic().map(|n| n.name.clone());
         let port_before = self.rust().saved.port_routes(&self.rust().graph);
         let first = !self.rust().read;
         let listen_before = self.rust().saved.listening_device(&self.rust().graph);
@@ -1697,11 +1766,11 @@ impl qobject::SoundHub {
         let mut keep_mic = false;
         if self.rust().saved.mic_from.is_some() {
             g.mic_pick = self.rust().saved.mic_from.clone();
-        } else if sg::beacn_mics(&g).count() > 1 {
+        } else if sg::my_mics(&g).count() > 1 {
             // Two for the first time: the one in use stays the mixer's, also
             // after the next login, until the person picks.
             // (With that one unplugged and two others there, none is.)
-            self.as_mut().rs().saved.mic_from = g.beacn_mic().map(|n| n.name.clone());
+            self.as_mut().rs().saved.mic_from = g.my_mic().map(|n| n.name.clone());
             keep_mic = self.rust().saved.mic_from.is_some();
         }
         self.as_mut().rs().graph = g;
@@ -1744,15 +1813,21 @@ impl qobject::SoundHub {
         let listen = if loaded { g.by_name(&format!("{}listen.out", pw_config::PREFIX)).and_then(|n| n.sends_to.first().cloned()).filter(|t| !t.starts_with(pw_config::PREFIX)) } else { None };
         let apps: Vec<_> = g.apps().iter().map(|a| json!({ "id": a.id, "name": if a.app.is_empty() { &a.name } else { &a.app }, "channel": sg::app_heard_in(a, &self.rust().saved.mixer).map_or(0, |c| c + 1),
             "level": a.level.unwrap_or(1.0), "muted": a.muted.unwrap_or(false) })).collect();
-        let mics: Vec<_> = sg::beacn_mics(g).map(|n| json!({ "name": n.name, "label": if n.description.is_empty() { &n.name } else { &n.description } })).collect();
-        let mic_gone = g.beacn_mic().is_none() && !mics.is_empty();
+        // Beacn's first, then every other one the person could pick.
+        let mut mics: Vec<_> = g.nodes.iter().filter(|n| sg::could_be_my_mic(n)).collect();
+        mics.sort_by_key(|n| (!sg::is_beacn_mic(&n.name), !sg::is_beacn(n)));
+        let mics: Vec<_> = mics.iter().map(|n| json!({ "name": n.name, "label": if n.description.is_empty() { &n.name } else { &n.description }, "other": !sg::is_beacn_mic(&n.name) })).collect();
+        let mic_gone = mic_gone(g, self.rust().saved.mic_from.as_deref());
+        // Twice in a row, so a change that's still on its way isn't told.
+        let shut_now = !sg::mic_shut(g, self.rust().saved.mic_muted).is_empty();
+        let shut = shut_now && self.rust().shut_before;
         // The one they listen on is unplugged: Your mix plays on another, or
         // there's none at all.
         let mine = self.rust().saved.listen_on.clone().or_else(|| self.rust().saved.usual().map(String::from));
         let away = loaded && mine.is_some_and(|p| !g.outputs().iter().any(|n| n.name == p));
         let listen_gone = away && g.outputs().is_empty();
         let listen_instead = away && !listen_gone;
-        let mic_after = g.beacn_mic().map(|n| n.name.clone());
+        let mic_after = g.my_mic().map(|n| n.name.clone());
         let port_after = self.rust().saved.port_routes(g);
         let port = port_json(g, &self.rust().saved);
         let inputs = inputs_json(g, &self.rust().saved);
@@ -1783,6 +1858,10 @@ impl qobject::SoundHub {
         self.as_mut().set_listen_on(QString::from(listen.as_deref().unwrap_or("")));
         self.as_mut().set_mics_json(QString::from(&serde_json::Value::Array(mics).to_string()));
         self.as_mut().set_mic_gone(mic_gone);
+        self.as_mut().tend_left();
+        self.as_mut().tell_mic();
+        self.as_mut().rs().shut_before = shut_now;
+        self.as_mut().set_mic_shut(shut);
         self.as_mut().set_listen_gone(listen_gone);
         self.as_mut().set_listen_instead(listen_instead);
         self.as_mut().set_mic_from(QString::from(mic_after.as_deref().unwrap_or("")));
@@ -2026,21 +2105,81 @@ impl qobject::SoundHub {
 
     pub fn pick_mic(mut self: Pin<&mut Self>, name: &QString) {
         let name = name.to_string();
-        if !sg::beacn_mics(&self.rust().graph).any(|n| n.name == name) {
+        let there = self.rust().graph.nodes.iter().any(|n| n.name == name && sg::could_be_my_mic(n));
+        if !name.is_empty() && !there {
             return;
         }
+        let pick = Some(name).filter(|n| !n.is_empty());
         {
             let me = self.as_mut().rs();
-            me.saved.mic_from = Some(name.clone());
-            me.graph.mic_pick = Some(name.clone());
+            me.saved.leave_muted();
+            me.saved.mic_from.clone_from(&pick);
+            me.saved.take_back();
+            me.graph.mic_pick = pick;
+            me.shut_before = false;
         }
-        self.as_mut().set_mic_from(QString::from(&name));
+        let g = &self.rust().graph;
+        let now = g.my_mic().map(|n| n.name.clone()).unwrap_or_default();
+        self.as_mut().set_mic_from(QString::from(&now));
         self.as_mut().set_mic_gone(false);
+        self.as_mut().set_mic_shut(false);
+        self.as_mut().tell_mic();
         self.save();
         self.as_mut().aim_meters();
         self.as_mut().rewrite();
         let job = self.sync_job();
         self.send(job);
+    }
+
+    /// The mics that were left muted stay that way while the mute is on, and
+    /// are unmuted once it's off.
+    fn tend_left(mut self: Pin<&mut Self>) {
+        let me = self.as_mut().rs();
+        let before = me.saved.muted_left.len();
+        let changes = me.saved.tend_left(&me.graph);
+        let fewer = me.saved.muted_left.len() != before;
+        // With no mic in the mixer there's no mute button either.
+        let left = me.saved.mic_muted && me.graph.my_mic().is_none() && me.saved.left_there(&me.graph).next().is_some();
+        self.as_mut().set_mic_left_muted(left);
+        for c in changes {
+            self.as_mut().send(Job::Change(c));
+        }
+        if fewer {
+            self.save();
+        }
+    }
+
+    pub fn open_mic(mut self: Pin<&mut Self>) {
+        for c in sg::mic_shut(&self.rust().graph, self.rust().saved.mic_muted) {
+            self.as_mut().send(Job::Change(c));
+        }
+        self.as_mut().rs().shut_before = false;
+        self.as_mut().set_mic_shut(false);
+        self.send(Job::Look);
+    }
+
+    pub fn set_voice(mut self: Pin<&mut Self>, json: &QString) {
+        let v = serde_json::from_str(&json.to_string()).ok().and_then(|v| crate::voice::VoiceSet::from_json(&v));
+        if self.rust().saved.voice == v {
+            return;
+        }
+        self.as_mut().rs().saved.voice = v;
+        let job = self.sync_job();
+        self.send(job);
+    }
+
+    pub fn mic_sound(&self, mic: &QString) -> QString {
+        if self.mic_from() == mic { self.mic_heard().clone() } else { mic.clone() }
+    }
+
+    /// Where the mixer's mic is heard now, and which one it is when it isn't
+    /// Beacn's.
+    fn tell_mic(mut self: Pin<&mut Self>) {
+        let g = &self.rust().graph;
+        let heard = g.mic_heard().unwrap_or_default().0;
+        let other = g.other_mic().map(|n| json!({ "code": sg::other_code(&n.name), "label": n.description }).to_string()).unwrap_or_default();
+        self.as_mut().set_mic_heard(QString::from(&heard));
+        self.as_mut().set_other_mic(QString::from(&other));
     }
 
     pub fn set_rate_choice(mut self: Pin<&mut Self>, code: &QString) {
@@ -2229,7 +2368,7 @@ impl qobject::SoundHub {
         if !on || selftest() {
             self.as_mut().rs().voice_graph = None;
         } else if self.rust().voice_graph.is_none() {
-            let node = self.rust().graph.beacn_mic().map(|n| n.name.clone()).unwrap_or_default();
+            let node = self.rust().graph.mic_heard().unwrap_or_default().0;
             self.as_mut().rs().voice_graph = Some(VoiceGraph::new(&node));
         }
     }
@@ -2237,7 +2376,7 @@ impl qobject::SoundHub {
     pub fn voice_graph(self: Pin<&mut Self>) -> QString {
         let r = self.rust();
         let Some(v) = r.voice_graph.as_ref() else { return QString::from("-") };
-        v.aim(r.graph.beacn_mic().map(|n| n.name.as_str()).unwrap_or(""));
+        v.aim(&r.graph.mic_heard().unwrap_or_default().0);
         let (heard, points) = v.now();
         QString::from(match heard {
             Heard::Nothing => "-".to_owned(),
@@ -2320,7 +2459,7 @@ impl qobject::SoundHub {
         debug_assert_eq!(held, 0);
         let me = self.rust();
         let heard = me.saved.mixer.mic_heard_in();
-        if *self.state() != QString::from("on") || me.graph.beacn_mic().is_none() || me.saved.mic_muted || heard.is_empty() {
+        if *self.state() != QString::from("on") || me.graph.my_mic().is_none() || me.saved.mic_muted || heard.is_empty() {
             return false;
         }
         HUSHED.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -2504,10 +2643,15 @@ impl qobject::SoundHub {
         if on == self.rust().saved.mic_muted && self.rust().jobs.is_some() {
             return;
         }
+        // (Unplugged while it was muted: it may come back muted.)
+        if !on && self.rust().graph.my_mic().is_none() {
+            self.as_mut().rs().saved.leave_muted();
+        }
         self.as_mut().rs().saved.mic_muted = on;
         self.save();
         let job = self.sync_job();
-        self.send(job);
+        self.as_mut().send(job);
+        self.tend_left();
     }
 
     pub fn set_default_outputs_by_user(mut self: Pin<&mut Self>, on: bool) {
@@ -2592,7 +2736,7 @@ impl qobject::SoundHub {
         // Not while a firmware update has the device for itself, and the
         // self-test's pretend PipeWire has no mic to listen to.
         let on = self.rust().saved.mic_lights && !selftest() && !crate::fw_update::updating();
-        let want = self.rust().graph.beacn_mic().map(|n| n.name.clone()).filter(|_| on);
+        let want = self.rust().graph.my_mic().filter(|n| on && sg::is_beacn_mic(&n.name)).map(|n| n.name.clone());
         if want.as_deref() == self.rust().lights.as_ref().filter(|(_, c)| c.alive()).map(|(n, _)| n.as_str()) {
             return;
         }
@@ -2877,7 +3021,7 @@ mod tests {
     #[test]
     fn mute_the_mic_mutes_the_beacn_mic_in_pipewire_and_unmutes_it_again() {
         let (jobs, reports) = run_worker(Box::new(Pretend::new(None)));
-        let mic = |r: &super::Report| r.graph.as_ref().and_then(|g| g.beacn_mic()).and_then(|n| n.muted);
+        let mic = |r: &super::Report| r.graph.as_ref().and_then(|g| g.my_mic()).and_then(|n| n.muted);
         jobs.send(sync(true)).unwrap();
         assert!(wait_for(&reports, |r| mic(r) == Some(true)), "muted even with Lantern's devices off");
         jobs.send(sync(false)).unwrap();
@@ -2894,7 +3038,7 @@ mod tests {
     }
     impl ComesBackOpen {
         fn mic(&mut self) -> Option<sg::Node> {
-            sg::beacn_mics(&sg::parse(&self.p.dump().ok()?)).next().cloned()
+            sg::my_mics(&sg::parse(&self.p.dump().ok()?)).next().cloned()
         }
         fn open(&mut self) {
             let id = self.mic().unwrap().id;
@@ -2931,7 +3075,7 @@ mod tests {
     fn a_muted_mic_that_comes_back_open_after_a_restart_is_muted_at_once() {
         let heard = std::sync::Arc::new(std::sync::Mutex::new(std::time::Duration::ZERO));
         let (jobs, reports) = run_worker(Box::new(ComesBackOpen { p: Pretend::new(None), open_at: vec![], heard: heard.clone(), since: None }));
-        let mic = |r: &super::Report| r.graph.as_ref().and_then(|g| g.beacn_mic()).and_then(|n| n.muted);
+        let mic = |r: &super::Report| r.graph.as_ref().and_then(|g| g.my_mic()).and_then(|n| n.muted);
         jobs.send(sync(true)).unwrap();
         assert!(wait_for(&reports, |r| mic(r) == Some(true)));
         jobs.send(super::Job::Restart).unwrap();
@@ -3541,7 +3685,7 @@ mod tests {
     #[test]
     fn turning_the_mic_mute_off_is_tried_again_when_it_fails() {
         let (jobs, reports, state, dir) = plugs("unmute-again");
-        let muted = |r: &super::Report| r.graph.as_ref().and_then(|g| crate::sound_graph::beacn_mics(g).next().map(|n| n.muted == Some(true)));
+        let muted = |r: &super::Report| r.graph.as_ref().and_then(|g| crate::sound_graph::my_mics(g).next().map(|n| n.muted == Some(true)));
         let mut on = listen_on_phones();
         if let super::Job::Sync { mic_muted, .. } = &mut on {
             *mic_muted = true;
@@ -3660,7 +3804,7 @@ mod tests {
     fn another_mic_plugged_in_never_takes_over_the_mixer() {
         let there = std::sync::Arc::new(std::sync::Mutex::new(vec![(60, "Mic_A")]));
         let (jobs, reports) = run_worker(Box::new(Mics(there.clone())));
-        let used = |r: &super::Report| r.graph.as_ref().and_then(|g| g.beacn_mic()).map(|n| n.id);
+        let used = |r: &super::Report| r.graph.as_ref().and_then(|g| g.my_mic()).map(|n| n.id);
         let next = || {
             jobs.send(sync(false)).unwrap();
             used(&reports.recv_timeout(std::time::Duration::from_secs(8)).expect("a report"))
@@ -3678,6 +3822,21 @@ mod tests {
         // Picked by the person: that one.
         jobs.send(pick("alsa_input.usb-BEACN_Studio_B-00.mono-fallback")).unwrap();
         assert_eq!(used(&reports.recv_timeout(std::time::Duration::from_secs(8)).unwrap()), Some(45));
+    }
+
+    #[test]
+    fn a_missing_mic_is_only_asked_about_when_theres_one_to_pick() {
+        let there = |names: &[&str], pick: Option<&str>| {
+            let nodes = names.iter().enumerate().map(|(i, n)| sg::Node { id: i as u32 + 1, name: n.to_string(), class: "Audio/Source".into(), ..sg::Node::default() }).collect();
+            super::mic_gone(&sg::Graph { nodes, mic_pick: pick.map(String::from), ..sg::Graph::default() }, pick)
+        };
+        let (beacn, gone, cam, razer) = ("alsa_input.usb-BEACN_Mic_1-00.mono-fallback", "alsa_input.usb-BEACN_Mic_2-00.mono-fallback", "alsa_input.usb-Webcam-00.mono-fallback", "alsa_input.usb-Razer-00.mono-fallback");
+        assert!(there(&[beacn], Some(gone)), "another Beacn mic");
+        assert!(!there(&[cam], Some(gone)), "a webcam is no reason to ask");
+        assert!(!there(&[cam], None) && !there(&[], Some(razer)));
+        assert!(there(&[cam], Some(razer)));
+        assert!(!there(&[cam, razer], Some(razer)));
+        assert!(there(&["alsa_input.usb-BEACN_Headset_1-00.mono-fallback"], None));
     }
 
     #[test]
@@ -4014,7 +4173,7 @@ mod tests {
         let mut p = Pretend::new(Some(conf));
         p.restart().unwrap();
         let g = parse(&p.dump().unwrap());
-        for c in sg::plan(&g, &m, g.beacn_mic().map(|n| n.name.clone()).as_deref(), sg::listening_device(&g, None).as_deref()) {
+        for c in sg::plan(&g, &m, g.my_mic().map(|n| n.name.clone()).as_deref(), sg::listening_device(&g, None).as_deref()) {
             p.apply(&c).unwrap();
         }
         let out = g.by_name("lantern_audio.listen.out").unwrap().id;
@@ -4050,7 +4209,7 @@ mod tests {
         let mut p = Pretend::new(Some(conf));
         p.restart().unwrap();
         let g = parse(&p.dump().unwrap());
-        for c in sg::plan(&g, &m, g.beacn_mic().map(|n| n.name.clone()).as_deref(), sg::listening_device(&g, None).as_deref()) {
+        for c in sg::plan(&g, &m, g.my_mic().map(|n| n.name.clone()).as_deref(), sg::listening_device(&g, None).as_deref()) {
             p.apply(&c).unwrap();
         }
         let done = std::sync::Arc::<std::sync::Mutex<Vec<Change>>>::default();

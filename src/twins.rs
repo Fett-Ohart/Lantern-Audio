@@ -89,7 +89,7 @@ impl Twins {
                 .filter_map(|x| x.as_str().filter(|s| is_hex(s, 16)).map(String::from))
                 .take(MAX_PLACES as usize)
                 .collect();
-            if list.len() > 1 {
+            if list.len() > 1 || kind == DeviceKind::Other && !list.is_empty() {
                 t.known.insert(kind.code().into(), list);
             }
         }
@@ -113,6 +113,24 @@ impl Twins {
             self.salt = hex(&b);
         }
         Some(hex(&Sha256::digest(format!("{}:{serial}", self.salt))[..8]))
+    }
+
+    /// The place of a mic that isn't Beacn's. Only one is used at a time, but
+    /// each has settings of its own (what's right for a quiet headset would be
+    /// far too loud for another mic), so every one is remembered.
+    pub fn place_of_its_own(&mut self, kind: DeviceKind, serial: &str) -> u8 {
+        let Some(mine) = self.fingerprint(serial) else { return MAX_PLACES };
+        let list = self.known.entry(kind.code().into()).or_default();
+        if let Some(i) = list.iter().position(|k| *k == mine) {
+            return i as u8 + 1;
+        }
+        if list.len() < MAX_PLACES as usize {
+            list.push(mine);
+            let n = list.len() as u8;
+            self.save();
+            return n;
+        }
+        MAX_PLACES
     }
 
     /// The place for a device that was just plugged in. `there` holds the

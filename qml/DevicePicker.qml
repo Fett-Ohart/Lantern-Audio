@@ -45,7 +45,7 @@ Item {
         Drop {
             objectName: "devicepicker"
             width: 280; implicitHeight: 36; size: 13; textColor: dp.t.text
-            model: dp.suitable.map((d) => d.name !== "" ? d.name + "  ·  " + d.model : d.title + "  ·  " + d.serial)
+            model: dp.suitable.map((d) => d.name !== "" ? d.name + "  ·  " + d.model : d.kind === "other" ? d.title : d.title + "  ·  " + d.serial)
             currentIndex: dp.suitable.findIndex((d) => d.id === DeviceHub.current_id)
             onActivated: (i) => DeviceHub.select(dp.suitable[i].id)
         }

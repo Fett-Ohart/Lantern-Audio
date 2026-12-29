@@ -52,10 +52,10 @@ Flickable {
     Connections { target: Recording; function onRecordingChanged() { page.sendMutes() } function onReplayingChanged() { page.sendMutes() } }
 
     // (No name for a moment, while the sound system restarts, isn't a pick.)
-    Connections { target: SoundHub; function onMic_fromChanged() { if (Recording.recording && SoundHub.mic_from !== "") Recording.use_mic(SoundHub.mic_from) } }
+    Connections { target: SoundHub; function onMic_heardChanged() { if (Recording.recording && SoundHub.mic_heard !== "") Recording.use_mic(SoundHub.mic_heard) } }
 
     function start() {
-        Recording.start(JSON.stringify(picked), SoundHub.mic_from, when(), mutes())
+        Recording.start(JSON.stringify(picked), SoundHub.mic_heard, when(), mutes())
     }
 
     Txt { x: 24; y: 14; text: qsTr("Recording and sounds"); font.pixelSize: 26; font.weight: Font.Bold; Accessible.role: Accessible.Heading; Accessible.name: text }
@@ -103,7 +103,7 @@ Flickable {
                     objectName: "record:note"
                     visible: text !== ""; width: parent.width; wrapMode: Text.WordWrap; color: page.t.accent
                     text: !page.ready ? "" : page.allMuted ? qsTr("The stream is muted on Main Out, so everything except Your mix is silent in the files and the replay.")
-                        : SoundHub.mic_from === "" ? qsTr("Your Beacn mic isn't plugged in, so it can't be recorded right now.")
+                        : SoundHub.mic_from === "" ? qsTr("There's no mic in the mixer, so it can't be recorded right now.")
                         : page.silent !== "" ? qsTr("Muted on the stream or for recordings, so silent in the files: ") + page.silent : ""
                 }
                 Row {
@@ -289,7 +289,7 @@ Flickable {
                         }
                     }
                     Info { name: "bleep"; anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("Covers your mic with a beep for everyone else for as long as you hold it, ten seconds at most. It takes a moment to start, so press it just before the word. It works for apps that use a mic from Lantern; one that uses the Beacn mic itself still hears the word.") }
+                        text: qsTr("Covers your mic with a beep for everyone else for as long as you hold it, ten seconds at most. It takes a moment to start, so press it just before the word. It works for apps that use a mic from Lantern; one that uses the real mic itself still hears the word.") }
                     Txt { objectName: "bleep:note"; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12; color: page.t.dim; text: qsTr("Only the others hear the beep, you don't.") }
                 }
             }

@@ -54,6 +54,8 @@ impl DemoBackend {
                 DeviceKind::Mic => "1.3.2.40",
                 DeviceKind::Studio => "1.3.0.12",
                 DeviceKind::Mix | DeviceKind::MixCreate => "1.1.4.7",
+                // (Never shown.)
+                DeviceKind::Other => "1.0.0.0",
             }
             .to_string(),
             pretend: true,

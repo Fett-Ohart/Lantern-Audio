@@ -33,6 +33,9 @@ Item {
 
     property string remoteBefore: ""
     property real twinGain: 0
+    property string beacnMic: ""
+    property string device: ""
+    property int pageWas: 0
     property string fwOwn: ""
     property string fwSound: ""
     property string simMic: ""
@@ -1040,10 +1043,46 @@ Item {
         })
         shot("midnight-mic-gone")
         step("", function () {
+            SoundHub.mic_gone = false
+            SoundHub.mic_left_muted = true
+            check("a mic left muted can be unmuted there", shown(find("micgone:text")) && find("micgone:use").text === "Unmute it", find("micgone:use").text)
+            SoundHub.mic_left_muted = false
+            SoundHub.mic_gone = true
             find("micgone:use").clicked()
             check("the other one is used only when picked", !SoundHub.mic_gone && SoundHub.mic_from.indexOf("Beacn_Studio") > 0 && !find("micgone").visible, SoundHub.mic_from)
             find("micgone").demo = true
         })
+        // Any other mic (here a capture card) can be the mixer's.
+        step("another mic", function () {
+            st.beacnMic = SoundHub.mic_from
+            st.device = DeviceHub.current_id
+            check("the computer's other mics can be picked, Beacn's come first", MixState.mics.length === 2 && MixState.mics[0].other !== true && MixState.otherMics.length === 1, SoundHub.mics_json)
+            check("nobody picked one yet", !MixState.otherPicked && !win.devices.some((d) => d.kind === "other") && DeviceHub.other_voice() === "")
+            MixState.pickMic(MixState.otherMics[0].name)
+            var d = win.devices.find((d) => d.kind === "other")
+            check("once picked it's a device with its own name", SoundHub.mic_from.indexOf("Capture_Card") > 0 && !!d && d.title === "Capture card" && DeviceHub.current_id === d.id, JSON.stringify(d || null))
+            check("and has no serial number to show", !!d && SoundHub.mic_from.indexOf(d.serial) < 0)
+            check("its level is its own", MixState.micIsMine(DeviceHub.current_serial()))
+            DeviceHub.set_value("mic.gain", 6)
+        })
+        step("", function () { st.pageWas = win.page; win.page = 3 })
+        wait()
+        step("its Mic page", function () {
+            check("the Mic page is about it, without lights", shown(find("mictab:0")) && find("mictab:1") === null && !shown(find("section:nodriver")) && !shown(find("knob:headphones.monitor")) && shown(find("knob:mic.gain")))
+        })
+        shot("midnight-other-mic")
+        step("", function () { win.page = 1 })
+        wait()
+        shot("midnight-other-mic-devices")
+        step("", function () { win.page = st.pageWas })
+        waitFor("the computer does its voice work", function () { return SoundHub.extras === "mic" && SoundHub.mic_heard === "lantern_audio.fx.mic" }, function () { return SoundHub.extras + " " + SoundHub.mic_heard })
+        step("", function () { check("\"None\" isn't offered while a Beacn mic would take over", !MixState.canLetGo); MixState.pickMic("") })
+        step("letting go of it", function () {
+            check("then it's a Beacn mic again, or none", !MixState.otherPicked && !win.devices.some((d) => d.kind === "other") && SoundHub.mic_from.indexOf("Capture_Card") < 0, SoundHub.mic_from)
+            MixState.pickMic(st.beacnMic)
+            DeviceHub.select(st.device)
+        })
+        waitFor("and its voice work ends", function () { return SoundHub.extras === "" && SoundHub.mic_from === st.beacnMic }, function () { return SoundHub.extras + " " + SoundHub.mic_from })
         step("second port routing", function () {
             check("Who hears what offers the Studio's second port on either computer", find("whoport").found && find("whoport:out") !== null)
             var p = JSON.parse(SoundHub.port_json)
@@ -2656,7 +2695,7 @@ step("", function () { check("the order is part of what's saved", MixState.snaps
             win.page = 0
             check("leaving the page stops it and wipes the recordings", MicTest.state === "idle" && MicTest.takes === 0, MicTest.state + " " + MicTest.takes)
             check("a mic or headphones that aren't there are refused in plain words", !MicTest.record("", "", false) && MicTest.problem.indexOf("Play it on") > 0
-                  && !MicTest.record("", "x", false) && MicTest.problem.indexOf("Beacn mic") > 0, MicTest.problem)
+                  && !MicTest.record("", "x", false) && MicTest.problem.indexOf("your mic") > 0, MicTest.problem)
             MicTest.forget()
         })
 

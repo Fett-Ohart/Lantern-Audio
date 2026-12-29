@@ -33,10 +33,21 @@ Flickable {
     Connections { target: DeviceHub; function onActive_profileChanged() { page.start(page.current) } }
     // With two mics the level is the one of the mixer's mic, which says
     // nothing about the other.
-    readonly property var mixerMics: { try { return JSON.parse(SoundHub.mics_json || "[]") } catch (e) { return [] } }
+    readonly property var mixerMics: MixState.mics
     readonly property string serial: { const d = devices.find((q) => q.id === DeviceHub.current_id); return d ? d.serial : "" }
-    readonly property bool heard: (mixerMics.length < 2 && !SoundHub.mic_gone) || (serial !== "" && SoundHub.mic_from.indexOf(serial) >= 0)
-    readonly property var asMixerMic: demo || heard || serial === "" ? null : mixerMics.find((q) => q.name.indexOf(serial) >= 0) || null
+    readonly property bool heard: ({ o: SoundHub.mic_from, g: SoundHub.mic_gone, a: SoundHub.other_mic, m: mixerMics, v: MixState.micIsMine(serial) }).v
+    readonly property var asMixerMic: demo || heard || serial === "" ? null : mixerMics.find((q) => q.name === SoundHub.beacn_mic(serial)) || null
+    // Which mic: the devices, then every other mic the computer has, and a
+    // way to let go of one of those.
+    readonly property var choices: {
+        const own = mic.mics.map((d) => ({ text: d.name !== "" ? d.name : d.title, id: d.id, node: "" }))
+        if (demo) return own
+        const more = MixState.otherMics.filter((m) => m.name !== SoundHub.mic_from).map((m) => ({ text: m.label, id: "", node: m.name }))
+        // (A Beacn mic the computer hears but Lantern can't reach.)
+        const plain = MixState.otherPicked ? mixerMics.filter((m) => !m.other && !mic.mics.some((d) => SoundHub.beacn_mic(d.serial) === m.name)).map((m) => ({ text: m.label, id: "", node: m.name })) : []
+        return own.concat(plain, more, MixState.canLetGo ? [{ text: qsTr("None of these"), id: "", node: "" }] : [])
+    }
+    function choose(c) { if (c.id !== "") DeviceHub.select(c.id); else MixState.pickMic(c.node) }
     signal lookAgain()
     onReadyChanged: { Qt.callLater(pickMic); if (ready) start(current) }
     onDevicesChanged: Qt.callLater(pickMic)
@@ -151,7 +162,7 @@ Flickable {
         mine = true
         const out = SoundHub.heard_on()
         page.level(out)
-        MicTest.record(SoundHub.beacn_mic(DeviceHub.current_serial()), out, DeviceHub.current_id.indexOf("demo:") === 0)
+        MicTest.record(SoundHub.mic_sound(SoundHub.beacn_mic(DeviceHub.current_serial())), out, DeviceHub.current_id.indexOf("demo:") === 0)
     }
     function play(which) {
         if (playing && MicTest.playing === which) { MicTest.stop(); return }
@@ -182,7 +193,7 @@ Flickable {
             EasyFit { height: Math.max(Look.px(38), implicitHeight); verticalAlignment: Text.AlignVCenter; most: parent.width; wrapMode: Text.WordWrap; text: qsTr("Mute it with a key, in any game or app") }
             KeyPick { action: "mic"; what: qsTr("Mute my mic"); width: Math.min(parent.width, natural) }
             // The light's card is at the end of a long page.
-            EasyButton { objectName: "mymic:light"; height: Look.px(38); text: qsTr("Light color"); dot: light.now
+            EasyButton { objectName: "mymic:light"; visible: light.visible; height: Look.px(38); text: qsTr("Light color"); dot: light.now
                 onClicked: { page.contentY = Math.max(0, Math.min(page.contentHeight - page.height, light.y)); light.first() } }
         }
 
@@ -193,8 +204,12 @@ Flickable {
             Column {
                 id: none
                 x: Look.px(20); y: Look.px(20); width: parent.width - 2 * x; spacing: Look.px(12)
-                EasyText { width: parent.width; wrapMode: Text.WordWrap; size: 17; strong: true; text: qsTr("Plug in your Beacn Mic or Studio") }
-                EasyText { width: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim; text: qsTr("It shows up here by itself. Without one you can still look around with a pretend mic.") }
+                EasyText { width: parent.width; wrapMode: Text.WordWrap; size: 17; strong: true; text: page.choices.length > 0 ? qsTr("Which mic do you talk into?") : qsTr("Plug in your mic or headset") }
+                EasyText { width: parent.width; wrapMode: Text.WordWrap; color: Look.c.dim; text: page.choices.length > 0 ? qsTr("Lantern doesn't listen to any of them before you pick one. A Beacn Mic or Studio shows up by itself when you plug it in.") : qsTr("It shows up here by itself. Without one you can still look around with a pretend mic.") }
+                Repeater {
+                    model: page.ready ? [] : page.choices
+                    EasyButton { required property var modelData; required property int index; objectName: "mymic:use" + index; width: Math.min(implicitWidth, none.width); icon: "mic"; text: modelData.text; onClicked: page.choose(modelData) }
+                }
                 EasyButton { objectName: "mymic:demo"; text: qsTr("Try it with a pretend mic"); onClicked: page.tryDemo() }
             }
         }
@@ -217,12 +232,12 @@ Flickable {
 
         // More than one mic: which one this page is about.
         Row {
-            visible: mic.mics.length > 1; spacing: Look.px(12)
+            visible: page.ready && page.choices.length > 1; spacing: Look.px(12)
             EasyText { text: qsTr("Which mic?"); font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
             EasyDrop { objectName: "mymic:pick"; icon: "mic"; width: Look.px(300); Accessible.name: qsTr("Which mic?")
-                model: mic.mics.map((d) => d.name !== "" ? d.name : d.title)
-                currentIndex: model === undefined ? -1 : mic.mics.findIndex((d) => d.id === DeviceHub.current_id)
-                onActivated: (i) => DeviceHub.select(mic.mics[i].id) }
+                model: page.choices.map((c) => c.text)
+                currentIndex: model === undefined ? -1 : page.choices.findIndex((c) => c.id !== "" && c.id === DeviceHub.current_id)
+                onActivated: (i) => page.choose(page.choices[i]) }
         }
 
         Flow {
@@ -312,7 +327,7 @@ Flickable {
                         EasyText { text: qsTr("Hear it back"); strong: true }
                         Flow {
                             width: parent.width; spacing: Look.px(10)
-                            EasyButton { objectName: "fix:record"; height: Look.px(48); icon: "rec"; enabled: page.recording || !mic.ownMuted
+                            EasyButton { objectName: "fix:record"; height: Look.px(48); icon: "rec"; enabled: page.recording || !(mic.ownMuted || mic.shut)
                                 text: page.recording ? qsTr("Stop and listen") : qsTr("Record 5 seconds"); onClicked: page.recording ? MicTest.stop() : page.record() }
                             EasyButton { objectName: "fix:before"; height: Look.px(48); icon: "play"; enabled: MicTest.takes > 1 && !page.recording
                                 readonly property bool on: page.playing && MicTest.playing === 1
@@ -333,13 +348,14 @@ Flickable {
                             text: MicTest.problem !== "" ? MicTest.problem
                                 : page.recording && MicTest.filled === 0 ? qsTr("Waiting for your mic. Talk once the line starts to fill.")
                                 : page.recording ? qsTr("Recording. Talk the way you normally do.")
-                                : mic.ownMuted ? qsTr("Your mic is muted. Unmute it to record.")
+                                : mic.ownMuted || mic.shut ? qsTr("Your mic is muted. Unmute it to record.")
                                 : page.playing && page.through && MixState.micOut < 0.15 ? qsTr("Your mic's volume is almost all the way down, so there's hardly anything to hear. Move it up.")
                                 : page.playing && page.through && MixState.micOutMuted ? qsTr("Your mic is muted for other people now. You still hear your recording here.")
                                 : MicTest.takes === 0 ? qsTr("Record once, move the slider at the top, then record again. That way you can compare.")
                                 : MicTest.takes === 1 ? qsTr("Now move the slider at the top and record again to compare.")
                                 : qsTr("Press Before and Now to hear what changed.") }
                         EasySwitch { objectName: "fix:live"; width: parent.width; text: qsTr("Or hear myself live while I move it"); checked: mic.hearing; onToggled: (on) => mic.setHearing(on) }
+                        EasyText { objectName: "fix:late"; visible: mic.isOther && mic.hearing; width: parent.width; wrapMode: Text.WordWrap; size: 14; color: Look.c.dim; text: qsTr("You hear yourself a tiny bit late, because your computer does the work on your voice. Other people don't notice.") }
                     }
                     Rectangle {
                         width: parent.width; height: tip.height + Look.px(24); radius: Look.px(12); color: Look.c.up
@@ -359,7 +375,7 @@ Flickable {
                 }
             }
         }
-        EasyLight { id: light; visible: page.ready; width: parent.width; roomy: page.roomy; level: page.heard ? page.micLevel : -1; onMore: page.moreLight() }
+        EasyLight { id: light; visible: page.ready && ({ r: DeviceHub.revision, v: DeviceHub.has("light.mode") }).v; width: parent.width; roomy: page.roomy; level: page.heard ? page.micLevel : -1; onMore: page.moreLight() }
     }
     readonly property alias checking: check
     EasyMicCheck {

@@ -120,12 +120,22 @@ pub mod qobject {
         #[qinvokable]
         fn set_value(self: Pin<&mut DeviceHub>, key: &QString, value: f64) -> bool;
 
-        /// Mute (1), unmute (0) or toggle (-1) every Beacn mic that's plugged
+        /// Mute (1), unmute (0) or toggle (-1) every mic of the person that's plugged
         /// in, whichever device the pages show; pretend ones in demo mode
         /// when there's no real one. Returns 1 for muted now, 0 for not, or
         /// -1 when there's no mic to mute (or it didn't take it).
         #[qinvokable]
         fn mute_mics(self: Pin<&mut DeviceHub>, how: i32) -> i32;
+
+        /// The mixer's mic when it isn't Beacn's, from `SoundHub.other_mic`
+        /// (empty while there's none): it's a device here from then on.
+        #[qinvokable]
+        fn other_mic_is(self: Pin<&mut DeviceHub>, json: &QString);
+
+        /// The voice work that mic is to have, for `SoundHub.set_voice`
+        /// (empty while there's none).
+        #[qinvokable]
+        fn other_voice(self: &DeviceHub) -> QString;
 
         /// Put a setting back after Lantern moved it for a while (for the
         /// listening test). Louder comes back a little at a time.
@@ -556,7 +566,7 @@ impl Default for DeviceHubRust {
     }
 }
 
-/// -1 with no real Mic or Studio, 1 when any real one is set to muted, else 0.
+/// -1 with no real mic, 1 when any real one is set to muted, else 0.
 /// A Mic or Studio whose settings weren't read (yet) never counts as
 /// unmuted: its mute would read as the default (off), which would unmute
 /// the mic in PipeWire even though the profile says muted. A mute kept for
@@ -564,8 +574,7 @@ impl Default for DeviceHubRust {
 fn real_mic_mute(hub: &Hub) -> i32 {
     let mut out = -1;
     for d in hub.devices() {
-        let code = d.kind.code();
-        if d.pretend || (code != "mic" && code != "studio") {
+        if d.pretend || !d.kind.has_mic() {
             continue;
         }
         match hub.read(&d.id, "mic.mute") {
@@ -582,7 +591,7 @@ fn real_mic_mute(hub: &Hub) -> i32 {
 
 /// See `mute_mics` above.
 fn mute_every_mic(hub: &mut Hub, how: i32) -> i32 {
-    let mut mics: Vec<_> = hub.devices().into_iter().filter(|d| d.kind.has_audio()).collect();
+    let mut mics: Vec<_> = hub.devices().into_iter().filter(|d| d.kind.has_mic()).collect();
     // A real mic another app is using is still a real mic: never mute a
     // pretend one in its place and say it's done.
     let real = mics.iter().any(|d| !d.pretend);
@@ -965,6 +974,18 @@ impl qobject::DeviceHub {
         now
     }
 
+    pub fn other_mic_is(mut self: Pin<&mut Self>, json: &QString) {
+        let v: serde_json::Value = serde_json::from_str(&json.to_string()).unwrap_or_default();
+        let text = |k: &str| v.get(k).and_then(|x| x.as_str()).filter(|s| !s.is_empty());
+        let mic = text("code").map(|c| (c, text("label").unwrap_or("")));
+        self.as_mut().hub_mut().other_is(mic);
+        self.publish();
+    }
+
+    pub fn other_voice(&self) -> QString {
+        QString::from(&self.hub().other_voice().map(|v| v.to_json().to_string()).unwrap_or_default())
+    }
+
     pub fn ease_back(mut self: Pin<&mut Self>, key: &QString, value: f64) {
         let Some(id) = self.current() else { return };
         // As for a change by hand: not while the device is being checked.
@@ -1166,6 +1187,7 @@ impl qobject::DeviceHub {
             "studio" => DeviceKind::Studio,
             "mix" => DeviceKind::Mix,
             "mixcreate" => DeviceKind::MixCreate,
+            "other" => DeviceKind::Other,
             _ => return QString::default(),
         };
         let id = self.as_mut().hub_mut().demo_mut().map(|d| d.plug(kind));
