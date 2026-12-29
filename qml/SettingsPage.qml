@@ -473,9 +473,18 @@ Flickable {
             }
         }
         Item { width: 1; height: 18 }
-        Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.faint
-            text: qsTr("Lantern Audio is an independent app. It isn't made by or affiliated with Beacn.") }
-        Txt { objectName: "credits"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.faint
-            text: qsTr("Icons: Solar icons by 480 Design, CC BY 4.0 (creativecommons.org/licenses/by/4.0), turned into drawing paths for this app. Font: Manrope by The Manrope Project Authors, SIL Open Font License 1.1. Surround sound: the SADIE II Database, University of York, Apache License 2.0. Noise removal: nnnoiseless, from Xiph's RNNoise, BSD-3-Clause.") }
+        // Dash stands in the page's own corner, right of the last words and a little under them.
+        Item {
+            width: parent.width; height: Math.max(last.height, dash.height - 16)
+            Column {
+                id: last
+                width: Math.min(parent.width, dash.x - 24)
+                Txt { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.faint
+                    text: qsTr("Lantern Audio is an independent app. It isn't made by or affiliated with Beacn.") }
+                Txt { objectName: "credits"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 12; color: page.t.faint
+                    text: qsTr("Icons: Solar icons by 480 Design, CC BY 4.0 (creativecommons.org/licenses/by/4.0), turned into drawing paths for this app. Font: Manrope by The Manrope Project Authors, SIL Open Font License 1.1. Surround sound: the SADIE II Database, University of York, Apache License 2.0. Noise removal: nnnoiseless, from Xiph's RNNoise, BSD-3-Clause.") }
+            }
+            WavingDash { id: dash; objectName: "settingsdash"; x: page.width - 24 - 18 - width; y: parent.height + 16 - height; flick: page; ground: page.t.bg; ink: page.t.text; light: page.t.light }
+        }
     }
 }

@@ -69,6 +69,8 @@ On simulated devices:
 - Noise removal and surround sound for headphones
 - Adding and removing channels, recording, instant replay and sound buttons
 - Recovering after sleep, and 41 shortcut keys
+- A faint Dash who waves in the corner at the end of Settings, in both views
+  (`qml/WavingDash.qml`, just for fun; not in a release yet)
 - The Simple view (`qml/easy`): lanterns or a list, "My mic", Other PCs, Settings
   and text size, beside every page as it was in Advanced
 - Knobs that go by how far you drag, with minus and plus buttons and typing

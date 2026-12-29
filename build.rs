@@ -41,6 +41,7 @@ fn main() {
                 "qml/MixerPage.qml",
                 "qml/DevicesPage.qml",
                 "qml/SettingsPage.qml",
+                "qml/WavingDash.qml",
                 "qml/SetupPanel.qml",
                 "qml/Icon.qml",
                 "qml/Cells.qml",

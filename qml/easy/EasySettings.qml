@@ -201,6 +201,11 @@ Flickable {
                 EasyButton { objectName: "easysettings:more"; text: qsTr("Open it in Advanced"); onClicked: page.advanced() }
             }
         }
-        EasyText { width: parent.width; wrapMode: Text.WordWrap; size: 13; color: Look.c.dim; text: qsTr("Lantern Audio is an independent app. It isn't made by or affiliated with Beacn.") }
+        // Dash stands in the page's own corner, right of the last words and a little under them.
+        Item {
+            width: parent.width; height: Math.max(last.height, dash.height - Look.px(30))
+            EasyText { id: last; width: Math.min(parent.width, dash.x - Look.px(24)); wrapMode: Text.WordWrap; size: 13; color: Look.c.dim; text: qsTr("Lantern Audio is an independent app. It isn't made by or affiliated with Beacn.") }
+            WavingDash { id: dash; objectName: "easydash"; height: Look.px(132); x: page.width - page.edge - Look.px(18) - width; y: parent.height + Look.px(30) - height; flick: page; ground: Look.c.bg; ink: Look.c.text; light: Theme.c.light }
+        }
     }
 }
