@@ -65,12 +65,14 @@ pub trait Clocks {
 /// The computer's own clocks.
 pub struct SystemClocks;
 
+#[cfg(not(windows))]
 #[repr(C)]
 struct Timespec {
     tv_sec: std::ffi::c_long,
     tv_nsec: std::ffi::c_long,
 }
 
+#[cfg(not(windows))]
 unsafe extern "C" {
     // From the C library every Linux program is linked with.
     fn clock_gettime(clock: std::ffi::c_int, now: *mut Timespec) -> std::ffi::c_int;
@@ -80,6 +82,7 @@ unsafe extern "C" {
 const CLOCK_MONOTONIC: std::ffi::c_int = 1;
 const CLOCK_BOOTTIME: std::ffi::c_int = 7;
 
+#[cfg(not(windows))]
 fn read_clock(clock: std::ffi::c_int) -> Option<Duration> {
     let mut t = Timespec { tv_sec: 0, tv_nsec: 0 };
     // SAFETY: `t` is a valid, writable timespec for the call.
@@ -87,6 +90,23 @@ fn read_clock(clock: std::ffi::c_int) -> Option<Duration> {
         return None;
     }
     Some(Duration::new(u64::try_from(t.tv_sec).ok()?, u32::try_from(t.tv_nsec).ok()?))
+}
+
+/// PawOS has both clocks too: one that counts sleep, one that doesn't.
+#[cfg(windows)]
+fn read_clock(clock: std::ffi::c_int) -> Option<Duration> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetTickCount64() -> u64;
+        fn QueryUnbiasedInterruptTime(time: *mut u64) -> i32;
+    }
+    if clock == CLOCK_BOOTTIME {
+        // SAFETY: takes nothing.
+        return Some(Duration::from_millis(unsafe { GetTickCount64() }));
+    }
+    let mut t = 0;
+    // SAFETY: room for one number, in steps of 100 ns.
+    (unsafe { QueryUnbiasedInterruptTime(&mut t) } != 0).then(|| Duration::from_micros(t / 10))
 }
 
 impl Clocks for SystemClocks {

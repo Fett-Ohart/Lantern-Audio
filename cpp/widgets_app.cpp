@@ -15,8 +15,12 @@
 #include <QtCore/QDeadlineTimer>
 #include <QtGui/QSessionManager>
 #include <csignal>
+#ifdef _WIN32
+#include <QtQuick/QQuickWindow>
+#else
 #include <fcntl.h>
 #include <unistd.h>
+#endif
 
 extern "C" bool lantern_firmware_writing(); // src/fw_update.rs
 
@@ -35,6 +39,7 @@ QDeadlineTimer g_session_ending(0);
 // screen, which locks the device up until it's unplugged, so the signal ends
 // the app the same way Quit does. Only write() is safe inside a handler, so
 // it just wakes the window's own loop.
+#ifndef _WIN32
 int g_stop_pipe[2] = { -1, -1 };
 
 void on_stop_signal(int)
@@ -79,6 +84,10 @@ void stop_cleanly_on_signals(QObject* app)
             sigaction(sig, &act, nullptr);
     }
 }
+#else
+// (On PawOS the desktop tells the window itself; see commitDataRequest.)
+void stop_cleanly_on_signals(QObject*) {}
+#endif
 }
 
 extern "C" {
@@ -89,6 +98,11 @@ const char *lantern_qt_version() { return qVersion(); }
 void* lantern_app_new(const char* name_utf8)
 {
     auto* app = new QApplication(g_argc, g_argv);
+#ifdef _WIN32
+    // Drawn as wide as TextMetrics measures it. The other way letters are a
+    // little wider there, and buttons as wide as their words cut them off.
+    QQuickWindow::setTextRenderType(QQuickWindow::NativeTextRendering);
+#endif
     // The window decides when Lantern ends (Main.qml). By itself Qt would end
     // it when a video window is closed while the main one is in the tray.
     app->setQuitOnLastWindowClosed(false);

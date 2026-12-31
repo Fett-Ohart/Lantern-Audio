@@ -15,8 +15,9 @@ pub mod pixels;
 pub mod plan;
 #[cfg(have_va)]
 pub mod va;
-/// This copy was built without VA-API's development files.
-#[cfg(all(target_os = "linux", not(have_va)))]
+/// This copy was built without VA-API's development files, or for a system
+/// that has no VA-API.
+#[cfg(not(have_va))]
 pub mod va {
     pub struct LinuxCard;
     impl crate::card::Card for LinuxCard {

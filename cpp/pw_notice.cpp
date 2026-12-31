@@ -146,7 +146,7 @@ int lantern_notice_alive(void *handle) {
     return w && !w->lost.load();
 }
 
-#else
+#elif !defined(_WIN32) // (PawOS: src/paw_streams.rs has these.)
 
 void *lantern_notice_new(void (*)(void *), void *) { return nullptr; }
 int lantern_notice_alive(void *) { return 0; }

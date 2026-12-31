@@ -40,7 +40,9 @@ void lantern_player_render(void *handle, float *out, std::size_t frames);
 int lantern_player_tell(void *handle, char what, std::uint32_t id, std::uint32_t from, std::uint32_t to, const char *name);
 }
 
-#ifndef LANTERN_HAVE_PIPEWIRE
+#if defined(_WIN32)
+// PawOS: src/paw_streams.rs has these.
+#elif !defined(LANTERN_HAVE_PIPEWIRE)
 
 void *lantern_player_new(const char *, const char *) { return nullptr; }
 void lantern_player_play(void *, const float *, std::size_t, int) {}

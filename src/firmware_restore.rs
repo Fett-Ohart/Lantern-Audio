@@ -479,7 +479,7 @@ mod tests {
         bad("badinfo", &|d| std::fs::write(d.join(fw::INFO_FILE), "{ not json").unwrap());
         bad("link", &|d| {
             std::fs::remove_file(d.join(fw::IMAGE_FILE)).unwrap();
-            std::os::unix::fs::symlink(good.join(fw::IMAGE_FILE), d.join(fw::IMAGE_FILE)).unwrap();
+            crate::unix::fs::symlink(good.join(fw::IMAGE_FILE), d.join(fw::IMAGE_FILE)).unwrap();
         });
         assert!(matches!(check_backup(&mic, &b.dir.join("not-there")), Err(BackupError::BadBackup(_))));
     }

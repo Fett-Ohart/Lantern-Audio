@@ -343,6 +343,13 @@ impl SysUsb {
         None
     }
 
+    /// Beacn's gear is only ever updated from Linux.
+    #[cfg(not(target_os = "linux"))]
+    fn device(&self, _: &Spot) -> Result<beacn_lib::nusb::Device, BackupError> {
+        Err(BackupError::Unplugged)
+    }
+
+    #[cfg(target_os = "linux")]
     fn device(&self, spot: &Spot) -> Result<beacn_lib::nusb::Device, BackupError> {
         use beacn_lib::nusb::{self as nusb, MaybeFuture};
         let info = nusb::list_devices()

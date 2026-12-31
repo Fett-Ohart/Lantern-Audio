@@ -239,7 +239,7 @@ fn when_ok(s: &str) -> Option<&str> {
 
 /// "file:///..." for the desktop to open.
 fn address(p: &Path) -> String {
-    use std::os::unix::ffi::OsStrExt;
+    use crate::unix::ffi::OsStrExt;
     let mut s = String::from("file://");
     for b in p.as_os_str().as_bytes() {
         if b.is_ascii_alphanumeric() || b"/-_.~".contains(b) { s.push(*b as char) } else { s.push_str(&format!("%{b:02X}")) }

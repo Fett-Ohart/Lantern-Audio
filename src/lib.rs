@@ -14,9 +14,11 @@ mod app_report;
 mod app_settings;
 mod app_sort;
 mod app_update;
+#[cfg_attr(windows, allow(dead_code))] // (PawOS's way is short.)
 mod autostart;
 mod beacn_model;
 mod before_update;
+#[cfg_attr(windows, path = "camera_none.rs")]
 mod camera;
 mod demo_backend;
 mod device_api;
@@ -69,6 +71,12 @@ mod lang;
 mod link_audio;
 pub(crate) use lantern_link::link_udp;
 mod mic_test_hub;
+#[cfg(any(windows, test))]
+mod paw_engine;
+#[cfg(any(windows, test))]
+mod paw_sound;
+#[cfg(windows)]
+mod paw_streams;
 mod player;
 mod profiles;
 mod put_back;
@@ -84,8 +92,10 @@ mod sound_graph;
 mod start_points;
 mod sound_hub;
 mod sound_notice;
+#[cfg_attr(windows, allow(dead_code))] // (PipeWire's troubles)
 mod sound_room;
 mod twins;
+mod unix;
 mod updater_by_hand;
 mod updater_look;
 mod usb_access;
@@ -168,6 +178,7 @@ fn swap_whole(text: &str, part: &str, with: &str, starts: bool) -> String {
 
 /// Everything `lantern-audio` does, by command. `src/main.rs` just calls this.
 pub fn run() -> Result<()> {
+    unix::prepare();
     // The log can be pasted into a bug report: paths say "~" for the home
     // folder and never the user name.
     let home = std::env::var("HOME").unwrap_or_default();
@@ -176,7 +187,11 @@ pub fn run() -> Result<()> {
         .filter(|u| !u.is_empty())
         .or_else(|| std::path::Path::new(&home).file_name().map(|n| n.to_string_lossy().into_owned()))
         .unwrap_or_default();
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
+    let mut log_to = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"));
+    if let Some(f) = unix::log_file() {
+        log_to.target(env_logger::Target::Pipe(Box::new(f)));
+    }
+    log_to
         .format(move |buf, record| {
             use std::io::Write;
             let text = hide_private(&record.args().to_string(), &home, &user);
@@ -215,7 +230,7 @@ pub fn run() -> Result<()> {
             // Made here, private, and only if nothing was put back in its
             // place meanwhile (a link to somewhere else, say).
             {
-                use std::os::unix::fs::DirBuilderExt;
+                use crate::unix::fs::DirBuilderExt;
                 std::fs::DirBuilder::new()
                     .mode(0o700)
                     .create(&cfg)

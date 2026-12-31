@@ -181,16 +181,69 @@ fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
     crate::profiles::write_new(path, text.as_bytes(), None)
 }
 
+#[cfg(windows)]
+pub use paw::{is_on, refresh, set};
+
+/// PawOS starts what's named in the person's own part of the registry.
+#[cfg(windows)]
+mod paw {
+    use super::{msg, program};
+    type Key = *mut std::ffi::c_void;
+    const USER: Key = 0x8000_0001_u32 as i32 as isize as Key;
+
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn RegGetValueW(key: Key, sub: *const u16, name: *const u16, kinds: u32, kind: *mut u32, data: *mut u16, len: *mut u32) -> i32;
+        fn RegSetKeyValueW(key: Key, sub: *const u16, name: *const u16, kind: u32, data: *const u16, len: u32) -> i32;
+        fn RegDeleteKeyValueW(key: Key, sub: *const u16, name: *const u16) -> i32;
+    }
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain([0]).collect()
+    }
+    fn place() -> (Vec<u16>, Vec<u16>) {
+        (wide(r"Software\Microsoft\Windows\CurrentVersion\Run"), wide("Lantern Audio"))
+    }
+
+    pub fn is_on() -> bool {
+        let (sub, name) = place();
+        // SAFETY: strings that end with a zero; only asks if it's there.
+        unsafe { RegGetValueW(USER, sub.as_ptr(), name.as_ptr(), 2, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) == 0 }
+    }
+    pub fn set(on: bool) -> Result<(), &'static str> {
+        let (sub, name) = place();
+        if !on {
+            // SAFETY: as above.
+            let e = unsafe { RegDeleteKeyValueW(USER, sub.as_ptr(), name.as_ptr()) };
+            // (2: it wasn't there.)
+            return if e == 0 || e == 2 { Ok(()) } else { Err(msg::NOT_REMOVED) };
+        }
+        let run = wide(&format!("\"{}\" login", program().and_then(|p| p.to_str().map(String::from)).ok_or(msg::NO_PROGRAM)?));
+        // SAFETY: as above, and the text is as long as it says.
+        let e = unsafe { RegSetKeyValueW(USER, sub.as_ptr(), name.as_ptr(), 1, run.as_ptr(), run.len() as u32 * 2) };
+        if e == 0 { Ok(()) } else { Err(msg::NOT_WRITTEN) }
+    }
+    /// It starts this copy, wherever that is now.
+    pub fn refresh() {
+        if is_on() && set(true).is_err() {
+            log::warn!("couldn't update the login entry");
+        }
+    }
+}
+
 /// The same, for the person's own autostart folder.
+#[cfg(not(windows))]
 pub fn is_on() -> bool {
     autostart_path().is_some_and(|p| is_on_at(&p))
 }
 
+#[cfg(not(windows))]
 pub fn set(on: bool) -> Result<(), &'static str> {
     let path = autostart_path().ok_or(if on { msg::NOT_WRITTEN } else { msg::NOT_REMOVED })?;
     set_at(&path, on, program().as_deref())
 }
 
+#[cfg(not(windows))]
 pub fn refresh() {
     if let Some(path) = autostart_path() {
         refresh_at(&path, program().as_deref());

@@ -160,7 +160,7 @@ fn save_before(path: &std::path::Path, serial: &str, s: &crate::beacn_model::Dev
     // It names the device's serial: readable by this user only, and never
     // written through a link left in its place.
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
+    use crate::unix::fs::OpenOptionsExt;
     let tmp = path.with_extension("tmp");
     let _ = std::fs::remove_file(&tmp);
     let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
@@ -331,7 +331,7 @@ mod tests {
     #[test]
     fn the_kept_settings_are_readable_by_this_user_only() {
         use crate::device_api::DeviceKind;
-        use std::os::unix::fs::PermissionsExt;
+        use crate::unix::fs::PermissionsExt;
         let d = std::env::temp_dir().join(format!("lantern-before-mode-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let path = d.join("check-before.json");
@@ -341,7 +341,7 @@ mod tests {
         // And a link left where the temporary file goes leads nowhere.
         let victim = d.join("victim");
         std::fs::write(&victim, "mine").unwrap();
-        std::os::unix::fs::symlink(&victim, path.with_extension("tmp")).unwrap();
+        crate::unix::fs::symlink(&victim, path.with_extension("tmp")).unwrap();
         let s = crate::beacn_model::DeviceSettings::new(DeviceKind::Mic, beacn_lib::version::VersionNumber(1, 3, 0, 0));
         save_before(&path, "AB12", &s).unwrap();
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);

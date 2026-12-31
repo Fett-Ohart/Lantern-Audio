@@ -302,7 +302,7 @@ fn stay_for_the_end() {
 /// twice, and so louder. One that's finishing (Lantern Audio was closed and
 /// opened again) is waited for. The lock goes when the program does.
 fn only_one(dir: Option<std::path::PathBuf>, wait: Duration) -> Result<Option<std::fs::File>, ()> {
-    use std::os::unix::fs::OpenOptionsExt;
+    use crate::unix::fs::OpenOptionsExt;
     let Some(dir) = dir.filter(|d| d.is_absolute()) else { return Ok(None) };
     let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(dir.join("lantern-audio-extras.lock")) else { return Ok(None) };
     let from = Instant::now();
@@ -468,7 +468,7 @@ fn goes_first(run: Option<PathBuf>) -> PathBuf {
 }
 
 fn start() -> Result<std::process::Child, String> {
-    use std::os::unix::process::CommandExt;
+    use crate::unix::process::CommandExt;
     use std::process::{Command, Stdio};
     let me = std::env::current_exe().map(crate::autostart::undeleted).map_err(|e| e.to_string())?;
     // (The tests are a program of their own, so they say where the app is.)

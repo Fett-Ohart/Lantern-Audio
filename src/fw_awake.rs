@@ -116,7 +116,7 @@ fn find_program() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+    use crate::unix::fs::PermissionsExt;
 
     /// A stand-in for systemd-inhibit: notes its arguments, refuses the lid
     /// part, and otherwise holds until its input closes.

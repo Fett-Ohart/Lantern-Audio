@@ -51,7 +51,7 @@ pub mod qobject {
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
+use crate::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -68,9 +68,8 @@ static CLAIMED: Mutex<Option<UnixListener>> = Mutex::new(None);
 /// when USER isn't set; a shared one would be refused to the second user
 /// (see `private_dir`), who'd then lose single-copy.
 fn fallback_dir() -> PathBuf {
-    use std::os::unix::fs::MetadataExt;
-    let who = match std::fs::metadata("/proc/self") {
-        Ok(m) => m.uid().to_string(),
+    let who = match crate::unix::my_uid() {
+        Ok(me) => me.to_string(),
         Err(_) => std::env::var("USER").unwrap_or_else(|_| "user".into()),
     };
     std::env::temp_dir().join(format!("lantern-audio-{who}"))
@@ -100,8 +99,8 @@ pub(crate) fn runtime_dir() -> Option<PathBuf> {
 /// A real folder (not a link), owned by this user, that nobody else can
 /// get into. Only looked at, never changed.
 fn is_private(dir: &Path) -> bool {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    let Ok(me) = std::fs::metadata("/proc/self").map(|m| m.uid()) else { return false };
+    use crate::unix::fs::{MetadataExt, PermissionsExt};
+    let Ok(me) = crate::unix::my_uid() else { return false };
     std::fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_dir() && m.uid() == me && m.permissions().mode() & 0o077 == 0)
 }
 
@@ -112,7 +111,7 @@ fn is_private(dir: &Path) -> bool {
 /// refused, because another user could have made it to listen in or to
 /// stop the app from starting.
 pub fn private_dir(dir: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    use crate::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
     match std::fs::DirBuilder::new().mode(0o700).create(dir) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -124,7 +123,7 @@ pub fn private_dir(dir: &Path) -> std::io::Result<()> {
         return refuse("not a folder");
     }
     // This process's user, without an extra library: /proc/self belongs to it.
-    let me = std::fs::metadata("/proc/self")?.uid();
+    let me = crate::unix::my_uid()?;
     if m.uid() != me {
         return refuse("belongs to another user");
     }
@@ -209,7 +208,7 @@ pub fn claim(path: &Path) -> std::io::Result<UnixListener> {
         std::fs::create_dir_all(dir)?;
     }
     let l = UnixListener::bind(path)?;
-    use std::os::unix::fs::PermissionsExt;
+    use crate::unix::fs::PermissionsExt;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     Ok(l)
 }
@@ -410,7 +409,7 @@ mod tests {
 
     #[test]
     fn the_socket_is_private() {
-        use std::os::unix::fs::PermissionsExt;
+        use crate::unix::fs::PermissionsExt;
         let p = sock("perm");
         let _l = claim(&p).unwrap();
         assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
@@ -418,7 +417,7 @@ mod tests {
 
     #[test]
     fn the_fallback_folder_is_named_by_uid() {
-        use std::os::unix::fs::MetadataExt;
+        use crate::unix::fs::MetadataExt;
         // Two users without USER set must not share one folder.
         let uid = std::fs::metadata("/proc/self").unwrap().uid();
         assert_eq!(fallback_dir(), std::env::temp_dir().join(format!("lantern-audio-{uid}")));
@@ -426,7 +425,7 @@ mod tests {
 
     #[test]
     fn the_fallback_folder_must_be_private() {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        use crate::unix::fs::{MetadataExt, PermissionsExt};
         let d = std::env::temp_dir().join(format!("lantern-inst-{}-private", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         private_dir(&d).unwrap();
@@ -441,7 +440,7 @@ mod tests {
         // folder behind it is left as it is.
         let link = d.with_extension("link");
         let _ = std::fs::remove_file(&link);
-        std::os::unix::fs::symlink(&d, &link).unwrap();
+        crate::unix::fs::symlink(&d, &link).unwrap();
         assert!(private_dir(&link).is_err());
         std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(private_dir(&link).is_err());
@@ -459,7 +458,7 @@ mod tests {
             let _ = std::fs::remove_dir_all(&other);
             std::fs::create_dir(&other).unwrap();
             std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o755)).unwrap();
-            std::os::unix::fs::chown(&other, Some(65534), Some(65534)).unwrap();
+            crate::unix::fs::chown(&other, Some(65534), Some(65534)).unwrap();
             assert!(private_dir(&other).is_err(), "another user's folder is refused");
             assert_eq!(std::fs::metadata(&other).unwrap().permissions().mode() & 0o777, 0o755);
             let _ = std::fs::remove_dir_all(&other);
@@ -526,7 +525,7 @@ mod tests {
     /// one in /tmp.
     #[test]
     fn a_shared_runtime_folder_is_never_used_for_the_socket() {
-        use std::os::unix::fs::PermissionsExt;
+        use crate::unix::fs::PermissionsExt;
         let shared = std::env::temp_dir().join(format!("lantern-shared-rt-{}", std::process::id()));
         std::fs::create_dir_all(&shared).unwrap();
         std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o777)).unwrap();
@@ -535,7 +534,7 @@ mod tests {
         assert!(is_private(&shared));
         let link = shared.with_extension("link");
         let _ = std::fs::remove_file(&link);
-        std::os::unix::fs::symlink(&shared, &link).unwrap();
+        crate::unix::fs::symlink(&shared, &link).unwrap();
         assert!(!is_private(&link), "a link isn't the folder itself");
         let _ = std::fs::remove_file(&link);
         let _ = std::fs::remove_dir_all(&shared);

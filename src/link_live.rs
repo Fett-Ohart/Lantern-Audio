@@ -2286,7 +2286,7 @@ mod tests {
         let file = dir.join("b.json");
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
+            use crate::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
         }
         let saved = load_saved(&file);

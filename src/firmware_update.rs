@@ -296,7 +296,7 @@ fn kind_from(label: &str) -> Option<DeviceKind> {
 /// The file behind a path or a dropped "file://" address. None for a file
 /// on another computer or anything that isn't a file.
 pub(crate) fn local_path(text: &str) -> Option<std::path::PathBuf> {
-    use std::os::unix::ffi::OsStringExt;
+    use crate::unix::ffi::OsStringExt;
     let raw = match text.strip_prefix("file://") {
         None => return Some(text.into()).filter(|p: &std::path::PathBuf| p.is_absolute()),
         Some(rest) => rest.strip_prefix("localhost").unwrap_or(rest).as_bytes(),
@@ -480,7 +480,7 @@ impl SeenAfter for FromWindow {
 /// The picture Lantern stopped at, beside the log. Only the newest is kept,
 /// and nobody else on this PC can read it.
 fn keep_picture(dir: &Path, png: &[u8]) -> std::io::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    use crate::unix::fs::{DirBuilderExt, OpenOptionsExt};
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     let to = dir.join("beacns-window.png");
     let _ = std::fs::remove_file(&to);

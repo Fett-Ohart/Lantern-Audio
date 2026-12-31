@@ -2193,8 +2193,13 @@ pub fn app_channel(a: &Node) -> Option<usize> {
 
 // ---- The real tools ----------------------------------------------------
 
+/// On PawOS its own sound engine does all this (src/paw_sound.rs).
+#[cfg(windows)]
+pub use crate::paw_sound::Real;
+
 /// Runs PipeWire's own command-line tools. Each gets a few seconds, then is
 /// stopped, so a stuck PipeWire never freezes the app.
+#[cfg(not(windows))]
 #[derive(Default)]
 pub struct Real {
     helper: crate::fx_engine::Helper,
@@ -2244,6 +2249,7 @@ pub fn tools_version() -> String {
 }
 
 /// Make one change with PipeWire's own tools.
+#[cfg(not(windows))]
 fn apply(c: &Change) -> Result<(), String> {
     let t = Duration::from_secs(3);
     match c {
@@ -2273,6 +2279,7 @@ fn apply(c: &Change) -> Result<(), String> {
     .map(|_| ())
 }
 
+#[cfg(not(windows))]
 impl Tools for Real {
     fn rate_memory(&self) -> Option<PathBuf> {
         crate::app_instance::runtime_dir().map(|d| d.join("lantern-audio-rate"))
@@ -2349,6 +2356,52 @@ impl Tools for Real {
     fn revive(&mut self, again: bool) -> Result<(), String> {
         crate::sound_room::revive(again)
     }
+}
+
+/// A graph as `pw-dump` would print it.
+pub(crate) fn to_dump(g: &Graph) -> String {
+    let mut objects = Vec::new();
+    if let Some(c) = g.cookie {
+        objects.push(json!({ "id": 0, "type": "PipeWire:Interface:Core", "info": { "cookie": c, "name": "pipewire-0" } }));
+    }
+    let ids: BTreeMap<String, u32> = g.nodes.iter().map(|n| (n.name.clone(), n.id)).collect();
+    for n in &g.nodes {
+        let mut props = json!({ "node.name": n.name, "node.description": n.description, "media.class": n.class, "object.serial": n.serial });
+        if !n.app.is_empty() {
+            props["application.name"] = json!(n.app);
+        }
+        if !n.binary.is_empty() {
+            props["application.process.binary"] = json!(n.binary);
+        }
+        let mut info = json!({ "props": props });
+        if n.resting {
+            info["state"] = json!("suspended");
+        }
+        if n.level.is_some() || n.muted.is_some() {
+            let v = n.level.unwrap_or(1.0).powi(3);
+            info["params"] = json!({ "Props": [{ "channelVolumes": [v, v], "mute": n.muted.unwrap_or(false) }] });
+        }
+        objects.push(json!({ "id": n.id, "type": "PipeWire:Interface:Node", "info": info }));
+        for t in &n.sends_to {
+            if let Some(to) = ids.get(t) {
+                objects.push(json!({ "id": 9000 + objects.len(), "type": "PipeWire:Interface:Link", "info": { "output-node-id": n.id, "input-node-id": to } }));
+            }
+        }
+    }
+    let mut meta = Vec::new();
+    if let Some(d) = &g.configured_mic {
+        meta.push(json!({ "subject": 0, "key": "default.configured.audio.source", "type": "Spa:String:JSON", "value": { "name": d } }));
+    }
+    if let Some(d) = &g.configured_default {
+        meta.push(json!({ "subject": 0, "key": "default.configured.audio.sink", "type": "Spa:String:JSON", "value": { "name": d } }));
+    }
+    if let Some(d) = &g.default_now {
+        meta.push(json!({ "subject": 0, "key": "default.audio.sink", "type": "Spa:String:JSON", "value": { "name": d } }));
+    }
+    objects.push(json!({ "id": 5, "type": "PipeWire:Interface:Metadata", "props": { "metadata.name": "default" }, "metadata": meta }));
+    let settings: Vec<Value> = g.forced_rate.map(|r| json!({ "subject": 0, "key": "clock.force-rate", "type": "", "value": r })).into_iter().collect();
+    objects.push(json!({ "id": 6, "type": "PipeWire:Interface:Metadata", "props": { "metadata.name": "settings" }, "metadata": settings }));
+    Value::Array(objects).to_string()
 }
 
 // ---- A pretend graph, for the self-test and unit tests ------------------
@@ -2473,39 +2526,7 @@ impl Tools for Pretend {
             let _ = self.set_target(id, &to);
         }
         self.slow_links = slow;
-        let mut objects = Vec::new();
-        if let Some(c) = self.graph.cookie {
-            objects.push(json!({ "id": 0, "type": "PipeWire:Interface:Core", "info": { "cookie": c, "name": "pipewire-0" } }));
-        }
-        let ids: BTreeMap<String, u32> = self.graph.nodes.iter().map(|n| (n.name.clone(), n.id)).collect();
-        for n in &self.graph.nodes {
-            let mut props = json!({ "node.name": n.name, "node.description": n.description, "media.class": n.class, "object.serial": n.serial });
-            if !n.app.is_empty() {
-                props["application.name"] = json!(n.app);
-            }
-            let mut info = json!({ "props": props });
-            if n.level.is_some() || n.muted.is_some() {
-                let v = n.level.unwrap_or(1.0).powi(3);
-                info["params"] = json!({ "Props": [{ "channelVolumes": [v, v], "mute": n.muted.unwrap_or(false) }] });
-            }
-            objects.push(json!({ "id": n.id, "type": "PipeWire:Interface:Node", "info": info }));
-            for t in &n.sends_to {
-                if let Some(to) = ids.get(t) {
-                    objects.push(json!({ "id": 9000 + objects.len(), "type": "PipeWire:Interface:Link", "info": { "output-node-id": n.id, "input-node-id": to } }));
-                }
-            }
-        }
-        let mut meta = Vec::new();
-        if let Some(d) = &self.graph.configured_mic {
-            meta.push(json!({ "subject": 0, "key": "default.configured.audio.source", "type": "Spa:String:JSON", "value": { "name": d } }));
-        }
-        if let Some(d) = &self.graph.configured_default {
-            meta.push(json!({ "subject": 0, "key": "default.configured.audio.sink", "type": "Spa:String:JSON", "value": { "name": d } }));
-        }
-        objects.push(json!({ "id": 5, "type": "PipeWire:Interface:Metadata", "props": { "metadata.name": "default" }, "metadata": meta }));
-        let settings: Vec<Value> = self.graph.forced_rate.map(|r| json!({ "subject": 0, "key": "clock.force-rate", "type": "", "value": r })).into_iter().collect();
-        objects.push(json!({ "id": 6, "type": "PipeWire:Interface:Metadata", "props": { "metadata.name": "settings" }, "metadata": settings }));
-        Ok(Value::Array(objects).to_string())
+        Ok(to_dump(&self.graph))
     }
 
     fn apply(&mut self, c: &Change) -> Result<(), String> {
@@ -3950,7 +3971,7 @@ mod tests {
 
     #[test]
     fn only_this_user_can_read_the_sound_file() {
-        use std::os::unix::fs::PermissionsExt;
+        use crate::unix::fs::PermissionsExt;
         let p = tmpdir("private").join("sound.json");
         std::fs::write(&p, "{}").unwrap();
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();

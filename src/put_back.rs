@@ -42,7 +42,7 @@ fn has_it_open(me: &Path) -> Vec<u32> {
         .filter(|e| std::fs::read_link(e.path().join("exe")).is_ok_and(|x| crate::autostart::undeleted(x) == me))
         .filter(|e| e.file_name().to_str() != Some(&std::process::id().to_string()))
         .filter_map(|e| std::fs::metadata(e.path()).ok())
-        .map(|m| std::os::unix::fs::MetadataExt::uid(&m))
+        .map(|m| crate::unix::fs::MetadataExt::uid(&m))
         .collect()
 }
 
@@ -63,7 +63,7 @@ fn uses_another(me: &Path, uid: u32, home: &Path) -> bool {
     }
     let Ok(all) = std::fs::read_dir("/proc") else { return false };
     all.flatten()
-        .filter(|e| std::fs::metadata(e.path()).is_ok_and(|m| std::os::unix::fs::MetadataExt::uid(&m) == uid))
+        .filter(|e| std::fs::metadata(e.path()).is_ok_and(|m| crate::unix::fs::MetadataExt::uid(&m) == uid))
         .filter_map(|e| std::fs::read_link(e.path().join("exe")).ok())
         .map(crate::autostart::undeleted)
         .any(|x| is_lantern(&x) && !same(&x))
@@ -114,9 +114,69 @@ fn everyone() {
     }
 }
 
-/// End this person's running Lantern Audio, or it would keep its devices.
+/// End the running copies of this program. (The settings are written down as
+/// they change, so nothing is lost.)
+#[cfg(windows)]
 fn close_running() {
-    let uid = |p: &Path| std::fs::metadata(p).map(|m| std::os::unix::fs::MetadataExt::uid(&m)).ok();
+    #[repr(C)]
+    struct Entry {
+        size: u32,
+        usage: u32,
+        id: u32,
+        heap: usize,
+        module: u32,
+        threads: u32,
+        parent: u32,
+        base: i32,
+        flags: u32,
+        file: [u16; 260],
+    }
+    type Handle = *mut std::ffi::c_void;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateToolhelp32Snapshot(what: u32, id: u32) -> Handle;
+        fn Process32FirstW(all: Handle, entry: *mut Entry) -> i32;
+        fn Process32NextW(all: Handle, entry: *mut Entry) -> i32;
+        fn OpenProcess(access: u32, inherit: i32, id: u32) -> Handle;
+        fn QueryFullProcessImageNameW(process: Handle, flags: u32, name: *mut u16, len: *mut u32) -> i32;
+        fn TerminateProcess(process: Handle, code: u32) -> i32;
+        fn WaitForSingleObject(what: Handle, ms: u32) -> u32;
+        fn CloseHandle(what: Handle) -> i32;
+    }
+    let Ok(me) = std::env::current_exe() else { return };
+    // SAFETY: plain system calls on a list and on programs opened and closed
+    // here; every buffer is as long as it says.
+    unsafe {
+        let all = CreateToolhelp32Snapshot(2, 0);
+        if all.is_null() || all as isize == -1 {
+            return;
+        }
+        let mut e: Entry = std::mem::zeroed();
+        e.size = size_of::<Entry>() as u32;
+        let mut more = Process32FirstW(all, &raw mut e);
+        while more != 0 {
+            // (To end it, wait for it and ask its name.)
+            let p = if e.id == std::process::id() { std::ptr::null_mut() } else { OpenProcess(0x10_1001, 0, e.id) };
+            if !p.is_null() {
+                let (mut name, mut len) = ([0u16; 1024], 1024);
+                if QueryFullProcessImageNameW(p, 0, name.as_mut_ptr(), &raw mut len) != 0
+                    && String::from_utf16_lossy(&name[..len as usize]).eq_ignore_ascii_case(&me.to_string_lossy())
+                    && TerminateProcess(p, 0) != 0
+                {
+                    WaitForSingleObject(p, 5000);
+                }
+                CloseHandle(p);
+            }
+            more = Process32NextW(all, &raw mut e);
+        }
+        CloseHandle(all);
+    }
+}
+
+/// End this person's running Lantern Audio, or it would keep its devices.
+#[cfg(not(windows))]
+fn close_running() {
+    let uid = |p: &Path| std::fs::metadata(p).map(|m| crate::unix::fs::MetadataExt::uid(&m)).ok();
     let (me, mine) = (std::process::id(), uid(Path::new("/proc/self")));
     let running = || -> Vec<u32> {
         let Ok(all) = std::fs::read_dir("/proc") else { return Vec::new() };

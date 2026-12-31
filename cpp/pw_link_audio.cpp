@@ -43,7 +43,9 @@ int lantern_link_source_alive(void *handle);
 void lantern_link_source_free(void *handle);
 }
 
-#ifndef LANTERN_HAVE_PIPEWIRE
+#if defined(_WIN32)
+// PawOS: src/paw_streams.rs has these.
+#elif !defined(LANTERN_HAVE_PIPEWIRE)
 
 std::uint32_t lantern_sound_piece(int) { return 0; }
 void *lantern_link_capture_new(const char *, int, const char *, const char *) { return nullptr; }

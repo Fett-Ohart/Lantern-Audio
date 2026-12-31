@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What PawOS shows of the program: its icon and its name.
+1 ICON "lantern.ico"
+1 VERSIONINFO
+FILEVERSION LANTERN_VERSION,0
+PRODUCTVERSION LANTERN_VERSION,0
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904b0"
+    BEGIN
+      VALUE "FileDescription", "Lantern Audio"
+      VALUE "ProductName", "Lantern Audio"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
