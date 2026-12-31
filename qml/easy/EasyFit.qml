@@ -8,7 +8,9 @@ import QtQuick
 EasyText {
     id: f
     property real most: 0
-    readonly property real natural: Math.ceil(metrics.advanceWidth) + 1
+    readonly property real natural: Math.ceil(whole.implicitWidth) + 1
     width: Math.max(0, Math.min(natural, most))
-    TextMetrics { id: metrics; font: f.font; text: f.text }
+    // (Not a TextMetrics: on PawOS that makes letters a little narrower than
+    // they're drawn, and "Mute" ended in "…".)
+    Text { id: whole; visible: false; font: f.font; text: f.text; textFormat: Text.PlainText }
 }

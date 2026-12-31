@@ -15,9 +15,7 @@
 #include <QtCore/QDeadlineTimer>
 #include <QtGui/QSessionManager>
 #include <csignal>
-#ifdef _WIN32
-#include <QtQuick/QQuickWindow>
-#else
+#ifndef _WIN32
 #include <fcntl.h>
 #include <unistd.h>
 #endif
@@ -98,11 +96,6 @@ const char *lantern_qt_version() { return qVersion(); }
 void* lantern_app_new(const char* name_utf8)
 {
     auto* app = new QApplication(g_argc, g_argv);
-#ifdef _WIN32
-    // Drawn as wide as TextMetrics measures it. The other way letters are a
-    // little wider there, and buttons as wide as their words cut them off.
-    QQuickWindow::setTextRenderType(QQuickWindow::NativeTextRendering);
-#endif
     // The window decides when Lantern ends (Main.qml). By itself Qt would end
     // it when a video window is closed while the main one is in the tray.
     app->setQuitOnLastWindowClosed(false);
