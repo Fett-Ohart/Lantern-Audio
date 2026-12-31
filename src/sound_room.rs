@@ -25,6 +25,10 @@ pub const NEED: u64 = 8192;
 /// Lantern's file in `<config>/systemd/user/`, for a device file in
 /// `<config>/pipewire/pipewire.conf.d/`. None for one kept anywhere else.
 pub fn path_for(device_file: &Path) -> Option<PathBuf> {
+    // PawOS's sound engine has no such limit, and there's no systemd to ask.
+    if cfg!(windows) {
+        return None;
+    }
     let wp = crate::pw_config::wp_dir(device_file)?;
     let config = wp.parent()?;
     Some(config.join("systemd/user/pipewire.service.d/50-lantern-audio.conf"))

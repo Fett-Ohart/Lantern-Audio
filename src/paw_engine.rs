@@ -161,6 +161,9 @@ mod pipe {
     #[derive(Default)]
     pub struct Pipe {
         to: Option<File>,
+        /// What the real speakers and microphone are called, and when that
+        /// was asked: a headset may be plugged in at any time.
+        real: Option<(std::time::Instant, [String; 2])>,
     }
 
     impl Pipe {
@@ -285,9 +288,30 @@ mod pipe {
         b
     }
 
+    impl Pipe {
+        /// What the device that plays (flow 0) or records (1) now is called.
+        fn real_name(&mut self, flow: u32) -> String {
+            let mut b = [0; BODY];
+            put(&mut b, 20, &flow.to_le_bytes());
+            let Ok(r) = self.do_it(Ask { op: HELLO, index: std::process::id(), ..Ask::default() }, &b) else { return String::new() };
+            let name: Vec<u16> = r.body[52..180].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
+            String::from_utf16_lossy(&name)
+        }
+    }
+
     impl Engine for Pipe {
         fn devices(&mut self) -> Result<Vec<Device>, String> {
-            self.list(ENUM_DEVICE, read_device)
+            let mut all = self.list(ENUM_DEVICE, read_device)?;
+            if self.real.as_ref().is_none_or(|(t, _)| t.elapsed().as_secs() >= 2) {
+                let names = [self.real_name(0), self.real_name(1)];
+                self.real = Some((std::time::Instant::now(), names));
+            }
+            for d in all.iter_mut().filter(|d| d.kind & REAL != 0 && d.name.is_empty()) {
+                let flow = usize::from(d.kind & RECORDS != 0);
+                let known = self.real.as_ref().map(|(_, n)| n[flow].clone()).unwrap_or_default();
+                d.name = if !known.is_empty() { known } else { ["Speakers", "Microphone"][flow].into() };
+            }
+            Ok(all)
         }
         fn device(&mut self, d: &Guid) -> Result<Device, String> {
             let mut b = [0; BODY];

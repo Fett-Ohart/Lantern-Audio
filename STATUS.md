@@ -37,6 +37,11 @@ On a real Mic:
   and the instant replay, on one Linux Mint PC
 - Lantern Link both ways at once with a Windows laptop, 15 to 28 ms
 
+On PawOS (December 31, 2026, in a virtual PC, in no release): it installs, opens,
+makes its channels in PawOS's own sound engine and plays through them. See
+[packaging/pawos](packaging/pawos/README.md). Not tried there: Beacn gear, a real
+PC, and Lantern Link. Surround sound into a channel is mixed down to stereo.
+
 Any other mic or headset (in main, not in a release yet): picked by hand, it
 becomes a device of its own (kind "other") whose settings the app keeps, and
 the extras' helper does its voice work (src/voice.rs) and gives the finished
