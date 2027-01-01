@@ -442,6 +442,15 @@ ApplicationWindow {
         // starts by itself, and neither does a PC in another home.)
         LinkHub.home_wanted = settings.link_home_on
         linkAgain()
+        // Never bigger than the screen has room for (a laptop at 150%), or the
+        // close button would be out of reach.
+        const roomX = Screen.desktopAvailableWidth, roomY = Screen.desktopAvailableHeight
+        if (roomX > 0 && roomY > 0 && (width > roomX || height > roomY)) {
+            width = Math.max(minimumWidth, Math.min(width, roomX - 24))
+            height = Math.max(minimumHeight, Math.min(height, roomY - 24))
+            x = Screen.virtualX + Math.max(0, (roomX - width) / 2)
+            y = Screen.virtualY + Math.max(0, (roomY - height) / 2)
+        }
         // Started at login: wait in the tray (or minimized, with no tray).
         const quiet = !diagnostics.selftest && (settings.start_in_tray || settings.started_at_login)
         if (quiet && trayWorks) hiddenToTray = true
