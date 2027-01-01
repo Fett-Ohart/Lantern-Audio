@@ -195,7 +195,7 @@ fn hex(b: &[u8]) -> String {
 /// Write a file only this user can read, all at once.
 fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
+    use crate::unix::fs::OpenOptionsExt;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -229,7 +229,7 @@ mod tests {
 
     #[test]
     fn two_together_keep_their_places_for_good_and_serials_stay_out() {
-        use std::os::unix::fs::PermissionsExt;
+        use crate::unix::fs::PermissionsExt;
         let path = tmp("two");
         let mut t = Twins::load(path.clone());
         assert_eq!(t.place(Mic, "SERIAL-A", &[]), 1);

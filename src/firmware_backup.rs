@@ -1175,7 +1175,7 @@ mod tests {
 
         // A link in place of the image is refused, not followed.
         std::fs::remove_file(saved.join(IMAGE_FILE)).unwrap();
-        std::os::unix::fs::symlink("/dev/zero", saved.join(IMAGE_FILE)).unwrap();
+        crate::unix::fs::symlink("/dev/zero", saved.join(IMAGE_FILE)).unwrap();
         assert!(bad(&saved));
         assert!(bad(&dir.join("nope")));
         assert!(bad(&saved.join(INFO_FILE)));

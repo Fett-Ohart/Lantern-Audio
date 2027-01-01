@@ -94,7 +94,9 @@ void lantern_fx_store_put(void *s, const float *in, std::size_t frames) { static
 std::size_t lantern_fx_store_take(void *s, float *out, std::size_t frames) { return static_cast<Ring *>(s)->take(out, frames); }
 void lantern_fx_store_free(void *s) { delete static_cast<Ring *>(s); }
 
-#ifndef LANTERN_HAVE_PIPEWIRE
+#if defined(_WIN32)
+// PawOS: src/paw_streams.rs has these.
+#elif !defined(LANTERN_HAVE_PIPEWIRE)
 
 void *lantern_fx_new() { return nullptr; }
 void lantern_fx_free(void *) {}

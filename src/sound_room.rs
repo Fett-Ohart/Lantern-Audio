@@ -25,6 +25,10 @@ pub const NEED: u64 = 8192;
 /// Lantern's file in `<config>/systemd/user/`, for a device file in
 /// `<config>/pipewire/pipewire.conf.d/`. None for one kept anywhere else.
 pub fn path_for(device_file: &Path) -> Option<PathBuf> {
+    // PawOS's sound engine has no such limit, and there's no systemd to ask.
+    if cfg!(windows) {
+        return None;
+    }
     let wp = crate::pw_config::wp_dir(device_file)?;
     let config = wp.parent()?;
     Some(config.join("systemd/user/pipewire.service.d/50-lantern-audio.conf"))
@@ -61,7 +65,7 @@ fn limit_from(shown: &str) -> Option<u64> {
 /// The "Soft" (counts now) or "Hard" (highest it may ask for) limit of the
 /// PipeWire that's running.
 fn running(which: &str) -> Option<u64> {
-    let uid = |d: &Path| std::fs::metadata(d).map(|m| std::os::unix::fs::MetadataExt::uid(&m)).ok();
+    let uid = |d: &Path| std::fs::metadata(d).map(|m| crate::unix::fs::MetadataExt::uid(&m)).ok();
     let me = uid(Path::new("/proc/self"))?;
     std::fs::read_dir("/proc").ok()?.flatten().map(|e| e.path()).find_map(|d| {
         if std::fs::read_to_string(d.join("comm")).ok()?.trim() != "pipewire" || uid(&d) != Some(me) {

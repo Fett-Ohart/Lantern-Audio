@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 type Display = c_void;
 
-#[link(name = "dl")]
+#[cfg_attr(not(windows), link(name = "dl"))]
 unsafe extern "C" {
     fn dlopen(name: *const c_char, flags: c_int) -> *mut c_void;
     fn dlsym(lib: *mut c_void, name: *const c_char) -> *mut c_void;

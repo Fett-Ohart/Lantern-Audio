@@ -44,7 +44,7 @@ use crate::fw_unpack::{self, Limits, UnpackError};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{self, Read};
-use std::os::unix::fs::PermissionsExt;
+use crate::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -612,7 +612,7 @@ impl OwnInstaller {
 }
 
 fn mark(m: &fs::Metadata) -> (u64, u64, u64, i64) {
-    use std::os::unix::fs::MetadataExt;
+    use crate::unix::fs::MetadataExt;
     (m.len(), m.ino(), m.dev(), m.mtime())
 }
 
@@ -1092,6 +1092,11 @@ fn check_fresh_backup(folder: &Path, target: &Target) -> Result<(), String> {
 pub const MIN_SYSTEM: (u32, u32) = (2, 38);
 
 /// This computer's glibc version, such as (2, 39).
+#[cfg(windows)]
+pub fn system_libc() -> Option<(u32, u32)> {
+    None
+}
+#[cfg(not(windows))]
 pub fn system_libc() -> Option<(u32, u32)> {
     unsafe extern "C" {
         fn gnu_get_libc_version() -> *const std::os::raw::c_char;
@@ -1240,7 +1245,7 @@ trait Mode0600 {
 
 impl Mode0600 for fs::OpenOptions {
     fn mode_0600(&mut self) -> &mut Self {
-        std::os::unix::fs::OpenOptionsExt::mode(self, 0o600)
+        crate::unix::fs::OpenOptionsExt::mode(self, 0o600)
     }
 }
 
@@ -1298,7 +1303,7 @@ fn private_words(serials: &[String]) -> Vec<(String, &'static str)> {
 /// The person's full name from the system's user list (the part before
 /// the first comma), if it has one.
 fn full_names() -> Vec<String> {
-    let uid = fs::metadata("/proc/self").map(|m| std::os::unix::fs::MetadataExt::uid(&m)).ok();
+    let uid = crate::unix::my_uid().ok();
     let Some(uid) = uid else { return Vec::new() };
     let Ok(list) = fs::read_to_string("/etc/passwd") else { return Vec::new() };
     let mut out = Vec::new();
@@ -1683,7 +1688,7 @@ mod tests {
         fs::write(&f, vec![b'x'; 5000]).unwrap();
         assert!(refused(&f), "not an installer");
         let good = own_file(&cache);
-        std::os::unix::fs::symlink(&good, cache.join("link.pkg")).unwrap();
+        crate::unix::fs::symlink(&good, cache.join("link.pkg")).unwrap();
         assert!(refused(&cache.join("link.pkg")), "a link");
         fs::write(&f, &fs::read(&good).unwrap()[..200]).unwrap();
         assert!(refused(&f), "cut short");
@@ -1768,7 +1773,7 @@ mod tests {
         assert_eq!(fs::read_dir(cache.join("lantern-audio")).unwrap().count(), 0);
         fs::create_dir(cache.join("theirs")).unwrap();
         fs::write(cache.join("theirs/keep"), "x").unwrap();
-        std::os::unix::fs::symlink(cache.join("theirs"), cache.join("lantern-audio/firmware-update")).unwrap();
+        crate::unix::fs::symlink(cache.join("theirs"), cache.join("lantern-audio/firmware-update")).unwrap();
         sweep(&cache);
         assert_eq!(fs::read_dir(cache.join("lantern-audio")).unwrap().count(), 0);
         assert!(cache.join("theirs/keep").exists());
@@ -1859,7 +1864,7 @@ mod tests {
         let keep = cache.join("keep");
         fs::create_dir(&keep).unwrap();
         fs::write(keep.join("precious"), b"x").unwrap();
-        std::os::unix::fs::symlink(&keep, w.join("old/link")).unwrap();
+        crate::unix::fs::symlink(&keep, w.join("old/link")).unwrap();
         let wd = WorkDir::fresh(&cache).unwrap();
         assert_eq!(fs::read_dir(&wd.path).unwrap().count(), 0);
         assert_eq!(fs::metadata(&wd.path).unwrap().permissions().mode() & 0o777, 0o700);

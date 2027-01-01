@@ -1,0 +1,8 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Joins the program for PawOS (cargo's "linker"). lld, because the GNU linker
+# can't join the Qt bridge. And gcc_s before everything: the program must use
+# the same copy of the compiler's library as Qt and libstdc++, or
+# std::call_once finds nothing to call. (Cargo knows by the name, ...g++, how
+# to talk to it.)
+exec x86_64-w64-mingw32-g++-posix -fuse-ld=lld -lgcc_s -l:libwinpthread.dll.a "$@"

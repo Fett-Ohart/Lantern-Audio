@@ -685,6 +685,9 @@ const SYSTEM: usize = 5;
 /// The Voice chat mix, by its place in `MIXES`.
 const VOICE_CHAT: usize = 2;
 
+#[cfg(windows)]
+const NOT_FOUND: &str = "PawOS's sound isn't answering. Restart the computer, then open Lantern Audio again.";
+#[cfg(not(windows))]
 const NOT_FOUND: &str = "Lantern Audio couldn't find PipeWire, the sound system it works with. Most Linux desktops have it; if yours doesn't, sound devices can't be used.";
 const RESTART_FAILED: &str = "Your computer's sound couldn't be restarted from here. Log out and back in, and the change takes effect.";
 const EXTRAS_FAILED: &str = "The channels' EQ and other extras stopped working, and so did the work on your voice if your mic isn't a Beacn, so your sound goes straight through without them. Lantern Audio tries again in a minute.";

@@ -514,7 +514,7 @@ impl Tunings {
 /// their devices are called, is nobody else's business. Written beside it first, then moved into place.
 pub fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
+    use crate::unix::fs::OpenOptionsExt;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -743,7 +743,7 @@ mod tests {
 
     #[test]
     fn results_are_kept_privately_and_odd_files_are_safe() {
-        use std::os::unix::fs::PermissionsExt;
+        use crate::unix::fs::PermissionsExt;
         let d = std::env::temp_dir().join(format!("lantern-ears-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let path = d.join("ear-tunings.json");

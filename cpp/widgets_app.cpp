@@ -15,8 +15,10 @@
 #include <QtCore/QDeadlineTimer>
 #include <QtGui/QSessionManager>
 #include <csignal>
+#ifndef _WIN32
 #include <fcntl.h>
 #include <unistd.h>
+#endif
 
 extern "C" bool lantern_firmware_writing(); // src/fw_update.rs
 
@@ -35,6 +37,7 @@ QDeadlineTimer g_session_ending(0);
 // screen, which locks the device up until it's unplugged, so the signal ends
 // the app the same way Quit does. Only write() is safe inside a handler, so
 // it just wakes the window's own loop.
+#ifndef _WIN32
 int g_stop_pipe[2] = { -1, -1 };
 
 void on_stop_signal(int)
@@ -79,6 +82,10 @@ void stop_cleanly_on_signals(QObject* app)
             sigaction(sig, &act, nullptr);
     }
 }
+#else
+// (On PawOS the desktop tells the window itself; see commitDataRequest.)
+void stop_cleanly_on_signals(QObject*) {}
+#endif
 }
 
 extern "C" {

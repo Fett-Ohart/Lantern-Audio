@@ -515,6 +515,14 @@ executable"). Close the window and double-click the file to start Lantern
 Audio. The AppImage needs glibc 2.39 or newer: SteamOS 3.6+, Linux Mint 22+,
 Ubuntu 24.04+ or Fedora 40+.
 
+### On PawOS
+
+PawOS is Rune Paw Games' own system for Windows programs. The channels, the mixer
+and the mixes work there without a driver, because PawOS's sound engine makes
+them itself. So far that's tried in a virtual PC only, and there's no download
+yet. [How to build it](packaging/pawos/README.md). Beacn gear hasn't been tried on
+PawOS at all. On Microsoft's Windows the channels don't work.
+
 ## Running it
 
 The scripts in [packaging/](packaging/README.md) build a .deb and an

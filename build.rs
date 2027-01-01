@@ -6,6 +6,9 @@ use cxx_qt_build::{CxxQtBuilder, QmlModule};
 /// meters (cpp/pw_meters.cpp) need only the headers; the library itself is
 /// opened while the app runs, so the app still starts without PipeWire.
 fn pipewire_includes() -> Option<Vec<String>> {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux") {
+        return None; // (PawOS has a sound system of its own: src/paw_streams.rs.)
+    }
     println!("cargo::rerun-if-env-changed=PKG_CONFIG_PATH");
     println!("cargo::rerun-if-changed=cpp/pw_api.h");
     println!("cargo::rerun-if-changed=cpp/pw_watch.h");
@@ -17,6 +20,24 @@ fn pipewire_includes() -> Option<Vec<String>> {
     }
     let text = String::from_utf8(out.stdout).ok()?;
     Some(text.split_whitespace().filter_map(|f| f.strip_prefix("-I")).map(String::from).collect())
+}
+
+/// The program's icon and name, which PawOS (and its volume mixer) shows.
+fn icon_and_name() {
+    println!("cargo::rerun-if-changed=packaging/pawos/lantern.rc");
+    println!("cargo::rerun-if-changed=packaging/pawos/lantern.ico");
+    let var = |n: &str| std::env::var(n).unwrap_or_default();
+    let made = std::path::Path::new(&var("OUT_DIR")).join("lantern.res.o");
+    let version = format!("LANTERN_VERSION={},{},{}", var("CARGO_PKG_VERSION_MAJOR"), var("CARGO_PKG_VERSION_MINOR"), var("CARGO_PKG_VERSION_PATCH"));
+    let done = std::process::Command::new("x86_64-w64-mingw32-windres")
+        .args(["-I", "packaging/pawos", "-D", &version, "packaging/pawos/lantern.rc", "-O", "coff", "-o"])
+        .arg(&made)
+        .status();
+    if done.is_ok_and(|s| s.success()) {
+        println!("cargo::rustc-link-arg-bins={}", made.display());
+    } else {
+        println!("cargo::warning=The program gets no icon: x86_64-w64-mingw32-windres didn't work.");
+    }
 }
 
 fn main() {
@@ -221,6 +242,9 @@ fn main() {
     };
     builder.build();
     check_compiled_qml();
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        icon_and_name();
+    }
     if pipewire.is_some() {
         // dlopen lives in libdl on older C libraries.
         println!("cargo::rustc-link-lib=dl");

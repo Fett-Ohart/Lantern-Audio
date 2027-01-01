@@ -46,7 +46,7 @@ pub enum StartError {
 /// program of the terminal, and would end Beacn's app in the middle of an
 /// update.
 pub fn on_its_own(c: &mut Command) -> &mut Command {
-    use std::os::unix::process::CommandExt;
+    use crate::unix::process::CommandExt;
     unsafe extern "C" {
         fn setsid() -> i32;
     }
@@ -370,7 +370,7 @@ mod tests {
     /// A pretend `darling` whose "app" takes a few seconds and says when it
     /// has finished; `darling shutdown` just ends.
     fn slow_kit(dir: &Path) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
+        use crate::unix::fs::PermissionsExt;
         let kit = dir.join("kit");
         fs::create_dir_all(kit.join("bin")).unwrap();
         let d = kit.join("bin/darling");

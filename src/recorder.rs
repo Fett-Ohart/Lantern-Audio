@@ -16,7 +16,7 @@ use crate::link_audio::{Capture, RECORDING, REPLAY};
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{BufWriter, Seek, SeekFrom, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use crate::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -494,7 +494,7 @@ pub fn run(mut rec: Recorder, jobs: &mpsc::Receiver<Job>, tell: impl Fn(News)) {
 /// is made the usual way.) One that's there already stays as it is: the
 /// person may have shared it on purpose, and not every disk can be told.
 fn private_folder(folder: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt;
+    use crate::unix::fs::DirBuilderExt;
     if let Some(music) = music_folder().filter(|m| folder.starts_with(m)) {
         std::fs::create_dir_all(music)?;
     }
@@ -548,7 +548,7 @@ mod tests {
         Some(u64::MAX)
     }
     fn read(p: &Path) -> Vec<i16> {
-        use std::os::unix::fs::PermissionsExt;
+        use crate::unix::fs::PermissionsExt;
         assert_eq!(std::fs::metadata(p).unwrap().permissions().mode() & 0o777, 0o600, "only the person's own");
         let b = std::fs::read(p).unwrap();
         let size = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
@@ -750,7 +750,7 @@ mod tests {
         let t0 = Instant::now();
         // New folders are the person's own, all the way down. One they opened
         // to others stays open.
-        use std::os::unix::fs::PermissionsExt;
+        use crate::unix::fs::PermissionsExt;
         let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
         private_folder(&d.join("a/b")).unwrap();
         assert_eq!((mode(&d), mode(&d.join("a")), mode(&d.join("a/b"))), (0o700, 0o700, 0o700));

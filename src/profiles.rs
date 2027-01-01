@@ -389,7 +389,7 @@ pub(crate) fn write_new(path: &Path, bytes: &[u8], mode: Option<u32>) -> std::io
     o.write(true).create_new(true);
     #[cfg(unix)]
     if let Some(m) = mode {
-        use std::os::unix::fs::OpenOptionsExt;
+        use crate::unix::fs::OpenOptionsExt;
         o.mode(m);
     }
     #[cfg(not(unix))]
@@ -1277,7 +1277,7 @@ mod tests {
 
     #[test]
     fn a_profiles_file_that_cant_be_read_now_is_left_alone_and_never_saved_over() {
-        use std::os::unix::fs::PermissionsExt;
+        use crate::unix::fs::PermissionsExt;
         let d = tmp();
         let path = d.join("profiles.json");
         std::fs::write(&path, r#"{"profiles":[{"name":"Mine"}]}"#).unwrap();
@@ -1428,7 +1428,7 @@ mod tests {
         let victim = d.join("victim.txt");
         std::fs::write(&victim, "mine").unwrap();
         let to = d.join("backup.json");
-        std::os::unix::fs::symlink(&victim, d.join(".backup.json.saving")).unwrap();
+        crate::unix::fs::symlink(&victim, d.join(".backup.json.saving")).unwrap();
         let mut s = ProfileStore::load(d.join("profiles.json"));
         s.record(DeviceKind::Mic, "mic.gain", 11.0);
         s.backup(&to).unwrap();
@@ -1441,14 +1441,14 @@ mod tests {
     /// older file was readable by others, and never written through a link.
     #[test]
     fn a_private_file_is_this_users_only_and_never_written_through_a_link() {
-        use std::os::unix::fs::PermissionsExt;
+        use crate::unix::fs::PermissionsExt;
         let d = tmp();
         let to = d.join("link-pcs.json");
         std::fs::write(&to, "old").unwrap();
         std::fs::set_permissions(&to, std::fs::Permissions::from_mode(0o644)).unwrap();
         let victim = d.join("victim.txt");
         std::fs::write(&victim, "mine").unwrap();
-        std::os::unix::fs::symlink(&victim, d.join(".link-pcs.json.saving")).unwrap();
+        crate::unix::fs::symlink(&victim, d.join(".link-pcs.json.saving")).unwrap();
         write_new(&to, b"new", Some(0o600)).unwrap();
         assert_eq!(std::fs::read_to_string(&to).unwrap(), "new");
         assert_eq!(std::fs::metadata(&to).unwrap().permissions().mode() & 0o777, 0o600);

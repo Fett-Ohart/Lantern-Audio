@@ -5,6 +5,7 @@
 // person picked, so it sends us those and never anything else they type.
 // XCB is there already, as Qt draws with it: its few functions are looked up
 // while running, so nothing more is needed to build or install.
+#ifndef _WIN32
 #include <QtCore/QAbstractNativeEventFilter>
 #include <QtCore/QCoreApplication>
 #include <QtCore/QLibrary>
@@ -174,6 +175,88 @@ bool lantern_own_keys_add(const char* id, int code, unsigned held, void (*presse
     own().pressed = pressed;
     return own().add({ QByteArray(id), uint8_t(code), mods });
 }
+
+#else
+#include <QtCore/QAbstractNativeEventFilter>
+#include <QtCore/QCoreApplication>
+#include <QtCore/QList>
+#include <QtGui/QKeySequence>
+#include <cstring>
+#include <windows.h>
+
+// PawOS: the system is asked for just the picked keys here too.
+namespace {
+using PressedFn = void (*)(const char* id);
+
+class OwnKeys : public QAbstractNativeEventFilter {
+public:
+    void clear()
+    {
+        for (int i = 0; i < m_ids.size(); i++)
+            UnregisterHotKey(nullptr, i + 1);
+        m_ids.clear();
+    }
+
+    // False when another program has that key.
+    bool add(const char* id, int code, UINT mods)
+    {
+        if (!m_listens) {
+            qApp->installNativeEventFilter(this);
+            m_listens = true;
+        }
+        // (Numbered as on X11: src/shortcut_keys.rs, key_code.)
+        const UINT scan = code >= 136 ? 0xE000u | UINT(code - 136) : UINT(code - 8);
+        const UINT key = MapVirtualKeyW(scan, MAPVK_VSC_TO_VK_EX);
+        if (!key || !RegisterHotKey(nullptr, int(m_ids.size()) + 1, mods | MOD_NOREPEAT, key))
+            return false;
+        m_ids.append(QByteArray(id));
+        return true;
+    }
+
+    bool nativeEventFilter(const QByteArray&, void* message, qintptr*) override
+    {
+        const auto* m = static_cast<const MSG*>(message);
+        if (!m || m->message != WM_HOTKEY || m->hwnd || m->wParam < 1 || m->wParam > WPARAM(m_ids.size()))
+            return false;
+        if (pressed)
+            pressed(QByteArray(m_ids.at(int(m->wParam) - 1)).constData());
+        return true;
+    }
+
+    PressedFn pressed = nullptr;
+
+private:
+    QList<QByteArray> m_ids;
+    bool m_listens = false;
+};
+
+OwnKeys& own()
+{
+    static auto* k = new OwnKeys; // as long as the app
+    return *k;
+}
+} // namespace
+
+extern "C" {
+
+bool lantern_own_keys_possible() { return qApp != nullptr; }
+void lantern_own_keys_clear() { own().clear(); }
+
+// `code` is Windows' number for the key, `held` Qt's keyboard modifiers.
+bool lantern_own_keys_add(const char* id, int code, unsigned held, void (*pressed)(const char*))
+{
+    if (!qApp || code < 1 || code > 254)
+        return false;
+    UINT mods = 0;
+    if (held & Qt::ShiftModifier) mods |= MOD_SHIFT;
+    if (held & Qt::ControlModifier) mods |= MOD_CONTROL;
+    if (held & Qt::AltModifier) mods |= MOD_ALT;
+    if (held & Qt::MetaModifier) mods |= MOD_WIN;
+    own().pressed = pressed;
+    return own().add(id, code, mods);
+}
+
+#endif
 
 // What the key is called, like "Ctrl+Shift+F9". Gives how long it is.
 int lantern_own_keys_name(int key, unsigned held, char* out, int room)

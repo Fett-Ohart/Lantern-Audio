@@ -32,7 +32,9 @@ void lantern_meters_read(void *handle, float *out, std::size_t count);
 void lantern_meters_free(void *handle);
 }
 
-#ifndef LANTERN_HAVE_PIPEWIRE
+#if defined(_WIN32)
+// PawOS: src/paw_streams.rs has these.
+#elif !defined(LANTERN_HAVE_PIPEWIRE)
 
 void *lantern_meters_new(void) { return nullptr; }
 int lantern_meters_set(void *, std::size_t, const char *const *, const unsigned char *) { return -1; }

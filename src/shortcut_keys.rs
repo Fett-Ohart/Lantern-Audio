@@ -347,6 +347,7 @@ impl qobject::ShortcutKeys {
     }
 
     pub fn pick_key(mut self: Pin<&mut Self>, id: &QString, key: i32, code: i32, held: i32) -> QString {
+        let code = key_code(code);
         let (id, held) = (id.to_string(), held as u32 & HELD);
         if self.state().to_string() != "own" || !keys().iter().any(|k| k.id == id) || !(8..=255).contains(&code) {
             return QString::from(crate::lang::t("That key can't be used."));
@@ -404,6 +405,19 @@ impl qobject::ShortcutKeys {
     pub fn change_keys(&self) -> bool {
         // SAFETY: main thread; false when never started.
         unsafe { lantern_keys_configure() }
+    }
+}
+
+/// A key's number, as X11 has it. PawOS counts from 8 lower, and marks the
+/// second set (arrows, Home...) with 256: those go from 136 up here, and
+/// cpp/own_keys.cpp turns them back.
+fn key_code(code: i32) -> i32 {
+    if !cfg!(windows) {
+        code
+    } else if code & 0x100 != 0 {
+        (code & 0x7f) + 136
+    } else {
+        code + 8
     }
 }
 

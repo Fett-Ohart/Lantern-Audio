@@ -12,7 +12,7 @@ use lantern_video::pixels::Format;
 use std::ffi::{c_int, c_ulong, c_void};
 use std::fs::{File, OpenOptions};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::OpenOptionsExt;
+use crate::unix::fs::OpenOptionsExt;
 use std::time::Duration;
 
 unsafe extern "C" {

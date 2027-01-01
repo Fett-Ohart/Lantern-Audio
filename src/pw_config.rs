@@ -1396,7 +1396,7 @@ mod tests {
         // The folder is read-only (root can write to it anyway).
         std::fs::remove_file(wp.join("scripts")).unwrap();
         let locked = |mode| {
-            use std::os::unix::fs::PermissionsExt;
+            use crate::unix::fs::PermissionsExt;
             std::fs::set_permissions(&wp, std::fs::Permissions::from_mode(mode)).unwrap();
         };
         locked(0o555);
