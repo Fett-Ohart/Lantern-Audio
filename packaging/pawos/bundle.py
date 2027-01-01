@@ -66,8 +66,21 @@ for f in out.glob("lib*.dll"):
     if "/" in own:
         shutil.copy2(own, f)
 
+# Names for debugging are half of some of these files.
+for f in [out / "lantern-audio.exe", *out.glob("lib*.dll")]:
+    subprocess.run(["x86_64-w64-mingw32-strip", f], check=True)
+
 here = pathlib.Path(__file__).resolve().parents[1] / "licenses"
 subprocess.run(["sh", here / "install.sh", out / "legal"], check=True)
 # (Qt's libraries, and the compiler's own beside them.)
 shutil.copy2(here / "LGPL-3.0.txt", out / "legal/licenses/Qt-LGPL-3.0.txt")
+commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=here, capture_output=True, text=True).stdout.strip()
+(out / "legal/SOURCE.txt").write_text(f"""Lantern Audio is free software under the GNU General Public License, version 3 or later (LICENSE).
+
+Its source code, and how this program was made from it (packaging/pawos):
+https://github.com/Fett-Ohart/Lantern-Audio/tree/{commit or "main"}
+
+Qt 6.8.3 is used unchanged, under the LGPL 3 (licenses/Qt-LGPL-3.0.txt), as separate files you may replace:
+https://download.qt.io/archive/qt/6.8/6.8.3/
+""".replace("\n", "\r\n"), newline="")
 print(f"{sum(f.stat().st_size for f in out.rglob('*') if f.is_file()) / 1e6:.0f} MB in {out}")

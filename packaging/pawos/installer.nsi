@@ -23,9 +23,29 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_LANGUAGE "English"
 BrandingText " "
 
+!macro CLOSED un
+; An open program can't be replaced or taken away.
+Function ${un}StillOpen
+  again:
+  IfFileExists "$INSTDIR\lantern-audio.exe" 0 fine
+  ClearErrors
+  FileOpen $0 "$INSTDIR\lantern-audio.exe" a
+  IfErrors 0 closed
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Lantern Audio is still open. Please quit it first: right-click its icon beside the clock and pick Quit." /SD IDCANCEL IDRETRY again
+  SetErrorLevel 2
+  Quit
+  closed:
+  FileClose $0
+  fine:
+FunctionEnd
+!macroend
+!insertmacro CLOSED ""
+!insertmacro CLOSED "un."
+
 Section
   SetRegView 64
   SetShellVarContext all
+  Call StillOpen
   SetOutPath "$INSTDIR"
   File /r "${FROM}\*"
   CreateShortcut "$SMPROGRAMS\Lantern Audio.lnk" "$INSTDIR\lantern-audio.exe"
@@ -36,11 +56,16 @@ Section
   WriteRegStr HKLM "${KEY}" "Publisher" "Lantern Audio contributors"
   WriteRegStr HKLM "${KEY}" "DisplayIcon" "$INSTDIR\lantern-audio.exe"
   WriteRegStr HKLM "${KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
+  WriteRegStr HKLM "${KEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
+  WriteRegStr HKLM "${KEY}" "URLInfoAbout" "https://github.com/Fett-Ohart/Lantern-Audio"
+  WriteRegDWORD HKLM "${KEY}" "NoModify" 1
+  WriteRegDWORD HKLM "${KEY}" "NoRepair" 1
 SectionEnd
 
 Section "Uninstall"
   SetRegView 64
   SetShellVarContext all
+  Call un.StillOpen
   ; Its sound channels first, or they'd stay behind with nothing to run them.
   ExecWait '"$INSTDIR\lantern-audio.exe" put-back'
   Delete "$SMPROGRAMS\Lantern Audio.lnk"
