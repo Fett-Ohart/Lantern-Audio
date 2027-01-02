@@ -146,6 +146,7 @@ fn main() {
                 "qml/VoiceGuide.qml",
                 "qml/RemoteBridge.qml",
                 "qml/MixBridge.qml",
+                "qml/PcVolume.qml",
                 "qml/MixPanel.qml",
                 // The Simple view (not joined to the window yet).
                 "qml/easy/EasyAppPanel.qml",
@@ -219,6 +220,8 @@ fn main() {
         .cpp_file("cpp/pw_fx.cpp")
         // The soft beeps of the ear tuning test.
         .cpp_file("cpp/pw_player.cpp")
+        // PawOS's own volume (see src/pc_volume.rs).
+        .cpp_file("cpp/pc_volume.cpp")
         // Lantern Link's video: the desktop's own dialog for picking a
         // screen or window, pictures through PipeWire, and showing them.
         .cpp_file("cpp/pw_video.cpp")

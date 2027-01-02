@@ -89,6 +89,14 @@ struct Way {
     placed: Option<(Guid, Guid)>,
 }
 
+impl Way {
+    /// "All sound" on the speakers is the PC's own volume (src/pc_volume.rs):
+    /// the way there is always fully open, or it would be turned down twice.
+    fn volume(&self, to: Guid) -> f32 {
+        if self.name == format!("{PREFIX}listen") && to == SPEAKERS { 1.0 } else { volume_of(self.level.unwrap_or(1.0)) }
+    }
+}
+
 /// What the device file says: devices, mixes offered as mics (name,
 /// description, mix) and ways.
 #[derive(Default)]
@@ -220,7 +228,7 @@ impl<E: Engine> Sound<E> {
             self.plan.ways[i].placed = None;
         }
         if let Some((from, to)) = want {
-            self.engine.set_route(&eng::Route { from, to, muted: w.muted.unwrap_or(false), volume: volume_of(w.level.unwrap_or(1.0)) })?;
+            self.engine.set_route(&eng::Route { from, to, muted: w.muted.unwrap_or(false), volume: w.volume(to) })?;
             self.plan.ways[i].placed = want;
         }
         Ok(())
@@ -282,8 +290,15 @@ impl<E: Engine> Sound<E> {
             w.muted = Some(r.muted);
             // (Only when it's another one: a fader's place comes back a hair
             // off from its cube.)
-            if w.level.is_none_or(|l| (volume_of(l) - r.volume).abs() > 1e-4) {
+            if w.level.is_none() || (w.volume(r.to) - r.volume).abs() > 1e-4 {
                 w.level = Some(place_of(r.volume));
+                // An older version turned it down here.
+                let open = eng::Route { volume: w.volume(r.to), ..r };
+                if (open.volume - r.volume).abs() > 1e-4
+                    && let Err(e) = self.engine.set_route(&open)
+                {
+                    log::warn!("the way to the speakers: {e}");
+                }
             }
         } else if lost || w.level.is_none() {
             w.placed = None;
@@ -865,6 +880,24 @@ mod tests {
         r.m.routes[0].replace_range(0..1, "0");
         r.settle();
         assert!(r.route("microphone", "mix.you").is_none());
+    }
+
+    /// The PC's own volume does it (src/pc_volume.rs).
+    #[test]
+    fn all_sound_is_never_turned_down_twice() {
+        let mut r = Rig::new("twice");
+        r.switch_on();
+        r.m.you[0] = 0.5;
+        r.settle();
+        assert_eq!(r.route("mix.you", "speakers").unwrap().volume, 1.0);
+        // As an older version left it, with the fader where it is now.
+        let old = r.route("mix.you", "speakers").unwrap().clone();
+        r.s.engine.set_route(&Route { volume: 0.125, ..old }).unwrap();
+        r.settle();
+        assert_eq!(r.route("mix.you", "speakers").unwrap().volume, 1.0);
+        r.m.you_muted[0] = true;
+        r.settle();
+        assert!(r.route("mix.you", "speakers").unwrap().muted);
     }
 
     #[test]

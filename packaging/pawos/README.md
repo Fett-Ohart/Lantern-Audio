@@ -9,6 +9,7 @@ is all Lantern Audio's channels need: there's no driver, so nothing to sign.
 | `../../src/paw_engine.rs` | Talks to PawOS's sound engine |
 | `../../src/paw_sound.rs` | Makes the channels from the same plan as on Linux, and shows them to the app the way PipeWire would |
 | `../../src/paw_streams.rs` | The meters, the channels' extras, players and recording |
+| `../../src/pc_volume.rs` | "All sound" and PawOS's own volume are one there: each follows the other |
 | `../../src/unix.rs` | Stand-ins for what only Linux has |
 | `bundle.py` | One folder with the program, its parts of Qt and the licences |
 | `installer.nsi` | One installer from that folder |
@@ -31,6 +32,8 @@ cargo build --release --target x86_64-pc-windows-gnu --bin lantern-audio
 python3 packaging/pawos/bundle.py <the lantern-audio.exe> <Qt>/mingw_64 <new folder>
 makensis -DFROM=<that folder> -DVERSION=<version> -DOUT=<the installer> packaging/pawos/installer.nsi
 ```
+
+PawOS brings new versions itself, so "Check for updates" opens PawOS Update there.
 
 The logs are `lantern-audio.log` and `lantern-audio-extras.log` in the person's
 `AppData\Local` folder.
