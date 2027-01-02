@@ -457,9 +457,10 @@ ApplicationWindow {
         LinkHub.home_wanted = settings.link_home_on
         linkAgain()
         // Never bigger than the screen has room for (a laptop at 150%), or the
-        // close button would be out of reach.
+        // close button would be out of reach. (The self-test's pretend screen
+        // is smaller than any real one.)
         const roomX = Screen.desktopAvailableWidth, roomY = Screen.desktopAvailableHeight
-        if (roomX > 0 && roomY > 0 && (width > roomX || height > roomY)) {
+        if (!diagnostics.selftest && roomX > 0 && roomY > 0 && (width > roomX || height > roomY)) {
             width = Math.max(minimumWidth, Math.min(width, roomX - 24))
             height = Math.max(minimumHeight, Math.min(height, roomY - 24))
             x = Screen.virtualX + Math.max(0, (roomX - width) / 2)
