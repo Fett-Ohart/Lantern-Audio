@@ -131,6 +131,7 @@ ApplicationWindow {
     }
     // A Mix's or Mix Create's screen, lights, knobs and buttons.
     MixBridge { id: mixBridge; objectName: "mixbridge"; demo: settings.demo; windowMeters: window.metering; windowLevels: window.levels }
+    PcVolume { on: Qt.platform.os === "windows" && !settings.demo && !diagnostics.selftest }
     Diagnostics { id: diagnostics }
     AppInstance {
         id: instance
@@ -396,27 +397,40 @@ ApplicationWindow {
         id: qtTray
         active: window.trayKind === "qt"
         delegate: Platform.SystemTrayIcon {
+            id: qtIcon
             visible: true
+            // PawOS takes a row that has no words yet for a line, and leaves
+            // it one. So they all start as lines, and become rows once they
+            // have their words; one that comes later never has none.
+            property bool fresh: true
+            Component.onCompleted: Qt.callLater(() => fresh = false)
             icon.source: window.trayShowing ? "qrc:/qt/qml/LanternAudio/assets/lantern-showing-64.png" : "qrc:/qt/qml/LanternAudio/assets/lantern-" + (window.trayMicOff ? "muted-" : "") + (window.trayWaiting ? "waiting-" : "") + "64.png"
             tooltip: window.trayTip !== "" ? qsTr("Lantern Audio") + ": " + window.trayTip : qsTr("Lantern Audio")
+            // A double-click comes as a click and then a double-click, or only
+            // as the second where the taskbar is older. Once is enough.
+            property double clicked: 0
             onActivated: (reason) => {
-                if (reason === Platform.SystemTrayIcon.Trigger || reason === Platform.SystemTrayIcon.DoubleClick) window.toggleFromTray()
+                if (reason === Platform.SystemTrayIcon.Trigger) clicked = Date.now()
+                else if (reason !== Platform.SystemTrayIcon.DoubleClick || Date.now() - clicked < 1500) return
+                window.toggleFromTray()
             }
             menu: Platform.Menu {
                 Platform.MenuItem {
+                    separator: qtIcon.fresh
                     text: window.trayToggleText
                     onTriggered: window.toggleFromTray()
                 }
-                Platform.MenuItem { visible: window.trayMicText !== ""; text: window.trayMicText; onTriggered: window.trayMuteMic() }
-                Platform.MenuItem { visible: window.trayStopText !== ""; text: window.trayStopText; onTriggered: window.trayStopShowing() }
+                Platform.MenuItem { visible: window.trayMicText !== ""; text: window.trayMicText || " "; onTriggered: window.trayMuteMic() }
+                Platform.MenuItem { visible: window.trayStopText !== ""; text: window.trayStopText || " "; onTriggered: window.trayStopShowing() }
                 Platform.MenuItem {
+                    separator: qtIcon.fresh
                     text: qsTr("Demo mode")
                     checkable: true
                     checked: window.trayDemoOn
                     onTriggered: window.trayToggleDemo()
                 }
                 Platform.MenuSeparator {}
-                Platform.MenuItem { text: qsTr("Quit Lantern Audio"); onTriggered: window.quitApp() }
+                Platform.MenuItem { separator: qtIcon.fresh; text: qsTr("Quit Lantern Audio"); onTriggered: window.quitApp() }
             }
         }
     }
@@ -443,9 +457,10 @@ ApplicationWindow {
         LinkHub.home_wanted = settings.link_home_on
         linkAgain()
         // Never bigger than the screen has room for (a laptop at 150%), or the
-        // close button would be out of reach.
+        // close button would be out of reach. (The self-test's pretend screen
+        // is smaller than any real one.)
         const roomX = Screen.desktopAvailableWidth, roomY = Screen.desktopAvailableHeight
-        if (roomX > 0 && roomY > 0 && (width > roomX || height > roomY)) {
+        if (!diagnostics.selftest && roomX > 0 && roomY > 0 && (width > roomX || height > roomY)) {
             width = Math.max(minimumWidth, Math.min(width, roomX - 24))
             height = Math.max(minimumHeight, Math.min(height, roomY - 24))
             x = Screen.virtualX + Math.max(0, (roomX - width) / 2)

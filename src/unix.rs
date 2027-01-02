@@ -282,7 +282,10 @@ mod pawos {
                 }
                 let word: String = raw.iter().map(|b| format!("{b:02x}")).collect();
                 let from = TcpListener::bind(("127.0.0.1", 0))?;
-                std::fs::write(path, format!("{} {word}\n", from.local_addr()?.port()))?;
+                // Whole or not there at all: another copy may be reading it.
+                let (path, new) = (path.as_ref(), path.as_ref().with_extension("new"));
+                std::fs::write(&new, format!("{} {word}\n", from.local_addr()?.port()))?;
+                std::fs::rename(&new, path)?;
                 Ok(UnixListener { from, word })
             }
             /// Those who know the word. Others are hung up on.

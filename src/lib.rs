@@ -73,6 +73,7 @@ pub(crate) use lantern_link::link_udp;
 mod mic_test_hub;
 #[cfg(any(windows, test))]
 mod paw_engine;
+mod pc_volume;
 #[cfg(any(windows, test))]
 mod paw_sound;
 #[cfg(windows)]
@@ -321,6 +322,10 @@ fn open_window() -> i32 {
     }
 
     let selftest = std::env::var("LANTERN_SELFTEST").is_ok();
+    #[cfg(windows)]
+    if !selftest && !app_instance::only_copy(&app_instance::socket_path(), std::env::var("LANTERN_LOGIN").is_err()) {
+        return 0;
+    }
     // Started at login while a copy is already running: nothing to do, and
     // its window stays where it is.
     if !selftest && std::env::var("LANTERN_LOGIN").is_ok() && app_instance::is_running(&app_instance::socket_path()) {

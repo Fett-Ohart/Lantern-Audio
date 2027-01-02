@@ -82,10 +82,18 @@ pub mod qobject {
         #[qinvokable]
         fn version(self: &Diagnostics) -> QString;
 
-        /// "Check for updates" (src/app_update.rs): "check", "install", or
-        /// "" to only ask. Answers {step, version, apt} as JSON.
+        /// "Check for updates" (src/app_update.rs): "check", "install",
+        /// "open" (PawOS Update), or "" to only ask. Answers {step, version,
+        /// apt, pawos} as JSON.
         #[qinvokable]
         fn app_update(self: &Diagnostics, what: &QString) -> QString;
+
+        /// The PC's own volume on PawOS (src/pc_volume.rs): {turn, level,
+        /// muted} as JSON, or {} where "All sound" is Lantern's own.
+        #[qinvokable]
+        fn pc_volume(self: &Diagnostics) -> QString;
+        #[qinvokable]
+        fn set_pc_volume(self: &Diagnostics, level: f64, muted: bool);
 
         /// The label of a test build ("Mic test 1"), or "" for a release.
         #[qinvokable]
@@ -176,9 +184,18 @@ impl qobject::Diagnostics {
             }
             "check" => app_update::check(&PROGRAM),
             "install" => app_update::install(&PROGRAM),
+            "open" => app_update::open_pawos_update(),
             _ => {}
         }
         QString::from(&app_update::state(&PROGRAM))
+    }
+
+    pub fn pc_volume(&self) -> QString {
+        QString::from(&crate::pc_volume::state())
+    }
+
+    pub fn set_pc_volume(&self, level: f64, muted: bool) {
+        crate::pc_volume::set(level as f32, muted);
     }
 
     pub fn build_label(&self) -> QString {

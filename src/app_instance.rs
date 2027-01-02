@@ -213,6 +213,46 @@ pub fn claim(path: &Path) -> std::io::Result<UnixListener> {
     Ok(l)
 }
 
+/// PawOS has no sockets in files, only a file that says where to knock, and
+/// two copies opened within a second or two would both find none yet. So
+/// there the first copy holds a lock with a name as long as it lives; the
+/// system takes it back even after a crash.
+///
+/// True: this is the only copy. False: another one is, and was asked to show
+/// its window (`show`), however long it still needs to start.
+#[cfg(windows)]
+pub fn only_copy(path: &Path, show: bool) -> bool {
+    use std::ffi::c_void;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateMutexW(security: *const c_void, owned: i32, name: *const u16) -> *mut c_void;
+        fn WaitForSingleObject(h: *mut c_void, ms: u32) -> u32;
+    }
+    let name: Vec<u16> = format!("Local\\{}", path.to_string_lossy().to_lowercase().replace('\\', "/")).encode_utf16().chain([0]).collect();
+    // SAFETY: a name with its end; the handle is kept until the program ends.
+    let lock = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+    if lock.is_null() {
+        log::warn!("no lock for a single copy: {}", std::io::Error::last_os_error());
+        return !ask_running_copy_to_show(path);
+    }
+    let asked = std::time::Instant::now();
+    loop {
+        // Free, or left by a copy that is gone (0x80).
+        // SAFETY: the handle from above.
+        if matches!(unsafe { WaitForSingleObject(lock, 0) }, 0 | 0x80) {
+            // Whatever the file says is old, and someone else may have that
+            // port by now.
+            let _ = std::fs::remove_file(path);
+            return true;
+        }
+        if !show || ask_running_copy_to_show(path) || asked.elapsed() > Duration::from_secs(300) {
+            return false;
+        }
+        // It's still starting, or just closing: then it's our turn.
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
 /// Take the socket before Qt starts and keep it for the window's `listen`.
 /// Fails with `AddrInUse` when another copy already has it.
 pub fn claim_early(path: &Path) -> std::io::Result<()> {

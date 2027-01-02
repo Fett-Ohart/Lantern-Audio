@@ -6,7 +6,8 @@
 //! of published versions and sends nothing about the person or the computer.
 //! Installed from Lantern's own package source, "Update now" has the system
 //! install it: the system's own window asks for the password, and only this
-//! one program is updated. Everywhere else the download page opens.
+//! one program is updated. On PawOS its own update window opens, which brings
+//! Lantern's new versions too. Everywhere else the download page opens.
 //!
 //! The same file is in Lantern Audio and Lantern Link.
 
@@ -202,7 +203,27 @@ fn arrived(there: &str, want: &str) -> bool {
     n(there).is_some() && n(there) >= n(want)
 }
 
-/// For the window: {step, version, apt}.
+/// PawOS brings new versions itself, with everything else for the PC, so
+/// nothing is looked up here: its own update window is opened instead.
+#[cfg(windows)]
+fn pawos_update() -> Option<std::path::PathBuf> {
+    let p = std::path::PathBuf::from(std::env::var_os("SystemRoot")?).join("System32").join("pawupdate.exe");
+    p.is_file().then_some(p)
+}
+#[cfg(not(windows))]
+fn pawos_update() -> Option<std::path::PathBuf> {
+    None
+}
+
+pub fn open_pawos_update() {
+    if let Some(p) = pawos_update()
+        && let Err(e) = Command::new(p).spawn()
+    {
+        log::warn!("PawOS Update didn't open: {e}");
+    }
+}
+
+/// For the window: {step, version, apt, pawos}.
 pub fn state(p: &Program) -> String {
     let (step, version) = match get() {
         State::Idle => ("", String::new()),
@@ -216,7 +237,8 @@ pub fn state(p: &Program) -> String {
     };
     // Asked often by the window, so it's looked up once.
     static APT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    json!({ "step": step, "version": version, "apt": *APT.get_or_init(|| by_apt(p)) }).to_string()
+    static PAWOS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    json!({ "step": step, "version": version, "apt": *APT.get_or_init(|| by_apt(p)), "pawos": *PAWOS.get_or_init(|| pawos_update().is_some()) }).to_string()
 }
 
 /// Self-test only: as if GitHub had answered with `out` ("" for no answer).

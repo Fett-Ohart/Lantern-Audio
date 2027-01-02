@@ -13,6 +13,7 @@ Item {
     property string openedLink: ""      // the self-test reads this instead of a browser opening
     readonly property bool busy: s.step === "checking" || s.step === "installing"
     readonly property string says: {
+        if (s.pawos) return qsTr("New versions of Lantern Audio come with PawOS Update, together with everything else for this PC.")
         switch (s.step) {
         case "checking": return qsTr("Looking…")
         case "newest": return qsTr("You have the newest version.")
@@ -25,10 +26,12 @@ Item {
         }
         return s.apt ? qsTr("New versions also show up in your computer's Update Manager by themselves.") : qsTr("Lantern Audio only looks online when you press this, and sends nothing about you.")
     }
-    readonly property string button: s.step === "newer" ? (s.apt ? qsTr("Update now") : qsTr("Open the download page"))
+    readonly property string button: s.pawos ? qsTr("Open PawOS Update")
+                                   : s.step === "newer" ? (s.apt ? qsTr("Update now") : qsTr("Open the download page"))
                                    : s.step === "installed" ? "" : qsTr("Check for updates")
     function press() {
         if (busy) return
+        if (s.pawos) { diagnostics.app_update("open"); return }
         if (s.step === "newer" && !s.apt) {
             openedLink = "https://github.com/Fett-Ohart/Lantern-Audio/releases/latest"
             if (!diagnostics.selftest) Qt.openUrlExternally(openedLink)
